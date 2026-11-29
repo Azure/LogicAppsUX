@@ -16,7 +16,13 @@ import { moveNodeInWorkflow } from '../../parsers/moveNodeInWorkflow';
 import { pasteScopeInWorkflow } from '../../parsers/pasteScopeInWorkflow';
 import type { PasteScopeNodePayload } from '../../parsers/pasteScopeInWorkflow';
 import { addNewEdge, removeEdge, reassignEdgeSources, reassignEdgeTargets, applyIsRootNode } from '../../parsers/restructuringHelpers';
-import { createWorkflowEdge, createWorkflowNode, getImmediateSourceNodeIds, transformOperationTitle } from '../../utils/graph';
+import {
+  createWorkflowEdge,
+  createWorkflowNode,
+  getImmediateSourceNodeIds,
+  getWorkflowEdgeId,
+  transformOperationTitle,
+} from '../../utils/graph';
 import { resetWorkflowState, setStateAfterUndoRedo } from '../global';
 import type { AddSettingsPayload, NodeOperation } from '../operation/operationMetadataSlice';
 import {
@@ -26,9 +32,17 @@ import {
   updateStaticResults,
 } from '../operation/operationMetadataSlice';
 import type { RelationshipIds } from '../panel/panelTypes';
-import type { ErrorMessage, SpecTypes, WorkflowState, WorkflowKind, NodeMetadata } from './workflowInterfaces';
+import type {
+  AgentToolInvocation,
+  ErrorMessage,
+  LoopRepetition,
+  SpecTypes,
+  WorkflowState,
+  WorkflowKind,
+  NodeMetadata,
+} from './workflowInterfaces';
 import type { BoundParameters } from '@microsoft/logic-apps-shared';
-import { getParentsUncollapseFromGraphState, getWorkflowNodeFromGraphState } from './workflowSelectors';
+import { getParentsUncollapseFromGraphState, getSelectedAgentRepetitionIdentity, getWorkflowNodeFromGraphState } from './workflowSelectors';
 import {
   LogEntryLevel,
   LoggerService,
@@ -53,6 +67,73 @@ import { initializeInputsOutputsBinding, fetchBuiltInToolRunData } from '../../a
 import { updateAgenticSubgraph, type UpdateAgenticGraphPayload } from '../../parsers/updateAgenticGraph';
 import { isA2AWorkflow, shouldClearNodeRunData } from './helper';
 import { UnsupportedExceptionCode } from '../../../common/exceptions/unsupported';
+import { getLoopRepetition, getLoopsCount, isSameLoopRepetition } from '../../utils/loopRepetitions';
+import isEqual from 'lodash.isequal';
+
+const isLoopNode = (state: WorkflowState, nodeId: string): boolean => {
+  const type = getRecordEntry(state.operations, nodeId)?.type?.toLowerCase();
+  return type === constants.NODE.TYPE.FOREACH || type === constants.NODE.TYPE.UNTIL;
+};
+
+const isDescendantOf = (nodesMetadata: WorkflowState['nodesMetadata'], nodeId: string, ancestorId: string): boolean => {
+  let parentId = getRecordEntry(nodesMetadata, nodeId)?.parentNodeId;
+  while (parentId) {
+    if (parentId === ancestorId) {
+      return true;
+    }
+    parentId = getRecordEntry(nodesMetadata, parentId)?.parentNodeId;
+  }
+  return false;
+};
+
+// When an outer loop switches iterations (or clamps to a shorter repetition count), reset
+// nested loop pages to 0 so stale inner indices do not target out-of-range repetitions.
+const resetDescendantLoopRunIndices = (state: WorkflowState, ancestorId: string) => {
+  for (const [candidateId, candidateMetadata] of Object.entries(state.nodesMetadata)) {
+    if (candidateId !== ancestorId && isLoopNode(state, candidateId) && isDescendantOf(state.nodesMetadata, candidateId, ancestorId)) {
+      selectRunPage(candidateMetadata, 0);
+    }
+  }
+};
+
+const clampToolPage = (page: number, count: number | undefined): number =>
+  Number.isInteger(count) ? Math.min(page, Math.max((count ?? 0) - 1, 0)) : page;
+
+const selectRunPage = (node: NodeMetadata, page: number) => {
+  if (node.runIndex !== page) {
+    delete node.pendingBuiltInTool;
+  }
+  if (node.agentToolInvocation && node.agentToolInvocation.page !== page && node.subgraphType !== SUBGRAPH_TYPES.MCP_CLIENT) {
+    node.runData = node.agentToolInvocation.aggregate;
+    delete node.agentToolInvocation;
+  }
+  node.runIndex = page;
+};
+
+const setToolInvocationRunData = (node: NodeMetadata, invocation: AgentToolInvocation, runData: Partial<LogicAppsV2.WorkflowRunAction>) => {
+  const isMcp = node.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT;
+  const page = isMcp ? node.toolRunIndex : node.runIndex;
+  if (node.agentRepetitionIdentity !== invocation.agentRepetitionIdentity || page !== invocation.page) {
+    return;
+  }
+  const aggregate = isMcp ? undefined : node.agentToolInvocation ? node.agentToolInvocation.aggregate : node.runData;
+  if ((isMcp ? node.toolRunData?.repetitionCount : aggregate?.repetitionCount) === 0) {
+    return;
+  }
+  node.agentToolInvocation = { ...invocation, aggregate };
+  node.runData = {
+    ...formatRepetitionRunData(runData),
+    ...(!isMcp && { repetitionCount: aggregate?.repetitionCount }),
+  };
+};
+
+const formatRepetitionRunData = (runData: Partial<LogicAppsV2.WorkflowRunAction>): LogicAppsV2.WorkflowRunAction =>
+  ({
+    ...runData,
+    inputsLink: runData?.inputsLink ?? null,
+    outputsLink: runData?.outputsLink ?? null,
+    duration: getDurationStringPanelMode(Date.parse(runData?.endTime ?? '') - Date.parse(runData?.startTime ?? ''), /* abbreviated */ true),
+  }) as LogicAppsV2.WorkflowRunAction;
 
 export interface AddImplicitForeachPayload {
   nodeId: string;
@@ -120,8 +201,7 @@ const reconcileRunAfterEdges = (
   );
 
   const pushEdge = (source: string, type?: (typeof WORKFLOW_EDGE_TYPES)[keyof typeof WORKFLOW_EDGE_TYPES]) => {
-    const edgeId = `${source}-${nodeId}`;
-    if (!graph?.edges?.some((edge) => edge.id === edgeId)) {
+    if (!graph?.edges?.some((edge) => edge.source === source && edge.target === nodeId)) {
       graph?.edges?.push(createWorkflowEdge(source, nodeId, type));
     }
   };
@@ -235,7 +315,7 @@ export const workflowSlice = createSlice({
         if (graph.edges?.length) {
           graph.edges = graph.edges.map((edge) => {
             if (equals(edge.source, constants.NODE.TYPE.PLACEHOLDER_TRIGGER)) {
-              edge.id = `${action.payload.nodeId}-${edge.target}`;
+              edge.id = getWorkflowEdgeId(action.payload.nodeId, edge.target);
               edge.source = action.payload.nodeId;
             }
             return edge;
@@ -418,7 +498,13 @@ export const workflowSlice = createSlice({
     },
     pasteNode: (
       state: WorkflowState,
-      action: PayloadAction<{ nodeId: string; relationshipIds: RelationshipIds; operation: NodeOperation; isParallelBranch?: boolean }>
+      action: PayloadAction<{
+        nodeId: string;
+        relationshipIds: RelationshipIds;
+        operation: NodeOperation;
+        isParallelBranch?: boolean;
+        skipUndoSnapshot?: boolean;
+      }>
     ) => {
       const graph = getWorkflowNodeFromGraphState(state, action.payload.relationshipIds.graphId);
       if (!graph) {
@@ -484,12 +570,7 @@ export const workflowSlice = createSlice({
       }
 
       if (isTrigger) {
-        const placeholderNode = {
-          id: constants.NODE.TYPE.PLACEHOLDER_TRIGGER,
-          width: 80,
-          height: 80,
-          type: WORKFLOW_NODE_TYPES.PLACEHOLDER_NODE,
-        };
+        const placeholderNode = createWorkflowNode(constants.NODE.TYPE.PLACEHOLDER_TRIGGER, WORKFLOW_NODE_TYPES.PLACEHOLDER_NODE);
         const existingChildren = graph.edges?.filter((edge) => equals(edge.source, nodeId)).map((edge) => edge.target) ?? [];
 
         deleteNodeFromWorkflow(action.payload, graph, state.nodesMetadata, state);
@@ -537,9 +618,39 @@ export const workflowSlice = createSlice({
       if (!state.graph) {
         return; // log exception
       }
-      const { scopeRepetitionRunData, nodeId } = action.payload;
+      const { scopeRepetitionRunData, nodeId, agentRepetitionIdentity } = action.payload;
       const { tools = {} } = scopeRepetitionRunData ?? {};
       const agentGraph = getWorkflowNodeFromGraphState(state, nodeId);
+      const agentMetadata = getRecordEntry(state.nodesMetadata, nodeId);
+      const pendingTool = agentMetadata?.pendingBuiltInTool;
+
+      // Agent monitoring is scoped to the selected repetition. When a tool is missing in that
+      // repetition (or the run failed before invocation), clear the previous iteration's tool
+      // status so shared cards and pagers never render stale badges/counts.
+      const toolIdsInSelectedRepetition = new Set(Object.keys(tools));
+      const originalAgent: WorkflowNode | undefined = getRecordEntry(state.agentsGraph, nodeId) ?? agentGraph;
+      (agentRepetitionIdentity ? (originalAgent?.children ?? []) : [])
+        .map((child) => child.id)
+        .filter((toolId) => !containsIdTag(toolId) && !containsCaseTag(toolId))
+        .forEach((toolId) => {
+          if (toolIdsInSelectedRepetition.has(toolId)) {
+            return;
+          }
+          const nodeMetadata = getRecordEntry(state.nodesMetadata, toolId);
+          if (!nodeMetadata) {
+            return;
+          }
+          const clearedNodeData = {
+            ...nodeMetadata,
+            agentRepetitionIdentity,
+          };
+          delete clearedNodeData.toolRunData;
+          delete clearedNodeData.toolRunIndex;
+          delete clearedNodeData.runData;
+          delete clearedNodeData.runIndex;
+          delete clearedNodeData.agentToolInvocation;
+          state.nodesMetadata[toolId] = clearedNodeData as NodeMetadata;
+        });
 
       Object.keys(tools).forEach((toolId: any) => {
         const nodeMetadata = getRecordEntry(state.nodesMetadata, toolId);
@@ -547,37 +658,72 @@ export const workflowSlice = createSlice({
           return;
         }
 
-        if (nodeMetadata.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT) {
+        // A refresh of the current selection must not reset a tool page chosen in the run tree or canvas.
+        const sameSelection = !!agentRepetitionIdentity && nodeMetadata.agentRepetitionIdentity === agentRepetitionIdentity;
+        const summary = { status: tools[toolId].status, repetitionCount: tools[toolId].iterations };
+        const isMcp = nodeMetadata.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT;
+        const currentPage = (isMcp ? nodeMetadata.toolRunIndex : nodeMetadata.runIndex) ?? 0;
+        const pending =
+          pendingTool && pendingTool.toolNodeId === toolId && pendingTool.invocation.agentRepetitionIdentity === agentRepetitionIdentity
+            ? pendingTool
+            : undefined;
+        const page = clampToolPage(pending?.invocation.page ?? (sameSelection ? currentPage : 0), summary.repetitionCount);
+        const preservePage = sameSelection && page === currentPage && summary.repetitionCount !== 0;
+        if (isMcp) {
           // MCP client action does not have a tool, so save the "tool" runData in a dedicated toolRunData.
           const nodeData = {
             ...nodeMetadata,
-            toolRunData: {
-              status: tools[toolId].status,
-              repetitionCount: tools[toolId].iterations,
-            },
-            toolRunIndex: 0,
+            toolRunData: summary,
+            toolRunIndex: page,
+            agentRepetitionIdentity,
           };
+          if (agentRepetitionIdentity && !preservePage) {
+            delete nodeData.runData;
+            delete nodeData.runIndex;
+            delete nodeData.agentToolInvocation;
+          }
           state.nodesMetadata[toolId] = nodeData as NodeMetadata;
         } else {
+          const preserveToolDetails = preservePage && nodeMetadata.runData;
+          const invocation = nodeMetadata.agentToolInvocation;
+          const selectedInvocation =
+            preservePage && invocation && invocation.agentRepetitionIdentity === agentRepetitionIdentity && invocation.page === page
+              ? invocation
+              : undefined;
           const nodeData = {
             ...nodeMetadata,
             runData: {
-              status: tools[toolId].status,
-              repetitionCount: tools[toolId].iterations,
-              ...(isBuiltInAgentTool(toolId)
+              ...((invocation && !selectedInvocation && sameSelection ? invocation.aggregate : preserveToolDetails) || {}),
+              ...summary,
+              ...(selectedInvocation && { status: nodeMetadata.runData?.status ?? summary.status }),
+              // The Agent's content describes the whole repetition, not an individual tool invocation.
+              ...(!agentRepetitionIdentity && isBuiltInAgentTool(toolId) && !preserveToolDetails
                 ? {
                     inputsLink: scopeRepetitionRunData?.inputsLink ?? null,
                     outputsLink: scopeRepetitionRunData?.outputsLink ?? null,
                   }
                 : {}),
             },
-            runIndex: 0,
+            runIndex: page,
+            agentRepetitionIdentity,
           };
+          // Restore the latest aggregate if a different invocation is selected before its details arrive.
+          if (selectedInvocation) {
+            nodeData.agentToolInvocation = {
+              ...selectedInvocation,
+              aggregate: { ...selectedInvocation.aggregate, ...summary } as LogicAppsV2.WorkflowRunAction,
+            };
+          } else {
+            delete nodeData.agentToolInvocation;
+          }
+          if (pending?.runData) {
+            setToolInvocationRunData(nodeData as NodeMetadata, pending.invocation, pending.runData);
+          }
           state.nodesMetadata[toolId] = nodeData as NodeMetadata;
         }
       });
 
-      const nodeMetadata = getRecordEntry(state.nodesMetadata, nodeId);
+      const nodeMetadata = agentMetadata;
       if (!nodeMetadata) {
         return;
       }
@@ -592,6 +738,8 @@ export const workflowSlice = createSlice({
         ),
       };
       nodeMetadata.runData = nodeRunData as LogicAppsV2.WorkflowRunAction;
+      nodeMetadata.agentRepetitionIdentity = agentRepetitionIdentity;
+      delete nodeMetadata.pendingBuiltInTool;
       nodeMetadata.actionCount =
         (agentGraph?.children ?? []).filter((node) => !containsIdTag(node.id) && !containsCaseTag(node.id))?.length ?? -1;
 
@@ -653,9 +801,11 @@ export const workflowSlice = createSlice({
     },
     setFocusNode: (state: WorkflowState, action: PayloadAction<string>) => {
       state.focusedCanvasNodeId = action.payload;
+      delete state.focusExpandedActionId;
     },
     clearFocusNode: (state: WorkflowState) => {
       state.focusedCanvasNodeId = undefined;
+      delete state.focusExpandedActionId;
     },
     setFocusElement: (state: WorkflowState, action: PayloadAction<string>) => {
       state.focusElement = action.payload;
@@ -772,6 +922,10 @@ export const workflowSlice = createSlice({
       } else {
         state.collapsedActionIds[action.payload] = true;
       }
+      if (state.focusExpandedActionId === action.payload) {
+        delete state.focusExpandedActionId;
+        state.focusedCanvasNodeId = undefined;
+      }
       state.focusCollapsedNodeId = action.payload;
 
       LoggerService().log({
@@ -781,13 +935,26 @@ export const workflowSlice = createSlice({
         args: [action.payload],
       });
     },
+    expandCollapsedAction: (state: WorkflowState, { payload: id }: PayloadAction<string>) => {
+      if (getRecordEntry(state.collapsedActionIds, id) !== true) {
+        return;
+      }
+      delete state.collapsedActionIds[id];
+      state.focusCollapsedNodeId = undefined;
+      state.focusedCanvasNodeId = id;
+      state.focusExpandedActionId = id;
+    },
     setRunIndex: (state: WorkflowState, action: PayloadAction<{ page: number; nodeId: string }>) => {
       const { page, nodeId } = action.payload;
       const nodeMetadata = getRecordEntry(state.nodesMetadata, nodeId);
       if (!nodeMetadata) {
         return;
       }
-      nodeMetadata.runIndex = page;
+      const changed = nodeMetadata.runIndex !== page;
+      selectRunPage(nodeMetadata, page);
+      if (changed && isLoopNode(state, nodeId)) {
+        resetDescendantLoopRunIndices(state, nodeId);
+      }
     },
     setToolRunIndex: (state: WorkflowState, action: PayloadAction<{ page: number; nodeId: string }>) => {
       const { page, nodeId } = action.payload;
@@ -795,34 +962,98 @@ export const workflowSlice = createSlice({
       if (!nodeMetadata) {
         return;
       }
+      const invocation = nodeMetadata.agentToolInvocation;
+      if (nodeMetadata.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT && invocation && invocation.page !== page) {
+        delete nodeMetadata.runData;
+        delete nodeMetadata.agentToolInvocation;
+      }
       nodeMetadata.toolRunIndex = page;
     },
-    setRepetitionRunData: (state: WorkflowState, action: PayloadAction<{ nodeId: string; runData: LogicAppsV2.WorkflowRunAction }>) => {
-      const { nodeId, runData } = action.payload;
+    setRepetitionRunData: (
+      state: WorkflowState,
+      {
+        payload,
+      }: PayloadAction<{
+        nodeId: string;
+        runData: LogicAppsV2.WorkflowRunAction;
+        agentToolInvocation?: AgentToolInvocation;
+        loopRepetition?: LoopRepetition;
+        loopPayloadRevision?: string;
+      }>
+    ) => {
+      const { nodeId, runData, agentToolInvocation, loopRepetition, loopPayloadRevision } = payload;
       const nodeMetadata = getRecordEntry(state.nodesMetadata, nodeId);
       if (!nodeMetadata) {
         return;
       }
-      const nodeRunData = {
-        ...runData,
-        inputsLink: runData?.inputsLink ?? null,
-        outputsLink: runData?.outputsLink ?? null,
-        duration: getDurationStringPanelMode(Date.parse(runData?.endTime) - Date.parse(runData?.startTime), /* abbreviated */ true),
-      };
-      nodeMetadata.runData = nodeRunData as LogicAppsV2.WorkflowRunAction;
+      if (agentToolInvocation) {
+        // A late result must not be promoted to the currently selected page.
+        setToolInvocationRunData(nodeMetadata, agentToolInvocation, runData);
+        return;
+      }
+      if (loopRepetition && (!loopPayloadRevision || !isSameLoopRepetition(getLoopRepetition(state, nodeId), loopRepetition))) {
+        return;
+      }
+      const samePayload =
+        !!loopRepetition &&
+        isSameLoopRepetition(nodeMetadata.runDataRepetition, loopRepetition) &&
+        nodeMetadata.loopPayloadRevision === loopPayloadRevision;
+      if (samePayload && isEqual(nodeMetadata.runDataRepetitionSource, runData)) {
+        return;
+      }
+      const next = formatRepetitionRunData(runData);
+      if (loopRepetition) {
+        if (samePayload) {
+          // Status can refresh without changing the source of already-bound inputs and outputs.
+          next.inputs = nodeMetadata.runData?.inputs;
+          next.outputs = nodeMetadata.runData?.outputs;
+        }
+        nodeMetadata.loopPayloadRevision = loopPayloadRevision;
+        nodeMetadata.runDataRepetition = loopRepetition;
+        nodeMetadata.runDataRepetitionSource = runData;
+      } else {
+        delete nodeMetadata.runDataRepetition;
+        delete nodeMetadata.runDataRepetitionSource;
+        delete nodeMetadata.loopPayloadRevision;
+      }
+      delete nodeMetadata.agentToolInvocation;
+      nodeMetadata.runData = next;
+      if (loopRepetition && isLoopNode(state, nodeId)) {
+        const count = getLoopsCount(next);
+        if (count !== undefined && count >= 0) {
+          const clampedPage = count === 0 ? 0 : Math.min(Math.max(0, nodeMetadata.runIndex ?? 0), count - 1);
+          if ((nodeMetadata.runIndex ?? 0) !== clampedPage) {
+            selectRunPage(nodeMetadata, clampedPage);
+            resetDescendantLoopRunIndices(state, nodeId);
+          }
+        }
+      }
     },
     clearAllRepetitionRunData: (state: WorkflowState) => {
       for (const node of Object.values(state.nodesMetadata)) {
+        delete node.pendingBuiltInTool;
+        if (node.agentRepetitionIdentity) {
+          delete node.agentRepetitionIdentity;
+          delete node.agentToolInvocation;
+          delete node.toolRunData;
+          delete node.toolRunIndex;
+        }
         // Preserve run data for root nodes, except when they are agent condition subgraphs and their children.
         // This is because root nodes typically represent the main workflow and their run data is needed for display for a2a agents
         if (shouldClearNodeRunData(node)) {
           delete node.runData;
+          delete node.runDataRepetition;
+          delete node.runDataRepetitionSource;
+          delete node.loopPayloadRevision;
           delete node.runIndex;
         }
       }
     },
-    setSubgraphRunData: (state: WorkflowState, action: PayloadAction<{ nodeId: string; runData: LogicAppsV2.RunRepetition[] }>) => {
-      const { nodeId, runData } = action.payload;
+    setSubgraphRunData: (
+      state: WorkflowState,
+      action: PayloadAction<{ nodeId: string; runData: LogicAppsV2.RunRepetition[]; agentRepetitionIdentity?: string }>
+    ) => {
+      const { nodeId, runData, agentRepetitionIdentity } = action.payload;
       const nodeMetadata = getRecordEntry(state.nodesMetadata, nodeId);
       if (!nodeMetadata) {
         return;
@@ -833,6 +1064,11 @@ export const workflowSlice = createSlice({
         return acc;
       }, {} as any);
       nodeMetadata.subgraphRunData = subgraph;
+      if (agentRepetitionIdentity) {
+        nodeMetadata.subgraphRunDataIdentity = agentRepetitionIdentity;
+      } else {
+        delete nodeMetadata.subgraphRunDataIdentity;
+      }
     },
     setRunDataInputOutputs: (
       state: WorkflowState,
@@ -998,18 +1234,12 @@ export const workflowSlice = createSlice({
         graph = graph?.children?.find((x) => x.id === id) ?? null;
       }
 
-      const edgeId = `${parentOperationId}-${childOperationId}`;
-      if (graph?.edges?.some((edge) => edge.id === edgeId)) {
+      if (graph?.edges?.some((edge) => edge.source === parentOperationId && edge.target === childOperationId)) {
         // Edge already exists, no need to add it again
         return;
       }
 
-      graph?.edges?.push({
-        id: edgeId,
-        source: parentOperationId,
-        target: childOperationId,
-        type: 'BUTTON_EDGE',
-      });
+      graph?.edges?.push(createWorkflowEdge(parentOperationId, childOperationId));
     },
     updateRunAfter: (
       state: WorkflowState,
@@ -1124,8 +1354,19 @@ export const workflowSlice = createSlice({
     }));
     builder.addCase(initializeInputsOutputsBinding.fulfilled, (state, action) => {
       const { nodeId, inputs, outputs } = action.payload;
+      const loopRepetition = action.meta?.arg?.loopRepetition;
+      const loopPayloadRevision = action.meta?.arg?.loopPayloadRevision;
       const nodeMetadata = getRecordEntry(state.nodesMetadata, nodeId);
       if (!nodeMetadata) {
+        return;
+      }
+      if (
+        loopRepetition &&
+        (!isSameLoopRepetition(getLoopRepetition(state, nodeId), loopRepetition) ||
+          !isSameLoopRepetition(nodeMetadata.runDataRepetition, loopRepetition) ||
+          !loopPayloadRevision ||
+          nodeMetadata.loopPayloadRevision !== loopPayloadRevision)
+      ) {
         return;
       }
       const existingInputs = nodeMetadata.runData?.inputs;
@@ -1146,8 +1387,51 @@ export const workflowSlice = createSlice({
       };
       nodeMetadata.runData = nodeRunData as LogicAppsV2.WorkflowRunAction;
     });
+    builder.addCase(fetchBuiltInToolRunData.pending, (state, action) => {
+      const { agentNodeId, toolNodeId, runId, agentToolInvocation } = action.meta.arg;
+      if (
+        !agentToolInvocation ||
+        state.runInstance?.id !== runId ||
+        getSelectedAgentRepetitionIdentity(state, agentNodeId) !== agentToolInvocation.agentRepetitionIdentity
+      ) {
+        return;
+      }
+      const node = getRecordEntry(state.nodesMetadata, toolNodeId);
+      if (node?.agentRepetitionIdentity === agentToolInvocation.agentRepetitionIdentity) {
+        selectRunPage(node, clampToolPage(agentToolInvocation.page, node.runData?.repetitionCount));
+        return;
+      }
+      // Don't replace admitted tool details until the new Agent repetition is admitted.
+      const agent = getRecordEntry(state.nodesMetadata, agentNodeId);
+      if (agent) {
+        agent.pendingBuiltInTool = { toolNodeId, invocation: agentToolInvocation, requestId: action.meta.requestId };
+      }
+    });
     builder.addCase(fetchBuiltInToolRunData.fulfilled, (state, action) => {
+      if (!action.payload) {
+        return; // No action-level result exists for this scoped page yet.
+      }
       const { toolNodeId, inputsLink, outputsLink, inputs, outputs, startTime, endTime, status, correlation } = action.payload;
+      const runData = { inputsLink, outputsLink, inputs, outputs, startTime, endTime, status, correlation };
+      const { agentNodeId, runId, agentToolInvocation } = action.meta?.arg ?? {};
+      if (agentToolInvocation) {
+        if (
+          state.runInstance?.id !== runId ||
+          getSelectedAgentRepetitionIdentity(state, agentNodeId) !== agentToolInvocation.agentRepetitionIdentity
+        ) {
+          return;
+        }
+        const pending = getRecordEntry(state.nodesMetadata, agentNodeId)?.pendingBuiltInTool;
+        if (pending?.requestId === action.meta.requestId) {
+          pending.runData = runData;
+          return;
+        }
+        const node = getRecordEntry(state.nodesMetadata, toolNodeId);
+        if (node) {
+          setToolInvocationRunData(node, agentToolInvocation, runData);
+        }
+        return;
+      }
 
       // Create nodesMetadata entry if it doesn't exist (for built-in tools like code_interpreter)
       if (!state.nodesMetadata[toolNodeId]) {
@@ -1156,14 +1440,7 @@ export const workflowSlice = createSlice({
 
       state.nodesMetadata[toolNodeId].runData = {
         ...state.nodesMetadata[toolNodeId].runData,
-        inputsLink,
-        outputsLink,
-        inputs,
-        outputs,
-        startTime,
-        endTime,
-        status,
-        correlation,
+        ...runData,
       } as LogicAppsV2.WorkflowRunAction;
     });
     builder.addCase(setStateAfterUndoRedo, (_, action: PayloadAction<UndoRedoPartialRootState>) => action.payload.workflow);
@@ -1249,6 +1526,7 @@ export const {
   setFlowErrors,
   setRunDataInputOutputs,
   toggleCollapsedActionId,
+  expandCollapsedAction,
   clearFocusCollapsedNode,
   updateAgenticGraph,
   updateAgenticMetadata,

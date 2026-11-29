@@ -7,6 +7,7 @@ import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 const state = vi.hoisted(() => ({
   shared: true,
   readOnly: false,
+  monitoring: false,
   dragging: false,
   a2a: false,
   upstreamAgent: false,
@@ -26,6 +27,7 @@ vi.mock('react-hotkeys-hook', () => ({
 vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useSharedNodeUi: () => state.shared,
   useReadOnly: () => state.readOnly,
+  useMonitoringView: () => state.monitoring,
   useIsDarkMode: () => false,
 }));
 vi.mock('../../../core/state/designerView/designerViewSelectors', () => ({ useIsA2AWorkflow: () => state.a2a }));
@@ -56,6 +58,7 @@ vi.mock('../dropTarget', () => ({
 describe('shared insertion uses the real host menu and DnD boundary', () => {
   beforeEach(() => {
     state.shared = true;
+    state.monitoring = false;
     state.readOnly = false;
     state.dragging = false;
     state.a2a = false;
@@ -215,6 +218,17 @@ describe('shared insertion uses the real host menu and DnD boundary', () => {
     });
   });
 
+  it.each([
+    { boundary: 'editable', readOnly: false, monitoring: false, expected: 'visible' },
+    { boundary: 'read-only', readOnly: true, monitoring: false, expected: 'hidden' },
+    { boundary: 'monitoring', readOnly: false, monitoring: true, expected: 'hidden' },
+  ])('shows the resting edge pill only on an $boundary canvas that can accept the edit', ({ readOnly, monitoring, expected }) => {
+    state.readOnly = readOnly;
+    state.monitoring = monitoring;
+    render(<DropZone {...props} isRevealed={false} />);
+    expect(screen.getByRole('button')).toHaveAttribute('data-resting-visibility', expected);
+  });
+
   it('retains a terminal NodeAdd surface rather than an invisible edge pill', () => {
     const { container } = render(<DropZone graphId="nested" parentId="last" isLeaf />);
     expect(container.querySelector('[data-edge-control]')).toHaveAttribute('data-edge-control', 'terminal');
@@ -224,11 +238,75 @@ describe('shared insertion uses the real host menu and DnD boundary', () => {
     expect(state.dispatch.mock.calls[0][0].payload).toMatchObject({ graphId: 'nested', parentId: 'last', isLeaf: true });
   });
 
-  it('disables the flagged mutation surface when read-only and never dispatches', () => {
+  it.each([
+    { axis: 'horizontal' as const, width: '8', height: '20', path: 'M0 10 H8', top: '50%', left: '-8px', transform: 'translateY(-50%)' },
+    { axis: 'vertical' as const, width: '20', height: '8', path: 'M10 0 V8', top: '-8px', left: '50%', transform: 'translateX(-50%)' },
+  ])(
+    'renders the actual $axis terminal line and canonical control from accepted presentation',
+    ({ axis, width, height, path, top, left, transform }) => {
+      state.shared = false;
+      const { container } = render(<DropZone graphId="nested" parentId="last" isLeaf axis={axis} sharedPresentation />);
+      const line = container.querySelector('[data-line="dashedNeutral"]')!;
+      expect(line).toHaveAttribute('width', width);
+      expect(line).toHaveAttribute('height', height);
+      expect(line.querySelector('path')).toHaveAttribute('d', path);
+      expect(line).toHaveStyle({ top, left, transform });
+      expect(container.querySelector('[data-edge-control="terminal"]')).toHaveStyle({ width: '32px', height: '32px' });
+      expect(screen.getByRole('button')).toBeEnabled();
+      fireEvent.click(screen.getByRole('button'));
+      expect(state.dispatch.mock.calls[0][0].payload).toMatchObject({ graphId: 'nested', parentId: 'last', isLeaf: true });
+    }
+  );
+
+  it('keeps an accepted legacy terminal off the canonical axis-specific path during a live flag change', () => {
+    const { container } = render(<DropZone graphId="nested" parentId="last" isLeaf axis="horizontal" sharedPresentation={false} />);
+    expect(container.querySelector('.msla-drop-zone-viewmanager')).toBeInTheDocument();
+    expect(container.querySelector('[data-line]')).toBeNull();
+    expect(container.querySelector('[data-edge-control]')).toBeNull();
+  });
+
+  it('disables the real accepted horizontal terminal control on a read-only authoring canvas', () => {
+    state.readOnly = true;
+    const { container } = render(<DropZone graphId="nested" parentId="last" isLeaf axis="horizontal" sharedPresentation />);
+    expect(container.querySelector('[data-line="dashedNeutral"] path')).toHaveAttribute('d', 'M0 10 H8');
+    expect(screen.getByRole('button')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button'));
+    expect(state.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('omits the terminal control in Shared monitoring without changing Legacy', () => {
+    state.monitoring = true;
+    const { rerender } = render(<DropZone graphId="nested" parentId="last" isLeaf sharedPresentation />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+
+    rerender(<DropZone graphId="nested" parentId="last" isLeaf sharedPresentation={false} />);
+    expect(screen.getByRole('button')).toBeInTheDocument();
+  });
+
+  it('disables the flagged mutation surface on a read-only canvas and never dispatches', () => {
     state.readOnly = true;
     render(<DropZone {...props} />);
     expect(screen.getByRole('button')).toBeDisabled();
     fireEvent.click(screen.getByRole('button'));
+    expect(state.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('does not render a Shared terminal Add on a monitoring canvas', () => {
+    state.monitoring = true;
+    render(<DropZone {...props} />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(state.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('keeps a Shared monitoring insertion hidden when edge hover is %s', (isRevealed) => {
+    state.monitoring = true;
+    const { container } = render(<DropZone {...props} isRevealed={isRevealed} />);
+    const control = container.querySelector('[data-edge-control="insertion"]')!;
+    fireEvent.mouseEnter(control);
+    expect(control).toHaveAttribute('data-revealed', 'false');
+    const button = screen.getByRole('button');
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
     expect(state.dispatch).not.toHaveBeenCalled();
   });
 
