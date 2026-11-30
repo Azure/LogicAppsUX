@@ -34,7 +34,7 @@ describe('utils/codeless/updateBuildFile', () => {
       expect(updatedXmlBuildFile.Project.ItemGroup.length).toEqual(2);
       expect(updatedXmlBuildFile.Project.ItemGroup[1].PackageReference.$).toMatchObject({
         Include: 'Microsoft.Azure.Workflows.WebJobs.Extension',
-        Version: '1.2.*',
+        Version: '1.*',
       });
     });
 
@@ -46,7 +46,7 @@ describe('utils/codeless/updateBuildFile', () => {
               PackageReference: {
                 $: {
                   Include: 'Microsoft.Azure.Workflows.WebJobs.Extension',
-                  Version: '1.2.*',
+                  Version: '1.*',
                 },
               },
             },

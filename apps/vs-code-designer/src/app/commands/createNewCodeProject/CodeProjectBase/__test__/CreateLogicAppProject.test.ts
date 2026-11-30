@@ -1298,7 +1298,7 @@ local.settings.json`
   <ItemGroup>
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Abstractions" Version="1.3.0" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="1.15.1" />
-    <PackageReference Include="Microsoft.Azure.Workflows.Webjobs.Sdk" Version="1.2.0" />
+    <PackageReference Include="Microsoft.Azure.Workflows.Webjobs.Sdk" Version="1.*" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="6.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="6.0.0" />
   </ItemGroup>
@@ -1346,6 +1346,7 @@ local.settings.json`
       const csprojContent = await fse.readFile(csprojFilePath, 'utf-8');
       expect(csprojContent).toContain('<TargetFramework>net472</TargetFramework>');
       expect(csprojContent).toContain('Microsoft.NET.Sdk.Functions');
+      expect(csprojContent).toContain('<PackageReference Include="Microsoft.Azure.Workflows.WebJobs.Sdk" Version="1.*" />');
     });
 
     it('should create VS Code configuration files for custom code project', async () => {
@@ -1439,7 +1440,7 @@ local.settings.json`
         { name: 'Microsoft.Azure.Functions.Worker.Extensions.Abstractions', version: '1.3.0' },
         { name: 'Microsoft.Azure.Functions.Worker', version: '2.51.0' },
         { name: 'Microsoft.Azure.Functions.Worker.Sdk', version: '2.0.7' },
-        { name: 'Microsoft.Azure.Workflows.Webjobs.Sdk', version: '1.4.1' },
+        { name: 'Microsoft.Azure.Workflows.Webjobs.Sdk', version: '1.*' },
         { name: 'Microsoft.Extensions.Logging.Abstractions', version: '10.0.0' },
         { name: 'Microsoft.Extensions.Logging', version: '10.0.0' },
       ]);

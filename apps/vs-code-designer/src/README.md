@@ -28,7 +28,7 @@ Starting with version 4.25.1, the Azure Logic Apps (Standard) extension for Visu
 
 .NET 10 custom code projects are class libraries loaded by the Logic Apps runtime, not standalone Functions applications. The template does not generate `Program.cs` or include ASP.NET Core HTTP integration or Application Insights worker-service packages.
 
-The template retains the Functions Worker and Worker SDK, uses Workflows SDK 1.4.1, and explicitly references the worker extensions abstractions for function attributes. Dependency copying and build-triggered publication into the sibling Logic App's `lib/custom/net10.0` folder are preserved. The unused output-directory and `net472` copy workaround targets have been removed.
+The template retains the Functions Worker and Worker SDK, uses the latest stable Workflows SDK 1.x version, and explicitly references the worker extensions abstractions for function attributes. Dependency copying and build-triggered publication into the sibling Logic App's `lib/custom/net10.0` folder are preserved. The unused output-directory and `net472` copy workaround targets have been removed.
 
 This template cleanup applies to newly created custom code projects. It does not modify existing projects or the separate codeful Logic App application templates.
 
