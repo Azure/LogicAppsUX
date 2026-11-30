@@ -7,16 +7,17 @@ const repo = { id: 1001, full_name: 'Azure/LogicAppsUX' };
 
 function fixture() {
   const head = { repo, sha: headSha, ref: 'pilot' };
-  const association = { id: 6001, number: 42, head, base: { repo } };
+  const association = { id: 6001, number: 42, head, base: { repo, ref: 'main' } };
   const pr = { ...association, head: { ...head }, state: 'open', user: { login: 'takyyon' } };
   const workflow = { id: 501, path: producerPath };
   const run = {
     id: 7001,
-    run_attempt: 2,
+    run_attempt: 1,
     workflow_id: workflow.id,
     path: `${producerPath}@refs/pull/42/merge`,
     event: 'pull_request',
     status: 'completed',
+    actor: { login: 'takyyon' },
     head_sha: headSha,
     head_branch: head.ref,
     repository: repo,
@@ -43,11 +44,25 @@ test('a current same-repo run matches metadata but stays held', async () => {
     pullNumber: 42,
     headSha,
     runId: 7001,
-    runAttempt: 2,
+    runAttempt: 1,
   });
 });
 
 for (const [name, change, reason] of [
+  [
+    'different run actor',
+    ({ run }) => {
+      run.actor = { login: 'other' };
+    },
+    'producer run or attempt mismatch',
+  ],
+  [
+    'different base branch',
+    ({ pr }) => {
+      pr.base = { ...pr.base, ref: 'release' };
+    },
+    'PR closed or outside the self-only pilot',
+  ],
   [
     'non-completion event',
     ({ context }) => {
@@ -75,6 +90,13 @@ for (const [name, change, reason] of [
       run.run_attempt += 1;
     },
     'producer run or attempt mismatch',
+  ],
+  [
+    'matching rerun event and run',
+    ({ event, run }) => {
+      event.run_attempt = run.run_attempt = 2;
+    },
+    'producer reruns are outside the pilot',
   ],
   [
     'mismatched run head',

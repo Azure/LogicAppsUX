@@ -811,7 +811,7 @@ const maybeRunCli = async () => {
   process.exitCode = exitCode;
 };
 
-export { runDesignerRuntime };
+export { runDesignerRuntime, snapshotDirectory };
 
 maybeRunCli().catch((error) => {
   console.error('Designer replay runtime failed:', error.message);

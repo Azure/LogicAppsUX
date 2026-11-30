@@ -17,6 +17,7 @@ function matchesProducer(run, event, workflowId, repositoryId) {
     run.path?.split('@', 1)[0] === producerPath &&
     run.event === 'pull_request' &&
     run.status === 'completed' &&
+    run.actor?.login?.toLowerCase() === 'takyyon' &&
     isSha(run.head_sha) &&
     run.head_sha === event.head_sha &&
     isSameRepo(run.repository, repositoryId) &&
@@ -39,6 +40,10 @@ export async function preflightWorkflowRunMetadata({ github, context }) {
   }
   if (!isId(event?.id) || !isId(event.run_attempt)) {
     return reject('missing producer run or attempt');
+  }
+  // GitHub lists artifacts by run, so a rerun could mix evidence from different attempts.
+  if (event.run_attempt !== 1) {
+    return reject('producer reruns are outside the pilot');
   }
   try {
     const { data: workflow } = await github.rest.actions.getWorkflow({ ...repo, workflow_id: workflowFile });
@@ -70,6 +75,7 @@ export async function preflightWorkflowRunMetadata({ github, context }) {
       pr.number !== association.number ||
       pr.state !== 'open' ||
       pr.user?.login?.toLowerCase() !== 'takyyon' ||
+      pr.base?.ref !== 'main' ||
       !isSameRepo(pr.base?.repo, eventRepo.id) ||
       !isSameRepo(pr.head?.repo, eventRepo.id)
     ) {

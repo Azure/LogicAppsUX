@@ -64,6 +64,52 @@ const readAttemptReport = async (attemptsPath) => {
   return JSON.parse(await readFile(join(attemptsPath, attempt, 'runtime-report.json'), 'utf8'));
 };
 
+test(
+  'exact-head mode verifies checkout and pins the freshly validated bytes separately from the historical pin',
+  {
+    skip: process.platform !== 'darwin',
+  },
+  async (t) => {
+    const { root, launcher, attempts } = await createHarness(
+      t,
+      `
+    export async function snapshotDirectory(path) {
+      if (!path.endsWith('/.ephemeral-site')) throw new Error('wrong site root');
+      return { manifestDigest: '${'d'.repeat(64)}' };
+    }
+    if (process.argv.includes('--report')) {
+      const { readFileSync, writeFileSync } = await import('node:fs');
+      const key = process.argv[process.argv.indexOf('--report') + 1];
+      const initial = JSON.parse(readFileSync(key, 'utf8'));
+      writeFileSync(key, JSON.stringify({ ...initial, status: 'failed' }));
+      process.exitCode = 1;
+    }
+  `
+    );
+    const head = 'a'.repeat(40);
+    const bin = join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' '${head}'\n`, { mode: 0o700 });
+    const run = (requestedHead) =>
+      spawnSync(process.execPath, [launcher, '--pilot', '--exact-head'], {
+        cwd: root,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LAUX_EXPECTED_HEAD: requestedHead },
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+    const stale = run('b'.repeat(40));
+    assert.ifError(stale.error);
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /matching the checked-out revision/);
+    const current = run(head);
+    assert.ifError(current.error);
+    assert.equal(current.status, 1);
+    const report = await readAttemptReport(attempts);
+    assert.equal(report.sourceBase, head);
+    assert.equal(report.expectedDigest, 'd'.repeat(64));
+  }
+);
+
 for (const [name, terminate, exitCode, diagnostic] of [
   ['worker exits nonzero', 'process.exitCode = 7;', 7, /code 7/],
   ['worker terminates by signal', "process.kill(process.pid, 'SIGTERM');", 1, /signal: SIGTERM/],

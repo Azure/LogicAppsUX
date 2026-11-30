@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { access } from 'node:fs/promises';
@@ -5,7 +6,6 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { spawn } from 'node:child_process';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sandboxExecutable = '/usr/bin/sandbox-exec';
@@ -52,6 +52,10 @@ const parseLauncherArgs = (argv) => {
       values.pilot = true;
       continue;
     }
+    if (token === '--exact-head' && !values.exactHead) {
+      values.exactHead = true;
+      continue;
+    }
     throw new Error(`Unexpected argument "${token}".`);
   }
   return values;
@@ -69,7 +73,25 @@ const createScope = (inventory, pilotMode) => {
   };
 };
 
-const createInitialReport = async (pilotMode, attemptId) => {
+const resolveArtifact = async (exactHead) => {
+  if (!exactHead) {
+    return { expectedDigest, sourceBase };
+  }
+  const head = process.env.LAUX_EXPECTED_HEAD;
+  if (
+    !head ||
+    !/^[0-9a-f]{40}$/.test(head) ||
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim() !== head
+  ) {
+    throw new Error('Exact-head replay requires a full LAUX_EXPECTED_HEAD matching the checked-out revision.');
+  }
+  // This digest pins the validated job output for replay; it is not proof of who built it.
+  const { snapshotDirectory } = await import('./designer-runtime.mjs');
+  const { manifestDigest } = await snapshotDirectory(join(root, '.ephemeral-site'));
+  return { expectedDigest: manifestDigest, sourceBase: head };
+};
+
+const createInitialReport = async (pilotMode, attemptId, artifact) => {
   const inventory = JSON.parse(await readFile(join(root, 'accessibility-pilot', 'journey-inventory.json'), 'utf8'));
   const scope = createScope(inventory, pilotMode);
   const requiredSet = new Set(scope.requiredJourneyIds);
@@ -77,8 +99,7 @@ const createInitialReport = async (pilotMode, attemptId) => {
     attemptId,
     status: 'in_progress',
     startedAt: new Date().toISOString(),
-    expectedDigest,
-    sourceBase,
+    ...artifact,
     scope,
     controls,
     fixtureSmoke: [],
@@ -176,12 +197,13 @@ const waitForChild = (child) =>
 const run = async () => {
   const parsedArgs = parseLauncherArgs(process.argv.slice(2));
   await access(sandboxExecutable, fsConstants.X_OK);
+  const artifact = await resolveArtifact(parsedArgs.exactHead);
   await mkdir(attemptRoot, { recursive: true });
   const attempt = await mkdtemp(join(attemptRoot, 'attempt-'));
   const reportPath = join(attempt, 'runtime-report.json');
   const workerPath = join(root, 'scripts', 'accessibility-pilot', 'designer-runtime.mjs');
   const launcherToken = randomUUID();
-  const initial = await createInitialReport(parsedArgs.pilot, basename(attempt));
+  const initial = await createInitialReport(parsedArgs.pilot, basename(attempt), artifact);
   await writeReport(reportPath, initial);
 
   console.log(`Designer replay artifacts: ${relative(root, attempt)}`);
@@ -212,9 +234,9 @@ const run = async () => {
         '--report',
         reportPath,
         '--digest',
-        expectedDigest,
+        artifact.expectedDigest,
         '--source-base',
-        sourceBase,
+        artifact.sourceBase,
         '--origin',
         fixedOrigin,
         ...(parsedArgs.pilot ? ['--pilot'] : []),

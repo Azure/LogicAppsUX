@@ -20,16 +20,18 @@ node --test scripts/accessibility-pilot/report.test.mjs
 
 ## Inactive Actions wiring templates
 
-The [producer](workflows/laux-accessibility-producer.template.yml) and [consumer](workflows/laux-accessibility-consumer.template.yml) are outside `.github/workflows/`, and their jobs are disabled. The producer shows how to check out and verify the exact head of a same-repository PR authored by `@takyyon`. It can only run the synthetic self-tests, which leave all five Designer journeys `not_run`.
+The [producer](workflows/laux-accessibility-producer.template.yml) and [consumer](workflows/laux-accessibility-consumer.template.yml) are outside `.github/workflows/`, and their jobs are disabled. The producer shows how to check out the exact head of a first-attempt, same-repository PR by `@takyyon` targeting `main`, build and validate a fresh site, and replay those bytes. It records that revision and compares the build output's manifest digest against the worker's in-memory snapshot before opening Chromium. This comparison checks the bytes used for replay; it does not authenticate the builder. The fixed historical pin is not reused or overwritten.
 
 The consumer uses GitHub metadata to reject stale heads and missing or ambiguous run-to-PR associations. Matching metadata does not validate any report. No path uploads, downloads, or accepts an artifact, calls Otto, or posts to a PR.
 
-Do not register the templates until the base-branch, draft, actor and rerun rules are settled. Hosted product replay also needs proof of exact-head build provenance and process-level network denial. GitHub's [artifact API](https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts) associates an artifact with a run, not a run attempt; the name is not proof of that association. Keep artifact ingestion disabled until the attempt can be verified independently.
+GitHub's [artifact API](https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts) associates an artifact with a run, not an attempt. Before activation, a fresh runner using an independently pinned reusable signer must attest the report without checking out or running PR code. After `gh attestation verify` over the report bytes, the consumer must match the signed run ID and attempt, source and signer identities, and GitHub's synthetic merge commit. The merge commit's second parent must be the exact head built by the producer. Keep the result `not linked` when GitHub records no direct PR association or verification fails; never fall back to a commit-to-PR search.
+
+The provenance check is implemented and unit-tested, but artifact selection, the signer and consumer wiring, and live PR verification are not enabled. The dedicated Otto receiver is published but has no registered runtime trigger; callback lookup returned 404. No callback secret is configured by these templates. Once the receiver is available, only the trusted consumer may use `OTTO_A11Y_REPORT_URL`; rotate the dedicated SAS and remove or replace the secret after the pilot.
 
 Run the metadata checks locally against mocked GitHub responses:
 
 ```bash
-node --test scripts/accessibility-pilot/actions-metadata-preflight.test.mjs
+node --test scripts/accessibility-pilot/actions-{metadata-preflight,attestation}.test.mjs
 ```
 
 ## Prepare the Designer fixtures
@@ -63,7 +65,7 @@ node scripts/accessibility-pilot/designer-replay.mjs
 node scripts/accessibility-pilot/designer-replay.mjs --pilot
 ```
 
-This separate command accepts only the previously verified `.ephemeral-site` bytes. It checks the pinned manifest digest before launching Chromium and does not trust a digest generated from the current directory. If your build differs, the command stops; do not replace the digest to make a different build run.
+In its default mode this command accepts only the historically pinned `.ephemeral-site` bytes. If your build differs, it stops; do not replace the historical digest. The disabled producer's explicit `--exact-head` mode is for its own freshly built and validated job output, not for authenticating a local directory or accepting third-party artifacts.
 
 The launcher denies process network access. Chromium runs offline in fresh contexts, blocks service workers and WebSockets, and serves only exact static-file requests at a reserved `.invalid` origin. It does not use a running server or a signed-in browser profile. `navigator.onLine` reports `true` so TanStack Query can run the local startup query; network access stays disabled.
 

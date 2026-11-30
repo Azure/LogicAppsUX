@@ -7,26 +7,29 @@ on:
 permissions: {}
 
 jobs:
-  synthetic-smoke-template:
+  designer-replay-template:
     # Even if copied to .github/workflows, do not schedule a runner while activation gates are open.
     if: >-
       false &&
       github.repository == 'Azure/LogicAppsUX' &&
+      github.actor == 'takyyon' &&
+      github.run_attempt == 1 &&
+      github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.user.login == 'takyyon' &&
       github.event.pull_request.base.repo.id == github.event.repository.id &&
       github.event.pull_request.head.repo.id == github.event.repository.id
-    name: Synthetic smoke only (no Designer coverage)
-    runs-on: ubuntu-latest
+    name: Offline exact-head Designer replay (template only)
+    runs-on: macos-15
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
-      - name: Verify exact checked-out head before smoke
+      - name: Verify exact checked-out head and replay prerequisite
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -35,19 +38,26 @@ jobs:
             echo "::error::Checkout does not match the exact PR head."
             exit 1
           fi
+          test -x /usr/bin/sandbox-exec
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
           package-manager-cache: false
 
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
 
-      - name: Install dependencies (no cache)
-        run: pnpm install --frozen-lockfile --strict-peer-dependencies
+      - name: Install dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile --strict-peer-dependencies
+          pnpm exec playwright install chromium
 
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Build and validate the credential-free preview
+        run: |
+          NODE_OPTIONS=--max-old-space-size=4096 pnpm turbo run build:ephemeral --filter=standalone --concurrency=1
+          python3 -B scripts/ephemeral/validate.py --directory apps/Standalone/dist .ephemeral-site
 
-      - name: Run synthetic self-tests
-        run: pnpm run test:e2e:accessibility-pilot
+      - name: Replay the validated job output
+        env:
+          LAUX_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/accessibility-pilot/designer-replay.mjs --pilot --exact-head
