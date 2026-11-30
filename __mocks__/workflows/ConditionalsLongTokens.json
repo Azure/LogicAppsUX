@@ -1,0 +1,74 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "actions": {
+      "Condition": {
+        "actions": {},
+        "else": {
+          "actions": {}
+        },
+        "expression": {
+          "or": [
+            {
+              "equals": ["@variables('forTestTooLongcharactorParameter')", "@variables('paramJI3C001h04-ProcUpTime')"]
+            },
+            {
+              "greater": ["@variables('forTestTooLongcharactorParameter')", "short"]
+            },
+            {
+              "and": [
+                {
+                  "lessOrEquals": ["@variables('ExecutionDate')", "@variables('paramJI3C001h04-ProcUpTime')"]
+                },
+                {
+                  "greaterOrEquals": ["@variables('ExecutionDate')", "@variables('paramJI3C001h04-ProcDwTime')"]
+                },
+                {
+                  "or": [
+                    {
+                      "not": {
+                        "equals": ["@variables('forTestTooLongcharactorParameter')", "@variables('paramJI3C001h04-ProcDwTime')"]
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "equals": ["@variables('ForceExec')", true]
+            }
+          ]
+        },
+        "runAfter": {
+          "Initialize_variables": ["Succeeded"]
+        },
+        "type": "If"
+      },
+      "Initialize_variables": {
+        "inputs": {
+          "variables": [
+            { "name": "forTestTooLongcharactorParameter", "type": "string", "value": "a" },
+            { "name": "paramJI3C001h04-ProcUpTime", "type": "string", "value": "b" },
+            { "name": "paramJI3C001h04-ProcDwTime", "type": "string", "value": "c" },
+            { "name": "ExecutionDate", "type": "string", "value": "d" },
+            { "name": "ForceExec", "type": "boolean", "value": false }
+          ]
+        },
+        "runAfter": {},
+        "type": "InitializeVariable"
+      }
+    },
+    "contentVersion": "1.0.0.0",
+    "outputs": {},
+    "triggers": {
+      "Recurrence": {
+        "recurrence": {
+          "frequency": "Month",
+          "interval": 1
+        },
+        "type": "Recurrence"
+      }
+    }
+  },
+  "kind": "Stateful"
+}
