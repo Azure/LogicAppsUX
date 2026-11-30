@@ -1,5 +1,9 @@
 import { makeStyles, mergeClasses, shorthands, tokens } from '@fluentui/react-components';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useIntl } from 'react-intl';
+
+const KEYBOARD_RESIZE_STEP = 20;
+const KEYBOARD_RESIZE_LARGE_STEP = 100;
 
 const useStyles = makeStyles({
   resizer: {
@@ -15,6 +19,12 @@ const useStyles = makeStyles({
 
     ':hover': {
       borderLeftWidth: '4px',
+    },
+
+    ':focus-visible': {
+      borderLeftWidth: '4px',
+      borderLeftColor: tokens.colorStrokeFocus2,
+      outlineStyle: 'none',
     },
   },
 
@@ -33,7 +43,10 @@ interface PanelResizerProps {
 export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
   const { minWidth = 400, updatePanelWidth, panelRef } = props;
   const styles = useStyles();
+  const intl = useIntl();
+  const resizerRef = useRef<HTMLDivElement>(null);
   const [isResizing, setIsResizing] = useState(false);
+  const [currentWidth, setCurrentWidth] = useState<number>();
   const startResizing = useCallback(() => setIsResizing(true), []);
   const stopResizing = useCallback(() => setIsResizing(false), []);
   const animationFrame = useRef<number>(0);
@@ -71,9 +84,45 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
       window.removeEventListener('mouseup', stopResizing);
     };
   }, [resize, stopResizing]);
+  const getPanelWidth = useCallback(
+    () => Math.round((panelRef?.current ?? resizerRef.current?.parentElement)?.getBoundingClientRect().width ?? minWidth),
+    [panelRef, minWidth]
+  );
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const step = e.shiftKey ? KEYBOARD_RESIZE_LARGE_STEP : KEYBOARD_RESIZE_STEP;
+      // The resizer sits on the panel's left edge, so moving it left widens the panel.
+      const delta = e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0;
+      if (delta === 0) {
+        return;
+      }
+      e.preventDefault();
+      const newWidth = Math.min(Math.max(getPanelWidth() + delta, minWidth), window.innerWidth);
+      setCurrentWidth(newWidth);
+      updatePanelWidth(`${newWidth}px`);
+    },
+    [getPanelWidth, minWidth, updatePanelWidth]
+  );
+
+  const resizeLabel = intl.formatMessage({
+    defaultMessage: 'Resize panel',
+    id: 'dl6Xzr',
+    description: 'Accessible label for the handle that resizes the side panel',
+  });
+
   return (
     <div
+      ref={resizerRef}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={resizeLabel}
+      aria-valuemin={minWidth}
+      aria-valuenow={currentWidth ?? minWidth}
+      tabIndex={0}
       className={mergeClasses(styles.resizer, isResizing && styles.resizerActive)}
+      onFocus={() => setCurrentWidth(getPanelWidth())}
+      onKeyDown={handleKeyDown}
       onMouseDown={(e: React.MouseEvent<HTMLDivElement>) => {
         e.preventDefault();
         startResizing();

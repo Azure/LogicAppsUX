@@ -1,11 +1,22 @@
 @import (reference) "../variables.less";
 
-@querybuilder-operator-min-width: 72px;
-@querybuilder-operand-min-width: 64px;
+// Wide enough for the longest operator label ("not starts with") so operators never truncate.
+@querybuilder-operator-min-width: 116px;
+// Leaves room for a token's icon, delete button and several characters of its name.
+@querybuilder-operand-min-width: 96px;
 
-// Panels clip horizontal overflow, so deep nesting in a narrow panel scrolls here instead.
+// Panels clip horizontal overflow, so very deep nesting in a narrow panel scrolls here instead.
 .msla-querybuilder-container {
   overflow-x: auto;
+
+  // Keep the scrollbar visible (macOS hides overlay scrollbars) so off-screen controls are discoverable.
+  &::-webkit-scrollbar {
+    height: 8px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background-color: rgba(128, 128, 128, 0.5);
+    border-radius: 4px;
+  }
 }
 
 .msla-querybuilder-group-dropdown-container {
@@ -16,6 +27,7 @@
   min-height: 32px;
   display: flex;
   align-items: center;
+  min-width: min-content;
   &.showBorder {
     margin-left: 35px;
     border-left: 1px solid @brandColor;
@@ -31,19 +43,30 @@
   .msla-querybuilder-row-content {
     flex: 1;
     width: 100%;
-    display: grid;
-    // Fixed track minimums (instead of content-based ones) let long tokens truncate rather than
-    // squeezing the operator dropdown down to nothing.
-    grid-template-columns:
-      minmax(@querybuilder-operand-min-width, 1.5fr) minmax(@querybuilder-operator-min-width, 1fr)
-      minmax(@querybuilder-operand-min-width, 1.5fr);
+    // Operand, operator, operand share the row 1.5 : 1 : 1.5. Fixed minimums (instead of
+    // content-based ones) keep long tokens from squeezing the operator; when a row is too narrow
+    // for all three minimums, the second operand wraps onto its own line instead of shrinking.
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 4px;
     align-items: center;
+    > * {
+      flex: 1.5 1 0;
+      min-width: @querybuilder-operand-min-width;
+      // Ignore token/label text when sizing, so only the minimums above (not long token names)
+      // set how wide a row, and therefore its group, needs to be.
+      contain: inline-size;
+    }
+    > .msla-querybuilder-row-dropdown-container {
+      flex: 1 1 0;
+      min-width: @querybuilder-operator-min-width;
+    }
     .msla-querybuilder-row-value-input {
       width: 100%;
       border-radius: 2px;
       position: relative;
       // Include token padding in its width so a truncated token stays inside the operand box.
-      [data-automation-id^="msla-token "] {
+      .msla-token-wrapper {
         box-sizing: border-box;
       }
       .editor-input {
@@ -97,16 +120,25 @@
     }
     .msla-querybuilder-row-dropdown-container {
       border-radius: 4px;
+      // The shared dropdown's flexible-width wrapper clips its overflow, which cuts off the
+      // combobox's top border; the column minimum already keeps it from overflowing the row.
+      > div {
+        overflow: visible;
+      }
     }
   }
 }
 
 // Groups fill the available width (and grow with the panel) instead of using a fixed width.
+// Panel content caps every descendant at `max-width: 100%`; an explicit `min-width: min-content`
+// wins over that cap, so each group (and its background) grows to fit nested content that needs
+// more room instead of letting it spill past the group's edge.
 .msla-querybuilder-group-container {
   border-left: 1px solid @brandColor;
   margin-left: 35px;
   display: flex;
   align-items: center;
+  min-width: min-content;
 
   &.firstGroup {
     margin-left: 0px;
@@ -123,6 +155,7 @@
     background-color: @scopev2-background-color;
     display: inherit;
     flex: 1;
+    min-width: min-content;
     align-items: center;
     position: relative;
     margin: 5px 0px;
@@ -142,6 +175,7 @@
     .msla-querybuilder-row-section {
       display: block;
       flex: 1;
+      min-width: min-content;
     }
 
     .msla-querybuilder-group-checkbox {

@@ -262,6 +262,7 @@ export const InputToken: React.FC<InputTokenProps> = ({ value, brandColor, icon,
   return (
     <span
       className={mergeClasses(
+        'msla-token-wrapper',
         styles.tokenWrapper,
         isClickable && styles.tokenWrapperClickable,
         isSelected && hasFocus && styles.tokenWrapperSelected

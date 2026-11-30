@@ -14,10 +14,16 @@ const stylesheet = readFileSync(resolve(__dirname, '../querybuilder.less'), 'utf
 const resolveLessVariables = (value: string): string =>
   value.replace(/@([\w-]+)/g, (match, name) => stylesheet.match(new RegExp(`@${name}:\\s*([^;]+);`))?.[1].trim() ?? match);
 
-const getRowGridTracks = (): string[] => {
-  const declaration = stylesheet.match(/\.msla-querybuilder-row-content\s*\{[^}]*?grid-template-columns:\s*([^;]+);/)?.[1];
-  expect(declaration).toBeDefined();
-  return resolveLessVariables(declaration ?? '').match(/minmax\([^)]*\)|\S+/g) ?? [];
+const getRowContentBlock = (): string => {
+  const block = stylesheet.match(/\.msla-querybuilder-row-content\s*\{([\s\S]*?)\.msla-querybuilder-row-value-input/)?.[1];
+  expect(block).toBeDefined();
+  return block ?? '';
+};
+
+const getMinWidth = (block: string, selector: string): number => {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const value = block.match(new RegExp(`${escaped}\\s*\\{[^}]*?min-width:\\s*([^;]+);`))?.[1];
+  return Number.parseFloat(resolveLessVariables(value ?? ''));
 };
 
 const createTokenSegment = (title: string): ValueSegment[] => [
@@ -35,20 +41,15 @@ describe('Query builder layout', () => {
       expect(stylesheet).not.toMatch(/(?:^|[\s;{])(?:min-)?width:\s*550px/);
     });
 
-    it('gives every row column a fixed, non-zero minimum so long operands cannot collapse the operator', () => {
-      const tracks = getRowGridTracks();
+    it('gives operands and the operator fixed minimums so long operands cannot collapse the operator', () => {
+      const block = getRowContentBlock();
 
-      expect(tracks).toHaveLength(3);
-      const minimums = tracks.map((track) => {
-        const match = track.match(/^minmax\((\d+)px,\s*[\d.]+fr\)$/);
-        expect(match, `track "${track}" should be minmax(<px>, <fr>)`).not.toBeNull();
-        return Number(match?.[1]);
-      });
+      expect(getMinWidth(block, '> *')).toBeGreaterThan(0);
+      expect(getMinWidth(block, '> .msla-querybuilder-row-dropdown-container')).toBeGreaterThanOrEqual(104);
+    });
 
-      const [operand1Min, operatorMin, operand2Min] = minimums;
-      expect(operand1Min).toBeGreaterThan(0);
-      expect(operand2Min).toBeGreaterThan(0);
-      expect(operatorMin).toBeGreaterThanOrEqual(64);
+    it('wraps operands onto a new line instead of squeezing them when a row is too narrow', () => {
+      expect(getRowContentBlock()).toMatch(/flex-wrap:\s*wrap/);
     });
 
     it('scrolls horizontally inside the query builder instead of relying on the panel', () => {
@@ -93,6 +94,7 @@ describe('Query builder layout', () => {
         expect(columns[0].querySelector('.msla-querybuilder-row-value-input')).not.toBeNull();
         expect(columns[1]).toHaveClass('msla-querybuilder-row-dropdown-container');
         expect(columns[1].querySelector('[role="combobox"]')).not.toBeNull();
+        expect((columns[1] as HTMLElement).style.minWidth).toBe('');
         expect(columns[2].querySelector('.msla-querybuilder-row-value-input')).not.toBeNull();
       });
     });
@@ -105,12 +107,10 @@ describe('Query builder layout', () => {
       operators.forEach((operator) => expect(operator).not.toBeDisabled());
     });
 
-    it('renders operand tokens with the automation id the stylesheet uses to size them', () => {
+    it('renders operand tokens with the class the stylesheet uses to size them', () => {
       const { container } = renderLongTokenConditions();
-      const tokenSelector = stylesheet.match(/(\[data-automation-id\^="msla-token "\])\s*\{/)?.[1];
-
-      expect(tokenSelector).toBeDefined();
-      const tokens = container.querySelectorAll(`.msla-querybuilder-row-value-input ${tokenSelector}`);
+      expect(stylesheet).toMatch(/\.msla-token-wrapper\s*\{\s*box-sizing:\s*border-box/);
+      const tokens = container.querySelectorAll('.msla-querybuilder-row-value-input .msla-token-wrapper');
       expect(tokens).toHaveLength(5);
       expect(Array.from(tokens).map((token) => token.textContent)).toEqual(
         expect.arrayContaining([expect.stringContaining(longTokenName)])

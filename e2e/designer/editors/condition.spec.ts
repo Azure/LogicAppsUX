@@ -22,20 +22,50 @@ test(
 );
 
 // Regression coverage for ICM 21000002611615: long token names collapsed the operator dropdown.
-const OPERATOR_MIN_WIDTH = 72;
+const OPERATOR_MIN_WIDTH = 116;
 
-const measureConditionRows = (page: Page) =>
-  page.evaluate(() =>
-    Array.from(document.querySelectorAll('.msla-querybuilder-row-content')).map((row) => {
+const measureConditionLayout = (page: Page) =>
+  page.evaluate(() => ({
+    rows: Array.from(document.querySelectorAll('.msla-querybuilder-row-content')).map((row) => {
       const columns = Array.from(row.children).map((column) => column.getBoundingClientRect());
-      const tokenOverflow = Array.from(row.querySelectorAll('[data-automation-id^="msla-token "]')).map((token) => {
+      const operator = row.querySelector<HTMLInputElement>('.msla-querybuilder-row-dropdown-container input');
+      const tokenOverflow = Array.from(row.querySelectorAll('.msla-token-wrapper')).map((token) => {
         const tokenRect = token.getBoundingClientRect();
-        const operand = columns.find((column) => tokenRect.left >= column.left - 1 && tokenRect.left <= column.right);
+        const centerY = tokenRect.top + tokenRect.height / 2;
+        const operand = columns.find(
+          (column) =>
+            centerY >= column.top && centerY <= column.bottom && tokenRect.left >= column.left - 1 && tokenRect.left <= column.right
+        );
         return operand ? tokenRect.right - operand.right : Number.POSITIVE_INFINITY;
       });
-      return { rowWidth: row.getBoundingClientRect().width, operatorWidth: columns[1]?.width ?? 0, tokenOverflow };
-    })
-  );
+      return {
+        rowWidth: row.getBoundingClientRect().width,
+        operatorWidth: columns[1]?.width ?? 0,
+        operatorTruncated: operator ? operator.scrollWidth > operator.clientWidth : true,
+        tokenOverflow,
+      };
+    }),
+    // How far any descendant pokes out past the right edge of its nested group's background.
+    groupSpill: Array.from(document.querySelectorAll('.msla-querybuilder-group-content:not(.firstGroup):not(.collapsed)')).map(
+      (group) =>
+        Math.max(...Array.from(group.querySelectorAll('*')).map((child) => child.getBoundingClientRect().right)) -
+        group.getBoundingClientRect().right
+    ),
+  }));
+
+const expectUsableConditionLayout = async (page: Page) => {
+  const { rows, groupSpill } = await measureConditionLayout(page);
+  for (const row of rows) {
+    expect(row.operatorWidth).toBeGreaterThanOrEqual(OPERATOR_MIN_WIDTH);
+    expect(row.operatorTruncated).toBe(false);
+    for (const overflow of row.tokenOverflow) {
+      expect(overflow).toBeLessThanOrEqual(1);
+    }
+  }
+  for (const spill of groupSpill) {
+    expect(spill).toBeLessThanOrEqual(1);
+  }
+};
 
 const openLongTokenCondition = async (page: Page) => {
   await page.goto('/');
@@ -51,58 +81,49 @@ test(
   },
   async ({ page }) => {
     await openLongTokenCondition(page);
-
-    const rows = await measureConditionRows(page);
-    for (const row of rows) {
-      expect(row.operatorWidth).toBeGreaterThanOrEqual(OPERATOR_MIN_WIDTH);
-      for (const overflow of row.tokenOverflow) {
-        expect(overflow).toBeLessThanOrEqual(1);
-      }
-    }
+    await expectUsableConditionLayout(page);
 
     // Both operands of the first row are long tokens; the operator must still be selectable.
     const firstOperator = page.locator('.msla-querybuilder-row-dropdown-container').first().getByRole('combobox');
     await expect(firstOperator).toHaveValue('=');
     await firstOperator.click();
-    await page.getByRole('option', { name: '≠', exact: true }).click();
-    await expect(firstOperator).toHaveValue('≠');
-
-    // Deeply nested rows scroll inside the query builder rather than being clipped by the panel.
-    const scroll = await page
-      .locator('.msla-querybuilder-container')
-      .evaluate((element) => ({ overflowX: getComputedStyle(element).overflowX }));
-    expect(scroll.overflowX).toBe('auto');
+    await page.getByRole('option', { name: 'not starts with', exact: true }).click();
+    await expect(firstOperator).toHaveValue('not starts with');
+    await expectUsableConditionLayout(page);
   }
 );
 
 test(
-  'condition editor grows when the panel is widened',
+  'condition editor resizes with the panel',
   {
     tag: '@mock',
   },
   async ({ page }) => {
     await openLongTokenCondition(page);
-    const [before] = await measureConditionRows(page);
+    const before = (await measureConditionLayout(page)).rows[0];
 
-    const resizer = await page.evaluate(() => {
-      const handle = Array.from(document.querySelectorAll('.msla-panel-container > div')).find(
-        (element) => getComputedStyle(element).cursor === 'col-resize'
-      );
-      const rect = handle?.getBoundingClientRect();
-      return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
-    });
-    expect(resizer).not.toBeNull();
-    if (!resizer) {
+    const resizer = page.getByRole('separator', { name: 'Resize panel' });
+    const handle = await resizer.boundingBox();
+    expect(handle).not.toBeNull();
+    if (!handle) {
       return;
     }
-
-    await page.mouse.move(resizer.x, resizer.y);
+    const x = handle.x + handle.width / 2;
+    const y = handle.y + handle.height / 2;
+    await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(resizer.x - 300, resizer.y, { steps: 10 });
+    await page.mouse.move(x - 300, y, { steps: 10 });
     await page.mouse.up();
 
-    await expect.poll(async () => (await measureConditionRows(page))[0].rowWidth).toBeGreaterThan(before.rowWidth + 200);
-    const [after] = await measureConditionRows(page);
-    expect(after.operatorWidth).toBeGreaterThanOrEqual(before.operatorWidth);
+    await expect.poll(async () => (await measureConditionLayout(page)).rows[0].rowWidth).toBeGreaterThan(before.rowWidth + 200);
+    await expectUsableConditionLayout(page);
+
+    // Shrink to the minimum width with the keyboard; the layout must stay usable.
+    await resizer.focus();
+    for (let i = 0; i < 10; i++) {
+      await resizer.press('Shift+ArrowRight');
+    }
+    await expect(resizer).toHaveAttribute('aria-valuenow', '400');
+    await expectUsableConditionLayout(page);
   }
 );

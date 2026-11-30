@@ -114,10 +114,13 @@ export const TokenPickerButton = ({
 
   useEffect(() => {
     window.addEventListener('resize', updatePosition);
+    // Capture scrolls from any container (e.g. a horizontally scrolling query builder), since the button is position: fixed.
+    window.addEventListener('scroll', updatePosition, true);
     panel?.addEventListener('scroll', updatePosition);
 
     return () => {
       window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
       panel?.removeEventListener('scroll', updatePosition);
     };
   }, [editor, updatePosition, panel]);
