@@ -60,6 +60,17 @@ const measureConditionLayout = (page: Page) =>
         operatorTruncated: !operatorInput || operatorInput.scrollWidth > operatorInput.clientWidth,
         operatorClipped: !operatorBox || isClipped(operatorBox, row),
         tokenOverflow: Array.from(row.querySelectorAll('.msla-token-wrapper')).map((token) => overflowPastOperand(token, columns)),
+        // For a token truncated to fill its editor, the gap to the editor's left and right edges should match.
+        truncatedTokenGapDifference: Array.from(row.querySelectorAll('.msla-token-wrapper'))
+          .filter((token) => {
+            const title = Array.from(token.children).find((child) => child.tagName === 'DIV' && child.textContent);
+            return !!title && title.scrollWidth > title.clientWidth;
+          })
+          .map((token) => {
+            const editor = token.closest('.editor-input')?.getBoundingClientRect();
+            const tokenBox = token.getBoundingClientRect();
+            return editor ? Math.abs(tokenBox.left - editor.left - (editor.right - tokenBox.right)) : Number.POSITIVE_INFINITY;
+          }),
       };
     });
 
@@ -81,6 +92,9 @@ const expectUsableConditionLayout = async (page: Page) => {
     expect(row.operatorClipped).toBe(false);
     for (const overflow of row.tokenOverflow) {
       expect(overflow).toBeLessThanOrEqual(1);
+    }
+    for (const difference of row.truncatedTokenGapDifference) {
+      expect(difference).toBeLessThanOrEqual(1);
     }
   }
   for (const spill of groupSpill) {
