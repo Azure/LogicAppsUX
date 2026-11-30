@@ -51,10 +51,18 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
   const intl = useIntl();
   const resizerRef = useRef<HTMLDivElement>(null);
   const [isResizing, setIsResizing] = useState(false);
-  const [currentWidth, setCurrentWidth] = useState<number>();
+  const [currentWidth, setCurrentWidth] = useState(minWidth);
   const startResizing = useCallback(() => setIsResizing(true), []);
   const stopResizing = useCallback(() => setIsResizing(false), []);
   const animationFrame = useRef<number>(0);
+
+  const applyWidth = useCallback(
+    (width: number) => {
+      setCurrentWidth(Math.round(width));
+      updatePanelWidth(`${width}px`);
+    },
+    [updatePanelWidth]
+  );
 
   const resize = useCallback(
     (e: MouseEvent) => {
@@ -67,18 +75,14 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
       if (panelRef?.current) {
         const panelRefRect = panelRef.current.getBoundingClientRect();
         // Calculate width as the distance from the mouse to the container's right edge
-        const newWidth = Math.max(panelRefRect.right - clientX, minWidth);
-        setCurrentWidth(Math.round(newWidth));
-        updatePanelWidth(`${newWidth}px`);
+        applyWidth(Math.max(panelRefRect.right - clientX, minWidth));
       } else {
         animationFrame.current = requestAnimationFrame(() => {
-          const newWidth = Math.max(window.innerWidth - clientX, minWidth);
-          setCurrentWidth(Math.round(newWidth));
-          updatePanelWidth(`${newWidth.toString()}px`);
+          applyWidth(Math.max(window.innerWidth - clientX, minWidth));
         });
       }
     },
-    [isResizing, minWidth, panelRef, updatePanelWidth]
+    [isResizing, minWidth, panelRef, applyWidth]
   );
 
   useEffect(() => {
@@ -91,6 +95,7 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
       window.removeEventListener('mouseup', stopResizing);
     };
   }, [resize, stopResizing]);
+
   const getPanelWidth = useCallback(
     () => Math.max(Math.round((panelRef?.current ?? resizerRef.current?.parentElement)?.getBoundingClientRect().width ?? 0), minWidth),
     [panelRef, minWidth]
@@ -108,11 +113,9 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
       }
       e.preventDefault();
       const step = e.shiftKey ? KEYBOARD_RESIZE_LARGE_STEP : KEYBOARD_RESIZE_STEP;
-      const newWidth = Math.min(Math.max(getPanelWidth() + direction * step, minWidth), window.innerWidth);
-      setCurrentWidth(newWidth);
-      updatePanelWidth(`${newWidth}px`);
+      applyWidth(Math.min(Math.max(getPanelWidth() + direction * step, minWidth), window.innerWidth));
     },
-    [getPanelWidth, minWidth, updatePanelWidth]
+    [getPanelWidth, minWidth, applyWidth]
   );
 
   const resizeLabel = intl.formatMessage({
@@ -129,7 +132,7 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
       aria-label={resizeLabel}
       aria-valuemin={minWidth}
       aria-valuemax={Math.max(window.innerWidth, minWidth)}
-      aria-valuenow={currentWidth ?? minWidth}
+      aria-valuenow={currentWidth}
       tabIndex={0}
       className={mergeClasses(styles.resizer, isResizing && styles.resizerActive)}
       onFocus={() => setCurrentWidth(getPanelWidth())}

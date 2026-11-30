@@ -25,45 +25,53 @@ test(
 const OPERATOR_MIN_WIDTH = 116;
 
 const measureConditionLayout = (page: Page) =>
-  page.evaluate(() => ({
-    rows: Array.from(document.querySelectorAll('.msla-querybuilder-row-content')).map((row) => {
-      const columns = Array.from(row.children).map((column) => column.getBoundingClientRect());
-      const operator = row.querySelector<HTMLInputElement>('.msla-querybuilder-row-dropdown-container input');
-      const tokenOverflow = Array.from(row.querySelectorAll('.msla-token-wrapper')).map((token) => {
-        const tokenRect = token.getBoundingClientRect();
-        const centerY = tokenRect.top + tokenRect.height / 2;
-        const operand = columns.find(
-          (column) =>
-            centerY >= column.top && centerY <= column.bottom && tokenRect.left >= column.left - 1 && tokenRect.left <= column.right
-        );
-        return operand ? tokenRect.right - operand.right : Number.POSITIVE_INFINITY;
-      });
-      // An ancestor that clips overflow must fully contain the operator, or part of its border is cut off.
-      const combobox = row.querySelector('.msla-querybuilder-row-dropdown-container [role="combobox"]')?.parentElement;
-      let operatorClipped = !combobox;
-      for (let ancestor = combobox?.parentElement; combobox && ancestor && ancestor !== row; ancestor = ancestor.parentElement) {
-        const box = combobox.getBoundingClientRect();
-        const clip = ancestor.getBoundingClientRect();
-        const clips = getComputedStyle(ancestor).overflow !== 'visible';
-        if (clips && (box.top < clip.top || box.bottom > clip.bottom || box.left < clip.left || box.right > clip.right)) {
-          operatorClipped = true;
+  page.evaluate(() => {
+    const isInside = (inner: DOMRect, outer: DOMRect) =>
+      inner.top >= outer.top && inner.bottom <= outer.bottom && inner.left >= outer.left && inner.right <= outer.right;
+
+    // True when an ancestor (below `stopAt`) that clips overflow cuts off part of `element`.
+    const isClipped = (element: Element, stopAt: Element) => {
+      const box = element.getBoundingClientRect();
+      for (let ancestor = element.parentElement; ancestor && ancestor !== stopAt; ancestor = ancestor.parentElement) {
+        if (getComputedStyle(ancestor).overflow !== 'visible' && !isInside(box, ancestor.getBoundingClientRect())) {
+          return true;
         }
       }
+      return false;
+    };
+
+    // How far a token extends past the right edge of the operand box it sits in.
+    const overflowPastOperand = (token: Element, operands: DOMRect[]) => {
+      const tokenBox = token.getBoundingClientRect();
+      const centerY = tokenBox.top + tokenBox.height / 2;
+      const operand = operands.find(
+        (box) => centerY >= box.top && centerY <= box.bottom && tokenBox.left >= box.left - 1 && tokenBox.left <= box.right
+      );
+      return operand ? tokenBox.right - operand.right : Number.POSITIVE_INFINITY;
+    };
+
+    const rows = Array.from(document.querySelectorAll('.msla-querybuilder-row-content')).map((row) => {
+      const columns = Array.from(row.children).map((column) => column.getBoundingClientRect());
+      const operatorInput = row.querySelector<HTMLInputElement>('.msla-querybuilder-row-dropdown-container [role="combobox"]');
+      const operatorBox = operatorInput?.parentElement;
       return {
         rowWidth: row.getBoundingClientRect().width,
-        operatorClipped,
         operatorWidth: columns[1]?.width ?? 0,
-        operatorTruncated: operator ? operator.scrollWidth > operator.clientWidth : true,
-        tokenOverflow,
+        operatorTruncated: !operatorInput || operatorInput.scrollWidth > operatorInput.clientWidth,
+        operatorClipped: !operatorBox || isClipped(operatorBox, row),
+        tokenOverflow: Array.from(row.querySelectorAll('.msla-token-wrapper')).map((token) => overflowPastOperand(token, columns)),
       };
-    }),
+    });
+
     // How far any descendant pokes out past the right edge of its nested group's background.
-    groupSpill: Array.from(document.querySelectorAll('.msla-querybuilder-group-content:not(.firstGroup):not(.collapsed)')).map(
+    const groupSpill = Array.from(document.querySelectorAll('.msla-querybuilder-group-content:not(.firstGroup):not(.collapsed)')).map(
       (group) =>
         Math.max(...Array.from(group.querySelectorAll('*')).map((child) => child.getBoundingClientRect().right)) -
         group.getBoundingClientRect().right
-    ),
-  }));
+    );
+
+    return { rows, groupSpill };
+  });
 
 const expectUsableConditionLayout = async (page: Page) => {
   const { rows, groupSpill } = await measureConditionLayout(page);
