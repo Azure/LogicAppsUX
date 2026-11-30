@@ -796,9 +796,9 @@ function testHttpDirectSelectorUsesRegisteredContainment() {
 function testRunAfterFocusedRoutePrecedesHttpRouting() {
   const mainStart = runE2eCliSource.indexOf('function main()');
   const runAfterRoute = runE2eCliSource.indexOf("if (process.argv.includes('--run-after-persistence-lifecycle'))", mainStart);
-  const httpSelector = runE2eCliSource.indexOf('const httpTimeoutSelector =', mainStart);
+  const httpRoute = runE2eCliSource.indexOf("if (process.argv.includes('--http-timeout-lifecycle'))", mainStart);
   assert.ok(mainStart >= 0 && runAfterRoute > mainStart, 'Expected the focused Run After route in main');
-  assert.ok(httpSelector > runAfterRoute, 'Focused Run After routing must execute before and outside HTTP selector routing');
+  assert.ok(httpRoute > runAfterRoute, 'Focused Run After routing must execute before and outside HTTP routing');
 }
 
 function testFailFastMissingFuncDiagnostics() {

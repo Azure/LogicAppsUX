@@ -1031,20 +1031,14 @@ async function main(): Promise<void> {
       assert.ok(!vscodeTestSource.includes("label: 'httpTimeoutComposeOriginal'"));
       assert.ok(!vscodeTestSource.includes('LA_E2E_CLI_INCLUDE_HTTP_TIMEOUT_COMPOSE_ORIGINAL'));
     });
-    await control('all public HTTP timeout flags dispatch through the canonical lifecycle runner', () => {
+    await control('only the canonical HTTP timeout flag dispatches through the lifecycle runner', () => {
       const runnerSource = fs.readFileSync(path.resolve(__dirname, '../../../scripts/run-e2e-cli.js'), 'utf8');
-      const selectorStart = runnerSource.indexOf('const httpTimeoutSelector = [');
-      const selectorEnd = runnerSource.indexOf('].find((selector) => process.argv.includes(selector));', selectorStart);
-      assert.ok(selectorStart >= 0 && selectorStart < selectorEnd);
-      const selectorSource = runnerSource.slice(selectorStart, selectorEnd);
-      for (const flag of [
-        '--http-timeout-lifecycle',
-        '--http-timeout-request-execution',
-        '--http-timeout-request-validation',
-        '--http-timeout-compose-original',
-      ]) {
-        assert.ok(selectorSource.includes(`'${flag}'`), `${flag} must remain a canonical lifecycle alias`);
-      }
+      assert.ok(runnerSource.includes("if (process.argv.includes('--http-timeout-lifecycle'))"));
+      assert.doesNotMatch(
+        runnerSource,
+        /--http-timeout-(?:request-execution|request-validation|compose-original)/,
+        'Removed HTTP timeout aliases must stay absent from the runner'
+      );
       assert.ok(
         runnerSource.includes(
           "requiresDirectFamilyWrapper(process.env) ? runDirectFamily('httpTimeoutLifecycle') : runHttpTimeoutLifecycle()"

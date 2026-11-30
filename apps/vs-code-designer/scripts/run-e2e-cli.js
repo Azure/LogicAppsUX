@@ -120,9 +120,6 @@ const directFamilySuiteIds = new Set([
 ]);
 const orderedEvidenceFlagEntries = [
   ['--http-timeout-lifecycle', 'httpTimeoutLifecycle'],
-  ['--http-timeout-request-execution', 'httpTimeoutLifecycle'],
-  ['--http-timeout-request-validation', 'httpTimeoutLifecycle'],
-  ['--http-timeout-compose-original', 'httpTimeoutLifecycle'],
   ['--workspace-artifact-regeneration', 'workspaceArtifactRegeneration'],
   ['--workspace-multi-root', 'workspaceMultiRoot'],
   ['--stateless-variables-lifecycle', 'statelessVariablesLifecycle'],
@@ -149,15 +146,9 @@ function main() {
       .catch(exitWithError);
     return;
   }
-  const httpTimeoutSelector = [
-    '--http-timeout-lifecycle',
-    '--http-timeout-request-execution',
-    '--http-timeout-request-validation',
-    '--http-timeout-compose-original',
-  ].find((selector) => process.argv.includes(selector));
-  if (httpTimeoutSelector) {
+  if (process.argv.includes('--http-timeout-lifecycle')) {
     if (process.argv.length !== 3) {
-      exitWithError(new Error(`${httpTimeoutSelector} is a focused create + reopen route; do not combine it with other flags.`));
+      exitWithError(new Error('--http-timeout-lifecycle is a focused create + reopen route; do not combine it with other flags.'));
       return;
     }
     const run = requiresDirectFamilyWrapper(process.env) ? runDirectFamily('httpTimeoutLifecycle') : runHttpTimeoutLifecycle();

@@ -985,45 +985,6 @@ export async function waitForWebviewFrameContext(
   );
 }
 
-export async function reacquireWebviewFrameContext(
-  cdp: CdpConnection,
-  options: { allTextIncludes: string[]; description: string; timeoutMs?: number }
-): Promise<number> {
-  const deadline = Date.now() + (options.timeoutMs ?? 15000);
-  let lastText = '';
-  while (Date.now() < deadline) {
-    for (const contextId of cdp.getExecutionContextIds()) {
-      const state = await getWebviewContextText(cdp, contextId).catch((error) => ({
-        ownText: '',
-        text: String(error),
-        visible: false,
-      }));
-      lastText = state.ownText || state.text;
-      if (state.visible && options.allTextIncludes.every((expected) => state.ownText.includes(expected))) {
-        return contextId;
-      }
-    }
-
-    await delay(Math.min(250, Math.max(0, deadline - Date.now())));
-  }
-
-  assert.fail(`Timed out reacquiring ${options.description}. Last text: ${lastText.slice(0, 1000)}`);
-}
-
-async function getWebviewContextText(cdp: CdpConnection, contextId: number): Promise<{ ownText: string; text: string; visible: boolean }> {
-  return cdp.evaluate<{ ownText: string; text: string; visible: boolean }>(
-    contextId,
-    `(() => {
-      const text = document.body?.innerText || document.body?.textContent || '';
-      return {
-        ownText: text.trim(),
-        text: text.trim(),
-        visible: document.visibilityState !== 'hidden' && document.hidden !== true,
-      };
-    })()`
-  );
-}
-
 async function fetchJson(url: string, timeoutMs: number): Promise<unknown> {
   return fetchWithTimeout(url, timeoutMs, async (response) => {
     if (!response.ok) {

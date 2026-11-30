@@ -58,7 +58,6 @@ import {
 } from './workspaceMultiRootWorkbench';
 import { contextMenuDom, workbenchDomFixture } from './workbenchDomFixture';
 import { getFieldState, selectRadioOption } from './cdpFormHelpers';
-import { closeOwnedUiDiagnosticWindow, matchesUiDiagnosticActivationRoot } from './workspaceMultiRootUiDiagnostic';
 import type { CdpConnection } from './cdpClient';
 import { createDiagnosticProducer } from '../../../scripts/e2e-cli-diagnostics';
 import { createPopulationDiagnostics } from './workspaceMultiRootPopulationDiagnostics';
@@ -201,38 +200,6 @@ test('multi-root unknown Azure picker captures on the same current CDP exactly o
     read.mock.restore();
     verify.mock.restore();
     restore();
-  }
-});
-
-test('UI-only Close Window refuses wrong ownership before sending a keyboard event', async () => {
-  let sends = 0;
-  const cdp = {
-    targetId: 'unit-owned-target',
-    evaluate: async () => ({ title: 'unrelated - Visual Studio Code', ready: true, roots: [] }),
-    send: async () => {
-      sends++;
-    },
-  } as unknown as CdpConnection;
-  await assert.rejects(
-    closeOwnedUiDiagnosticWindow(cdp, { workspaceFilePath: path.resolve('owned.code-workspace'), rootPaths: [] }),
-    /unowned diagnostic/
-  );
-  assert.equal(sends, 0);
-});
-
-test('UI-only activation root uses the full route physical Windows path normalization', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-activation-unit-'));
-  try {
-    const other = path.join(root, 'other');
-    fs.mkdirSync(other);
-    assert.equal(matchesUiDiagnosticActivationRoot(root, other), false);
-    assert.equal(matchesUiDiagnosticActivationRoot(root, root), true);
-    if (process.platform === 'win32') {
-      const driveCase = root.replace(/^([a-z]):/i, (_, drive: string) => `${drive.toLowerCase()}:`);
-      assert.equal(matchesUiDiagnosticActivationRoot(driveCase, root), true, 'd: and D: are the same owned native root');
-    }
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

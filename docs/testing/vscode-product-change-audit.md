@@ -1942,9 +1942,11 @@ developer/test tooling. Reordering `vscode-languageclient` does not upgrade it.
 The net manifest diff does not add activation events or user-facing contributions.
 
 **Only to pass tests/can tests adapt?** No runtime adaptation is needed for
-mechanical changes. Keep necessary test scripts; unrelated formatting/name churn
-can be restored for scope clarity. Lint-staged is a separate developer-workflow
-decision, not a test scenario requirement.
+mechanical changes. Keep necessary test scripts; unrelated formatting can be
+restored for scope clarity. `_isHybridLogiApp` and `_context` are retained
+because the root lint gate uses `argsIgnorePattern: '^_'`; they are not
+restorable name churn. Lint-staged is a separate developer-workflow decision,
+not a test scenario requirement.
 
 **Disposition:** Keep necessary tooling; minimize unrelated churn. The azureauth
 upgrade is E3, not mechanical.

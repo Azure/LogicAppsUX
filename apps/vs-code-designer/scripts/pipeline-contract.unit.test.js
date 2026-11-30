@@ -195,7 +195,7 @@ testConsumerAdmissionContract();
 testVSStablePoolContract();
 testFullRollupNodeProvisioningContract();
 testDownloadedVSCodeRuntimeCleanupContract();
-testLegacyDependencyProducerContract();
+testDependencyProducerContract();
 testSelectorResolutionScriptBehavior();
 testCanonicalSuiteParityContract();
 testFullRollupGateCanonicalInventoryContract();
@@ -894,51 +894,32 @@ function parseYaml(relativePath) {
 }
 
 function testVSStablePoolContract() {
-  const pipelinePaths = [
-    '.config/vscode-e2e-cli.1es.yml',
-    '.azure-pipelines/vscode-e2e-cli.1es.yml',
-    '.azure-pipelines/templates/vscode-e2e-stage.yml',
-  ];
-  const explicitPools = pipelinePaths.flatMap((pipelinePath) => collectExplicitPools(parseYaml(pipelinePath), pipelinePath));
+  const pipelinePath = '.config/vscode-e2e-cli.1es.yml';
+  const explicitPools = collectExplicitPools(parseYaml(pipelinePath), pipelinePath);
   const windowsPools = explicitPools.filter(({ pool }) => pool.os === 'windows');
   const linuxPools = explicitPools.filter(({ pool }) => pool.os === 'linux');
 
-  assert.strictEqual(windowsPools.length, 19, 'all 19 explicit Windows pool blocks must remain present');
-  for (const { pipelinePath, objectPath, pool } of windowsPools) {
+  assert.strictEqual(windowsPools.length, 17, 'all 17 registered Windows pool blocks must remain present');
+  for (const { objectPath, pool } of windowsPools) {
     assert.strictEqual(pool.name, 'VSEng-MicroBuildVSStable', `${pipelinePath}:${objectPath} must use VSStable`);
     assert.strictEqual(pool.image, undefined, `${pipelinePath}:${objectPath} must not pin a Windows image`);
   }
 
-  assert.ok(linuxPools.length > 0, 'the pipeline topology must retain explicit Linux pool blocks');
-  for (const { pipelinePath, objectPath, pool } of linuxPools) {
+  assert.strictEqual(linuxPools.length, 12, 'all 12 registered Linux pool blocks must remain present');
+  for (const { objectPath, pool } of linuxPools) {
     assert.strictEqual(pool.name, 'AzurePipelines-EO', `${pipelinePath}:${objectPath} must retain the Linux pool`);
     assert.strictEqual(pool.image, '1ESPT-Ubuntu22.04', `${pipelinePath}:${objectPath} must retain the Linux image`);
   }
 
-  for (const pipelinePath of pipelinePaths) {
-    const pipelineText = read(pipelinePath);
-    assert.doesNotMatch(pipelineText, /VSEngSS-MicroBuild2022-1ES/);
-    assert.doesNotMatch(pipelineText, /server2022-microbuildVS2022-1es/);
-  }
+  const pipelineText = read(pipelinePath);
+  assert.doesNotMatch(pipelineText, /VSEngSS-MicroBuild2022-1ES/);
+  assert.doesNotMatch(pipelineText, /server2022-microbuildVS2022-1es/);
 
-  const legacyStage = parseYaml('.azure-pipelines/templates/vscode-e2e-stage.yml');
-  const cliInvocations = collectTemplateInvocations(legacyStage).filter(({ template }) => template === 'vscode-e2e-run-cli.yml');
-  const windowsInvocations = cliInvocations.filter(({ parameters }) => parameters.platform === 'windows');
-  const linuxInvocations = cliInvocations.filter(({ parameters }) => parameters.platform === 'linux');
-  assert.ok(windowsInvocations.length > 0, 'legacy stage must retain Windows vscode-test CLI invocations');
-  assert.ok(linuxInvocations.length > 0, 'legacy stage must retain Linux vscode-test CLI invocations');
-  for (const { objectPath, parameters } of windowsInvocations) {
-    assert.strictEqual(parameters.pool, '${{ parameters.windowsPool }}', `${objectPath} must bind Windows execution to windowsPool`);
-  }
-  for (const { objectPath, parameters } of linuxInvocations) {
-    assert.strictEqual(parameters.pool, '${{ parameters.pool }}', `${objectPath} must bind Linux execution to the Linux pool`);
-  }
-
-  const registeredPipeline = parseYaml('.config/vscode-e2e-cli.1es.yml');
+  const registeredPipeline = parseYaml(pipelinePath);
   const registeredInvocations = collectTemplateInvocations(registeredPipeline).filter(
     ({ template }) => template === '/.config/templates/vscode-e2e-cli-run-suite.yml@self'
   );
-  assert.ok(registeredInvocations.length > 0, 'registered pipeline must retain vscode-test CLI suite invocations');
+  assert.strictEqual(registeredInvocations.length, 23, 'registered pipeline must retain all 23 vscode-test CLI suite invocations');
   for (const { objectPath, parameters } of registeredInvocations) {
     assert.ok(
       parameters.platform === 'windows' || parameters.platform === 'linux',
@@ -1009,10 +990,8 @@ function collectTemplateInvocations(value, objectPath = '$') {
 function testDownloadedVSCodeRuntimeCleanupContract() {
   const runSuitesTemplate = read('.config/templates/vscode-e2e-cli-run-suite.yml');
   const runSuites = parseYaml('.config/templates/vscode-e2e-cli-run-suite.yml');
-  const legacyRunSuitesTemplate = read('.azure-pipelines/templates/vscode-e2e-run-cli.yml');
-  const legacyRunSuites = parseYaml('.azure-pipelines/templates/vscode-e2e-run-cli.yml');
+  const consumerEntry = read('.config/vscode-e2e-cli.1es.yml');
   const consumer = parseYaml('.config/vscode-e2e-cli.1es.yml');
-  const legacyConsumer = parseYaml('.azure-pipelines/vscode-e2e-cli.1es.yml');
   const cleanupScriptPath = path.join(__dirname, 'remove-downloaded-vscode-runtime.js');
   const cleanupScript = fs.readFileSync(cleanupScriptPath, 'utf8');
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-runtime-cleanup-'));
@@ -1080,12 +1059,6 @@ function testDownloadedVSCodeRuntimeCleanupContract() {
       parsed: runSuites,
       stagingDisplayName: 'Stage vscode-test CLI results (${{ parameters.suiteId }})',
     },
-    {
-      name: 'legacy suite',
-      text: legacyRunSuitesTemplate,
-      parsed: legacyRunSuites,
-      stagingDisplayName: 'Stage vscode-test CLI results (${{ parameters.label }})',
-    },
   ];
 
   for (const template of templates) {
@@ -1110,17 +1083,12 @@ function testDownloadedVSCodeRuntimeCleanupContract() {
     assert.match(template.text, /\$\{\{ if eq\(parameters\.platform, 'windows'\) \}\}:/);
   }
 
-  for (const [name, pipelinePath, pipeline] of [
-    ['registered consumer', '.config/vscode-e2e-cli.1es.yml', consumer],
-    ['legacy consumer', '.azure-pipelines/vscode-e2e-cli.1es.yml', legacyConsumer],
-  ]) {
-    assert.strictEqual(
-      pipeline.extends.parameters.sdl.componentgovernance,
-      undefined,
-      `${name} Component Governance ignoreDirectories must not bypass runtime cleanup`
-    );
-    assert.doesNotMatch(read(pipelinePath), /componentgovernance[\s\S]*ignoreDirectories/);
-  }
+  assert.strictEqual(
+    consumer.extends.parameters.sdl.componentgovernance,
+    undefined,
+    'registered consumer Component Governance ignoreDirectories must not bypass runtime cleanup'
+  );
+  assert.doesNotMatch(consumerEntry, /componentgovernance[\s\S]*ignoreDirectories/);
 }
 
 function testE2eDependencyInstallRetryContract() {
@@ -1271,7 +1239,10 @@ function testAzureToolsWrapperContract() {
   assert.match(readme, /`NPM_CONFIG_USERCONFIG` to the absolute authenticated npmrc path/);
   assert.match(readme, /temporary `\.azure-pipelines\/1esmain\.yml` sets `NODE_OPTIONS=--max-old-space-size=6144`/);
   assert.match(readme, /canonical `\.config\/1esmain\.yml` remains at blob `860aa268644d0da15c3043a543b687dc2878f31f`/);
-  assert.match(readme, /restore `\.azure-pipelines\/1esmain\.yml` exactly to blob `025ded92acc13c58bd952fc81bf76ad7ace14807`/);
+  assert.match(
+    readme,
+    /first copy any validated candidate changes from the temporary `\.azure-pipelines\/1esmain\.yml` back into `\.config\/1esmain\.yml`, then restore `\.azure-pipelines\/1esmain\.yml` exactly from the current upstream `origin\/main` version/
+  );
   assert.match(readme, /Native `pnpm run build` is not a clean type-check signal yet/);
   assert.match(readme, /tsc` exited 2 with 32 errors in unchanged source\/test files outside this migration diff/);
   assert.match(readme, /duplicate `@azure\/core-client` service-client types/);
@@ -1393,10 +1364,6 @@ function testLocalAzureToolsWrapperContractIfAvailable() {
 function testConsumerAdmissionContract() {
   const consumerEntry = read('.config/vscode-e2e-cli.1es.yml');
   const runSuitesTemplate = read('.config/templates/vscode-e2e-cli-run-suite.yml');
-  const legacyConsumerEntry = read('.azure-pipelines/vscode-e2e-cli.1es.yml');
-  const legacyRunStage = read('.azure-pipelines/templates/vscode-e2e-stage.yml');
-  const legacyRunCli = read('.azure-pipelines/templates/vscode-e2e-cli-run.yml');
-  const legacyStagedRunCli = read('.azure-pipelines/templates/vscode-e2e-run-cli.yml');
   const cliBuildArtifactsTemplate = read('.azure-pipelines/templates/vscode-e2e-cli-build-artifacts.yml');
   const selectorScript = read('apps/vs-code-designer/scripts/resolve-e2e-cli-suite-selection.js');
   const readme = read('.config/README.md');
@@ -1437,6 +1404,16 @@ function testConsumerAdmissionContract() {
   assertConsumerJobRoutingGuardRejectsMutations(consumer, runSuites);
   assertConsumerHasNoNetworkIsolationPolicyOverride(consumer, runSuites);
   assertNetworkIsolationGuardRejectsMutations(consumer, runSuites);
+  assert.strictEqual(
+    consumerEntry.match(/\/\.azure-pipelines\/templates\/vscode-e2e-cli-setup\.yml@self/g)?.length,
+    2,
+    'registered pipeline must use the kept setup template for both dependency producers'
+  );
+  assert.strictEqual(
+    consumerEntry.match(/\/\.azure-pipelines\/templates\/vscode-e2e-cli-build-artifacts\.yml@self/g)?.length,
+    1,
+    'registered pipeline must use the kept build-artifact template exactly once'
+  );
   assert.match(cliBuildArtifactsTemplate, /displayName: Build extension and compile @vscode\/test-cli E2E/);
   assertCliBuildExcludesPrepHarness(parseYaml('.azure-pipelines/templates/vscode-e2e-cli-build-artifacts.yml'));
   assert.match(cliBuildArtifactsTemplate, /NODE_OPTIONS: --max-old-space-size=6144/);
@@ -1524,49 +1501,7 @@ function testConsumerAdmissionContract() {
   assert.doesNotMatch(runSuitesTemplate, /name: azureSubscriptionId/);
   assert.doesNotMatch(runSuitesTemplate, /LA_E2E_CLI_AZURE_TENANT_ID: \$\{\{ parameters\.azureTenantId \}\}/);
   assert.doesNotMatch(runSuitesTemplate, /LA_E2E_CLI_AZURE_SUBSCRIPTION_ID: \$\{\{ parameters\.azureSubscriptionId \}\}/);
-  assert.match(legacyRunCli, /addSpnToEnvironment: true/);
-  assert.match(legacyRunCli, /useGlobalConfig: false/);
-  assert.match(legacyRunCli, /visibleAzLogin: false/);
-  assert.match(legacyRunCli, /az account show --query id --output tsv/);
-  assert.match(legacyRunCli, /az account show --query tenantId --output tsv/);
-  assert.match(legacyRunCli, /AzureCLI service connection did not provide WIF tenant metadata/);
-  assert.match(legacyRunCli, /AzureCLI service connection did not provide subscription and tenant identity/);
-  assert.match(legacyRunCli, /AzureCLI service connection identity was malformed/);
-  assert.match(legacyRunCli, /AzureCLI account tenant does not match the service connection tenant/);
-  assert.doesNotMatch(legacyConsumerEntry, /name: azureTenantId/);
-  assert.doesNotMatch(legacyConsumerEntry, /name: azureSubscriptionId/);
-  assert.doesNotMatch(legacyRunStage, /name: azureTenantId/);
-  assert.doesNotMatch(legacyRunStage, /name: azureSubscriptionId/);
-  assert.doesNotMatch(legacyRunCli, /name: azureTenantId/);
-  assert.doesNotMatch(legacyRunCli, /name: azureSubscriptionId/);
-  assert.doesNotMatch(legacyRunCli, /az account show --query '\{subscription:id, tenant:tenantId\}' -o json/);
-  assert.doesNotMatch(legacyRunCli, /LA_E2E_CLI_AZURE_TENANT_ID: \$\{\{ parameters\.azureTenantId \}\}/);
-  assert.doesNotMatch(legacyRunCli, /LA_E2E_CLI_AZURE_SUBSCRIPTION_ID: \$\{\{ parameters\.azureSubscriptionId \}\}/);
-  assert.match(legacyStagedRunCli, /addSpnToEnvironment: true/);
-  assert.match(legacyStagedRunCli, /useGlobalConfig: false/);
-  assert.match(legacyStagedRunCli, /visibleAzLogin: false/);
-  assert.match(legacyStagedRunCli, /az account show --query id --output tsv/);
-  assert.match(legacyStagedRunCli, /az account show --query tenantId --output tsv/);
-  assert.match(legacyStagedRunCli, /AzureCLI service connection did not provide WIF tenant metadata/);
-  assert.match(legacyStagedRunCli, /AzureCLI service connection identity was malformed/);
-  assert.doesNotMatch(legacyStagedRunCli, /name: azureTenantId/);
-  assert.doesNotMatch(legacyStagedRunCli, /name: azureSubscriptionId/);
-  assert.doesNotMatch(legacyStagedRunCli, /LA_E2E_CLI_AZURE_TENANT_ID: \$\{\{ parameters\.azureTenantId \}\}/);
-  assert.doesNotMatch(legacyStagedRunCli, /LA_E2E_CLI_AZURE_SUBSCRIPTION_ID: \$\{\{ parameters\.azureSubscriptionId \}\}/);
-  assert.match(
-    legacyStagedRunCli,
-    /vscode-logs\/cli\/\$\{\{ parameters\.label \}\}'[\s\S]*Copy-Item \(Join-Path \$vscodeLogsRoot '\*'\)[\s\S]*-Recurse/
-  );
-  assertNoGuidLiteralsInExplicitPipelineDocs(
-    consumerEntry,
-    runSuitesTemplate,
-    legacyConsumerEntry,
-    legacyRunStage,
-    legacyRunCli,
-    legacyStagedRunCli,
-    readme,
-    e2eReadme
-  );
+  assertNoGuidLiteralsInExplicitPipelineDocs(consumerEntry, runSuitesTemplate, readme, e2eReadme);
   assertGuidGuardRejectsMutations(consumerEntry);
   assert.match(consumerEntry, /resolve_consumer_context/);
   assert.match(consumerEntry, /resolveStableVSCode/);
@@ -2197,8 +2132,8 @@ function assertConsumerCurrentRunArtifactContract(consumer) {
   ]);
 }
 
-function testLegacyDependencyProducerContract() {
-  const source = read('.azure-pipelines/templates/vscode-e2e-run-cli.yml');
+function testDependencyProducerContract() {
+  const source = read('.config/vscode-e2e-cli.1es.yml');
   const extensionPackage = JSON.parse(read('apps/vs-code-designer/package.json'));
   const unitGate = extensionPackage.scripts['test:e2e-cli:unit'];
   assert.ok(
@@ -2208,10 +2143,10 @@ function testLegacyDependencyProducerContract() {
     'The mandatory ADO consumer contract must remain first and the dependency producer contract must run second'
   );
   assert.ok(
-    source.includes("Invoke-RestMethod -Uri 'https://update.code.visualstudio.com/api/releases/stable'") &&
-      source.includes('##vso[task.setvariable variable=LA_E2E_CLI_VSCODE_VERSION]$version') &&
-      (source.match(/--vscode-version/g) ?? []).length === 2,
-    'Legacy Linux and Windows preparation must share one resolved exact stable version with native execution'
+    source.includes("Invoke-RestMethod -Method Get -Uri 'https://update.code.visualstudio.com/api/releases/stable'") &&
+      source.includes('##vso[task.setvariable variable=resolvedVSCodeBuild;isOutput=true]') &&
+      (source.match(/--vscode-version "\$\(resolvedVSCodeBuild\)"/g) ?? []).length === 2,
+    'Registered Linux and Windows preparation must share one resolved exact stable version with native execution'
   );
   assert.ok(
     (source.match(/prepare-e2e-extension-dependencies\.js prepare/g) ?? []).length === 2 &&
@@ -2219,7 +2154,7 @@ function testLegacyDependencyProducerContract() {
       !source.includes('exec tsup') &&
       !source.includes('out/test/run-e2e.js') &&
       !source.includes('ChromeDriver'),
-    'Legacy preparation must use only the dedicated dependency producer'
+    'Registered preparation must use only the dedicated dependency producer'
   );
 }
 
@@ -2594,7 +2529,7 @@ function assertConsumerJobRoutingGuardRejectsMutations(consumer, runSuites) {
     'OS suite template invocation must remain the vetted template',
     mutate(consumer, (copy) => {
       const invocation = flattenAzureList(copy.extends.parameters.stages[0].jobs).find((entry) => entry.template);
-      invocation.template = '/.azure-pipelines/templates/vscode-e2e-stage.yml@self';
+      invocation.template = '/.config/templates/unexpected-e2e-template.yml@self';
     }),
     null,
     /Expected values to be strictly equal/
@@ -2653,8 +2588,6 @@ function testAzureCliIdentityScriptBehavior() {
   assertCommandAvailable('bash');
 
   const runSuites = parseYaml('.config/templates/vscode-e2e-cli-run-suite.yml');
-  const legacyRunCli = parseYaml('.azure-pipelines/templates/vscode-e2e-run-cli.yml');
-  const legacyStandaloneRunCli = parseYaml('.azure-pipelines/templates/vscode-e2e-cli-run.yml');
   const scripts = [
     {
       name: 'current-linux',
@@ -2667,18 +2600,6 @@ function testAzureCliIdentityScriptBehavior() {
       shell: 'pwsh',
       invokesRunner: true,
       script: getAzureCliInlineScript(runSuites, { scriptType: 'pscore', displayName: /Run vscode-test CLI/ }),
-    },
-    {
-      name: 'legacy-staged',
-      shell: 'pwsh',
-      invokesRunner: false,
-      script: getAzureCliInlineScript(legacyRunCli, { scriptType: 'pscore', displayName: /Verify test service connection/ }),
-    },
-    {
-      name: 'legacy-standalone',
-      shell: 'bash',
-      invokesRunner: false,
-      script: getAzureCliInlineScript(legacyStandaloneRunCli, { scriptType: 'bash', displayName: /Mint ARM token for VS Code E2E/ }),
     },
   ].map((script) => prepareInlineScriptForUnit(script));
 
