@@ -150,3 +150,52 @@ test(
     await expectUsableConditionLayout(page);
   }
 );
+
+test(
+  'token picker buttons follow a focused operand when the condition editor scrolls horizontally',
+  {
+    tag: '@mock',
+  },
+  async ({ page }) => {
+    await openLongTokenCondition(page);
+
+    // Shrink to the minimum width so the nested groups overflow the query builder horizontally.
+    const resizer = page.getByRole('separator', { name: 'Resize panel' });
+    await resizer.focus();
+    for (let i = 0; i < 10; i++) {
+      await resizer.press('Shift+ArrowRight');
+    }
+    await expect(resizer).toHaveAttribute('aria-valuenow', '400');
+
+    const container = page.locator('.msla-querybuilder-container').first();
+    await expect.poll(() => container.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(40);
+
+    // Focus an operand in the most deeply nested row; click its far edge to avoid landing on a token.
+    const operand = page.locator('.msla-querybuilder-row-value-input .editor-input').last();
+    const operandBox = await operand.boundingBox();
+    expect(operandBox).not.toBeNull();
+    if (!operandBox) {
+      return;
+    }
+    await operand.click({ position: { x: operandBox.width - 4, y: operandBox.height / 2 } });
+    const button = page.locator('.msla-token-picker-entrypoint-button-container');
+    await expect(button).toBeVisible();
+
+    const measureOffset = () =>
+      page.evaluate(() => {
+        const buttonLeft =
+          document.querySelector('.msla-token-picker-entrypoint-button-container')?.getBoundingClientRect().left ?? Number.NaN;
+        const editorLeft = document.activeElement?.closest('.editor-input')?.getBoundingClientRect().left ?? Number.NaN;
+        return buttonLeft - editorLeft;
+      });
+    const offsetBefore = await measureOffset();
+    expect(Number.isNaN(offsetBefore)).toBe(false);
+
+    await container.evaluate((element) => {
+      element.scrollLeft = 40;
+    });
+    expect(await container.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    await expect(operand).toBeFocused();
+    await expect.poll(async () => Math.abs((await measureOffset()) - offsetBefore)).toBeLessThanOrEqual(1);
+  }
+);
