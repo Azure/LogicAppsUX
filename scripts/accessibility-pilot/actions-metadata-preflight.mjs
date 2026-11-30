@@ -64,6 +64,8 @@ export async function preflightWorkflowRunMetadata({ github, context }) {
       !isId(association?.id) ||
       !isId(association.number) ||
       association.base?.repo?.id !== eventRepo.id ||
+      association.base.ref !== 'main' ||
+      !isSha(association.base.sha) ||
       !matchesHead(association, run, eventRepo.id)
     ) {
       return reject('missing, ambiguous or mismatched PR association');
@@ -75,7 +77,7 @@ export async function preflightWorkflowRunMetadata({ github, context }) {
       pr.number !== association.number ||
       pr.state !== 'open' ||
       pr.user?.login?.toLowerCase() !== 'takyyon' ||
-      pr.base?.ref !== 'main' ||
+      pr.base?.ref !== association.base.ref ||
       !isSameRepo(pr.base?.repo, eventRepo.id) ||
       !isSameRepo(pr.head?.repo, eventRepo.id)
     ) {
@@ -85,7 +87,15 @@ export async function preflightWorkflowRunMetadata({ github, context }) {
       return reject('PR head is stale');
     }
 
-    return { status: 'held', pullNumber: pr.number, headSha: run.head_sha, runId: run.id, runAttempt: run.run_attempt };
+    // Use the run's recorded base SHA, not the current tip of the PR's target branch.
+    return {
+      status: 'held',
+      pullNumber: pr.number,
+      headSha: run.head_sha,
+      baseSha: association.base.sha,
+      runId: run.id,
+      runAttempt: run.run_attempt,
+    };
   } catch {
     // Do not print API exception messages or response bodies into the Actions log.
     return reject('authoritative GitHub metadata unavailable');

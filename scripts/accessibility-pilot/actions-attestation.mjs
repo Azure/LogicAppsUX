@@ -34,11 +34,13 @@ export function checkVerifiedReport({ metadata, mergeCommit, signerSha, verified
   if (
     !sha(signerSha) ||
     !sha(mergeCommit?.sha) ||
+    !sha(metadata.baseSha) ||
     !sha(metadata.headSha) ||
     mergeCommit.parents?.length !== 2 ||
+    mergeCommit.parents[0]?.sha !== metadata.baseSha ||
     mergeCommit.parents[1]?.sha !== metadata.headSha
   ) {
-    return notLinked('synthetic merge commit does not bind the exact PR head');
+    return notLinked('synthetic merge commit does not bind the recorded PR base and head');
   }
   if (!Buffer.isBuffer(reportBytes) || !Array.isArray(verifiedResults)) {
     return notLinked('verified report bytes or provenance unavailable');

@@ -7,6 +7,7 @@ function fixture() {
   const source = 'https://github.com/Azure/LogicAppsUX';
   const ref = 'refs/pull/42/merge';
   const headSha = 'a'.repeat(40);
+  const baseSha = 'd'.repeat(40);
   const mergeSha = 'b'.repeat(40);
   const signerSha = 'c'.repeat(40);
   const signer = `${source}/.github/workflows/laux-accessibility-signer.yml@${signerSha}`;
@@ -28,8 +29,8 @@ function fixture() {
   };
   const statement = { predicateType: 'https://slsa.dev/provenance/v1', subject: [{ digest: { sha256: digest } }] };
   return {
-    metadata: { status: 'held', headSha, pullNumber: 42, runId: 100, runAttempt: 1 },
-    mergeCommit: { sha: mergeSha, parents: [{ sha: 'd'.repeat(40) }, { sha: headSha }] },
+    metadata: { status: 'held', headSha, baseSha, pullNumber: 42, runId: 100, runAttempt: 1 },
+    mergeCommit: { sha: mergeSha, parents: [{ sha: baseSha }, { sha: headSha }] },
     signerSha,
     verifiedResults: [{ verificationResult: { signature: { certificate }, statement } }],
     reportBytes,
@@ -54,6 +55,12 @@ for (const [label, change] of [
     'rerun event',
     ({ metadata }) => {
       metadata.runAttempt = 2;
+    },
+  ],
+  [
+    'a synthetic merge commit with the wrong first parent',
+    ({ mergeCommit }) => {
+      mergeCommit.parents[0].sha = 'e'.repeat(40);
     },
   ],
   [

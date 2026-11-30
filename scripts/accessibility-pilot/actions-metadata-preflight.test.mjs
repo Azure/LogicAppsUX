@@ -3,11 +3,12 @@ import test from 'node:test';
 import { preflightWorkflowRunMetadata, producerPath } from './actions-metadata-preflight.mjs';
 
 const headSha = 'a'.repeat(40);
+const baseSha = 'b'.repeat(40);
 const repo = { id: 1001, full_name: 'Azure/LogicAppsUX' };
 
 function fixture() {
   const head = { repo, sha: headSha, ref: 'pilot' };
-  const association = { id: 6001, number: 42, head, base: { repo, ref: 'main' } };
+  const association = { id: 6001, number: 42, head, base: { repo, ref: 'main', sha: baseSha } };
   const pr = { ...association, head: { ...head }, state: 'open', user: { login: 'takyyon' } };
   const workflow = { id: 501, path: producerPath };
   const run = {
@@ -43,6 +44,7 @@ test('a current same-repo run matches metadata but stays held', async () => {
     status: 'held',
     pullNumber: 42,
     headSha,
+    baseSha,
     runId: 7001,
     runAttempt: 1,
   });
@@ -55,6 +57,13 @@ for (const [name, change, reason] of [
       run.actor = { login: 'other' };
     },
     'producer run or attempt mismatch',
+  ],
+  [
+    'run against a non-main base before the PR was retargeted to main',
+    ({ association }) => {
+      association.base = { ...association.base, ref: 'release' };
+    },
+    'missing, ambiguous or mismatched PR association',
   ],
   [
     'different base branch',
