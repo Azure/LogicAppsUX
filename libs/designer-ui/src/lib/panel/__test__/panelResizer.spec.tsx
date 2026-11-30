@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import { createRef } from 'react';
@@ -15,7 +15,7 @@ const renderResizer = (panelWidth: number, minWidth = 400) => {
       </div>
     </IntlProvider>
   );
-  vi.spyOn(panelRef.current as HTMLDivElement, 'getBoundingClientRect').mockReturnValue({ width: panelWidth } as DOMRect);
+  vi.spyOn(panelRef.current as HTMLDivElement, 'getBoundingClientRect').mockReturnValue({ width: panelWidth, right: 1000 } as DOMRect);
   return { updatePanelWidth, resizer: screen.getByRole('separator', { name: 'Resize panel' }) };
 };
 
@@ -49,11 +49,29 @@ describe('PanelResizer', () => {
     expect(resizer).toHaveAttribute('aria-valuenow', '400');
   });
 
+  it('exposes a valid value range for assistive technology', () => {
+    const { resizer } = renderResizer(500);
+
+    expect(resizer).toHaveAttribute('aria-valuemin', '400');
+    expect(Number(resizer.getAttribute('aria-valuemax'))).toBeGreaterThanOrEqual(400);
+  });
+
+  it('keeps the reported width in sync when resizing with the mouse', () => {
+    const { resizer, updatePanelWidth } = renderResizer(500);
+
+    fireEvent.mouseDown(resizer);
+    fireEvent.mouseMove(window, { clientX: 300 });
+    fireEvent.mouseUp(window);
+
+    expect(updatePanelWidth).toHaveBeenLastCalledWith('700px');
+    expect(resizer).toHaveAttribute('aria-valuenow', '700');
+  });
+
   it('ignores unrelated keys', async () => {
     const { resizer, updatePanelWidth } = renderResizer(500);
     resizer.focus();
 
-    await userEvent.keyboard('{ArrowUp}a');
+    await userEvent.keyboard('{ArrowUp}a{Enter}');
     expect(updatePanelWidth).not.toHaveBeenCalled();
   });
 });

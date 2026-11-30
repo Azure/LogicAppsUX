@@ -4,6 +4,11 @@ import { useIntl } from 'react-intl';
 
 const KEYBOARD_RESIZE_STEP = 20;
 const KEYBOARD_RESIZE_LARGE_STEP = 100;
+// The resizer sits on the panel's left edge, so moving it left widens the panel.
+const KEYBOARD_RESIZE_DIRECTION = new Map([
+  ['ArrowLeft', 1],
+  ['ArrowRight', -1],
+]);
 
 const useStyles = makeStyles({
   resizer: {
@@ -63,10 +68,12 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
         const panelRefRect = panelRef.current.getBoundingClientRect();
         // Calculate width as the distance from the mouse to the container's right edge
         const newWidth = Math.max(panelRefRect.right - clientX, minWidth);
+        setCurrentWidth(Math.round(newWidth));
         updatePanelWidth(`${newWidth}px`);
       } else {
         animationFrame.current = requestAnimationFrame(() => {
           const newWidth = Math.max(window.innerWidth - clientX, minWidth);
+          setCurrentWidth(Math.round(newWidth));
           updatePanelWidth(`${newWidth.toString()}px`);
         });
       }
@@ -85,20 +92,23 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
     };
   }, [resize, stopResizing]);
   const getPanelWidth = useCallback(
-    () => Math.round((panelRef?.current ?? resizerRef.current?.parentElement)?.getBoundingClientRect().width ?? minWidth),
+    () => Math.max(Math.round((panelRef?.current ?? resizerRef.current?.parentElement)?.getBoundingClientRect().width ?? 0), minWidth),
     [panelRef, minWidth]
   );
 
+  useEffect(() => {
+    setCurrentWidth(getPanelWidth());
+  }, [getPanelWidth]);
+
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      const step = e.shiftKey ? KEYBOARD_RESIZE_LARGE_STEP : KEYBOARD_RESIZE_STEP;
-      // The resizer sits on the panel's left edge, so moving it left widens the panel.
-      const delta = e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0;
-      if (delta === 0) {
+      const direction = KEYBOARD_RESIZE_DIRECTION.get(e.key);
+      if (!direction) {
         return;
       }
       e.preventDefault();
-      const newWidth = Math.min(Math.max(getPanelWidth() + delta, minWidth), window.innerWidth);
+      const step = e.shiftKey ? KEYBOARD_RESIZE_LARGE_STEP : KEYBOARD_RESIZE_STEP;
+      const newWidth = Math.min(Math.max(getPanelWidth() + direction * step, minWidth), window.innerWidth);
       setCurrentWidth(newWidth);
       updatePanelWidth(`${newWidth}px`);
     },
@@ -118,6 +128,7 @@ export const PanelResizer = (props: PanelResizerProps): JSX.Element => {
       aria-orientation="vertical"
       aria-label={resizeLabel}
       aria-valuemin={minWidth}
+      aria-valuemax={Math.max(window.innerWidth, minWidth)}
       aria-valuenow={currentWidth ?? minWidth}
       tabIndex={0}
       className={mergeClasses(styles.resizer, isResizing && styles.resizerActive)}

@@ -38,8 +38,20 @@ const measureConditionLayout = (page: Page) =>
         );
         return operand ? tokenRect.right - operand.right : Number.POSITIVE_INFINITY;
       });
+      // An ancestor that clips overflow must fully contain the operator, or part of its border is cut off.
+      const combobox = row.querySelector('.msla-querybuilder-row-dropdown-container [role="combobox"]')?.parentElement;
+      let operatorClipped = !combobox;
+      for (let ancestor = combobox?.parentElement; combobox && ancestor && ancestor !== row; ancestor = ancestor.parentElement) {
+        const box = combobox.getBoundingClientRect();
+        const clip = ancestor.getBoundingClientRect();
+        const clips = getComputedStyle(ancestor).overflow !== 'visible';
+        if (clips && (box.top < clip.top || box.bottom > clip.bottom || box.left < clip.left || box.right > clip.right)) {
+          operatorClipped = true;
+        }
+      }
       return {
         rowWidth: row.getBoundingClientRect().width,
+        operatorClipped,
         operatorWidth: columns[1]?.width ?? 0,
         operatorTruncated: operator ? operator.scrollWidth > operator.clientWidth : true,
         tokenOverflow,
@@ -58,6 +70,7 @@ const expectUsableConditionLayout = async (page: Page) => {
   for (const row of rows) {
     expect(row.operatorWidth).toBeGreaterThanOrEqual(OPERATOR_MIN_WIDTH);
     expect(row.operatorTruncated).toBe(false);
+    expect(row.operatorClipped).toBe(false);
     for (const overflow of row.tokenOverflow) {
       expect(overflow).toBeLessThanOrEqual(1);
     }
@@ -87,6 +100,8 @@ test(
     const firstOperator = page.locator('.msla-querybuilder-row-dropdown-container').first().getByRole('combobox');
     await expect(firstOperator).toHaveValue('=');
     await firstOperator.click();
+    // The focused combobox shifts up by its border; it must not be clipped by its wrapper.
+    expect((await measureConditionLayout(page)).rows[0].operatorClipped).toBe(false);
     await page.getByRole('option', { name: 'not starts with', exact: true }).click();
     await expect(firstOperator).toHaveValue('not starts with');
     await expectUsableConditionLayout(page);

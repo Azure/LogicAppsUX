@@ -27,7 +27,6 @@
   min-height: 32px;
   display: flex;
   align-items: center;
-  min-width: min-content;
   &.showBorder {
     margin-left: 35px;
     border-left: 1px solid @brandColor;
@@ -131,8 +130,8 @@
 
 // Groups fill the available width (and grow with the panel) instead of using a fixed width.
 // Panel content caps every descendant at `max-width: 100%`; an explicit `min-width: min-content`
-// wins over that cap, so each group (and its background) grows to fit nested content that needs
-// more room instead of letting it spill past the group's edge.
+// on each group wins over that cap, so the group (and its background) grows to fit nested content
+// that needs more room instead of letting it spill past the group's edge.
 .msla-querybuilder-group-container {
   border-left: 1px solid @brandColor;
   margin-left: 35px;
@@ -155,7 +154,6 @@
     background-color: @scopev2-background-color;
     display: inherit;
     flex: 1;
-    min-width: min-content;
     align-items: center;
     position: relative;
     margin: 5px 0px;
@@ -175,7 +173,6 @@
     .msla-querybuilder-row-section {
       display: block;
       flex: 1;
-      min-width: min-content;
     }
 
     .msla-querybuilder-group-checkbox {
