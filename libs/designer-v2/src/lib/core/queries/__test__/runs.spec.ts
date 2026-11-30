@@ -1,7 +1,13 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useScopeFailedRepetitions, useAgentActionsRepetition, useConditionOutputs, parseFailedRepetitions } from '../runs';
+import {
+  useScopeFailedRepetitions,
+  useAgentActionsRepetition,
+  useConditionOutputs,
+  parseFailedRepetitions,
+  runsQueriesKeys,
+} from '../runs';
 import { RunService, InitRunService } from '@microsoft/logic-apps-shared';
 import constants from '../../../common/constants';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
@@ -163,6 +169,50 @@ describe('runs queries', () => {
       expect(mockRunService.getScopeRepetitions).toHaveBeenCalledTimes(1);
       expect(mockRunService.getMoreScopeRepetitions).not.toHaveBeenCalled();
       expect(result.current.data).toEqual([0, 2]);
+    });
+
+    test('selects failures for the current parent iteration without refetching or changing the legacy result', async () => {
+      const failure = (parentIndex: number | undefined, childIndex: number) => ({
+        ...mockFailedRepetitions[0],
+        properties: {
+          ...mockFailedRepetitions[0].properties,
+          repetitionIndexes: [
+            ...(parentIndex === undefined ? [] : [{ scopeName: 'parent', itemIndex: parentIndex }]),
+            { scopeName: 'testScope', itemIndex: childIndex },
+          ],
+        },
+      });
+      mockRunService.getScopeRepetitions.mockResolvedValue({
+        value: [failure(0, 1), failure(1, 3), failure(undefined, 4)],
+      });
+
+      const { result, rerender } = renderHook(
+        ({ parentIndex }) => ({
+          shared: useScopeFailedRepetitions(constants.NODE.TYPE.FOREACH, 'testScope', 'runId123', { parent: parentIndex }),
+          legacy: useScopeFailedRepetitions(constants.NODE.TYPE.FOREACH, 'testScope', 'runId123'),
+        }),
+        { initialProps: { parentIndex: 0 }, wrapper: createWrapper }
+      );
+
+      await waitFor(() => expect(result.current.shared.data).toEqual([1]));
+      expect(result.current.legacy.data).toEqual([1, 3, 4]);
+      rerender({ parentIndex: 1 });
+      expect(result.current.shared.data).toEqual([3]);
+      expect(result.current.legacy.data).toEqual([1, 3, 4]);
+      expect(mockRunService.getScopeRepetitions).toHaveBeenCalledTimes(1);
+    });
+
+    test('does not interpret previously cached flattened indices as coordinates', async () => {
+      queryClient.setQueryData([runsQueriesKeys.useScopeFailedRepetitions, { nodeId: 'testScope', runId: 'runId123' }], [99]);
+      mockRunService.getScopeRepetitions.mockResolvedValue({ value: mockFailedRepetitions });
+
+      const { result } = renderHook(() => useScopeFailedRepetitions(constants.NODE.TYPE.FOREACH, 'testScope', 'runId123'), {
+        wrapper: createWrapper,
+      });
+
+      expect(result.current.data).toBeUndefined();
+      await waitFor(() => expect(result.current.data).toEqual([0, 2]));
+      expect(mockRunService.getScopeRepetitions).toHaveBeenCalledTimes(1);
     });
 
     test('should handle errors and return empty array', async () => {
@@ -360,6 +410,29 @@ describe('runs queries', () => {
 
       const result = parseFailedRepetitions(mockRepetitions, 'testScope');
       expect(result).toEqual([0, 1, 2]);
+    });
+
+    test('requires every selected parent coordinate before returning a nested failure', () => {
+      const repetition = (indexes: { scopeName: string; itemIndex: number }[]) => ({
+        id: 'rep',
+        properties: {
+          repetitionIndexes: indexes,
+          status: 'Failed',
+          startTime: '2023-01-01T00:00:00Z',
+          endTime: '2023-01-01T00:01:00Z',
+        },
+      });
+      const inner = (itemIndex: number) => ({ scopeName: 'inner', itemIndex });
+      const outer = (itemIndex: number) => ({ scopeName: 'outer', itemIndex });
+      const middle = (itemIndex: number) => ({ scopeName: 'middle', itemIndex });
+      const failures = [
+        repetition([outer(0), middle(1), inner(4)]),
+        repetition([outer(1), middle(1), inner(2)]),
+        repetition([outer(0), middle(2), inner(3)]),
+        repetition([outer(0), inner(0)]),
+      ];
+
+      expect(parseFailedRepetitions(failures, 'inner', { outer: 0, middle: 1 })).toEqual([4]);
     });
 
     test('should handle missing repetitionIndexes', () => {
