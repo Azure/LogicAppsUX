@@ -208,7 +208,7 @@ describe('vscodeConsistency', () => {
     const error = { _isUserCancelledError: true };
     showWarningMessage.mockRejectedValue(error);
 
-    await expect(ensureVSCodeFiles(context, [projectPath], 'catch-up')).rejects.toBe(error);
+    await expect(ensureVSCodeFiles(context, [projectPath])).rejects.toBe(error);
   });
 
   it('suppresses the initialization prompt when the warning setting is disabled', async () => {

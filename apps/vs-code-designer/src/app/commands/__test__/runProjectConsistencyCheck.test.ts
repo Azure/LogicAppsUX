@@ -7,8 +7,6 @@ import { ensureVSCodeFiles } from '../../projectConsistency/vscodeConsistency';
 import { getWorkspaceLogicAppRoots } from '../../utils/workspace';
 import { isProjectConsistencyCheckEnabled } from '../../utils/vsCodeConfig/settings';
 
-const probeEvents = vi.hoisted(() => ({ record: vi.fn() }));
-
 vi.mock('../../projectConsistency/projectFilesConsistency', () => ({
   ensureProjectFiles: vi.fn(),
 }));
@@ -19,10 +17,6 @@ vi.mock('../../projectConsistency/vscodeConsistency', () => ({
 
 vi.mock('../../utils/workspace', () => ({
   getWorkspaceLogicAppRoots: vi.fn(),
-}));
-
-vi.mock('../../utils/regenerationProbe', () => ({
-  recordRegenerationEvent: probeEvents.record,
 }));
 
 vi.mock('../../utils/vsCodeConfig/settings', () => ({
@@ -54,19 +48,12 @@ describe('runProjectConsistencyCheck', () => {
     expect(getWorkspaceLogicAppRoots).not.toHaveBeenCalled();
     expect(ensureProjectFiles).not.toHaveBeenCalled();
     expect(ensureVSCodeFiles).not.toHaveBeenCalled();
-    expect(probeEvents.record).toHaveBeenCalledWith({ event: 'consistency-check-skipped', reason: 'disabled' });
   });
 
-  it('forwards the workspace invocation origin without serializing existing checks', async () => {
-    await runProjectConsistencyCheck(context, 'workspace-change');
-
-    expect(ensureProjectFiles).toHaveBeenCalledTimes(projectPaths.length);
-    expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(context, projectPaths, 'workspace-change');
-  });
-
-  it('uses the explicit command origin by default', async () => {
+  it('runs project and VS Code consistency checks for every project', async () => {
     await runProjectConsistencyCheck(context);
 
-    expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(context, projectPaths, 'explicit-consistency-command');
+    expect(ensureProjectFiles).toHaveBeenCalledTimes(projectPaths.length);
+    expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(context, projectPaths);
   });
 });

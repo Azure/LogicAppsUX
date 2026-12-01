@@ -29,72 +29,29 @@ import {
   type VSCodeProjectConfig,
 } from './fileGenerators';
 import { getWorkspaceSetting, updateGlobalSetting, isProjectConsistencyCheckEnabled } from '../utils/vsCodeConfig/settings';
-import {
-  callWithTelemetryAndErrorHandling,
-  DialogResponses,
-  type IActionContext,
-  isUserCancelledError,
-} from '@microsoft/vscode-azext-utils';
+import { callWithTelemetryAndErrorHandling, DialogResponses, type IActionContext } from '@microsoft/vscode-azext-utils';
 import { ProjectPackageType, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as fse from 'fs-extra';
 import * as path from 'path';
 import { getWorkspaceLogicAppRoots } from '../utils/workspace';
-import { type EnsureVSCodeFilesOrigin, recordRegenerationEvent } from '../utils/regenerationProbe';
-
-let ensureVSCodeFilesInvocationSequence = 0;
-let activeEnsureVSCodeFilesInvocations = 0;
 
 /**
  * Ensures that the VS Code configuration files for all Logic App projects in the workspace are present and up-to-date.
  * @param {IActionContext} context - The action context.
  * @param {string[]} [projectPaths] - The paths to the Logic App projects in the workspace. If not provided, will search for logic app projects.
- * @param {EnsureVSCodeFilesOrigin} [origin] - The fixed diagnostic origin for this invocation.
  * @returns {Promise<void>} A promise that resolves when the check is complete.
  */
-export async function ensureVSCodeFiles(
-  context: IActionContext,
-  projectPaths?: string[],
-  origin: EnsureVSCodeFilesOrigin = 'explicit-consistency-command'
-): Promise<void> {
-  const invocationSequence = ++ensureVSCodeFilesInvocationSequence;
-  const overlapCount = activeEnsureVSCodeFilesInvocations++;
-  let failed = false;
-  recordRegenerationEvent({ event: 'ensure-vscode-files-entered', origin, invocationSequence, overlapCount });
+export async function ensureVSCodeFiles(context: IActionContext, projectPaths?: string[]): Promise<void> {
+  projectPaths ??= await getWorkspaceLogicAppRoots();
 
-  try {
-    projectPaths ??= await getWorkspaceLogicAppRoots();
+  if (!projectPaths || projectPaths.length === 0 || !isProjectConsistencyCheckEnabled()) {
+    return;
+  }
 
-    if (!projectPaths || projectPaths.length === 0) {
-      recordRegenerationEvent({ event: 'consistency-check-skipped', reason: 'no-projects' });
-      return;
-    }
-    const consistencyEnabled = isProjectConsistencyCheckEnabled();
-    recordRegenerationEvent({ event: 'consistency-setting', enabled: consistencyEnabled });
-    if (!consistencyEnabled) {
-      recordRegenerationEvent({ event: 'consistency-check-skipped', reason: 'disabled' });
-      return;
-    }
-
-    for (const projectPath of projectPaths) {
-      const shouldContinue = await ensureProjectVSCodeFiles(context, projectPath);
-      if (!shouldContinue) {
-        break;
-      }
-    }
-  } catch (error) {
-    failed = true;
-    recordRegenerationEvent({
-      event: 'ensure-vscode-files-error',
-      origin,
-      invocationSequence,
-      overlapCount,
-      errorKind: getDiagnosticErrorKind(error),
-    });
-    throw error;
-  } finally {
-    activeEnsureVSCodeFilesInvocations -= 1;
-    if (!failed) {
-      recordRegenerationEvent({ event: 'ensure-vscode-files-returned', origin, invocationSequence, overlapCount });
+  for (const projectPath of projectPaths) {
+    const shouldContinue = await ensureProjectVSCodeFiles(context, projectPath);
+    if (!shouldContinue) {
+      break;
     }
   }
 }
@@ -126,24 +83,10 @@ export async function ensureProjectVSCodeFiles(context: IActionContext, projectP
  * @returns {boolean} `true` if the project is initialized for VS Code, `false` otherwise (user disabled warning).
  */
 export function isProjectInitializedForVSCode(projectPath: string): boolean {
-  const fileKinds = ['tasks', 'launch', 'settings', 'extensions'] as const;
-  let firstMissing: (typeof fileKinds)[number] | 'none' = 'none';
-  const hasAllVSCodeFiles = getVSCodeFilePaths(projectPath).every((filePath, index) => {
-    const exists = fse.existsSync(filePath);
-    if (!exists) {
-      firstMissing = fileKinds[index];
-    }
-    return exists;
-  });
+  const hasAllVSCodeFiles = getVSCodeFilePaths(projectPath).every((filePath) => fse.existsSync(filePath));
   const language = getWorkspaceSetting(projectLanguageSetting, projectPath);
   const funcVersion = getWorkspaceSetting(funcVersionSetting, projectPath);
 
-  recordRegenerationEvent({
-    event: 'initialization-check',
-    firstMissing,
-    hasLanguage: !!language,
-    hasFuncVersion: !!funcVersion,
-  });
   return hasAllVSCodeFiles && !!language && !!funcVersion;
 }
 
@@ -346,11 +289,4 @@ function isDeepEqual(left: unknown, right: unknown): boolean {
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function getDiagnosticErrorKind(error: unknown): 'user-cancelled' | 'error' | 'non-error' {
-  if (isUserCancelledError(error)) {
-    return 'user-cancelled';
-  }
-  return error instanceof Error ? 'error' : 'non-error';
 }

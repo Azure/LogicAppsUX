@@ -42,7 +42,6 @@ const mocks = vi.hoisted(() => ({
   isManagedIdentityAuthNotificationSuppressed: vi.fn(),
   ensureProjectFiles: vi.fn(),
   ensureVSCodeFiles: vi.fn(),
-  recordRegenerationEvent: vi.fn(),
   registerEvent: vi.fn(),
   runProjectConsistencyCheck: vi.fn(),
   scheduleStartAllDesignTimeApis: vi.fn(),
@@ -162,10 +161,6 @@ vi.mock('../app/utils/codeless/startDesignTimeApi', () => ({
   scheduleStartAllDesignTimeApis: mocks.scheduleStartAllDesignTimeApis,
   startDesignTimeApi: mocks.startDesignTimeApi,
   stopAllDesignTimeApis: vi.fn(),
-}));
-
-vi.mock('../app/utils/regenerationProbe', () => ({
-  recordRegenerationEvent: mocks.recordRegenerationEvent,
 }));
 
 vi.mock('../app/utils/codeless/urihandler', () => ({
@@ -357,7 +352,7 @@ describe('activate design-time startup', () => {
       for (const projectPath of projectPaths) {
         expect(ensureProjectFiles).toHaveBeenCalledWith(expect.any(Object), projectPath);
       }
-      expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(expect.any(Object), projectPaths, 'activation-initial');
+      expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(expect.any(Object), projectPaths);
       expect(vi.mocked(ensureWorkspace).mock.invocationCallOrder[0]).toBeLessThan(
         vi.mocked(parameterizeAllConnections).mock.invocationCallOrder[0]
       );
@@ -372,7 +367,7 @@ describe('activate design-time startup', () => {
     }
   });
 
-  it('records activation returning while the initial consistency invocation remains pending', async () => {
+  it('returns from activation while the initial consistency invocation remains pending', async () => {
     const projectPaths = ['D:\\workspace\\app-one'];
     let resolveConsistency!: () => void;
     vi.mocked(ensureVSCodeFiles).mockImplementationOnce(
@@ -388,11 +383,7 @@ describe('activate design-time startup', () => {
 
     await activate(createExtensionContext());
 
-    expect(ensureVSCodeFiles).toHaveBeenCalledWith(expect.any(Object), projectPaths, 'activation-initial');
-    expect(mocks.recordRegenerationEvent).toHaveBeenCalledWith({
-      event: 'activation-returned',
-      initialInvocationState: 'pending',
-    });
+    expect(ensureVSCodeFiles).toHaveBeenCalledWith(expect.any(Object), projectPaths);
 
     resolveConsistency();
     await Promise.all(backgroundOperations);
@@ -521,7 +512,7 @@ describe('activate design-time startup', () => {
     await Promise.all(backgroundOperations);
 
     expect(ensureWorkspace).toHaveBeenCalledTimes(1);
-    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object), 'catch-up');
+    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object));
   });
 
   it('catches up workspace consistency when startup switches between nonempty workspaces before listener registration', async () => {
@@ -535,7 +526,7 @@ describe('activate design-time startup', () => {
     await Promise.all(backgroundOperations);
 
     expect(ensureWorkspace).toHaveBeenCalledTimes(2);
-    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object), 'catch-up');
+    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object));
   });
 
   it('does not duplicate catch-up when the workspace listener observes the startup folder change', async () => {
@@ -550,7 +541,7 @@ describe('activate design-time startup', () => {
     await Promise.all(backgroundOperations);
 
     expect(ensureWorkspace).toHaveBeenCalledTimes(1);
-    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object), 'workspace-change');
+    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object));
   });
 
   it('multi-root launch binds the attested Func through PATH after the REAL non-managed ensureBinaries branch overwrites a profile pin', async () => {
