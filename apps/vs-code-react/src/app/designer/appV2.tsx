@@ -51,6 +51,8 @@ export const DesignerApp = () => {
   const isDesignerView = useMemo(() => currentView === DesignerViewType.Workflow, [currentView]);
   const isCodeView = useMemo(() => currentView === DesignerViewType.Code, [currentView]);
   const isMonitoringView = useMemo(() => currentView === DesignerViewType.Monitoring, [currentView]);
+  const currentViewRef = useRef(currentView);
+  currentViewRef.current = currentView;
 
   const [runId, setRunId] = useState(_runId);
 
@@ -156,8 +158,14 @@ export const DesignerApp = () => {
 
   useEffect(() => {
     setWorkflow(panelMetaData?.standardApp);
+    if (currentViewRef.current !== DesignerViewType.Code) {
+      setInitialWorkflow(panelMetaData?.standardApp);
+    }
+  }, [panelMetaData?.standardApp]);
+
+  useEffect(() => {
     setCustomCode(panelMetaData?.customCodeData);
-  }, [panelMetaData]);
+  }, [panelMetaData?.customCodeData]);
 
   useEffect(() => {
     if (runInstance) {
@@ -206,11 +214,20 @@ export const DesignerApp = () => {
   const validateAndSaveCodeView = useCallback(
     async (clearDirtyState?: () => void) => {
       try {
-        if (!codeEditorRef.current?.hasChanges()) {
+        const hasChanges = codeEditorRef.current?.hasChanges() ?? false;
+        const code = codeEditorRef.current?.getValue();
+        if (!hasChanges && !code) {
           return workflow;
         }
-        const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
+        const codeToConvert = JSON.parse(code ?? '');
         const { definition, parameters, connectionReferences } = codeToConvert;
+        const newWorkflow = {
+          ...workflow,
+          definition,
+        } as StandardApp;
+        if (!hasChanges) {
+          return newWorkflow;
+        }
         // code view editor cannot add/remove connections, parameters, settings, or customcode
         vscode.postMessage({
           command: ExtensionCommand.save,
@@ -218,12 +235,7 @@ export const DesignerApp = () => {
           parameters,
           connectionReferences,
         });
-        const newWorkflow = {
-          ...workflow,
-          definition,
-        } as StandardApp;
         setWorkflow(newWorkflow);
-        setInitialWorkflow(newWorkflow);
 
         clearDirtyState?.();
         codeEditorRef.current?.resetChanges();
@@ -252,7 +264,12 @@ export const DesignerApp = () => {
       return;
     }
     if (isCodeView) {
-      validateAndSaveCodeView().then(() => setCurrentView(DesignerViewType.Workflow));
+      validateAndSaveCodeView().then((savedWorkflow) => {
+        setCurrentView(DesignerViewType.Workflow);
+        if (savedWorkflow) {
+          setInitialWorkflow(savedWorkflow);
+        }
+      });
     }
     if (isMonitoringView) {
       hideMonitoringView();
@@ -284,7 +301,12 @@ export const DesignerApp = () => {
     }
 
     if (isCodeView) {
-      validateAndSaveCodeView().then(() => setCurrentView(DesignerViewType.Monitoring));
+      validateAndSaveCodeView().then((savedWorkflow) => {
+        setCurrentView(DesignerViewType.Monitoring);
+        if (savedWorkflow) {
+          setInitialWorkflow(savedWorkflow);
+        }
+      });
     }
   }, [isMonitoringView, isDesignerView, isCodeView, validateAndSaveCodeView]);
 
