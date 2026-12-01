@@ -14,10 +14,8 @@ import { window } from 'vscode';
 /**
  * Shows information message after deployment has been completed and let user select post actions.
  * @param {SlotTreeItem} node - Logic app node structure.
- * @param {WorkspaceFolder} workspaceFolder - Workspace folder path.
- * @param {string[]} settingsToExclude - Array of settings to exclude from uploading.
  */
-export async function notifyDeployComplete(node: SlotTreeItem, _isHybridLogiApp: boolean): Promise<void> {
+export async function notifyDeployComplete(node: SlotTreeItem): Promise<void> {
   const deployComplete: string = localize(
     'deployComplete',
     'Deployment to "{0}" completed.',

@@ -38,11 +38,9 @@ import {
 import { ProjectPackageType, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as fse from 'fs-extra';
 import * as path from 'path';
-import type { MessageItem } from 'vscode';
 import { getWorkspaceLogicAppRoots } from '../utils/workspace';
-import { beginRegenerationWarning, type EnsureVSCodeFilesOrigin, recordRegenerationEvent } from '../utils/regenerationProbe';
+import { type EnsureVSCodeFilesOrigin, recordRegenerationEvent } from '../utils/regenerationProbe';
 
-const maxDiagnosticDurationMs = 86_400_000;
 let ensureVSCodeFilesInvocationSequence = 0;
 let activeEnsureVSCodeFilesInvocations = 0;
 
@@ -78,7 +76,7 @@ export async function ensureVSCodeFiles(
     }
 
     for (const projectPath of projectPaths) {
-      const shouldContinue = await ensureProjectVSCodeFiles(context, projectPath, invocationSequence);
+      const shouldContinue = await ensureProjectVSCodeFiles(context, projectPath);
       if (!shouldContinue) {
         break;
       }
@@ -106,10 +104,9 @@ export async function ensureVSCodeFiles(
  * If the project is not initialized for VS Code, it will prompt the user to initialize it.
  * @param {IActionContext} context - The action context.
  * @param {string} projectPath - The path to the Logic App project.
- * @param {number} checkId - The bounded diagnostic correlation id for the owning consistency invocation.
  * @returns {Promise<boolean>} A promise that resolves to `true` if should continue prompting, `false` otherwise (user disabled warning).
  */
-export async function ensureProjectVSCodeFiles(context: IActionContext, projectPath: string, checkId: number): Promise<boolean> {
+export async function ensureProjectVSCodeFiles(context: IActionContext, projectPath: string): Promise<boolean> {
   if (isProjectInitializedForVSCode(projectPath)) {
     const expectedConfig = await getExpectedVSCodeConfigJson(projectPath);
     const isValidConfig = await isValidVSCodeConfig(projectPath, expectedConfig);
@@ -117,10 +114,10 @@ export async function ensureProjectVSCodeFiles(context: IActionContext, projectP
       return true;
     }
 
-    return await promptToRegenerateVSCodeFiles(context, projectPath, checkId, expectedConfig);
+    return await promptToRegenerateVSCodeFiles(context, projectPath, expectedConfig);
   }
 
-  return await promptToInitializeProject(context, projectPath, checkId);
+  return await promptToInitializeProject(context, projectPath);
 }
 
 /**
@@ -156,57 +153,19 @@ export function isProjectInitializedForVSCode(projectPath: string): boolean {
  * @param {string} projectPath - The project path to initialize.
  * @returns {Promise<boolean>} A promise that resolves to `true` if should continue prompting, `false` otherwise (user disabled warning).
  */
-async function promptToInitializeProject(context: IActionContext, projectPath: string, checkId: number): Promise<boolean> {
+async function promptToInitializeProject(context: IActionContext, projectPath: string): Promise<boolean> {
   const message = localize(
     'missingVSCodeArtifactsWarning',
     'Detected an Azure Logic App project "{0}" that may have been created outside of VS Code or is missing configuration files. Initialize for optimal use with VS Code?',
     projectPath
   );
-  const warningId = beginRegenerationWarning('initialization', checkId);
-  const warningStartedAt = Date.now();
-  let result: MessageItem | undefined;
-  try {
-    const warning = context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
-    recordRegenerationEvent({
-      event: 'warning-call-returned',
-      kind: 'initialization',
-      warningId,
-      checkId,
-      awaitable: isAwaitable(warning),
-    });
-    result = await warning;
-  } catch (error) {
-    recordRegenerationEvent({
-      event: 'warning-error',
-      kind: 'initialization',
-      warningId,
-      checkId,
-      errorKind: getDiagnosticErrorKind(error),
-      durationMs: getBoundedDurationMs(warningStartedAt),
-    });
-    throw error;
-  }
-  recordRegenerationEvent({
-    event: 'warning-result',
-    kind: 'initialization',
-    warningId,
-    checkId,
-    result:
-      result === DialogResponses.yes
-        ? 'yes'
-        : result === DialogResponses.dontWarnAgain
-          ? 'dont-warn-again'
-          : result === undefined
-            ? 'undefined'
-            : 'other',
-    durationMs: getBoundedDurationMs(warningStartedAt),
-  });
+  const result = await context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
 
   if (result === DialogResponses.yes) {
     await callWithTelemetryAndErrorHandling('ensureVSCodeFiles.initProjectForVSCode', async (actionContext: IActionContext) => {
       actionContext.errorHandling.rethrow = true;
       actionContext.errorHandling.suppressDisplay = true;
-      await initProjectForVSCode(actionContext, projectPath, undefined, checkId);
+      await initProjectForVSCode(actionContext, projectPath);
     });
   } else if (result === DialogResponses.dontWarnAgain) {
     await updateGlobalSetting(enableProjectConsistencyChecksSetting, false);
@@ -254,56 +213,13 @@ async function isValidVSCodeConfig(projectPath: string, expectedConfig?: VSCodeC
  * @param {VSCodeConfigJson} [config] - Optional configuration to use for regeneration.
  * @returns {Promise<boolean>} A promise that resolves to `true` if should continue prompting, `false` otherwise.
  */
-async function promptToRegenerateVSCodeFiles(
-  context: IActionContext,
-  projectPath: string,
-  checkId: number,
-  config?: VSCodeConfigJson
-): Promise<boolean> {
+async function promptToRegenerateVSCodeFiles(context: IActionContext, projectPath: string, config?: VSCodeConfigJson): Promise<boolean> {
   const message = localize(
     'outdatedVSCodeArtifactsInfo',
     'Detected out of date .vscode configuration files for Logic App project "{0}". Regenerate to match current project settings?',
     projectPath
   );
-  const warningId = beginRegenerationWarning('outdated', checkId);
-  const warningStartedAt = Date.now();
-  let result: MessageItem | undefined;
-  try {
-    const warning = context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
-    recordRegenerationEvent({
-      event: 'warning-call-returned',
-      kind: 'outdated',
-      warningId,
-      checkId,
-      awaitable: isAwaitable(warning),
-    });
-    result = await warning;
-  } catch (error) {
-    recordRegenerationEvent({
-      event: 'warning-error',
-      kind: 'outdated',
-      warningId,
-      checkId,
-      errorKind: getDiagnosticErrorKind(error),
-      durationMs: getBoundedDurationMs(warningStartedAt),
-    });
-    throw error;
-  }
-  recordRegenerationEvent({
-    event: 'warning-result',
-    kind: 'outdated',
-    warningId,
-    checkId,
-    result:
-      result === DialogResponses.yes
-        ? 'yes'
-        : result === DialogResponses.dontWarnAgain
-          ? 'dont-warn-again'
-          : result === undefined
-            ? 'undefined'
-            : 'other',
-    durationMs: getBoundedDurationMs(warningStartedAt),
-  });
+  const result = await context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
 
   if (result === DialogResponses.yes) {
     config = config || (await getExpectedVSCodeConfigJson(projectPath));
@@ -430,17 +346,6 @@ function isDeepEqual(left: unknown, right: unknown): boolean {
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isAwaitable(value: unknown): boolean {
-  return (
-    (typeof value === 'object' && value !== null && 'then' in value && typeof value.then === 'function') ||
-    (typeof value === 'function' && 'then' in value && typeof value.then === 'function')
-  );
-}
-
-function getBoundedDurationMs(startedAt: number): number {
-  return Math.min(maxDiagnosticDurationMs, Math.max(0, Math.round(Date.now() - startedAt)));
 }
 
 function getDiagnosticErrorKind(error: unknown): 'user-cancelled' | 'error' | 'non-error' {
