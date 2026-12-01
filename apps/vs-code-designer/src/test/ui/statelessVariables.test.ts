@@ -4,8 +4,7 @@
 /**
  * Stateless Variable E2E Tests
  *
- * ADO Coverage: Test Case #10109878
- *   [Test Case][VS Code Extn][Standard Portal] Stateless variables
+ * Coverage: Stateless variables in the VS Code extension
  */
 
 import * as path from 'path';

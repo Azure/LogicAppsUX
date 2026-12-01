@@ -90,7 +90,8 @@ vi.mock('@microsoft/vscode-azext-utils', () => ({
   AzureWizard: vi.fn(),
   AzureWizardExecuteStep: class {},
   AzureWizardPromptStep: class {},
-  UserCancelledError: class extends Error {},
+  isUserCancelledError: (error: unknown) =>
+    typeof error === 'object' && error !== null && '_isUserCancelledError' in error && error._isUserCancelledError === true,
   nonNullProp: vi.fn((_obj: unknown, key: string) => key),
   nonNullOrEmptyValue: vi.fn((val: unknown) => val),
   openUrl: vi.fn(),
@@ -165,6 +166,51 @@ describe('vscodeConsistency', () => {
     expect(initProjectForVSCode).toHaveBeenCalledWith(expect.any(Object), projectPath);
   });
 
+  it('does not read the consistency setting when no project is discovered', async () => {
+    vi.mocked(getWorkspaceLogicAppRoots).mockResolvedValue([]);
+
+    await ensureVSCodeFiles(context);
+
+    expect(isProjectConsistencyCheckEnabled).not.toHaveBeenCalled();
+    expect(showWarningMessage).not.toHaveBeenCalled();
+  });
+
+  it('waits for the initialization warning before initializing the project', async () => {
+    vi.mocked(fse.existsSync).mockImplementation((filePath) => !String(filePath).endsWith(tasksFileName));
+    let resolveWarning!: (value: typeof DialogResponses.yes) => void;
+    showWarningMessage.mockReturnValue(
+      new Promise<typeof DialogResponses.yes>((resolve) => {
+        resolveWarning = resolve;
+      })
+    );
+
+    const pending = ensureVSCodeFiles(context, [projectPath]);
+    await vi.waitFor(() => expect(showWarningMessage).toHaveBeenCalled());
+    expect(initProjectForVSCode).not.toHaveBeenCalled();
+    expect(fse.existsSync).toHaveBeenCalledTimes(1);
+
+    resolveWarning(DialogResponses.yes);
+    await pending;
+
+    expect(initProjectForVSCode).toHaveBeenCalledWith(expect.any(Object), projectPath);
+  });
+
+  it('preserves a rejected initialization warning', async () => {
+    vi.mocked(fse.existsSync).mockImplementation((filePath) => !String(filePath).endsWith(tasksFileName));
+    const error = new Error('synthetic-private-warning-error');
+    showWarningMessage.mockRejectedValue(error);
+
+    await expect(ensureVSCodeFiles(context, [projectPath])).rejects.toBe(error);
+  });
+
+  it('preserves initialization warning cancellation', async () => {
+    vi.mocked(fse.existsSync).mockImplementation((filePath) => !String(filePath).endsWith(tasksFileName));
+    const error = { _isUserCancelledError: true };
+    showWarningMessage.mockRejectedValue(error);
+
+    await expect(ensureVSCodeFiles(context, [projectPath])).rejects.toBe(error);
+  });
+
   it('suppresses the initialization prompt when the warning setting is disabled', async () => {
     vi.mocked(fse.existsSync).mockImplementation((filePath) => !String(filePath).endsWith(tasksFileName));
     vi.mocked(isProjectConsistencyCheckEnabled).mockReturnValue(false);
@@ -222,7 +268,7 @@ describe('vscodeConsistency', () => {
     expect(writeFormattedJson).not.toHaveBeenCalled();
   });
 
-  it('rewrites all .vscode files when drift is detected and the user confirms', async () => {
+  it('rewrites only the stale .vscode file when drift is detected and the user confirms', async () => {
     const folder = createWorkspaceFolder(projectPath, 'logicapp');
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
       const fileName = String(filePath);
@@ -265,7 +311,7 @@ describe('vscodeConsistency', () => {
       DialogResponses.dontWarnAgain
     );
     expect(fse.ensureDir).toHaveBeenCalledWith(path.join(projectPath, vscodeFolderName));
-    expect(writeFormattedJson).toHaveBeenCalledTimes(4);
+    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(path.join(projectPath, vscodeFolderName, tasksFileName), expect.any(Object));
   });
 
   it('disables future freshness prompts when the user selects dont ask again', async () => {

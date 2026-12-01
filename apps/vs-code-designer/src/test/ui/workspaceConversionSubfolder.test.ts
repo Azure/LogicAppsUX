@@ -4,7 +4,7 @@
 /**
  * Workspace Conversion Test: Open logic app subfolder — prompt appears
  *
- * ADO Coverage: Test Case #31054994, Step 8 variant
+ * Coverage: Step 8 variant
  *
  * Verifies:
  *   1. Opening a logic app SUBFOLDER (e.g., testapp_xxx/) triggers the

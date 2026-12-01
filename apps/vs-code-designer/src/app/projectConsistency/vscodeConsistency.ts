@@ -33,7 +33,6 @@ import { callWithTelemetryAndErrorHandling, DialogResponses, type IActionContext
 import { ProjectPackageType, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as fse from 'fs-extra';
 import * as path from 'path';
-import type { MessageItem } from 'vscode';
 import { getWorkspaceLogicAppRoots } from '../utils/workspace';
 
 /**
@@ -103,12 +102,7 @@ async function promptToInitializeProject(context: IActionContext, projectPath: s
     'Detected an Azure Logic App project "{0}" that may have been created outside of VS Code or is missing configuration files. Initialize for optimal use with VS Code?',
     projectPath
   );
-  const result: MessageItem | undefined = await context.ui.showWarningMessage(
-    message,
-    {},
-    DialogResponses.yes,
-    DialogResponses.dontWarnAgain
-  );
+  const result = await context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
 
   if (result === DialogResponses.yes) {
     await callWithTelemetryAndErrorHandling('ensureVSCodeFiles.initProjectForVSCode', async (actionContext: IActionContext) => {
@@ -168,12 +162,7 @@ async function promptToRegenerateVSCodeFiles(context: IActionContext, projectPat
     'Detected out of date .vscode configuration files for Logic App project "{0}". Regenerate to match current project settings?',
     projectPath
   );
-  const result: MessageItem | undefined = await context.ui.showWarningMessage(
-    message,
-    {},
-    DialogResponses.yes,
-    DialogResponses.dontWarnAgain
-  );
+  const result = await context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
 
   if (result === DialogResponses.yes) {
     config = config || (await getExpectedVSCodeConfigJson(projectPath));
@@ -181,16 +170,29 @@ async function promptToRegenerateVSCodeFiles(context: IActionContext, projectPat
     await fse.ensureDir(vscodeFolderPath);
 
     const [tasksJsonPath, launchJsonPath, settingsJsonPath, extensionsJsonPath] = getVSCodeFilePaths(projectPath);
-    await writeFormattedJson(tasksJsonPath, config.tasksJson);
-    await writeFormattedJson(launchJsonPath, config.launchJson);
-    await writeFormattedJson(settingsJsonPath, config.settingsJson);
-    await writeFormattedJson(extensionsJsonPath, config.extensionsJson);
+    await writeConfigIfInvalid(tasksJsonPath, config.tasksJson, (actual) => isDeepEqual(config.tasksJson, actual));
+    await writeConfigIfInvalid(launchJsonPath, config.launchJson, (actual) => isDeepEqual(config.launchJson, actual));
+    await writeConfigIfInvalid(settingsJsonPath, config.settingsJson, (actual) => isExpectedSubset(config.settingsJson, actual));
+    await writeConfigIfInvalid(extensionsJsonPath, config.extensionsJson, (actual) =>
+      containsExpectedExtensions(config.extensionsJson, actual)
+    );
   } else if (result === DialogResponses.dontWarnAgain) {
     await updateGlobalSetting(enableProjectConsistencyChecksSetting, false);
     return false;
   }
 
   return true;
+}
+
+async function writeConfigIfInvalid(filePath: string, expected: unknown, isValid: (actual: unknown) => boolean): Promise<void> {
+  try {
+    if (isValid(await fse.readJson(filePath))) {
+      return;
+    }
+  } catch {
+    // Missing or malformed files are regenerated below.
+  }
+  await writeFormattedJson(filePath, expected);
 }
 
 async function getExpectedVSCodeConfigJson(projectPath: string): Promise<VSCodeConfigJson> {

@@ -34,7 +34,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as vscode from 'vscode';
 import { ensureWorkspace } from './app/commands/ensureWorkspace';
 import TelemetryReporter from '@vscode/extension-telemetry';
-import { createVSCodeAzureSubscriptionProvider } from './app/utils/services/VSCodeAzureSubscriptionProvider';
+import { createAzureSubscriptionProvider } from './app/utils/services/VSCodeAzureSubscriptionProvider';
 import { logExtensionSettings, logSubscriptions } from './app/utils/telemetry';
 import { registerAzureUtilsExtensionVariables } from '@microsoft/vscode-azext-azureutils';
 import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
@@ -80,8 +80,8 @@ export async function activate(context: vscode.ExtensionContext) {
   ext.telemetryReporter = new TelemetryReporter(telemetryString);
   context.subscriptions.push(ext.telemetryReporter);
 
-  ext.subscriptionProvider = createVSCodeAzureSubscriptionProvider();
   ext.outputChannel = createAzExtOutputChannel('Azure Logic Apps (Standard)', ext.prefix);
+  ext.subscriptionProvider = await createAzureSubscriptionProvider();
 
   registerUIExtensionVariables(ext);
   registerAzureUtilsExtensionVariables(ext);
@@ -99,7 +99,9 @@ export async function activate(context: vscode.ExtensionContext) {
 
     activateContext.telemetry.properties.lastStep = 'registerCommands';
     registerCommands();
-
+    const workspaceIdentity = () => JSON.stringify((vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.toString()).sort());
+    const workspaceIdentityAtActivation = workspaceIdentity();
+    const workspaceWasReadyAtActivation = workspaceIdentityAtActivation !== '[]';
     if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
       activateContext.telemetry.properties.lastStep = 'ensureWorkspace';
       await callWithTelemetryAndErrorHandling('activate.ensureWorkspace', async (actionContext: IActionContext) => {
@@ -118,7 +120,8 @@ export async function activate(context: vscode.ExtensionContext) {
         }
       });
 
-      if (isProjectConsistencyCheckEnabled()) {
+      const consistencyEnabled = isProjectConsistencyCheckEnabled();
+      if (consistencyEnabled) {
         const projectPaths = await getWorkspaceLogicAppRoots();
 
         activateContext.telemetry.properties.lastStep = 'ensureProjectFiles';
@@ -139,14 +142,32 @@ export async function activate(context: vscode.ExtensionContext) {
     }
 
     activateContext.telemetry.properties.lastStep = 'registerWorkspaceFolderChangeEvent';
+    let workspaceConsistencyIdentity = workspaceWasReadyAtActivation ? workspaceIdentityAtActivation : '';
     registerEvent(
       extensionEvent.onDidChangeWorkspaceFolders,
       vscode.workspace.onDidChangeWorkspaceFolders,
       async (actionContext: IActionContext) => {
+        workspaceConsistencyIdentity = workspaceIdentity();
+        await ensureWorkspace(actionContext);
         await updateLogicAppsContext();
         await runProjectConsistencyCheck(actionContext);
       }
     );
+    const workspaceIdentityAfterRegistration = workspaceIdentity();
+    const shouldCatchUpWorkspace =
+      workspaceIdentityAfterRegistration !== '[]' && workspaceConsistencyIdentity !== workspaceIdentityAfterRegistration;
+    if (shouldCatchUpWorkspace) {
+      workspaceConsistencyIdentity = workspaceIdentityAfterRegistration;
+      activateContext.telemetry.properties.lastStep = 'catchUpWorkspaceConsistency';
+      await callWithTelemetryAndErrorHandling('activate.catchUpWorkspaceConsistency', async (actionContext: IActionContext) => {
+        actionContext.telemetry.properties.isActivationEvent = 'true';
+        actionContext.errorHandling.rethrow = true;
+        actionContext.errorHandling.suppressDisplay = true;
+        await ensureWorkspace(actionContext);
+        await updateLogicAppsContext();
+        await runProjectConsistencyCheck(actionContext);
+      });
+    }
 
     activateContext.telemetry.properties.lastStep = 'promptEnableManagedIdentityAuth';
     callWithTelemetryAndErrorHandling('activate.enableLocalManagedIdentityAuth', async (actionContext: IActionContext) => {
@@ -262,7 +283,9 @@ async function promptShouldEnableLocalManagedIdentityAuth(): Promise<boolean> {
 
   if (selection === enableButton) {
     return true;
-  } else if (selection === dontShowAgain) {
+  }
+
+  if (selection === dontShowAgain) {
     await suppressManagedIdentityAuthNotification();
     return false;
   }
@@ -365,7 +388,9 @@ async function promptShouldAutoStartDesignTime(projectPaths: string[]): Promise<
   if (result === confirm) {
     await updateGlobalSetting(autoStartDesignTimeSetting, true);
     return true;
-  } else if (result === dontWarnAgain) {
+  }
+
+  if (result === dontWarnAgain) {
     await suppressAutoStartDesignTimeNotification();
   }
 

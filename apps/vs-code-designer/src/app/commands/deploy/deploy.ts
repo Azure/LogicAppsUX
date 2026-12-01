@@ -296,7 +296,7 @@ async function deploy(
     }
   });
 
-  await notifyDeployComplete(node, isHybridLogicApp);
+  await notifyDeployComplete(node);
 }
 
 /**
