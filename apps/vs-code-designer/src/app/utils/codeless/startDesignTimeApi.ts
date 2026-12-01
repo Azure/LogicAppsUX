@@ -30,7 +30,6 @@ import { type IActionContext, type IAzExtOutputChannel, callWithTelemetryAndErro
 import type { ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
 import { Platform } from '@microsoft/vscode-extension-logic-apps';
 import axios from 'axios';
-import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -47,19 +46,10 @@ import {
 } from '../bundleFeed';
 import { releaseReservedPort, reserveFreePort } from '../portReservation';
 import { warnIfJdbcJavaRuntimeMissing } from '../java/jdbcConnector';
-import {
-  emitDesignTimeDiagnostic,
-  startDesignTimeDiagnostic,
-  finishDesignTimeDiagnostic,
-  observeSpawnIdentity,
-} from './designTimeDiagnostics';
+import { emitDesignTimeDiagnostic, startDesignTimeDiagnostic, finishDesignTimeDiagnostic } from './designTimeDiagnostics';
+import { spawnDesignTimeProcess, stopDesignTimeProcess, stopDesignTimeProcessAfterStartupFailure } from './designTimeProcessLifecycle';
 
 const maxValidationRestarts = 3;
-
-// Only the exact ChildProcess returned by our detached Linux spawn can authorize
-// a group kill. A PID copied into FuncInstance (including childFuncPid) cannot.
-const ownedLinuxProcessGroups = new WeakMap<cp.ChildProcess, number>();
-const linuxProcessExitWaitMs = 5000;
 
 // Called only inside admitted diagnostic callbacks. Strings are hashed by the
 // real serializer; no command arguments, environment or output enter receipts.
@@ -172,91 +162,6 @@ async function isTrackedUnixFuncProcessRunning(...trackedProcessIds: Array<numbe
   return false;
 }
 
-function killTrackedUnixProcesses(process: cp.ChildProcess, childFuncPid?: string, projectPath = ''): void {
-  const trackedProcessIds = new Set<string>();
-  if (childFuncPid) {
-    trackedProcessIds.add(childFuncPid);
-  }
-  if (process.pid) {
-    trackedProcessIds.add(process.pid.toString());
-  }
-
-  for (const trackedProcessId of trackedProcessIds) {
-    const receipt = startDesignTimeDiagnostic('design-time-kill', () => ({
-      ...designTimeState(projectPath),
-      targetPid: Number(trackedProcessId),
-    }));
-    try {
-      const kill = cp.spawn('kill', ['-9', trackedProcessId]);
-      finishDesignTimeDiagnostic(receipt, () => ({ targetPid: Number(trackedProcessId), pid: kill.pid, settled: false }));
-    } catch (error) {
-      finishDesignTimeDiagnostic(receipt, () => ({ targetPid: Number(trackedProcessId) }), { error });
-      throw error;
-    }
-  }
-}
-
-async function killOwnedLinuxProcessGroup(child: cp.ChildProcess, projectPath: string): Promise<void> {
-  const groupId = ownedLinuxProcessGroups.get(child);
-  if (groupId === undefined || child.pid !== groupId) {
-    return;
-  }
-
-  const receipt = startDesignTimeDiagnostic('design-time-kill', () => ({
-    ...designTimeState(projectPath),
-    targetPid: -groupId,
-  }));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onExit: (() => void) | undefined;
-  try {
-    // Once the leader has exited, its numeric PID can eventually be reused.
-    // A remembered group number alone must never authorize killing that new
-    // group. Leave any unproven survivor to the retained native owner.
-    if (child.exitCode !== null || child.signalCode !== null) {
-      ownedLinuxProcessGroups.delete(child);
-      throw new Error('Cannot verify a live Linux design-time process-group leader.');
-    }
-    // Subscribe before signaling: exit may arrive immediately after SIGKILL.
-    // Wait for exit, not close (descendants may have inherited the stdio pipes).
-    const exited = new Promise<void>((resolve) => {
-      onExit = resolve;
-      child.once('exit', onExit);
-    });
-    try {
-      process.kill(-groupId, 'SIGKILL');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ESRCH') {
-        throw error;
-      }
-      // The owned group is already absent; do not fall back to a discovered PID.
-      ownedLinuxProcessGroups.delete(child);
-      finishDesignTimeDiagnostic(receipt, () => ({ targetPid: -groupId, settled: true }));
-      return;
-    }
-    ownedLinuxProcessGroups.delete(child);
-    await Promise.race([
-      exited,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('Timed out waiting for the Linux design-time process to exit after SIGKILL.')),
-          linuxProcessExitWaitMs
-        );
-      }),
-    ]);
-    finishDesignTimeDiagnostic(receipt, () => ({ targetPid: -groupId, settled: true }));
-  } catch (error) {
-    finishDesignTimeDiagnostic(receipt, () => ({ targetPid: -groupId, settled: false }), { error });
-    throw error;
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-    if (onExit) {
-      child.removeListener('exit', onExit);
-    }
-  }
-}
-
 function getDesignTimeInstance(projectPath: string): FuncInstance {
   let designTimeInst = ext.designTimeInstances.get(projectPath);
   if (!designTimeInst) {
@@ -280,16 +185,7 @@ function stopTrackedDesignTimeProcess(projectPath: string): Promise<void> | unde
   designTimeInst.process = undefined;
   designTimeInst.childFuncPid = undefined;
 
-  if (os.platform() === Platform.windows) {
-    if (childFuncPid) {
-      execUnawaitedTaskkill(childFuncPid, projectPath);
-    }
-    execUnawaitedTaskkill(process.pid, projectPath);
-  } else if (os.platform() === 'linux') {
-    return killOwnedLinuxProcessGroup(process, projectPath);
-  } else {
-    killTrackedUnixProcesses(process, childFuncPid, projectPath);
-  }
+  return stopDesignTimeProcessAfterStartupFailure(process, childFuncPid, () => designTimeState(projectPath));
 }
 
 /**
@@ -669,39 +565,10 @@ export function startDesignTimeProcess(
   let cmdOutputIncludingStderr = '';
   const formattedArgs: string = args.join(' ');
 
-  const options: cp.SpawnOptions = {
-    cwd: workingDirectory || os.tmpdir(),
-    shell: true,
-    ...(environment ? { env: { ...process.env, ...environment } } : {}),
-  };
-  if (os.platform() === 'linux') {
-    // setsid gives this launch its own session/process group, never VS Code's.
-    options.detached = true;
-  }
-
-  const receipt = startDesignTimeDiagnostic('design-time-spawn', () => ({
-    ...designTimeState(workingDirectory ? path.dirname(workingDirectory) : ''),
-    workingDirectory: options.cwd,
-    command,
-    argvCount: args.length,
-    shell: true,
-  }));
-  let designChildProcess: cp.ChildProcess;
-  try {
-    designChildProcess = cp.spawn(command, args, options);
-    observeSpawnIdentity(designChildProcess, workingDirectory ? path.dirname(workingDirectory) : '', workingDirectory || os.tmpdir());
-    const pid = designChildProcess.pid;
-    if (options.detached && pid !== undefined && Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid) {
-      ownedLinuxProcessGroups.set(designChildProcess, pid);
-    }
-    finishDesignTimeDiagnostic(receipt, () => ({
-      ...designTimeState(workingDirectory ? path.dirname(workingDirectory) : ''),
-      pid: designChildProcess.pid,
-    }));
-  } catch (error) {
-    finishDesignTimeDiagnostic(receipt, () => ({}), { error });
-    throw error;
-  }
+  const projectPath = workingDirectory ? path.dirname(workingDirectory) : '';
+  const designChildProcess = spawnDesignTimeProcess(command, args, workingDirectory, environment, projectPath, () =>
+    designTimeState(projectPath)
+  );
 
   if (outputChannel) {
     outputChannel.appendLog(
@@ -709,7 +576,6 @@ export function startDesignTimeProcess(
     );
   }
 
-  const projectPath = workingDirectory ? path.dirname(workingDirectory) : '';
   const appendStdout = outputChannel ? createDesignTimeHostOutputAppender(outputChannel) : undefined;
   const appendStderr = outputChannel ? createDesignTimeHostOutputAppender(outputChannel) : undefined;
   const stdout = designChildProcess.stdout;
@@ -806,64 +672,7 @@ export async function stopDesignTimeApi(projectPath: string): Promise<void> {
     return;
   }
 
-  if (os.platform() === Platform.windows) {
-    const killPromises: Promise<void>[] = [];
-    if (childFuncPid) {
-      killPromises.push(execTaskkill(childFuncPid, projectPath));
-    }
-    killPromises.push(execTaskkill(proc.pid, projectPath));
-    await Promise.allSettled(killPromises);
-  } else if (os.platform() === 'linux') {
-    await killOwnedLinuxProcessGroup(proc, projectPath);
-  } else {
-    killTrackedUnixProcesses(proc, childFuncPid, projectPath);
-  }
-}
-
-/**
- * Runs taskkill and waits for it to complete so file locks are released
- * before subsequent build steps.
- */
-function execTaskkill(pid: number | string | undefined, projectPath: string): Promise<void> {
-  const receipt = startDesignTimeDiagnostic('design-time-taskkill', () => ({
-    ...designTimeState(projectPath),
-    targetPid: pid === undefined ? undefined : Number(pid),
-    skipped: pid === undefined,
-  }));
-  if (pid === undefined) {
-    finishDesignTimeDiagnostic(receipt, () => ({ skipped: true }));
-    return Promise.resolve();
-  }
-
-  return new Promise((resolve) => {
-    try {
-      const kill = cp.exec(`taskkill /pid ${pid} /t /f`, (error) => {
-        finishDesignTimeDiagnostic(receipt, () => ({ targetPid: Number(pid), settled: true }), error ? { error } : undefined);
-        resolve();
-      });
-      emitDesignTimeDiagnostic('design-time-taskkill', () => ({ targetPid: Number(pid), pid: kill.pid, settled: false }));
-    } catch (error) {
-      finishDesignTimeDiagnostic(receipt, () => ({ targetPid: Number(pid) }), { error });
-      throw error;
-    }
-  });
-}
-
-// Startup-failure cleanup is deliberately fire-and-forget, just as before.
-// The end receipt means exec returned, not that taskkill completed.
-function execUnawaitedTaskkill(pid: number | string | undefined, projectPath: string): void {
-  const receipt = startDesignTimeDiagnostic('design-time-taskkill', () => ({
-    ...designTimeState(projectPath),
-    targetPid: pid === undefined ? undefined : Number(pid),
-    settled: false,
-  }));
-  try {
-    const kill = cp.exec(`taskkill /pid ${pid} /t /f`);
-    finishDesignTimeDiagnostic(receipt, () => ({ targetPid: pid === undefined ? undefined : Number(pid), pid: kill.pid, settled: false }));
-  } catch (error) {
-    finishDesignTimeDiagnostic(receipt, () => ({ targetPid: pid === undefined ? undefined : Number(pid) }), { error });
-    throw error;
-  }
+  await stopDesignTimeProcess(proc, childFuncPid, () => designTimeState(projectPath));
 }
 
 export function scheduleStartAllDesignTimeApis(): void {

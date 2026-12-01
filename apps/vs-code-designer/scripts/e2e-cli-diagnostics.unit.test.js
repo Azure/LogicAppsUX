@@ -369,7 +369,7 @@ test('scoped spawn project replacement stays unavailable and cannot repair the o
 });
 
 test('owning spawn wires the lazy diagnostic once, without awaiting it or changing kill/startup/UI behavior', () => {
-  const owner = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/startDesignTimeApi.ts'), 'utf8');
+  const owner = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessLifecycle.ts'), 'utf8');
   assert.equal((owner.match(/observeSpawnIdentity\(designChildProcess,/g) || []).length, 1);
   assert.match(owner, /designChildProcess = cp\.spawn\(command, args, options\);\s+observeSpawnIdentity\(designChildProcess,/);
   assert.doesNotMatch(owner, /await observeSpawnIdentity/);
