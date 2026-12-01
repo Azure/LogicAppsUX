@@ -32,8 +32,9 @@ Required order:
    `apps/vs-code-designer/.vscode-test/prepared-extensions-local` with
    `prepare-e2e-extension-dependencies.js`.
 5. For Azure-backed families, acquire a fresh token for only the approved local
-   **configured local subscription** / **`configured-local-resource-group`** target. Never use the ADO
-   service-connection fixture locally or print/persist the token.
+   target named by `LA_E2E_CLI_LOCAL_SUBSCRIPTION_NAME` and
+   `LA_E2E_CLI_LOCAL_RESOURCE_GROUP_NAME`. Never use the ADO service-connection
+   fixture locally or print/persist the token.
 6. Run one affected family through its real `run-e2e-cli.js` lifecycle. Multiple
    VS Code windows opening and closing is expected phase isolation.
 7. Inspect the terminal receipt, cleanup ledger, phase journal, screenshots,
@@ -112,8 +113,8 @@ result; do not replace the historical ExTester counts with CLI lane counts.
 - **Preserve normal activation:** minimal-activation early-return removal has
   affected both-OS and canonical full23 acceptance. Legacy minimal flags no
   longer skip normal activation. The independent initial-workspace bypass is
-  removed and accepted at `3e9d343a0` in affected run `1005` and canonical
-  full23 run `1005`; failed regeneration attempts remain preserved.
+  removed and accepted at `3e9d343a0` through source-bound affected and
+  canonical full23 acceptance; failed regeneration attempts remain preserved.
   Exercise all initial workspace-setup calls regardless of legacy flag values,
   preserve real prompts and E5 catch-up, and retain regeneration in full23.
   Optional consumers need their
@@ -125,7 +126,7 @@ result; do not replace the historical ExTester counts with CLI lane counts.
 - **Separate update eligibility from strict validation:** the user-directed
   suppression-removal candidate restores the normal persisted 24-hour
   throttle while keeping strict fail-closed checks enabled. Removal is accepted
-  at `c585d2639` in affected run `1005` and canonical full23 run `1005`,
+  at `c585d2639` through source-bound affected and canonical full23 acceptance,
   with all 23 canonical suites passing on attempt 1. Do not disable strict
   validation to audit updates.
   Fresh profiles lose persisted throttle history even when phases share
@@ -814,23 +815,23 @@ Phase 4.2 runs only `designerActions.test.ts` (the `designerOpen.test.ts` file w
 
 **Phase 4.2 — designerActions.test.ts + new tests (8+ pass, 0 fail)**
 
-| Suite | # | Tests | Status | ADO ID |
-|-------|---|-------|--------|--------|
+| Suite | # | Tests | Status |
+|-------|---|-------|--------|
 | Designer Actions | 1 | Standard workflow: trigger + response + save + debug + overview + run | ✅ | |
 | Designer Actions | 1 | CustomCode workflow: add compose + fill inputs + save + debug + overview + run | ✅ | |
-| Inline JavaScript | 1 | Request trigger + Execute JS Code + Response → save + debug + run + verify | 🆕 | #91002 |
-| Stateless Variables | 1 | Stateless workflow + Request trigger + Initialize Variable + Response → full flow | 🆕 | #91003 |
-| Designer View Extended | 1 | Add parallel branch alongside existing action | 🆕 | #91001 |
-| Designer View Extended | 1 | Configure run-after settings on an action | 🆕 | #91001 |
-| Keyboard Navigation | 1 | Ctrl+Down/Up navigation between canvas nodes | 🆕 | #91004 |
+| Inline JavaScript | 1 | Request trigger + Execute JS Code + Response → save + debug + run + verify | 🆕 |
+| Stateless Variables | 1 | Stateless workflow + Request trigger + Initialize Variable + Response → full flow | 🆕 |
+| Designer View Extended | 1 | Add parallel branch alongside existing action | 🆕 |
+| Designer View Extended | 1 | Configure run-after settings on an action | 🆕 |
+| Keyboard Navigation | 1 | Ctrl+Down/Up navigation between canvas nodes | 🆕 |
 
 **Phase 4.3 — smoke/demo/standalone + Data Mapper (16+ pass, 0 fail)**
 
-| Suite | # | Tests | Status | ADO ID |
-|-------|---|-------|--------|--------|
+| Suite | # | Tests | Status |
+|-------|---|-------|--------|
 | Demo, Smoke, Standalone | 14 | Generic VS Code functionality, framework validation | ✅ | |
-| Data Mapper Extension | 1 | Open Data Mapper from Azure activity bar | 🆕 | #91005 |
-| Data Mapper Extension | 1 | Verify "Create new data map" command exists | 🆕 | #91005 |
+| Data Mapper Extension | 1 | Open Data Mapper from Azure activity bar | 🆕 |
+| Data Mapper Extension | 1 | Verify "Create new data map" command exists | 🆕 |
 
 ## 11. What Needs Work (Prioritized)
 

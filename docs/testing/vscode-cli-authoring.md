@@ -121,7 +121,7 @@ force-retry every job or suppress a collision to exercise the suite-only fix.
 
 Apply this user-directed policy **only after attempt-safe artifact publication
 and canonical selection have been verified for the jobs being retried**. See
-[the definition 1002 retry contract](../../.config/README.md#suite-job-retries-and-canonical-diagnostics)
+[the registered E2E definition retry contract](../../.config/README.md#suite-job-retries-and-canonical-diagnostics)
 for suite diagnostics and the remaining shared-producer retry limitation.
 
 After an initial failing execution, rerun the failed jobs in the **same
@@ -257,7 +257,9 @@ for `extensions.autoCheckUpdates` and reject enabled or missing update settings.
 ### 3. Acquire an approved local Azure token without printing it
 
 Local Azure-backed families must use only the maintainer-approved local target:
-the **configured local subscription** subscription and **`configured-local-resource-group`** resource group.
+the subscription and existing resource group named by
+`LA_E2E_CLI_LOCAL_SUBSCRIPTION_NAME` and
+`LA_E2E_CLI_LOCAL_RESOURCE_GROUP_NAME`.
 Never use the ADO service-connection fixture locally, and never commit access
 tokens, subscription IDs or tenant IDs.
 
@@ -267,13 +269,16 @@ resource-cache entry; Azure CLI is the preferred local source because
 `get-access-token` refreshes the selected resource independently.
 
 ```powershell
-$subscriptionName = 'configured local subscription'
-$resourceGroupName = 'configured-local-resource-group'
+$subscriptionName = $env:LA_E2E_CLI_LOCAL_SUBSCRIPTION_NAME
+$resourceGroupName = $env:LA_E2E_CLI_LOCAL_RESOURCE_GROUP_NAME
+if (-not $subscriptionName -or -not $resourceGroupName) {
+  throw 'Set LA_E2E_CLI_LOCAL_SUBSCRIPTION_NAME and LA_E2E_CLI_LOCAL_RESOURCE_GROUP_NAME.'
+}
 $subscription = az account list `
   --query "[?name=='$subscriptionName'] | [0].{id:id,tenantId:tenantId}" `
   --output json | ConvertFrom-Json
 if (-not $subscription.id -or -not $subscription.tenantId) {
-  throw "Azure CLI is not signed into the approved $subscriptionName subscription."
+  throw "Azure CLI is not signed into the configured local subscription."
 }
 
 $location = az group show `
@@ -282,7 +287,7 @@ $location = az group show `
   --query location `
   --output tsv
 if (-not $location) {
-  throw "Approved local resource group $resourceGroupName was not found."
+  throw "The configured local resource group was not found."
 }
 
 $token = az account get-access-token `

@@ -4,7 +4,7 @@
 /**
  * Workspace Conversion Test: Click "Yes" on workspace open dialog
  *
- * ADO Coverage: Test Case #91006, Steps 5-7
+ * Coverage: Steps 5-7
  *
  * Verifies:
  *   1. Pre-click filesystem invariants (A1-A7): .code-workspace, host.json,

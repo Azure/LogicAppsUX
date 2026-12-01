@@ -46,34 +46,30 @@ Evidence checked **2026-11-17**. The earlier accepted code baseline is
 `82477dc0e56a010baa4d03318915cae313fc51f6`, containing D3 durable-storage
 removal, D7 diagnostic-attribute removal, D8 original Run After names and E1
 minimal-activation early-return removal. Six affected families on both OSes
-[run 1005](https://example.invalid/private-validation)
-and canonical
-[run 1005](https://example.invalid/private-validation)
-passed at that identical SHA. Downloaded originals passed source/run/attempt,
+a source-bound affected run and source-bound canonical full23 acceptance passed
+at that identical SHA. Downloaded originals passed source/run/attempt,
 ordered-evidence and terminal acceptance; the full run's **11 Linux and
-12 Windows** suites and protected rollup passed. The affected run used attempt 1
-throughout; Linux and Windows regeneration used attempt 2 in full23, with both
-failed attempt 1 originals preserved. This establishes native
-mixed-attempt protected selection, not elimination of intermittency.
+12 Windows** suites and protected rollup passed. The affected run used attempt
+1 throughout; Linux and Windows regeneration used attempt 2 in full23, with
+both failed attempt 1 originals preserved. This establishes native mixed-attempt
+protected selection, not elimination of intermittency.
 This documentation update is not another native run. E1's separate
 initial-workspace initialization bypass is also removed and accepted at
-`3e9d343a0` in affected run `1005` and canonical full23 run `1005`.
+`3e9d343a0` through source-bound affected and canonical full23 acceptance.
 
 The E2 accepted code baseline is
 `c585d26394dbc6a7c20d07937fbbcc0fed5db663`, additionally removing E2's
-dependency-update suppression while preserving strict validation. Affected
-[run 1005](https://example.invalid/private-validation)
-and canonical
-[full23 run 1005](https://example.invalid/private-validation)
-passed at that identical SHA. All 23 canonical suite jobs passed on attempt 1;
+dependency-update suppression while preserving strict validation. Source-bound
+affected and canonical full23 runs passed at that identical SHA. All 23
+canonical suite jobs passed on attempt 1;
 downloaded originals passed artifact/source/run/producing-attempt, ordered
 evidence and terminal identity checks, and the protected full rollup passed.
 Later documentation-only commits are not another native payload or run.
 
 The E10 removal is accepted at exact source
 `71084a53d8d6857b41346cb9f8ed5b2665ddc604`, tree
-`bceb22a297b45833268b4a9e7a597cc233746d1a`, in canonical both-OS
-[full23 run 1005](https://example.invalid/private-validation).
+`bceb22a297b45833268b4a9e7a597cc233746d1a`, through source-bound canonical
+both-OS full23 acceptance.
 All 23 original producing-attempt artifacts and the protected rollup were
 accepted. Both regeneration lanes produced on unchanged-source attempt 2;
 the other 21 lanes produced on attempt 1. Initial failures and their separate
@@ -82,8 +78,8 @@ first-attempt stability or native acceptance of the subsequent E11 candidate.
 
 The E11 removal and workspace-regeneration prompt recovery are accepted at exact
 source `27123d86ca515b418a59132e92d1a2d5dc6f8a7d`, tree
-`4537729cc8224327f76e0f72e8748bf2f89d48ba`, in canonical both-OS
-[full23 run 1005](https://example.invalid/private-validation).
+`4537729cc8224327f76e0f72e8748bf2f89d48ba`, through source-bound canonical
+both-OS full23 acceptance.
 All **11 Linux** and **12 Windows** latest suite attempts and the protected
 rollup were accepted from source-bound producing artifacts. The accepted
 regeneration strategy prefers the exact owned-project foreground warning, then
@@ -104,13 +100,13 @@ overall ADO badge remained red because the independent managed Guardian
 `SDL Sources Analysis` job failed while installing Guardian's injected ESLint
 package bundle; the VS Code E2E consumer and protected 23-lane rollup passed.
 At this accepted source, the repository SDL configuration did not select that
-ESLint version. Guardian support later identified the tracked cause in IcM
-92001: Guardian's formatter dependency resolved `jschardet@4.1.0`, which
-requires Node 20 or newer, while Guardian installs with `engine_strict=true`.
+ESLint version. Guardian support later identified the tracked cause:
+Guardian's formatter dependency resolved `jschardet@4.1.0`, which requires Node
+20 or newer, while Guardian installs with `engine_strict=true`.
 The pipeline now selects Node 24 specifically for Guardian ESLint through
 `sdl.eslint.nodeVersion`; the test/build jobs remain on their separately pinned
-Node version. Guardian PR 92002 is expected to provide the permanent upstream
-fix by pinning `jschardet@3.1.4`.
+Node version. The permanent upstream fix is expected to pin
+`jschardet@3.1.4`.
 
 | Classification | Areas | Current decision | Evidence boundary |
 | --- | --- | --- | --- |
@@ -126,14 +122,14 @@ fix by pinning `jschardet@3.1.4`.
 | Conditional on file policy | E9 unchanged `.gitignore` write guard | Retain/separate under continuous non-target immutability; make the policy explicit | Transient truncation is demonstrated, permanent corruption is not. Settled final-content sampling is a different requirement |
 | Not required; restoration accepted | D8 Run After accessible names | Keep original browser `util.format` in both Designers; tests use its exact label scoped to the predecessor row | Fourteen product-DOM cases, browser-polyfill controls, both-OS Run After and canonical full23 accepted at `849137329` |
 | Not required; removal accepted | E1 minimal-activation early return | Keep normal activation regardless of the legacy minimal flag; runner values remain for the isolated ablation | Six affected families on both OSes and canonical full23 accepted at `82477dc0e`. This does not accept removal of the independent workspace-initialization bypass |
-| Not required; removal accepted | E1 workspace-initialization bypass | Initialize already-open workspaces regardless of the legacy workspace flag; preserve the remaining activation path | Local controls, affected 14-lane run `1005` and canonical full23 run `1005` accepted at `3e9d343a0`; failed regeneration attempts preserved |
-| Not required; removal accepted | E2 update suppression | Keep normal persisted update throttling without disabling strict validation or changing fixtures | Six strict-mode regressions fail before removal; 61 focused tests pass after removal. Affected 12-lane run `1005` and canonical full23 run `1005` accepted at `c585d2639`; all 23 canonical producing attempts passed on attempt 1 |
-| Not required; removal accepted | E4 environment-token session fallback | Keep the synthetic-session helper/fallback removed; retain E3 WIF, normal Microsoft sessions and independent fixture/API tokens | Removal committed as `dea31bfc6`; canonical full23 `1005` accepted at `84cf43160`, including all 23 original producing-attempt artifacts and protected rollup. Raw-token-only synthetic authoring is retired; no speculative identity fix |
+| Not required; removal accepted | E1 workspace-initialization bypass | Initialize already-open workspaces regardless of the legacy workspace flag; preserve the remaining activation path | Local controls and source-bound affected and canonical full23 acceptance at `3e9d343a0`; failed regeneration attempts preserved |
+| Not required; removal accepted | E2 update suppression | Keep normal persisted update throttling without disabling strict validation or changing fixtures | Six strict-mode regressions fail before removal; 61 focused tests pass after removal. Source-bound affected and canonical full23 acceptance at `c585d2639`; all 23 canonical producing attempts passed on attempt 1 |
+| Not required; removal accepted | E4 environment-token session fallback | Keep the synthetic-session helper/fallback removed; retain E3 WIF, normal Microsoft sessions and independent fixture/API tokens | Removal committed as `dea31bfc6`; source-bound canonical full23 acceptance at `84cf43160`, including all 23 original producing-attempt artifacts and protected rollup. Raw-token-only synthetic authoring is retired; no speculative identity fix |
 | Supported-package compatibility; retain or extract | E6 missing root `gozip` guard; E7 direct managed `bin/node` resolution | Authentic publisher layouts and unchanged production normalization reproduce the original incompatibilities | Source/archive controls, not native POSIX installation proof. E6's `in-proc6` guard and E7's npm execution are not independently isolated |
 | Provenance/race questions remain open | E5 activation catch-up; remaining E6 platform-specific prerequisites | Establish the actual race and each supported platform's real package contents | An ARM64 archive also lacks mandatory `in-proc8/func`; current E6 changes do not fix that pre-existing requirement |
-| Not required; removal accepted | E8 feed retries/deadline cleanup | Keep single-request/configured-timeout behavior and preserved error causes | Canonical full23 run `1005` accepted at source `41ceef4aa`, tree `38e0717840c42e2591abbf3fc81d272845039709`; all 23 original producing artifacts were attempt 1, with protected rollup verified |
-| Not required; removal accepted | E10 writer diagnostics | Keep direct string write/native copy; retain E9 and all functional/evidence gates | Exact source `71084a53d` and canonical full23 `1005` accepted; both regeneration producers used attempt 2. Exact internal attribution is retired optional diagnostics; watcher events remain `unknown-writer` |
-| Not required; removal accepted | E11 task/debug diagnostics | Keep optional product observations and the unused adapter removed; preserve functional task/debug behavior | Exact source `27123d86c`, tree `4537729cc8`, and canonical full23 run `1005` accepted all 23 latest suite attempts and the protected rollup. Retained regeneration handling is a test-observer fallback, not replacement product task/debug instrumentation |
+| Not required; removal accepted | E8 feed retries/deadline cleanup | Keep single-request/configured-timeout behavior and preserved error causes | Source-bound canonical full23 acceptance at source `41ceef4aa`, tree `38e0717840c42e2591abbf3fc81d272845039709`; all 23 original producing artifacts were attempt 1, with protected rollup verified |
+| Not required; removal accepted | E10 writer diagnostics | Keep direct string write/native copy; retain E9 and all functional/evidence gates | Exact source `71084a53d` and source-bound canonical full23 acceptance; both regeneration producers used attempt 2. Exact internal attribution is retired optional diagnostics; watcher events remain `unknown-writer` |
+| Not required; removal accepted | E11 task/debug diagnostics | Keep optional product observations and the unused adapter removed; preserve functional task/debug behavior | Exact source `27123d86c`, tree `4537729cc8`, and source-bound canonical full23 acceptance covered all 23 latest suite attempts and the protected rollup. Retained regeneration handling is a test-observer fallback, not replacement product task/debug instrumentation |
 | Observation candidate; not removed | E12 design-time/spawn diagnostics | Justify any minimal original-identity hook separately | Preserve race-safe birth/ownership proof; do not claim a watcher can reconstruct an already-exited leader |
 | Tooling versus unrelated churn | E14 scripts, mechanical source edits and lint-staged | Keep required build/test tooling; assess unrelated cleanup separately | No blanket runtime-necessity claim. E3's auth upgrade is not mechanical |
 | Already restored | Designer API timeout override | Keep original fixed product timeout; no new E2E product override | Historical restoration predates these removals; it is not a remaining product cleanup |
@@ -147,9 +143,10 @@ fix by pinning `jschardet@3.1.4`.
   resolution; Linux dependency preparation is currently grouped inside the
   shared build job. That grouping is pipeline topology, not a product feature.
 - Attempt-qualified suite artifacts are required for collision-free same-build
-  failed-job retries. Run `1005` natively proved Linux regeneration attempt
-  2 publication and original-artifact acceptance while preserving attempt 1.
-  Protected full23 run `1005` natively proved mixed-attempt selection:
+  failed-job retries. A source-bound affected run natively proved Linux
+  regeneration attempt 2 publication and original-artifact acceptance while
+  preserving attempt 1. Source-bound canonical full23 acceptance natively
+  proved mixed-attempt selection:
   Windows core-matrix attempt 2 and the other 22 suites' attempt 1 originals
   passed producing-artifact identity and the protected rollup. Preserve the
   earlier failed attempt. Shared producer artifacts remain fixed-name:
@@ -570,10 +567,10 @@ is excluded from its commit and native payload.
 
 Candidate source: `b967e04608b4d8f6acf8dbcd6f3bb0c86f8c524f`.
 
-- [Affected run 1005](https://example.invalid/private-validation):
+- Source-bound affected run:
   both Linux and Windows HTTP lifecycle passed. Downloaded original artifacts
   passed source/run/artifact identity, ordered evidence and terminal acceptance.
-- [Canonical run 1005](https://example.invalid/private-validation):
+- Source-bound canonical full23 run:
   **failed**. Twenty-two suite jobs succeeded; Linux workspace artifact
   regeneration failed, so the protected full rollup rejected acceptance.
   All twelve Windows original artifacts separately passed canonical identity,
@@ -595,17 +592,17 @@ continues.
 
 #### Same-build rerun: native acceptance versus publication
 
-Linux regeneration was rerun as job attempt 2 in build `1005`, without a
-source change. Native task log `1491` passed at the same D3 SHA; staging log
-`1493` accepted ordered native phases and finalized cleanup, after staging
+Linux regeneration was rerun as job attempt 2 in the same source-bound canonical
+execution, without a source change. The native task passed at the same D3 SHA;
+staging accepted ordered native phases and finalized cleanup after staging
 39 allowlisted evidence files. Linux dependency recovery and subsequent startup
 were accepted under the existing lifecycle policy, not natural original closure.
 
-Publication log `1507` then failed with
-`Artifact vscode-e2e-cli-diagnostics-linux-workspace-regeneration already exists for build 1005`.
-The first attempt's published failure artifact remains the downloadable artifact;
-it must not be relabeled as the successful second attempt. The protected rollup
-is still failed, so this is a same-source native rerun pass, not full23 acceptance.
+Publication then failed because the fixed-name Linux regeneration diagnostics
+artifact already existed for that execution. The first attempt's published
+failure artifact remains the downloadable artifact; it must not be relabeled as
+the successful second attempt. The protected rollup is still failed, so this is
+a same-source native rerun pass, not full23 acceptance.
 
 A test-only readiness candidate was locally implemented and validated during
 the investigation, but remains uncommitted and excluded from the native source.
@@ -617,7 +614,7 @@ the same-build artifact-name collision without changing publication policy.
 #### Accepted D3 baseline and attempt-safe diagnostics
 
 The independent unchanged-D3
-[canonical run 1005](https://example.invalid/private-validation)
+source-bound canonical run
 at `b967e04608b4d8f6acf8dbcd6f3bb0c86f8c524f` failed in Windows
 `createWorkspaceBehavior`. Its original results retain a CDP
 `Runtime.evaluate` timeout and a subsequent ordered-checkpoint rejection;
@@ -628,7 +625,7 @@ Commit `11680614afc6a88bd37353ee7b1a4d2d89a03c62` adds attempt-qualified suite
 diagnostics and dependency-output-bound protected rollup selection, without
 shipping the regeneration-readiness or feed drafts. At that immutable source:
 
-- [Affected run 1005](https://example.invalid/private-validation)
+- Source-bound affected run
   passed both-OS HTTP and regeneration acceptance. Linux regeneration initially
   failed its multiple-window observation because the required initialization
   prompt/real Yes was absent before the original deadline. One failed-job-only
@@ -638,7 +635,7 @@ shipping the regeneration-readiness or feed drafts. At that immutable source:
   Original artifact verification accepted Linux regeneration attempt 2 and
   the other three lanes at attempt 1, including source/run/receipt identity,
   ordered evidence and terminal cleanup.
-- [Canonical run 1005](https://example.invalid/private-validation)
+- Source-bound canonical full23 run
   passed all **11 Linux and 12 Windows** suites at attempt 1. Downloaded original
   artifacts passed the same identity, ordered-evidence and terminal acceptance
   checks, and the protected twenty-three-suite rollup passed.
@@ -728,10 +725,10 @@ remain excluded from publication.
 
 Both required native gates passed at that identical D7 source:
 
-- [Affected HTTP run 1005](https://example.invalid/private-validation):
+- Source-bound affected HTTP run:
   Linux and Windows passed at suite attempt 1. Downloaded originals passed
   physical artifact/receipt, source/run, ordered-evidence and terminal checks.
-- [Canonical full23 run 1005](https://example.invalid/private-validation):
+- Source-bound canonical full23 run:
   all 11 Linux and 12 Windows suites passed at attempt 1, original artifacts
   passed the same checks, and the protected full rollup passed.
 
@@ -783,11 +780,11 @@ root invocation used a non-DOM workspace project and failed before rendering.
 Strict CLI compilation and affected lifecycle, DOM, readiness and pipeline
 controls also pass locally. The complete local CLI build gate passed.
 Commit `8491373293031bc7f6b3f974bf3a590cf6664eb4` then passed affected both-OS
-Run After `1005` and canonical full23 `1005` at that identical SHA.
+Run After and canonical full23 acceptance at that identical SHA.
 Downloaded originals passed source/run/producing-attempt, ordered-evidence
 and terminal checks; the protected full23 rollup passed. Windows core-matrix
-used attempt 2, with its failed original preserved. Earlier run `1005` at
-`67d308af0` excluded D8 and is not restoration evidence.
+used attempt 2, with its failed original preserved. An earlier source-bound run
+at `67d308af0` excluded D8 and is not restoration evidence.
 
 **Disposition:** Keep the restoration and original-label test adaptation.
 An independent accessibility correction can be a separate product change;
@@ -859,8 +856,8 @@ and canonical full23 at one identical final SHA. Optional/noncanonical
 consumers require separate evidence; the canonical inventory cannot prove them.
 
 Commit `82477dc0e56a010baa4d03318915cae313fc51f6` passed the complete local
-CLI build gate, affected both-OS run `1005` (12 lanes, attempt 1) and
-canonical full23 `1005` at the identical SHA. The affected selection
+CLI build gate, a source-bound affected both-OS run (12 lanes, attempt 1) and
+source-bound canonical full23 acceptance at the identical SHA. The affected selection
 covered `unitTests`, `msnWeatherLifecycle`, `httpTimeoutLifecycle`,
 `statelessVariablesLifecycle`, `runAfterPersistenceLifecycle` and
 `workspaceMultiRoot`. Downloaded originals passed source/run/producing-attempt,
@@ -902,19 +899,18 @@ at the identical immutable SHA. Optional/noncanonical consumers still need
 their own evidence; canonical creation is not optional codeful-debug proof.
 Do not credit this candidate with the earlier `82477dc0e` native results.
 Commit `3e9d343a00eac073ce70896a706484f6e2ae37d7` passed affected
-[run 1005](https://example.invalid/private-validation):
+source-bound acceptance:
 all 14 producing-attempt originals passed source/run, ordered-evidence and
 terminal acceptance. Linux regeneration required attempt 3; its failed first
 two attempts remain preserved. The same `vscode-repeat` JSON parse failure
-also occurred before this removal in run `1005`, and the committed
+also occurred before this removal in an earlier source-bound run, and the committed
 regeneration launcher already set the workspace-skip flag to `0`. These facts
 do not establish a causal removal regression or eliminate intermittency.
 The regeneration/write-observation investigation is separate; its local
 controlled reproduction is not historical native writer attribution.
 
-Identical-SHA canonical
-[run 1005](https://example.invalid/private-validation)
-is now accepted: all 23 current producing attempts passed original-artifact,
+Identical-SHA canonical full23 acceptance is now established: all 23 current
+producing attempts passed original-artifact,
 source/run, ordered-evidence, terminal and protected-rollup checks. Failed
 regeneration attempts remain preserved; acceptance does not eliminate the
 separately investigated intermittency. The user authorized E2 to proceed in
@@ -1046,11 +1042,10 @@ regeneration drafts; that gate is not immutable-source native acceptance.
 The focused VS Code test-specialist review selected six complete affected
 families on both OSes: MSN Weather, HTTP timeout, stateless variables, Run After
 persistence, workspace artifact regeneration and workspace multi-root.
-The user authorized parallel execution. Affected
-[run 1005](https://example.invalid/private-validation)
+The user authorized parallel execution. The source-bound affected run
 passed all 12 producing-attempt artifact/source/run/ordered/terminal identity
 checks at `c585d26394dbc6a7c20d07937fbbcc0fed5db663`. Identical-SHA canonical
-[full23 run 1005](https://example.invalid/private-validation)
+full23 acceptance
 passed with diagnostic mode disabled and both canonical OS aliases. All 23
 suite jobs passed on attempt 1. Downloaded originals passed artifact, source,
 run, producing-attempt, ordered-evidence and terminal identity checks; the
@@ -1398,11 +1393,10 @@ authorized by this preparation.
 
 #### Provider-backed native observation and authorized removal candidate
 
-Original run `1005`, source
+An original source-bound run at source
 `a6ecd02e62ec180151600a19b7d2e388b8168cc4`, produced successful attempt-1 MSN
-flows on both OSes with E4 still present. Linux stdout log `831`, lines
-1426/1870, and Windows stdout log `1265`, lines 1359/1880, record warmup and
-authoring receipts matching the boolean hypothesis above: observed,
+flows on both OSes with E4 still present. Linux and Windows stdout logs record
+warmup and authoring receipts matching the boolean hypothesis above: observed,
 provider-correlated, requested-tenant matching, tenant-only account, returned
 client equal to fixture tenant, connectors enabled, consistent and non-pausing
 are true; composite account and returned-tenant presence/match are false.
@@ -1411,8 +1405,8 @@ checkpoints. The later receipt may reuse warmup cache. These observations prove
 the actual provider-backed boundary in a successful end-user flow, not an
 identity defect or removal acceptance. The original monitor subsequently ended
 with exit 1 after three failed executions, exhausting its bounded attempt
-budget. The Windows unit OS-contract still failed on actual attempt 3, log
-`1695`. Windows regeneration succeeded on attempt 3, so the other 22 consumer
+budget. The Windows unit OS-contract still failed on actual attempt 3.
+Windows regeneration succeeded on attempt 3, so the other 22 consumer
 lanes ultimately succeeded, but the protected full23 result **failed**. The
 original both-OS MSN receipts remain valid; no requeue or retry reset was
 performed.
@@ -1467,7 +1461,8 @@ committed as `dea31bfc634946f596cd0bb6212a2436fe2a1156`; the final
 documentation-inclusive source is `84cf43160f68d8e7e9e21d5bf6e8316eaf1f44df`,
 tree `518bbbcfe101bd632a83ad9252579b0454519a4a`. Its clean complete CLI gate
 passed under official Windows Node `22.23.4`. Canonical non-diagnostic both-OS
-full23 run `1005` succeeded at that exact source. Acceptance verified all
+source-bound canonical full23 acceptance succeeded at that exact source.
+Acceptance verified all
 23 original producing-attempt artifacts, their source/run/attempt/ordered and
 terminal identities, and the protected rollup, preserving earlier failed
 attempts. This establishes that the selected suite scenarios do not require
@@ -1628,7 +1623,7 @@ two-argument caller delegation, configured timeouts including 90 seconds
 without a deadline clamp, and preserved causes.
 
 **Native removal accepted:** Canonical non-diagnostic Linux/Windows full23
-run `1005` succeeded at exact source
+source-bound acceptance succeeded at exact source
 `41ceef4aa09d9e431d07ff789ad50a44ae7bf271`, tree
 `38e0717840c42e2591abbf3fc81d272845039709`. The verifier accepted all 23 current
 producing attempts and their original artifacts, source/run bindings, ordered
@@ -1636,7 +1631,7 @@ evidence, terminal identities and protected rollup. Every producing artifact
 was attempt 1. This establishes that these suite scenarios do not require E8,
 not equivalent resilience under simulated upstream transient outages.
 Historical local trial results and the earlier accepted E4 baseline
-`84cf43160`/run `1005` are not this E8 removal proof.
+`84cf43160` are not this E8 removal proof.
 
 ### E9. Avoid rewriting an unchanged `.gitignore`
 
@@ -1701,8 +1696,8 @@ proof of an internal writer.
 Loss of exact internal attribution on future runs is intentional retirement of
 optional product diagnostics, not behavior-neutral observation replacement.
 Historical receipts still establish the transient truncation described in E9;
-their causal evidence is not retracted. E8 run `1005` accepted only its exact
-source. E10's separate exact-source validation and native acceptance are
+their causal evidence is not retracted. E8 source-bound acceptance covered only
+its exact source. E10's separate exact-source validation and native acceptance are
 recorded below; unrelated regeneration drafts remained excluded.
 
 **Earlier focused local validation:** The filtered `removeFromGitIgnore` and
@@ -1723,8 +1718,9 @@ and after. Both complete affected Vitest files passed **94/94**, without a
 test-name filter. These are separate later results, not a reinterpretation of
 the earlier filtered run or working-workspace compilation.
 
-Canonical both-OS full23 run `1005` at that same exact source passed with
-all 23 original producing-attempt artifacts and the protected rollup accepted.
+Source-bound canonical both-OS full23 acceptance at that same exact source
+passed with all 23 original producing-attempt artifacts and the protected
+rollup accepted.
 Linux regeneration's original attempt 1 failed at `vscode-multiple`; Windows
 regeneration's original attempt 1 failed at `vscode-single`. The required
 initialization prompt and real Yes input were absent before the original
@@ -1797,20 +1793,21 @@ exact-source full CLI gate. No E11 native launch or acceptance is claimed.
 checkout before and after. Both complete affected Vitest files also passed
 47/47 on that source.
 
-Canonical both-OS full23 run **1005 failed** after the original execution
-and both permitted failed-job retries. Windows workspace regeneration failed
-all three attempts at `vscode-single`: the required initialization prompt/real
-Yes was not observed before the original deadline. Its final lifecycle verdict
-was clean infrastructure, no recovery, product proof unverified and acceptance
-false. The other 22 suite jobs succeeded; Windows create-workspace behavior
-needed attempt 2, while those other successful jobs used attempt 1. The
-protected rollup failed. This is **not E11 removal acceptance**; E10 source
+The source-bound canonical both-OS full23 run **failed** after the original
+execution and both permitted failed-job retries. Windows workspace regeneration
+failed all three attempts at `vscode-single`: the required initialization
+prompt/real Yes was not observed before the original deadline. Its final
+lifecycle verdict was clean infrastructure, no recovery, product proof
+unverified and acceptance false. The other 22 suite jobs succeeded; Windows
+create-workspace behavior needed attempt 2, while those other successful jobs
+used attempt 1. The protected rollup failed. This is **not E11 removal
+acceptance**; E10 source
 `71084a53d8d6857b41346cb9f8ed5b2665ddc604` remains the last accepted baseline.
-Further removals are paused, and run 1005's retry budget is exhausted.
+Further removals are paused, and the failed run's retry budget is exhausted.
 
 The same prompt/Yes symptom occurred in the initial Windows regeneration
-attempt of accepted E10 run 1005. Its accepted Windows attempt and all three
-failed E11 attempts used Code 1.146.0 with the same executable SHA256
+attempt of the accepted E10 source-bound run. Its accepted Windows attempt and
+all three failed E11 attempts used Code 1.146.0 with the same executable SHA256
 `4474ce7baf2c78d38e4646f28497a7d4c0980bbe31de6b43eee1b52c3d73eadb`.
 Neither temporal association nor those matching payloads establish causation.
 Windows prompt project-path comparison already normalizes casing; a drive-letter
@@ -1835,7 +1832,7 @@ official Windows Node 22.23.4 in an owned checkout that was clean before and
 after. The complete wrapper controls also passed independently. This proves
 the diagnostic repair locally, not E11 removal acceptance.
 
-Windows-only diagnostic run **1005**, bound to that exact source with
+The Windows-only source-bound diagnostic run, bound to that exact source with
 `diagnosticOnly: true` and `workspaceArtifactRegeneration` selected, failed its
 original attempt at the same required initialization prompt/real Yes. No retry
 was issued. Its original published artifact now contains the sanitized
@@ -1857,15 +1854,14 @@ presentation/detection, or establish E11 causation.
 
 The diagnostic run retained original process closure and clean infrastructure,
 with no recovery, product proof unverified and acceptance false. It is not a
-canonical full23 run or a reset of exhausted run 1005. At that point, E10
-remained the last accepted baseline; E11 and further removals remained gated
-until the subsequent native proof below.
+canonical full23 run or a reset of the exhausted canonical retry budget. At that
+point, E10 remained the last accepted baseline; E11 and further removals
+remained gated until the subsequent native proof below.
 
 **Subsequent acceptance:** Exact source
 `27123d86ca515b418a59132e92d1a2d5dc6f8a7d`, tree
 `4537729cc8224327f76e0f72e8748bf2f89d48ba`, retains the isolated E11 removal
-and passed canonical both-OS
-[full23 run 1005](https://example.invalid/private-validation).
+and passed source-bound canonical both-OS full23 acceptance.
 All 11 Linux and 12 Windows latest suite attempts and the protected rollup
 passed. The accepted test-side regeneration fallback proved and handled a
 distinct VS Code presentation state: the exact initialization warning can be

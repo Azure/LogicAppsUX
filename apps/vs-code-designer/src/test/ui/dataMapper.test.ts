@@ -4,8 +4,7 @@
 /**
  * Data Mapper Extension E2E Tests
  *
- * ADO Coverage: Test Case #26272218
- *   [Test Case][VS Code Extn] Open Data Mapper Extension
+ * Coverage: Open Data Mapper Extension
  */
 
 import * as path from 'path';

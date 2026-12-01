@@ -66,7 +66,7 @@ Curated CI, E2E, and workflow-failure learnings. Add entries through `session-kn
 - Learning: In 1ES pipelines, `SDL Sources Analysis` is a managed Guardian gate. Its injected ESLint package bundle can differ from the repository's ESLint, and a failure while installing that managed bundle is not evidence that repository linting, product code, or the VS Code E2E matrix failed.
 - Why it matters: The canonical VS Code E2E consumer and protected rollup can be accepted even when the overall pipeline is red because an independent SDL setup step failed.
 - Pattern: Compare the source, package/lock files, pipeline inputs, task configuration, and last successful run. If the failure occurs before analysis while installing Guardian-owned packages, do not change the repository's ESLint or product code to match the injected bundle. For the tracked `jschardet@4.1.0` engine-strict failure, set `sdl.eslint.nodeVersion: '24.x'` in the 1ES pipeline; this changes Guardian's tool-install runtime without changing the test jobs' Node version. Retain the first unsuppressed package-manager error and the Guardian support incident/PR references.
-- Source: `.config/vscode-e2e-cli.1es.yml`, root `package.json`, Guardian support guidance for IcM 92001 and PR 92002, and repeated source-identical ADO runs where only `SDL Sources Analysis` failed while the canonical 23-lane rollup passed.
+- Source: `.config/vscode-e2e-cli.1es.yml`, root `package.json`, Guardian support guidance, and repeated source-identical ADO runs where only `SDL Sources Analysis` failed while the canonical 23-lane rollup passed.
 - Applies to: `ci-sentinel`, `chief-engineer`, `vscode-test-specialist`, `release-scribe`.
 - Status: verified classification and documented mitigation; permanent Guardian pin pending.
 
@@ -156,7 +156,7 @@ Curated CI, E2E, and workflow-failure learnings. Add entries through `session-kn
 ## Worktree creation: `git new` for fresh branches off main, raw `git worktree add` off feature branches
 
 - Learning: The `git new <branch>` repo alias creates a worktree at `../<branch>` off `origin/main` with `.github` / `.squad` overlay + skip-worktree. **It always branches off main.** When a new branch needs to be cut off a *feature* branch (e.g. stacking a follow-up on top of an in-flight PR branch), `git new` is wrong — use raw `git worktree add -b <new-branch> ../<dir> <base-ref>`.
-- Why it matters: PR #9164 worktrees that should have been off `e2e-optimizations` got accidentally rebased to `main` when `git new` was used reflexively, causing the new branch to lose the parent PR's commits.
+- Why it matters: PR #9164 worktrees that should have been off the integration feature branch got accidentally rebased to `main` when `git new` was used reflexively, causing the new branch to lose the parent PR's commits.
 - Pattern (cheat sheet):
   - New work off main: `git new <branch>` (alias).
   - Stacked work off a feature branch: `git worktree add -b <new-branch> ../<dir> <base-ref>` (raw), then manually overlay `.github` and `.squad` with `git checkout origin/main -- .github .squad` + `git update-index --skip-worktree`.
@@ -166,7 +166,7 @@ Curated CI, E2E, and workflow-failure learnings. Add entries through `session-kn
 
 ## Stacked PRs from forks targeting upstream are not possible
 
-- Learning: A PR opened from a fork (e.g. `lambrianmsft/LogicAppsUX:branch-B`) cannot use `--base branch-A` against the upstream `Azure/LogicAppsUX` repo when `branch-A` lives on the **fork**. GitHub does not allow cross-repo base selection for fork → upstream PRs. The follow-up branch must wait until the parent PR merges into `Azure/LogicAppsUX:main` and then re-target `main`.
+- Learning: A PR opened from a fork (e.g. `contributor/LogicAppsUX:branch-B`) cannot use `--base branch-A` against the upstream `Azure/LogicAppsUX` repo when `branch-A` lives on the **fork**. GitHub does not allow cross-repo base selection for fork → upstream PRs. The follow-up branch must wait until the parent PR merges into `Azure/LogicAppsUX:main` and then re-target `main`.
 - Workaround: keep the follow-up branch local/draft; once the parent PR merges, rebase the follow-up onto upstream `main` and open the PR with `--base main`.
 - Source: PR #9164 follow-up branch sequencing.
 - Applies to: `pr-orchestrator`, `chief-engineer`, `release-scribe`.

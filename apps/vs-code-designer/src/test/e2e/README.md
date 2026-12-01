@@ -442,7 +442,7 @@ Existing canonical labels and Stateful defaults are unchanged.
 `pnpm --dir apps/vs-code-designer run test:e2e-cli:run-after-persistence-lifecycle`
 runs the registered canonical `runAfterPersistenceLifecycle` suite. It is included
 in the canonical `linux` and `windows` aliases and protected full-rollup gate after
-exact-SHA targeted run 1005 / unit.1 passed both operating systems at
+source-bound targeted acceptance passed both operating systems at
 `1d89db5c3dfc33468b8144087afa2c274b4a8467` with all 35 ordered checkpoints,
 all four phases, terminal completion, and cleanup verified.
 Its ordered phases are:

@@ -1791,7 +1791,7 @@ async function main(): Promise<void> {
 
   const phase7Files = [testFile('demo.test.js'), testFile('smoke.test.js'), testFile('standalone.test.js'), testFile('dataMapper.test.js')];
 
-  // Conversion tests (ADO #91006, Steps 5-15)
+  // Workspace conversion tests, Steps 5-15.
   // Each gets its own session because they need different startup folders.
   const phase8aFiles = [testFile('workspaceConversionNo.test.js')];
   const phase8bFiles = [testFile('workspaceConversionCreate.test.js')];
@@ -3860,7 +3860,7 @@ namespace ${namespaceName}
     await prepareFreshSession('phase7');
     const phase7Exit = await runPhase('Phase 4.7: remaining suites', phase7Files);
 
-    // Phases 4.8a–4.8e: Workspace conversion tests (ADO #91006, Steps 5-15)
+    // Phases 4.8a–4.8e: Workspace conversion tests, Steps 5-15.
     // ALL conversion tests need validateDependencies ON so the extension fully
     // activates and can detect legacy projects / show the conversion dialog.
     // Design-time is not needed (no designer opens in conversion tests).

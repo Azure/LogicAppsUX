@@ -36,7 +36,7 @@ Curated durable learnings for VS Code ExTester UI E2E and `@vscode/test-cli` nat
 - Architecture: Keep retained Notification Center parsing and classification owned by the regeneration observer. Shared prompt helpers may provide generic foreground selection or trusted-input primitives, but must not absorb regeneration-specific clutter, insertion, clipping, ambiguity, and deadline semantics.
 - Preserve: The separate overwrite confirmation, exact regenerated files, non-target immutability, fresh reopen, no-repeat prompt, lifecycle closure, cleanup, and ordered-evidence proofs remain authoritative.
 - Why it matters: Native runs proved that the exact warning could be retained without a foreground toast. Immediate or repeated center interaction introduced presentation races and unsafe selection risks.
-- Source: `27123d86ca515b418a59132e92d1a2d5dc6f8a7d`; canonical [full23 run 1005](https://example.invalid/private-validation); `docs/testing/vscode-cli-authoring.md` section 5; `apps/vs-code-designer/src/test/e2e/README.md` workspace-regeneration contract.
+- Source: `27123d86ca515b418a59132e92d1a2d5dc6f8a7d`; source-bound canonical full23 acceptance; `docs/testing/vscode-cli-authoring.md` section 5; `apps/vs-code-designer/src/test/e2e/README.md` workspace-regeneration contract.
 - Applies to: `vscode-test-specialist`, `test`, `ci-sentinel`, `senior-swe-reviewer`.
 - Status: verified at the accepted source-bound SHA. The protected rollup accepted all 11 Linux and 12 Windows suites.
 

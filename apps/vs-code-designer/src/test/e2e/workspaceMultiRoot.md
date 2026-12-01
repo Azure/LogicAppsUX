@@ -180,20 +180,22 @@ consumers. Never label those controls as native approval.
 Current Data Mapper v2 opens with Functions, Source and Destination panes,
 two schema selection radio groups and two Select schema controls. Verify these
 actual controls, not the obsolete Source schema / Target schema labels.
-Run 1005 captured the fully opened Mapper while the test rejected those
-current labels; `SchemaPanel` and `FileSelector` confirm the displayed contract.
+A source-bound affected run captured the fully opened Mapper while the test
+rejected those current labels; `SchemaPanel` and `FileSelector` confirm the
+displayed contract.
 
 Webview discovery's Runtime enable and context-read RPCs must share the caller's
 existing discovery deadline, including its initial enable call. An unresponsive
 frame must produce a bounded failure and permit the same-window failure capture;
-it must not stall until the outer 45-minute suite timeout. Native run 1005
-proved the Linux Azure click was accepted, then stalled after Mapper-name input;
-it did not establish which unbounded webview RPC was responsible.
+it must not stall until the outer 45-minute suite timeout. Source-bound native
+evidence proved the Linux Azure click was accepted, then stalled after
+Mapper-name input; it did not establish which unbounded webview RPC was
+responsible.
 
 The stock Azure activity icon's accessible label includes its shortcut:
 `Azure (Shift+Alt+A)` on Linux and `Azure (Ctrl+Shift+A)` on Windows. Match
-the platform's exact label, not the absent standalone `Azure` text. Run
-1005's last-candidate receipts on both OSes proved that this icon was
+the platform's exact label, not the absent standalone `Azure` text.
+Source-bound last-candidate receipts on both OSes proved that this icon was
 visible, enabled and hit-testable, but rejected solely by the former exact
 label. Do not replace the click with a command or partial-text acceptance.
 

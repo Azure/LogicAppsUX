@@ -819,8 +819,8 @@ function runAdmissionContextScriptFixture(runSuite) {
         definitionId: '1002',
         runId: '1003',
         buildNumber: 'unit.1',
-        actualArtifactBuildSha: '2516c93c9892ca3b76869d1292a12c0ce8f0d971',
-        checkoutRef: '2516c93c9892ca3b76869d1292a12c0ce8f0d971',
+        actualArtifactBuildSha: 'a'.repeat(40),
+        checkoutRef: 'a'.repeat(40),
         repositoryName: 'Azure/LogicAppsUX',
         repositoryUri: 'https://github.com/Azure/LogicAppsUX',
       },
@@ -1238,7 +1238,13 @@ function testAzureToolsWrapperContract() {
   assert.match(readme, /tracked root `\.npmrc` is intentionally absent/);
   assert.match(readme, /`NPM_CONFIG_USERCONFIG` to the absolute authenticated npmrc path/);
   assert.match(readme, /temporary `\.azure-pipelines\/1esmain\.yml` sets `NODE_OPTIONS=--max-old-space-size=6144`/);
-  assert.match(readme, /canonical `\.config\/1esmain\.yml` remains at blob `860aa268644d0da15c3043a543b687dc2878f31f`/);
+  assert.match(readme, /canonical `\.config\/1esmain\.yml` remains unchanged/);
+  assert.match(readme, /canonical entry candidate for the registered build definition/);
+  assert.match(readme, /entry candidate for the registered release definition/);
+  assert.match(readme, /self-contained E2E entry used by the registered E2E definition/);
+  assert.match(readme, /fixed `LogicAppsVSCode-E2E-SignIn` service connection/);
+  assert.match(readme, /approved `LogicAppsVSCode-E2E-Fixtures` resource group/);
+  assert.match(readme, /intended `VSCodeDeployLAUX` environment/);
   assert.match(
     readme,
     /first copy any validated candidate changes from the temporary `\.azure-pipelines\/1esmain\.yml` back into `\.config\/1esmain\.yml`, then restore `\.azure-pipelines\/1esmain\.yml` exactly from the current upstream `origin\/main` version/

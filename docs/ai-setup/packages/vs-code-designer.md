@@ -156,9 +156,9 @@ Each test runs in its own fresh VS Code session to avoid workspace-switch conten
 |---|---|---|
 | 4.1 | createWorkspace.test.ts | Workspace creation wizard (12 types) |
 | 4.2 | designerActions.test.ts | Standard + CustomCode designer lifecycle |
-| 4.3 | inlineJavascript.test.ts | Execute JavaScript Code action (ADO #91002) |
-| 4.4 | statelessVariables.test.ts | Initialize Variable action (ADO #91003) |
-| 4.5 | designerViewExtended.test.ts | Parallel branches + run-after (ADO #91001) |
+| 4.3 | inlineJavascript.test.ts | Execute JavaScript Code action |
+| 4.4 | statelessVariables.test.ts | Initialize Variable action |
+| 4.5 | designerViewExtended.test.ts | Parallel branches + run-after |
 | 4.6 | keyboardNavigation.test.ts | Ctrl+Up/Down + Ctrl+Alt+P / Ctrl+Shift+P hotkey contract |
 | 4.7 | dataMapper.test.ts, demo, smoke, standalone | Data Mapper + generic tests |
 | 4.11 | bundleCdnHealth.test.ts | CDN integrity headers probe (`Content-Length` / `Content-MD5` on the Workflows extension bundle). Pure Mocha — no VS Code session. |
