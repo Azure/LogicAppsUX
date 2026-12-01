@@ -524,6 +524,11 @@ const runJourney = async ({ browser, runtime, journey, journeyCheck, journeyGapR
     await context.close();
   }
 
+  return finalizeJourneyOutcome(output, capture);
+};
+
+const finalizeJourneyOutcome = (output, capture) => {
+  // Capture integrity takes precedence over passing assertions from the same context.
   const invalidReason = contextInvalidReason(capture);
   if (invalidReason) {
     output.notes.push(invalidReason);
@@ -811,7 +816,7 @@ const maybeRunCli = async () => {
   process.exitCode = exitCode;
 };
 
-export { runDesignerRuntime, snapshotDirectory };
+export { finalizeJourneyOutcome, runDesignerRuntime, snapshotDirectory };
 
 maybeRunCli().catch((error) => {
   console.error('Designer replay runtime failed:', error.message);
