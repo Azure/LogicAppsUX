@@ -201,6 +201,58 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
       assert.deepEqual(nativeCalls, []);
     });
 
+    await t.test('connector details preserve the selected tenant and use the WIF client ID', async () => {
+      reset();
+      await createProvider();
+      const constants = {
+        workflowTenantIdKey: 'WORKFLOWS_TENANT_ID',
+        workflowSubscriptionIdKey: 'WORKFLOWS_SUBSCRIPTION_ID',
+        workflowResourceGroupNameKey: 'WORKFLOWS_RESOURCE_GROUP_NAME',
+        workflowLocationKey: 'WORKFLOWS_LOCATION_NAME',
+        workflowManagementBaseURIKey: 'WORKFLOWS_MANAGEMENT_BASE_URI',
+        azurePublicBaseUrl: 'https://management.azure.com',
+      };
+      const connector = loadProduct('src/app/commands/azureConnectors/azureConnectorDetails.ts', {
+        '../../../constants': constants,
+        './azureConnectorWizard': {
+          createAzureWizard: () => assert.fail('Contract must not open a wizard'),
+        },
+        '../../state/connectors': {},
+        '../../utils/appSettings/localSettings': {
+          getLocalSettingsJson: async () => ({
+            Values: {
+              [constants.workflowTenantIdKey]: tenant,
+              [constants.workflowSubscriptionIdKey]: subscription,
+              [constants.workflowResourceGroupNameKey]: 'synthetic-resource-group',
+              [constants.workflowLocationKey]: 'westus',
+            },
+          }),
+        },
+        '../../utils/codeless/getAuthorizationToken': auth,
+        '../../utils/services/VSCodeAzureSubscriptionProvider': service,
+        '@microsoft/vscode-azext-utils': {},
+      });
+
+      const details = await connector.getAzureConnectorDetailsForLocalProject(
+        { telemetry: { properties: {} } },
+        'synthetic-installed-sdk-project'
+      );
+
+      assert.deepEqual(details, {
+        enabled: true,
+        accessToken: `Bearer ${providerToken}`,
+        subscriptionId: subscription,
+        resourceGroupName: 'synthetic-resource-group',
+        location: 'westus',
+        tenantId: tenant,
+        clientId: client,
+        workflowManagementBaseUrl: 'https://management.azure.com/',
+      });
+      assert.equal(tokenCalls, 1);
+      assert.equal(listCalls, 1);
+      assert.deepEqual(nativeCalls, []);
+    });
+
     for (const missing of ['empty subscriptions', 'wrong requested tenant']) {
       await t.test(`${missing} does not synthesize a raw-token session`, async () => {
         reset(true);
