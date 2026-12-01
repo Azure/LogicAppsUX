@@ -6,8 +6,8 @@
  *
  * Phase 4.15B validates the workspace created by
  * customCodeDotNetVersionCreate.test.ts (Phase 4.15A) without building it.
- * The .NET 10 template intentionally references
- * Microsoft.Azure.Workflows.Webjobs.Sdk 1.4.1. This phase covers generated
+ * The .NET 10 template intentionally references the latest stable
+ * Microsoft.Azure.Workflows.Webjobs.Sdk 1.x version. This phase covers generated
  * artifacts only; it does not provide build/run lifecycle coverage.
  *
  * The `net8` target is picker-negative-only in Phase 4.15A and never creates a
@@ -35,7 +35,8 @@ const {
   workspaceFilePath: WORKSPACE_FILE_PATH,
 } = layout;
 
-const EXPECTED_WORKFLOWS_SDK_VERSION = '1.4.1';
+const EXPECTED_WORKFLOWS_SDK_VERSION = '1.*';
+const EXPECTED_WORKFLOWS_SDK_VERSION_REGEX = EXPECTED_WORKFLOWS_SDK_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const INVOKE_FUNCTION_ACTION_NAME = 'Call_a_local_function_in_this_logic_app';
 
 interface LocalSettingsJson {
@@ -77,7 +78,7 @@ describe('Assert Workspace: CustomCode .NET 10 generation', () => {
     );
     assert.ok(
       new RegExp(
-        `<PackageReference\\s+Include=["']Microsoft\\.Azure\\.Workflows\\.Webjobs\\.Sdk["']\\s+Version=["']${EXPECTED_WORKFLOWS_SDK_VERSION}["']`
+        `<PackageReference\\s+Include=["']Microsoft\\.Azure\\.Workflows\\.Webjobs\\.Sdk["']\\s+Version=["']${EXPECTED_WORKFLOWS_SDK_VERSION_REGEX}["']`
       ).test(csprojContent),
       `function project should reference Microsoft.Azure.Workflows.Webjobs.Sdk ${EXPECTED_WORKFLOWS_SDK_VERSION}`
     );

@@ -1316,7 +1316,7 @@ project detection and compatibility behavior remains covered outside the new-pro
   workspace. For `net8`, it opens the framework dropdown and asserts `.NET 8` is absent.
 - `src/test/ui/customCodeDotNetVersionAssert.test.ts` (4.15B) independently recomputes the
   generated net10 workspace layout and asserts the dotnet-version setting, `net10.0`
-  target framework, Workflows SDK 1.4.1 package reference, Request trigger, and generated
+  target framework, Workflows SDK 1.* package reference, Request trigger, and generated
   InvokeFunction action. It does not build or start the workspace.
 
 **No shared manifest.** Unlike the declarative `scenarios[]` table entries, this pair (like

@@ -41,7 +41,7 @@ async function expectNet10LibraryContract(content: string, logicAppName: string)
         { $: { Include: 'Microsoft.Azure.Functions.Worker.Extensions.Abstractions', Version: '1.3.0' } },
         { $: { Include: 'Microsoft.Azure.Functions.Worker', Version: '2.51.0' } },
         { $: { Include: 'Microsoft.Azure.Functions.Worker.Sdk', Version: '2.0.7' } },
-        { $: { Include: 'Microsoft.Azure.Workflows.Webjobs.Sdk', Version: '1.4.1' } },
+        { $: { Include: 'Microsoft.Azure.Workflows.Webjobs.Sdk', Version: '1.*' } },
         { $: { Include: 'Microsoft.Extensions.Logging.Abstractions', Version: '10.0.0' } },
         { $: { Include: 'Microsoft.Extensions.Logging', Version: '10.0.0' } },
       ],
