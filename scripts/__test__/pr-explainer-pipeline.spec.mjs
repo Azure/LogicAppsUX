@@ -1,0 +1,1448 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import {
+  decideIdempotency,
+  EXPECTED_BOT_IDS,
+  evaluateEligibility,
+  findSticky,
+  parseStickyMetadata,
+  recheckSnapshot,
+  upsertSticky,
+} from '../pr-explainer/publish.mjs';
+import {
+  buildPinnedSourceUrl,
+  COMMENT_MARKER,
+  compileMermaid,
+  FALLBACK_BANNER,
+  MAX_COMMENT_BYTES,
+  NOT_ESTABLISHED_TEXT,
+  normalizeValidRunId,
+  RENDERER_VERSION,
+  renderStickyComment,
+  sanitizeMermaidLabel,
+} from '../pr-explainer/render-comment.mjs';
+import { HTML_CSP, MAX_HTML_BYTES, renderExplainerHtml } from '../pr-explainer/render-html.mjs';
+import {
+  buildRequest,
+  canonicalJson,
+  computeRequestId,
+  fitRequest,
+  invokeOtto,
+  MAX_REQUEST_BYTES,
+  projectEvidence,
+  resolveComparisonBase,
+  stripSingleOuterJsonFence,
+} from '../pr-explainer/request.mjs';
+import { formatStepSummary, generate, parseRunArgs, prepare, publish } from '../pr-explainer/run.mjs';
+import { buildEvidenceIndex, createCounters, groundSources, sanitizeText, verifyDiagram, verifyResult } from '../pr-explainer/verify.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const SCHEMA_PATH = path.join(REPO_ROOT, 'scripts/pr-explainer/contract.v1.schema.json');
+const FIXTURES_PATH = path.join(REPO_ROOT, 'scripts/pr-explainer/fixtures/v1.json');
+const WORKFLOW_PATH = path.join(REPO_ROOT, '.github/workflows/pr-explainer.yml');
+
+const fixtures = JSON.parse(readFileSync(FIXTURES_PATH, 'utf8'));
+
+function runGit(cwd, args, extraEnv = {}) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_DATE: '2026-01-15T12:00:00Z',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_AUTHOR_NAME: 'Test Author',
+      GIT_COMMITTER_DATE: '2026-01-15T12:00:00Z',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test Author',
+      ...extraEnv,
+    },
+  }).trim();
+}
+
+describe('PR Explainer W3 Pipeline', () => {
+  let tempDir;
+  let gitRepoDir;
+  let commonBaseSha;
+  let movedBaseSha;
+  let featureHeadSha;
+  let orphanSha;
+  let crissCrossA;
+  let crissCrossB;
+
+  beforeAll(() => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), 'pr-explainer-w3-'));
+    gitRepoDir = path.join(tempDir, 'repo');
+    runGit(tempDir, ['init', '-b', 'main', gitRepoDir]);
+
+    // Initial commit (common ancestor).
+    writeFileSync(path.join(gitRepoDir, 'shared.ts'), 'export const a = 1;\nexport const b = 2;\n', 'utf8');
+    writeFileSync(path.join(gitRepoDir, 'base-only.ts'), 'export const untouched = true;\n', 'utf8');
+    runGit(gitRepoDir, ['add', '.']);
+    runGit(gitRepoDir, ['commit', '-m', 'init']);
+    commonBaseSha = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    // Feature branch modifies shared.ts.
+    runGit(gitRepoDir, ['checkout', '-b', 'feature']);
+    writeFileSync(path.join(gitRepoDir, 'shared.ts'), 'export const a = 10;\nexport const b = 2;\nexport const c = 3;\n', 'utf8');
+    runGit(gitRepoDir, ['add', 'shared.ts']);
+    runGit(gitRepoDir, ['commit', '-m', 'feature change']);
+    featureHeadSha = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    // Main advances independently (divergent target base).
+    runGit(gitRepoDir, ['checkout', 'main']);
+    writeFileSync(path.join(gitRepoDir, 'base-only.ts'), 'export const untouched = false;\nexport const moved = 1;\n', 'utf8');
+    runGit(gitRepoDir, ['add', 'base-only.ts']);
+    runGit(gitRepoDir, ['commit', '-m', 'main advances']);
+    movedBaseSha = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    // Orphan branch (unrelated history -> 0 merge bases).
+    runGit(gitRepoDir, ['checkout', '--orphan', 'orphan-branch']);
+    runGit(gitRepoDir, ['rm', '-rf', '.']);
+    writeFileSync(path.join(gitRepoDir, 'orphan.ts'), 'export const orphan = 1;\n', 'utf8');
+    runGit(gitRepoDir, ['add', 'orphan.ts']);
+    runGit(gitRepoDir, ['commit', '-m', 'orphan commit']);
+    orphanSha = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    // Criss-cross merge topology (2 merge bases -> unsupported_history).
+    runGit(gitRepoDir, ['checkout', '-b', 'cc-left', commonBaseSha]);
+    writeFileSync(path.join(gitRepoDir, 'left.ts'), 'export const l = 1;\n', 'utf8');
+    runGit(gitRepoDir, ['add', 'left.ts']);
+    runGit(gitRepoDir, ['commit', '-m', 'cc left 1']);
+    const left1 = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    runGit(gitRepoDir, ['checkout', '-b', 'cc-right', commonBaseSha]);
+    writeFileSync(path.join(gitRepoDir, 'right.ts'), 'export const r = 1;\n', 'utf8');
+    runGit(gitRepoDir, ['add', 'right.ts']);
+    runGit(gitRepoDir, ['commit', '-m', 'cc right 1']);
+    const right1 = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    runGit(gitRepoDir, ['checkout', 'cc-left']);
+    runGit(gitRepoDir, ['merge', '--no-edit', right1]);
+    crissCrossA = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    runGit(gitRepoDir, ['checkout', 'cc-right']);
+    runGit(gitRepoDir, ['merge', '--no-edit', left1]);
+    crissCrossB = runGit(gitRepoDir, ['rev-parse', 'HEAD']);
+
+    runGit(gitRepoDir, ['checkout', 'main']);
+  });
+
+  afterAll(() => {
+    if (tempDir) {
+      rmSync(tempDir, { force: true, recursive: true });
+    }
+  });
+
+  describe('contract schema and golden fixtures', () => {
+    it('loads Draft 2020-12 contract schema with all canonical $defs', () => {
+      const schema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
+      expect(schema.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
+      expect(Object.keys(schema.$defs)).toEqual(
+        expect.arrayContaining(['Request', 'Response', 'DiagramIR', 'Sticky', 'FallbackReason', 'Evidence', 'Source'])
+      );
+    });
+
+    it('verifies the golden valid live fixture with zero dropped citations', () => {
+      const verified = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      expect(verified.ok).toBe(true);
+      expect(verified.result.overview).toHaveLength(2);
+      expect(verified.result.diagram?.kind).toBe('flowchart');
+      expect(verified.counters.droppedClaims).toBe(0);
+      expect(Object.values(verified.counters.droppedCitations).reduce((a, b) => a + b, 0)).toBe(0);
+    });
+  });
+
+  describe('request projection, budget fitting, merge-base resolution, and transport', () => {
+    it('resolves single merge-base for divergent PRs and excludes unrelated base-branch changes', () => {
+      const resolved = resolveComparisonBase({
+        allowNonAncestor: true,
+        baseSha: movedBaseSha,
+        headSha: featureHeadSha,
+        repoRoot: gitRepoDir,
+      });
+      expect(resolved.comparisonBaseSha).toBe(commonBaseSha);
+      expect(resolved.isDivergent).toBe(true);
+
+      const built = buildRequest({
+        pr: { baseSha: movedBaseSha, headSha: featureHeadSha, number: 42 },
+        repoRoot: gitRepoDir,
+        repository: { host: 'github.com', name: 'LogicAppsUX', owner: 'Azure' },
+      });
+      expect(built.fitted).toBe(true);
+      expect(built.hasCitableText).toBe(true);
+      expect(built.pr.baseSha).toBe(movedBaseSha);
+      expect(built.pr.comparisonBaseSha).toBe(commonBaseSha);
+      expect(built.request.evidence.files.map((f) => f.path)).toEqual(['shared.ts']);
+    });
+
+    it('fails closed with unsupported_history for unrelated (0 merge bases) and criss-cross (2 merge bases) histories', () => {
+      let unrelatedErr = null;
+      try {
+        resolveComparisonBase({
+          allowNonAncestor: true,
+          baseSha: movedBaseSha,
+          headSha: orphanSha,
+          repoRoot: gitRepoDir,
+        });
+      } catch (err) {
+        unrelatedErr = err;
+      }
+      expect(unrelatedErr?.code).toBe('unsupported_history');
+
+      let crissCrossErr = null;
+      try {
+        resolveComparisonBase({
+          allowNonAncestor: true,
+          baseSha: crissCrossA,
+          headSha: crissCrossB,
+          repoRoot: gitRepoDir,
+        });
+      } catch (err) {
+        crissCrossErr = err;
+      }
+      expect(crissCrossErr?.code).toBe('unsupported_history');
+    });
+
+    it('projects Phase 1 evidence with canonical ordering, binary null stats, and safe path filtering', () => {
+      const projected = projectEvidence({
+        files: [
+          {
+            additions: 0,
+            binary: true,
+            deletions: 0,
+            newMode: '100644',
+            oldMode: '000000',
+            path: 'z/icon.png',
+            previousPath: null,
+            status: 'A',
+          },
+          {
+            additions: 5,
+            binary: false,
+            deletions: 2,
+            newMode: '100644',
+            oldMode: '100644',
+            path: 'a/renamed.ts',
+            previousPath: 'a/old.ts',
+            status: 'R',
+          },
+          {
+            additions: 3,
+            binary: false,
+            deletions: 1,
+            newMode: '100644',
+            oldMode: '100644',
+            path: 'b/mod.ts',
+            previousPath: 'ignored.ts',
+            status: 'M',
+          },
+        ],
+        omissions: [{ includedBytes: 0, originalBytes: 400, path: 'z/icon.png', reason: 'binary' }],
+        patches: [{ includedBytes: 20, originalBytes: 20, patch: '@@ -1 +1 @@\n-a\n+b\n', path: 'b/mod.ts', truncated: false }],
+        sourceWindows: [
+          {
+            commitSha: fixtures.validLiveRequest.pr.headSha,
+            endLine: 2,
+            lines: [
+              { lineNumber: 1, text: 'line1' },
+              { lineNumber: 2, text: 'line2' },
+            ],
+            path: 'b/mod.ts',
+            startLine: 1,
+          },
+          {
+            commitSha: fixtures.validLiveRequest.pr.headSha,
+            endLine: 1,
+            lines: [{ lineNumber: 1, text: 'unsafe' }],
+            path: '../escape.ts',
+            startLine: 1,
+          },
+        ],
+        summary: { sourceWindowsTruncated: false },
+      });
+
+      expect(projected.inventoryRepresentable).toBe(true);
+      expect(projected.evidence.files.map((f) => f.path)).toEqual(['a/renamed.ts', 'b/mod.ts', 'z/icon.png']);
+      expect(projected.evidence.files[0].previousPath).toBe('a/old.ts');
+      expect(projected.evidence.files[1].previousPath).toBeNull();
+      expect(projected.evidence.files[2].additions).toBeNull();
+      expect(projected.evidence.files[2].deletions).toBeNull();
+      expect(projected.evidence.omissions[0].originalBytes).toBeNull();
+      expect(projected.evidence.sourceWindows).toHaveLength(1);
+    });
+
+    it('fits oversized >98,304-byte request by dropping reverse-order patches without trimming files[] and recomputes digests', () => {
+      const oversized = fixtures.oversizedRequest.request;
+      expect(Buffer.byteLength(JSON.stringify(oversized), 'utf8')).toBeGreaterThan(MAX_REQUEST_BYTES);
+
+      const fitted = fitRequest({
+        evidence: oversized.evidence,
+        pr: oversized.pr,
+        repository: oversized.repository,
+      });
+
+      expect(fitted.fitted).toBe(true);
+      expect(fitted.hasCitableText).toBe(true);
+      expect(fitted.byteLength).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
+      // File inventory is NEVER trimmed.
+      expect(fitted.request.evidence.files).toHaveLength(oversized.evidence.files.length);
+      // Patches were dropped in reverse path order and recorded as request_cap omissions.
+      expect(fitted.request.evidence.patches.length).toBeLessThan(oversized.evidence.patches.length);
+      expect(fitted.request.evidence.omissions.some((o) => o.reason === 'request_cap')).toBe(true);
+      // Digest and requestId were recomputed AFTER fitting.
+      expect(fitted.request.bundleDigest).not.toBe(oversized.bundleDigest);
+      expect(fitted.request.requestId).toBe(
+        computeRequestId({
+          bundleDigest: fitted.request.bundleDigest,
+          pr: oversized.pr,
+          repository: oversized.repository,
+        })
+      );
+    });
+
+    it('returns no_text_evidence fallback for binary-only PR without invoking Otto', () => {
+      const fitted = fitRequest({
+        evidence: fixtures.emptyBinaryPr.evidence,
+        pr: fixtures.emptyBinaryPr.pr,
+        repository: fixtures.emptyBinaryPr.repository,
+      });
+      expect(fitted.hasCitableText).toBe(false);
+      expect(fitted.reason).toBe('no_text_evidence');
+      expect(fitted.evidenceSummary.filesChanged).toBe(fixtures.emptyBinaryPr.evidence.files.length);
+    });
+
+    it('marks patches without sourceWindows as non-citable (hasCitableText: false)', () => {
+      const fitted = fitRequest({
+        evidence: {
+          files: [
+            {
+              additions: 4,
+              binary: false,
+              deletions: 1,
+              newMode: '100644',
+              oldMode: '100644',
+              path: 'src/patch-only.ts',
+              previousPath: null,
+              status: 'M',
+            },
+          ],
+          omissions: [],
+          patches: [{ path: 'src/patch-only.ts', text: '@@ -1,2 +1,5 @@\n-old\n+new\n' }],
+          sourceWindows: [],
+          sourceWindowsTruncated: false,
+        },
+        pr: fixtures.validLiveRequest.pr,
+        repository: fixtures.validLiveRequest.repository,
+      });
+      expect(fitted.fitted).toBe(true);
+      expect(fitted.hasCitableText).toBe(false);
+      expect(fitted.reason).toBe('no_text_evidence');
+      expect(fitted.evidenceSummary).toMatchObject({ additions: 4, binaryFiles: 0, deletions: 1, filesChanged: 1 });
+    });
+
+    it('preserves verified evidenceSummary file/line counts in fallback comment and HTML on request_too_large', () => {
+      const manyFiles = Array.from({ length: 40 }, (_, i) => ({
+        additions: 10,
+        binary: i === 0,
+        deletions: 3,
+        newMode: '100644',
+        oldMode: '100644',
+        path: `packages/module-${String(i).padStart(3, '0')}/very-long-component-name-for-budget-overflow.ts`,
+        previousPath: null,
+        status: 'M',
+      }));
+      const fitted = fitRequest({
+        evidence: {
+          files: manyFiles,
+          omissions: [{ includedBytes: 0, originalBytes: null, path: manyFiles[0].path, reason: 'binary' }],
+          patches: [{ path: manyFiles[1].path, text: '@@ -1 +1 @@\n-a\n+b\n' }],
+          sourceWindows: [
+            {
+              commitSha: fixtures.validLiveRequest.pr.headSha,
+              endLine: 1,
+              lines: ['export const x = 1;'],
+              path: manyFiles[1].path,
+              startLine: 1,
+            },
+          ],
+          sourceWindowsTruncated: false,
+        },
+        maxBytes: 1500,
+        pr: fixtures.validLiveRequest.pr,
+        repository: fixtures.validLiveRequest.repository,
+      });
+
+      expect(fitted.fitted).toBe(false);
+      expect(fitted.hasCitableText).toBe(false);
+      expect(fitted.reason).toBe('request_too_large');
+      expect(fitted.request).toBeNull();
+      expect(fitted.evidenceSummary).toMatchObject({
+        additions: 390,
+        binaryFiles: 1,
+        deletions: 117,
+        filesChanged: 40,
+      });
+      expect(fitted.evidenceSummary.omissions.length).toBeGreaterThanOrEqual(2);
+
+      const comment = renderStickyComment({
+        bundleDigest: fitted.countsOnlyBundleDigest,
+        evidenceSummary: fitted.evidenceSummary,
+        mode: 'fallback',
+        pr: fixtures.validLiveRequest.pr,
+        reason: fitted.reason,
+        repository: fixtures.validLiveRequest.repository,
+        request: null,
+        requestId: fitted.countsOnlyRequestId,
+      });
+      expect(comment).toContain(FALLBACK_BANNER);
+      expect(comment).toContain('| Files changed | 40 |');
+      expect(comment).toContain('| Binary files | 1 |');
+      expect(comment).toContain('| Lines added | +390 |');
+      expect(comment).toContain('| Lines deleted | -117 |');
+
+      const html = renderExplainerHtml({
+        evidenceSummary: fitted.evidenceSummary,
+        mode: 'fallback',
+        pr: fixtures.validLiveRequest.pr,
+        reason: fitted.reason,
+        repository: fixtures.validLiveRequest.repository,
+        request: null,
+      });
+      expect(html).toContain('<tr><th>Files changed</th><td>40</td></tr>');
+      expect(html).toContain('<tr><th>Additions</th><td>+390</td></tr>');
+      expect(html).toContain('<tr><th>Deletions</th><td>-117</td></tr>');
+    });
+
+    it('drops second windows across paths before first windows when fitting window budget', () => {
+      const headSha = fixtures.validLiveRequest.pr.headSha;
+      const hugeLine = 'a'.repeat(18000);
+      const evidence = {
+        files: [
+          {
+            additions: 2,
+            binary: false,
+            deletions: 0,
+            newMode: '100644',
+            oldMode: '100644',
+            path: 'a.ts',
+            previousPath: null,
+            status: 'M',
+          },
+          {
+            additions: 2,
+            binary: false,
+            deletions: 0,
+            newMode: '100644',
+            oldMode: '100644',
+            path: 'b.ts',
+            previousPath: null,
+            status: 'M',
+          },
+        ],
+        omissions: [],
+        patches: [],
+        sourceWindows: [
+          { commitSha: headSha, endLine: 1, lines: [hugeLine], path: 'a.ts', startLine: 1 },
+          { commitSha: headSha, endLine: 20, lines: [hugeLine], path: 'a.ts', startLine: 20 },
+          { commitSha: headSha, endLine: 1, lines: [hugeLine], path: 'b.ts', startLine: 1 },
+          { commitSha: headSha, endLine: 20, lines: [hugeLine], path: 'b.ts', startLine: 20 },
+          { commitSha: headSha, endLine: 40, lines: [hugeLine], path: 'b.ts', startLine: 40 },
+          { commitSha: headSha, endLine: 60, lines: [hugeLine], path: 'b.ts', startLine: 60 },
+        ],
+        sourceWindowsTruncated: false,
+      };
+      const fitted = fitRequest({
+        evidence,
+        pr: fixtures.validLiveRequest.pr,
+        repository: fixtures.validLiveRequest.repository,
+      });
+      expect(fitted.fitted).toBe(true);
+      expect(fitted.hasCitableText).toBe(true);
+      expect(fitted.request.evidence.sourceWindowsTruncated).toBe(true);
+      const paths = new Set(fitted.request.evidence.sourceWindows.map((w) => w.path));
+      expect(paths.has('a.ts')).toBe(true);
+      expect(paths.has('b.ts')).toBe(true);
+    });
+
+    it('enforces HTTPS-only, origin check, redirect error, 64 KiB cap, single outer fence stripping, and NO blind POST retries', async () => {
+      // Reject HTTP URL.
+      const httpRes = await invokeOtto({
+        expectedOrigin: 'http://example.com',
+        request: fixtures.validLiveRequest,
+        url: 'http://example.com/hook?sig=secret',
+      });
+      expect(httpRes.ok).toBe(false);
+      expect(httpRes.reason).toBe('unconfigured');
+
+      // Fail closed when expectedOrigin is missing or blank.
+      const fetchSpy = vi.fn();
+      for (const missingOrigin of [undefined, null, '', '   ']) {
+        const missingRes = await invokeOtto({
+          expectedOrigin: missingOrigin,
+          fetchImpl: fetchSpy,
+          request: fixtures.validLiveRequest,
+          url: 'https://trusted.example.com/api/trigger',
+        });
+        expect(missingRes.ok).toBe(false);
+        expect(missingRes.reason).toBe('unconfigured');
+        expect(missingRes.errorCode).toBe('MISSING_EXPECTED_ORIGIN');
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Reject mismatched origin.
+      const wrongOrigin = await invokeOtto({
+        expectedOrigin: 'https://trusted.example.com',
+        request: fixtures.validLiveRequest,
+        url: 'https://evil.example.com/hook?sig=secret',
+      });
+      expect(wrongOrigin.ok).toBe(false);
+      expect(wrongOrigin.reason).toBe('unconfigured');
+
+      // Strips single outer JSON fence, rejects prose-wrapped JSON.
+      expect(stripSingleOuterJsonFence('```json\n{"a":1}\n```')).toBe('{"a":1}');
+      expect(stripSingleOuterJsonFence('Here is your JSON:\n```json\n{"a":1}\n```')).toBeNull();
+
+      // Single attempt only (no blind retry on 503).
+      const mock503 = vi.fn(async (_url, init) => {
+        expect(init.redirect).toBe('error');
+        return new Response('upstream secret body', { status: 503 });
+      });
+      const failed503 = await invokeOtto({
+        expectedOrigin: 'https://trusted.example.com',
+        fetchImpl: mock503,
+        request: fixtures.validLiveRequest,
+        url: 'https://trusted.example.com/api/trigger?sig=TOP_SECRET_SAS',
+      });
+      expect(mock503).toHaveBeenCalledTimes(1);
+      expect(failed503.ok).toBe(false);
+      expect(failed503.reason).toBe('otto_unavailable');
+      expect(JSON.stringify(failed503)).not.toContain('TOP_SECRET_SAS');
+      expect(JSON.stringify(failed503)).not.toContain('upstream secret body');
+
+      // Rejects >65,536 byte response.
+      const mockHuge = vi.fn(async () => new Response('x'.repeat(70000), { status: 200 }));
+      const hugeRes = await invokeOtto({
+        expectedOrigin: 'https://trusted.example.com',
+        fetchImpl: mockHuge,
+        request: fixtures.validLiveRequest,
+        url: 'https://trusted.example.com/api/trigger?sig=TOP_SECRET_SAS',
+      });
+      expect(hugeRes.ok).toBe(false);
+      expect(hugeRes.reason).toBe('otto_invalid');
+    });
+
+    it('keeps fixtures/v1.json strictly schema-conformant and matching buildRequest() + verifyResult()', () => {
+      for (const file of [
+        ...fixtures.validLiveRequest.evidence.files,
+        ...fixtures.emptyBinaryPr.evidence.files,
+        ...fixtures.oversizedRequest.request.evidence.files,
+      ]) {
+        expect(file.oldMode).toMatch(/^[0-7]{6}$/);
+        expect(file.newMode).toMatch(/^[0-7]{6}$/);
+      }
+      for (const patch of [...fixtures.validLiveRequest.evidence.patches, ...fixtures.oversizedRequest.request.evidence.patches]) {
+        expect(Object.keys(patch).sort()).toEqual(['path', 'text']);
+      }
+
+      const built = buildRequest(fixtures.validLiveRequest);
+      expect(built.fitted).toBe(true);
+      expect(built.hasCitableText).toBe(true);
+      expect(built.request.bundleDigest).toBe(fixtures.validLiveRequest.bundleDigest);
+      expect(built.request.requestId).toBe(fixtures.validLiveRequest.requestId);
+
+      const verified = verifyResult(fixtures.validLiveResponse, built.request);
+      expect(verified.ok).toBe(true);
+    });
+
+    it('filters sourceWindows to [pr.headSha, pr.comparisonBaseSha] in projectEvidence() and buildRequest()', () => {
+      const foreignSha = '9999999999999999999999999999999999999999';
+      const headSha = fixtures.validLiveRequest.pr.headSha;
+      const baseSha = fixtures.validLiveRequest.pr.comparisonBaseSha;
+      const rawEvidence = {
+        ...fixtures.validLiveRequest.evidence,
+        sourceWindows: [
+          ...fixtures.validLiveRequest.evidence.sourceWindows,
+          {
+            commitSha: foreignSha,
+            endLine: 2,
+            lines: ['foreign line 1', 'foreign line 2'],
+            path: 'src/routes/handler.ts',
+            startLine: 1,
+          },
+        ],
+      };
+
+      const projected = projectEvidence(rawEvidence, { allowedCommitShas: [headSha, baseSha] });
+      expect(projected.evidence.sourceWindows.every((win) => win.commitSha === headSha || win.commitSha === baseSha)).toBe(true);
+      expect(projected.evidence.sourceWindows.some((win) => win.commitSha === foreignSha)).toBe(false);
+
+      const built = buildRequest({
+        evidence: rawEvidence,
+        pr: fixtures.validLiveRequest.pr,
+        repository: fixtures.validLiveRequest.repository,
+      });
+      expect(built.request.evidence.sourceWindows.some((win) => win.commitSha === foreignSha)).toBe(false);
+    });
+  });
+
+  describe('verification, strict citation dropping, diagram pruning, and adversarial sanitization', () => {
+    it('drops out-of-range, inverted, unsafe-path, and wrong-commit citations without ever clamping', () => {
+      const verified = verifyResult(fixtures.invalidCitationResponse, fixtures.validLiveRequest);
+      expect(verified.ok).toBe(true);
+      expect(verified.result.overview).toHaveLength(1);
+      expect(verified.result.walkthrough).toHaveLength(1);
+      expect(verified.counters.droppedCitations.out_of_range).toBe(1);
+      expect(verified.counters.droppedCitations.malformed).toBe(1);
+      expect(verified.counters.droppedCitations.unsafe_path).toBe(1);
+      expect(verified.counters.droppedClaims).toBe(2);
+    });
+
+    it('never joins two adjacent source windows to satisfy a spanning citation', () => {
+      const headSha = fixtures.validLiveRequest.pr.headSha;
+      const req = {
+        ...fixtures.validLiveRequest,
+        evidence: {
+          ...fixtures.validLiveRequest.evidence,
+          sourceWindows: [
+            { commitSha: headSha, endLine: 3, lines: ['a', 'b', 'c'], path: 'src/a.ts', startLine: 1 },
+            { commitSha: headSha, endLine: 6, lines: ['d', 'e', 'f'], path: 'src/a.ts', startLine: 4 },
+          ],
+        },
+      };
+      const index = buildEvidenceIndex(req);
+      const counters = createCounters();
+      const grounded = groundSources([{ commitSha: headSha, endLine: 5, path: 'src/a.ts', startLine: 2 }], index, counters);
+      expect(grounded).toHaveLength(0);
+      expect(counters.droppedCitations.out_of_range).toBe(1);
+    });
+
+    it('omits broken diagrams while preserving verified prose, and rejects overview without observed claims', () => {
+      const brokenDiagramResp = {
+        ...fixtures.validLiveResponse,
+        diagram: {
+          ...fixtures.validLiveResponse.diagram,
+          edges: [
+            {
+              basis: 'observed',
+              from: 'route_handler',
+              label: 'dangling',
+              sources: [{ commitSha: fixtures.validLiveRequest.pr.headSha, endLine: 3, path: 'src/routes/handler.ts', startLine: 3 }],
+              to: 'nonexistent_node',
+            },
+          ],
+        },
+      };
+      const verified = verifyResult(brokenDiagramResp, fixtures.validLiveRequest);
+      expect(verified.ok).toBe(true);
+      expect(verified.result.diagram).toBeNull();
+      expect(verified.counters.diagramOmittedReason).toBe('unknown_edge_endpoint');
+      expect(verified.result.overview).toHaveLength(2);
+
+      // Inferred-only overview must fail live verification.
+      const inferredOnly = {
+        ...fixtures.validLiveResponse,
+        overview: fixtures.validLiveResponse.overview.map((c) => ({ ...c, basis: 'inferred' })),
+      };
+      const rejected = verifyResult(inferredOnly, fixtures.validLiveRequest);
+      expect(rejected.ok).toBe(false);
+      expect(rejected.errors).toContain('no_observed_overview_claim');
+    });
+
+    it('prunes empty lanes when nodes drop due to missing grounded sources', () => {
+      const index = buildEvidenceIndex(fixtures.validLiveRequest);
+      const counters = createCounters();
+      const { diagram } = verifyDiagram(
+        {
+          direction: 'LR',
+          edges: [
+            {
+              basis: 'observed',
+              from: 'n_a',
+              label: 'calls',
+              sources: [{ commitSha: fixtures.validLiveRequest.pr.headSha, endLine: 3, path: 'src/routes/handler.ts', startLine: 3 }],
+              to: 'n_b',
+            },
+          ],
+          kind: 'flowchart',
+          lanes: [
+            { id: 'used_lane', label: 'Used' },
+            { id: 'empty_lane', label: 'Empty' },
+          ],
+          nodes: [
+            {
+              basis: 'observed',
+              change: 'modified',
+              id: 'n_a',
+              label: 'A',
+              laneId: 'used_lane',
+              sources: [{ commitSha: fixtures.validLiveRequest.pr.headSha, endLine: 5, path: 'src/routes/handler.ts', startLine: 2 }],
+            },
+            {
+              basis: 'observed',
+              change: 'modified',
+              id: 'n_b',
+              label: 'B',
+              laneId: 'used_lane',
+              sources: [{ commitSha: fixtures.validLiveRequest.pr.headSha, endLine: 5, path: 'src/auth/guard.ts', startLine: 2 }],
+            },
+            {
+              basis: 'observed',
+              change: 'added',
+              id: 'n_c',
+              label: 'C',
+              laneId: 'empty_lane',
+              sources: [{ commitSha: fixtures.validLiveRequest.pr.headSha, endLine: 99, path: 'src/auth/guard.ts', startLine: 90 }],
+            },
+          ],
+        },
+        index,
+        counters
+      );
+      expect(diagram).not.toBeNull();
+      expect(diagram.lanes.map((l) => l.id)).toEqual(['used_lane']);
+      expect(counters.prunedLanes).toBe(1);
+    });
+
+    it('neutralizes XSS, HTML comments, markdown links/images, URLs (including file:), @mentions, bidi chars, and backticks without HTML double-escaping', () => {
+      const hostile =
+        'Hello \u202e<script>alert(1)</script> ![pic](https://evil.test/a.png) [go](https://evil.test) file:///etc/passwd @admin ```js\ncode\n``` <!-- x -->';
+      const clean = sanitizeText(hostile);
+      expect(clean).not.toContain('<script>');
+      expect(clean).not.toContain('<');
+      expect(clean).not.toContain('>');
+      expect(clean).not.toContain('&lt;');
+      expect(clean).not.toContain('&gt;');
+      expect(clean).not.toContain('https://evil.test');
+      expect(clean).not.toContain('file:');
+      expect(clean).not.toContain('@admin');
+      expect(clean).not.toContain('```');
+      expect(clean).not.toContain('\u202e');
+      expect(clean).not.toContain('<!--');
+
+      const verifiedHostile = verifyResult(fixtures.hostileResponse, fixtures.validLiveRequest);
+      expect(verifiedHostile.ok).toBe(true);
+      const html = renderExplainerHtml({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verifiedHostile.result,
+        runId: '987654321',
+      });
+      expect(html).not.toContain('&amp;lt;');
+      expect(html).not.toContain('&amp;gt;');
+    });
+  });
+
+  describe('Mermaid compilation, sticky comment rendering, and offline HTML', () => {
+    it('compiles hostile fixture safely with generated n0/n1/l0 IDs and neutralizes breakout attacks', () => {
+      const verified = verifyResult(fixtures.hostileResponse, fixtures.validLiveRequest);
+      expect(verified.ok).toBe(true);
+
+      const mermaid = compileMermaid(verified.result.diagram);
+      expect(mermaid).toContain('subgraph l0[');
+      expect(mermaid).toContain('n0[');
+      expect(mermaid).toContain('n1[');
+      expect(mermaid).toContain('-.->');
+      // Never emits raw LLM node ID as a Mermaid identifier or raw directive line.
+      expect(mermaid).not.toMatch(/^\s*node_a\[/m);
+      expect(mermaid).not.toMatch(/^\s*click\s/m);
+      expect(mermaid).not.toContain('javascript:');
+      expect(mermaid).not.toContain('<img');
+      expect(mermaid).not.toContain('https://evil.example');
+
+      const comment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '987654321',
+      });
+      const lines = comment.split('\n');
+      expect(lines[0]).toBe(COMMENT_MARKER);
+      const parsedMeta = parseStickyMetadata(comment);
+      expect(parsedMeta?.mode).toBe('live');
+      expect(parsedMeta?.runId).toBe('987654321');
+      expect(comment).not.toContain('<script>');
+      expect(comment).not.toContain('@octocat');
+      expect(comment).not.toContain('https://evil.example');
+      expect(comment).not.toContain('<!-- fake-marker -->');
+      // Exactly one opening and one closing code fence (the Mermaid block).
+      expect((comment.match(/```/g) ?? []).length).toBe(2);
+    });
+
+    it('sanitizes Mermaid sequence labels (: and --), escapes Markdown URL sub-delims, and validates live runId strictly', () => {
+      const label = sanitizeMermaidLabel('Auth: step--two-->three');
+      expect(label).not.toContain(':');
+      expect(label).not.toContain('--');
+      expect(label).toBe('Auth step-two- three');
+
+      const seqMermaid = compileMermaid({
+        direction: 'LR',
+        edges: [{ basis: 'observed', from: 'a', label: 'calls: v1--v2', sources: [], to: 'b' }],
+        kind: 'sequence',
+        lanes: [],
+        nodes: [
+          { basis: 'observed', change: 'modified', id: 'a', label: 'Client: web--app', laneId: null, sources: [] },
+          { basis: 'observed', change: 'added', id: 'b', label: 'Guard: auth---svc', laneId: null, sources: [] },
+        ],
+      });
+      expect(seqMermaid).toContain('participant n0 as Client web-app modified');
+      expect(seqMermaid).toContain('participant n1 as Guard auth-svc added');
+      expect(seqMermaid).not.toContain('Client:');
+
+      const pinnedUrl = buildPinnedSourceUrl(fixtures.validLiveRequest.repository, {
+        commitSha: fixtures.validLiveRequest.pr.headSha,
+        endLine: 5,
+        path: "src/routes/(auth)/it's!a*file.ts",
+        startLine: 1,
+      });
+      expect(pinnedUrl).toContain('%28auth%29');
+      expect(pinnedUrl).toContain('it%27s%21a%2Afile.ts');
+      expect(pinnedUrl).not.toContain('(auth)');
+
+      // Strict Sticky.runId validation: never stringify null/undefined/invalid IDs.
+      expect(normalizeValidRunId('0')).toBeNull();
+      expect(normalizeValidRunId('abc')).toBeNull();
+      expect(normalizeValidRunId(null)).toBeNull();
+      expect(normalizeValidRunId('123456')).toBe('123456');
+      expect(() => parseRunArgs(['--run-id', 'not-a-number'])).toThrow(/--run-id/);
+      const verified = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      for (const badRunId of [null, undefined, '', '0', 'abc', 'null']) {
+        expect(() =>
+          renderStickyComment({
+            mode: 'live',
+            request: fixtures.validLiveRequest,
+            result: verified.result,
+            runId: badRunId,
+          })
+        ).toThrow(/runId/);
+      }
+    });
+
+    it('renders missing before/after side as Not established and enforces 48 KiB hard cap', () => {
+      const partialResult = {
+        ...fixtures.validLiveResponse,
+        beforeAfter: [{ after: fixtures.validLiveResponse.beforeAfter[0].after, before: null }],
+      };
+      const verified = verifyResult(partialResult, fixtures.validLiveRequest);
+      const comment = renderStickyComment({
+        maxBytes: 1200,
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '12345',
+      });
+      expect(Buffer.byteLength(comment, 'utf8')).toBeLessThanOrEqual(1200);
+      expect(Buffer.byteLength(comment, 'utf8')).toBeLessThanOrEqual(MAX_COMMENT_BYTES);
+      expect(parseStickyMetadata(comment)?.mode).toBe('live');
+
+      const fullComment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '12345',
+      });
+      expect(fullComment).toContain(NOT_ESTABLISHED_TEXT);
+    });
+
+    it('renders fallback sticky comment with exact banner and valid fallback metadata', () => {
+      const body = fixtures.fallbackStickyComment.body;
+      expect(body).toContain(FALLBACK_BANNER);
+      const meta = parseStickyMetadata(body);
+      expect(meta?.mode).toBe('fallback');
+      expect(meta?.reason).toBe('unconfigured');
+      expect(meta?.runId).toBeNull();
+    });
+
+    it('renders script-free CSP-locked offline HTML with inline SVG and excludes raw source windows by default', () => {
+      const verified = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      const html = renderExplainerHtml({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '987654321',
+      });
+      expect(Buffer.byteLength(html, 'utf8')).toBeLessThanOrEqual(MAX_HTML_BYTES);
+      expect(html).toContain(HTML_CSP);
+      expect(html).toContain('<svg ');
+      expect(html).toContain('<title id="diagram-title">');
+      expect(html).toContain('<desc id="diagram-desc">');
+      expect(html).toContain('prefers-color-scheme: dark');
+      expect(html).toContain('<details');
+      expect(html).not.toMatch(/<script\b/i);
+      expect(html).not.toMatch(/\son\w+=/i);
+      // Public-repo safety: raw source window code MUST NOT appear when includeSourceWindows defaults to false.
+      expect(html).not.toContain('token.startsWith("tok_")');
+    });
+  });
+
+  describe('fork-PR TOCTOU eligibility, bot trust, freshness recheck, and idempotent upsert', () => {
+    const baseRepo = { full_name: 'Azure/LogicAppsUX', id: 100, private: false };
+    const forkRepo = { full_name: 'contributor/LogicAppsUX', id: 999, private: false };
+    const baseSha = fixtures.validLiveRequest.pr.baseSha;
+    const headSha = fixtures.validLiveRequest.pr.headSha;
+    const forkPr = {
+      author_association: 'FIRST_TIME_CONTRIBUTOR',
+      base: { repo: baseRepo, sha: baseSha },
+      head: { repo: forkRepo, sha: headSha },
+      labels: [{ name: 'external-approved' }],
+      state: 'open',
+    };
+
+    it('enforces strict fork-PR TOCTOU approval rules', () => {
+      // Unapproved opened / synchronize (even when external-approved label is retained!) -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          eventAction: 'synchronize',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          pr: forkPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        }).eligible
+      ).toBe(false);
+
+      // workflow_dispatch on fork -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'admin',
+          eventName: 'workflow_dispatch',
+          pr: forkPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        }).eligible
+      ).toBe(false);
+
+      // Replay (runAttempt > 1) -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          pr: forkPr,
+          repo: baseRepo,
+          runAttempt: 2,
+        }).eligible
+      ).toBe(false);
+
+      // Non-maintainer actor -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'read',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          pr: forkPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        }).eligible
+      ).toBe(false);
+
+      // Private repo fork -> REJECT in v1.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'admin',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          isPrivateRepo: true,
+          labelName: 'external-approved',
+          pr: forkPr,
+          repo: { ...baseRepo, private: true },
+          runAttempt: 1,
+        }).eligible
+      ).toBe(false);
+
+      // Mismatched SHA (TOCTOU race) -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          pr: forkPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        }).eligible
+      ).toBe(false);
+
+      // Exact first-attempt labeled event by write maintainer on matching SHAs -> ALLOW.
+      const allowed = evaluateEligibility({
+        actorPermission: 'write',
+        eventAction: 'labeled',
+        eventBaseSha: baseSha,
+        eventHeadSha: headSha,
+        eventName: 'pull_request_target',
+        labelName: 'external-approved',
+        pr: forkPr,
+        repo: baseRepo,
+        runAttempt: 1,
+      });
+      expect(allowed.eligible).toBe(true);
+      expect(allowed.reason).toBe('public_fork_label_approved');
+    });
+
+    it('enforces label-presence, runAttempt === 1, actor permission, and SHA guards on same-repo labeled events', () => {
+      const sameRepoPr = {
+        author_association: 'MEMBER',
+        base: { repo: baseRepo, sha: baseSha },
+        head: { repo: baseRepo, sha: headSha },
+        labels: [{ name: 'external-approved' }],
+        state: 'open',
+      };
+
+      // Revoked label -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          pr: { ...sameRepoPr, labels: [] },
+          repo: baseRepo,
+          runAttempt: 1,
+        })
+      ).toEqual({ eligible: false, isFork: false, reason: 'label_missing' });
+
+      // Stale rerun (runAttempt > 1) -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          pr: sameRepoPr,
+          repo: baseRepo,
+          runAttempt: 2,
+        })
+      ).toEqual({ eligible: false, isFork: false, reason: 'labeled_replay_disallowed' });
+
+      // SHA mismatch -> REJECT.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          pr: sameRepoPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        })
+      ).toEqual({ eligible: false, isFork: false, reason: 'sha_mismatch' });
+
+      // Valid first-attempt same-repo labeled event -> ALLOW.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          pr: sameRepoPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        })
+      ).toEqual({ eligible: true, isFork: false, reason: 'same_repo_labeled' });
+    });
+
+    it('trusts only host-specific numeric bot IDs, picks lowest duplicate ID, and reconciles ambiguous writes', async () => {
+      const liveBody = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: fixtures.validLiveResponse,
+        runId: '777',
+      });
+      const fallbackBody = fixtures.fallbackStickyComment.body;
+
+      // Spoofed human user comment with exact markers MUST be ignored; duplicates pick lowest bot ID.
+      const found = await findSticky({
+        comments: [
+          { body: liveBody, id: 10, user: { id: 999999, login: 'spoof[bot]' } },
+          { body: fallbackBody, id: 50, user: { id: EXPECTED_BOT_IDS['github.com'] } },
+          { body: fallbackBody, id: 25, user: { id: EXPECTED_BOT_IDS['github.com'] } },
+        ],
+        host: 'github.com',
+      });
+      expect(found.primary?.id).toBe(25);
+      expect(found.duplicateIds).toEqual([50]);
+
+      // Fallback NEVER suppresses eligible live attempt; live match skips Otto & skips write.
+      expect(
+        decideIdempotency(found.primary, {
+          rendererVersion: RENDERER_VERSION,
+          requestId: fixtures.validLiveRequest.requestId,
+          targetMode: 'live',
+        })
+      ).toEqual({ reason: 'update_required', skipOtto: false, skipWrite: false });
+
+      const liveSticky = { id: 25, metadata: parseStickyMetadata(liveBody) };
+      expect(
+        decideIdempotency(liveSticky, {
+          rendererVersion: RENDERER_VERSION,
+          requestId: fixtures.validLiveRequest.requestId,
+          targetMode: 'live',
+        })
+      ).toEqual({ reason: 'live_up_to_date', skipOtto: true, skipWrite: true });
+
+      // Ambiguous PATCH failure reconciles via reread instead of blindly retrying PATCH.
+      const mockApi = {
+        listIssueComments: vi.fn(async () => [{ body: liveBody, id: 25, user: { id: EXPECTED_BOT_IDS['github.com'] } }]),
+        updateIssueComment: vi.fn(async () => {
+          throw new Error('socket hang up');
+        }),
+      };
+      const reconciled = await upsertSticky({
+        api: mockApi,
+        body: liveBody,
+        existingSticky: found,
+        host: 'github.com',
+        owner: 'Azure',
+        prNumber: 9715,
+        repo: 'LogicAppsUX',
+      });
+      expect(mockApi.updateIssueComment).toHaveBeenCalledTimes(1);
+      expect(reconciled.action).toBe('reconciled');
+      expect(reconciled.commentId).toBe(25);
+    });
+
+    it('aborts write in recheckSnapshot when head SHA moves before publication', async () => {
+      const api = {
+        getCollaboratorPermission: vi.fn(async () => 'write'),
+        getPullRequest: vi.fn(async () => ({
+          ...forkPr,
+          head: { repo: forkRepo, sha: '9999999999999999999999999999999999999999' },
+        })),
+      };
+      const check = await recheckSnapshot({
+        api,
+        eligibilityInput: {
+          actor: 'maintainer',
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          repo: baseRepo,
+          runAttempt: 1,
+        },
+        expectedBaseSha: baseSha,
+        expectedHeadSha: headSha,
+        owner: 'Azure',
+        prNumber: 9715,
+        repo: 'LogicAppsUX',
+      });
+      expect(check.fresh).toBe(false);
+      expect(check.reason).toBe('snapshot_stale');
+    });
+  });
+
+  describe('orchestrator, redaction audit, and GitHub Actions workflow security policy', () => {
+    it('runs prepare -> generate -> publish cleanly, aborts live publish on failed artifact upload, and redacts diagnostics', async () => {
+      const outDir = path.join(tempDir, 'run-out');
+      const prep = await prepare({
+        baseSha: movedBaseSha,
+        headSha: featureHeadSha,
+        outDir,
+        prNumber: 77,
+        repoRoot: gitRepoDir,
+        repository: { host: 'github.com', name: 'LogicAppsUX', owner: 'Azure' },
+        runId: '4242',
+      });
+      expect(prep.state.built.ok).toBe(true);
+
+      // Unconfigured strict mode fails closed and produces no fallback comment.
+      const strictGen = await generate({
+        endpointUrl: '',
+        outDir: path.join(tempDir, 'strict-out'),
+        state: prep.state,
+        strict: true,
+      });
+      expect(strictGen.ok).toBe(false);
+      expect(strictGen.comment).toBeNull();
+
+      // Normal unconfigured run produces fallback cleanly and skips writing bundle/index.html.
+      const fallbackGen = await generate({
+        endpointUrl: '',
+        outDir,
+        state: prep.state,
+        strict: false,
+      });
+      expect(fallbackGen.ok).toBe(true);
+      expect(fallbackGen.comment).toContain(FALLBACK_BANNER);
+      expect(fallbackGen.html).toBeNull();
+      expect(existsSync(path.join(outDir, 'bundle/index.html'))).toBe(false);
+      expect(existsSync(path.join(outDir, 'bundle/diagnostics.json'))).toBe(true);
+
+      // Redaction audit: diagnostics & step summary contain zero secrets, URLs, or source code lines.
+      const diagText = readFileSync(path.join(outDir, 'bundle/diagnostics.json'), 'utf8');
+      const summaryText = formatStepSummary(fallbackGen.diagnostics);
+      for (const output of [diagText, summaryText]) {
+        expect(output).not.toContain('export const a = 10');
+        expect(output).not.toContain('https://');
+        expect(output).not.toContain('sig=');
+      }
+
+      // Live comment publish with artifactUploaded: false:
+      // - strict mode aborts without posting;
+      // - non-strict mode strips the workflow-run artifact link and publishes cleanly.
+      const verifiedLive = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      const liveCommentWithArtifact = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verifiedLive.result,
+        runId: '4242',
+      });
+      expect(liveCommentWithArtifact).toContain('/actions/runs/4242');
+      const liveDiag = { ...fallbackGen.diagnostics, mode: 'live', outcome: 'generated_live' };
+
+      const strictAborted = await publish({
+        artifactUploaded: false,
+        comment: liveCommentWithArtifact,
+        diagnostics: liveDiag,
+        dryRun: true,
+        state: prep.state,
+        strict: true,
+      });
+      expect(strictAborted.ok).toBe(false);
+      expect(strictAborted.publishResult.action).toBe('aborted');
+      expect(strictAborted.diagnostics.outcome).toBe('aborted_artifact_upload_failed');
+
+      const strippedApi = {
+        createIssueComment: vi.fn(async ({ body }) => ({ body, id: 888 })),
+        listIssueComments: vi.fn(async () => []),
+        updateIssueComment: vi.fn(),
+      };
+      const nonStrictStripped = await publish({
+        api: strippedApi,
+        artifactUploaded: false,
+        comment: liveCommentWithArtifact,
+        diagnostics: liveDiag,
+        dryRun: false,
+        state: prep.state,
+        strict: false,
+      });
+      expect(nonStrictStripped.ok).toBe(true);
+      expect(strippedApi.createIssueComment).toHaveBeenCalledTimes(1);
+      const postedBody = strippedApi.createIssueComment.mock.calls[0][0].body;
+      expect(postedBody).not.toContain('/actions/runs/4242');
+      expect(postedBody).not.toContain('pr-explainer-bundle');
+      expect(parseStickyMetadata(postedBody)?.mode).toBe('live');
+
+      // Pre-Otto recheckSnapshot in generate() MUST abort before invoking Otto when fork approval is revoked.
+      const fetchBeforeOttoSpy = vi.fn();
+      const baseRepo = { full_name: 'Azure/LogicAppsUX', id: 100, private: false };
+      const forkRepo = { full_name: 'contributor/LogicAppsUX', id: 999, private: false };
+      const revokedApi = {
+        getCollaboratorPermission: vi.fn(async () => 'write'),
+        getPullRequest: vi.fn(async () => ({
+          author_association: 'FIRST_TIME_CONTRIBUTOR',
+          base: { repo: baseRepo, sha: movedBaseSha },
+          head: { repo: forkRepo, sha: featureHeadSha },
+          labels: [], // approval label revoked!
+          state: 'open',
+        })),
+      };
+      const preOttoAborted = await generate({
+        api: revokedApi,
+        dryRun: false,
+        eligibilityInput: {
+          actor: 'maintainer',
+          actorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: movedBaseSha,
+          eventHeadSha: featureHeadSha,
+          eventName: 'pull_request_target',
+          labelName: 'external-approved',
+          repo: baseRepo,
+          runAttempt: 1,
+        },
+        endpointUrl: 'https://trusted.example.com/api/trigger',
+        expectedOrigin: 'https://trusted.example.com',
+        fetchImpl: fetchBeforeOttoSpy,
+        outDir: path.join(tempDir, 'pre-otto-abort'),
+        state: prep.state,
+      });
+      expect(fetchBeforeOttoSpy).not.toHaveBeenCalled();
+      expect(preOttoAborted.shouldPublish).toBe(false);
+      expect(preOttoAborted.diagnostics.outcome).toBe('aborted_eligibility_revoked:fork_label_missing');
+      expect(existsSync(path.join(tempDir, 'pre-otto-abort/bundle/index.html'))).toBe(false);
+
+      // Live run DOES write bundle/index.html (contrasting with fallback which skips HTML write).
+      const liveOutDir = path.join(tempDir, 'live-run');
+      const liveState = {
+        ...prep.state,
+        built: {
+          ...prep.state.built,
+          bundleDigest: fixtures.validLiveRequest.bundleDigest,
+          mode: 'live',
+          pr: fixtures.validLiveRequest.pr,
+          request: fixtures.validLiveRequest,
+          requestId: fixtures.validLiveRequest.requestId,
+        },
+        repository: fixtures.validLiveRequest.repository,
+      };
+      const liveGen = await generate({
+        endpointUrl: 'https://trusted.example.com/api/trigger',
+        expectedOrigin: 'https://trusted.example.com',
+        fetchImpl: vi.fn(async () => new Response(JSON.stringify(fixtures.validLiveResponse), { status: 200 })),
+        outDir: liveOutDir,
+        state: liveState,
+      });
+      expect(liveGen.ok).toBe(true);
+      expect(liveGen.diagnostics.mode).toBe('live');
+      expect(liveGen.html).toContain(HTML_CSP);
+      expect(existsSync(path.join(liveOutDir, 'bundle/index.html'))).toBe(true);
+
+      // Identical fallback sticky comment skips cleanly during prepare() and generate().
+      const binaryRepoDir = path.join(tempDir, 'binary-only-repo');
+      mkdirSync(binaryRepoDir, { recursive: true });
+      runGit(binaryRepoDir, ['init', '-b', 'main']);
+      writeFileSync(path.join(binaryRepoDir, 'readme.txt'), 'init\n');
+      runGit(binaryRepoDir, ['add', '.']);
+      runGit(binaryRepoDir, ['commit', '-m', 'init']);
+      const binBase = runGit(binaryRepoDir, ['rev-parse', 'HEAD']);
+      writeFileSync(path.join(binaryRepoDir, 'icon.bin'), Buffer.from([0x00, 0xff, 0x10, 0x00]));
+      runGit(binaryRepoDir, ['add', '.']);
+      runGit(binaryRepoDir, ['commit', '-m', 'add binary']);
+      const binHead = runGit(binaryRepoDir, ['rev-parse', 'HEAD']);
+
+      const firstBinPrep = await prepare({
+        baseSha: binBase,
+        headSha: binHead,
+        prNumber: 78,
+        repoRoot: binaryRepoDir,
+        repository: { host: 'github.com', name: 'LogicAppsUX', owner: 'Azure' },
+        runId: '4242',
+      });
+      expect(firstBinPrep.state.built.mode).toBe('fallback');
+      const existingBinFallback = renderStickyComment({
+        bundleDigest: firstBinPrep.state.built.bundleDigest,
+        evidenceSummary: firstBinPrep.state.built.evidenceSummary,
+        mode: 'fallback',
+        pr: firstBinPrep.state.built.pr,
+        reason: firstBinPrep.state.built.fallbackReason,
+        repository: firstBinPrep.state.repository,
+        request: firstBinPrep.state.built.request,
+        requestId: firstBinPrep.state.built.requestId,
+      });
+      const secondBinPrep = await prepare({
+        api: {
+          listIssueComments: vi.fn(async () => [{ body: existingBinFallback, id: 55, user: { id: EXPECTED_BOT_IDS['github.com'] } }]),
+        },
+        baseSha: binBase,
+        headSha: binHead,
+        prNumber: 78,
+        repoRoot: binaryRepoDir,
+        repository: { host: 'github.com', name: 'LogicAppsUX', owner: 'Azure' },
+        runId: '4242',
+      });
+      expect(secondBinPrep.state.idempotency.skipWrite).toBe(true);
+      expect(secondBinPrep.diagnostics.outcome).toBe('skipped_fallback_match');
+      const skippedBinGen = await generate({ state: secondBinPrep.state });
+      expect(skippedBinGen.shouldPublish).toBe(false);
+      expect(skippedBinGen.diagnostics.outcome).toBe('skipped_fallback_match');
+
+      // When `api` is present and not dry-run, `publish` MUST re-read fresh sticky comments
+      // rather than trusting potentially stale `prepare`-time `state.existingSticky`.
+      const stalePreparedState = {
+        ...prep.state,
+        existingSticky: { duplicateIds: [], primary: null },
+      };
+      const existingFallbackBody = renderStickyComment({
+        bundleDigest: prep.state.built.bundleDigest,
+        evidenceSummary: prep.state.built.evidenceSummary,
+        mode: 'fallback',
+        pr: prep.state.built.pr,
+        reason: 'otto_unavailable',
+        repository: prep.state.repository,
+        request: prep.state.built.request,
+        requestId: prep.state.built.requestId,
+      });
+      const freshApi = {
+        createIssueComment: vi.fn(async () => ({ id: 999 })),
+        listIssueComments: vi.fn(async () => [{ body: existingFallbackBody, id: 777, user: { id: EXPECTED_BOT_IDS['github.com'] } }]),
+        updateIssueComment: vi.fn(async ({ commentId }) => ({ id: commentId })),
+      };
+      const livePublish = await publish({
+        api: freshApi,
+        artifactUploaded: true,
+        comment: fallbackGen.comment,
+        diagnostics: fallbackGen.diagnostics,
+        dryRun: false,
+        state: stalePreparedState,
+      });
+      expect(freshApi.listIssueComments).toHaveBeenCalledTimes(1);
+      expect(freshApi.updateIssueComment).toHaveBeenCalledWith(expect.objectContaining({ commentId: 777 }));
+      expect(freshApi.createIssueComment).not.toHaveBeenCalled();
+      expect(livePublish.publishResult.action).toBe('updated');
+    });
+
+    it('enforces all security invariants in .github/workflows/pr-explainer.yml and excludes Otto deployment files', () => {
+      const yml = readFileSync(WORKFLOW_PATH, 'utf8');
+      expect(yml).toContain('pull_request_target:');
+      expect(yml).toContain('types: [opened, synchronize, reopened, labeled]');
+      expect(yml).toContain('workflow_dispatch:');
+      expect(yml).toContain('permissions: {}');
+      expect(yml).toContain('environment: pr-explainer');
+      expect(yml).toContain('cancel-in-progress: false');
+      expect(yml).toContain('actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5');
+      expect(yml).toContain('actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5');
+      expect(yml).toContain('actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6');
+      expect(yml).toContain('persist-credentials: false');
+      expect(yml).toContain('submodules: false');
+      expect(yml).toContain('lfs: false');
+      expect(yml).toContain('pr-explainer-bundle');
+      // Scoped git auth header MUST be passed via GIT_CONFIG_* env vars, never -c CLI args.
+      expect(yml).toContain("GIT_CONFIG_COUNT: '2'");
+      expect(yml).toContain("GIT_CONFIG_KEY_0: 'credential.helper'");
+      expect(yml).toContain('GIT_CONFIG_KEY_1: `http.${serverUrl}/.extraHeader`');
+      expect(yml).not.toContain('extraHeader=AUTHORIZATION');
+
+      // Artifact upload MUST run only for live mode, gate publish link on artifact-id, and happen BEFORE publish.
+      expect(yml).toContain('id: upload_bundle');
+      expect(yml).toContain("if: steps.generate.outputs.mode == 'live'");
+      expect(yml).toContain(
+        "PR_EXPLAINER_ARTIFACT_UPLOADED: ${{ steps.upload_bundle.outcome == 'success' && steps.upload_bundle.outputs.artifact-id != '' }}"
+      );
+      const uploadIndex = yml.indexOf('actions/upload-artifact@');
+      const publishIndex = yml.indexOf('--mode publish');
+      expect(uploadIndex).toBeGreaterThan(0);
+      expect(publishIndex).toBeGreaterThan(uploadIndex);
+
+      // README documents Vitest command with -c scripts/vitest.config.ts.
+      const readme = readFileSync(path.join(REPO_ROOT, 'scripts/pr-explainer/README.md'), 'utf8');
+      expect(readme).toContain('npx vitest run -c scripts/vitest.config.ts scripts/__test__/pr-explainer*.spec.mjs');
+
+      // No workflow.json or Otto deployment scripts in LogicAppsUX.
+      expect(existsSync(path.join(REPO_ROOT, 'scripts/pr-explainer/workflow.json'))).toBe(false);
+    });
+  });
+
+  it('produces identical canonicalJson regardless of key insertion order', () => {
+    expect(canonicalJson({ b: 2, a: { y: 1, x: 0 } })).toBe('{"a":{"x":0,"y":1},"b":2}');
+  });
+});
