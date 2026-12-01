@@ -4,12 +4,15 @@ import axios from 'axios';
 import * as cp from 'child_process';
 import { EventEmitter } from 'events';
 import findProcess from 'find-process';
+import * as productFs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import { ext } from '../../../../extensionVariables';
 import * as workspaceUtils from '../../workspace';
 import { releaseReservedPort, reserveFreePort } from '../../portReservation';
 import { getExperimentalBundleRuntime } from '../../bundleFeed';
 import { ensureDesignTimeFiles, ensureProjectFiles } from '../../../projectConsistency/projectFilesConsistency';
+import { findChildProcess } from '../../../commands/pickFuncProcess';
 import { isProjectConsistencyCheckEnabled } from '../../vsCodeConfig/settings';
 import { startAllDesignTimeApis, startDesignTimeApi, startDesignTimeProcess, stopDesignTimeApi } from '../startDesignTimeApi';
 
@@ -292,8 +295,8 @@ describe('startAllDesignTimeApis', () => {
     );
   });
 
-  it('kills both the tracked child and wrapper shell on linux when stopping design time', async () => {
-    vi.mocked(os.platform).mockReturnValue('linux' as any);
+  it('preserves tracked child and wrapper shell cleanup on macOS', async () => {
+    vi.mocked(os.platform).mockReturnValue('darwin');
     vi.mocked(cp.spawn).mockReturnValue({} as any);
     ext.designTimeInstances.set('D:/workspace/app-one', { process: { pid: 111 } as any, childFuncPid: '222' });
 
@@ -367,6 +370,41 @@ describe('startAllDesignTimeApis', () => {
 
     expect(cp.exec).not.toHaveBeenCalled();
   });
+
+  it('preserves the original Linux startup failure when process-group cleanup fails', async () => {
+    const project = path.resolve('owned-design-time-project');
+    const primary = new Error('original startup failure');
+    const child = Object.assign(new EventEmitter(), {
+      pid: 20457,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    vi.mocked(os.platform).mockReturnValue('linux');
+    workspace.fs.createDirectory = vi.fn().mockResolvedValue(undefined) as any;
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    vi.mocked(axios.get)
+      .mockRejectedValueOnce(new Error('not ready'))
+      .mockResolvedValueOnce({} as any);
+    vi.mocked(findChildProcess).mockResolvedValue('30001');
+    vi.mocked(productFs.readFileSync).mockImplementation(() => {
+      throw primary;
+    });
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('secondary cleanup failure'), { code: 'EPERM' });
+    });
+
+    await expect(startDesignTimeApi(createMockContext(), project)).rejects.toBe(primary);
+
+    expect(process.kill).toHaveBeenCalledExactlyOnceWith(-20457, 'SIGKILL');
+    expect(ext.designTimeInstances.get(project)).toMatchObject({
+      startupError: primary.message,
+      isStarting: false,
+      process: undefined,
+      startupPromise: undefined,
+    });
+  });
 });
 
 describe('startDesignTimeProcess', () => {
@@ -377,6 +415,7 @@ describe('startDesignTimeProcess', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ext.designTimeInstances.clear();
+    vi.mocked(os.platform).mockReturnValue('win32');
     stdout = new EventEmitter();
     stderr = new EventEmitter();
     outputChannel = {

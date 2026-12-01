@@ -30,7 +30,6 @@ import { type IActionContext, type IAzExtOutputChannel, callWithTelemetryAndErro
 import type { ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
 import { Platform } from '@microsoft/vscode-extension-logic-apps';
 import axios from 'axios';
-import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -47,6 +46,7 @@ import {
 } from '../bundleFeed';
 import { releaseReservedPort, reserveFreePort } from '../portReservation';
 import { warnIfJdbcJavaRuntimeMissing } from '../java/jdbcConnector';
+import { spawnDesignTimeProcess, stopDesignTimeProcess, stopDesignTimeProcessAfterStartupFailure } from './designTimeProcessLifecycle';
 
 const maxValidationRestarts = 3;
 
@@ -148,20 +148,6 @@ async function isTrackedUnixFuncProcessRunning(...trackedProcessIds: Array<numbe
   return false;
 }
 
-function killTrackedUnixProcesses(process: cp.ChildProcess, childFuncPid?: string): void {
-  const trackedProcessIds = new Set<string>();
-  if (childFuncPid) {
-    trackedProcessIds.add(childFuncPid);
-  }
-  if (process.pid) {
-    trackedProcessIds.add(process.pid.toString());
-  }
-
-  for (const trackedProcessId of trackedProcessIds) {
-    cp.spawn('kill', ['-9', trackedProcessId]);
-  }
-}
-
 function getDesignTimeInstance(projectPath: string): FuncInstance {
   let designTimeInst = ext.designTimeInstances.get(projectPath);
   if (!designTimeInst) {
@@ -172,7 +158,7 @@ function getDesignTimeInstance(projectPath: string): FuncInstance {
   return designTimeInst;
 }
 
-function stopTrackedDesignTimeProcess(projectPath: string): void {
+function stopTrackedDesignTimeProcess(projectPath: string): Promise<void> | undefined {
   const designTimeInst = ext.designTimeInstances.get(projectPath);
   if (!designTimeInst?.process) {
     return;
@@ -182,14 +168,7 @@ function stopTrackedDesignTimeProcess(projectPath: string): void {
   designTimeInst.process = undefined;
   designTimeInst.childFuncPid = undefined;
 
-  if (os.platform() === Platform.windows) {
-    if (childFuncPid) {
-      cp.exec(`taskkill /pid ${childFuncPid} /t /f`);
-    }
-    cp.exec(`taskkill /pid ${process.pid} /t /f`);
-  } else {
-    killTrackedUnixProcesses(process, childFuncPid);
-  }
+  return stopDesignTimeProcessAfterStartupFailure(process, childFuncPid);
 }
 
 /**
@@ -324,7 +303,12 @@ async function startDesignTimeApiInternal(
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       designTimeInst.startupError = errorMessage;
-      stopTrackedDesignTimeProcess(projectPath);
+      if (os.platform() === 'linux') {
+        // Cleanup failure is secondary to the original startup failure.
+        await stopTrackedDesignTimeProcess(projectPath)?.catch(() => undefined);
+      } else {
+        stopTrackedDesignTimeProcess(projectPath);
+      }
       throw error;
     } finally {
       designTimeInst.isStarting = false;
@@ -545,13 +529,7 @@ export function startDesignTimeProcess(
   let cmdOutputIncludingStderr = '';
   const formattedArgs: string = args.join(' ');
 
-  const options: cp.SpawnOptions = {
-    cwd: workingDirectory || os.tmpdir(),
-    shell: true,
-    ...(environment ? { env: { ...process.env, ...environment } } : {}),
-  };
-
-  const designChildProcess = cp.spawn(command, args, options);
+  const designChildProcess = spawnDesignTimeProcess(command, args, workingDirectory, environment);
 
   if (outputChannel) {
     outputChannel.appendLog(
@@ -643,32 +621,7 @@ export async function stopDesignTimeApi(projectPath: string): Promise<void> {
     return;
   }
 
-  if (os.platform() === Platform.windows) {
-    const killPromises: Promise<void>[] = [];
-    if (childFuncPid) {
-      killPromises.push(execTaskkill(childFuncPid));
-    }
-    killPromises.push(execTaskkill(proc.pid));
-    await Promise.allSettled(killPromises);
-  } else {
-    killTrackedUnixProcesses(proc, childFuncPid);
-  }
-}
-
-/**
- * Runs taskkill and waits for it to complete so file locks are released
- * before subsequent build steps.
- */
-function execTaskkill(pid: number | string | undefined): Promise<void> {
-  if (pid === undefined) {
-    return Promise.resolve();
-  }
-
-  return new Promise((resolve) => {
-    cp.exec(`taskkill /pid ${pid} /t /f`, () => {
-      resolve();
-    });
-  });
+  await stopDesignTimeProcess(proc, childFuncPid);
 }
 
 export function scheduleStartAllDesignTimeApis(): void {
