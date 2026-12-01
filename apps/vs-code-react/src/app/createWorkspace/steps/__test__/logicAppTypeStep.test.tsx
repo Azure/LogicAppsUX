@@ -267,7 +267,13 @@ describe('translateWorkflowType', () => {
     expect(translateWorkflowType(codefulWorkflowType, ProjectType.logicApp)).toBe(codelessWorkflowType);
   });
 
-  it.each([ProjectType.logicApp, ProjectType.codeful])('preserves unknown workflow types for %s projects', (projectType) => {
-    expect(translateWorkflowType('Future-Workflow-Type', projectType)).toBe('Future-Workflow-Type');
+  it.each([
+    [ProjectType.logicApp, 'Future-Workflow-Type'],
+    [ProjectType.codeful, 'Future-Workflow-Type'],
+    [ProjectType.logicApp, 'constructor'],
+    [ProjectType.codeful, 'toString'],
+    [ProjectType.logicApp, '__proto__'],
+  ])('preserves unknown workflow type %s for %s projects', (projectType, workflowType) => {
+    expect(translateWorkflowType(workflowType, projectType)).toBe(workflowType);
   });
 });

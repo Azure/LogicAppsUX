@@ -30,7 +30,9 @@ const codefulToCodelessWorkflowType: Readonly<Record<string, WorkflowType>> = {
 export function translateWorkflowType(workflowType: string, projectType: string): string {
   const workflowTypeTranslations = projectType === ProjectType.codeful ? codelessToCodefulWorkflowType : codefulToCodelessWorkflowType;
 
-  return workflowTypeTranslations[workflowType] ?? workflowType;
+  return Object.prototype.hasOwnProperty.call(workflowTypeTranslations, workflowType)
+    ? workflowTypeTranslations[workflowType]
+    : workflowType;
 }
 
 export const LogicAppTypeStep: React.FC = () => {
