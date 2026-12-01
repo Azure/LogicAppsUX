@@ -78,6 +78,7 @@ export const DesignerApp = () => {
     [loadedWorkflowDefinition]
   );
   const loadedDefinitionSignature = useRef(loadedCodeViewValidation.definitionSignature);
+  const validationBaselineDefinition = useRef(loadedWorkflowDefinition);
   const [codeViewValidationErrors, setCodeViewValidationErrors] = useState<string[]>(loadedCodeViewValidation.errors);
 
   const codeEditorRef = useRef<{ getValue: () => string | undefined; hasChanges: () => boolean; resetChanges: () => void }>(null);
@@ -105,14 +106,15 @@ export const DesignerApp = () => {
   useEffect(() => {
     if (loadedDefinitionSignature.current !== loadedCodeViewValidation.definitionSignature) {
       loadedDefinitionSignature.current = loadedCodeViewValidation.definitionSignature;
+      validationBaselineDefinition.current = loadedWorkflowDefinition;
       setCodeViewValidationErrors(loadedCodeViewValidation.errors);
     }
-  }, [loadedCodeViewValidation]);
+  }, [loadedCodeViewValidation, loadedWorkflowDefinition]);
 
   const discardAllChanges = useCallback(() => {
-    setCodeViewValidationErrors(loadedCodeViewValidation.errors);
+    updateCodeViewValidationErrors(validationBaselineDefinition.current);
     setDesignerID(guid());
-  }, [loadedCodeViewValidation]);
+  }, [updateCodeViewValidationErrors]);
 
   const services = useMemo(() => {
     const fileSystemConnectionCreate = async (
@@ -200,6 +202,7 @@ export const DesignerApp = () => {
   const saveWorkflowFromDesigner = useCallback(
     async (workflowToSave: Workflow, customCodeData: Record<string, string> | undefined, _clearDirtyState?: () => void) => {
       const { definition, parameters, connectionReferences } = workflowToSave;
+      validationBaselineDefinition.current = definition;
       updateCodeViewValidationErrors(definition);
       vscode.postMessage({
         command: ExtensionCommand.save,
@@ -235,6 +238,7 @@ export const DesignerApp = () => {
         }
         const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
         const { definition, parameters, connectionReferences } = codeToConvert;
+        validationBaselineDefinition.current = definition;
         updateCodeViewValidationErrors(definition);
         // code view editor cannot add/remove connections, parameters, settings, or customcode
         vscode.postMessage({

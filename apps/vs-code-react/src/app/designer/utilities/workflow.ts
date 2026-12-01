@@ -105,31 +105,42 @@ const visitActions = (value: unknown, errors: string[]): void => {
   }
 
   for (const [name, value] of Object.entries(actions)) {
-    const action = asRecord(value);
-    if (!action) {
-      continue;
+    visitAction(name, value, errors);
+  }
+};
+
+const visitAction = (name: string, value: unknown, errors: string[]): void => {
+  const action = asRecord(value);
+  if (!action) {
+    return;
+  }
+
+  const type = typeof action.type === 'string' ? action.type : undefined;
+  const requestOptions = asRecord(asRecord(action.runtimeConfiguration)?.requestOptions);
+  if (type && type.toLowerCase() !== 'http' && requestOptions && Object.hasOwn(requestOptions, 'timeout')) {
+    errors.push(
+      `The request options timeout parameter is not supported for action '${name}' of type '${type}'. Actions of type 'HTTP' are supported.`
+    );
+  }
+
+  visitActions(action.actions, errors);
+  visitActions(asRecord(action.else)?.actions, errors);
+  visitActions(asRecord(action.default)?.actions, errors);
+
+  const cases = asRecord(action.cases);
+  if (cases) {
+    for (const caseDefinition of Object.values(cases)) {
+      visitActions(asRecord(caseDefinition)?.actions, errors);
     }
+  }
 
-    const type = typeof action.type === 'string' ? action.type : undefined;
-    const requestOptions = asRecord(asRecord(action.runtimeConfiguration)?.requestOptions);
-    if (type && type.toLowerCase() !== 'http' && requestOptions && Object.hasOwn(requestOptions, 'timeout')) {
-      errors.push(
-        `The request options timeout parameter is not supported for action '${name}' of type '${type}'. Actions of type 'HTTP' are supported.`
-      );
+  visitActions(action.tools, errors);
+
+  const outputChannels = asRecord(asRecord(action.channels)?.out);
+  if (outputChannels) {
+    for (const [channelName, channelDefinition] of Object.entries(outputChannels)) {
+      visitAction(`${name}.channels.out.${channelName}.action`, asRecord(channelDefinition)?.action, errors);
     }
-
-    visitActions(action.actions, errors);
-    visitActions(asRecord(action.else)?.actions, errors);
-    visitActions(asRecord(action.default)?.actions, errors);
-
-    const cases = asRecord(action.cases);
-    if (cases) {
-      for (const caseDefinition of Object.values(cases)) {
-        visitActions(asRecord(caseDefinition)?.actions, errors);
-      }
-    }
-
-    visitActions(action.tools, errors);
   }
 };
 

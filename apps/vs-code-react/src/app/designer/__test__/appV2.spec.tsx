@@ -296,10 +296,10 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
-  it('restores loaded-definition validation after discard', async () => {
-    mockCodeValue.value = JSON.stringify({ definition: { actions: { Compose: invalidAction() } } });
+  it('keeps validation aligned with the saved workflow after discard', async () => {
+    mockCodeValue.value = JSON.stringify({ definition: { actions: { Compose: { type: 'Compose' } } } });
     const store = createTestStore({
-      definition: { actions: {} },
+      definition: { actions: { Compose: invalidAction() } },
       kind: 'stateful',
     });
 
@@ -309,12 +309,22 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
       </Provider>
     );
 
+    expect(screen.getByRole('alert')).toHaveTextContent(expectedError('Compose'));
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+
+    mockCodeValue.value = JSON.stringify({ definition: { actions: { Compose: invalidAction() } } });
+    mockHasCodeChanges.value = true;
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(expectedError('Compose'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByRole('alert')).toHaveTextContent(expectedError('Compose'));
   });
 
   it('recomputes validation errors when the loaded definition changes', async () => {
@@ -379,6 +389,9 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
         })
       );
     });
+    expect(screen.getByRole('alert')).toHaveTextContent(expectedError('Compose'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.getByRole('alert')).toHaveTextContent(expectedError('Compose'));
 
     act(() => {

@@ -175,4 +175,36 @@ describe('getCodeViewRequestOptionsValidationErrors', () => {
       ])
     );
   });
+
+  it('reports unsupported timeouts in agent output-channel actions with the owning agent identity', () => {
+    expect(
+      getCodeViewRequestOptionsValidationErrors({
+        actions: {
+          AgentOne: {
+            type: 'Agent',
+            channels: {
+              out: {
+                'out-channel-1': {
+                  action: invalidAction(),
+                },
+              },
+            },
+          },
+          AgentTwo: {
+            type: 'Agent',
+            channels: {
+              out: {
+                'out-channel-1': {
+                  action: invalidAction('AgentCondition'),
+                },
+              },
+            },
+          },
+        },
+      })
+    ).toEqual([
+      expectedError('AgentOne.channels.out.out-channel-1.action'),
+      expectedError('AgentTwo.channels.out.out-channel-1.action', 'AgentCondition'),
+    ]);
+  });
 });
