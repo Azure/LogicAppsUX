@@ -38,10 +38,9 @@ export const SharedLoopsPager = ({
     isFetching,
     isPreviousData,
     data: failedRepetitions,
-  } = useScopeFailedRepetitions(normalizedType ?? '', scopeId, runInstance?.id);
+  } = useScopeFailedRepetitions(normalizedType ?? '', scopeId, runInstance?.id, parentRunIndexes);
   const isLoopScope = normalizedType === constants.NODE.TYPE.FOREACH || normalizedType === constants.NODE.TYPE.UNTIL;
-  // The failure query identifies the run and loop, but not the selected iteration of a repeating parent.
-  const canPickFailures = !!runInstance?.id && isLoopScope && !useToolRun && !isPreviousData && Object.keys(parentRunIndexes).length === 0;
+  const canPickFailures = !!runInstance?.id && isLoopScope && !useToolRun && !isPreviousData;
 
   const strings = useMemo<NodeIterationPagerStrings>(
     () => ({

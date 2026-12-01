@@ -94,7 +94,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ properties, br
     };
   };
 
-  const runProperties = makeValuesFromOperationProperties(properties, false);
+  // Use the same selected run record for status and retries so they cannot come from different iterations.
+  const runProperties = makeValuesFromOperationProperties(properties, Boolean(properties?.retryHistory?.length));
 
   return (
     <ValuesPanel
