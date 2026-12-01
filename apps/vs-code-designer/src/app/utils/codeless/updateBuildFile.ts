@@ -111,7 +111,7 @@ export function addNugetPackagesToBuildFileByName(
 
 export function addNugetPackagesToBuildFile(xmlBuildFile: Record<string, any>): Record<string, any> {
   const packageName = 'Microsoft.Azure.Workflows.WebJobs.Extension';
-  const packageVersion = '1.2.*';
+  const packageVersion = '1.*';
   const xmlBuildFileString = JSON.stringify(xmlBuildFile);
   if (xmlBuildFileString.indexOf(packageName) < 0) {
     const itemGroup: Record<string, any> = {
