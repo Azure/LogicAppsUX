@@ -138,10 +138,12 @@ export function isSameRepoPr(pr, repo) {
  * Evaluate PR explainer authorization & public fork-PR TOCTOU rules.
  *
  * Security invariants:
- * - Closed PRs are never eligible.
- * - Same-repo PRs: eligible on `workflow_dispatch`, or on `pull_request_target` when
- *   authored by a trusted repo association (`OWNER`/`MEMBER`/`COLLABORATOR`) or when
- *   explicitly labeled by a maintainer with write+ permission.
+ * - Closed PRs, draft PRs, and bot-authored PRs are never eligible.
+ * - `workflow_dispatch` fails closed unless invoked on `refs/heads/main`.
+ * - Same-repo PRs: eligible on `workflow_dispatch` (from `refs/heads/main`), or on
+ *   `pull_request_target` when authored by a trusted repo association
+ *   (`OWNER`/`MEMBER`/`COLLABORATOR`) or when explicitly labeled by a maintainer with
+ *   write+ permission.
  * - Fork/external PRs:
  *   - Private forks are rejected in v1.
  *   - `workflow_dispatch` is rejected for forks.
@@ -154,8 +156,12 @@ export function isSameRepoPr(pr, repo) {
 export function evaluateEligibility({
   eventName,
   eventAction = null,
+  eventRef = null,
   runAttempt = 1,
   actorPermission = null,
+  authorLogin = null,
+  authorType = null,
+  isDraft = false,
   labelName = null,
   eventBaseSha = null,
   eventHeadSha = null,
@@ -166,15 +172,28 @@ export function evaluateEligibility({
   if (!pr || typeof pr !== 'object') {
     return { eligible: false, isFork: false, reason: 'missing_pr' };
   }
-  if (pr.state !== 'open') {
-    return { eligible: false, isFork: !isSameRepoPr(pr, repo), reason: 'pr_not_open' };
-  }
-
   const sameRepo = isSameRepoPr(pr, repo);
   const isFork = !sameRepo;
 
+  if (pr.state !== 'open') {
+    return { eligible: false, isFork, reason: 'pr_not_open' };
+  }
+  // Defense-in-depth trigger gates: never run on draft PRs or bot-authored PRs.
+  const prIsDraft = typeof pr.draft === 'boolean' ? pr.draft : Boolean(isDraft);
+  if (prIsDraft) {
+    return { eligible: false, isFork, reason: 'pr_draft' };
+  }
+  const resolvedAuthorType = pr.user?.type ?? authorType ?? null;
+  const resolvedAuthorLogin = pr.user?.login ?? authorLogin ?? '';
+  if (resolvedAuthorType === 'Bot' || /\[bot\]$/i.test(resolvedAuthorLogin)) {
+    return { eligible: false, isFork, reason: 'bot_author' };
+  }
+
   if (sameRepo) {
     if (eventName === 'workflow_dispatch') {
+      if (eventRef !== null && eventRef !== undefined && eventRef !== 'refs/heads/main') {
+        return { eligible: false, isFork: false, reason: 'dispatch_non_default_ref' };
+      }
       return { eligible: true, isFork: false, reason: 'same_repo_dispatch' };
     }
     if (eventName !== 'pull_request_target') {
@@ -317,13 +336,44 @@ export async function findSticky({ api, comments = null, owner, repo, prNumber, 
 }
 
 /**
- * Re-fetch live PR state, base/head SHAs, and eligibility immediately before publishing
- * to guard against force-pushes, base branch moves, closed PRs, or revoked approval labels.
+ * Find the most recent `labeled` or `unlabeled` timeline event for the approval label.
+ * Uses `>=` on parsed `created_at` timestamps so later events in timeline order break ties.
+ */
+function findLatestApprovalLabelEvent(events) {
+  let latest = null;
+  let latestTime = Number.NEGATIVE_INFINITY;
+  for (const ev of events) {
+    if (!ev || (ev.event !== 'labeled' && ev.event !== 'unlabeled')) {
+      continue;
+    }
+    if (ev.label?.name !== APPROVAL_LABEL) {
+      continue;
+    }
+    const parsedTime = typeof ev.created_at === 'string' ? Date.parse(ev.created_at) : Number.NaN;
+    if (Number.isFinite(parsedTime)) {
+      if (parsedTime >= latestTime) {
+        latest = ev;
+        latestTime = parsedTime;
+      }
+    } else if (latest === null || !Number.isFinite(latestTime)) {
+      latest = ev;
+    }
+  }
+  return latest;
+}
+
+/**
+ * Re-fetch live PR state, base/head SHAs, and eligibility immediately before Otto invocation,
+ * artifact write, and publishing to guard against force-pushes, base branch moves, closed or
+ * draft PRs, revoked approval labels, and triage re-application races.
  */
 export async function recheckSnapshot({ api, owner, repo, prNumber, expectedBaseSha, expectedHeadSha, eligibilityInput }) {
   const livePr = await api.getPullRequest({ owner, prNumber, repo });
   if (!livePr || livePr.state !== 'open') {
     return { fresh: false, pr: livePr, reason: 'pr_closed_before_write' };
+  }
+  if (livePr.draft === true) {
+    return { fresh: false, pr: livePr, reason: 'pr_draft' };
   }
   if (livePr.base?.sha !== expectedBaseSha || livePr.head?.sha !== expectedHeadSha) {
     return { fresh: false, pr: livePr, reason: 'snapshot_stale' };
@@ -334,13 +384,55 @@ export async function recheckSnapshot({ api, owner, repo, prNumber, expectedBase
     actorPermission = await api.getCollaboratorPermission({ owner, repo, username: eligibilityInput.actor });
   }
 
+  const effectiveAction = eligibilityInput?.eventAction ?? eligibilityInput?.action ?? null;
   const eligibility = evaluateEligibility({
     ...eligibilityInput,
     actorPermission,
+    eventAction: effectiveAction,
     pr: livePr,
   });
   if (!eligibility.eligible) {
     return { fresh: false, pr: livePr, reason: `eligibility_revoked:${eligibility.reason}` };
+  }
+
+  // Close the fork label revocation + triage re-add race: whenever authorization relies on
+  // the `external-approved` label (`labeled` event or fork PR), inspect the PR timeline and
+  // verify the most recent event for that label is `labeled` by a write/maintain/admin actor.
+  const requiresLabelTimelineCheck =
+    (eligibilityInput?.eventName === 'pull_request_target' && effectiveAction === 'labeled') || eligibility.isFork;
+  if (requiresLabelTimelineCheck) {
+    if (typeof api.listIssueTimelineEvents !== 'function') {
+      return { fresh: false, pr: livePr, reason: 'label_not_verified_on_timeline' };
+    }
+    const timelineEvents = await api.listIssueTimelineEvents({ owner, prNumber, repo });
+    if (!Array.isArray(timelineEvents)) {
+      return { fresh: false, pr: livePr, reason: 'label_not_verified_on_timeline' };
+    }
+    const latestLabelEvent = findLatestApprovalLabelEvent(timelineEvents);
+    if (!latestLabelEvent || latestLabelEvent.event !== 'labeled') {
+      return { fresh: false, pr: livePr, reason: 'label_not_verified_on_timeline' };
+    }
+    const latestActorLogin = typeof latestLabelEvent.actor?.login === 'string' ? latestLabelEvent.actor.login.trim() : '';
+    if (!latestActorLogin) {
+      return { fresh: false, pr: livePr, reason: 'label_reapplied_without_maintainer_approval' };
+    }
+
+    const matchesOriginalActor =
+      Boolean(eligibilityInput?.actor) && latestActorLogin.toLowerCase() === String(eligibilityInput.actor).trim().toLowerCase();
+    let latestActorPermission = matchesOriginalActor ? actorPermission : null;
+    if (!matchesOriginalActor) {
+      if (typeof api.getCollaboratorPermission !== 'function') {
+        return { fresh: false, pr: livePr, reason: 'label_reapplied_without_maintainer_approval' };
+      }
+      latestActorPermission = await api.getCollaboratorPermission({
+        owner,
+        repo,
+        username: latestActorLogin,
+      });
+    }
+    if (!WRITE_OR_HIGHER_PERMISSIONS.has(latestActorPermission)) {
+      return { fresh: false, pr: livePr, reason: 'label_reapplied_without_maintainer_approval' };
+    }
   }
 
   return { fresh: true, pr: livePr, reason: 'fresh' };
@@ -530,6 +622,26 @@ export function createGitHubApiClient({ token, apiBaseUrl = 'https://api.github.
         const batch = await requestJson(
           'GET',
           `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${prNumber}/comments?per_page=100&page=${page}`,
+          undefined,
+          { allowReadRetry: true }
+        );
+        if (!Array.isArray(batch) || batch.length === 0) {
+          break;
+        }
+        all.push(...batch);
+        if (batch.length < 100) {
+          break;
+        }
+      }
+      return all;
+    },
+
+    async listIssueTimelineEvents({ owner, repo, prNumber }) {
+      const all = [];
+      for (let page = 1; page <= 20; page++) {
+        const batch = await requestJson(
+          'GET',
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${prNumber}/timeline?per_page=100&page=${page}`,
           undefined,
           { allowReadRetry: true }
         );

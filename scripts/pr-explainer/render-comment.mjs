@@ -14,6 +14,7 @@
  */
 
 import { canonicalJson, isSafeRepoPath } from './request.mjs';
+import { sanitizeText } from './verify.mjs';
 
 export const COMMENT_MARKER = '<!-- pr-explainer:v1 -->';
 export const META_PREFIX = '<!-- pr-explainer-meta: ';
@@ -296,6 +297,20 @@ export function escapeMarkdownTableCell(text) {
     .replace(/\|/g, '\\|');
 }
 
+/**
+ * Context-aware GFM literal-text escaper applied at every model-generated prose sink on
+ * top of `sanitizeText`. Normalizes line breaks, neutralizes links/images/HTML/mentions,
+ * escapes backslashes first, and escapes GFM Markdown metacharacters
+ * (`[`, `]`, `(`, `)`, `*`, `_`, `~`, `` ` ``, `<`, `>`, plus `|` when `tableCell: true`)
+ * so model prose always renders strictly as literal text. Clickable links are emitted ONLY
+ * by `formatSourceCitations` and the trusted workflow-run artifact link.
+ */
+export function escapeMarkdownProse(text, { tableCell = false } = {}) {
+  const sanitized = sanitizeText(String(text ?? ''), { maxLength: 1000 });
+  const escaped = sanitized.replace(/\\/g, '\\\\').replace(/([[\]()*_~`<>])/g, '\\$1');
+  return tableCell ? escaped.replace(/\|/g, '\\|') : escaped;
+}
+
 function formatSourceCitations(repository, sources) {
   const parts = [];
   for (const source of sources) {
@@ -311,18 +326,19 @@ function formatSourceCitations(repository, sources) {
 function formatClaimLine(repository, claim) {
   const basisBadge = claim.basis === 'inferred' ? ' *(inferred)*' : '';
   const cites = formatSourceCitations(repository, claim.sources);
-  return `${claim.text}${basisBadge} (${cites})`;
+  return `${escapeMarkdownProse(claim.text)}${basisBadge} (${cites})`;
 }
 
 /**
- * Format a claim for a GFM table cell: escapes backslashes before pipes in the prose text
- * via `escapeMarkdownTableCell` while keeping `formatSourceCitations` single-escaped
- * (citation labels already escape `\` before `|` and link delimiters, and URLs percent-encode both).
+ * Format a claim for a GFM table cell: escapes all GFM metacharacters and pipes via
+ * `escapeMarkdownProse(..., { tableCell: true })` while keeping `formatSourceCitations`
+ * single-escaped (citation labels already escape `\` before `|` and link delimiters, and
+ * URLs percent-encode both).
  */
 function formatClaimTableCell(repository, claim) {
   const basisBadge = claim.basis === 'inferred' ? ' *(inferred)*' : '';
   const cites = formatSourceCitations(repository, claim.sources);
-  return `${escapeMarkdownTableCell(claim.text)}${basisBadge} (${cites})`;
+  return `${escapeMarkdownProse(claim.text, { tableCell: true })}${basisBadge} (${cites})`;
 }
 
 function shortSha(sha) {

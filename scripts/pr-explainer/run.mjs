@@ -537,6 +537,44 @@ export async function generate({
     throw new Error('Live sticky comment requires a valid numeric runId matching /^[1-9][0-9]{0,19}$/.');
   }
 
+  // Close the post-Otto pre-artifact TOCTOU gap: recheck live PR freshness and maintainer
+  // approval immediately after Otto returns and BEFORE rendering/writing `bundle/index.html`
+  // or returning `shouldPublish: true`, so a mid-generation push, close, draft conversion,
+  // or approval revocation aborts cleanly without uploading a stale artifact.
+  if (mode === 'live' && api && eligibilityInput && !dryRun) {
+    const postFreshness = await recheckSnapshot({
+      api,
+      eligibilityInput: withLiveRunAttempt(eligibilityInput),
+      expectedBaseSha: built.pr.baseSha,
+      expectedHeadSha: built.pr.headSha,
+      owner: repository.owner,
+      prNumber: built.pr.number,
+      repo: repository.name,
+    });
+    if (!postFreshness.fresh) {
+      const diagnostics = buildDiagnostics({
+        bundleDigest: built.bundleDigest,
+        counters,
+        durationMs: Date.now() - startedAt,
+        duplicateCommentCount: state.existingSticky?.duplicateIds?.length ?? 0,
+        mode: 'aborted',
+        outcome: `aborted_${postFreshness.reason}`,
+        pr: built.pr,
+        publishAction: 'aborted',
+        requestBytes: built.serializedBytes,
+        requestId: built.requestId,
+        responseBytes,
+        runId: effectiveRunId,
+        stage: 'generate',
+        strict,
+      });
+      if (outDir) {
+        writeJson(path.join(outDir, 'diagnostics.json'), diagnostics);
+      }
+      return { comment: null, diagnostics, html: null, ok: true, shouldPublish: false };
+    }
+  }
+
   const comment = renderStickyComment({
     bundleDigest: built.bundleDigest,
     evidenceSummary: built.evidenceSummary,

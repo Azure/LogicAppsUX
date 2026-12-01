@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
+  createGitHubApiClient,
   decideIdempotency,
   EXPECTED_BOT_IDS,
   evaluateEligibility,
@@ -18,6 +19,7 @@ import {
   buildPinnedSourceUrl,
   COMMENT_MARKER,
   compileMermaid,
+  escapeMarkdownProse,
   escapeMarkdownTableCell,
   FALLBACK_BANNER,
   formatSafeCodeSpan,
@@ -1407,8 +1409,13 @@ describe('PR Explainer W3 Pipeline', () => {
     it('enforces all security invariants in .github/workflows/pr-explainer.yml and excludes Otto deployment files', () => {
       const yml = readFileSync(WORKFLOW_PATH, 'utf8');
       expect(yml).toContain('pull_request_target:');
-      expect(yml).toContain('types: [opened, synchronize, reopened, labeled]');
+      expect(yml).toContain('types: [opened, synchronize, reopened, ready_for_review, labeled]');
       expect(yml).toContain('workflow_dispatch:');
+      expect(yml).toContain("if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'");
+      expect(yml).toContain('EVENT_REF: ${{ github.ref }}');
+      expect(yml).toContain('authorLogin: pr.user?.login ?? null');
+      expect(yml).toContain('authorType: pr.user?.type ?? null');
+      expect(yml).toContain('isDraft: Boolean(pr.draft)');
       expect(yml).toContain('permissions: {}');
       expect(yml).toContain('environment: pr-explainer');
       expect(yml).toContain('cancel-in-progress: false');
@@ -1802,6 +1809,406 @@ describe('PR Explainer W3 Pipeline', () => {
         strict: true,
       });
       expect(strictLivePub.ok).toBe(true);
+    });
+  });
+
+  describe('Security hardening: timeline verification, post-Otto TOCTOU, GFM prose escaping, and trigger gates', () => {
+    const baseRepo = { full_name: 'Azure/LogicAppsUX', id: 100, private: false };
+    const forkRepo = { full_name: 'contributor/LogicAppsUX', id: 999, private: false };
+    const baseSha = fixtures.validLiveRequest.pr.baseSha;
+    const headSha = fixtures.validLiveRequest.pr.headSha;
+    const forkPr = {
+      author_association: 'FIRST_TIME_CONTRIBUTOR',
+      base: { repo: baseRepo, sha: baseSha },
+      draft: false,
+      head: { repo: forkRepo, sha: headSha },
+      labels: [{ name: 'external-approved' }],
+      state: 'open',
+      user: { login: 'external-dev', type: 'User' },
+    };
+    const sameRepoPr = {
+      author_association: 'MEMBER',
+      base: { repo: baseRepo, sha: baseSha },
+      draft: false,
+      head: { repo: baseRepo, sha: headSha },
+      labels: [],
+      state: 'open',
+      user: { login: 'team-member', type: 'User' },
+    };
+
+    it('rejects fork label revocation + triage re-add race via PR timeline and accepts valid maintainer timeline event', async () => {
+      const eligibilityInput = {
+        actor: 'maintainer-a',
+        actorPermission: 'write',
+        eventAction: 'labeled',
+        eventBaseSha: baseSha,
+        eventHeadSha: headSha,
+        eventName: 'pull_request_target',
+        labelName: 'external-approved',
+        repo: baseRepo,
+        runAttempt: 1,
+      };
+
+      // Case 1: Maintainer added -> Maintainer revoked -> Triage user re-added while queued => REJECT.
+      const racedApi = {
+        getCollaboratorPermission: vi.fn(async ({ username }) => (username === 'maintainer-a' ? 'write' : 'triage')),
+        getPullRequest: vi.fn(async () => forkPr),
+        listIssueTimelineEvents: vi.fn(async () => [
+          {
+            actor: { login: 'maintainer-a' },
+            created_at: '2026-01-15T12:00:00Z',
+            event: 'labeled',
+            label: { name: 'external-approved' },
+          },
+          {
+            actor: { login: 'maintainer-a' },
+            created_at: '2026-01-15T12:01:00Z',
+            event: 'unlabeled',
+            label: { name: 'external-approved' },
+          },
+          {
+            actor: { login: 'triage-user' },
+            created_at: '2026-01-15T12:02:00Z',
+            event: 'labeled',
+            label: { name: 'external-approved' },
+          },
+        ]),
+      };
+      const raced = await recheckSnapshot({
+        api: racedApi,
+        eligibilityInput,
+        expectedBaseSha: baseSha,
+        expectedHeadSha: headSha,
+        owner: 'Azure',
+        prNumber: 9715,
+        repo: 'LogicAppsUX',
+      });
+      expect(raced.fresh).toBe(false);
+      expect(raced.reason).toBe('label_reapplied_without_maintainer_approval');
+      expect(racedApi.getCollaboratorPermission).toHaveBeenCalledWith(expect.objectContaining({ username: 'triage-user' }));
+
+      // Case 2: Timeline shows label's latest event is unlabeled (or missing) => REJECT.
+      const missingTimelineApi = {
+        getCollaboratorPermission: vi.fn(async () => 'write'),
+        getPullRequest: vi.fn(async () => forkPr),
+        listIssueTimelineEvents: vi.fn(async () => [
+          {
+            actor: { login: 'maintainer-a' },
+            created_at: '2026-01-15T12:00:00Z',
+            event: 'labeled',
+            label: { name: 'external-approved' },
+          },
+          {
+            actor: { login: 'maintainer-a' },
+            created_at: '2026-01-15T12:01:00Z',
+            event: 'unlabeled',
+            label: { name: 'external-approved' },
+          },
+        ]),
+      };
+      const unlabeledResult = await recheckSnapshot({
+        api: missingTimelineApi,
+        eligibilityInput,
+        expectedBaseSha: baseSha,
+        expectedHeadSha: headSha,
+        owner: 'Azure',
+        prNumber: 9715,
+        repo: 'LogicAppsUX',
+      });
+      expect(unlabeledResult.fresh).toBe(false);
+      expect(unlabeledResult.reason).toBe('label_not_verified_on_timeline');
+
+      // Case 3: Valid maintainer `labeled` timeline event => PASS.
+      const validApi = {
+        getCollaboratorPermission: vi.fn(async () => 'write'),
+        getPullRequest: vi.fn(async () => forkPr),
+        listIssueTimelineEvents: vi.fn(async () => [
+          {
+            actor: { login: 'maintainer-a' },
+            created_at: '2026-01-15T12:00:00Z',
+            event: 'labeled',
+            label: { name: 'external-approved' },
+          },
+        ]),
+      };
+      const valid = await recheckSnapshot({
+        api: validApi,
+        eligibilityInput,
+        expectedBaseSha: baseSha,
+        expectedHeadSha: headSha,
+        owner: 'Azure',
+        prNumber: 9715,
+        repo: 'LogicAppsUX',
+      });
+      expect(valid.fresh).toBe(true);
+      expect(valid.reason).toBe('fresh');
+
+      // Case 4: createGitHubApiClient.listIssueTimelineEvents calls the expected REST endpoint.
+      const fetchSpy = vi.fn(async () => ({
+        json: async () => [{ event: 'labeled', label: { name: 'external-approved' } }],
+        ok: true,
+        status: 200,
+      }));
+      const ghClient = createGitHubApiClient({ fetchImpl: fetchSpy, token: 'test-token' });
+      const events = await ghClient.listIssueTimelineEvents({ owner: 'Azure', prNumber: 9715, repo: 'LogicAppsUX' });
+      expect(events).toHaveLength(1);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://api.github.com/repos/Azure/LogicAppsUX/issues/9715/timeline?per_page=100&page=1',
+        expect.objectContaining({ method: 'GET' })
+      );
+    });
+
+    it('aborts generate() AFTER Otto returns and writes NO bundle/index.html if PR head moves or closes mid-generation', async () => {
+      const cases = [
+        {
+          expectedOutcome: 'aborted_snapshot_stale',
+          mutatedPr: { ...sameRepoPr, head: { repo: baseRepo, sha: 'f'.repeat(40) } },
+          name: 'head SHA force-pushed mid-generation',
+        },
+        {
+          expectedOutcome: 'aborted_pr_closed_before_write',
+          mutatedPr: { ...sameRepoPr, state: 'closed' },
+          name: 'PR closed mid-generation',
+        },
+        {
+          expectedOutcome: 'aborted_pr_draft',
+          mutatedPr: { ...sameRepoPr, draft: true },
+          name: 'PR converted to draft mid-generation',
+        },
+      ];
+
+      for (const tc of cases) {
+        const outDir = mkdtempSync(path.join(os.tmpdir(), 'pr-explainer-post-toctou-'));
+        try {
+          let prReadCount = 0;
+          const api = {
+            getCollaboratorPermission: vi.fn(async () => 'write'),
+            getPullRequest: vi.fn(async () => {
+              prReadCount += 1;
+              // 1st call (pre-Otto): fresh; 2nd call (post-Otto): mutated mid-generation.
+              return prReadCount === 1 ? sameRepoPr : tc.mutatedPr;
+            }),
+          };
+          const fetchSpy = vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify(fixtures.validLiveResponse),
+          }));
+          const state = {
+            built: {
+              bundleDigest: fixtures.validLiveRequest.bundleDigest,
+              evidenceSummary: { additions: 1, binaryFiles: 0, deletions: 0, filesChanged: 1, omissions: [] },
+              fallbackReason: null,
+              mode: 'live',
+              ok: true,
+              pr: fixtures.validLiveRequest.pr,
+              request: fixtures.validLiveRequest,
+              requestId: fixtures.validLiveRequest.requestId,
+              serializedBytes: 1200,
+            },
+            existingSticky: { duplicateIds: [], primary: null },
+            idempotency: { reason: 'no_existing_sticky', skipOtto: false, skipWrite: false },
+            repository: fixtures.validLiveRequest.repository,
+            runId: '4242',
+          };
+
+          const result = await generate({
+            api,
+            dryRun: false,
+            eligibilityInput: {
+              actor: 'team-member',
+              actorPermission: 'write',
+              eventAction: 'synchronize',
+              eventBaseSha: baseSha,
+              eventHeadSha: headSha,
+              eventName: 'pull_request_target',
+              repo: baseRepo,
+              runAttempt: 1,
+            },
+            endpointUrl: 'https://trusted.example.com/api/trigger',
+            expectedOrigin: 'https://trusted.example.com',
+            fetchImpl: fetchSpy,
+            outDir,
+            state,
+          });
+
+          // Otto was called once (pre-check passed), then post-Otto recheck aborted cleanly.
+          expect(fetchSpy).toHaveBeenCalledTimes(1);
+          expect(api.getPullRequest).toHaveBeenCalledTimes(2);
+          expect(result.shouldPublish).toBe(false);
+          expect(result.html).toBeNull();
+          expect(result.comment).toBeNull();
+          expect(result.diagnostics.mode).toBe('aborted');
+          expect(result.diagnostics.outcome).toBe(tc.expectedOutcome);
+          expect(existsSync(path.join(outDir, 'bundle', 'index.html'))).toBe(false);
+          expect(existsSync(path.join(outDir, 'comment.md'))).toBe(false);
+        } finally {
+          rmSync(outDir, { force: true, recursive: true });
+        }
+      }
+    });
+
+    it('escapes adversarial GFM prose at all model sinks so zero untrusted clickable links appear', () => {
+      // Direct escapeMarkdownProse check covers all GFM metacharacters and table pipes.
+      const escapedDirect = escapeMarkdownProse('Use *bold* _em_ ~del~ [ref][1] (x) \\| end', { tableCell: true });
+      expect(escapedDirect).toBe('Use \\*bold\\* \\_em\\_ \\~del\\~ \\[ref\\]\\[1\\] \\(x\\) \\\\\\| end');
+
+      const cite = fixtures.validLiveResponse.overview[0].sources;
+      const hostileResult = {
+        ...fixtures.validLiveResponse,
+        beforeAfter: [
+          {
+            after: { basis: 'observed', sources: cite, text: '![x](https://evil.test/a.png) and **bold** _em_ |pipe|' },
+            before: { basis: 'observed', sources: cite, text: '[phish](https://evil.test) and <https://evil.test>' },
+          },
+        ],
+        overview: [
+          {
+            basis: 'observed',
+            sources: cite,
+            text: 'Checks [phish](https://evil.test), <https://evil.test>, and [ref][1]\n[1]: https://evil.test',
+          },
+        ],
+        reviewCheckpoints: [
+          {
+            basis: 'observed',
+            sources: cite,
+            text: 'Inspect ![x](https://evil.test/a.png) and [nested[link]](https://evil.test)',
+          },
+        ],
+        testingNotes: [
+          {
+            basis: 'observed',
+            sources: cite,
+            text: 'Verify [ref][2]\n[2]: https://evil.test/bypass and `raw` _tokens_',
+          },
+        ],
+        walkthrough: [
+          {
+            basis: 'observed',
+            sources: cite,
+            text: 'Walks <https://evil.test/raw> and [click](https://evil.test/click)',
+          },
+        ],
+      };
+
+      const verified = verifyResult(hostileResult, fixtures.validLiveRequest);
+      expect(verified.ok).toBe(true);
+
+      const runId = '987654321';
+      const comment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId,
+      });
+
+      // Zero evil.test strings or unescaped reference-link definitions anywhere in comment.
+      expect(comment).not.toContain('evil.test');
+      expect(comment).not.toMatch(/^\s*\[[^\]]+\]:/m);
+      expect(comment).not.toMatch(/!\[[^\]]*\]\([^)]*\)/);
+      expect(comment).not.toMatch(/<https?:\/\/[^>]+>/i);
+
+      // Extract EVERY Markdown link `[...](dest)` and verify ALL destinations are strictly
+      // pinned LogicAppsUX blob URLs or the trusted Actions run artifact link.
+      const linkMatches = [...comment.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)];
+      expect(linkMatches.length).toBeGreaterThan(0);
+      const allowedBlobPrefix = `https://github.com/Azure/LogicAppsUX/blob/`;
+      const allowedRunUrl = `https://github.com/Azure/LogicAppsUX/actions/runs/${runId}`;
+      for (const [, dest] of linkMatches) {
+        const isPinnedBlob =
+          dest.startsWith(allowedBlobPrefix) &&
+          (dest.includes(`/${fixtures.validLiveRequest.pr.headSha}/`) ||
+            dest.includes(`/${fixtures.validLiveRequest.pr.comparisonBaseSha}/`));
+        const isRunLink = dest === allowedRunUrl;
+        expect(isPinnedBlob || isRunLink).toBe(true);
+      }
+
+      // Also verify direct renderStickyComment (even without verifyResult) leaves zero untrusted links.
+      const unverifiedComment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: hostileResult,
+        runId,
+      });
+      expect(unverifiedComment).not.toContain('evil.test');
+      const unverifiedLinks = [...unverifiedComment.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)];
+      for (const [, dest] of unverifiedLinks) {
+        const isPinnedBlob =
+          dest.startsWith(allowedBlobPrefix) &&
+          (dest.includes(`/${fixtures.validLiveRequest.pr.headSha}/`) ||
+            dest.includes(`/${fixtures.validLiveRequest.pr.comparisonBaseSha}/`));
+        expect(isPinnedBlob || dest === allowedRunUrl).toBe(true);
+      }
+    });
+
+    it('rejects draft PRs, bot-authored PRs, and non-main workflow_dispatch events', () => {
+      // Draft PR rejected (via pr.draft and via fallback isDraft flag).
+      const draftDecision = evaluateEligibility({
+        eventAction: 'opened',
+        eventName: 'pull_request_target',
+        pr: { ...sameRepoPr, draft: true },
+        repo: baseRepo,
+      });
+      expect(draftDecision.eligible).toBe(false);
+      expect(draftDecision.reason).toBe('pr_draft');
+
+      const draftFlagDecision = evaluateEligibility({
+        eventAction: 'opened',
+        eventName: 'pull_request_target',
+        isDraft: true,
+        pr: { ...sameRepoPr, draft: undefined },
+        repo: baseRepo,
+      });
+      expect(draftFlagDecision.eligible).toBe(false);
+      expect(draftFlagDecision.reason).toBe('pr_draft');
+
+      // Bot-authored PR rejected via user.type === 'Bot' or `[bot]` login suffix.
+      const botTypeDecision = evaluateEligibility({
+        eventAction: 'opened',
+        eventName: 'pull_request_target',
+        pr: { ...sameRepoPr, user: { login: 'dependabot', type: 'Bot' } },
+        repo: baseRepo,
+      });
+      expect(botTypeDecision.eligible).toBe(false);
+      expect(botTypeDecision.reason).toBe('bot_author');
+
+      const botSuffixDecision = evaluateEligibility({
+        eventAction: 'opened',
+        eventName: 'pull_request_target',
+        pr: { ...sameRepoPr, user: { login: 'renovate[bot]', type: 'User' } },
+        repo: baseRepo,
+      });
+      expect(botSuffixDecision.eligible).toBe(false);
+      expect(botSuffixDecision.reason).toBe('bot_author');
+
+      // workflow_dispatch rejected on non-main ref and accepted on refs/heads/main.
+      const nonMainDispatch = evaluateEligibility({
+        eventName: 'workflow_dispatch',
+        eventRef: 'refs/heads/feature/untrusted',
+        pr: sameRepoPr,
+        repo: baseRepo,
+      });
+      expect(nonMainDispatch.eligible).toBe(false);
+      expect(nonMainDispatch.reason).toBe('dispatch_non_default_ref');
+
+      const mainDispatch = evaluateEligibility({
+        eventName: 'workflow_dispatch',
+        eventRef: 'refs/heads/main',
+        pr: sameRepoPr,
+        repo: baseRepo,
+      });
+      expect(mainDispatch.eligible).toBe(true);
+      expect(mainDispatch.reason).toBe('same_repo_dispatch');
+
+      // ready_for_review on same-repo non-draft human PR is eligible.
+      const readyDecision = evaluateEligibility({
+        eventAction: 'ready_for_review',
+        eventName: 'pull_request_target',
+        pr: sameRepoPr,
+        repo: baseRepo,
+      });
+      expect(readyDecision.eligible).toBe(true);
     });
   });
 

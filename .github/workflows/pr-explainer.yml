@@ -2,7 +2,7 @@ name: PR Explainer
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -23,6 +23,9 @@ jobs:
   # secret-bearing Environment job so rejected events never cancel or queue
   # behind an in-flight authorized run.
   preflight:
+    # Fail closed on workflow_dispatch unless invoked on refs/heads/main so no
+    # non-default branch can dispatch a modified workflow definition.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,6 +60,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
+          EVENT_REF: ${{ github.ref }}
           EVENT_LABEL: ${{ github.event.label.name }}
           EVENT_PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -98,10 +102,14 @@ jobs:
           const eligibilityInput = {
             actor: process.env.EVENT_ACTOR || null,
             actorPermission,
+            authorLogin: pr.user?.login ?? null,
+            authorType: pr.user?.type ?? null,
             eventAction: process.env.EVENT_ACTION || null,
             eventBaseSha: process.env.EVENT_BASE_SHA || pr.base?.sha || null,
             eventHeadSha: process.env.EVENT_HEAD_SHA || pr.head?.sha || null,
             eventName: process.env.EVENT_NAME,
+            eventRef: process.env.EVENT_REF || null,
+            isDraft: Boolean(pr.draft),
             isPrivateRepo: minimalRepo.private,
             labelName: process.env.EVENT_LABEL || null,
             repo: minimalRepo,
@@ -123,7 +131,7 @@ jobs:
 
   explain:
     needs: preflight
-    if: needs.preflight.outputs.eligible == 'true'
+    if: needs.preflight.outputs.eligible == 'true' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     environment: pr-explainer
     permissions:
