@@ -34,6 +34,7 @@ describe('logSubscriptions', () => {
       telemetry: { measurements: {} as Record<string, number>, properties: {} },
     } as any;
     await logSubscriptions(context);
+    expect(ext.subscriptionProvider.getSubscriptions).toHaveBeenCalledWith(true);
     expect(JSON.parse(context.telemetry.properties.subscriptions)).toEqual([
       { subscriptionId: 'sub1', tenantId: 'tenant1', isCustomCloud: true },
       { subscriptionId: 'sub2', tenantId: 'tenant2', isCustomCloud: false },
