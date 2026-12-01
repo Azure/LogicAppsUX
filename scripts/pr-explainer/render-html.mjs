@@ -25,6 +25,34 @@ export function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function clipEdgeToNodeBorders(from, to, nodeW, nodeH, targetPad = 2) {
+  const dx = to.cx - from.cx;
+  const dy = to.cy - from.cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist === 0) {
+    return null;
+  }
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const hw = nodeW / 2;
+  const hh = nodeH / 2;
+
+  const tFrom = Math.min(
+    Math.abs(ux) > 1e-6 ? hw / Math.abs(ux) : Number.POSITIVE_INFINITY,
+    Math.abs(uy) > 1e-6 ? hh / Math.abs(uy) : Number.POSITIVE_INFINITY
+  );
+  const tTo = Math.min(
+    Math.abs(ux) > 1e-6 ? (hw + targetPad) / Math.abs(ux) : Number.POSITIVE_INFINITY,
+    Math.abs(uy) > 1e-6 ? (hh + targetPad) / Math.abs(uy) : Number.POSITIVE_INFINITY
+  );
+
+  const x1 = Number((from.cx + ux * Math.min(tFrom, dist * 0.45)).toFixed(1));
+  const y1 = Number((from.cy + uy * Math.min(tFrom, dist * 0.45)).toFixed(1));
+  const x2 = Number((to.cx - ux * Math.min(tTo, dist * 0.45)).toFixed(1));
+  const y2 = Number((to.cy - uy * Math.min(tTo, dist * 0.45)).toFixed(1));
+  return { x1, x2, y1, y2 };
+}
+
 function renderInlineSvg(diagram) {
   if (!diagram || !Array.isArray(diagram.nodes) || diagram.nodes.length === 0) {
     return '';
@@ -63,10 +91,23 @@ function renderInlineSvg(diagram) {
       }
       const y = 94 + idx * rowHeight;
       const cls = edge.basis === 'inferred' ? 'edge edge-inferred' : 'edge';
-      parts.push(`<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" class="${cls}" marker-end="url(#arrow)" />`);
-      const midX = (x1 + x2) / 2;
-      if (edge.label) {
-        parts.push(`<text x="${midX}" y="${y - 6}" text-anchor="middle" class="edge-label">${escapeHtml(edge.label.slice(0, 32))}</text>`);
+      if (edge.from === edge.to) {
+        parts.push(
+          `<path d="M ${x1} ${y} C ${x1 + 42} ${y} ${x1 + 42} ${y + 20} ${x1 + 2} ${y + 20}" fill="none" class="${cls}" marker-end="url(#arrow)" />`
+        );
+        if (edge.label) {
+          parts.push(
+            `<text x="${x1 + 22}" y="${y - 6}" text-anchor="middle" class="edge-label">${escapeHtml(edge.label.slice(0, 32))}</text>`
+          );
+        }
+      } else {
+        parts.push(`<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" class="${cls}" marker-end="url(#arrow)" />`);
+        const midX = (x1 + x2) / 2;
+        if (edge.label) {
+          parts.push(
+            `<text x="${midX}" y="${y - 6}" text-anchor="middle" class="edge-label">${escapeHtml(edge.label.slice(0, 32))}</text>`
+          );
+        }
       }
     });
 
@@ -136,10 +177,36 @@ function renderInlineSvg(diagram) {
       continue;
     }
     const cls = edge.basis === 'inferred' ? 'edge edge-inferred' : 'edge';
-    parts.push(`<line x1="${from.cx}" y1="${from.cy}" x2="${to.cx}" y2="${to.cy}" class="${cls}" marker-end="url(#arrow)" />`);
+    if (edge.from === edge.to) {
+      // Render a clean self-loop exiting and re-entering the right node border outside the fill.
+      const sx = from.x + nodeW;
+      const sy = from.cy - 10;
+      const ex = from.x + nodeW + 2;
+      const ey = from.cy + 10;
+      const cx1 = from.x + nodeW + 26;
+      const cy1 = from.cy - 22;
+      const cx2 = from.x + nodeW + 26;
+      const cy2 = from.cy + 22;
+      parts.push(
+        `<path d="M ${sx} ${sy} C ${cx1} ${cy1} ${cx2} ${cy2} ${ex} ${ey}" fill="none" class="${cls}" marker-end="url(#arrow)" />`
+      );
+      if (edge.label) {
+        parts.push(
+          `<text x="${from.x + nodeW + 10}" y="${from.cy - 18}" text-anchor="middle" class="edge-label">${escapeHtml(edge.label.slice(0, 32))}</text>`
+        );
+      }
+      continue;
+    }
+    const clipped = clipEdgeToNodeBorders(from, to, nodeW, nodeH, 2);
+    if (!clipped) {
+      continue;
+    }
+    parts.push(
+      `<line x1="${clipped.x1}" y1="${clipped.y1}" x2="${clipped.x2}" y2="${clipped.y2}" class="${cls}" marker-end="url(#arrow)" />`
+    );
     if (edge.label) {
       parts.push(
-        `<text x="${(from.cx + to.cx) / 2}" y="${(from.cy + to.cy) / 2 - 6}" text-anchor="middle" class="edge-label">${escapeHtml(edge.label.slice(0, 32))}</text>`
+        `<text x="${Number(((clipped.x1 + clipped.x2) / 2).toFixed(1))}" y="${Number(((clipped.y1 + clipped.y2) / 2 - 6).toFixed(1))}" text-anchor="middle" class="edge-label">${escapeHtml(edge.label.slice(0, 32))}</text>`
       );
     }
   }
@@ -208,7 +275,7 @@ pre { background: var(--surface); border: 1px solid var(--border); border-radius
 .node-removed { fill: var(--rem-bg); stroke: var(--rem-bd); }
 .node-unchanged { fill: var(--bg); stroke: var(--border); }
 .node-label { fill: var(--fg); font-size: 12px; font-weight: 600; }
-.edge { stroke: currentColor; stroke-width: 1.5; }
+.edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
 .edge-inferred { stroke-dasharray: 5 4; }
 .edge-label { fill: var(--muted); font-size: 11px; }
 .lifeline { stroke: var(--border); stroke-dasharray: 4 4; }
@@ -284,11 +351,13 @@ export function renderExplainerHtml({
 
     if (result.diagram) {
       const svg = renderInlineSvg(result.diagram);
+      const nodeLabelById = new Map(result.diagram.nodes.map((n) => [n.id, n.label]));
       const textEquiv = result.diagram.edges
-        .map(
-          (e) =>
-            `<li>${escapeHtml(e.from)} &rarr; ${escapeHtml(e.to)}${e.label ? `: ${escapeHtml(e.label)}` : ''} (${escapeHtml(e.basis)})</li>`
-        )
+        .map((e) => {
+          const fromLabel = nodeLabelById.get(e.from) ?? e.from;
+          const toLabel = nodeLabelById.get(e.to) ?? e.to;
+          return `<li>${escapeHtml(fromLabel)} &rarr; ${escapeHtml(toLabel)}${e.label ? `: ${escapeHtml(e.label)}` : ''} (${escapeHtml(e.basis)})</li>`;
+        })
         .join('');
       optionalParts.push(
         `<section><h2>Architecture &amp; Flow</h2>${svg}<div class="sr-only"><h3>Diagram text equivalent</h3><ul>${textEquiv}</ul></div></section>`
@@ -382,5 +451,24 @@ export function renderExplainerHtml({
   }
 
   // Fallback minimal valid HTML if core alone somehow exceeded maxBytes.
-  return `${head}\n${headerSection}\n<section class="banner">${escapeHtml(FALLBACK_BANNER)} (HTML size cap reached)</section>${footer}`;
+  const styledFallback = `${head}\n${headerSection}\n<section class="banner">${escapeHtml(FALLBACK_BANNER)} (HTML size cap reached)</section>${footer}`;
+  if (Buffer.byteLength(styledFallback, 'utf8') <= maxBytes) {
+    return styledFallback;
+  }
+
+  // Ultra-compact valid HTML shell (still CSP-locked, no inline scripts) if even styledFallback exceeds a tight cap.
+  const compactPrefix = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><title>PR Explainer</title></head><body><p>`;
+  const compactSuffix = '</p></body></html>\n';
+  const compactMessage = `${escapeHtml(FALLBACK_BANNER)} (HTML size cap reached)`;
+  const compactBudget = Math.max(0, maxBytes - Buffer.byteLength(compactPrefix, 'utf8') - Buffer.byteLength(compactSuffix, 'utf8'));
+  const msgBuf = Buffer.from(compactMessage, 'utf8');
+  let cut = Math.min(msgBuf.length, compactBudget);
+  while (cut > 0 && (msgBuf[cut] & 0xc0) === 0x80) {
+    cut -= 1;
+  }
+  const safeMsg = msgBuf
+    .subarray(0, cut)
+    .toString('utf8')
+    .replace(/&[a-zA-Z0-9#]*$/, '');
+  return `${compactPrefix}${safeMsg}${compactSuffix}`;
 }

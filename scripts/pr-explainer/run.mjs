@@ -356,6 +356,26 @@ export async function prepare({
 }
 
 /**
+ * Override any serialized `runAttempt` on `eligibilityInput` with the live
+ * `GITHUB_RUN_ATTEMPT` environment variable when set so rerunning only the failed
+ * `explain` job cannot reuse preflight's cached `runAttempt: 1` on attempt > 1.
+ */
+export function withLiveRunAttempt(eligibilityInput, env = process.env) {
+  if (!eligibilityInput || typeof eligibilityInput !== 'object') {
+    return eligibilityInput;
+  }
+  const rawAttempt = env?.GITHUB_RUN_ATTEMPT;
+  if (rawAttempt === undefined || rawAttempt === null || String(rawAttempt).trim() === '') {
+    return eligibilityInput;
+  }
+  const parsed = Number(rawAttempt);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return { ...eligibilityInput, runAttempt: Number.NaN };
+  }
+  return { ...eligibilityInput, runAttempt: parsed };
+}
+
+/**
  * Stage 2 (`generate`): recheck live PR eligibility/snapshot before Otto invocation,
  * invoke Otto (when eligible and live), verify output independently, and render
  * `comment.md`, offline `index.html` (live mode only), and redacted `diagnostics.json`.
@@ -415,7 +435,9 @@ export async function generate({
     if (outDir) {
       writeJson(path.join(outDir, 'diagnostics.json'), diagnostics);
     }
-    return { comment: null, diagnostics, html: null, ok: true, shouldPublish: false };
+    // Identical fallback comments must still fail `--strict` runs; only confirmed live matches
+    // pass strict mode via the idempotency shortcut.
+    return { comment: null, diagnostics, html: null, ok: isFallbackSkip ? !strict : true, shouldPublish: false };
   }
 
   let mode = built.mode;
@@ -430,7 +452,7 @@ export async function generate({
     if (api && eligibilityInput && !dryRun) {
       const freshness = await recheckSnapshot({
         api,
-        eligibilityInput,
+        eligibilityInput: withLiveRunAttempt(eligibilityInput),
         expectedBaseSha: built.pr.baseSha,
         expectedHeadSha: built.pr.headSha,
         owner: repository.owner,
@@ -597,15 +619,17 @@ export async function publish({
   outDir = null,
 }) {
   const startedAt = Date.now();
-  const skipOutcome =
-    prevDiagnostics?.outcome === 'skipped_live_match' ||
-    prevDiagnostics?.outcome === 'skipped_fallback_match' ||
-    Boolean(prevDiagnostics?.outcome?.startsWith('aborted_'));
+  const isLiveSkip = prevDiagnostics?.outcome === 'skipped_live_match';
+  const isFallbackSkip = prevDiagnostics?.outcome === 'skipped_fallback_match';
+  const isAborted = Boolean(prevDiagnostics?.outcome?.startsWith('aborted_'));
+  const skipOutcome = isLiveSkip || isFallbackSkip || isAborted;
 
   if (!comment || !prevDiagnostics || skipOutcome) {
+    // In strict mode, only a confirmed live match or intentional abort succeeds;
+    // a skipped fallback match MUST still fail closed.
     return {
       diagnostics: prevDiagnostics,
-      ok: !strict || skipOutcome,
+      ok: !strict || isLiveSkip || isAborted,
       publishResult: { action: 'skipped', reason: 'nothing_to_publish' },
     };
   }
@@ -633,7 +657,7 @@ export async function publish({
   if (api && eligibilityInput && !dryRun) {
     const freshness = await recheckSnapshot({
       api,
-      eligibilityInput,
+      eligibilityInput: withLiveRunAttempt(eligibilityInput),
       expectedBaseSha: state.built.pr.baseSha,
       expectedHeadSha: state.built.pr.headSha,
       owner: state.repository.owner,
@@ -699,7 +723,7 @@ export async function run(argv = process.argv.slice(2)) {
 
   let eligibilityInput = null;
   if (process.env.PR_EXPLAINER_ELIGIBILITY_JSON) {
-    eligibilityInput = JSON.parse(process.env.PR_EXPLAINER_ELIGIBILITY_JSON);
+    eligibilityInput = withLiveRunAttempt(JSON.parse(process.env.PR_EXPLAINER_ELIGIBILITY_JSON));
   }
 
   if (options.mode === 'prepare') {

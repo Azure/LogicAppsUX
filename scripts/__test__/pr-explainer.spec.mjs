@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   buildSanitizedGitEnv,
   collectPrEvidence,
@@ -16,6 +16,7 @@ import {
   parseRawDiffZ,
   sanitizeControlChars,
   SCHEMA_VERSION,
+  selectSourceWindowsRoundRobin,
   truncateUtf8ToByteLimit,
 } from '../pr-explainer/evidence.mjs';
 
@@ -561,6 +562,40 @@ describe('scripts/pr-explainer/evidence.mjs', () => {
       const truncated = truncateUtf8ToByteLimit('€€€', 5);
       expect(truncated).toBe('€');
       expect(Buffer.byteLength(truncated, 'utf8')).toBeLessThanOrEqual(5);
+    });
+
+    it('stops loading blobs immediately once maxSourceWindows is reached', () => {
+      const queues = [
+        { file: { path: 'a.txt' }, hunks: [{ id: 'a1' }, { id: 'a2' }] },
+        { file: { path: 'b.txt' }, hunks: [{ id: 'b1' }, { id: 'b2' }] },
+        { file: { path: 'c.txt' }, hunks: [{ id: 'c1' }] },
+        { file: { path: 'd.txt' }, hunks: [{ id: 'd1' }] },
+      ];
+      const buildSpy = vi.fn((file, hunk) => ({ path: file.path, startLine: 1, endLine: 2, hunkId: hunk.id }));
+
+      // Cap at 2 windows across 6 total hunks: buildSpy MUST only be called twice (never for c.txt/d.txt or round 2).
+      const capped = selectSourceWindowsRoundRobin(queues, 2, buildSpy);
+      expect(buildSpy).toHaveBeenCalledTimes(2);
+      expect(capped.selectedEntries).toHaveLength(2);
+      expect(capped.sourceWindowsTruncated).toBe(true);
+
+      // Zero cap MUST load zero blobs while reporting truncation when hunks exist.
+      const zeroSpy = vi.fn();
+      const zeroCapped = selectSourceWindowsRoundRobin(queues, 0, zeroSpy);
+      expect(zeroSpy).not.toHaveBeenCalled();
+      expect(zeroCapped.selectedEntries).toHaveLength(0);
+      expect(zeroCapped.sourceWindowsTruncated).toBe(true);
+
+      // End-to-end on synthetic git repo: maxSourceWindows = 1 caps windows and sets sourceWindowsTruncated = true.
+      const oneWindowBundle = collectPrEvidence({
+        baseSha,
+        headSha,
+        maxSourceWindows: 1,
+        repoRoot: tempRepoDir,
+      });
+      expect(oneWindowBundle.sourceWindows).toHaveLength(1);
+      expect(oneWindowBundle.summary.sourceWindowsIncluded).toBe(1);
+      expect(oneWindowBundle.summary.sourceWindowsTruncated).toBe(true);
     });
   });
 });

@@ -697,6 +697,38 @@ function validateNonNegativeIntOption(name, value) {
 }
 
 /**
+ * Select source windows in round-robin order across files, stopping BEFORE invoking
+ * `buildWindowForHunk` (which loads and caches git blobs) once `maxSourceWindows` is filled.
+ */
+export function selectSourceWindowsRoundRobin(fileHunkQueues, maxSourceWindows, buildWindowForHunk) {
+  const selectedEntries = [];
+  let sourceWindowsTruncated = false;
+  let round = 0;
+  let hasMore = true;
+  while (hasMore) {
+    hasMore = false;
+    for (const queue of fileHunkQueues) {
+      if (round < queue.hunks.length) {
+        if (selectedEntries.length >= maxSourceWindows) {
+          // Stop before loading any further git blobs once the window cap is reached.
+          sourceWindowsTruncated = true;
+          hasMore = false;
+          break;
+        }
+        hasMore = true;
+        const windowEntry = buildWindowForHunk(queue.file, queue.hunks[round]);
+        if (!windowEntry) {
+          continue;
+        }
+        selectedEntries.push({ file: queue.file, hunkIndex: round, window: windowEntry });
+      }
+    }
+    round += 1;
+  }
+  return { selectedEntries, sourceWindowsTruncated };
+}
+
+/**
  * Collect the complete read-only PR explainer evidence bundle for a local revision pair.
  */
 export function collectPrEvidence(rawOptions, env = process.env) {
@@ -941,28 +973,11 @@ export function collectPrEvidence(rawOptions, env = process.env) {
     return null;
   };
 
-  const selectedEntries = [];
-  let sourceWindowsTruncated = false;
-  let round = 0;
-  let hasMore = true;
-  while (hasMore) {
-    hasMore = false;
-    for (const queue of fileHunkQueues) {
-      if (round < queue.hunks.length) {
-        hasMore = true;
-        const windowEntry = buildSourceWindowForHunk(queue.file, queue.hunks[round]);
-        if (!windowEntry) {
-          continue;
-        }
-        if (selectedEntries.length < maxSourceWindows) {
-          selectedEntries.push({ file: queue.file, hunkIndex: round, window: windowEntry });
-        } else {
-          sourceWindowsTruncated = true;
-        }
-      }
-    }
-    round += 1;
-  }
+  const { selectedEntries, sourceWindowsTruncated } = selectSourceWindowsRoundRobin(
+    fileHunkQueues,
+    maxSourceWindows,
+    buildSourceWindowForHunk
+  );
 
   selectedEntries.sort((left, right) => {
     return (

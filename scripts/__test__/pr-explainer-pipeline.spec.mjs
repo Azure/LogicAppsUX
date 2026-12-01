@@ -18,7 +18,10 @@ import {
   buildPinnedSourceUrl,
   COMMENT_MARKER,
   compileMermaid,
+  escapeMarkdownTableCell,
   FALLBACK_BANNER,
+  formatSafeCodeSpan,
+  formatSafeMarkdownFilename,
   MAX_COMMENT_BYTES,
   NOT_ESTABLISHED_TEXT,
   normalizeValidRunId,
@@ -38,7 +41,7 @@ import {
   resolveComparisonBase,
   stripSingleOuterJsonFence,
 } from '../pr-explainer/request.mjs';
-import { formatStepSummary, generate, parseRunArgs, prepare, publish } from '../pr-explainer/run.mjs';
+import { formatStepSummary, generate, parseRunArgs, prepare, publish, withLiveRunAttempt } from '../pr-explainer/run.mjs';
 import { buildEvidenceIndex, createCounters, groundSources, sanitizeText, verifyDiagram, verifyResult } from '../pr-explainer/verify.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1439,6 +1442,366 @@ describe('PR Explainer W3 Pipeline', () => {
 
       // No workflow.json or Otto deployment scripts in LogicAppsUX.
       expect(existsSync(path.join(REPO_ROOT, 'scripts/pr-explainer/workflow.json'))).toBe(false);
+    });
+  });
+
+  describe('Round 1 review & CodeQL hardening regressions', () => {
+    it('escapes backslashes before pipes in Markdown table cells (CodeQL #147/#148)', () => {
+      expect(escapeMarkdownTableCell('a\\|b')).toBe('a\\\\\\|b');
+      expect(escapeMarkdownTableCell('trailing\\')).toBe('trailing\\\\');
+      expect(escapeMarkdownTableCell('line1\nline2|col')).toBe('line1 line2\\|col');
+
+      const verified = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      const customResult = {
+        ...verified.result,
+        beforeAfter: [
+          {
+            after: {
+              ...verified.result.beforeAfter[0].after,
+              text: 'Uses trailing backslash\\ and pipe|delim',
+            },
+            before: {
+              ...verified.result.beforeAfter[0].before,
+              text: 'Matched raw\\|pipe directly',
+            },
+          },
+        ],
+      };
+      const comment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: customResult,
+        runId: '4242',
+      });
+      expect(comment).toContain('Matched raw\\\\\\|pipe directly');
+      expect(comment).toContain('Uses trailing backslash\\\\ and pipe\\|delim');
+    });
+
+    it('neutralizes --!> HTML comments, backtick-split URLs/mentions, and email autolinks (CodeQL #146)', () => {
+      // Backtick-split URLs and mentions must be neutralized AFTER backtick stripping.
+      const splitUrl = sanitizeText('Visit https`://evil.example/payload and `www`.evil.example/a');
+      expect(splitUrl).not.toContain('https://');
+      expect(splitUrl).not.toContain('www.evil.example');
+      expect(splitUrl).toContain('[link removed]');
+
+      const splitMention = sanitizeText('Ping `@security-team` and `@@octocat` now');
+      expect(splitMention).not.toContain('@security-team');
+      expect(splitMention).not.toContain('@octocat');
+      expect(splitMention).toContain('(at)security-team');
+
+      // HTML comment closing variant `--!>` and tags must be stripped cleanly.
+      const badTag = sanitizeText('<!-- hidden --!> visible <img src=x>');
+      expect(badTag).not.toContain('<!--');
+      expect(badTag).not.toContain('--!>');
+      expect(badTag).not.toContain('<');
+      expect(badTag).not.toContain('>');
+      expect(badTag).toContain('visible');
+
+      // Email addresses must be neutralized so GitHub autolinks cannot activate.
+      const emailText = sanitizeText('Contact alice.smith@example.com for access');
+      expect(emailText).not.toContain('alice.smith@example.com');
+      expect(emailText).toContain('alice.smith(at)example.com');
+    });
+
+    it('safely formats adversarial PR-controlled filenames in citation labels and omission lists', () => {
+      const hostilePath = 'dir/[id]/`bad`![img](https://evil.example)@admin/user@example.com/www.evil.example/file.ts';
+
+      const safeLabel = formatSafeMarkdownFilename(hostilePath);
+      expect(safeLabel).not.toContain('https://evil.example');
+      expect(safeLabel).not.toContain('www.evil.example');
+      expect(safeLabel).not.toContain('@admin');
+      expect(safeLabel).not.toContain('user@example.com');
+      // Link/image/code delimiters are escaped so they cannot break out of `[label](url)`.
+      expect(safeLabel).toContain('\\`bad\\`');
+      expect(safeLabel).toContain('\\!\\[img\\]');
+      expect(safeLabel).toContain('\\[id\\]');
+      expect(safeLabel).toContain('user\\(at\\)example.com');
+
+      // Code span uses a backtick fence strictly longer than any contiguous backtick run inside the filename.
+      const doubleTickPath = 'src/``triple```![x](https://evil.example)@org/team/www.evil.example.ts';
+      const safeSpan = formatSafeCodeSpan(doubleTickPath);
+      expect(safeSpan.startsWith('````')).toBe(true);
+      expect(safeSpan.endsWith('````')).toBe(true);
+      expect(safeSpan).not.toContain('https://evil.example');
+      expect(safeSpan).not.toContain('www.evil.example');
+      expect(safeSpan).not.toContain('@org/team');
+
+      // Leading backtick filename receives CommonMark space padding.
+      const leadingTickSpan = formatSafeCodeSpan('`leading.ts');
+      expect(leadingTickSpan).toBe('`` `leading.ts ``');
+
+      // End-to-end comment rendering with a git-legal adversarial filename (no `//` or `..`)
+      // in both citations and omissions.
+      const gitLegalHostilePath = 'dir/[id]/`bad`![img](www.evil.example)@admin/user@example.com/file.ts';
+      const firstWin = fixtures.validLiveRequest.evidence.sourceWindows[0];
+      const hostileRequest = {
+        ...fixtures.validLiveRequest,
+        evidence: {
+          ...fixtures.validLiveRequest.evidence,
+          files: [{ ...fixtures.validLiveRequest.evidence.files[0], path: gitLegalHostilePath }],
+          omissions: [{ path: doubleTickPath, reason: 'per_file_cap' }],
+          sourceWindows: [{ ...firstWin, commitSha: fixtures.validLiveRequest.pr.headSha, path: gitLegalHostilePath }],
+        },
+      };
+      const verified = verifyResult(
+        {
+          ...fixtures.validLiveResponse,
+          beforeAfter: [],
+          diagram: null,
+          overview: [
+            {
+              basis: 'observed',
+              sources: [
+                {
+                  commitSha: hostileRequest.pr.headSha,
+                  endLine: firstWin.startLine + firstWin.lines.length - 1,
+                  path: gitLegalHostilePath,
+                  startLine: firstWin.startLine,
+                },
+              ],
+              text: 'Updates route handler.',
+            },
+          ],
+          reviewCheckpoints: [],
+          testingNotes: [],
+          walkthrough: [],
+        },
+        hostileRequest
+      );
+      expect(verified.ok).toBe(true);
+
+      const liveComment = renderStickyComment({
+        mode: 'live',
+        request: hostileRequest,
+        result: verified.result,
+        runId: '4242',
+      });
+      expect(liveComment).not.toContain('@admin');
+      expect(liveComment).not.toContain('@org/team');
+      expect(liveComment).not.toContain('user@example.com');
+      expect(liveComment).toContain(safeSpan);
+      // Citation label is fully escaped/neutralized (no bare www.evil.example in label),
+      // while the link URL still targets the percent-encoded raw GitHub blob path.
+      expect(liveComment).toContain(
+        '[dir/\\[id\\]/\\`bad\\`\\!\\[img\\]\\(\\[link removed\\]\\)\\(at\\)admin/user\\(at\\)example.com/file.ts:L1-L3]'
+      );
+      expect(liveComment).toContain(
+        '(https://github.com/Azure/LogicAppsUX/blob/2222222222222222222222222222222222222222/dir/%5Bid%5D/%60bad%60%21%5Bimg%5D%28www.evil.example%29%40admin/user%40example.com/file.ts#L1-L3)'
+      );
+
+      const fallbackComment = renderStickyComment({
+        evidenceSummary: {
+          additions: 1,
+          binaryFiles: 0,
+          deletions: 0,
+          filesChanged: 1,
+          omissions: [{ path: doubleTickPath, reason: 'binary' }],
+        },
+        mode: 'fallback',
+        pr: hostileRequest.pr,
+        reason: 'no_citable_text',
+        repository: hostileRequest.repository,
+        requestId: hostileRequest.requestId,
+      });
+      expect(fallbackComment).toContain(safeSpan);
+      expect(fallbackComment).not.toContain('https://evil.example');
+      expect(fallbackComment).not.toContain('@org/team');
+    });
+
+    it('overrides cached runAttempt with live GITHUB_RUN_ATTEMPT in generate() and publish()', async () => {
+      expect(withLiveRunAttempt({ runAttempt: 1 }, { GITHUB_RUN_ATTEMPT: '2' })).toEqual({ runAttempt: 2 });
+      expect(withLiveRunAttempt({ runAttempt: 1 }, { GITHUB_RUN_ATTEMPT: 'not-a-number' }).runAttempt).toBeNaN();
+      expect(withLiveRunAttempt({ runAttempt: 1 }, {})).toEqual({ runAttempt: 1 });
+
+      const prevAttempt = process.env.GITHUB_RUN_ATTEMPT;
+      process.env.GITHUB_RUN_ATTEMPT = '2';
+      try {
+        const baseRepo = { full_name: 'Azure/LogicAppsUX', id: 100, private: false };
+        const forkRepo = { full_name: 'contributor/LogicAppsUX', id: 999, private: false };
+        const baseSha = fixtures.validLiveRequest.pr.baseSha;
+        const headSha = fixtures.validLiveRequest.pr.headSha;
+        const api = {
+          getCollaboratorPermission: vi.fn(async () => 'write'),
+          getPullRequest: vi.fn(async () => ({
+            author_association: 'FIRST_TIME_CONTRIBUTOR',
+            base: { repo: baseRepo, sha: baseSha },
+            head: { repo: forkRepo, sha: headSha },
+            labels: [{ name: 'external-approved' }],
+            state: 'open',
+          })),
+        };
+        const fetchSpy = vi.fn();
+        const state = {
+          built: {
+            bundleDigest: fixtures.validLiveRequest.bundleDigest,
+            evidenceSummary: { additions: 5, binaryFiles: 0, deletions: 1, filesChanged: 1, omissions: [] },
+            mode: 'live',
+            ok: true,
+            pr: fixtures.validLiveRequest.pr,
+            request: fixtures.validLiveRequest,
+            requestId: fixtures.validLiveRequest.requestId,
+            serializedBytes: 1024,
+          },
+          existingSticky: { duplicateIds: [], primary: null },
+          idempotency: { skipOtto: false, skipWrite: false },
+          repository: fixtures.validLiveRequest.repository,
+          runId: '4242',
+        };
+        // Cached eligibilityInput claims runAttempt: 1, but live GITHUB_RUN_ATTEMPT=2 MUST block fork execution!
+        const res = await generate({
+          api,
+          dryRun: false,
+          eligibilityInput: {
+            actor: 'maintainer',
+            actorPermission: 'write',
+            eventAction: 'labeled',
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            labelName: 'external-approved',
+            repo: baseRepo,
+            runAttempt: 1,
+          },
+          endpointUrl: 'https://trusted.example.com/api/trigger',
+          expectedOrigin: 'https://trusted.example.com',
+          fetchImpl: fetchSpy,
+          state,
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(res.shouldPublish).toBe(false);
+        expect(res.diagnostics.outcome).toBe('aborted_eligibility_revoked:fork_replay_disallowed');
+      } finally {
+        if (prevAttempt === undefined) {
+          delete process.env.GITHUB_RUN_ATTEMPT;
+        } else {
+          process.env.GITHUB_RUN_ATTEMPT = prevAttempt;
+        }
+      }
+    });
+
+    it('clips flowchart SVG edges to node borders, renders self-loops, uses node labels in .sr-only, and enforces HTML cap', () => {
+      const verified = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      const resultWithSelfLoop = {
+        ...verified.result,
+        diagram: {
+          ...verified.result.diagram,
+          edges: [
+            ...verified.result.diagram.edges,
+            {
+              basis: 'observed',
+              from: verified.result.diagram.nodes[0].id,
+              label: 'retry loop',
+              sources: verified.result.diagram.nodes[0].sources,
+              to: verified.result.diagram.nodes[0].id,
+            },
+          ],
+          type: 'flowchart',
+        },
+      };
+
+      const html = renderExplainerHtml({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: resultWithSelfLoop,
+        runId: '4242',
+      });
+
+      // CSS `.edge` must set `fill: none;` so self-loop `<path>` is never filled.
+      expect(html).toContain('.edge { fill: none;');
+
+      // Flowchart line edge must NOT connect node centers (123, 79 -> 123, 211);
+      // it clips to source bottom border (y=106) and target top border minus 2px pad (y=182).
+      expect(html).not.toContain('x1="123" y1="79" x2="123" y2="211"');
+      expect(html).toContain('<line x1="123" y1="106" x2="123" y2="182" class="edge" marker-end="url(#arrow)" />');
+
+      // Self-loop renders as a `<path fill="none">` exiting right border (218) and ending 2px outside (220),
+      // never a zero-length `<line>`.
+      expect(html).toContain('<path d="M 218 69 C 244 57 244 101 220 89" fill="none" class="edge" marker-end="url(#arrow)" />');
+
+      // Screen-reader `.sr-only` text equivalent must emit human-readable node labels, not raw node IDs.
+      const srSection = html.slice(
+        html.indexOf('<div class="sr-only">'),
+        html.indexOf('</section>', html.indexOf('<div class="sr-only">'))
+      );
+      const firstLabel = resultWithSelfLoop.diagram.nodes[0].label;
+      const secondLabel = resultWithSelfLoop.diagram.nodes[1].label;
+      expect(srSection).toContain(`${firstLabel} &rarr; ${secondLabel}`);
+      expect(srSection).toContain(`${firstLabel} &rarr; ${firstLabel}: retry loop`);
+      expect(srSection).not.toContain(`<li>${resultWithSelfLoop.diagram.nodes[0].id} &rarr;`);
+
+      // Tight maxBytes fallback path must strictly stay within maxBytes and close HTML cleanly.
+      const tightCap = 320;
+      const cappedHtml = renderExplainerHtml({
+        maxBytes: tightCap,
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: resultWithSelfLoop,
+        runId: '4242',
+      });
+      expect(Buffer.byteLength(cappedHtml, 'utf8')).toBeLessThanOrEqual(tightCap);
+      expect(cappedHtml).toContain(HTML_CSP);
+      expect(cappedHtml.trimEnd().endsWith('</html>')).toBe(true);
+    });
+
+    it('fails --strict on skipped_fallback_match while passing on skipped_live_match', async () => {
+      const baseState = {
+        built: {
+          bundleDigest: fixtures.validLiveRequest.bundleDigest,
+          evidenceSummary: { additions: 0, binaryFiles: 1, deletions: 0, filesChanged: 1, omissions: [] },
+          fallbackReason: 'no_citable_text',
+          mode: 'fallback',
+          ok: true,
+          pr: fixtures.validLiveRequest.pr,
+          request: null,
+          requestId: fixtures.validLiveRequest.requestId,
+          serializedBytes: 0,
+        },
+        existingSticky: { duplicateIds: [], primary: { id: 10 } },
+        idempotency: { reason: 'identical_fallback_comment', skipOtto: false, skipWrite: true },
+        repository: fixtures.validLiveRequest.repository,
+        runId: '4242',
+      };
+
+      // Non-strict fallback skip succeeds without republishing.
+      const nonStrictFallback = await generate({ state: baseState, strict: false });
+      expect(nonStrictFallback.ok).toBe(true);
+      expect(nonStrictFallback.shouldPublish).toBe(false);
+      expect(nonStrictFallback.diagnostics.outcome).toBe('skipped_fallback_match');
+
+      // Strict fallback skip MUST fail closed (ok: false) in both generate() and publish().
+      const strictFallbackGen = await generate({ state: baseState, strict: true });
+      expect(strictFallbackGen.ok).toBe(false);
+      expect(strictFallbackGen.shouldPublish).toBe(false);
+      expect(strictFallbackGen.diagnostics.outcome).toBe('skipped_fallback_match');
+
+      const strictFallbackPub = await publish({
+        comment: null,
+        diagnostics: strictFallbackGen.diagnostics,
+        dryRun: true,
+        state: baseState,
+        strict: true,
+      });
+      expect(strictFallbackPub.ok).toBe(false);
+
+      // Confirmed current live match MUST still pass in strict mode (both generate() and publish()).
+      const liveMatchState = {
+        ...baseState,
+        built: { ...baseState.built, fallbackReason: null, mode: 'live', request: fixtures.validLiveRequest },
+        idempotency: { reason: 'already_current_live', skipOtto: true, skipWrite: true },
+      };
+      const strictLiveGen = await generate({ state: liveMatchState, strict: true });
+      expect(strictLiveGen.ok).toBe(true);
+      expect(strictLiveGen.shouldPublish).toBe(false);
+      expect(strictLiveGen.diagnostics.outcome).toBe('skipped_live_match');
+
+      const strictLivePub = await publish({
+        comment: null,
+        diagnostics: strictLiveGen.diagnostics,
+        dryRun: true,
+        state: liveMatchState,
+        strict: true,
+      });
+      expect(strictLivePub.ok).toBe(true);
     });
   });
 

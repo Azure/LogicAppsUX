@@ -207,11 +207,101 @@ export function buildPinnedSourceUrl(repository, source) {
   return `https://${repository.host}/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/blob/${source.commitSha}/${encodedPath}#${anchor}`;
 }
 
+/**
+ * Strip control, newline, bidi, and zero-width characters from untrusted path strings so
+ * PR-controlled filenames cannot split Markdown lines or spoof display direction.
+ */
+function stripUnsafePathChars(value) {
+  const input = String(value ?? '');
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code === 0x09 || code === 0x0a || code === 0x0d) {
+      out += ' ';
+      continue;
+    }
+    if (code < 0x20 || code === 0x7f) {
+      continue;
+    }
+    if (
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      (code >= 0x200b && code <= 0x200f) ||
+      code === 0x061c ||
+      code === 0xfeff
+    ) {
+      continue;
+    }
+    out += input[i];
+  }
+  return out;
+}
+
+/**
+ * Neutralize HTML comments/tags, external URLs, scheme-less `www.*` domains, email autolinks,
+ * and GitHub `@mentions` inside untrusted PR-controlled path strings.
+ */
+function neutralizePathAutolinksAndHtml(value) {
+  return stripUnsafePathChars(value)
+    .replace(/<!--/g, ' ')
+    .replace(/--!?>/g, ' ')
+    .replace(/[<>]/g, ' ')
+    .replace(/\b(?:https?|ftp|mailto|javascript|data|vbscript|file):[^\s<>)\]]+/gi, '[link removed]')
+    .replace(/\bwww\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:\/[^\s<>)\]]*)?/gi, '[link removed]')
+    .replace(/\b([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\b/g, '$1(at)$2')
+    .replace(/(^|[^A-Za-z0-9_])@([A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9._-]+)?)/g, '$1(at)$2');
+}
+
+/**
+ * Format an untrusted PR-controlled filename for safe use inside a Markdown link label `[label](url)`.
+ * Escapes Markdown link/image/code delimiters after neutralizing HTML, autolinks, and mentions.
+ * Raw `source.path` must ONLY be used for evidence matching and `buildPinnedSourceUrl()`.
+ */
+export function formatSafeMarkdownFilename(filePath) {
+  return neutralizePathAutolinksAndHtml(filePath)
+    .replace(/\\/g, '\\\\')
+    .replace(/([`[\]()!*~|])/g, '\\$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Format an untrusted PR-controlled filename as a safe CommonMark/GFM inline code span.
+ * Neutralizes control/newline/bidi/HTML/autolink/mention sequences AND selects a backtick
+ * fence strictly longer than any contiguous backtick run in the text (with CommonMark space
+ * padding when leading/trailing backtick or space is present) so filenames cannot break out
+ * of code spans.
+ */
+export function formatSafeCodeSpan(text) {
+  const safe = neutralizePathAutolinksAndHtml(text).replace(/\s+/g, ' ').trim();
+  let maxRun = 0;
+  for (const match of safe.matchAll(/`+/g)) {
+    if (match[0].length > maxRun) {
+      maxRun = match[0].length;
+    }
+  }
+  const fence = '`'.repeat(maxRun + 1);
+  const needsPadding = safe.startsWith('`') || safe.endsWith('`') || safe.startsWith(' ') || safe.endsWith(' ');
+  return needsPadding ? `${fence} ${safe} ${fence}` : `${fence}${safe}${fence}`;
+}
+
+/**
+ * Escape a Markdown table cell value: escapes backslashes BEFORE pipes so a trailing
+ * backslash before `|` can never unescape the pipe delimiter.
+ */
+export function escapeMarkdownTableCell(text) {
+  return String(text ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|');
+}
+
 function formatSourceCitations(repository, sources) {
   const parts = [];
   for (const source of sources) {
     const lineRange = source.startLine === source.endLine ? `L${source.startLine}` : `L${source.startLine}-L${source.endLine}`;
-    const label = `${source.path}:${lineRange}`;
+    const safePathLabel = formatSafeMarkdownFilename(source.path);
+    const label = `${safePathLabel}:${lineRange}`;
     const url = buildPinnedSourceUrl(repository, source);
     parts.push(url ? `[${label}](${url})` : label);
   }
@@ -222,6 +312,17 @@ function formatClaimLine(repository, claim) {
   const basisBadge = claim.basis === 'inferred' ? ' *(inferred)*' : '';
   const cites = formatSourceCitations(repository, claim.sources);
   return `${claim.text}${basisBadge} (${cites})`;
+}
+
+/**
+ * Format a claim for a GFM table cell: escapes backslashes before pipes in the prose text
+ * via `escapeMarkdownTableCell` while keeping `formatSourceCitations` single-escaped
+ * (citation labels already escape `\` before `|` and link delimiters, and URLs percent-encode both).
+ */
+function formatClaimTableCell(repository, claim) {
+  const basisBadge = claim.basis === 'inferred' ? ' *(inferred)*' : '';
+  const cites = formatSourceCitations(repository, claim.sources);
+  return `${escapeMarkdownTableCell(claim.text)}${basisBadge} (${cites})`;
 }
 
 function shortSha(sha) {
@@ -363,7 +464,7 @@ export function renderStickyComment({
     if (stats.omissions && stats.omissions.length > 0) {
       const omissionPreview = stats.omissions
         .slice(0, 15)
-        .map((o) => `- \`${o.path}\` (${o.reason})`)
+        .map((o) => `- ${formatSafeCodeSpan(o.path)} (${o.reason})`)
         .join('\n');
       sections.push('', '<details><summary>Coverage limits & omissions</summary>', '', omissionPreview, '', '</details>');
     }
@@ -402,8 +503,8 @@ export function renderStickyComment({
   if (result.beforeAfter.length > 0) {
     const baLines = ['', '### Before & After', '', '| Before | After |', '| --- | --- |'];
     for (const pair of result.beforeAfter) {
-      const beforeCell = pair.before ? formatClaimLine(resolvedRepo, pair.before).replace(/\|/g, '\\|') : NOT_ESTABLISHED_TEXT;
-      const afterCell = pair.after ? formatClaimLine(resolvedRepo, pair.after).replace(/\|/g, '\\|') : NOT_ESTABLISHED_TEXT;
+      const beforeCell = pair.before ? formatClaimTableCell(resolvedRepo, pair.before) : NOT_ESTABLISHED_TEXT;
+      const afterCell = pair.after ? formatClaimTableCell(resolvedRepo, pair.after) : NOT_ESTABLISHED_TEXT;
       baLines.push(`| ${beforeCell} | ${afterCell} |`);
     }
     optionalBlocks.push({ priority: 2, text: baLines.join('\n') });
@@ -444,7 +545,7 @@ export function renderStickyComment({
       covLines.push('- Source windows were truncated to stay within the request budget.');
     }
     for (const omission of (stats.omissions ?? []).slice(0, 20)) {
-      covLines.push(`- \`${omission.path}\` (${omission.reason})`);
+      covLines.push(`- ${formatSafeCodeSpan(omission.path)} (${omission.reason})`);
     }
     covLines.push('', '</details>');
     optionalBlocks.push({ priority: 5, text: covLines.join('\n') });

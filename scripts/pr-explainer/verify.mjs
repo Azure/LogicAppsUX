@@ -99,24 +99,27 @@ export function sanitizeText(input, { maxLength = MAX_CLAIM_TEXT_LENGTH } = {}) 
     cleaned += input[i];
   }
 
-  // 2. Neutralize Markdown images `![alt](url)` and links `[label](url)` by keeping label only.
+  // 2. Destructive normalization FIRST (strip backticks, HTML comment delimiters including
+  // `--!>`, and raw angle brackets) so attackers cannot split URLs, emails, or `@mentions`
+  // with backticks/tags and recreate active syntax after later neutralization passes.
+  cleaned = cleaned.replace(/`+/g, '');
+  cleaned = cleaned.replace(/<!--/g, ' ').replace(/--!?>/g, ' ');
+  cleaned = cleaned.replace(/[<>]/g, ' ');
+
+  // 3. Neutralize Markdown images `![alt](url)` and links `[label](url)` by keeping label only.
   cleaned = cleaned.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
   cleaned = cleaned.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
 
-  // 3. Neutralize autolinked external URLs, dangerous URI schemes (including file:), and bare www domains.
+  // 4. Neutralize autolinked external URLs, dangerous URI schemes (including file:), and bare www domains.
   cleaned = cleaned.replace(/\b(?:https?|ftp|mailto|javascript|data|vbscript|file):[^\s<>)\]]+/gi, '[link removed]');
   cleaned = cleaned.replace(/\bwww\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:\/[^\s<>)\]]*)?/gi, '[link removed]');
 
-  // 4. Neutralize GitHub @mentions (both @user and @org/team) so PR comments cannot ping users.
+  // 5. Neutralize email addresses (`user@example.com` -> `user(at)example.com`) so GitHub
+  // autolinks cannot activate in rendered prose.
+  cleaned = cleaned.replace(/\b([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\b/g, '$1(at)$2');
+
+  // 6. Neutralize GitHub @mentions (both @user and @org/team) so PR comments cannot ping users.
   cleaned = cleaned.replace(/(^|[^A-Za-z0-9_])@([A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9._-]+)?)/g, '$1(at)$2');
-
-  // 5. Neutralize all backticks (prevents triple-backtick code-fence breakout and inline injection).
-  cleaned = cleaned.replace(/`+/g, "'");
-
-  // 6. Strip HTML comment delimiters and raw angle brackets rather than entity-encoding
-  // so downstream HTML rendering (`escapeHtml`) never double-escapes them to `&amp;lt;`.
-  cleaned = cleaned.replace(/<!--/g, ' ').replace(/-->/g, ' ');
-  cleaned = cleaned.replace(/[<>]/g, ' ');
 
   // 7. Collapse repeated spaces and trim to maxLength.
   cleaned = cleaned.replace(/\s+/g, ' ').trim();
