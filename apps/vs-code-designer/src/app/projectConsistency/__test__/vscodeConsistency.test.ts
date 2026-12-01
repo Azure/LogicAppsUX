@@ -210,7 +210,10 @@ describe('vscodeConsistency', () => {
       }
 
       if (fileName.endsWith(extensionsFileName)) {
-        return { recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'] };
+        return {
+          recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'],
+          unwantedRecommendations: ['custom.unwanted-extension'],
+        };
       }
 
       return {};
@@ -222,8 +225,16 @@ describe('vscodeConsistency', () => {
     expect(writeFormattedJson).not.toHaveBeenCalled();
   });
 
-  it('rewrites all .vscode files when drift is detected and the user confirms', async () => {
+  it('rewrites only the stale .vscode file when drift is detected and the user confirms', async () => {
     const folder = createWorkspaceFolder(projectPath, 'logicapp');
+    const expectedConfig = {
+      projectType: ProjectType.logicApp,
+      projectPackageType: ProjectPackageType.Bundle,
+      hasFuncBinaries: true,
+      funcVersion: '~4',
+      language: 'JavaScript',
+      logicAppName: folder.name,
+    };
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
       const fileName = String(filePath);
       if (fileName.endsWith(tasksFileName)) {
@@ -231,28 +242,14 @@ describe('vscodeConsistency', () => {
       }
 
       if (fileName.endsWith(launchFileName)) {
-        return generateLaunchJson({
-          projectType: ProjectType.logicApp,
-          projectPackageType: ProjectPackageType.Bundle,
-          hasFuncBinaries: true,
-          funcVersion: '~4',
-          language: 'JavaScript',
-          logicAppName: folder.name,
-        });
+        return generateLaunchJson(expectedConfig);
       }
 
       if (fileName.endsWith(settingsFileName)) {
-        return generateSettingsJson({
-          projectType: ProjectType.logicApp,
-          projectPackageType: ProjectPackageType.Bundle,
-          hasFuncBinaries: true,
-          funcVersion: '~4',
-          language: 'JavaScript',
-          logicAppName: folder.name,
-        });
+        return { ...generateSettingsJson(expectedConfig), 'custom.setting': true };
       }
 
-      return generateExtensionsJson();
+      return { recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'] };
     });
     showWarningMessage.mockResolvedValue(DialogResponses.yes);
 
@@ -265,7 +262,46 @@ describe('vscodeConsistency', () => {
       DialogResponses.dontWarnAgain
     );
     expect(fse.ensureDir).toHaveBeenCalledWith(path.join(projectPath, vscodeFolderName));
-    expect(writeFormattedJson).toHaveBeenCalledTimes(4);
+    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(
+      path.join(projectPath, vscodeFolderName, tasksFileName),
+      generateTasksJson(expectedConfig)
+    );
+  });
+
+  it('rewrites only a malformed owned .vscode file', async () => {
+    const folder = createWorkspaceFolder(projectPath, 'logicapp');
+    const expectedConfig = {
+      projectType: ProjectType.logicApp,
+      projectPackageType: ProjectPackageType.Bundle,
+      hasFuncBinaries: true,
+      funcVersion: '~4',
+      language: 'JavaScript',
+      logicAppName: folder.name,
+    };
+    vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
+      const fileName = String(filePath);
+      if (fileName.endsWith(tasksFileName)) {
+        return generateTasksJson(expectedConfig);
+      }
+
+      if (fileName.endsWith(launchFileName)) {
+        throw new SyntaxError('malformed launch.json');
+      }
+
+      if (fileName.endsWith(settingsFileName)) {
+        return { ...generateSettingsJson(expectedConfig), 'custom.setting': true };
+      }
+
+      return { recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'] };
+    });
+    showWarningMessage.mockResolvedValue(DialogResponses.yes);
+
+    await ensureVSCodeFiles(context);
+
+    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(
+      path.join(projectPath, vscodeFolderName, launchFileName),
+      generateLaunchJson(expectedConfig)
+    );
   });
 
   it('disables future freshness prompts when the user selects dont ask again', async () => {
