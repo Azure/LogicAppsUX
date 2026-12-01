@@ -194,4 +194,28 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
       })
     );
   });
+
+  it('keeps the subscription tenant when the signed-in account has a different home tenant', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({
+      Values: {
+        [workflowSubscriptionIdKey]: 'subscription-id',
+        WORKFLOWS_TENANT_ID: 'resource-tenant',
+      },
+    } as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token', account: { id: 'account-id.home-tenant' } } as any);
+
+    const details = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(getAuthData).toHaveBeenCalledWith('resource-tenant');
+    expect(details.tenantId).toBe('resource-tenant');
+  });
+
+  it('uses the account home tenant when no subscription tenant is configured', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: { [workflowSubscriptionIdKey]: 'subscription-id' } } as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token', account: { id: 'account-id.home-tenant' } } as any);
+
+    const details = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(details.tenantId).toBe('home-tenant');
+  });
 });

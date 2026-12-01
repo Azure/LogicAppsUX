@@ -54,6 +54,20 @@ describe('getAuthorizationToken', () => {
     await expect(getAuthorizationToken()).rejects.toThrow('Auth session expired');
   });
 
+  it('explains how to recover from a platform broker error', async () => {
+    vi.spyOn(azureAuth, 'getSessionFromVSCode').mockRejectedValue(new Error('platform_broker_error: broker failed'));
+
+    await expect(getAuthorizationToken('test-tenant')).rejects.toThrow(
+      /microsoft-authentication\.implementation.*msal-no-broker.*restart VS Code/
+    );
+  });
+
+  it('recognizes broker errors reported by error code', async () => {
+    vi.spyOn(azureAuth, 'getSessionFromVSCode').mockRejectedValue({ errorCode: 'platform_broker_error' });
+
+    await expect(getAuthorizationToken('test-tenant')).rejects.toThrow('msal-no-broker');
+  });
+
   it('should pass tenantId to getSessionFromVSCode', async () => {
     const spy = vi.spyOn(azureAuth, 'getSessionFromVSCode').mockResolvedValue({
       accessToken: 'tenant-token',
