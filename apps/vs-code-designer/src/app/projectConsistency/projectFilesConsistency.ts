@@ -186,13 +186,8 @@ export async function ensureLocalSettingsFile(
   }
 
   const currentCustomCodeDotNetVersion = currentValues[customCodeDotNetVersionSettingKey];
-  const expectedCustomCodeDotNetVersion = baselineValues[customCodeDotNetVersionSettingKey];
   const shouldRemoveCustomCodeDotNetVersion =
-    currentCustomCodeDotNetVersion !== undefined &&
-    (projectPackageType === ProjectPackageType.Nuget ||
-      logicAppType === ProjectType.codeful ||
-      logicAppType === ProjectType.rulesEngine ||
-      (logicAppType === ProjectType.customCode && expectedCustomCodeDotNetVersion === undefined));
+    currentCustomCodeDotNetVersion !== undefined && projectPackageType === ProjectPackageType.Nuget;
   if (shouldRemoveCustomCodeDotNetVersion) {
     settingsToRemove.push(customCodeDotNetVersionSettingKey);
   }

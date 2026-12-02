@@ -515,7 +515,7 @@ describe('projectFilesConsistency', () => {
       });
     });
 
-    it('customCode: removes the stale runtime setting for a .NET Framework sibling project', async () => {
+    it('customCode: leaves an existing runtime setting unchanged for a .NET Framework sibling project', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedTryGetCustomCodeProjects.mockResolvedValue(['some/rules-engine-path']);
       mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.NetFx);
@@ -530,8 +530,9 @@ describe('projectFilesConsistency', () => {
 
       const { changed } = await ensureLocalSettingsFile(context, projectPath);
 
-      expect(changed).toBe(true);
-      expect(mockedRemoveLocalAppSettings).toHaveBeenCalledWith(context, projectPath, [customCodeDotNetVersionSettingKey]);
+      expect(changed).toBe(false);
+      expect(mockedAddOrUpdate).not.toHaveBeenCalled();
+      expect(mockedRemoveLocalAppSettings).not.toHaveBeenCalled();
     });
 
     it('rulesEngine: regenerates the codeless baseline plus AzureWebJobsFeatureFlags (indistinguishable from customCode, same content)', async () => {
@@ -567,7 +568,7 @@ describe('projectFilesConsistency', () => {
       });
     });
 
-    it('codeful: removes a stale custom-code runtime setting', async () => {
+    it('codeful: leaves an existing custom-code runtime setting unchanged', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedIsCodeful.mockResolvedValue(true);
       mockedGetLocalSettingsJson.mockResolvedValue({
@@ -582,8 +583,9 @@ describe('projectFilesConsistency', () => {
 
       const { changed } = await ensureLocalSettingsFile(context, projectPath);
 
-      expect(changed).toBe(true);
-      expect(mockedRemoveLocalAppSettings).toHaveBeenCalledWith(context, projectPath, [customCodeDotNetVersionSettingKey]);
+      expect(changed).toBe(false);
+      expect(mockedAddOrUpdate).not.toHaveBeenCalled();
+      expect(mockedRemoveLocalAppSettings).not.toHaveBeenCalled();
     });
   });
 
