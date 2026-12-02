@@ -120,30 +120,30 @@ export const TokenPickerOptions = ({
 
   const insertExpressionText = (text: string, caretOffset: number): void => {
     if (expressionEditorRef.current) {
-      // gets the original expression
       const oldExpression = expressionEditorRef.current.getValue();
-      // gets the line number of the current selection
-      const selectionLineNumber = expressionEditorRef.current.getPosition()?.lineNumber ?? 1;
-      // gets the line of the current selection and replaces the text with the new expression
-      const splitOldExpression = oldExpression.split('\r\n');
-      const oldExpressionLineNumber = splitOldExpression[selectionLineNumber - 1];
-      const beforeSelection = oldExpressionLineNumber.substring(0, expression.selectionStart);
-      const afterSelection = oldExpressionLineNumber.substring(expression.selectionEnd);
-      const newExpressionLineNumber = `${beforeSelection}${text}${afterSelection}`;
-      splitOldExpression[selectionLineNumber - 1] = newExpressionLineNumber;
+      const editorSelection = expressionEditorRef.current.getSelection();
+      const rawStart = editorSelection ? editorSelection.from : expression.selectionStart;
+      const rawEnd = editorSelection ? editorSelection.to : expression.selectionEnd;
+      const selectionStart = Math.max(0, Math.min(rawStart, oldExpression.length));
+      const selectionEnd = Math.max(selectionStart, Math.min(rawEnd, oldExpression.length));
 
-      // updates the split text and updates the new expression and selection
-      const newExpression = splitOldExpression.join('\r\n');
-      const newSelection = newExpression.length - afterSelection.length + caretOffset;
+      const beforeSelection = oldExpression.substring(0, selectionStart);
+      const afterSelection = oldExpression.substring(selectionEnd);
+      const newExpression = `${beforeSelection}${text}${afterSelection}`;
+      const newSelection = Math.max(0, beforeSelection.length + text.length + caretOffset);
+      const linesBeforeCaret = newExpression.slice(0, newSelection).split(/\r?\n/);
+      const lineNumber = linesBeforeCaret.length;
+      const column = linesBeforeCaret[linesBeforeCaret.length - 1].length + 1;
+
       setExpression({ value: newExpression, selectionStart: newSelection, selectionEnd: newSelection });
 
       setTimeout(() => {
         expressionEditorRef.current?.setValue(newExpression);
         expressionEditorRef.current?.setSelection({
-          startLineNumber: selectionLineNumber,
-          startColumn: newSelection + 1,
-          endLineNumber: selectionLineNumber,
-          endColumn: newSelection + 1,
+          startLineNumber: lineNumber,
+          startColumn: column,
+          endLineNumber: lineNumber,
+          endColumn: column,
         });
         expressionEditorRef.current?.focus();
       });

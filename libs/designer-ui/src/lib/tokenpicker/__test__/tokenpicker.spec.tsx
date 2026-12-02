@@ -342,4 +342,67 @@ describe('ui/tokenpicker lazy ExpressionEditor deferral', () => {
       vi.useRealTimers();
     }
   });
+
+  it('inserts functions into LF-delimited multiline expressions in the loaded editor without throwing', () => {
+    vi.useFakeTimers();
+    try {
+      renderTokenPicker(TokenPickerMode.EXPRESSION);
+      expect(capturedLexicalEditor).not.toBeNull();
+
+      const multilineExpr = "concat(\n  'a',\n  ";
+      const mockRef = createMockCodeMirrorRef('');
+      act(() => {
+        if (latestMockEditorProps?.editorRef) {
+          latestMockEditorProps.editorRef.current = mockRef;
+        }
+        latestMockEditorProps?.onEditorLoaded?.();
+      });
+
+      act(() => {
+        capturedLexicalEditor?.dispatchCommand(INITIALIZE_TOKENPICKER_EXPRESSION, {
+          nodeKey: 'node-multiline',
+          token: {
+            key: 'expr-multiline',
+            brandColor: '#0078d4',
+            title: multilineExpr,
+            name: multilineExpr,
+            type: 'string',
+            tokenType: TokenType.FX,
+            value: multilineExpr,
+          },
+        });
+      });
+
+      expect(mockRef.setValue).toHaveBeenCalledWith(multilineExpr);
+      expect(mockRef.setSelection).toHaveBeenCalledWith({
+        startLineNumber: 3,
+        startColumn: 3,
+        endLineNumber: 3,
+        endColumn: 3,
+      });
+
+      // Simulate loaded editor reporting line 3 and null/live selection for LF-delimited doc
+      (mockRef.getPosition as ReturnType<typeof vi.fn>).mockReturnValue({ lineNumber: 3, column: 3 });
+      (mockRef.setValue as ReturnType<typeof vi.fn>).mockClear();
+      (mockRef.setSelection as ReturnType<typeof vi.fn>).mockClear();
+
+      const concatButton = screen.getByRole('button', { name: /concat/i });
+      fireEvent.click(concatButton);
+
+      act(() => {
+        vi.runAllTimers();
+      });
+
+      expect(mockRef.setValue).toHaveBeenCalledWith(`${multilineExpr}concat()`);
+      expect(mockRef.setSelection).toHaveBeenCalledWith({
+        startLineNumber: 3,
+        startColumn: 10, // line 3 is "  concat(" -> caret inside ()
+        endLineNumber: 3,
+        endColumn: 10,
+      });
+      expect(mockRef.focus).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

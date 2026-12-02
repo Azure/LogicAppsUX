@@ -15,7 +15,7 @@ import type { CodeMirrorEditorProps, CodeMirrorEditorRef } from './types';
 
 const languageExtensionCache = new Map<string, Promise<Extension>>();
 
-const loadLanguageExtension = (language?: string): Promise<Extension> => {
+export const loadLanguageExtension = (language?: string): Promise<Extension> => {
   if (!language) {
     return Promise.resolve([]);
   }
@@ -56,8 +56,15 @@ const loadLanguageExtension = (language?: string): Promise<Extension> => {
       return Promise.resolve([]);
   }
 
-  languageExtensionCache.set(language, loader);
-  return loader;
+  const guardedLoader = loader.catch(() => {
+    if (languageExtensionCache.get(language) === guardedLoader) {
+      languageExtensionCache.delete(language);
+    }
+    return [] as Extension;
+  });
+
+  languageExtensionCache.set(language, guardedLoader);
+  return guardedLoader;
 };
 
 // Check if language already includes autocompletion (workflow has its own)

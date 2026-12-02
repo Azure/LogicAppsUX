@@ -201,7 +201,7 @@ export function TokenPicker({
     latestExpressionRef.current = nextState;
     pendingEditorValueRef.current = newExpression;
 
-    const linesBeforeCaret = newExpression.slice(0, newSelection).split('\n');
+    const linesBeforeCaret = newExpression.slice(0, newSelection).split(/\r?\n/);
     const lineNumber = linesBeforeCaret.length;
     const column = linesBeforeCaret[linesBeforeCaret.length - 1].length + 1;
     pendingEditorSelectionRef.current = {
@@ -262,7 +262,7 @@ export function TokenPicker({
       selectionStart: escapedString.length,
       selectionEnd: escapedString.length,
     };
-    const lines = escapedString.split('\n');
+    const lines = escapedString.split(/\r?\n/);
     const lineNumber = lines.length;
     const column = lines[lines.length - 1].length + 1;
     latestExpressionRef.current = nextExpression;
@@ -333,7 +333,7 @@ export function TokenPicker({
       selectionStart: value.length,
       selectionEnd: value.length,
     };
-    const lines = value.split('\n');
+    const lines = value.split(/\r?\n/);
     const lineNumber = lines.length;
     const column = lines[lines.length - 1].length + 1;
     latestExpressionRef.current = nextExpression;
