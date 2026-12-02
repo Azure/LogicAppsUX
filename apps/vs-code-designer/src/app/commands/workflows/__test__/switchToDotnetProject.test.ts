@@ -93,6 +93,10 @@ vi.mock('../../../utils/project', () => ({
   detectProjectType: vi.fn(),
 }));
 
+vi.mock('../../../utils/appSettings/removeLocalAppSettings', () => ({
+  removeLocalAppSettings: vi.fn(),
+}));
+
 vi.mock('../../../../extensionVariables', () => ({
   ext: { showError: vi.fn(), outputChannel: { appendLog: vi.fn() } },
 }));
@@ -148,6 +152,7 @@ import {
 } from '../../../utils/codeless/updateBuildFile';
 import * as fse from 'fs-extra';
 import * as vscode from 'vscode';
+import { removeLocalAppSettings } from '../../../utils/appSettings/removeLocalAppSettings';
 
 describe('switchToDotnetProject', () => {
   let mockContext: IProjectWizardContext;
@@ -379,6 +384,7 @@ describe('switchToDotnetProject', () => {
     });
 
     it('should retain the generated host.json and restore local.settings.json', async () => {
+      const events: string[] = [];
       const existingPaths = new Set([
         '/test/project/host.json',
         '/test/project/host.json-copy',
@@ -386,6 +392,14 @@ describe('switchToDotnetProject', () => {
         '/test/project/local.settings.json-copy',
       ]);
       (fse.pathExists as unknown as Mock).mockImplementation(async (filePath: string) => existingPaths.has(filePath));
+      vi.mocked(fse.rename).mockImplementation(async (source: string, destination: string) => {
+        if (source.endsWith('local.settings.json-copy') && destination.endsWith('local.settings.json')) {
+          events.push('restore-local-settings');
+        }
+      });
+      vi.mocked(removeLocalAppSettings).mockImplementation(async () => {
+        events.push('remove-stale-setting');
+      });
 
       await switchToDotnetProject(mockContext, mockTarget);
 
@@ -394,6 +408,26 @@ describe('switchToDotnetProject', () => {
       expect(fse.unlink).toHaveBeenCalledWith('/test/project/local.settings.json');
       expect(fse.rename).toHaveBeenCalledWith('/test/project/local.settings.json-copy', '/test/project/local.settings.json');
       expect(fse.rename).not.toHaveBeenCalledWith('/test/project/host.json-copy', '/test/project/host.json');
+      expect(removeLocalAppSettings).toHaveBeenCalledWith(mockContext, mockTarget.fsPath, ['LOGIC_APPS_CUSTOMCODE_DOTNETVERSION']);
+      expect(events).toEqual(['restore-local-settings', 'remove-stale-setting']);
+    });
+
+    it('should remove the bundle funcignore before creating the NuGet project', async () => {
+      (fse.pathExists as unknown as Mock).mockImplementation(
+        async (filePath: string) => filePath.endsWith('/host.json') || filePath.endsWith('/.funcignore')
+      );
+
+      await switchToDotnetProject(mockContext, mockTarget);
+
+      expect(fse.unlink).toHaveBeenCalledWith('/test/project/.funcignore');
+    });
+
+    it('should add parameters.json to the converted NuGet build', async () => {
+      vi.mocked(fse.readdir).mockImplementation(async (filePath: string) => (filePath === mockTarget.fsPath ? ['parameters.json'] : []));
+
+      await switchToDotnetProject(mockContext, mockTarget);
+
+      expect(addFileToBuildPath).toHaveBeenCalledWith(expect.any(Object), 'parameters.json');
     });
 
     it('should restore the original host.json and fail when the template does not generate one', async () => {

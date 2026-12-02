@@ -13,6 +13,7 @@ import {
   CodefulSdk,
   CodefulSdkVersion,
   artifactsDirectory,
+  customCodeDotNetVersionSettingKey,
   libDirectory,
 } from '../../../constants';
 import { localize } from '../../../localize';
@@ -60,6 +61,7 @@ import { validateDotNetIsInstalled } from '../dotnet/validateDotNetInstalled';
 import { tryGetLogicAppProjectRoot } from '../../utils/verifyIsProject';
 import { ext } from '../../../extensionVariables';
 import { detectProjectPackageType, detectProjectType } from '../../utils/project';
+import { removeLocalAppSettings } from '../../utils/appSettings/removeLocalAppSettings';
 
 export async function switchToDotnetProjectCommand(context: IActionContext, node?: vscode.Uri) {
   const projectPaths = await getProjectPathsForNugetConversion(context, node);
@@ -236,6 +238,7 @@ export async function switchToDotnetProject(context: IActionContext, node?: vsco
   );
 
   await finalizeConvertedProjectFiles(node);
+  await removeLocalAppSettings(context, node.fsPath, [customCodeDotNetVersionSettingKey]);
   await updateBuildFile(context, node, dotnetVersion, isCodeful);
   if (useBinaries && dotnetLocalVersion) {
     await createGlobalJsonFile(dotnetLocalVersion, node.fsPath);
