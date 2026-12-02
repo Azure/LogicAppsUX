@@ -16,7 +16,7 @@ import type { ICalloutContentStyles, PivotItem } from '@fluentui/react';
 import { DirectionalHint, Callout } from '@fluentui/react';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { $getSelection, type LexicalEditor, type NodeKey } from 'lexical';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { escapeString, guid, LOCAL_STORAGE_KEYS, TOKEN_PICKER_OUTPUT_SECTIONS, TokenType } from '@microsoft/logic-apps-shared';
 import {
@@ -111,6 +111,15 @@ export function TokenPicker({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const expressionEditorRef = useRef<CodeMirrorEditorRef | null>(null);
   const searchBoxRef = useRef<HTMLInputElement | null>(null);
+  const latestExpressionRef = useRef<ExpressionEditorEvent>(expression);
+  latestExpressionRef.current = expression;
+  const pendingEditorFocusRef = useRef(false);
+  const pendingEditorSelectionRef = useRef<{
+    startLineNumber: number;
+    startColumn: number;
+    endLineNumber: number;
+    endColumn: number;
+  } | null>(null);
   const isExpression = initialMode === TokenPickerMode.EXPRESSION;
   const [anchorKey, setAnchorKey] = useState<NodeKey | null>(null);
   const [selectedAgentParameterToken, setSelectedAgentParameterToken] = useState<Token | null>(null);
@@ -142,17 +151,69 @@ export function TokenPicker({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const applyPendingEditorState = useCallback((editorInstance: CodeMirrorEditorRef) => {
+    if (editorInstance.getValue() !== latestExpressionRef.current.value) {
+      editorInstance.setValue(latestExpressionRef.current.value);
+    }
+    if (pendingEditorSelectionRef.current) {
+      editorInstance.setSelection(pendingEditorSelectionRef.current);
+      pendingEditorSelectionRef.current = null;
+    }
+    if (pendingEditorFocusRef.current) {
+      editorInstance.focus();
+      pendingEditorFocusRef.current = false;
+    }
+  }, []);
+
+  const handleExpressionEditorLoaded = useCallback(() => {
+    if (expressionEditorRef.current) {
+      applyPendingEditorState(expressionEditorRef.current);
+    }
+  }, [applyPendingEditorState]);
+
+  const queueExpressionInsert = useCallback((text: string, caretOffset: number) => {
+    const current = latestExpressionRef.current;
+    const selectionStart = Math.max(0, Math.min(current.selectionStart, current.value.length));
+    const selectionEnd = Math.max(selectionStart, Math.min(current.selectionEnd, current.value.length));
+    const beforeSelection = current.value.substring(0, selectionStart);
+    const afterSelection = current.value.substring(selectionEnd);
+    const newExpression = `${beforeSelection}${text}${afterSelection}`;
+    const newSelection = Math.max(0, beforeSelection.length + text.length + caretOffset);
+    const nextState: ExpressionEditorEvent = {
+      value: newExpression,
+      selectionStart: newSelection,
+      selectionEnd: newSelection,
+    };
+    latestExpressionRef.current = nextState;
+
+    const linesBeforeCaret = newExpression.slice(0, newSelection).split('\n');
+    const lineNumber = linesBeforeCaret.length;
+    const column = linesBeforeCaret[linesBeforeCaret.length - 1].length + 1;
+    pendingEditorSelectionRef.current = {
+      startLineNumber: lineNumber,
+      startColumn: column,
+      endLineNumber: lineNumber,
+      endColumn: column,
+    };
+    pendingEditorFocusRef.current = true;
+    setExpression(nextState);
+  }, []);
+
   useEffect(() => {
     if (isExpression) {
-      setTimeout(() => {
-        expressionEditorRef.current?.focus();
+      pendingEditorFocusRef.current = true;
+      const timer = setTimeout(() => {
+        if (expressionEditorRef.current && pendingEditorFocusRef.current) {
+          applyPendingEditorState(expressionEditorRef.current);
+        }
       }, 300);
-    } else {
-      setTimeout(() => {
-        searchBoxRef.current?.focus();
-      }, 0);
+      return () => clearTimeout(timer);
     }
-  }, [isExpression]);
+    const timer = setTimeout(() => {
+      searchBoxRef.current?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [applyPendingEditorState, isExpression]);
 
   useEffect(() => {
     editor?.getEditorState().read(() => {
@@ -177,18 +238,30 @@ export function TokenPicker({
 
   const handleInitializeExpression = (s: string, n: NodeKey) => {
     const escapedString = escapeString(s);
-    setExpression({ value: escapedString, selectionStart: 0, selectionEnd: 0 });
+    const nextExpression: ExpressionEditorEvent = {
+      value: escapedString,
+      selectionStart: escapedString.length,
+      selectionEnd: escapedString.length,
+    };
+    const lines = escapedString.split('\n');
+    const lineNumber = lines.length;
+    const column = lines[lines.length - 1].length + 1;
+    latestExpressionRef.current = nextExpression;
+    pendingEditorSelectionRef.current = {
+      startLineNumber: lineNumber,
+      startColumn: column,
+      endLineNumber: lineNumber,
+      endColumn: column,
+    };
+    pendingEditorFocusRef.current = true;
+    setExpression(nextExpression);
     setSelectedMode(TokenPickerMode.EXPRESSION);
     setNodeToBeUpdated(n);
 
     setTimeout(() => {
-      expressionEditorRef.current?.setSelection({
-        startLineNumber: 1,
-        startColumn: escapedString.length + 1,
-        endLineNumber: 1,
-        endColumn: escapedString.length + 1,
-      });
-      expressionEditorRef.current?.focus();
+      if (expressionEditorRef.current) {
+        applyPendingEditorState(expressionEditorRef.current);
+      }
     }, 100);
   };
 
@@ -205,6 +278,7 @@ export function TokenPicker({
   };
 
   const onExpressionEditorBlur = (e: ExpressionEditorEvent): void => {
+    latestExpressionRef.current = e;
     setExpression(e);
   };
 
@@ -224,8 +298,18 @@ export function TokenPicker({
   };
 
   const pasteLastUsedExpression = () => {
-    setExpression({ ...expression, value: window.localStorage.getItem(LOCAL_STORAGE_KEYS.TOKEN_PICKER_EXPRESSION) ?? expression.value });
-    expressionEditorRef.current?.focus();
+    const value = window.localStorage.getItem(LOCAL_STORAGE_KEYS.TOKEN_PICKER_EXPRESSION) ?? expression.value;
+    const nextExpression: ExpressionEditorEvent = {
+      value,
+      selectionStart: value.length,
+      selectionEnd: value.length,
+    };
+    latestExpressionRef.current = nextExpression;
+    pendingEditorFocusRef.current = true;
+    setExpression(nextExpression);
+    if (expressionEditorRef.current) {
+      applyPendingEditorState(expressionEditorRef.current);
+    }
   };
 
   const tokenPickerSearchPlaceHolderText = intl.formatMessage({
@@ -364,6 +448,7 @@ export function TokenPicker({
                       initialValue={expression.value}
                       editorRef={expressionEditorRef}
                       onBlur={onExpressionEditorBlur}
+                      onEditorLoaded={handleExpressionEditorLoaded}
                       isDragging={isDraggingExpressionEditor}
                       dragDistance={expressionEditorDragDistance}
                       setIsDragging={setIsDraggingExpressionEditor}
@@ -395,6 +480,7 @@ export function TokenPicker({
                   fullScreen={fullScreen}
                   expression={expression}
                   setExpression={setExpression}
+                  queueExpressionInsert={queueExpressionInsert}
                   getValueSegmentFromToken={getValueSegmentFromToken}
                   tokenClickedCallback={tokenClickedCallback}
                   noDynamicContent={

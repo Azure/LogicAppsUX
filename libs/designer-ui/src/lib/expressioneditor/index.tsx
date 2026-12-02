@@ -37,6 +37,7 @@ export interface ExpressionEditorProps {
   setIsDragging: (isDragging: boolean) => void;
   setExpressionEditorError: (error: string) => void;
   onFocus?: () => void;
+  onEditorLoaded?: () => void;
   onContentChanged?(e: EditorContentChangedEventArgs): void;
   isReadOnly?: boolean;
 }
@@ -50,6 +51,7 @@ export function ExpressionEditor({
   setCurrentHeight,
   onBlur,
   onFocus,
+  onEditorLoaded,
   setIsDragging,
   setExpressionEditorError,
   onContentChanged,
@@ -146,6 +148,7 @@ export function ExpressionEditor({
           contextMenu={false}
           onBlur={handleBlur}
           onFocus={onFocus}
+          onEditorLoaded={onEditorLoaded}
           onContentChanged={handleContentChanged}
           onCursorPositionChanged={handleCursorPositionChanged}
           width={'100%'}

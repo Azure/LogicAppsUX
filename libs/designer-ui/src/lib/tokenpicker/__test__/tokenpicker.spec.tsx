@@ -1,0 +1,216 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { LexicalComposer } from '@lexical/react/LexicalComposer';
+import { InitLoggerService, LOCAL_STORAGE_KEYS, TokenType, type ParameterInfo, type TokenGroup } from '@microsoft/logic-apps-shared';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+import { IntlProvider } from 'react-intl';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CodeMirrorEditorRef } from '../../editor/monaco';
+import { TokenNode } from '../../editor/base/nodes/tokenNode';
+import { ValueSegmentType } from '../../editor';
+import { TokenPicker, TokenPickerMode } from '../index';
+
+let latestMockEditorProps: {
+  editorRef?: React.MutableRefObject<CodeMirrorEditorRef | null>;
+  onEditorLoaded?: () => void;
+  initialValue: string;
+} | null = null;
+
+vi.mock('../../expressioneditor', () => ({
+  ExpressionEditor: (props: {
+    editorRef?: React.MutableRefObject<CodeMirrorEditorRef | null>;
+    onEditorLoaded?: () => void;
+    initialValue: string;
+  }) => {
+    latestMockEditorProps = props;
+    return <div data-testid="mock-expression-editor">{props.initialValue}</div>;
+  },
+}));
+
+vi.mock('@fluentui/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@fluentui/react')>();
+  return {
+    ...actual,
+    Callout: ({ children }: { children?: React.ReactNode }) => <div data-testid="mock-callout">{children}</div>,
+  };
+});
+
+const createMockCodeMirrorRef = (initial = '') => {
+  let currentValue = initial;
+  const mockRef: CodeMirrorEditorRef = {
+    getValue: vi.fn(() => currentValue),
+    getModel: vi.fn(() => ({ getValue: () => currentValue })),
+    setValue: vi.fn((text: string) => {
+      currentValue = text;
+    }),
+    getSelection: vi.fn(() => null),
+    setSelection: vi.fn(),
+    getPosition: vi.fn(() => ({ lineNumber: 1, column: currentValue.length + 1 })),
+    executeEdits: vi.fn(),
+    focus: vi.fn(),
+    layout: vi.fn(),
+    getScrollHeight: vi.fn(() => 0),
+    getScrollTop: vi.fn(() => 0),
+    setScrollTop: vi.fn(),
+    getDomNode: vi.fn(() => null),
+    getView: vi.fn(() => null),
+  };
+  return mockRef;
+};
+
+const expressionGroup: TokenGroup[] = [
+  {
+    id: 'string',
+    label: 'String functions',
+    tokens: [
+      {
+        key: 'concat',
+        brandColor: '#0078d4',
+        title: 'concat',
+        name: 'concat',
+        type: 'string',
+        description: 'Combines two or more strings',
+        tokenType: TokenType.FX,
+        outputInfo: { type: 'string', isSecure: false },
+      },
+    ],
+  },
+];
+
+const tokenGroup: TokenGroup[] = [
+  {
+    id: 'outputs',
+    label: 'Trigger outputs',
+    tokens: [
+      {
+        key: 'body',
+        brandColor: '#0078d4',
+        title: 'Body',
+        name: 'body',
+        type: 'string',
+        description: 'Trigger body',
+        tokenType: TokenType.OUTPUTS,
+        outputInfo: { type: 'string', isSecure: false },
+      },
+    ],
+  },
+];
+
+const baseParameter: ParameterInfo = {
+  id: 'param-1',
+  info: {},
+  label: 'Test',
+  parameterKey: 'inputs.$.test',
+  parameterName: 'test',
+  required: false,
+  type: 'string',
+  value: [],
+};
+
+const renderTokenPicker = (mode: TokenPickerMode = TokenPickerMode.EXPRESSION) =>
+  render(
+    <IntlProvider locale="en" defaultLocale="en">
+      <LexicalComposer initialConfig={{ namespace: 'tokenpicker-test', nodes: [TokenNode], onError: () => {} }}>
+        <TokenPicker
+          editorId="test-editor"
+          labelId="test-label"
+          initialMode={mode}
+          parameter={baseParameter}
+          expressionGroup={expressionGroup}
+          tokenGroup={tokenGroup}
+          getValueSegmentFromToken={async (token) => ({
+            id: 'seg-1',
+            type: ValueSegmentType.TOKEN,
+            value: `triggerBody()?['${token.key}']`,
+            token,
+          })}
+        />
+      </LexicalComposer>
+    </IntlProvider>
+  );
+
+describe('ui/tokenpicker lazy ExpressionEditor deferral', () => {
+  beforeAll(() => {
+    InitLoggerService([]);
+  });
+
+  beforeEach(() => {
+    latestMockEditorProps = null;
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('focuses the expression editor when it loads after the initial 300ms timer', () => {
+    vi.useFakeTimers();
+    try {
+      renderTokenPicker(TokenPickerMode.EXPRESSION);
+
+      // Simulate the 300ms timer firing before the lazy editor chunk finishes loading
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+
+      const mockRef = createMockCodeMirrorRef('');
+      expect(latestMockEditorProps?.editorRef).toBeDefined();
+      act(() => {
+        if (latestMockEditorProps?.editorRef) {
+          latestMockEditorProps.editorRef.current = mockRef;
+        }
+        latestMockEditorProps?.onEditorLoaded?.();
+      });
+
+      expect(mockRef.focus).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('queues expression function clicks before editor mount and applies value, caret selection, and focus on load', () => {
+    renderTokenPicker(TokenPickerMode.EXPRESSION);
+
+    // Click the 'concat' expression option before expressionEditorRef.current is attached
+    const concatButton = screen.getByRole('button', { name: /concat/i });
+    fireEvent.click(concatButton);
+
+    const mockRef = createMockCodeMirrorRef('');
+    act(() => {
+      if (latestMockEditorProps?.editorRef) {
+        latestMockEditorProps.editorRef.current = mockRef;
+      }
+      latestMockEditorProps?.onEditorLoaded?.();
+    });
+
+    expect(mockRef.setValue).toHaveBeenCalledWith('concat()');
+    expect(mockRef.setSelection).toHaveBeenCalledWith({
+      startLineNumber: 1,
+      startColumn: 8, // caret placed inside concat(|)
+      endLineNumber: 1,
+      endColumn: 8,
+    });
+    expect(mockRef.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('queues pasted last-used expression before editor mount and applies value and focus on load', () => {
+    window.localStorage.setItem(LOCAL_STORAGE_KEYS.TOKEN_PICKER_EXPRESSION, "toLower('HELLO')");
+    renderTokenPicker(TokenPickerMode.EXPRESSION);
+
+    const pasteButton = screen.getByRole('button', { name: /paste/i });
+    fireEvent.click(pasteButton);
+
+    const mockRef = createMockCodeMirrorRef('');
+    act(() => {
+      if (latestMockEditorProps?.editorRef) {
+        latestMockEditorProps.editorRef.current = mockRef;
+      }
+      latestMockEditorProps?.onEditorLoaded?.();
+    });
+
+    expect(mockRef.setValue).toHaveBeenCalledWith("toLower('HELLO')");
+    expect(mockRef.focus).toHaveBeenCalledTimes(1);
+  });
+});

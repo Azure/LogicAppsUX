@@ -37,6 +37,7 @@ export const TokenPickerOptions = ({
   expressionEditorRef,
   expression,
   setExpression,
+  queueExpressionInsert,
   setTokenLength,
   getValueSegmentFromToken,
   tokenClickedCallback,
@@ -146,6 +147,8 @@ export const TokenPickerOptions = ({
         });
         expressionEditorRef.current?.focus();
       });
+    } else {
+      queueExpressionInsert?.(text, caretOffset);
     }
   };
 

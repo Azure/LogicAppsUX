@@ -24,26 +24,33 @@ export const Colorizer: React.FC<ColorizerProps> = ({ ariaLabel, code, utcProps,
   const { isInverted } = useTheme();
   const elementRef = useRef<HTMLPreElement | null>(null);
   const copyText = useCallback(() => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(code).catch(() => {
-        // Ignore clipboard write rejection
-      });
-      return;
-    }
-    if (typeof document !== 'undefined') {
-      const textarea = document.createElement('textarea');
-      textarea.value = code;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      try {
-        document.execCommand('copy');
-      } catch {
-        // Ignore copy failure in non-interactive environments
+    const fallbackCopy = () => {
+      if (typeof document !== 'undefined') {
+        const textarea = document.createElement('textarea');
+        textarea.value = code;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        try {
+          textarea.select();
+          document.execCommand('copy');
+        } catch {
+          // Ignore copy failure in non-interactive environments
+        } finally {
+          document.body.removeChild(textarea);
+        }
       }
-      document.body.removeChild(textarea);
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        Promise.resolve(navigator.clipboard.writeText(code)).catch(fallbackCopy);
+        return;
+      } catch {
+        // Fall through to execCommand fallback
+      }
     }
+    fallbackCopy();
   }, [code]);
   const intl = useIntl();
 

@@ -104,6 +104,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
     const viewRef = useRef<EditorView | null>(null);
     const mergeViewRef = useRef<MergeView | null>(null);
     const isInitializedRef = useRef(false);
+    const onEditorLoadedRef = useRef(onEditorLoaded);
+    onEditorLoadedRef.current = onEditorLoaded;
     const { themeCompartment, languageCompartment, readOnlyCompartment, keybindingsCompartment } = useMemo(
       () => ({
         themeCompartment: new Compartment(),
@@ -303,7 +305,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
         mergeViewRef.current = mergeView;
         viewRef.current = mergeView.b;
         onEditorRef?.(editorRef);
-        onEditorLoaded?.();
+        onEditorLoadedRef.current?.();
 
         return () => {
           mergeView.destroy();
@@ -325,7 +327,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
 
       viewRef.current = view;
       onEditorRef?.(editorRef);
-      onEditorLoaded?.();
+      onEditorLoadedRef.current?.();
 
       return () => {
         view.destroy();

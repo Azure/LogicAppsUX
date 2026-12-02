@@ -61,4 +61,49 @@ describe('lib/colorizer', () => {
     expect(writeText).toHaveBeenCalledWith('12:00');
     expect(await screen.findByText('12:00')).toBeTruthy();
   });
+
+  it('should fall back to document.execCommand when navigator.clipboard.writeText rejects', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('Permission denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const originalExecCommand = document.execCommand;
+    const execCommand = vi.fn().mockReturnValue(true);
+    document.execCommand = execCommand;
+
+    try {
+      renderColorizer(minimal);
+      const copyButton = screen.getByRole('button', { name: "Copy the value of 'start time' to the clipboard" });
+      fireEvent.click(copyButton);
+
+      await waitFor(() => {
+        expect(execCommand).toHaveBeenCalledWith('copy');
+      });
+      expect(document.querySelector('textarea')).toBeNull();
+    } finally {
+      document.execCommand = originalExecCommand;
+    }
+  });
+
+  it('should fall back to document.execCommand when navigator.clipboard is unavailable', () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+    const originalExecCommand = document.execCommand;
+    const execCommand = vi.fn().mockReturnValue(true);
+    document.execCommand = execCommand;
+
+    try {
+      renderColorizer(minimal);
+      const copyButton = screen.getByRole('button', { name: "Copy the value of 'start time' to the clipboard" });
+      fireEvent.click(copyButton);
+
+      expect(execCommand).toHaveBeenCalledWith('copy');
+      expect(document.querySelector('textarea')).toBeNull();
+    } finally {
+      document.execCommand = originalExecCommand;
+    }
+  });
 });
