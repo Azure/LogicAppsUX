@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as vscode from 'vscode';
 import { ext } from '../../../../../../extensionVariables';
 import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
+import { UserCancelledError } from '@microsoft/vscode-azext-utils';
 import path from 'path';
 
 const mocks = vi.hoisted(() => {
@@ -189,6 +190,7 @@ describe('LocalCodefulOverviewPanel', () => {
     mocks.createWebviewPanel.mockReturnValue(panel);
     mocks.tryGetWebviewPanel.mockReturnValue(undefined);
     mocks.isRuntimeUp.mockResolvedValue(true);
+    mocks.launchProjectDebugger.mockResolvedValue(undefined);
     mocks.getCodefulWorkflowMetadata.mockResolvedValue({ workflowName: 'workflow-a', triggerName: 'lspManual' });
     mocks.getLogicAppProjectRoot.mockResolvedValue('D:\\project');
     mocks.getLocalSettingsJson.mockResolvedValue({ Values: {} });
@@ -336,6 +338,17 @@ describe('LocalCodefulOverviewPanel', () => {
     expect(mocks.launchProjectDebugger).toHaveBeenCalledWith(context, 'D:\\project');
     expect(initCall?.[0].data.baseUrl).toBe('http://localhost:7071/runtime/webhooks/workflow/api/management');
     expect(initCall?.[0].data.workflowPropertiesList[0].name).toBe('runtime-workflow');
+  });
+
+  it('stops initialization when debugger selection is cancelled', async () => {
+    mocks.isRuntimeUp.mockResolvedValue(false);
+    mocks.launchProjectDebugger.mockRejectedValue(new UserCancelledError('selectDebugConfig'));
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+
+    await expect(codefulPanel.create()).rejects.toBeInstanceOf(UserCancelledError);
+    expect(mocks.sendRequest).not.toHaveBeenCalled();
+    expect(mocks.createWebviewPanel).not.toHaveBeenCalled();
   });
 
   it('keeps the last workflow list while stopped and refreshes it after runtime restart', async () => {
