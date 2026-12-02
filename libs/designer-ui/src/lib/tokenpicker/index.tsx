@@ -333,8 +333,17 @@ export function TokenPicker({
       selectionStart: value.length,
       selectionEnd: value.length,
     };
+    const lines = value.split('\n');
+    const lineNumber = lines.length;
+    const column = lines[lines.length - 1].length + 1;
     latestExpressionRef.current = nextExpression;
     pendingEditorValueRef.current = value;
+    pendingEditorSelectionRef.current = {
+      startLineNumber: lineNumber,
+      startColumn: column,
+      endLineNumber: lineNumber,
+      endColumn: column,
+    };
     pendingEditorFocusRef.current = true;
     setExpression(nextExpression);
     if (expressionEditorRef.current) {

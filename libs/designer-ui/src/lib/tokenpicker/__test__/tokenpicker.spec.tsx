@@ -208,9 +208,14 @@ describe('ui/tokenpicker lazy ExpressionEditor deferral', () => {
     expect(mockRef.focus).toHaveBeenCalledTimes(1);
   });
 
-  it('queues pasted last-used expression before editor mount and applies value and focus on load', () => {
-    window.localStorage.setItem(LOCAL_STORAGE_KEYS.TOKEN_PICKER_EXPRESSION, "toLower('HELLO')");
+  it('queues pasted last-used expression before editor mount and applies value, caret at end, and focus on load', () => {
+    const pastedExpression = "toLower('HELLO')";
+    window.localStorage.setItem(LOCAL_STORAGE_KEYS.TOKEN_PICKER_EXPRESSION, pastedExpression);
     renderTokenPicker(TokenPickerMode.EXPRESSION);
+
+    // Queue a function insert first so a buffered caret selection exists before pasting
+    const concatButton = screen.getByRole('button', { name: /concat/i });
+    fireEvent.click(concatButton);
 
     const pasteButton = screen.getByRole('button', { name: /paste/i });
     fireEvent.click(pasteButton);
@@ -223,7 +228,13 @@ describe('ui/tokenpicker lazy ExpressionEditor deferral', () => {
       latestMockEditorProps?.onEditorLoaded?.();
     });
 
-    expect(mockRef.setValue).toHaveBeenCalledWith("toLower('HELLO')");
+    expect(mockRef.setValue).toHaveBeenCalledWith(pastedExpression);
+    expect(mockRef.setSelection).toHaveBeenCalledWith({
+      startLineNumber: 1,
+      startColumn: pastedExpression.length + 1,
+      endLineNumber: 1,
+      endColumn: pastedExpression.length + 1,
+    });
     expect(mockRef.focus).toHaveBeenCalledTimes(1);
   });
 
