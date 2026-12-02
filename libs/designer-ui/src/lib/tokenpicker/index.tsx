@@ -217,6 +217,10 @@ export function TokenPicker({
   useEffect(() => {
     if (isExpression) {
       pendingEditorFocusRef.current = true;
+      if (expressionEditorRef.current) {
+        applyPendingEditorState(expressionEditorRef.current);
+        return;
+      }
       const timer = setTimeout(() => {
         if (expressionEditorRef.current && pendingEditorFocusRef.current) {
           applyPendingEditorState(expressionEditorRef.current);
@@ -276,6 +280,11 @@ export function TokenPicker({
 
     if (initExpressionTimerRef.current) {
       clearTimeout(initExpressionTimerRef.current);
+      initExpressionTimerRef.current = null;
+    }
+    if (expressionEditorRef.current) {
+      applyPendingEditorState(expressionEditorRef.current);
+      return;
     }
     initExpressionTimerRef.current = setTimeout(() => {
       initExpressionTimerRef.current = null;

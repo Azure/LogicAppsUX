@@ -362,6 +362,23 @@ describe('RunHistoryPanel', () => {
       expect(screen.getAllByPlaceholderText('Select date')).toHaveLength(2);
       expect(screen.getAllByPlaceholderText('Select time')).toHaveLength(2);
     });
+
+    it('should preserve literal years (including years < 100 and 3-digit years) in custom date inputs', () => {
+      renderPanel();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle filters' }));
+      const dropdowns = screen.getAllByRole('combobox');
+      fireEvent.click(dropdowns[dropdowns.length - 1]);
+      fireEvent.click(screen.getByText('Custom range'));
+
+      const [startDateInput] = screen.getAllByPlaceholderText('Select date') as HTMLInputElement[];
+
+      fireEvent.change(startDateInput, { target: { value: '0002-12-02' } });
+      expect(startDateInput.value).toBe('0002-12-02');
+
+      fireEvent.change(startDateInput, { target: { value: '0202-12-02' } });
+      expect(startDateInput.value).toBe('0202-12-02');
+    });
   });
 
   // ──────────────────────────────────────────────────────────

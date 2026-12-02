@@ -17,7 +17,7 @@ import { wrapSelectedNodesInScope } from '../../../core/actions/bjsworkflow/wrap
 import { copyOperations, cutOperations } from '../../../core/actions/bjsworkflow/copypaste';
 import { CopyTooltip } from '../../common/DesignerContextualMenu/CopyTooltip';
 import { useMultiSelectPanelStyles } from './multiSelectPanel.styles';
-import { WorkflowExtractionAction } from './workflowExtraction';
+import { WorkflowExtractionAction } from './workflowExtractionAction';
 
 const MultiSelectTag = ({ nodeId }: { nodeId: string }): JSX.Element => {
   const styles = useMultiSelectPanelStyles();

@@ -198,7 +198,7 @@ vi.mock('../../EdgeContextualMenu/customMenu', () => ({
   CustomMenu: ({ item }: { item: { text?: string } }) => <div data-testid="custom-menu-item">{item.text}</div>,
 }));
 
-vi.mock('../../../panel/multiSelectPanel/workflowExtraction', () => ({
+vi.mock('../../../panel/multiSelectPanel/workflowExtractionAction', () => ({
   WorkflowExtractionAction: ({ onClick, variant }: { onClick: () => void; variant: string }) => (
     <button type="button" data-testid="workflow-extraction-action" data-variant={variant} onClick={onClick}>
       Extract to new workflow

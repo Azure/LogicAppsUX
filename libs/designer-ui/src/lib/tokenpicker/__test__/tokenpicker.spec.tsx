@@ -276,4 +276,59 @@ describe('ui/tokenpicker lazy ExpressionEditor deferral', () => {
       vi.useRealTimers();
     }
   });
+
+  it('consumes initialization immediately when editor is already ready before INITIALIZE_TOKENPICKER_EXPRESSION', () => {
+    vi.useFakeTimers();
+    try {
+      renderTokenPicker(TokenPickerMode.EXPRESSION);
+      expect(capturedLexicalEditor).not.toBeNull();
+
+      // Cached editor mounts and fires onEditorLoaded before the next animation frame dispatches init
+      const mockRef = createMockCodeMirrorRef('');
+      act(() => {
+        if (latestMockEditorProps?.editorRef) {
+          latestMockEditorProps.editorRef.current = mockRef;
+        }
+        latestMockEditorProps?.onEditorLoaded?.();
+      });
+
+      (mockRef.setValue as ReturnType<typeof vi.fn>).mockClear();
+      (mockRef.focus as ReturnType<typeof vi.fn>).mockClear();
+
+      act(() => {
+        capturedLexicalEditor?.dispatchCommand(INITIALIZE_TOKENPICKER_EXPRESSION, {
+          nodeKey: 'node-2',
+          token: {
+            key: 'expr-2',
+            brandColor: '#0078d4',
+            title: "concat('x')",
+            name: "concat('x')",
+            type: 'string',
+            tokenType: TokenType.FX,
+            value: "concat('x')",
+          },
+        });
+      });
+
+      // Applied synchronously before any timers advance
+      expect(mockRef.setValue).toHaveBeenCalledTimes(1);
+      expect(mockRef.setValue).toHaveBeenCalledWith("concat('x')");
+      expect(mockRef.focus).toHaveBeenCalledTimes(1);
+
+      // Intervening user edit before 100ms must not be overwritten when timers elapse
+      mockRef.setValue("concat('x', 'y')");
+      (mockRef.setValue as ReturnType<typeof vi.fn>).mockClear();
+      (mockRef.focus as ReturnType<typeof vi.fn>).mockClear();
+
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+
+      expect(mockRef.setValue).not.toHaveBeenCalled();
+      expect(mockRef.focus).not.toHaveBeenCalled();
+      expect(mockRef.getValue()).toBe("concat('x', 'y')");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

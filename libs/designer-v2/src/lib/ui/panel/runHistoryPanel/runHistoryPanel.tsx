@@ -81,7 +81,7 @@ const formatDateInputValue = (date: Date | null): string => {
   if (!date) {
     return '';
   }
-  const year = date.getFullYear();
+  const year = String(date.getFullYear()).padStart(4, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
@@ -207,7 +207,8 @@ export const RunHistoryPanel = () => {
         }
         const [year, month, day] = parts;
         setter((prev) => {
-          const updated = new Date(year, month - 1, day);
+          const updated = new Date(0);
+          updated.setFullYear(year, month - 1, day);
           if (prev) {
             updated.setHours(prev.getHours(), prev.getMinutes(), 0, 0);
           } else {
