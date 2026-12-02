@@ -25,7 +25,7 @@ jobs:
   preflight:
     # Enforce default-branch ref for both pull_request_target (PRs targeting main) and
     # workflow_dispatch so non-main/backport PRs skip cleanly before entering the
-    # main-restricted `pr-explainer` Environment.
+    # main-restricted `PR-CI` Environment.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -137,7 +137,7 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.eligible == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: pr-explainer
+    environment: PR-CI
     permissions:
       contents: read
       pull-requests: write

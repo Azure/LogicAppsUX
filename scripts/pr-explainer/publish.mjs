@@ -190,7 +190,7 @@ export function evaluateEligibility({
   }
 
   // Enforce default-branch base ref for pull_request_target so non-main/backport PRs
-  // skip cleanly before entering the main-restricted `pr-explainer` Environment.
+  // skip cleanly before entering the main-restricted `PR-CI` Environment.
   if (eventName === 'pull_request_target') {
     const baseBranchRef = typeof pr.base?.ref === 'string' && pr.base.ref.length > 0 ? pr.base.ref : null;
     if (baseBranchRef !== null && baseBranchRef !== 'main') {
