@@ -1,5 +1,24 @@
 @import (reference) "../variables.less";
 
+// Wide enough for the longest operator label ("not starts with") so operators never truncate.
+@querybuilder-operator-min-width: 116px;
+// Leaves room for a token's icon, delete button and several characters of its name.
+@querybuilder-operand-min-width: 96px;
+
+// Panels clip horizontal overflow, so very deep nesting in a narrow panel scrolls here instead.
+.msla-querybuilder-container {
+  overflow-x: auto;
+
+  // Keep the scrollbar visible (macOS hides overlay scrollbars) so off-screen controls are discoverable.
+  &::-webkit-scrollbar {
+    height: 8px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background-color: rgba(128, 128, 128, 0.5);
+    border-radius: 4px;
+  }
+}
+
 .msla-querybuilder-group-dropdown-container {
   width: 70px;
 }
@@ -21,10 +40,26 @@
     padding: 0 20px 0px 10px;
   }
   .msla-querybuilder-row-content {
+    flex: 1;
     width: 100%;
-    display: grid;
-    grid-template-columns: 1.5fr 1fr 1.5fr;
+    // Operand, operator, operand share the row 1.5 : 1 : 1.5. Fixed minimums (instead of
+    // content-based ones) keep long tokens from squeezing the operator; when a row is too narrow
+    // for all three minimums, the second operand wraps onto its own line instead of shrinking.
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 4px;
     align-items: center;
+    > * {
+      flex: 1.5 1 0;
+      min-width: @querybuilder-operand-min-width;
+      // Ignore token/label text when sizing, so only the minimums above (not long token names)
+      // set how wide a row, and therefore its group, needs to be.
+      contain: inline-size;
+    }
+    > .msla-querybuilder-row-dropdown-container {
+      flex: 1 1 0;
+      min-width: @querybuilder-operator-min-width;
+    }
     .msla-querybuilder-row-value-input {
       width: 100%;
       border-radius: 2px;
@@ -38,7 +73,6 @@
         min-height: 24px;
         line-height: 20px;
         padding-inline-start: 6px;
-        padding-inline-end: 15px;
         border-radius: 4px;
         &.readonly {
           background-color: rgba(128, 128, 128, 0.1);
@@ -62,6 +96,15 @@
         p {
           padding-top: 2px;
           margin: 0;
+          // Mirror the editor's 6px start padding on the end side. The shared editor sets an inline
+          // padding-inline-end on .editor-input, so the spacing lives on the paragraph instead.
+          margin-inline-end: 6px;
+          // Include token padding and its 2px side margins in its width so a truncated token stays
+          // inside the operand box. Nested under `p` to outrank the panel's `* { max-width: 100% }`.
+          .msla-token-wrapper {
+            box-sizing: border-box;
+            max-width: calc(100% - 4px);
+          }
         }
       }
       .editor-placeholder {
@@ -69,6 +112,7 @@
         overflow: hidden;
         position: absolute;
         text-overflow: ellipsis;
+        white-space: nowrap;
         margin-top: -23px;
         margin-left: 7px;
         font-size: 12px;
@@ -79,15 +123,25 @@
     }
     .msla-querybuilder-row-dropdown-container {
       border-radius: 4px;
+      // The shared dropdown's flexible-width wrapper clips its overflow, which cuts off the
+      // combobox's top border; the column minimum already keeps it from overflowing the row.
+      > div {
+        overflow: visible;
+      }
     }
   }
 }
 
+// Groups fill the available width (and grow with the panel) instead of using a fixed width.
+// Panel content caps every descendant at `max-width: 100%`; an explicit `min-width: min-content`
+// on each group wins over that cap, so the group (and its background) grows to fit nested content
+// that needs more room instead of letting it spill past the group's edge.
 .msla-querybuilder-group-container {
   border-left: 1px solid @brandColor;
   margin-left: 35px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  min-width: min-content;
 
   &.firstGroup {
     margin-left: 0px;
@@ -103,28 +157,26 @@
     min-height: 125px;
     background-color: @scopev2-background-color;
     display: inherit;
+    flex: 1;
     align-items: center;
-    min-width: 550px;
     position: relative;
     margin: 5px 0px;
     border-radius: 2px;
 
     &.collapsed {
-      min-width: 0px;
+      flex: none;
       width: 130px;
       min-height: 50px;
       margin: 0px;
-      margin-right: 320px;
     }
 
     &.firstGroup {
-      width: 550px;
       background-color: inherit;
     }
 
     .msla-querybuilder-row-section {
       display: block;
-      width: 550px;
+      flex: 1;
     }
 
     .msla-querybuilder-group-checkbox {

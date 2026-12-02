@@ -10,7 +10,7 @@ import {
 import { getReactQueryClient } from '../ReactQueryProvider';
 import { isRunError } from '@microsoft/designer-ui';
 import constants from '../../common/constants';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { nanoid } from '@reduxjs/toolkit';
 import isEqual from 'lodash.isequal';
 
@@ -322,9 +322,21 @@ export const getNodeRepetitions = async (nodeId: string, runId: string, noCache 
   );
 };
 
-export const useScopeFailedRepetitions = (normalizedType: string, nodeId: string, runId: string | undefined) => {
+type FailedScopeRepetition = { properties?: Pick<LogicAppsV2.WorkflowRunAction, 'repetitionIndexes'> };
+
+export const useScopeFailedRepetitions = (
+  normalizedType: string,
+  nodeId: string,
+  runId: string | undefined,
+  parentRunIndexes?: Readonly<Record<string, number>>
+) => {
+  const selectFailures = useCallback(
+    (repetitions: FailedScopeRepetition[]) => parseFailedRepetitions(repetitions, nodeId, parentRunIndexes),
+    [nodeId, parentRunIndexes]
+  );
   return useQuery(
-    [runsQueriesKeys.useScopeFailedRepetitions, { nodeId, runId }],
+    // The cache now stores coordinates rather than flattened indices, so it must not reuse older persisted results.
+    [runsQueriesKeys.useScopeFailedRepetitions, { nodeId, runId }, 'coordinates'],
     async () => {
       let failedRunRepetitions: LogicAppsV2.RunRepetition[] = [];
       try {
@@ -341,10 +353,12 @@ export const useScopeFailedRepetitions = (normalizedType: string, nodeId: string
         failedRunRepetitions = [];
       }
 
-      return parseFailedRepetitions(failedRunRepetitions, nodeId);
+      // Cache only coordinates, not run payloads or links; observers select their own parent iteration.
+      return failedRunRepetitions.map(({ properties }) => ({ properties: { repetitionIndexes: properties?.repetitionIndexes } }));
     },
     {
       ...queryOpts,
+      select: selectFailures,
       enabled: Boolean(runId) && (normalizedType === constants.NODE.TYPE.FOREACH || normalizedType === constants.NODE.TYPE.UNTIL),
     }
   );
@@ -548,17 +562,30 @@ export const useAgentChatInvokeUri = (isMonitoringView: boolean, isAgenticWorkfl
   );
 };
 
-export const parseFailedRepetitions = (failedRunRepetitions: LogicAppsV2.RunRepetition[], nodeId: string): number[] => {
+export const parseFailedRepetitions = (
+  failedRunRepetitions: readonly FailedScopeRepetition[],
+  nodeId: string,
+  parentRunIndexes: Readonly<Record<string, number>> = {}
+): number[] => {
   // Early return for empty input
   if (!failedRunRepetitions?.length) {
     return [];
   }
 
   // Extract and filter valid indices in a single pass
+  const parentIndexes = Object.entries(parentRunIndexes);
   const failedIndices = failedRunRepetitions
     .map((repetition) => {
-      // Use optional chaining for safer property access
-      const scopeObject = repetition.properties?.repetitionIndexes?.find((item) => item.scopeName === nodeId);
+      const indexes = repetition.properties?.repetitionIndexes;
+      // A failure without every selected parent coordinate cannot safely identify this nested iteration.
+      if (
+        !parentIndexes.every(([scopeName, itemIndex]) =>
+          indexes?.some((item) => item.scopeName === scopeName && item.itemIndex === itemIndex)
+        )
+      ) {
+        return undefined;
+      }
+      const scopeObject = indexes?.find((item) => item.scopeName === nodeId);
 
       // Return the itemIndex if found, otherwise undefined
       return scopeObject?.itemIndex;
