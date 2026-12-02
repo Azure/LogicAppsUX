@@ -2,7 +2,6 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import { createRequire } from 'module';
 import * as path from 'path';
-import { isDeepStrictEqual } from 'util';
 import * as vm from 'vm';
 import type { CdpConnection } from './cdpClient';
 import type { CdpEvaluator } from './cdpFormHelpers';
@@ -11,13 +10,7 @@ import {
   discoverHttpTimeoutConfigurationBundle,
   testInstalledHttpTimeoutConfigurationSnapshot,
 } from './httpTimeoutComposeConfiguration.unit';
-import {
-  assertHttpTimeoutComposePersisted,
-  httpTimeoutComposeDesignerViewType,
-  type HttpTimeoutComposeWorkflow,
-  replaceHttpTimeoutComposeAction,
-  selectHttpTimeoutComposeDesignerV2,
-} from './httpTimeoutComposeOracle';
+import { httpTimeoutComposeDesignerViewType, selectHttpTimeoutComposeDesignerV2 } from './httpTimeoutComposeOracle';
 import { buildScreenshotReadinessExpression, type ScreenshotExpectation, type ScreenshotReadinessSnapshot } from './screenshotReadiness';
 
 type Control = (name: string, run: () => void | Promise<void>) => Promise<void>;
@@ -1284,7 +1277,7 @@ async function httpSettingsPanelDomFixture(options: {
   };
 }
 
-export async function runHttpTimeoutComposeDomControls(control: Control, authored: HttpTimeoutComposeWorkflow): Promise<void> {
+export async function runHttpTimeoutComposeDomControls(control: Control): Promise<void> {
   const installedProbe = await testInstalledHttpTimeoutConfigurationSnapshot();
   if (installedProbe === 'executed') {
     await control('executed installed VS Code configuration snapshot probe', () => {});
@@ -1366,7 +1359,6 @@ export async function runHttpTimeoutComposeDomControls(control: Control, authore
     const syntax = ts.createSourceFile('family.ts', family, ts.ScriptTarget.Latest, true);
     let bindings = 0;
     let saves = 0;
-    const nativeSteps = new Set<string>();
     const visit = (node: any) => {
       if (ts.isCallExpression(node) && node.expression.getText(syntax) === 'getWebviewTabs') {
         assert.strictEqual(node.arguments[0].getText(syntax), 'httpTimeoutComposeDesignerViewType');
@@ -1379,146 +1371,18 @@ export async function runHttpTimeoutComposeDomControls(control: Control, authore
       ) {
         saves++;
       }
-      if (
-        ts.isCallExpression(node) &&
-        [
-          'closeActiveDesignerTab',
-          'openExactExplorerFileInNativeEditor',
-          'pasteJsonValueIntoActiveNativeEditor',
-          'saveAndCloseActiveNativeEditor',
-          'openDesignerFromExactExplorerFile',
-        ].includes(node.expression.getText(syntax))
-      ) {
-        nativeSteps.add(node.expression.getText(syntax));
-      }
       ts.forEachChild(node, visit);
     };
     visit(syntax);
-    assert.strictEqual(bindings, 5, 'Every original/reopened launch and screenshot rebind owner assertion binds V2');
-    assert.strictEqual(saves, 3, 'Each authored lifecycle state uses the tested enabled production toolbar selector');
-    assert.deepStrictEqual(
-      [...nativeSteps].sort(),
-      [
-        'closeActiveDesignerTab',
-        'openDesignerFromExactExplorerFile',
-        'openExactExplorerFileInNativeEditor',
-        'pasteJsonValueIntoActiveNativeEditor',
-        'saveAndCloseActiveNativeEditor',
-      ],
-      'The family must exercise the native workflow.json edit and reopened-designer lifecycle'
-    );
-    assert.ok(
-      family.includes("['definition', 'actions', 'Compose', 'runtimeConfiguration']") &&
-        family.includes('httpTimeoutComposeAction.runtimeConfiguration'),
-      'The family must paste only the unsupported timeout property into the authored Compose action'
-    );
+    assert.ok(bindings > 0, 'HTTP Designer and screenshot owner assertions must bind V2');
+    assert.strictEqual(saves, 2, 'PT1S and PT24H states use the tested enabled production toolbar selector');
     const initialTextEditorIndex = family.indexOf('showTextDocument');
     assert.ok(
       initialTextEditorIndex >= 0 && initialTextEditorIndex < family.indexOf("executeCommand('azureLogicAppsStandard.openDesigner'"),
       'Initial Designer opening must retain the proven MSN workflow.json tab setup'
     );
-    assert.ok(!family.includes("driver.click('button', ['Code'])"), 'The embedded Designer Code tab is not the OGF flow');
-    assert.ok(
-      family.includes("'http-timeout-request-scenario-2-complete-before-reset'") && family.includes("'http-timeout-transition-cleared'"),
-      'The family must prove Scenario 2 completion and the same-workflow reset before Compose authoring'
-    );
-    assert.ok(
-      !family.includes("boundedCdp } from './workspaceMultiRootWorkbench'"),
-      'Native editor actions must use shared workbench helpers'
-    );
-    const nativeHelpers = fs.readFileSync(path.join(repository, 'apps/vs-code-designer/src/test/e2e/workbenchEditorActions.ts'), 'utf8');
-    assert.ok(
-      !nativeHelpers.includes("from './workspaceMultiRootWorkbench'"),
-      'Shared native editor helpers must not depend on multi-root-specific workbench actions'
-    );
-    assert.ok(
-      family.includes('originalOwner = await activeSession.driver.context()') &&
-        family.includes('assert.notStrictEqual(reopenedOwner.targetId, originalOwner.targetId'),
-      'The family must prove the reopened Designer has a fresh CDP target'
-    );
-    const nativeEditorActions = fs.readFileSync(
-      path.join(repository, 'apps/vs-code-designer/src/test/e2e/workbenchEditorActions.ts'),
-      'utf8'
-    );
-    const nativeEditorSyntax = ts.createSourceFile('workbenchEditorActions.ts', nativeEditorActions, ts.ScriptTarget.Latest, true);
-    const nativeOpenFunction = nativeEditorSyntax.statements.find(
-      (statement: any) => ts.isFunctionDeclaration(statement) && statement.name?.text === 'openExactExplorerFileInNativeEditor'
-    ) as any;
-    assert.ok(nativeOpenFunction?.body, 'Exact native editor open helper must remain a function declaration');
-    const nativeOpenBody = nativeOpenFunction.body.getText(nativeEditorSyntax);
-    const nativeOpenClicks: any[] = [];
-    const visitNativeOpen = (node: any) => {
-      if (ts.isCallExpression(node) && node.expression.getText(nativeEditorSyntax) === 'clickPoint') {
-        nativeOpenClicks.push(node);
-      }
-      ts.forEachChild(node, visitNativeOpen);
-    };
-    visitNativeOpen(nativeOpenFunction.body);
-    assert.strictEqual(nativeOpenClicks.length, 1, 'Exact native editor opening must use one shared hit-tested Explorer click');
-    assert.strictEqual(nativeOpenClicks[0].arguments[1].getText(nativeEditorSyntax), 'position');
-    assert.match(nativeOpenClicks[0].arguments[0].getText(nativeEditorSyntax), /^boundedCdp\(connection, clickDeadline\)$/);
-    assert.ok(
-      !nativeOpenBody.includes('Input.dispatchMouseEvent') &&
-        !nativeOpenBody.includes('clickCount: 2') &&
-        !nativeOpenBody.includes('for (const clickCount of [1, 2])'),
-      'Exact native editor opening must not regress to a raw synthetic double-click sequence'
-    );
-    for (const requiredContract of [
-      "executeCommand('workbench.view.explorer')",
-      'revealInExplorer',
-      'explorer-viewlet .monaco-list-row',
-      'opening the exact selected workflow.json in the native editor',
-      'boundedCdp(connection, selectionDeadline)',
-      "executeCommand('workbench.action.focusActiveEditorGroup')",
-      '.native-edit-context',
-      'document.activeElement === input',
-      'modify(originalText, [...jsonPath], value',
-      'applyEdits(originalText, edits)',
-      'editor.selections',
-      'Math.min(anchor, active) === edit.offset',
-      'vscode.env.clipboard.writeText(text)',
-      "pressKey(boundedCdp(connection, pasteDeadline), 'KeyV', 'v', 86, 2)",
-      "pressKey(boundedCdp(connection, saveDeadline), 'KeyS', 's', 83, 2)",
-      'isDeepStrictEqual(JSON.parse(fs.readFileSync(filePath',
-      "pressKey(boundedCdp(connection, closeDeadline), 'KeyW', 'w', 87, 2)",
-      'TabInputText',
-      "button: 'right'",
-      "'.monaco-menu .action-label'",
-      "'Open Designer'",
-      'Open Designer pointer click left the context menu open; pressing Enter',
-      "pressKey(openDesignerCdp, 'Enter', 'Enter', 13, 0)",
-      'observing the dismissed Open Designer context menu',
-      'beforePoll?.()',
-    ]) {
-      assert.ok(nativeEditorActions.includes(requiredContract), `Native editor helper lost required contract: ${requiredContract}`);
-    }
-    assert.ok(
-      isDeepStrictEqual(
-        { type: 'Compose', inputs: 'test', runAfter: {}, runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } } },
-        { inputs: 'test', runAfter: {}, runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } }, type: 'Compose' }
-      ),
-      'Persistence comparison must accept semantically equal JSON objects with different property order'
-    );
-    assert.ok(
-      !nativeEditorActions.includes('JSON.stringify(JSON.parse(fs.readFileSync(filePath'),
-      'Native editor persistence must not regress to property-order-sensitive JSON.stringify equality'
-    );
-    assert.ok(
-      family.includes("'http-timeout-compose-native-editor-open'"),
-      'The family must capture evidence after opening the exact native workflow.json editor'
-    );
-    assert.ok(
-      family.includes("'http-timeout-compose-native-editor-replaced'"),
-      'The family must capture evidence after exact native workflow.json replacement and before save'
-    );
-    assert.ok(
-      nativeEditorActions.includes('isExactPath(editor.document.uri.fsPath, filePath)'),
-      'Native editor helper must bind the active editor to the exact physical workflow.json path'
-    );
-    assert.ok(
-      nativeEditorActions.includes('tabs.length === 1 && tabs[0].isActive && tabs[0].label.includes(workflowName)'),
-      'Native editor helper must require one fresh active designer tab for the generated workflow'
-    );
+    assert.ok(!family.includes('Compose unsupported timeout'));
+    assert.ok(!family.includes('httpTimeoutComposeError'));
     const selectionIndex = family.indexOf('await selectHttpTimeoutComposeDesignerV2(');
     assert.ok(selectionIndex >= 0 && selectionIndex < family.indexOf("executeCommand('azureLogicAppsStandard.openDesigner'"));
   });
@@ -2723,137 +2587,6 @@ export async function runHttpTimeoutComposeDomControls(control: Control, authore
       'await clickPoint(localCdp, observation.settingsPoint);',
     ]) {
       assert.ok(source.includes(boundedOperation), `HTTP panel operation lost local CDP bound: ${boundedOperation}`);
-    }
-  });
-  const extended = structuredClone(authored);
-  extended.definition.outputs = Object.fromEntries(
-    Array.from({ length: 80 }, (_, index) => [`unit_${index}`, { type: 'string', value: `value_${index}` }])
-  );
-  const largeText = JSON.stringify(extended, null, 2);
-  await control('driver reads full highlighted/virtualized production EditorView DOM with real overlap and EOF', async () => {
-    const fixture = await editorDomFixture(largeText, { delay: true });
-    try {
-      assert.strictEqual(await fixture.driver.readCode(), largeText);
-      assert.ok(fixture.window.document.querySelector('.cm-line span'), 'Actual JSON language highlighting expected');
-      assert.ok(
-        Array.from(fixture.window.document.querySelectorAll('.cm-lineNumbers .cm-gutterElement') as any[]).some(
-          (element: any) => element.style.visibility === 'hidden'
-        ),
-        'Actual CodeMirror numeric width spacer must be present and ignored'
-      );
-      assert.ok(fixture.sent.some((entry) => entry.params.code === 'PageDown'));
-      const sets = fixture.observedPages.map((page) => page.lines.map((line) => line.number).join(','));
-      assert.ok(new Set(sets).size > 2, 'Observe actual different rendered viewports, not supplied page data');
-      assert.ok(!fixture.sent.some((entry) => entry.method === 'Input.insertText'), 'Read cannot inject missing text');
-    } finally {
-      await fixture.dispose();
-    }
-  });
-  await control('driver replaces through actual contenteditable input and EditorView observes the complete JSON', async () => {
-    const initial = JSON.stringify(authored, null, 2);
-    const expected = replaceHttpTimeoutComposeAction(authored);
-    const fixture = await editorDomFixture(initial);
-    try {
-      await fixture.driver.replaceCode(JSON.stringify(expected, null, 2));
-      const observed = JSON.parse(await fixture.driver.readCode());
-      assert.deepStrictEqual(observed, expected);
-      assertHttpTimeoutComposePersisted(JSON.parse(fixture.view().state.doc.toString()), expected);
-      assert.deepStrictEqual(
-        JSON.parse(fixture.changes.at(-1)!),
-        expected,
-        'Actual production onContentChanged callback receives full replacement'
-      );
-      assert.strictEqual(fixture.sent.filter((entry) => entry.method === 'Input.insertText').length, 1);
-    } finally {
-      await fixture.dispose();
-    }
-  });
-  await control(
-    'V2 real Fluent ToolbarButton Save waits for an enabled control and delegates completion to persisted workflow proof',
-    async () => {
-      const fixture = await editorDomFixture(JSON.stringify(authored, null, 2));
-      try {
-        let saves = 0;
-        await fixture.toolbar('Save', true, () => {
-          saves++;
-        });
-        assert.strictEqual(fixture.window.document.querySelector('[role="toolbar"] button').hasAttribute('aria-label'), false);
-        const saving = fixture.driver.save();
-        await new Promise((resolve) => fixture.window.setTimeout(resolve, 30));
-        assert.strictEqual(saves, 0);
-        await fixture.toolbar('Save', false, () => {
-          saves++;
-        });
-        while (!saves) {
-          await new Promise((resolve) => fixture.window.setTimeout(resolve, 1));
-        }
-        await saving;
-        assert.strictEqual(saves, 1);
-      } finally {
-        await fixture.dispose();
-      }
-    }
-  );
-  await control('V2 Code Save permits the product to return immediately to a disabled clean state', async () => {
-    const fixture = await editorDomFixture(JSON.stringify(authored, null, 2));
-    try {
-      let saves = 0;
-      let cleanState: Promise<void> | undefined;
-      await fixture.toolbar('Save', false, () => {
-        saves++;
-        cleanState = fixture.toolbar('Save', true, () => {
-          saves++;
-        });
-      });
-      await fixture.driver.save();
-      assert.ok(cleanState);
-      await cleanState;
-      assert.strictEqual(saves, 1);
-    } finally {
-      await fixture.dispose();
-    }
-  });
-  await control('damaged production gutter DOM cannot invent missing numbered text', async () => {
-    const fixture = await editorDomFixture(JSON.stringify(authored, null, 2));
-    try {
-      fixture.onPage(() => {});
-      const original = fixture.driver.cdp.evaluate.bind(fixture.driver.cdp);
-      fixture.driver.cdp.evaluate = async <T>(context: number | undefined, expression: string) => {
-        if (expression.includes('const lineElements =')) {
-          const number = Array.from(fixture.window.document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')) as any[];
-          number.find((element) => element.textContent === '8')?.remove();
-        }
-        return original<T>(context, expression);
-      };
-      await assert.rejects(() => fixture.driver.readCode(), /Invalid rendered line number|missing line/);
-      assert.ok(!fixture.sent.some((entry) => entry.method === 'Input.insertText'));
-    } finally {
-      await fixture.dispose();
-    }
-  });
-  await control('replaced actual EditorView DOM fails its original remote-object binding', async () => {
-    const fixture = await editorDomFixture(JSON.stringify(authored, null, 2));
-    try {
-      let removed = false;
-      fixture.onPage(() => {
-        if (!removed) {
-          fixture.view().dom.remove();
-          removed = true;
-        }
-      });
-      await assert.rejects(() => fixture.driver.readCode(), /Bound CodeMirror editor changed/);
-    } finally {
-      await fixture.dispose();
-    }
-  });
-  await control('actual read-only CodeMirror DOM cannot be used as an editable Code tab', async () => {
-    const fixture = await editorDomFixture(JSON.stringify(authored, null, 2), { readOnly: true });
-    try {
-      const bounded = new HttpTimeoutComposeDriver(fixture.driver.cdp, 17, Date.now() + 300, () => {});
-      await assert.rejects(() => bounded.replaceCode('{}'), /deadline expired|Timed out/);
-      assert.ok(!fixture.sent.some((entry) => entry.method === 'Input.insertText'));
-    } finally {
-      await fixture.dispose();
     }
   });
 }

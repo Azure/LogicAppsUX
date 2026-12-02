@@ -106,14 +106,14 @@ approved target; do not create resources or expand permissions. Workspace-only
 consumers remain credential-free, and canonical selectors and native acceptance
 gates are unchanged.
 
-Workspace lifecycle/MSN Weather, HTTP timeout Compose and Stateless variables
+Workspace lifecycle/MSN Weather, HTTP timeout and Stateless variables
 also share `designerCdpActions.ts` for native Designer mechanics. This helper
 owns visible and hit-tested Add-trigger variants, action discovery and exact
 selection, node/panel interaction, semantic parameter editing and saving.
 Family tests must retain their own workflow/runtime assertions and should not
 introduce local copies of those selectors or interaction sequences.
 
-### HTTP timeout lifecycle: OGF Scenarios 1-3
+### HTTP request timeout lifecycle
 
 `pnpm --dir apps/vs-code-designer run test:e2e-cli:http-timeout-lifecycle`
 first validates dependencies in an isolated runtime root using the existing
@@ -145,7 +145,7 @@ subscription picker is shown, an authenticated **GET** of that exact existing
 subscription resolves its display name and verifies subscription/tenant identity;
 no ambient Azure CLI or credential fallback is used. The product wizard—not the
 harness—persists the approved Azure target, which is independently checked before
-Request/Compose authoring. Missing context/auth, absent or ambiguous targets,
+Request/HTTP authoring. Missing context/auth, absent or ambiguous targets,
 sign-in/elevation prompts and resource-creation choices fail explicitly.
 No resources, identities or grants are created or changed.
 HTTP reuses `approvedAzureFixture.ts` for strict environment/GUID/WIF-tenant
@@ -164,28 +164,17 @@ Its returned resource ID/name must match the configured subscription/group; its
 actual location is authoritative. Product-persisted location is compared with
 that observed location, not blindly with the template's `westus` hint.
 Denied WIF reads or missing tree/fixture prerequisites remain explicit blockers.
-It adds Request and Compose through the actual designer, saves through the enabled
-V2 ToolbarButton's accessible Save text,
-closes that designer, reveals and double-clicks its exact generated `workflow.json`
-through the native Explorer, and replaces only Compose with input `"test"` and
-`runtimeConfiguration.requestOptions.timeout: "PT24H"` through native Monaco
-keyboard/input events. It saves and closes that exact text editor, independently
-checks the persisted definition, then right-clicks the same selected Explorer row
-and chooses **Open Designer**. Wrong files/tabs, hidden or ambiguous Explorer rows,
-stale text editors and incomplete native saves fail; there is no filesystem/editor-model
-injection or fallback save. The exact unsupported-timeout error must then be visible
-on the newly reopened active workflow designer target, frame and document. A different
-message, hidden text, a stale webview, stale save or expired observation fails.
+It adds Request and HTTP through the actual designer and saves through the enabled
+V2 ToolbarButton's accessible Save text. The same HTTP action is then exercised
+with PT1S, PT24H, and invalid ISO-8601 timeout values. Runtime evidence must show
+the correlated PT1S action failure and PT24H Functions validation; invalid input
+must remain unsaved with the Designer's native validation visible. Persisted
+`workflow.json` is checked after each accepted save.
 
 The focused non-GUI controls are
-`test:e2e-cli:http-timeout-compose-original:unit` (after CLI compilation), also
+`test:e2e-cli:http-timeout-original:unit` (after CLI compilation), also
 included in `test:e2e-cli:unit`. They validate the source oracle and driver
 failure behavior only; they are not native GUI coverage.
-The DOM controls mount an actual CodeMirror `EditorView` with production theme,
-keybinding and content-change extensions, run the driver against its rendered
-lines/gutters/caret, and render the actual Fluent V2 Save `ToolbarButton`.
-Only jsdom's missing browser layout/input platform is supplied; editor-model
-replacement and preassembled driver page replies are not used.
 The immutable configuration-snapshot regression is mandatory and self-contained.
 An additional installed-code probe is optional: it reads an explicit
 `LA_E2E_CLI_VSCODE_CONFIGURATION_BUNDLE`, or an existing system Code installation
@@ -204,7 +193,7 @@ recorded by the direct route in the existing phase JSONL format, are:
 
 1. `runtimeDependencyBootstrap:bootstrap` (existing bootstrap label);
 2. `httpTimeoutLifecycle:create` (`createWorkspaceFixturesManifest`, Standard Stateless only);
-3. `httpTimeoutLifecycle:reopen` (one host running Scenarios 1, 2, and 3 in order).
+3. `httpTimeoutLifecycle:reopen` (one host running the PT1S and PT24H/InvalidString scenarios in order).
 
 The direct route replaces prior results with a fresh incomplete invocation before
 work starts and writes label-specific acceptance files under `.vscode-test/results/`:
@@ -244,7 +233,7 @@ evidence recording disabled and cannot contaminate the parent manifest.
 
 The current ordered contracts are: unit tests 1, behavior 74, behavior smoke
 42, core matrix 38, preview matrix 34, codeful 10, MSN Weather 36, HTTP timeout
-38, Stateless variables 22, regeneration 25, and multi-root
+34, Stateless variables 22, regeneration 25, and multi-root
 `3 + ordered root count`. Multi-root declares its authoritative root order
 before root captures and uses stable ordinal checkpoint IDs; filesystem
 basenames are display labels only. Stateless history similarly uses stable
@@ -268,7 +257,7 @@ paths, credentials, target IDs, event streams, and arbitrary nested metadata
 are excluded. Reports are explanatory only and never replace ordered phase,
 process-closure, cleanup, test, or accepted-evidence gates.
 
-The reopened host runs the three Standard VS Code scenarios sequentially:
+The reopened host runs two Standard VS Code scenarios sequentially:
 
 1. The first workflow authors Request + HTTP through Designer Settings with
    `PT1S` and asynchronous pattern disabled, verifies the serialized definition,
@@ -278,16 +267,7 @@ The reopened host runs the three Standard VS Code scenarios sequentially:
    fresh Functions validation text from the real `Azure Logic Apps (Standard)`
    Output channel, then proves current V2 `InvalidString` ISO-8601 validation
    leaves Save disabled and the persisted `PT24H` definition unchanged.
-3. Only after Scenario 2 passes, the same VS Code host reopens the same workflow,
-   proves the persisted Request + HTTP `PT24H` state, deletes HTTP and Request
-   through the real Designer, and waits for the canvas to clear. It then authors
-   Request + Compose with input `test` in that same workflow, saves and closes the
-   Designer, opens the same exact `workflow.json` in the native editor, inserts
-   only the Compose `runtimeConfiguration.requestOptions.timeout`, saves and
-   closes the editor, and reopens Designer to require the unsupported-timeout
-   message. A Scenario 1 or 2 failure must stop before the reset.
-
-Both use a runner-owned loopback delayed endpoint so Linux and Windows exercise
+Both scenarios use a runner-owned loopback delayed endpoint so Linux and Windows exercise
 real timeout behavior deterministically without publishing the retired signed
 service URL. That replacement is supplementary semantic coverage, not evidence
 for the original credential-bearing endpoint identity. Portal-only validation

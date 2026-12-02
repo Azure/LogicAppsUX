@@ -5,7 +5,6 @@ import { ProvenDesignerCdpActions } from './designerCdpActions';
 import {
   assembleHttpTimeoutComposeCode,
   type HttpTimeoutComposeContext,
-  type HttpTimeoutComposeErrorObservation,
   type HttpTimeoutComposeRenderedPage,
   pollHttpTimeoutCompose,
 } from './httpTimeoutComposeOracle';
@@ -168,7 +167,6 @@ interface HttpRequestSettingsCheckpoints {
 
 export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
   private codeEditorObjectId?: string;
-  private errorObservationSignature?: string;
 
   constructor(
     cdp: CdpEvaluator,
@@ -1908,65 +1906,5 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
     const documentOrigin = await this.evaluate<number>('performance.timeOrigin');
     assert.ok(Number.isFinite(documentOrigin) && documentOrigin > 0, 'Designer document origin missing');
     return { targetId: cdp.targetId, contextId: this.contextId, frameId, documentOrigin };
-  }
-
-  async errorObservation(): Promise<HttpTimeoutComposeErrorObservation> {
-    const context = await this.context();
-    const state = await this.evaluate<{
-      visible: boolean;
-      messages: string[];
-      candidates: Array<{
-        text: string;
-        visible: boolean;
-        fullyVisible: boolean;
-        rect: { left: number; top: number; right: number; bottom: number; width: number; height: number };
-        display: string;
-        visibility: string;
-        whiteSpace: string;
-        overflowWrap: string;
-      }>;
-      renderedValidationErrors: string | null;
-    }>(`(() => {
-      ${visibleDom}
-      const candidates = Array.from(document.querySelectorAll(
-        '[role="alert"], [aria-live], .ms-MessageBar, [class*="error"], [class*="Error"]'
-      )).filter(element => !element.closest('.monaco-editor, .cm-editor')).map(element => {
-        const rect = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        return {
-          text: normalize(element.innerText || ''),
-          visible: visible(element),
-          fullyVisible: fullyVisible(element),
-          rect: {
-            left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
-            width: rect.width, height: rect.height
-          },
-          display: style.display,
-          visibility: style.visibility,
-          whiteSpace: style.whiteSpace,
-          overflowWrap: style.overflowWrap
-        };
-      });
-      const messages = Array.from(document.querySelectorAll(
-        '[role="alert"], [aria-live], .ms-MessageBar, [class*="error"], [class*="Error"]'
-      )).filter(fullyVisible).filter(element => !element.closest('.monaco-editor, .cm-editor'))
-        .filter(element => Array.from(element.querySelectorAll('*')).every(child => {
-          if (!(child.textContent || '').trim()) return true;
-          const style = getComputedStyle(child);
-          return style.display === 'none' || style.visibility === 'hidden' || fullyVisible(child);
-        }))
-        .flatMap(element => (element.innerText || '').split(/\\r?\\n/).map(normalize)).filter(Boolean);
-      const renderedValidationErrors =
-        document.querySelector('[data-code-view-validation-errors]')?.getAttribute('data-code-view-validation-errors') ?? null;
-      return { visible: document.visibilityState === 'visible', messages, candidates, renderedValidationErrors };
-    })()`);
-    const { candidates, renderedValidationErrors, ...visibleState } = state;
-    const observation = { ...context, ...visibleState, activeDesigner: true }; // assertActive() precedes every read.
-    const signature = JSON.stringify({ ...observation, candidates, renderedValidationErrors });
-    if (signature !== this.errorObservationSignature) {
-      console.log(`[http-timeout-compose][error-observation] ${signature}`);
-      this.errorObservationSignature = signature;
-    }
-    return observation;
   }
 }

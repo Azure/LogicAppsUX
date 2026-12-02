@@ -2,7 +2,6 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
-import { isDeepStrictEqual } from 'util';
 import * as vscode from 'vscode';
 import {
   connectToVsCodeCdp,
@@ -17,15 +16,9 @@ import { assertNoDialogAttempts, installDialogGuard } from './dialogGuard';
 import { HttpTimeoutComposeDriver } from './httpTimeoutComposeDriver';
 import { assertHttpTimeoutWorkspaceIdentity } from './httpTimeoutComposeEnvironment';
 import {
-  assertHttpTimeoutComposeAuthored,
-  assertHttpTimeoutComposePersisted,
-  assertHttpTimeoutComposeVisibleError,
-  httpTimeoutComposeAction,
   httpTimeoutComposeDesignerViewType,
-  httpTimeoutComposeError,
   httpTimeoutComposeRemaining,
   pollHttpTimeoutCompose,
-  replaceHttpTimeoutComposeAction,
   selectHttpTimeoutComposeDesignerV2,
 } from './httpTimeoutComposeOracle';
 import {
@@ -64,13 +57,6 @@ import {
   selectApprovedAzureConnectorFixturePrompt,
 } from './azureConnectorFixture';
 import { handleAffirmativeConnectorWorkbenchPrompt } from './workbenchPrompts';
-import {
-  closeActiveDesignerTab,
-  openDesignerFromExactExplorerFile,
-  openExactExplorerFileInNativeEditor,
-  pasteJsonValueIntoActiveNativeEditor,
-  saveAndCloseActiveNativeEditor,
-} from './workbenchEditorActions';
 import { disposeStoppedFuncHostTerminals, findTextInFuncHostTerminal, prepareFuncHostTerminalEvidence } from './workbenchTerminalSearch';
 
 const managementRoot = 'http://localhost:7071/runtime/webhooks/workflow/api/management';
@@ -83,7 +69,7 @@ installDialogGuard();
 installFailureScreenshotHook();
 
 suite('HTTP timeout original clauses on one workflow', () => {
-  test('proves HTTP execution, HTTP validation, then Compose unsupported timeout in one session', async function () {
+  test('proves HTTP execution and HTTP timeout validation in one session', async function () {
     this.timeout(1_800_000);
     const label = 'http-timeout-lifecycle';
     if (mode === 'create') {
@@ -125,10 +111,7 @@ suite('HTTP timeout original clauses on one workflow', () => {
     try {
       await provePt1sExecution(entry, endpoint, deadline, processCleanup);
       await provePt24hAndInvalidValidation(entry, endpoint.url, deadline, processCleanup);
-      await proveComposeUnsupportedTimeoutOnSameWorkflow(entry, endpoint.url, deadline);
-      console.log(
-        '[http-timeout] Scenarios 1-3 passed sequentially in one VS Code session; Portal wording and Consumption rejection remain residual.'
-      );
+      console.log('[http-timeout] HTTP execution and validation scenarios passed sequentially in one VS Code session.');
     } finally {
       await teardownHttpTimeoutHost(entry, endpoint, processCleanup);
     }
@@ -775,158 +758,6 @@ async function captureHttpDesignerFailure(stage: string, error: unknown): Promis
     reason: `HTTP timeout ${stage} failed while the Designer tab was still open`,
     timeoutMs: 5000,
   });
-}
-
-async function proveComposeUnsupportedTimeoutOnSameWorkflow(entry: CreatedWorkspace, endpoint: string, deadline: number): Promise<void> {
-  const requestTitles = ['When an HTTP request is received', 'When a HTTP request is received'];
-  assertHttpTimeoutRequestPersisted(readWorkflow(entry), 'PT24H', endpoint);
-
-  let session: DesignerSession | undefined;
-  let originalOwner: Awaited<ReturnType<HttpTimeoutComposeDriver['context']>> | undefined;
-  try {
-    const activeSession = await openDesigner(entry, deadline, 'HTTP timeout Compose same-workflow reset');
-    session = activeSession;
-    await activeSession.driver.waitForDesignerReady(requestTitles);
-    assertHttpTimeoutRequestPersisted(readWorkflow(entry), 'PT24H', endpoint);
-    await captureHttpDesignerEvidence(activeSession, entry, deadline, 'http-timeout-request-scenario-2-complete-before-reset', {
-      kind: 'designerCanvas',
-      label: 'httpTimeoutRequestScenario2CompleteBeforeReset',
-      requiredNodes: [requestTitles, 'HTTP'],
-    });
-
-    await activeSession.driver.deleteNode(['HTTP']);
-    await activeSession.driver.deleteNode(requestTitles);
-    assert.strictEqual(await activeSession.driver.hasNode(['HTTP']), false, 'HTTP must be absent before Compose authoring');
-    assert.strictEqual(await activeSession.driver.hasNode(requestTitles), false, 'Request must be absent before Compose authoring');
-    await captureHttpDesignerEvidence(activeSession, entry, deadline, 'http-timeout-transition-cleared', {
-      kind: 'designerCanvas',
-      label: 'httpTimeoutTransitionCleared',
-      allowLoading: false,
-    });
-
-    await activeSession.driver.addRequestTrigger(httpRequestTriggerClickEvidence(deadline));
-    await activeSession.driver.addAction('Compose', 'Compose');
-    await activeSession.driver.fillParameter(['Inputs'], 'test');
-    await activeSession.driver.closePanel();
-    await activeSession.driver.save();
-    const authored = await pollHttpTimeoutCompose(
-      async () => readWorkflow(entry),
-      (value) => {
-        try {
-          assertHttpTimeoutComposeAuthored(value);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      deadline,
-      'same-workflow Request and Compose authoring'
-    );
-    assertHttpTimeoutComposeAuthored(authored);
-    originalOwner = await activeSession.driver.context();
-    await captureHttpDesignerEvidence(activeSession, entry, deadline, 'http-timeout-compose-authored', {
-      kind: 'designerCanvas',
-      label: 'httpTimeoutComposeOriginal',
-      requiredNodes: [requestTitles, 'Compose'],
-    });
-  } catch (error) {
-    await captureHttpDesignerFailure('compose-same-workflow-authoring', error);
-    throw error;
-  } finally {
-    session?.dispose();
-  }
-
-  assert.ok(originalOwner, 'Same-workflow Compose authoring must retain the original Designer owner');
-  const workbench = await connectToVsCodeWorkbenchCdp({
-    activate: false,
-    timeoutMs: Math.min(15_000, httpTimeoutComposeRemaining(deadline)),
-  });
-  let reopenedCdp: CdpConnection | undefined;
-  try {
-    await closeActiveDesignerTab(httpTimeoutComposeDesignerViewType, deadline);
-    const nativeCodeBefore = JSON.parse(await openExactExplorerFileInNativeEditor(workbench, entry.workflowJsonPath, deadline));
-    assertHttpTimeoutComposeAuthored(nativeCodeBefore);
-    await captureEvidenceScreenshot(
-      'http-timeout-compose-native-editor-open',
-      { kind: 'workbenchShell', label: 'httpTimeoutComposeOriginalNativeEditor' },
-      {
-        deadlineMs: Math.min(deadline, Date.now() + defaultEvidenceScreenshotTimeoutMs),
-        binding: { activeTabText: ['workflow.json'] },
-      }
-    );
-    const expected = replaceHttpTimeoutComposeAction(nativeCodeBefore);
-    await pasteJsonValueIntoActiveNativeEditor(
-      workbench,
-      entry.workflowJsonPath,
-      ['definition', 'actions', 'Compose', 'runtimeConfiguration'],
-      httpTimeoutComposeAction.runtimeConfiguration,
-      deadline
-    );
-    await captureEvidenceScreenshot(
-      'http-timeout-compose-native-editor-replaced',
-      { kind: 'workbenchShell', label: 'httpTimeoutComposeOriginalNativeEditorReplaced' },
-      {
-        deadlineMs: Math.min(deadline, Date.now() + defaultEvidenceScreenshotTimeoutMs),
-        binding: { activeTabText: ['workflow.json'] },
-      }
-    );
-    await saveAndCloseActiveNativeEditor(workbench, entry.workflowJsonPath, expected, deadline);
-    const persisted = await pollHttpTimeoutCompose(
-      async () => readWorkflow(entry),
-      (value) => isDeepStrictEqual(value.definition?.actions?.Compose, expected.definition.actions.Compose),
-      deadline,
-      'same-workflow Compose runtimeConfiguration saved on disk'
-    );
-    assertHttpTimeoutComposePersisted(persisted, expected);
-
-    const reopenedTab = await openDesignerFromExactExplorerFile(
-      workbench,
-      entry.workflowJsonPath,
-      entry.wfName,
-      httpTimeoutComposeDesignerViewType,
-      deadline
-    );
-    const reopened = await activeWebview(workbench, reopenedTab.label, ['Workflow', 'Code', 'Save'], deadline);
-    reopenedCdp = reopened.cdp;
-    const assertReopenedActive = (): void => {
-      const tabs = getWebviewTabs(httpTimeoutComposeDesignerViewType);
-      assert.strictEqual(tabs.length, 1, 'No ambiguous/stale reopened Designer webviews');
-      assert.strictEqual(tabs[0], reopenedTab, 'Reopened Designer tab changed');
-      assert.strictEqual(reopenedTab.isActive, true, 'Reopened same-workflow Designer must be active');
-      assert.ok(reopenedTab.label.includes(entry.wfName), 'Wrong reopened workflow Designer');
-      httpTimeoutComposeRemaining(deadline);
-    };
-    const reopenedDriver = new HttpTimeoutComposeDriver(reopened.cdp, reopened.contextId, deadline, assertReopenedActive);
-    const reopenedOwner = await reopenedDriver.context();
-    assert.notDeepStrictEqual(reopenedOwner, originalOwner, 'Reopened Designer must have a fresh CDP owner');
-    assert.notStrictEqual(reopenedOwner.targetId, originalOwner.targetId, 'Reopened Designer must use a fresh CDP target');
-    const observation = await pollHttpTimeoutCompose(
-      () => reopenedDriver.errorObservation(),
-      (value) => value.messages.includes(httpTimeoutComposeError),
-      deadline,
-      'exact unsupported-timeout message on the same reopened workflow'
-    );
-    assertHttpTimeoutComposeVisibleError(observation, reopenedOwner);
-    assertHttpTimeoutComposePersisted(readWorkflow(entry), expected);
-    await captureEvidenceScreenshot(
-      'http-timeout-compose-unsupported-error',
-      {
-        kind: 'designerValidationError',
-        label: 'httpTimeoutComposeOriginal',
-        message: httpTimeoutComposeError,
-      },
-      {
-        semanticCdp: reopened.cdp,
-        semanticContextId: reopened.contextId,
-        deadlineMs: Math.min(deadline, Date.now() + defaultEvidenceScreenshotTimeoutMs),
-        binding: { activeTabText: [entry.wfName, 'Workspace'], semanticText: [httpTimeoutComposeError] },
-      }
-    );
-  } finally {
-    reopenedCdp?.dispose();
-    workbench.dispose();
-    await closeAllTabs();
-  }
 }
 
 interface DesignerSession {

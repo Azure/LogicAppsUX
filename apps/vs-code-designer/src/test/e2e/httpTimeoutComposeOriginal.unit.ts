@@ -9,20 +9,7 @@ import { HttpTimeoutComposeDriver } from './httpTimeoutComposeDriver';
 import { runHttpTimeoutComposeDomControls } from './httpTimeoutComposeDom.unit';
 import { runHttpTimeoutEnvironmentControls } from './httpTimeoutComposeEnvironment.unit';
 import { runApprovedAzureConnectorFixtureControls } from './azureConnectorFixture.unit';
-import {
-  assembleHttpTimeoutComposeCode,
-  assertHttpTimeoutComposeAuthored,
-  assertHttpTimeoutComposePersisted,
-  assertHttpTimeoutComposeVisibleError,
-  httpTimeoutComposeAction,
-  httpTimeoutComposeError,
-  type HttpTimeoutComposeRenderedPage,
-  type HttpTimeoutComposeWorkflow,
-  httpTimeoutComposeRemaining,
-  pollHttpTimeoutCompose,
-  replaceHttpTimeoutComposeAction,
-  selectHttpTimeoutComposeWorkspace,
-} from './httpTimeoutComposeOracle';
+import { httpTimeoutComposeRemaining, pollHttpTimeoutCompose } from './httpTimeoutComposeOracle';
 import {
   assertHttpTimeoutActionFailed,
   assertHttpTimeoutRequestPersisted,
@@ -34,31 +21,12 @@ import {
   requestLocalWorkflowManagement,
   type LocalWorkflowManagementRequestError,
 } from './localWorkflowManagement';
-import { buildScreenshotReadinessExpression } from './screenshotReadiness';
-
-const authored: HttpTimeoutComposeWorkflow = {
-  kind: 'Stateless',
-  definition: {
-    $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
-    contentVersion: '1.0.0.0',
-    triggers: { Request: { type: 'Request', kind: 'Http' } },
-    actions: { Compose: { inputs: 'test', runAfter: {}, type: 'Compose' } },
-    outputs: {},
-  },
-};
-const expected = replaceHttpTimeoutComposeAction(authored);
-const owner = { targetId: 'unit-target', frameId: 'unit-frame', contextId: 17, documentOrigin: 123 };
-const observation = { ...owner, visible: true, activeDesigner: true, messages: [httpTimeoutComposeError] };
 let passed = 0;
 
 async function control(name: string, run: () => void | Promise<void>): Promise<void> {
   await run();
   passed++;
-  console.log(`[http-timeout-compose-control] PASS ${name}`);
-}
-
-function numbered(text: string): HttpTimeoutComposeRenderedPage {
-  return { editorId: 'unit-editor-json', lines: text.split('\n').map((text, index) => ({ number: index + 1, text })) };
+  console.log(`[http-timeout-control] PASS ${name}`);
 }
 
 function inputDriverFixture(deadline = Date.now() + 5000) {
@@ -76,18 +44,14 @@ function inputDriverFixture(deadline = Date.now() + 5000) {
 }
 
 async function main(): Promise<void> {
-  await control('combined lifecycle executes request execution, validation, then Compose in one ordered test', () => {
+  await control('combined lifecycle executes HTTP request execution and validation in one ordered test', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../../src/test/e2e/httpTimeoutComposeOriginal.test.ts'), 'utf8');
     const pt1s = source.indexOf('await provePt1sExecution');
     const pt24h = source.indexOf('await provePt24hAndInvalidValidation');
-    const compose = source.indexOf('await proveComposeUnsupportedTimeoutOnSameWorkflow');
-    assert.ok(pt1s >= 0 && pt1s < pt24h && pt24h < compose);
-    assert.strictEqual(
-      (source.match(/\btest\('proves HTTP execution, HTTP validation, then Compose unsupported timeout in one session'/g) ?? []).length,
-      1
-    );
-    assert.ok(!source.includes('createComposeWorkflow'));
-    assert.ok(!source.includes("executeCommand('azureLogicAppsStandard.createWorkflow'"));
+    assert.ok(pt1s >= 0 && pt1s < pt24h);
+    assert.strictEqual((source.match(/\btest\('proves HTTP execution and HTTP timeout validation in one session'/g) ?? []).length, 1);
+    assert.ok(!source.includes('proveComposeUnsupportedTimeoutOnSameWorkflow'));
+    assert.ok(!source.includes('httpTimeoutComposeError'));
     assert.ok(!source.includes('LA_E2E_CLI_HTTP_TIMEOUT_REQUEST_SCENARIO'));
   });
   await control('Scenario 1 runs through Overview and uses management only for exact run and action correlation', () => {
@@ -245,29 +209,6 @@ async function main(): Promise<void> {
     assert.strictEqual(rejection.event, 'rejected');
     assert.strictEqual(rejection.outcome, 'deadline');
     assert.strictEqual(rejection.remainingFamilyMs, 0);
-  });
-  await control('all scenarios mutate one physical workflow only after prior evidence passes', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, '../../../src/test/e2e/httpTimeoutComposeOriginal.test.ts'), 'utf8');
-    const scenario2Complete = source.indexOf('http-timeout-request-scenario-2-complete-before-reset');
-    const deleteHttp = source.indexOf("await activeSession.driver.deleteNode(['HTTP'])", scenario2Complete);
-    const deleteRequest = source.indexOf('await activeSession.driver.deleteNode(requestTitles)', deleteHttp);
-    const transitionCleared = source.indexOf('http-timeout-transition-cleared', deleteRequest);
-    const addRequest = source.indexOf(
-      'await activeSession.driver.addRequestTrigger(httpRequestTriggerClickEvidence(deadline))',
-      transitionCleared
-    );
-    const addCompose = source.indexOf("await activeSession.driver.addAction('Compose', 'Compose')", addRequest);
-    assert.ok(
-      scenario2Complete >= 0 &&
-        scenario2Complete < deleteHttp &&
-        deleteHttp < deleteRequest &&
-        deleteRequest < transitionCleared &&
-        transitionCleared < addRequest &&
-        addRequest < addCompose
-    );
-    assert.ok(source.includes('openExactExplorerFileInNativeEditor(workbench, entry.workflowJsonPath, deadline)'));
-    assert.ok(source.includes('openDesignerFromExactExplorerFile('));
-    assert.ok(!source.includes("uniqueName('httpcomposewf')"));
   });
   await control('HTTP request evidence checkpoints are unique, ordered, and use the proven semantic screenshot binding', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../../src/test/e2e/httpTimeoutComposeOriginal.test.ts'), 'utf8');
@@ -569,15 +510,13 @@ async function main(): Promise<void> {
       'await provePt24hAndInvalidValidation(entry, endpoint.url, deadline, processCleanup)',
       scenario1Call
     );
-    const composeCall = source.indexOf('await proveComposeUnsupportedTimeoutOnSameWorkflow', scenario2Call);
-    const finalizerCall = source.indexOf('await teardownHttpTimeoutHost(entry, endpoint, processCleanup)', composeCall);
+    const finalizerCall = source.indexOf('await teardownHttpTimeoutHost(entry, endpoint, processCleanup)', scenario2Call);
     assert.ok(
       endpoint >= 0 &&
         endpoint < createProcessCleanup &&
         createProcessCleanup < scenario1Call &&
         scenario1Call < scenario2Call &&
-        scenario2Call < composeCall &&
-        composeCall < finalizerCall
+        scenario2Call < finalizerCall
     );
 
     const scenario1Start = source.indexOf('async function provePt1sExecution');
@@ -642,9 +581,9 @@ async function main(): Promise<void> {
     assert.ok(source.includes('let session: DesignerSession | undefined;'));
     assert.ok(source.includes('captureDiagnosticScreenshot(`http-timeout-request-${stage}-before-cleanup-${Date.now()}`'));
   });
-  await control('both HTTP Request insertions retain before and after browser-input screenshots', () => {
+  await control('HTTP Request insertion retains before and after browser-input screenshots', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../../src/test/e2e/httpTimeoutComposeOriginal.test.ts'), 'utf8');
-    assert.strictEqual((source.match(/addRequestTrigger\(httpRequestTriggerClickEvidence\(deadline\)\)/g) ?? []).length, 2);
+    assert.strictEqual((source.match(/addRequestTrigger\(httpRequestTriggerClickEvidence\(deadline\)\)/g) ?? []).length, 1);
     const hook = source.slice(
       source.indexOf('function httpRequestTriggerClickEvidence'),
       source.indexOf('async function captureHttpDesignerFailure')
@@ -653,182 +592,6 @@ async function main(): Promise<void> {
     assert.ok(hook.includes('captureDiagnosticScreenshot(`http-timeout-request-trigger-click-${attempt}-${stage}-${Date.now()}`'));
     assert.ok(hook.includes('deadline - Date.now()'), 'Click screenshots must retain the original family deadline');
     assert.ok(hook.includes('assert.ok(screenshotPath,'), 'Missing click screenshots must remain an explicit evidence failure');
-  });
-  await control('original replacement is exact and leaves authored source unchanged', () => {
-    assertHttpTimeoutComposeAuthored(authored);
-    assert.deepStrictEqual(expected.definition.actions.Compose, {
-      inputs: 'test',
-      runAfter: {},
-      runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } },
-      type: 'Compose',
-    });
-    assert.deepStrictEqual(expected.definition.triggers, authored.definition.triggers);
-    assert.ok(!('runtimeConfiguration' in (authored.definition.actions.Compose as object)));
-    assertHttpTimeoutComposePersisted(structuredClone(expected), expected);
-    assertHttpTimeoutComposeVisibleError(observation, owner);
-  });
-  for (const [name, mutate] of [
-    [
-      'wrong kind',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.kind = 'Stateful';
-      },
-    ],
-    [
-      'missing Request',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.definition.triggers = {};
-      },
-    ],
-    [
-      'wrong trigger',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.definition.triggers.Request.type = 'Recurrence';
-      },
-    ],
-    [
-      'wrong input',
-      (value: HttpTimeoutComposeWorkflow) => {
-        (value.definition.actions.Compose as Record<string, unknown>).inputs = 'other';
-      },
-    ],
-    [
-      'extra action',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.definition.actions.HTTP = { type: 'Http' };
-      },
-    ],
-  ] as const) {
-    await control(`authored ${name} fails`, () => {
-      const value = structuredClone(authored);
-      mutate(value);
-      assert.throws(() => replaceHttpTimeoutComposeAction(value));
-    });
-  }
-  await control('stale initial persisted definition fails', () => {
-    assert.throws(() => assertHttpTimeoutComposePersisted(authored, expected));
-  });
-  for (const [name, mutate] of [
-    [
-      'timeout changed',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.definition.actions.Compose = { ...httpTimeoutComposeAction, runtimeConfiguration: { requestOptions: { timeout: 'PT1S' } } };
-      },
-    ],
-    [
-      'input changed',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.definition.actions.Compose = { ...httpTimeoutComposeAction, inputs: 'wrong' };
-      },
-    ],
-    [
-      'trigger changed',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.definition.triggers.Request.type = 'Recurrence';
-      },
-    ],
-    [
-      'partial action',
-      (value: HttpTimeoutComposeWorkflow) => {
-        value.definition.actions.Compose = { type: 'Compose' };
-      },
-    ],
-  ] as const) {
-    await control(`persisted ${name} fails`, () => {
-      const value = structuredClone(expected);
-      mutate(value);
-      assert.throws(() => assertHttpTimeoutComposePersisted(value, expected));
-    });
-  }
-  for (const key of ['targetId', 'frameId', 'contextId', 'documentOrigin'] as const) {
-    await control(`wrong ${key} error context fails`, () => {
-      const value = { ...observation, [key]: typeof owner[key] === 'string' ? 'other' : 999 };
-      assert.throws(() => assertHttpTimeoutComposeVisibleError(value, owner));
-    });
-  }
-  await control('hidden and inactive error fail', () => {
-    assert.throws(() => assertHttpTimeoutComposeVisibleError({ ...observation, visible: false }, owner));
-    assert.throws(() => assertHttpTimeoutComposeVisibleError({ ...observation, activeDesigner: false }, owner));
-  });
-  await control('incomplete original designer identity cannot accept an error', () => {
-    for (const identity of [
-      { ...owner, targetId: '' },
-      { ...owner, frameId: '' },
-      { ...owner, contextId: 0 },
-      { ...owner, documentOrigin: Number.NaN },
-    ]) {
-      assert.throws(() => assertHttpTimeoutComposeVisibleError({ ...observation, ...identity }, identity));
-    }
-  });
-  await control('mismatched, partial, and quoted editor error text fail', () => {
-    for (const message of [
-      httpTimeoutComposeError.replace("'Compose'", "'Other'"),
-      httpTimeoutComposeError.slice(0, -1),
-      `"${httpTimeoutComposeError}"`,
-    ]) {
-      assert.throws(() => assertHttpTimeoutComposeVisibleError({ ...observation, messages: [message] }, owner));
-    }
-  });
-  await control('actual screenshot readiness probe requires visible designer error, not a workbench shell', () => {
-    const { JSDOM } = require('jsdom');
-    for (const [html, ready] of [
-      [`<div role="alert">${httpTimeoutComposeError}</div>`, true],
-      [`<div role="alert" style="display:none">${httpTimeoutComposeError}</div>`, false],
-      ['<div role="alert">Unrelated validation error</div>', false],
-      [`<div class="monaco-editor"><div role="alert">${httpTimeoutComposeError}</div></div>`, false],
-    ] as const) {
-      const dom = new JSDOM(`<html><body>${html}</body></html>`, { runScripts: 'outside-only' });
-      try {
-        const prototype = dom.window.HTMLElement.prototype;
-        Object.defineProperty(prototype, 'offsetWidth', { configurable: true, get: () => 400 });
-        Object.defineProperty(prototype, 'offsetHeight', { configurable: true, get: () => 40 });
-        prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 40, width: 400, height: 40 });
-        prototype.getClientRects = function () {
-          return [this.getBoundingClientRect()];
-        };
-        const snapshot = dom.window.eval(
-          buildScreenshotReadinessExpression(
-            {
-              kind: 'designerValidationError',
-              label: 'http-timeout-compose-control',
-              message: httpTimeoutComposeError,
-            },
-            1,
-            1
-          )
-        );
-        assert.strictEqual(snapshot.ready, ready);
-      } finally {
-        dom.window.close();
-      }
-    }
-  });
-  const text = JSON.stringify(expected, null, 2);
-  const full = numbered(text);
-  const eof = full.lines.length;
-  const pages = [
-    { ...full, lines: full.lines.slice(0, 16) },
-    { ...full, lines: full.lines.slice(12, 28) },
-    { ...full, lines: full.lines.slice(24) },
-  ];
-  await control('complete overlapping rendered pages assemble exactly', () => {
-    assert.strictEqual(assembleHttpTimeoutComposeCode(pages, eof), text);
-  });
-  await control('incomplete Code editor virtualization fails without fixture fallback', () => {
-    const missing = pages.map((page) => ({ ...page, lines: page.lines.filter((line) => line.number !== 8) }));
-    assert.throws(() => assembleHttpTimeoutComposeCode(missing, eof), /missing line 8/);
-    assert.throws(() => assembleHttpTimeoutComposeCode([pages[0]], eof), /missing line/);
-  });
-  await control('changed overlapping text and editor identity fail', () => {
-    const changed = structuredClone(pages);
-    changed[1].lines[0] = { ...changed[1].lines[0], text: '"unexpected"' };
-    assert.throws(() => assembleHttpTimeoutComposeCode(changed, eof), /changed while reading/);
-    assert.throws(() => assembleHttpTimeoutComposeCode([pages[0], { ...pages[1], editorId: 'wrong' }, pages[2]], eof), /editor changed/);
-  });
-  await control('missing EOF, empty page, and invalid JSON fail', () => {
-    assert.throws(() => assembleHttpTimeoutComposeCode(pages, 0));
-    assert.throws(() => assembleHttpTimeoutComposeCode([{ ...full, lines: [] }], eof));
-    assert.throws(() => assembleHttpTimeoutComposeCode([numbered('{"Compose":')], 1));
   });
   await control('HTTP request oracles require exact timeout, async option, URI, and failed action identity', () => {
     const uri = 'http://127.0.0.1:12345/longresponse';
@@ -897,16 +660,17 @@ async function main(): Promise<void> {
     assert.throws(() => selectHttpTimeoutRequestWorkspace([entry, entry], entry.label));
     assert.throws(() => selectHttpTimeoutRequestWorkspace([{ ...entry, label: 'other' }], entry.label));
   });
-  await runHttpTimeoutComposeDomControls(control, authored);
+  await runHttpTimeoutComposeDomControls(control);
+  const replacementText = 'PT24H';
   await control('replacement uses key dispatch and insertText only', async () => {
     const { driver, sent } = inputDriverFixture();
-    await driver.replaceFocused(text);
+    await driver.replaceFocused(replacementText);
     assert.deepStrictEqual(
       sent.map((entry) => entry.method),
       ['Input.dispatchKeyEvent', 'Input.dispatchKeyEvent', 'Input.insertText']
     );
     assert.strictEqual(sent[0].params.modifiers, 2);
-    assert.strictEqual(sent[2].params.text, text);
+    assert.strictEqual(sent[2].params.text, replacementText);
   });
   await control('input RPC failure cannot inject a fallback', async () => {
     let reads = 0;
@@ -920,7 +684,7 @@ async function main(): Promise<void> {
       },
     } as unknown as CdpConnection;
     const driver = new HttpTimeoutComposeDriver(cdp, 17, Date.now() + 5000, () => {});
-    await assert.rejects(() => driver.replaceFocused(text), /original input RPC failure/);
+    await assert.rejects(() => driver.replaceFocused(replacementText), /original input RPC failure/);
     assert.strictEqual(reads, 0);
   });
   await control('wrong active tab prevents every driver observation and input', async () => {
@@ -928,7 +692,7 @@ async function main(): Promise<void> {
     const inactive = new HttpTimeoutComposeDriver(driver.cdp, 17, Date.now() + 5000, () => {
       throw new Error('wrong tab');
     });
-    await assert.rejects(() => inactive.readCode(), /wrong tab/);
+    await assert.rejects(() => inactive.visibleValidationMessages(), /wrong tab/);
   });
   await control('expired deadline, late readiness and RPC failure fail', async () => {
     assert.throws(() => httpTimeoutComposeRemaining(10, 10), /expired/);
@@ -979,30 +743,6 @@ async function main(): Promise<void> {
   process.env.LA_E2E_CLI_AZURE_ACCESS_TOKEN_EXPIRES_ON = '2099-01-01T00:00:00.000Z';
   process.env.LA_E2E_CLI_AZURE_ACCESS_TOKEN_MINTED_AT = new Date().toISOString();
   try {
-    const makeEntry = (createdAt = new Date().toISOString()) => ({
-      appType: 'standard',
-      wfType: 'Stateless',
-      parentDir: root,
-      wsName: 'workspace',
-      appName: 'app',
-      wfName: 'workflow',
-      wsDir: path.join(root, 'workspace'),
-      wsFilePath: path.join(root, 'workspace', 'workspace.code-workspace'),
-      appDir: path.join(root, 'workspace', 'app'),
-      wfDir: path.join(root, 'workspace', 'app', 'workflow'),
-      createdAt,
-    });
-    await control('manifest rejects stale, wrong-root, ambiguous and mismatched fixtures', () => {
-      const now = Date.now();
-      const entry = makeEntry();
-      assert.deepStrictEqual(selectHttpTimeoutComposeWorkspace([entry], root, now - 1000), entry);
-      assert.throws(() => selectHttpTimeoutComposeWorkspace([], root, now - 1000));
-      assert.throws(() => selectHttpTimeoutComposeWorkspace([entry, entry], root, now - 1000));
-      assert.throws(() => selectHttpTimeoutComposeWorkspace([makeEntry(new Date(now - 2000).toISOString())], root, now - 1000));
-      assert.throws(() => selectHttpTimeoutComposeWorkspace([{ ...entry, parentDir: path.dirname(root) }], root, now - 1000));
-      assert.throws(() => selectHttpTimeoutComposeWorkspace([{ ...entry, wfType: 'Stateful' }], root, now - 1000));
-      assert.throws(() => selectHttpTimeoutComposeWorkspace([{ ...entry, wfDir: root }], root, now - 1000));
-    });
     const runner = require(path.resolve(__dirname, '../../../scripts/run-e2e-cli.js'))._test;
     const batch = require(path.resolve(__dirname, '../../../scripts/e2e-cli-batch.js'));
     const expectedPhases = ['runtimeDependencyBootstrap:bootstrap', 'httpTimeoutLifecycle:create', 'httpTimeoutLifecycle:reopen'];
@@ -1115,7 +855,7 @@ async function main(): Promise<void> {
   }
   await runHttpTimeoutEnvironmentControls(control);
   await runApprovedAzureConnectorFixtureControls(control);
-  console.log(`[http-timeout-compose-control] ${passed} non-GUI controls passed; no native host launched or credited.`);
+  console.log(`[http-timeout-control] ${passed} non-GUI controls passed; no native host launched or credited.`);
 }
 
 main().catch((error) => {

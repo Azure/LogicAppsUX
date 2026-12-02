@@ -86,7 +86,7 @@
     "test:e2e-cli:http-timeout-lifecycle": "pnpm run test:e2e-cli:build && node scripts/run-e2e-cli.js --http-timeout-lifecycle",
     "test:e2e-cli:run-after-persistence-lifecycle": "pnpm run test:e2e-cli:build && node scripts/run-e2e-cli.js --run-after-persistence-lifecycle",
     "test:e2e-cli:run-after-persistence:unit": "node out/test/e2e/runAfterPersistenceLifecycle.unit.js && node out/test/e2e/designerCdpActions.unit.js && node out/test/e2e/screenshotReadiness.unit.js && node --test scripts/vscode-e2e-evidence-report.unit.test.js scripts/family-lifecycle-terminal.unit.test.js && node scripts/run-e2e-cli.unit.test.js && node scripts/pipeline-contract.unit.test.js",
-    "test:e2e-cli:http-timeout-compose-original:unit": "node out/test/e2e/httpTimeoutComposeOriginal.unit.js",
+    "test:e2e-cli:http-timeout-original:unit": "node out/test/e2e/httpTimeoutComposeOriginal.unit.js",
     "test:e2e-cli:native-editor-click": "pnpm run build:e2e-cli:extension && pnpm run test:e2e-cli:compile && vscode-test --label nativeEditorClick",
     "test:e2e-cli:nuget-conversion-lifecycle": "pnpm run test:e2e-cli:build && node scripts/run-e2e-cli.js --nuget-conversion-lifecycle",
     "test:e2e-cli:msn-weather-lifecycle": "pnpm run test:e2e-cli:build && node scripts/run-e2e-cli.js --msn-weather-lifecycle",

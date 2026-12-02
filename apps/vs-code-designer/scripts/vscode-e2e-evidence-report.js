@@ -636,7 +636,7 @@ function buildHttpCompatibilityMarkdown(manifest) {
     lines.push('No non-catalog screenshot or sidecar files were staged.', '');
   } else {
     lines.push(
-      'These files are retained separately from the required 38 checkpoints. They can explain retries or failure transitions but cannot replace a required checkpoint.',
+      `These files are retained separately from the required ${manifest.canonicalStepCount} checkpoints. They can explain retries or failure transitions but cannot replace a required checkpoint.`,
       ''
     );
     for (const extra of manifest.diagnosticExtras) {

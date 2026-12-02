@@ -85,7 +85,7 @@ export async function testInstalledHttpTimeoutConfigurationSnapshot(): Promise<'
   assert.strictEqual(old.get('designerVersion'), 1, 'Actual installed method captures configuration at acquisition');
   assert.strictEqual(acquire().get('designerVersion'), 2);
   console.log(
-    '[http-timeout-compose-control] Actual installed VS Code provider snapshot/update/reacquisition probe passed; no Code process launched.'
+    '[http-timeout-control] Actual installed VS Code provider snapshot/update/reacquisition probe passed; no Code process launched.'
   );
   return 'executed';
 }

@@ -240,50 +240,6 @@ const httpCatalogGroups = Object.freeze([
         'Restore the valid PT24H editor state.',
         'The Designer returns to the valid PT24H state without persisting InvalidString.'
       ),
-      step(
-        'http-timeout-request-scenario-2-complete-before-reset',
-        'Scenario 2 completion',
-        'Prove Scenario 2 completed before destructive reset.',
-        'The valid Request + HTTP PT24H workflow remains visible immediately before Scenario 3 removes it.'
-      ),
-    ]),
-  }),
-  Object.freeze({
-    id: 'scenario-3',
-    title: 'Scenario 3 — Compose native-editor validation',
-    description:
-      'Clears Request + HTTP, authors Request + Compose, edits only Compose runtimeConfiguration in the native editor, and proves Designer reports the unsupported timeout.',
-    steps: Object.freeze([
-      step(
-        'http-timeout-transition-cleared',
-        'Scenario 3 transition',
-        'Delete HTTP and Request through Designer.',
-        'The same workflow canvas is visibly clear before Compose authoring.'
-      ),
-      step(
-        'http-timeout-compose-authored',
-        'Scenario 3 authoring',
-        'Author and save Request + Compose with input test.',
-        'The workflow contains the newly authored Compose action in the expected saved state.'
-      ),
-      step(
-        'http-timeout-compose-native-editor-open',
-        'Scenario 3 native editor',
-        'Open the exact workflow.json in the native editor.',
-        'The active native text editor is bound to the generated workflow file before replacement.'
-      ),
-      step(
-        'http-timeout-compose-native-editor-replaced',
-        'Scenario 3 native editor',
-        'Insert only Compose runtimeConfiguration.requestOptions.timeout.',
-        'The native editor shows the targeted PT24H Compose timeout replacement before save/close.'
-      ),
-      step(
-        'http-timeout-compose-unsupported-error',
-        'Scenario 3 validation',
-        'Reopen Designer after the native edit.',
-        'The newly reopened workflow Designer displays the exact unsupported-timeout error.'
-      ),
     ]),
   }),
 ]);

@@ -110,13 +110,13 @@ Node version. The permanent upstream fix is expected to pin
 
 | Classification | Areas | Current decision | Evidence boundary |
 | --- | --- | --- | --- |
-| Not required; removal accepted | D3 durable `getState()/setState()` alert storage | Keep removed; recompute fresh-file errors and preserve local Code-save source precedence | D3-only accepted at `11680614`; latest full23 also includes D7 removal and D8 restoration. This is not removal of all D3 validation behavior |
-| Not required; removal accepted | D7 `data-code-view-validation-errors` | Keep removed; observe actual visible alerts, identity and geometry | Three rendering controls plus both-OS HTTP and full23 at `afc472be2`; nullable driver probe remains |
+| Removed after case realignment | D3 validation alert storage | Remove the entire Compose-specific validation cluster; retain only D4/D5 Code-view synchronization | Earlier D3 evidence is historical and superseded by the corrected HTTP-only scenario |
+| Removed after case realignment | D7 `data-code-view-validation-errors` | Keep removed; no internal validation-state or Compose visible-alert oracle remains | Earlier attribute-removal evidence is historical and does not imply a retained validation feature |
 | Required for selected ADO authentication | E3 WIF provider, activation/session integration and associated azureauth dependency/type/API adaptations | Retain together; not a cleanup target | SDK-documented secretless provider; follow installed SDK contract, not a newer upstream example. Does not approve E4's token fallback |
 | Editing protection; retain or extract | D4 metadata dependencies; D5 deferred baseline adoption | Preserve saved definition and mounted Code text | Controlled local restoration reproduces saved-definition reset/content replacement. Native-file HTTP coverage does not isolate every embedded-editor race |
 | Conditional editing protection; retain or extract | D5 no-change reparsing | A locally clean Code editor can contain unsaved Designer graph edits; preserve that serialized baseline | Runtime-present view-transition control reproduces deleted-action resurrection with the old guard. Public Run history route is source-supported, but exact host/UI sequence is not natively executed |
 | Retained; necessity unresolved | Other D5 initialization guards | Investigate individually, not as part of a D3-D5 bundle deletion | The no-change counterfactual does not establish every initialization branch; no native removal acceptance |
-| Required for specified visible-error outcome, not test-only plumbing | D1 validation, D2 fresh-file recomputation, D6 error MessageBars | Retain/separate explicit product-validation work | A selector or wait cannot supply an absent error. The broader action policy and particular wrapping geometry are not independently justified by one scenario |
+| Removed after case realignment | D1 validation, D2 fresh-file recomputation, D6 error MessageBars | Do not ship the Compose-specific validation expansion | The referenced case specifies HTTP request timeout behavior; the supplementary Compose requirement was not authoritative |
 | Build prerequisite, runtime-neutral | D9 Mapper typing | Retain or extract the compiler fix | Counterfactual adds TS2322; emitted JavaScript is unchanged. Skipping compilation is not an equivalent test adaptation |
 | Product shutdown fix, not a harness workaround | E13 Linux pending-startup Func shutdown | Preserve original product-owned runtime release; separate the product fix | Native retained ancestry demonstrated surviving product Func descendants. Harness killing proves recovery, not original release; not every algorithm detail was isolated |
 | Conditional on file policy | E9 unchanged `.gitignore` write guard | Retain/separate under continuous non-target immutability; make the policy explicit | Transient truncation is demonstrated, permanent corruption is not. Settled final-content sampling is a different requirement |
@@ -155,10 +155,9 @@ Node version. The permanent upstream fix is expected to pin
   the same run/SHA. Preserve failures and classify native body, lifecycle,
   staging and publication separately. Three failures require diagnosis; a pass
   does not erase earlier evidence or prove absence of intermittency.
-- Fresh-file recomputation and invalid-to-valid clearing have local regression
-  coverage. The native HTTP scenario does not yet include a valid-after-invalid
-  negative leg, so do not claim native stale-alert rejection from a fresh target
-  or a green full matrix alone.
+- The Compose-specific fresh-file/local validation feature and its
+  invalid-to-valid alert tests are removed. The native HTTP scenario validates
+  only the HTTP action's supported timeout behavior.
 
 No additional product removal is approved by this status update. The reusable
 authoring rules are maintained in
@@ -173,7 +172,7 @@ defended as one inseparable test-infrastructure change.**
 
 | Area | Finding | Can tests use the original behavior? | Recommended separation |
 | --- | --- | --- | --- |
-| Unsupported Compose timeout error | New local validation and visible UI, not previously supplied by this Designer implementation | Not while still requiring that exact error in a fresh Designer | Explicit product-validation fix; otherwise report the unsupported scenario |
+| Unsupported Compose timeout error | Supplementary requirement not present in the referenced HTTP case | Yes; remove the Compose leg and preserve Request + HTTP coverage | Removed from this PR |
 | Embedded-Code save, refresh and persistence | Hardening accumulated around a flow later corrected to native `workflow.json`; D3-D5 counterfactuals distinguish its parts | Durable alert storage is removed and native-accepted; restoring D4/D5 protections reproduces editing regressions | Keep D3 durability removed; retain/extract editing protections, including conditionally demonstrated no-change reparsing; keep native reachability limits explicit |
 | Validation-state DOM attribute | Diagnostic-only access to internal state | Yes; removal is native-accepted without changing visible-error observations | Keep D7 removed |
 | Run After accessible names | Removes a duplicated title; expansion behavior unchanged | Yes, using the exact existing label within the correct predecessor row | Separate accessibility fix |
@@ -218,103 +217,26 @@ the deleted code was necessary.
 
 ## Designer and webview changes
 
-### D1. New unsupported-timeout validation
+### D1-D2. Removed Compose timeout validation expansion
 
-**Source:** `apps/vs-code-react/src/app/designer/utilities/workflow.ts:95-137`.
-**Introduced:** `875998f10`.
+The local non-HTTP request-options validator and fresh-Designer MessageBar were
+introduced to satisfy a supplementary Compose JSON-injection scenario. That
+scenario was later attributed to the HTTP timeout case even though the case
+specifies the HTTP request action, and legacy Designer exposes no Compose
+request-options timeout setting.
 
-**Before/after:** The original code had no equivalent local validator. The new
-helper checks raw definitions for `runtimeConfiguration.requestOptions.timeout`
-on non-HTTP actions and constructs the unsupported-timeout error. It traverses
-ordinary nested actions, else branches, switch cases/defaults, and agent tools.
-That scope is broader than a single top-level Compose example.
-
-**Why:** Native evidence showed that the invalid definition was persisted, but
-the required visible error was absent. The investigated server validation path
-had disabled validation calls after `validatePartial` failures. The helper
-supplied missing product behavior; it did not repair a selector.
-
-**Only to pass tests?** Mixed. The test exposed the gap, but the requested visible
-error existed independently of its assertion. This is nevertheless a new
-product-validation implementation beyond test-only scope. The evidence does not
-establish that this branch introduced the original capability gap.
-
-**Can the test use the original behavior?** It can verify native editing,
-persistence and reopening, and explicitly report that the visible-error
-capability is missing. It cannot truthfully pass a requirement that the fresh
-Designer display the error when the original product does not supply it.
-Synthesizing an alert or checking unrelated terminal output is not equivalent.
-
-**Disposition:** Separate product fix with an explicit supported validation
-policy. Do not treat the helper's newly added tests as independent approval of
-every non-HTTP action-type rule.
-
-**Coverage/evidence:** `utilities/__test__/workflow.test.ts:8-86` covers Compose,
-HTTP, nesting, tools and missing/malformed inputs. It proves implementation
-behavior, not authority for the expanded validation policy.
-
-### D2. Validation when a native file opens in a fresh Designer
-
-**Source:** `apps/vs-code-react/src/app/designer/appV2.tsx:81-92,124-128`.
-**Introduced:** `b87854ed0`.
-
-**Before/after:** The original fresh Designer did not derive this error from
-loaded raw workflow metadata. The new code validates
-`panelMetaData.standardApp.definition` and distinguishes loaded-file errors from
-persisted embedded-Code errors. Loaded errors clear when valid metadata arrives.
-
-**Why:** The clarified scenario was to save/close the native `workflow.json` editor
-and then choose Open Designer. The error must come from the newly loaded file,
-not state carried by the previous Designer.
-
-**Only to pass tests?** Mixed: implements an independently requested user-visible
-outcome, but is product feature work.
-
-**Can the test adapt?** Not while retaining the exact fresh-Designer visible-error
-requirement. Waiting or changing selectors cannot expose a nonexistent alert.
-The test can instead document the original limitation, explicitly changing what
-is claimed as covered.
-
-**Disposition:** Separate product-validation fix, or explicitly approve the scope
-expansion. This requirement does not establish that all earlier embedded-Code
-state machinery is necessary.
-
-**References:** `appV2.spec.tsx:454-494` covers fresh-load validation and clearing;
-`httpTimeoutComposeOriginal.test.ts:842-914` implements native edit/save/close and
-fresh Designer acquisition.
+**Disposition:** Remove the four-file `apps/vs-code-react` validation delta and
+the Compose native-editor/error scenario. Preserve the actual Request + HTTP
+coverage: PT1S execution failure, PT24H runtime validation, invalid ISO-8601
+editor validation, persistence, evidence, and cleanup. No unsupported Compose
+validation capability is claimed by this PR.
 
 ### D3. Embedded-Code validation persistence and clearing
 
-**Source:** `apps/vs-code-react/src/app/designer/appV2.tsx:31-38,85-92,111-133,221-224,251-292`.
-**Introduced/expanded:** `875998f10`, `554816282`, `5b57d8f34`, `8aa0ef87c`,
-`58ea2fea3`, `b87854ed0`.
-
-**Before/after:** The original product could save raw JSON but had no local alert
-state/history for this condition. The branch adds validation during Code Save,
-alert survival across normalized metadata refresh, persistence through
-`vscode.getState()/setState()`, and clearing on valid Save or Discard. Persisted
-state is written before host acknowledgement.
-
-**Why:** These changes accumulated while trying to preserve an alert through
-embedded-Code Save, refresh and remounts. The user subsequently clarified that
-the scenario should edit the native file, not embedded Code.
-
-**Only to pass tests?** Much of the motivation was the initially incorrect test
-flow. The resulting behavior is real product behavior, not an innocuous test hook.
-
-**Can the test adapt?** Yes: use the corrected native-file lifecycle, as it now
-does, without requiring the previous Designer's alert to survive embedded-Code
-events. This preserves the native requirement. It does not repair or disprove
-separate embedded-editor problems.
-
-**Disposition:** Reassess/extract as separate editor/validation work. No isolated
-counterfactual proves the entire persistence cluster necessary for fresh-file
-validation or safe to remove wholesale.
-
-**Risk/evidence:** A failed host write can leave a persisted alert until later
-valid Save/Discard. Added tests at `appV2.spec.tsx:236-452` cover refresh/remount,
-clearing and dirty-state cases, but do not independently justify this feature
-inside a test-only PR.
+The Compose-specific validation state, persistence, refresh, Save/Discard, and
+MessageBar behavior has been removed together with D1/D2/D6. The retained
+`appV2.tsx` delta is the independently split D4/D5 Code-view synchronization
+fix; this PR no longer carries or claims an embedded-Code validation feature.
 
 ### D4. Metadata synchronization changes
 
@@ -497,18 +419,15 @@ untouched Code, click actual Run history and Workflow, and exclude intervening
 Save, metadata replacement or selected-run definition changes. Keep the
 initialization guards and deferred-baseline behavior separate.
 
-**Native coverage boundary:** The corrected scenario edits/saves/closes the exact
-native `workflow.json`, then opens a different Designer target and checks the
-persisted definition and exact visible error. Its HTTP source-shape controls do
-not require D3-D5. They explicitly reject embedded Code as the scenario's editing
-flow. See `httpTimeoutComposeOriginal.test.ts:844-929` and
-`httpTimeoutComposeDom.unit.ts:1330-1487`. A new target alone does not prove that
-an error was recomputed instead of restored. The native scenario still needs a
-valid-after-invalid negative leg before claiming stale-error rejection.
+**Native coverage boundary:** The corrected HTTP scenario uses only the Request
+trigger and HTTP action through Designer Settings. It does not edit embedded
+Code or reopen a native `workflow.json` to require a Compose validation error,
+so it neither proves nor depends on D3-D5.
 
-**Validation and retained evidence:** The unchanged command
-`pnpm exec vitest run --workspace vitest.workspace.js --project vscode-react apps/vs-code-react/src/app/designer/__test__/appV2.spec.tsx apps/vs-code-react/src/app/designer/utilities/__test__/workflow.test.ts --coverage.enabled=false`
-passed **14/14**. Counterfactuals used
+**Validation and retained evidence:** The retained Code-view synchronization
+tests run with
+`pnpm --dir apps/vs-code-react exec vitest run src/app/designer/__test__/appV2.spec.tsx --coverage.enabled=false`
+and pass **11/11**. Historical counterfactuals used
 `pnpm exec vitest run --workspace .d3-d5-audit.workspace.ts --reporter=json --outputFile=<mode-report>`,
 with explicit `AUDIT_D3_D5_MODE` and output directory. These experimental runs
 intentionally include failing behavioral and superseded-contract assertions:
@@ -667,8 +586,8 @@ to be that failure's cause.
 existing layout. They cannot replace an absent banner. Do not require arbitrary
 geometry merely to satisfy a screenshot.
 
-**Disposition:** Banner belongs with D1/D2's product-validation fix. Wrapping may
-be sensible UX protection, but its necessity was not established by that failure.
+**Disposition:** Removed with D1/D2 after realigning the scenario to the HTTP
+request action specified by the case.
 
 ### D7. Internal validation state in a DOM attribute
 
@@ -1960,8 +1879,7 @@ Paths are repository-relative. Multiple findings can concern one file.
 
 | File | Findings |
 | --- | --- |
-| `apps/vs-code-react/src/app/designer/appV2.tsx` | D2-D7 |
-| `apps/vs-code-react/src/app/designer/utilities/workflow.ts` | D1 |
+| `apps/vs-code-react/src/app/designer/appV2.tsx` | D3-D7; D1/D2/D6 removed, D4/D5 retained |
 | `libs/designer/src/lib/ui/settings/sections/runafterconfiguration/runafteractiondetails.tsx` | D8 |
 | `libs/designer-v2/src/lib/ui/settings/sections/runafterconfiguration/runafteractiondetails.tsx` | D8 |
 | `libs/data-mapper/src/lib/components/nodeCard/NodeCard.tsx` | D9 |

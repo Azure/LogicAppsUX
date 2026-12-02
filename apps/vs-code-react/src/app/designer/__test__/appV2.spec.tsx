@@ -1,51 +1,35 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { Provider } from 'react-redux';
 import { configureStore, createSlice } from '@reduxjs/toolkit';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import React from 'react';
+import { Provider } from 'react-redux';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// This test guards the VS Code (Standard) V2 designer host wiring: apps/vs-code-react's appV2.tsx
-// is the only Standard designer/monitoring host in this repo that consumes the shared
-// @microsoft/logic-apps-designer-v2 Designer/BJSWorkflowProvider (selected at runtime via the
-// project.designerVersion === 2 flag in app.tsx). The multi-trigger unsupported-designer behavior
-// itself (message + no Run Details button for Standard, shell preserved) is unit-tested against
-// the shared Designer/BJSWorkflowProvider components directly in libs/designer-v2. This test only
-// confirms the host correctly threads `workflow.kind` through to BJSWorkflowProvider -- the one
-// piece of host wiring that Standard-detection (`isStandard = !!workflowKind`) depends on -- and
-// that the surrounding shell (command bar) still renders alongside the designer.
+const { mockPostMessage, mockResetCodeChanges, mockClearDirtyState } = vi.hoisted(() => ({
+  mockPostMessage: vi.fn(),
+  mockResetCodeChanges: vi.fn(),
+  mockClearDirtyState: vi.fn(),
+}));
 
-const { mockGetState, mockPostMessage, mockSetState, mockVscodeState } = vi.hoisted(() => {
-  const mockVscodeState: { value: unknown } = { value: undefined };
-  return {
-    mockGetState: vi.fn(() => mockVscodeState.value),
-    mockPostMessage: vi.fn(),
-    mockSetState: vi.fn((state: unknown) => {
-      mockVscodeState.value = state;
-      return state;
-    }),
-    mockVscodeState,
-  };
-});
+const { mockBJSWorkflowProvider, mockCodeViewEditor, mockDesignerDefinition, mockDesignerStoreState, mockSerializeBJSWorkflow } =
+  vi.hoisted(() => ({
+    mockBJSWorkflowProvider: vi.fn(),
+    mockCodeViewEditor: vi.fn(),
+    mockDesignerDefinition: { value: { actions: {} } as Record<string, unknown> },
+    mockDesignerStoreState: { value: {} as Record<string, any> },
+    mockSerializeBJSWorkflow: vi.fn(),
+  }));
 
-const { mockBJSWorkflowProvider, mockCodeViewEditor } = vi.hoisted(() => {
-  return { mockBJSWorkflowProvider: vi.fn(), mockCodeViewEditor: vi.fn() };
-});
-
-const { mockGetCodeViewRequestOptionsValidationErrors } = vi.hoisted(() => {
-  return { mockGetCodeViewRequestOptionsValidationErrors: vi.fn((): string[] => []) };
-});
-
-const { mockCodeValue, mockHasCodeChanges } = vi.hoisted(() => {
-  return {
-    mockCodeValue: { value: JSON.stringify({ definition: { actions: { Compose: { type: 'Compose' } } } }) as string | undefined },
-    mockHasCodeChanges: { value: true },
-  };
-});
+const { mockCodeValue, mockHasCodeChanges } = vi.hoisted(() => ({
+  mockCodeValue: {
+    value: JSON.stringify({ definition: { actions: {} }, kind: 'stateful' }) as string | undefined,
+  },
+  mockHasCodeChanges: { value: false },
+}));
 
 vi.mock('../../../webviewCommunication', async () => {
   const React = await import('react');
   return {
-    VSCodeContext: React.createContext({ getState: mockGetState, postMessage: mockPostMessage, setState: mockSetState }),
+    VSCodeContext: React.createContext({ postMessage: mockPostMessage }),
   };
 });
 
@@ -54,25 +38,40 @@ vi.mock('../servicesHelper', () => ({
 }));
 
 vi.mock('../utilities/workflow', () => ({
-  convertConnectionsDataToReferences: vi.fn(() => ({})),
-  getCodeViewRequestOptionsValidationErrors: mockGetCodeViewRequestOptionsValidationErrors,
+  convertConnectionsDataToReferences: vi.fn(() => ({
+    hostConnection: { connectionName: 'hostConnection' },
+  })),
 }));
 
 vi.mock('../DesignerCommandBar/indexV2', () => ({
   DesignerCommandBar: (props: any) => (
     <div data-testid="designer-command-bar">
+      <span data-testid="current-view">{props.isCodeView ? 'Code' : props.isMonitoringView ? 'Monitoring' : 'Workflow'}</span>
       <button type="button" onClick={props.switchToCodeView}>
         Code
       </button>
       <button type="button" onClick={props.switchToDesignerView}>
         Workflow
       </button>
-      <button type="button" onClick={() => props.saveWorkflowFromCode()}>
+      <button type="button" onClick={props.switchToMonitoringView}>
+        Monitoring
+      </button>
+      <button type="button" onClick={() => props.saveWorkflowFromCode(mockClearDirtyState)}>
         Save code
       </button>
       <button
         type="button"
-        onClick={() => props.saveWorkflow({ definition: { actions: {} }, parameters: {}, connectionReferences: {} }, undefined)}
+        onClick={() =>
+          props.saveWorkflow(
+            {
+              definition: { actions: {} },
+              parameters: { workflowParameter: { type: 'String' } },
+              connectionReferences: { connection: { connectionName: 'connection' } },
+            },
+            { 'script.csx': 'updated code' },
+            mockClearDirtyState
+          )
+        }
       >
         Save workflow
       </button>
@@ -91,6 +90,7 @@ vi.mock('../CodeViewEditor', () => ({
       hasChanges: () => mockHasCodeChanges.value,
       resetChanges: () => {
         mockHasCodeChanges.value = false;
+        mockResetCodeChanges();
       },
     }));
     return <div data-testid="code-view-editor" />;
@@ -101,6 +101,7 @@ vi.mock('@microsoft/logic-apps-designer-v2', () => ({
   DesignerProvider: ({ children }: any) => <div data-testid="designer-provider">{children}</div>,
   BJSWorkflowProvider: (props: any) => {
     mockBJSWorkflowProvider(props);
+    mockDesignerDefinition.value = props.workflow.definition;
     return <div data-testid="bjs-workflow-provider">{props.children}</div>;
   },
   Designer: () => <div data-testid="designer-v2-inner" />,
@@ -108,6 +109,8 @@ vi.mock('@microsoft/logic-apps-designer-v2', () => ({
   useThemeObserver: vi.fn(),
   FloatingRunButton: () => <div data-testid="floating-run-button" />,
   useRun: vi.fn(() => ({ data: undefined, isError: false })),
+  serializeBJSWorkflow: mockSerializeBJSWorkflow,
+  store: { getState: vi.fn(() => mockDesignerStoreState.value) },
 }));
 
 vi.mock('@microsoft/logic-apps-shared', () => ({
@@ -134,11 +137,6 @@ vi.mock('@microsoft/designer-ui', () => ({
   XLargeText: ({ text }: any) => <div>{text}</div>,
 }));
 
-vi.mock('@fluentui/react-components', () => ({
-  MessageBar: ({ children, role }: any) => <div role={role}>{children}</div>,
-  MessageBarBody: ({ children }: any) => <div>{children}</div>,
-}));
-
 vi.mock('../../../intl', () => ({
   useIntlMessages: vi.fn(() => ({ SOMETHING_WENT_WRONG: 'Error', RUNTIME_NOT_AVAILABLE: 'Runtime not available' })),
   commonMessages: {},
@@ -148,22 +146,20 @@ vi.mock('../appStyles', () => ({
   useAppStyles: vi.fn(() => ({})),
 }));
 
-// Import after mocks
 import { DesignerApp } from '../appV2';
 
-const createTestStore = (standardApp: Record<string, unknown>) => {
-  return configureStore({
+const createTestStore = (standardApp: Record<string, any>, customCodeData: Record<string, string> = { 'script.csx': 'initial code' }) =>
+  configureStore({
     reducer: {
       designer: createSlice({
         name: 'designer',
         initialState: {
           panelMetaData: {
             standardApp,
-            customCodeData: {},
-            parametersData: {},
-            localSettings: {},
+            customCodeData,
+            parametersData: { hostParameter: { type: 'String', value: 'host value' } },
+            localSettings: { setting: 'value' },
             extensionBundleVersion: '1.0.0',
-            workflowName: 'workflow',
           },
           connectionData: {},
           baseUrl: '/url',
@@ -175,29 +171,45 @@ const createTestStore = (standardApp: Record<string, unknown>) => {
           apiVersion2: undefined,
           isMonitoringView: false,
           runId: '',
+          runSelectionVersion: 0,
           hostVersion: '',
           oauthRedirectUrl: '',
         },
         reducers: {
-          updateAccessToken: (state, action) => {
-            state.panelMetaData = { ...state.panelMetaData, accessToken: action.payload };
+          refreshPanelMetadata: (state, action) => {
+            state.panelMetaData = action.payload;
           },
-          updateStandardApp: (state, action) => {
-            state.panelMetaData = { ...state.panelMetaData, standardApp: action.payload };
+          selectRun: (state, action) => {
+            state.runId = action.payload;
+            state.isMonitoringView = true;
+            state.runSelectionVersion += 1;
           },
         },
       }).reducer,
     },
+  });
+
+const renderDesigner = (store: ReturnType<typeof createTestStore>) =>
+  render(
+    <Provider store={store}>
+      <DesignerApp />
+    </Provider>
+  );
+
+const expectView = async (view: 'Workflow' | 'Code' | 'Monitoring') => {
+  await waitFor(() => {
+    expect(screen.getByTestId('current-view')).toHaveTextContent(view);
   });
 };
 
 describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockVscodeState.value = undefined;
-    mockCodeValue.value = JSON.stringify({ definition: { actions: { Compose: { type: 'Compose' } } } });
-    mockHasCodeChanges.value = true;
-    mockGetCodeViewRequestOptionsValidationErrors.mockReturnValue([]);
+    mockDesignerDefinition.value = { actions: {} };
+    mockDesignerStoreState.value = {};
+    mockSerializeBJSWorkflow.mockImplementation(async () => ({ definition: mockDesignerDefinition.value }));
+    mockCodeValue.value = JSON.stringify({ definition: { actions: {} }, kind: 'stateful' });
+    mockHasCodeChanges.value = false;
   });
 
   it('threads the Standard workflow kind through to BJSWorkflowProvider so isStandard detection works', () => {
@@ -206,399 +218,316 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
       kind: 'stateful',
     });
 
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
+    renderDesigner(store);
 
     expect(mockBJSWorkflowProvider).toHaveBeenCalled();
-    const propsPassed = mockBJSWorkflowProvider.mock.calls[0][0];
-    expect(propsPassed.workflow.kind).toBe('stateful');
+    expect(mockBJSWorkflowProvider.mock.calls[0][0].workflow.kind).toBe('stateful');
   });
 
-  it('still renders the command bar (shell) alongside the designer for Standard workflows', () => {
+  it('still renders the command bar alongside the designer for Standard workflows', () => {
     const store = createTestStore({
       definition: { $schema: 'schema', triggers: { manual: {} }, actions: {} },
       kind: 'stateful',
     });
 
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
+    renderDesigner(store);
 
     expect(screen.getByTestId('designer-command-bar')).toBeDefined();
     expect(screen.getByTestId('designer-v2-inner')).toBeDefined();
   });
 
-  it.each(
-    [
-      [],
-      [
-        "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.",
-      ],
-      [
-        "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.",
-        "The request options timeout parameter is not supported for action 'Compose_2' of type 'Compose'. Actions of type 'HTTP' are supported.",
-      ],
-    ].map((errors) => ({ errors, count: errors.length }))
-  )('renders $count visible validation alerts without exposing internal state in diagnostic markup', ({ errors }) => {
-    mockGetCodeViewRequestOptionsValidationErrors.mockReturnValue(errors);
-    const store = createTestStore({
-      definition: { $schema: 'schema', triggers: { manual: {} }, actions: {} },
+  it('keeps a clean Code snapshot live, ignores equal metadata refreshes, and Discards to the persisted workflow', async () => {
+    const persistedWorkflow = {
+      definition: { actions: { Compose: { type: 'Compose' } } },
       kind: 'stateful',
-    });
+    };
+    const store = createTestStore(persistedWorkflow);
+    renderDesigner(store);
 
-    const { container } = render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-
-    expect(container.querySelector('[data-code-view-validation-errors]')).toBeNull();
-    expect(container.firstElementChild).toHaveStyle({ height: '100vh' });
-    expect(screen.getByTestId('designer-command-bar')).toBeVisible();
-    expect(screen.getByTestId('designer-v2-inner')).toBeVisible();
-    const alerts = screen.queryAllByRole('alert');
-    expect(alerts.map((alert) => alert.textContent)).toEqual(errors);
-    for (const alert of alerts) {
-      expect(alert).toBeVisible();
-    }
-  });
-
-  it('retains local Code errors during refresh but recomputes them from the file on remount', async () => {
-    const expectedError =
-      "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.";
-    mockCodeValue.value = JSON.stringify({
-      definition: {
-        actions: {
-          Compose: {
-            type: 'Compose',
-            runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } },
-          },
-        },
-      },
-    });
-    mockGetCodeViewRequestOptionsValidationErrors.mockImplementation((definition: any) =>
-      definition?.actions?.Compose?.runtimeConfiguration?.requestOptions?.timeout ? [expectedError] : []
-    );
-    const store = createTestStore({
-      definition: { $schema: 'schema', triggers: { manual: {} }, actions: {} },
-      kind: 'stateful',
-    });
-
-    let rendered = render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-
+    mockCodeValue.value = JSON.stringify({ definition: { actions: {} }, kind: 'stateful' });
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
-    expect(screen.getByTestId('code-view-editor')).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(expectedError);
-    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition.actions).toEqual({});
-    expect(mockPostMessage).toHaveBeenCalledWith({
-      command: 'save',
-      definition: {
-        actions: {
-          Compose: {
-            type: 'Compose',
-            runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } },
-          },
-        },
-      },
-      parameters: undefined,
-      connectionReferences: undefined,
-    });
-
-    act(() => {
-      store.dispatch({ type: 'designer/updateAccessToken', payload: 'refreshed-token' });
-    });
-    expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
-    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions.Compose.runtimeConfiguration).toEqual({
-      requestOptions: { timeout: 'PT24H' },
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    await expectView('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({});
 
     act(() => {
       store.dispatch({
-        type: 'designer/updateStandardApp',
+        type: 'designer/refreshPanelMetadata',
         payload: {
-          definition: { actions: { Compose: { type: 'Compose', inputs: 'test' } } },
-          kind: 'stateful',
+          ...store.getState().designer.panelMetaData,
+          standardApp: structuredClone(persistedWorkflow),
+          customCodeData: { 'script.csx': 'refreshed code' },
         },
       });
     });
-    expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
-    expect(mockGetState).not.toHaveBeenCalled();
-    expect(mockSetState).not.toHaveBeenCalled();
-
-    rendered.unmount();
-    rendered = render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-    expect(screen.queryByRole('alert')).toBeNull();
-
-    mockCodeValue.value = JSON.stringify({ definition: { actions: { Compose: { type: 'Compose' } } } });
-    mockHasCodeChanges.value = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
-    expect(screen.queryByRole('alert')).toBeNull();
-
-    rendered.unmount();
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('clears local Code validation errors on Discard without persisting them', () => {
-    const expectedError =
-      "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.";
-    mockCodeValue.value = JSON.stringify({
-      definition: { actions: { Compose: { type: 'Compose', runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } } } } },
+    await waitFor(() => {
+      expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({});
+      expect(mockBJSWorkflowProvider.mock.lastCall?.[0].customCode).toEqual({ 'script.csx': 'refreshed code' });
     });
-    mockGetCodeViewRequestOptionsValidationErrors.mockImplementation((definition: any) =>
-      definition?.actions?.Compose?.runtimeConfiguration?.requestOptions?.timeout ? [expectedError] : []
-    );
-    const store = createTestStore({
-      definition: { $schema: 'schema', triggers: { manual: {} }, actions: {} },
-      kind: 'stateful',
-    });
-
-    const { unmount } = render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(mockSetState).not.toHaveBeenCalled();
-
-    unmount();
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('recomputes code-view validation when switching views after dirty state was reset', async () => {
-    const expectedError =
-      "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.";
-    mockHasCodeChanges.value = false;
-    mockGetCodeViewRequestOptionsValidationErrors.mockImplementation((definition: any) =>
-      definition?.actions?.Compose ? [expectedError] : []
-    );
-    const store = createTestStore({
-      definition: { $schema: 'schema', triggers: { manual: {} }, actions: {} },
-      kind: 'stateful',
+    await waitFor(() => {
+      expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({
+        Compose: { type: 'Compose' },
+      });
     });
 
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Monitoring' }));
+    await expectView('Monitoring');
     fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(expectedError);
-    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
-    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition.actions.Compose).toEqual({ type: 'Compose' });
-    expect(mockPostMessage).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'save' }));
+    await expectView('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({
+      Compose: { type: 'Compose' },
+    });
   });
 
-  it('clears local Code validation errors after a valid workflow-view save', async () => {
-    const expectedError =
-      "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.";
-    mockCodeValue.value = JSON.stringify({
-      definition: { actions: { Compose: { type: 'Compose', runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } } } } },
+  it('preserves unsaved Workflow edits through Monitoring without changing the persisted Discard baseline', async () => {
+    const persistedWorkflow = {
+      definition: { actions: { Compose: { type: 'Compose' } } },
+      kind: 'stateful',
+    };
+    const store = createTestStore(persistedWorkflow);
+    renderDesigner(store);
+
+    mockDesignerDefinition.value = { actions: {} };
+    fireEvent.click(screen.getByRole('button', { name: 'Monitoring' }));
+    await expectView('Monitoring');
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    await expectView('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({});
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => {
+      expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({
+        Compose: { type: 'Compose' },
+      });
     });
-    mockGetCodeViewRequestOptionsValidationErrors.mockImplementation((definition: any) =>
-      definition?.actions?.Compose?.runtimeConfiguration?.requestOptions?.timeout ? [expectedError] : []
-    );
+  });
+
+  it('updates the persisted snapshot after a Designer save', async () => {
     const store = createTestStore({
-      definition: { $schema: 'schema', triggers: { manual: {} }, actions: {} },
+      definition: { actions: { Compose: { type: 'Compose' } } },
       kind: 'stateful',
     });
-
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
+    renderDesigner(store);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save workflow' }));
 
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(mockSetState).not.toHaveBeenCalled();
-  });
-
-  it('uses the saved baseline when Code view has not initialized its editor value', () => {
-    mockCodeValue.value = undefined;
-    mockHasCodeChanges.value = false;
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
-    const store = createTestStore({
-      definition: { $schema: 'schema', triggers: { manual: {} }, actions: {} },
-      kind: 'stateful',
+    expect(mockPostMessage).toHaveBeenCalledWith({
+      command: 'save',
+      definition: { actions: {} },
+      parameters: { workflowParameter: { type: 'String' } },
+      connectionReferences: { connection: { connectionName: 'connection' } },
+      customCodeData: { 'script.csx': 'updated code' },
     });
-
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition.actions).toEqual({});
 
-    expect(alertSpy).not.toHaveBeenCalled();
-    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition.actions).toEqual({});
   });
 
-  it('clears an invalid saved baseline after valid Code content is saved without reinitializing the mounted editor', () => {
-    const expectedError =
-      "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.";
-    const invalidDefinition = {
-      actions: {
-        Compose: {
-          type: 'Compose',
-          runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } },
-        },
-      },
-    };
-    mockCodeValue.value = JSON.stringify({ definition: { actions: { Compose: { type: 'Compose' } } } });
-    mockGetCodeViewRequestOptionsValidationErrors.mockImplementation((definition: any) =>
-      definition?.actions?.Compose?.runtimeConfiguration?.requestOptions?.timeout ? [expectedError] : []
-    );
-    const store = createTestStore({
-      definition: invalidDefinition,
+  it('does not let cancelled Monitoring serialization overwrite Discard', async () => {
+    const persistedWorkflow = {
+      definition: { actions: { Compose: { type: 'Compose' } } },
       kind: 'stateful',
+    };
+    const store = createTestStore(persistedWorkflow);
+    let resolveSerialization: ((value: { definition: Record<string, unknown> }) => void) | undefined;
+    mockSerializeBJSWorkflow.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSerialization = resolve;
+      })
+    );
+    renderDesigner(store);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Monitoring' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await act(async () => {
+      resolveSerialization?.({ definition: { actions: {} } });
     });
 
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
+    expect(screen.getByTestId('current-view')).toHaveTextContent('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({
+      Compose: { type: 'Compose' },
+    });
+  });
+
+  it('saves dirty Code once, survives host selectRun, and preserves ancillary host state', async () => {
+    const initialDefinition = { actions: { Compose: { type: 'Compose' } } };
+    const updatedDefinition = { actions: { Response: { type: 'Response' } } };
+    const store = createTestStore({
+      definition: initialDefinition,
+      kind: 'stateful',
+    });
+    mockCodeValue.value = JSON.stringify({
+      definition: updatedDefinition,
+      parameters: { codeParameter: { type: 'String' } },
+      connectionReferences: { codeConnection: { connectionName: 'codeConnection' } },
+      kind: 'stateful',
+      settings: { concurrency: 1 },
+    });
+    mockHasCodeChanges.value = true;
+    renderDesigner(store);
+
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
+    await waitFor(() => {
+      expect(mockPostMessage).toHaveBeenCalledTimes(1);
+      expect(mockResetCodeChanges).toHaveBeenCalledTimes(1);
+      expect(mockClearDirtyState).toHaveBeenCalledTimes(1);
+    });
+    expect(mockPostMessage).toHaveBeenCalledWith({
+      command: 'save',
+      definition: updatedDefinition,
+      parameters: { codeParameter: { type: 'String' } },
+      connectionReferences: { codeConnection: { connectionName: 'codeConnection' } },
+    });
+    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition).toEqual(initialDefinition);
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.connectionReferences).toEqual({
+      hostConnection: { connectionName: 'hostConnection' },
+    });
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.parameters).toEqual({
+      hostParameter: { type: 'String', value: 'host value' },
+    });
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].appSettings).toEqual({ setting: 'value' });
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].customCode).toEqual({ 'script.csx': 'initial code' });
 
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition).toEqual(invalidDefinition);
-  });
-
-  it('shows validation errors when a native workflow.json edit is loaded into a newly opened designer', () => {
-    const expectedError =
-      "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.";
-    const invalidDefinition = {
-      actions: {
-        Compose: {
-          type: 'Compose',
-          runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } },
-        },
-      },
-    };
-    mockGetCodeViewRequestOptionsValidationErrors.mockImplementation((definition: any) =>
-      definition?.actions?.Compose?.runtimeConfiguration?.requestOptions?.timeout ? [expectedError] : []
-    );
-    const store = createTestStore({
-      definition: invalidDefinition,
-      kind: 'stateful',
+    fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
+    await waitFor(() => {
+      expect(mockPostMessage).toHaveBeenCalledTimes(1);
+      expect(mockResetCodeChanges).toHaveBeenCalledTimes(1);
     });
 
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
+    act(() => {
+      store.dispatch({ type: 'designer/selectRun', payload: 'run-1' });
+    });
+    await expectView('Monitoring');
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    await expectView('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition).toEqual(updatedDefinition);
+    expect(mockPostMessage).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
-    expect(mockVscodeState.value).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition).toEqual(updatedDefinition);
+  });
 
+  it('restores the latest dirty Code save when Discard is used before leaving Code', async () => {
+    const savedDefinition = { actions: { Response: { type: 'Response' } } };
+    const store = createTestStore({
+      definition: { actions: { Compose: { type: 'Compose' } } },
+      kind: 'stateful',
+    });
+    mockCodeValue.value = JSON.stringify({ definition: savedDefinition, kind: 'stateful' });
+    mockHasCodeChanges.value = true;
+    renderDesigner(store);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
+    await waitFor(() => {
+      expect(mockResetCodeChanges).toHaveBeenCalledTimes(1);
+    });
+
+    mockCodeValue.value = JSON.stringify({ definition: { actions: { Terminate: { type: 'Terminate' } } }, kind: 'stateful' });
+    mockHasCodeChanges.value = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+
+    await waitFor(() => {
+      expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition).toEqual(savedDefinition);
+    });
+    expect(mockPostMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps unsaved Designer Code text across a genuine metadata refresh and Discards to the refreshed workflow', async () => {
+    const initialWorkflow = {
+      definition: { actions: { Compose: { type: 'Compose' } } },
+      kind: 'stateful',
+    };
+    const refreshedWorkflow = {
+      definition: { actions: { Response: { type: 'Response' } } },
+      kind: 'stateful',
+    };
+    const store = createTestStore(initialWorkflow);
+    mockCodeValue.value = JSON.stringify({ definition: { actions: {} }, kind: 'stateful' });
+    renderDesigner(store);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile).toEqual(initialWorkflow);
     act(() => {
       store.dispatch({
-        type: 'designer/updateStandardApp',
+        type: 'designer/refreshPanelMetadata',
         payload: {
-          definition: { actions: { Compose: { type: 'Compose', inputs: 'test' } } },
-          kind: 'stateful',
+          ...store.getState().designer.panelMetaData,
+          standardApp: refreshedWorkflow,
         },
       });
     });
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
+    expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile).toEqual(initialWorkflow);
 
-  it('ignores legacy persisted errors for a valid loaded file without modifying other webview state', () => {
-    const legacyState = {
-      codeViewValidationErrors: ['Error from an older definition'],
-      otherState: { selectedTab: 'workflow' },
-    };
-    mockVscodeState.value = legacyState;
-    const store = createTestStore({
-      definition: { actions: { Compose: { type: 'Compose', inputs: 'test' } } },
-      kind: 'stateful',
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    await expectView('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({});
 
-    render(
-      <Provider store={store}>
-        <DesignerApp />
-      </Provider>
-    );
-
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(mockGetState).not.toHaveBeenCalled();
-    expect(mockSetState).not.toHaveBeenCalled();
-    expect(mockVscodeState.value).toBe(legacyState);
-  });
-
-  it('recomputes loaded errors after remount and clears them when the native file is repaired', () => {
-    const expectedError =
-      "The request options timeout parameter is not supported for action 'Compose' of type 'Compose'. Actions of type 'HTTP' are supported.";
-    mockGetCodeViewRequestOptionsValidationErrors.mockImplementation((definition: any) =>
-      definition?.actions?.Compose?.runtimeConfiguration?.requestOptions?.timeout ? [expectedError] : []
-    );
-    const store = createTestStore({
-      definition: { actions: { Compose: { type: 'Compose', runtimeConfiguration: { requestOptions: { timeout: 'PT24H' } } } } },
-      kind: 'stateful',
-    });
-    const mount = () =>
-      render(
-        <Provider store={store}>
-          <DesignerApp />
-        </Provider>
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => {
+      expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow).toEqual(
+        expect.objectContaining({ definition: refreshedWorkflow.definition })
       );
-
-    let rendered = mount();
-    expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
-    rendered.unmount();
-    rendered = mount();
-    expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
-    act(() => {
-      store.dispatch({
-        type: 'designer/updateStandardApp',
-        payload: { definition: { actions: { Compose: { type: 'Compose', inputs: 'test' } } }, kind: 'stateful' },
-      });
     });
-    expect(screen.queryByRole('alert')).toBeNull();
-    rendered.unmount();
-    mount();
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(mockSetState).not.toHaveBeenCalled();
+  });
+
+  it('keeps invalid Code open for both UI and host-driven Monitoring transitions', async () => {
+    const store = createTestStore({
+      definition: { actions: { Compose: { type: 'Compose' } } },
+      kind: 'stateful',
+    });
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
+    mockCodeValue.value = '{ invalid';
+    mockHasCodeChanges.value = true;
+    renderDesigner(store);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Monitoring' }));
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('current-view')).toHaveTextContent('Code');
+    expect(mockPostMessage).not.toHaveBeenCalled();
+
+    act(() => {
+      store.dispatch({ type: 'designer/selectRun', payload: 'run-1' });
+    });
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId('current-view')).toHaveTextContent('Code');
+
+    mockCodeValue.value = JSON.stringify({ definition: { actions: { Response: { type: 'Response' } } }, kind: 'stateful' });
+    act(() => {
+      store.dispatch({ type: 'designer/selectRun', payload: 'run-1' });
+    });
+    await expectView('Monitoring');
+    expect(mockPostMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the existing workflow while Code editor initialization is pending', async () => {
+    const initialDefinition = { actions: { Compose: { type: 'Compose' } } };
+    const store = createTestStore({
+      definition: initialDefinition,
+      kind: 'stateful',
+    });
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
+    mockCodeValue.value = undefined;
+    renderDesigner(store);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    await expectView('Workflow');
+
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition).toEqual(initialDefinition);
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(mockPostMessage).not.toHaveBeenCalled();
+    expect(mockResetCodeChanges).not.toHaveBeenCalled();
+    expect(mockClearDirtyState).not.toHaveBeenCalled();
   });
 });
