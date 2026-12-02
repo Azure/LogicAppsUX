@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { HTTP_METHODS, isNullOrUndefined } from '@microsoft/logic-apps-shared';
+import { sendRequestWithTimeout } from '@microsoft/vscode-azext-azureutils';
 import { ext } from '../../../../../extensionVariables';
 import { getLocalSettingsJson } from '../../../../utils/appSettings/localSettings';
 import { getAzureConnectorDetailsForLocalProject } from '../../../azureConnectors/azureConnectorDetails';
@@ -24,7 +25,6 @@ import { basename, dirname } from 'path';
 import * as vscode from 'vscode';
 import type { CodefulWorkflowData } from '../utils/types';
 import { designerApiLoadTimeout } from '../../../../../constants';
-import { sendRequest } from '../../../../utils/requestUtils';
 import { localize } from '../../../../../localize';
 import { delay } from '../../../../utils/delay';
 
@@ -188,21 +188,22 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     getBaseUrl: () => string | undefined,
     timeoutMs = designerApiLoadTimeout
   ): Promise<{ baseUrl: string; workflows: CodefulWorkflowData[] }> {
-    const startTime = Date.now();
+    const deadline = Date.now() + timeoutMs;
 
-    do {
+    while (Date.now() < deadline) {
       const baseUrl = getBaseUrl();
       if (baseUrl) {
-        const workflows = await this.getRuntimeCodefulWorkflows(baseUrl);
+        const workflows = await this.getRuntimeCodefulWorkflows(baseUrl, deadline);
         if (workflows.length > 0) {
           return { baseUrl, workflows };
         }
       }
 
-      if (Date.now() - startTime < timeoutMs) {
-        await delay(1000);
+      const remainingMs = deadline - Date.now();
+      if (remainingMs > 0) {
+        await delay(Math.min(1000, remainingMs));
       }
-    } while (Date.now() - startTime < timeoutMs);
+    }
 
     throw new Error(
       localize(
@@ -212,18 +213,31 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     );
   }
 
-  private async getRuntimeCodefulWorkflows(baseUrl: string): Promise<CodefulWorkflowData[]> {
+  private async getRuntimeCodefulWorkflows(
+    baseUrl: string,
+    deadline = Date.now() + designerApiLoadTimeout
+  ): Promise<CodefulWorkflowData[]> {
     const workflowsUrl = `${baseUrl}/workflows?api-version=${this.apiVersion}`;
     const maxRetries = 4;
     const initialDelayMs = 1000;
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
+      const requestTimeoutMs = deadline - Date.now();
+      if (requestTimeoutMs <= 0) {
+        break;
+      }
+
       try {
-        const workflowsResponse = await sendRequest(this.context, {
-          url: workflowsUrl,
-          method: HTTP_METHODS.GET,
-        });
-        const parsed = JSON.parse(workflowsResponse);
+        const workflowsResponse = await sendRequestWithTimeout(
+          this.context,
+          {
+            url: workflowsUrl,
+            method: HTTP_METHODS.GET,
+          },
+          requestTimeoutMs,
+          undefined
+        );
+        const parsed = JSON.parse(workflowsResponse.bodyAsText ?? '');
         const workflows: {
           name: string;
           kind?: string;
@@ -243,7 +257,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
           });
         }
       } catch (error) {
-        if (attempt === maxRetries - 1) {
+        if (attempt === maxRetries - 1 || Date.now() >= deadline) {
           ext.outputChannel.appendLog(
             localize(
               'codefulWorkflowListApiFailed',
@@ -255,8 +269,9 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
         }
       }
 
-      if (attempt < maxRetries - 1) {
-        await delay(initialDelayMs * 2 ** attempt);
+      const remainingMs = deadline - Date.now();
+      if (attempt < maxRetries - 1 && remainingMs > 0) {
+        await delay(Math.min(initialDelayMs * 2 ** attempt, remainingMs));
       }
     }
 

@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => {
     readFileSync: vi.fn(),
     removeWebviewPanelFromCache: vi.fn(),
     sendRequest: vi.fn(),
+    sendRequestWithTimeout: vi.fn(),
     shouldUpdateOverviewCallbackInfo: vi.fn(),
     tryGetWebviewPanel: vi.fn(),
     extractHttpTriggerName: vi.fn().mockReturnValue(undefined),
@@ -72,6 +73,10 @@ vi.mock('@microsoft/logic-apps-shared', () => ({
   getTriggerName: vi.fn().mockReturnValue('manual'),
   HTTP_METHODS: { GET: 'GET', POST: 'POST' },
   isNullOrUndefined: (value: unknown) => value === null || value === undefined,
+}));
+
+vi.mock('@microsoft/vscode-azext-azureutils', () => ({
+  sendRequestWithTimeout: mocks.sendRequestWithTimeout,
 }));
 
 vi.mock('../../../../../../localize', () => ({
@@ -191,6 +196,9 @@ describe('LocalCodefulOverviewPanel', () => {
     mocks.tryGetWebviewPanel.mockReturnValue(undefined);
     mocks.isRuntimeUp.mockResolvedValue(true);
     mocks.launchProjectDebugger.mockResolvedValue(undefined);
+    mocks.sendRequestWithTimeout.mockImplementation(async (requestContext: any, request: { url: string; method: string }) => ({
+      bodyAsText: await mocks.sendRequest(requestContext, request),
+    }));
     mocks.getCodefulWorkflowMetadata.mockResolvedValue({ workflowName: 'workflow-a', triggerName: 'lspManual' });
     mocks.getLogicAppProjectRoot.mockResolvedValue('D:\\project');
     mocks.getLocalSettingsJson.mockResolvedValue({ Values: {} });
@@ -429,6 +437,37 @@ describe('LocalCodefulOverviewPanel', () => {
     await expect(
       (codefulPanel as any).waitForRuntimeCodefulWorkflows(() => 'http://localhost:7071/runtime/webhooks/workflow/api/management', 0)
     ).rejects.toThrow('The workflow runtime did not return any codeful workflows.');
+  });
+
+  it('cancels a pending runtime request at the overall workflow discovery deadline', async () => {
+    vi.useFakeTimers();
+    mocks.sendRequestWithTimeout.mockImplementation(
+      async (_requestContext: any, _request: { url: string; method: string }, timeoutMs: number) =>
+        await new Promise((_, reject) => {
+          setTimeout(() => reject(new Error('Request timed out.')), timeoutMs);
+        })
+    );
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+
+    const result = expect(
+      (codefulPanel as any).waitForRuntimeCodefulWorkflows(() => 'http://localhost:7071/runtime/webhooks/workflow/api/management', 1000)
+    ).rejects.toThrow('The workflow runtime did not return any codeful workflows.');
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await result;
+
+    expect(mocks.sendRequestWithTimeout).toHaveBeenCalledWith(
+      context,
+      {
+        url: 'http://localhost:7071/runtime/webhooks/workflow/api/management/workflows?api-version=2019-10-01-edge-preview',
+        method: 'GET',
+      },
+      1000,
+      undefined
+    );
+    expect(mocks.delay).not.toHaveBeenCalled();
+
+    vi.useRealTimers();
   });
 
   it('uses trigger details to resolve callback URLs when runtime workflow metadata omits trigger type', async () => {
