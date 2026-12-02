@@ -189,6 +189,18 @@ export function evaluateEligibility({
     return { eligible: false, isFork, reason: 'bot_author' };
   }
 
+  // Enforce default-branch base ref for pull_request_target so non-main/backport PRs
+  // skip cleanly before entering the main-restricted `pr-explainer` Environment.
+  if (eventName === 'pull_request_target') {
+    const baseBranchRef = typeof pr.base?.ref === 'string' && pr.base.ref.length > 0 ? pr.base.ref : null;
+    if (baseBranchRef !== null && baseBranchRef !== 'main') {
+      return { eligible: false, isFork, reason: 'non_default_base_branch' };
+    }
+    if (eventRef !== null && eventRef !== undefined && eventRef !== 'refs/heads/main') {
+      return { eligible: false, isFork, reason: 'non_default_base_branch' };
+    }
+  }
+
   if (sameRepo) {
     if (eventName === 'workflow_dispatch') {
       if (eventRef !== null && eventRef !== undefined && eventRef !== 'refs/heads/main') {

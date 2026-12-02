@@ -23,9 +23,10 @@ jobs:
   # secret-bearing Environment job so rejected events never cancel or queue
   # behind an in-flight authorized run.
   preflight:
-    # Fail closed on workflow_dispatch unless invoked on refs/heads/main so no
-    # non-default branch can dispatch a modified workflow definition.
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    # Enforce default-branch ref for both pull_request_target (PRs targeting main) and
+    # workflow_dispatch so non-main/backport PRs skip cleanly before entering the
+    # main-restricted `pr-explainer` Environment.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -131,7 +132,7 @@ jobs:
 
   explain:
     needs: preflight
-    if: needs.preflight.outputs.eligible == 'true' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: needs.preflight.outputs.eligible == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: pr-explainer
     permissions:

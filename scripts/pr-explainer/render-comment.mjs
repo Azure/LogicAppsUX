@@ -290,12 +290,28 @@ export function normalizeDiagramForPreview(diagram) {
   };
 }
 
+const FLOWCHART_CLASS_DEFS = Object.freeze([
+  'classDef added fill:#113d2a,stroke:#3fb950,stroke-width:2px,color:#d2fadd',
+  'classDef modified fill:#132e52,stroke:#58a6ff,stroke-width:2px,color:#dbeafe',
+  'classDef removed fill:#4c171d,stroke:#f85149,stroke-width:2px,stroke-dasharray:5 3,color:#ffd8d6',
+  'classDef unchanged fill:#21262d,stroke:#8b949e,stroke-width:1.5px,color:#e6edf3',
+]);
+
+const FLOWCHART_LANE_STYLES = Object.freeze([
+  'fill:#388bfd18,stroke:#58a6ff66,stroke-width:1.5px,stroke-dasharray:4 4',
+  'fill:#8957e518,stroke:#a371f766,stroke-width:1.5px,stroke-dasharray:4 4',
+  'fill:#1b7c8318,stroke:#39c5cf66,stroke-width:1.5px,stroke-dasharray:4 4',
+  'fill:#d2992218,stroke:#e3b34166,stroke-width:1.5px,stroke-dasharray:4 4',
+]);
+
 /**
- * Deterministically compile a verified DiagramIR into theme-native GitHub Mermaid markup.
+ * Deterministically compile a verified DiagramIR into GitHub Mermaid markup.
  *
  * - Always emits `flowchart TB` in comments so diagrams never collide with GitHub's
  *   bottom-right Mermaid pan/zoom HUD.
- * - Never emits `classDef`, `class`, `style`, `linkStyle`, `%%{init}%%`, or YAML themes.
+ * - Never emits `%%{init}%%` or YAML theme overrides; flowchart nodes use dual-theme
+ *   WCAG AAA `classDef`s and emitted subgraphs use translucent tinted glass containers.
+ * - Sequence diagrams stay clean without flowchart `classDef` or `style` directives.
  * - Generates fresh `n0`, `n1`, ... node IDs and `l0`, `l1`, ... lane IDs.
  * - Returns `null` when the normalized primary component is not renderable (`< 2` nodes or
  *   no edge between distinct nodes) or when a sequence diagram has `> 4` participants.
@@ -334,7 +350,7 @@ export function compileMermaid(diagram) {
     return lines.join('\n');
   }
 
-  // Flowchart: always TB in comments; shape + prefix grammar with zero custom CSS.
+  // Flowchart: always TB in comments; shape + prefix grammar + dual-theme semantic classes.
   const lines = ['flowchart TB'];
   const laneIdMap = new Map();
   primaryComponent.lanes.forEach((lane, index) => {
@@ -345,24 +361,26 @@ export function compileMermaid(diagram) {
     const safeId = nodeIdMap.get(node.id);
     const label = formatMermaidNodeLabel(node);
     if (node.change === 'added') {
-      return `${indent}${safeId}(["${label}"])`;
+      return `${indent}${safeId}(["${label}"]):::added`;
     }
     if (node.change === 'modified') {
-      return `${indent}${safeId}("${label}")`;
+      return `${indent}${safeId}("${label}"):::modified`;
     }
     if (node.change === 'removed') {
-      return `${indent}${safeId}{{"${label}"}}`;
+      return `${indent}${safeId}{{"${label}"}}:::removed`;
     }
-    return `${indent}${safeId}["${label}"]`;
+    return `${indent}${safeId}["${label}"]:::unchanged`;
   };
 
   // Nonempty declared lanes in declaration order (no `direction` inside subgraph).
+  const emittedLaneIds = [];
   for (const lane of primaryComponent.lanes) {
     const safeLaneId = laneIdMap.get(lane.id);
     const laneNodes = primaryComponent.nodes.filter((n) => n.laneId === lane.id);
     if (laneNodes.length === 0) {
       continue;
     }
+    emittedLaneIds.push(safeLaneId);
     const laneLabel = fitLabelAtWordBoundary(sanitizeMermaidLabel(lane.label), MAX_MERMAID_NODE_LABEL_CHARS, 0);
     lines.push(`  subgraph ${safeLaneId}["${laneLabel}"]`);
     for (const node of laneNodes) {
@@ -399,6 +417,15 @@ export function compileMermaid(diagram) {
       lines.push(`  ${fromId} ${arrow} ${toId}`);
     }
   }
+
+  // Dual-theme semantic node palettes (explicit high-contrast fill, stroke, and text color).
+  for (const classDef of FLOWCHART_CLASS_DEFS) {
+    lines.push(`  ${classDef}`);
+  }
+  // Translucent tinted glass container styles for each emitted subgraph layer.
+  emittedLaneIds.forEach((safeLaneId, index) => {
+    lines.push(`  style ${safeLaneId} ${FLOWCHART_LANE_STYLES[index % FLOWCHART_LANE_STYLES.length]}`);
+  });
 
   return lines.join('\n');
 }
@@ -954,14 +981,14 @@ export function renderStickyComment({
     if (mermaid && normalizedDiagram.kind === 'flowchart') {
       archLines.push(
         '',
-        `<sub>Solid = observed · dashed = inferred · <code>+</code> added · <code>${UNICODE_MINUS}</code> removed</sub>`,
+        '<sub>Green = added · Blue = modified · Red = removed · Slate = unchanged · Solid = observed · Dashed = inferred</sub>',
         '',
         '```mermaid',
         mermaid,
         '```'
       );
     } else if (mermaid && normalizedDiagram.kind === 'sequence') {
-      archLines.push('', '```mermaid', mermaid, '```');
+      archLines.push('', '<sub>Solid = observed · dashed = inferred</sub>', '', '```mermaid', mermaid, '```');
       const nodeLabelById = new Map(normalizedDiagram.primaryComponent.nodes.map((n) => [n.id, n.label]));
       const inferredNotes = [];
       normalizedDiagram.primaryComponent.edges.forEach((edge, idx) => {

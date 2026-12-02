@@ -756,12 +756,16 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(mermaid).toContain('flowchart TB');
       expect(mermaid).toContain('subgraph l0[');
       expect(mermaid).toContain('n0("');
+      expect(mermaid).toContain('):::modified');
       expect(mermaid).toContain('n1("');
       expect(mermaid).toContain('-.->');
-      // Theme-native Mermaid: zero custom CSS or init overrides.
-      expect(mermaid).not.toContain('classDef');
+      // Dual-theme semantic classes + tinted glass subgraph style, zero %%{init}%% directives.
+      expect(mermaid).toContain('classDef added fill:#113d2a,stroke:#3fb950,stroke-width:2px,color:#d2fadd');
+      expect(mermaid).toContain('classDef modified fill:#132e52,stroke:#58a6ff,stroke-width:2px,color:#dbeafe');
+      expect(mermaid).toContain('classDef removed fill:#4c171d,stroke:#f85149,stroke-width:2px,stroke-dasharray:5 3,color:#ffd8d6');
+      expect(mermaid).toContain('classDef unchanged fill:#21262d,stroke:#8b949e,stroke-width:1.5px,color:#e6edf3');
+      expect(mermaid).toContain('style l0 fill:#388bfd18,stroke:#58a6ff66,stroke-width:1.5px,stroke-dasharray:4 4');
       expect(mermaid).not.toMatch(/^\s*class\s/m);
-      expect(mermaid).not.toMatch(/^\s*style\s/m);
       expect(mermaid).not.toContain('linkStyle');
       expect(mermaid).not.toContain('%%{');
       // Never emits raw LLM node ID as a Mermaid identifier or raw directive line.
@@ -1423,7 +1427,8 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(yml).toContain('pull_request_target:');
       expect(yml).toContain('types: [opened, synchronize, reopened, ready_for_review, labeled]');
       expect(yml).toContain('workflow_dispatch:');
-      expect(yml).toContain("if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'");
+      expect(yml).toContain("if: github.ref == 'refs/heads/main'");
+      expect(yml).toContain("if: needs.preflight.outputs.eligible == 'true' && github.ref == 'refs/heads/main'");
       expect(yml).toContain('EVENT_REF: ${{ github.ref }}');
       expect(yml).toContain('authorLogin: pr.user?.login ?? null');
       expect(yml).toContain('authorType: pr.user?.type ?? null');
@@ -2269,14 +2274,52 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(mainDispatch.eligible).toBe(true);
       expect(mainDispatch.reason).toBe('same_repo_dispatch');
 
-      // ready_for_review on same-repo non-draft human PR is eligible.
+      // ready_for_review on same-repo non-draft human PR targeting main is eligible.
       const readyDecision = evaluateEligibility({
         eventAction: 'ready_for_review',
         eventName: 'pull_request_target',
-        pr: sameRepoPr,
+        eventRef: 'refs/heads/main',
+        pr: { ...sameRepoPr, base: { ...sameRepoPr.base, ref: 'main' } },
         repo: baseRepo,
       });
       expect(readyDecision.eligible).toBe(true);
+
+      // pull_request_target on non-main/backport base branch is rejected cleanly.
+      const nonMainBaseRef = evaluateEligibility({
+        eventAction: 'opened',
+        eventName: 'pull_request_target',
+        eventRef: 'refs/heads/main',
+        pr: { ...sameRepoPr, base: { ...sameRepoPr.base, ref: 'release/2026-q1' } },
+        repo: baseRepo,
+      });
+      expect(nonMainBaseRef.eligible).toBe(false);
+      expect(nonMainBaseRef.reason).toBe('non_default_base_branch');
+
+      const nonMainEventRef = evaluateEligibility({
+        eventAction: 'opened',
+        eventName: 'pull_request_target',
+        eventRef: 'refs/heads/release/2026-q1',
+        pr: sameRepoPr,
+        repo: baseRepo,
+      });
+      expect(nonMainEventRef.eligible).toBe(false);
+      expect(nonMainEventRef.reason).toBe('non_default_base_branch');
+
+      // Fork PR targeting a non-main branch is also rejected with non_default_base_branch.
+      const forkNonMainBase = evaluateEligibility({
+        actorPermission: 'write',
+        eventAction: 'labeled',
+        eventBaseSha: forkPr.base.sha,
+        eventHeadSha: forkPr.head.sha,
+        eventName: 'pull_request_target',
+        eventRef: 'refs/heads/release/2026-q1',
+        labelName: 'external-approved',
+        pr: { ...forkPr, base: { ...forkPr.base, ref: 'release/2026-q1' } },
+        repo: baseRepo,
+        runAttempt: 1,
+      });
+      expect(forkNonMainBase.eligible).toBe(false);
+      expect(forkNonMainBase.reason).toBe('non_default_base_branch');
     });
   });
 
@@ -2474,28 +2517,68 @@ describe('PR Explainer W3 Pipeline', () => {
       const mermaid = compileMermaid(diagram);
       expect(mermaid.startsWith('flowchart TB\n')).toBe(true);
       expect(mermaid).not.toContain('flowchart LR');
-      // Zero custom CSS or theme directives.
-      expect(mermaid).not.toMatch(/^\s*(classDef|class|style|linkStyle|direction)\b/m);
+      // Zero %%{init}%%, linkStyle, class, or direction overrides.
+      expect(mermaid).not.toMatch(/^\s*(class|linkStyle|direction)\b/m);
       expect(mermaid).not.toContain('%%{');
-      // Shape + prefix grammar with stray `(added)` / `- inferred` noise stripped.
-      expect(mermaid).toContain('n0(["+ Token Guard Service"])');
-      expect(mermaid).toContain('n1("Session Middleware")');
-      expect(mermaid).toContain('n2{{"\u2212 Old Bypass"}}');
-      expect(mermaid).toContain('n3["Audit Logger"]');
+      // Shape + prefix grammar + :::change semantic classes with stray `(added)` / `- inferred` noise stripped.
+      expect(mermaid).toContain('n0(["+ Token Guard Service"]):::added');
+      expect(mermaid).toContain('n1("Session Middleware"):::modified');
+      expect(mermaid).toContain('n2{{"\u2212 Old Bypass"}}:::removed');
+      expect(mermaid).toContain('n3["Audit Logger"]:::unchanged');
+      // Dual-theme semantic classDefs and translucent tinted glass subgraph style.
+      expect(mermaid).toContain('  classDef added fill:#113d2a,stroke:#3fb950,stroke-width:2px,color:#d2fadd');
+      expect(mermaid).toContain('  classDef modified fill:#132e52,stroke:#58a6ff,stroke-width:2px,color:#dbeafe');
+      expect(mermaid).toContain('  classDef removed fill:#4c171d,stroke:#f85149,stroke-width:2px,stroke-dasharray:5 3,color:#ffd8d6');
+      expect(mermaid).toContain('  classDef unchanged fill:#21262d,stroke:#8b949e,stroke-width:1.5px,color:#e6edf3');
+      expect(mermaid).toContain('  style l0 fill:#388bfd18,stroke:#58a6ff66,stroke-width:1.5px,stroke-dasharray:4 4');
       // Branch edge labels emitted (truncated to <=22 chars at word boundary); straight-line label omitted!
       expect(mermaid).toContain('n0 -->|"validate token..."| n1');
       expect(mermaid).toContain('n0 -.->|"reject invalid"| n2');
       expect(mermaid).toContain('n1 --> n3');
       expect(mermaid).not.toContain('straight line label');
 
-      // Comment includes flowchart legend and #### Other changed areas for isolated changed node.
+      // Subgraph translucent glass container palette cycles across 4+ emitted lanes.
+      const fiveLaneDiagram = {
+        direction: 'TB',
+        edges: [
+          { basis: 'observed', from: 'a', label: '', sources: src, to: 'b' },
+          { basis: 'observed', from: 'b', label: '', sources: src, to: 'c' },
+          { basis: 'observed', from: 'c', label: '', sources: src, to: 'd' },
+          { basis: 'observed', from: 'd', label: '', sources: src, to: 'e' },
+        ],
+        kind: 'flowchart',
+        lanes: [
+          { id: 'lane0', label: 'Layer 0' },
+          { id: 'lane1', label: 'Layer 1' },
+          { id: 'lane2', label: 'Layer 2' },
+          { id: 'lane3', label: 'Layer 3' },
+          { id: 'lane4', label: 'Layer 4' },
+        ],
+        nodes: [
+          { basis: 'observed', change: 'added', id: 'a', label: 'A', laneId: 'lane0', sources: src },
+          { basis: 'observed', change: 'modified', id: 'b', label: 'B', laneId: 'lane1', sources: src },
+          { basis: 'observed', change: 'removed', id: 'c', label: 'C', laneId: 'lane2', sources: src },
+          { basis: 'observed', change: 'unchanged', id: 'd', label: 'D', laneId: 'lane3', sources: src },
+          { basis: 'observed', change: 'modified', id: 'e', label: 'E', laneId: 'lane4', sources: src },
+        ],
+      };
+      const fiveLaneMermaid = compileMermaid(fiveLaneDiagram);
+      expect(fiveLaneMermaid).toContain('  style l0 fill:#388bfd18,stroke:#58a6ff66,stroke-width:1.5px,stroke-dasharray:4 4');
+      expect(fiveLaneMermaid).toContain('  style l1 fill:#8957e518,stroke:#a371f766,stroke-width:1.5px,stroke-dasharray:4 4');
+      expect(fiveLaneMermaid).toContain('  style l2 fill:#1b7c8318,stroke:#39c5cf66,stroke-width:1.5px,stroke-dasharray:4 4');
+      expect(fiveLaneMermaid).toContain('  style l3 fill:#d2992218,stroke:#e3b34166,stroke-width:1.5px,stroke-dasharray:4 4');
+      expect(fiveLaneMermaid).toContain('  style l4 fill:#388bfd18,stroke:#58a6ff66,stroke-width:1.5px,stroke-dasharray:4 4');
+
+      // Comment includes updated flowchart color legend and #### Other changed areas for isolated changed node.
       const comment = renderStickyComment({
         mode: 'live',
         request: fixtures.validLiveRequest,
         result: { ...fixtures.validLiveResponse, diagram },
         runId: '4242',
       });
-      expect(comment).toContain('<sub>Solid = observed · dashed = inferred · <code>+</code> added · <code>\u2212</code> removed</sub>');
+      expect(comment).toContain(
+        '<sub>Green = added · Blue = modified · Red = removed · Slate = unchanged · Solid = observed · Dashed = inferred</sub>'
+      );
       expect(comment).toContain('#### Other changed areas');
       expect(comment).toContain('Telemetry Config');
 
@@ -2543,6 +2626,10 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(mermaid).toContain('participant n2 as \u2212 Legacy Sink');
       expect(mermaid).toContain('n0->>n1: submit request');
       expect(mermaid).toContain('n1->>n2: async webhook');
+      // Sequence diagrams stay clean without flowchart classDefs, styles, or %%{init}%%.
+      expect(mermaid).not.toContain('classDef');
+      expect(mermaid).not.toMatch(/^\s*style\s/m);
+      expect(mermaid).not.toContain('%%{');
 
       const seqComment = renderStickyComment({
         mode: 'live',
@@ -2551,7 +2638,8 @@ describe('PR Explainer W3 Pipeline', () => {
         runId: '4242',
       });
       expect(seqComment).toContain('```mermaid');
-      expect(seqComment).not.toContain('Solid = observed');
+      expect(seqComment).toContain('<sub>Solid = observed · dashed = inferred</sub>');
+      expect(seqComment).not.toContain('Green = added');
       expect(seqComment).toContain('<sub>Inferred interactions (step numbers match diagram above):</sub>');
       expect(seqComment).toContain('2. **Validator** \u2192 **Legacy Sink**: async webhook *(inferred)*');
 
