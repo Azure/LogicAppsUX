@@ -578,8 +578,8 @@ importers:
         specifier: ^0.2.11
         version: 0.2.11(@azure/ms-rest-azure-env@2.0.0)(tslib@2.4.0)
       '@microsoft/vscode-azext-azureauth':
-        specifier: ^4.2.0
-        version: 4.2.1
+        specifier: ^5.1.1
+        version: 5.1.1
       '@microsoft/vscode-azext-azureutils':
         specifier: ^3.5.2
         version: 3.5.2(@azure/ms-rest-azure-env@2.0.0)(tslib@2.4.0)
@@ -6201,8 +6201,9 @@ packages:
   '@microsoft/vscode-azext-azureappsettings@0.2.11':
     resolution: {integrity: sha1-2CkbOYn+he8YB4s2EAR2cMV0GRc=, tarball: https://ms-feed-2.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureappsettings/-/vscode-azext-azureappsettings-0.2.11.tgz}
 
-  '@microsoft/vscode-azext-azureauth@4.2.1':
-    resolution: {integrity: sha1-PgbkUe+KD07UUH26CcoIiZDSmbM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureauth/-/vscode-azext-azureauth-4.2.1.tgz}
+  '@microsoft/vscode-azext-azureauth@5.1.1':
+    resolution: {integrity: sha1-dgO021nmWoLya7NQqNV88cDSisE=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureauth/-/vscode-azext-azureauth-5.1.1.tgz}
+    engines: {vscode: ^1.105.0}
 
   '@microsoft/vscode-azext-azureutils@3.5.2':
     resolution: {integrity: sha1-RmmmlNL+FoeL1W+PEH0Ug8QH9gM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureutils/-/vscode-azext-azureutils-3.5.2.tgz}
@@ -23435,11 +23436,12 @@ snapshots:
       - '@azure/ms-rest-azure-env'
       - tslib
 
-  '@microsoft/vscode-azext-azureauth@4.2.1':
+  '@microsoft/vscode-azext-azureauth@5.1.1':
     dependencies:
       '@azure/arm-resources-subscriptions': 2.1.0
-      '@azure/core-client': 1.10.0
-      '@azure/core-rest-pipeline': 1.22.0
+      '@azure/core-client': 1.10.1
+      '@azure/core-rest-pipeline': 1.22.2
+      '@azure/identity': 4.5.0
       '@azure/ms-rest-azure-env': 2.0.0
     transitivePeerDependencies:
       - supports-color
