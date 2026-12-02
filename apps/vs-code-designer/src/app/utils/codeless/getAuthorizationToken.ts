@@ -10,10 +10,25 @@ export async function getAuthData(tenantId?: string): Promise<AuthenticationSess
   // use { silent: true } to avoid showing the "wants to sign in" dialog.
   // This returns undefined if no cached session exists, instead of prompting.
   const silentAuth = vscode.workspace.getConfiguration('azureLogicAppsStandard').get<boolean>('silentAuth', false);
-  if (silentAuth) {
-    return await getSessionFromVSCode(undefined, tenantId, { silent: true });
+  try {
+    if (silentAuth) {
+      return await getSessionFromVSCode(undefined, tenantId, { silent: true });
+    }
+    return await getSessionFromVSCode(undefined, tenantId, { createIfNone: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const errorCode = typeof error === 'object' && error !== null && 'errorCode' in error ? error.errorCode : undefined;
+    if (errorCode === 'platform_broker_error' || message.includes('platform_broker_error')) {
+      throw new Error(
+        localize(
+          'platformBrokerError',
+          'Microsoft authentication failed in the system broker. If your organization permits browser sign-in, set VS Code setting "microsoft-authentication.implementation" to "msal-no-broker", restart VS Code, and try again. Otherwise, contact your administrator. Details: {0}',
+          message
+        )
+      );
+    }
+    throw error;
   }
-  return await getSessionFromVSCode(undefined, tenantId, { createIfNone: true });
 }
 
 export async function getAuthorizationToken(tenantId?: string): Promise<string> {
