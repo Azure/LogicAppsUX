@@ -1182,6 +1182,15 @@ describe('projectFilesConsistency', () => {
       expect(mockedWriteFormattedJson).not.toHaveBeenCalled();
     });
 
+    it.each([ProjectType.customCode, ProjectType.rulesEngine])('creates the bundle host.json for %s projects', async (projectType) => {
+      mockFiles({});
+
+      const created = await ensureHostFile(projectPath, ProjectPackageType.Bundle, projectType);
+
+      expect(created.changed).toBe(true);
+      expect(writtenContentFor('host.json')).toEqual(expectedRootHostJson);
+    });
+
     it('creates a codeless NuGet host.json without an extension bundle when missing', async () => {
       mockFiles({});
 
