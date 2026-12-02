@@ -347,7 +347,7 @@ exports[`InputsPanel > should render the InputsPanel with no inputs 1`] = `
       >
         <a
           aria-label="Download (Alt or Option + select)"
-          class="ms-Link root-184"
+          class="ms-Link root-127"
           download=""
           href="http://example.com"
           rel="noopener"

@@ -113,6 +113,7 @@ export function TokenPicker({
   const searchBoxRef = useRef<HTMLInputElement | null>(null);
   const latestExpressionRef = useRef<ExpressionEditorEvent>(expression);
   latestExpressionRef.current = expression;
+  const pendingEditorValueRef = useRef<string | null>(null);
   const pendingEditorFocusRef = useRef(false);
   const pendingEditorSelectionRef = useRef<{
     startLineNumber: number;
@@ -120,6 +121,7 @@ export function TokenPicker({
     endLineNumber: number;
     endColumn: number;
   } | null>(null);
+  const initExpressionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isExpression = initialMode === TokenPickerMode.EXPRESSION;
   const [anchorKey, setAnchorKey] = useState<NodeKey | null>(null);
   const [selectedAgentParameterToken, setSelectedAgentParameterToken] = useState<Token | null>(null);
@@ -151,9 +153,21 @@ export function TokenPicker({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (initExpressionTimerRef.current) {
+        clearTimeout(initExpressionTimerRef.current);
+      }
+    };
+  }, []);
+
   const applyPendingEditorState = useCallback((editorInstance: CodeMirrorEditorRef) => {
-    if (editorInstance.getValue() !== latestExpressionRef.current.value) {
-      editorInstance.setValue(latestExpressionRef.current.value);
+    if (pendingEditorValueRef.current !== null) {
+      const pendingValue = pendingEditorValueRef.current;
+      pendingEditorValueRef.current = null;
+      if (editorInstance.getValue() !== pendingValue) {
+        editorInstance.setValue(pendingValue);
+      }
     }
     if (pendingEditorSelectionRef.current) {
       editorInstance.setSelection(pendingEditorSelectionRef.current);
@@ -185,6 +199,7 @@ export function TokenPicker({
       selectionEnd: newSelection,
     };
     latestExpressionRef.current = nextState;
+    pendingEditorValueRef.current = newExpression;
 
     const linesBeforeCaret = newExpression.slice(0, newSelection).split('\n');
     const lineNumber = linesBeforeCaret.length;
@@ -247,6 +262,7 @@ export function TokenPicker({
     const lineNumber = lines.length;
     const column = lines[lines.length - 1].length + 1;
     latestExpressionRef.current = nextExpression;
+    pendingEditorValueRef.current = escapedString;
     pendingEditorSelectionRef.current = {
       startLineNumber: lineNumber,
       startColumn: column,
@@ -258,7 +274,11 @@ export function TokenPicker({
     setSelectedMode(TokenPickerMode.EXPRESSION);
     setNodeToBeUpdated(n);
 
-    setTimeout(() => {
+    if (initExpressionTimerRef.current) {
+      clearTimeout(initExpressionTimerRef.current);
+    }
+    initExpressionTimerRef.current = setTimeout(() => {
+      initExpressionTimerRef.current = null;
       if (expressionEditorRef.current) {
         applyPendingEditorState(expressionEditorRef.current);
       }
@@ -305,6 +325,7 @@ export function TokenPicker({
       selectionEnd: value.length,
     };
     latestExpressionRef.current = nextExpression;
+    pendingEditorValueRef.current = value;
     pendingEditorFocusRef.current = true;
     setExpression(nextExpression);
     if (expressionEditorRef.current) {

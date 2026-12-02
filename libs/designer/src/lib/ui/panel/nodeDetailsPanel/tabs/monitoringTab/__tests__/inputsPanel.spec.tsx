@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { InputsPanel, type InputsPanelProps } from '../inputsPanel';
@@ -47,8 +47,9 @@ describe('InputsPanel', () => {
     );
   };
 
-  it('should render the InputsPanel with inputs', () => {
-    const { asFragment } = renderComponent(defaultProps);
+  it('should render the InputsPanel with inputs', async () => {
+    const { asFragment, container } = renderComponent(defaultProps);
+    await waitFor(() => expect(container.querySelector('pre.prism-code')).not.toBeNull());
     expect(asFragment()).toMatchSnapshot();
   });
 
@@ -73,15 +74,17 @@ describe('InputsPanel', () => {
     expect(asFragment()).toMatchSnapshot();
   });
 
-  it('should render loading state', () => {
+  it('should render loading state', async () => {
     defaultProps.isLoading = true;
-    const { asFragment } = renderComponent(defaultProps);
+    const { asFragment, container } = renderComponent(defaultProps);
+    await waitFor(() => expect(container.querySelector('pre.prism-code')).not.toBeNull());
     expect(asFragment()).toMatchSnapshot();
   });
 
-  it('should render error state', () => {
+  it('should render error state', async () => {
     defaultProps.isError = true;
-    const { asFragment } = renderComponent(defaultProps);
+    const { asFragment, container } = renderComponent(defaultProps);
+    await waitFor(() => expect(container.querySelector('pre.prism-code')).not.toBeNull());
     expect(asFragment()).toMatchSnapshot();
   });
 

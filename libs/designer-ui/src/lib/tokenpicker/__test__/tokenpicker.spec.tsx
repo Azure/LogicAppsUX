@@ -2,8 +2,10 @@
  * @vitest-environment jsdom
  */
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
+import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { InitLoggerService, LOCAL_STORAGE_KEYS, TokenType, type ParameterInfo, type TokenGroup } from '@microsoft/logic-apps-shared';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { LexicalEditor } from 'lexical';
 import React from 'react';
 import { IntlProvider } from 'react-intl';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +13,7 @@ import type { CodeMirrorEditorRef } from '../../editor/monaco';
 import { TokenNode } from '../../editor/base/nodes/tokenNode';
 import { ValueSegmentType } from '../../editor';
 import { TokenPicker, TokenPickerMode } from '../index';
+import { INITIALIZE_TOKENPICKER_EXPRESSION } from '../plugins/InitializeTokenPickerExpressionHandler';
 
 let latestMockEditorProps: {
   editorRef?: React.MutableRefObject<CodeMirrorEditorRef | null>;
@@ -109,10 +112,19 @@ const baseParameter: ParameterInfo = {
   value: [],
 };
 
+let capturedLexicalEditor: LexicalEditor | null = null;
+
+function CaptureEditorPlugin() {
+  const [editor] = useLexicalComposerContext();
+  capturedLexicalEditor = editor;
+  return null;
+}
+
 const renderTokenPicker = (mode: TokenPickerMode = TokenPickerMode.EXPRESSION) =>
   render(
     <IntlProvider locale="en" defaultLocale="en">
       <LexicalComposer initialConfig={{ namespace: 'tokenpicker-test', nodes: [TokenNode], onError: () => {} }}>
+        <CaptureEditorPlugin />
         <TokenPicker
           editorId="test-editor"
           labelId="test-label"
@@ -138,6 +150,7 @@ describe('ui/tokenpicker lazy ExpressionEditor deferral', () => {
 
   beforeEach(() => {
     latestMockEditorProps = null;
+    capturedLexicalEditor = null;
     window.localStorage.clear();
   });
 
@@ -212,5 +225,55 @@ describe('ui/tokenpicker lazy ExpressionEditor deferral', () => {
 
     expect(mockRef.setValue).toHaveBeenCalledWith("toLower('HELLO')");
     expect(mockRef.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not overwrite live edits when initialization timer fires after editor load', () => {
+    vi.useFakeTimers();
+    try {
+      renderTokenPicker(TokenPickerMode.EXPRESSION);
+      expect(capturedLexicalEditor).not.toBeNull();
+
+      act(() => {
+        capturedLexicalEditor?.dispatchCommand(INITIALIZE_TOKENPICKER_EXPRESSION, {
+          nodeKey: 'node-1',
+          token: {
+            key: 'expr-1',
+            brandColor: '#0078d4',
+            title: "concat('a')",
+            name: "concat('a')",
+            type: 'string',
+            tokenType: TokenType.FX,
+            value: "concat('a')",
+          },
+        });
+      });
+
+      const mockRef = createMockCodeMirrorRef('');
+      act(() => {
+        if (latestMockEditorProps?.editorRef) {
+          latestMockEditorProps.editorRef.current = mockRef;
+        }
+        latestMockEditorProps?.onEditorLoaded?.();
+      });
+
+      expect(mockRef.setValue).toHaveBeenCalledWith("concat('a')");
+      expect(mockRef.focus).toHaveBeenCalledTimes(1);
+
+      // Simulate user typing into CodeMirror before the 100ms init timer fires
+      mockRef.setValue("concat('a', 'b')");
+      (mockRef.setValue as ReturnType<typeof vi.fn>).mockClear();
+      (mockRef.focus as ReturnType<typeof vi.fn>).mockClear();
+
+      act(() => {
+        vi.advanceTimersByTime(350);
+        latestMockEditorProps?.onEditorLoaded?.();
+      });
+
+      expect(mockRef.setValue).not.toHaveBeenCalled();
+      expect(mockRef.focus).not.toHaveBeenCalled();
+      expect(mockRef.getValue()).toBe("concat('a', 'b')");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
