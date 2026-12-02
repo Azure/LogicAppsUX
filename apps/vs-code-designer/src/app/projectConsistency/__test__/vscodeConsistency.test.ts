@@ -231,8 +231,8 @@ describe('vscodeConsistency', () => {
       projectType: ProjectType.logicApp,
       projectPackageType: ProjectPackageType.Bundle,
       hasFuncBinaries: true,
-      funcVersion: '~4',
-      language: 'JavaScript',
+      funcVersion: FuncVersion.v4,
+      language: ProjectLanguage.JavaScript,
       logicAppName: folder.name,
     };
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
@@ -274,8 +274,8 @@ describe('vscodeConsistency', () => {
       projectType: ProjectType.logicApp,
       projectPackageType: ProjectPackageType.Bundle,
       hasFuncBinaries: true,
-      funcVersion: '~4',
-      language: 'JavaScript',
+      funcVersion: FuncVersion.v4,
+      language: ProjectLanguage.JavaScript,
       logicAppName: folder.name,
     };
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {

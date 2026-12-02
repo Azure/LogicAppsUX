@@ -112,6 +112,40 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
       });
     });
 
+    it.each([TargetFramework.Net8, TargetFramework.Net10])(
+      'customCode with a %s target includes the matching runtime setting',
+      (targetFramework) => {
+        expect(
+          generateLocalSettingsJson(projectPath, ProjectType.customCode, {
+            customCodeDotNetVersion: targetFramework,
+          })
+        ).toEqual({
+          IsEncrypted: false,
+          Values: {
+            ...baseRootValues,
+            [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+            [customCodeDotNetVersionSettingKey]: targetFramework,
+          },
+        });
+      }
+    );
+
+    it('does not add the runtime setting for a .NET Framework custom code project', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, ProjectType.customCode, {
+          customCodeDotNetVersion: TargetFramework.NetFx,
+        }).Values
+      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+    });
+
+    it('does not add the runtime setting to excluded project types', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, ProjectType.rulesEngine, {
+          customCodeDotNetVersion: TargetFramework.Net10,
+        }).Values
+      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+    });
+
     it('customCode: adds the multi-language worker feature flag', () => {
       expect(generateLocalSettingsJson(projectPath, ProjectType.customCode)).toEqual({
         IsEncrypted: false,

@@ -21,7 +21,7 @@ import {
   workerRuntimeKey,
 } from '../../../constants';
 import { isManagedIdentityAuthEnabled } from '../../utils/vsCodeConfig/settings';
-import { ProjectType, WorkerRuntime, type ILocalSettingsJson, type TargetFramework } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkerRuntime, type ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
 
 export interface LocalSettingsJsonOptions {
   customCodeDotNetVersion?: TargetFramework;
@@ -61,8 +61,15 @@ export function generateLocalSettingsJson(
   if (logicAppType === ProjectType.codeful) {
     values[workflowCodefulEnabledKey] = 'true';
   }
-  if (options.customCodeDotNetVersion) {
-    values[customCodeDotNetVersionSettingKey] = options.customCodeDotNetVersion;
+  const customCodeDotNetVersion =
+    logicAppType === ProjectType.logicApp && options.customCodeDotNetVersion === TargetFramework.Net10
+      ? TargetFramework.Net10
+      : logicAppType === ProjectType.customCode &&
+          (options.customCodeDotNetVersion === TargetFramework.Net8 || options.customCodeDotNetVersion === TargetFramework.Net10)
+        ? options.customCodeDotNetVersion
+        : undefined;
+  if (customCodeDotNetVersion) {
+    values[customCodeDotNetVersionSettingKey] = customCodeDotNetVersion;
   }
 
   return {

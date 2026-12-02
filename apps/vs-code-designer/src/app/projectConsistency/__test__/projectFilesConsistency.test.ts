@@ -29,7 +29,11 @@ import {
 import * as localSettings from '../../utils/appSettings/localSettings';
 import { writeFormattedJson } from '../../utils/fs';
 import { hasCodefulSdkReference, hasCodefulWorkflowSetting } from '../../utils/codeful';
-import { isCustomCodeFunctionsProjectInRoot, tryGetLogicAppCustomCodeFunctionsProjects } from '../../utils/customCodeUtils';
+import {
+  detectCustomCodeTargetFramework,
+  isCustomCodeFunctionsProjectInRoot,
+  tryGetLogicAppCustomCodeFunctionsProjects,
+} from '../../utils/customCodeUtils';
 import { hasJdbcDriverJars } from '../../utils/java/jdbcConnector';
 import { isManagedIdentityAuthEnabled, useNodeDesignTimeWorker } from '../../utils/vsCodeConfig/settings';
 import {
@@ -69,6 +73,7 @@ vi.mock('../../utils/codeful', () => ({
 }));
 
 vi.mock('../../utils/customCodeUtils', () => ({
+  detectCustomCodeTargetFramework: vi.fn(() => Promise.resolve(undefined)),
   isCustomCodeFunctionsProjectInRoot: vi.fn(() => Promise.resolve(false)),
   tryGetLogicAppCustomCodeFunctionsProjects: vi.fn(() => Promise.resolve(undefined)),
 }));
@@ -106,6 +111,7 @@ const mockedAddOrUpdate = localSettings.addOrUpdateLocalAppSettings as unknown a
 const mockedGetLocalSettingsJson = localSettings.getLocalSettingsJson as unknown as ReturnType<typeof vi.fn>;
 const mockedWriteFormattedJson = writeFormattedJson as unknown as ReturnType<typeof vi.fn>;
 const mockedIsCodeful = hasCodefulSdkReference as unknown as ReturnType<typeof vi.fn>;
+const mockedDetectCustomCodeTargetFramework = detectCustomCodeTargetFramework as unknown as ReturnType<typeof vi.fn>;
 const mockedIsCustomCodeInRoot = isCustomCodeFunctionsProjectInRoot as unknown as ReturnType<typeof vi.fn>;
 const mockedHasCodefulWorkflowSetting = hasCodefulWorkflowSetting as unknown as ReturnType<typeof vi.fn>;
 const mockedTryGetCustomCodeProjects = tryGetLogicAppCustomCodeFunctionsProjects as unknown as ReturnType<typeof vi.fn>;
@@ -140,6 +146,7 @@ describe('projectFilesConsistency', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedIsCodeful.mockResolvedValue(false);
+    mockedDetectCustomCodeTargetFramework.mockResolvedValue(undefined);
     mockedIsCustomCodeInRoot.mockResolvedValue(false);
     mockedHasJdbcJars.mockResolvedValue(false);
     mockedFse.readdir.mockResolvedValue([]);
@@ -224,6 +231,16 @@ describe('projectFilesConsistency', () => {
         [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
         [workflowCodefulEnabledKey]: 'true',
       });
+    });
+
+    it('does not add the regular project default when regenerating a NuGet package project', async () => {
+      mockFiles({});
+      mockedGetLocalSettingsJson.mockResolvedValue({ IsEncrypted: false, Values: {} });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.logicApp);
+
+      expect(changed).toBe(true);
+      expect(mockedAddOrUpdate.mock.calls[0][2]).not.toHaveProperty(customCodeDotNetVersionSettingKey);
     });
 
     it('adds only missing referenced placeholders without overwriting existing values', async () => {
@@ -402,22 +419,48 @@ describe('projectFilesConsistency', () => {
       expect(settingsAdded).not.toHaveProperty(workflowCodefulEnabledKey);
     });
 
-    it('customCode: regenerates the codeless baseline plus AzureWebJobsFeatureFlags (sibling custom-code project detected)', async () => {
-      // A sibling custom-code functions project identifies this as a customCode
-      // logic app, which gets the EnableMultiLanguageWorker flag just like fresh creation.
-      mockedIsCodeful.mockResolvedValue(false);
-      mockedHasCodefulWorkflowSetting.mockResolvedValue(false);
+    it.each([TargetFramework.Net8, TargetFramework.Net10])(
+      'customCode: regenerates the detected %s runtime setting from the sibling project',
+      async (targetFramework) => {
+        // A sibling custom-code functions project identifies this as a customCode
+        // logic app, which gets the EnableMultiLanguageWorker flag just like fresh creation.
+        mockedIsCodeful.mockResolvedValue(false);
+        mockedHasCodefulWorkflowSetting.mockResolvedValue(false);
+        mockedTryGetCustomCodeProjects.mockResolvedValue(['some/custom-code-path']);
+        mockedDetectCustomCodeTargetFramework.mockResolvedValue(targetFramework);
+
+        const { changed } = await ensureLocalSettingsFile(context, projectPath);
+
+        expect(changed).toBe(true);
+        const settingsAdded = mockedAddOrUpdate.mock.calls[0][2];
+        expect(settingsAdded).toEqual({
+          ...codelessBaseline,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: targetFramework,
+        });
+        expect(settingsAdded).not.toHaveProperty(workflowCodefulEnabledKey);
+      }
+    );
+
+    it('customCode: repairs a stale runtime setting to match the sibling project target', async () => {
+      mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedTryGetCustomCodeProjects.mockResolvedValue(['some/custom-code-path']);
+      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net8);
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          ...codelessBaseline,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+        },
+      });
 
       const { changed } = await ensureLocalSettingsFile(context, projectPath);
 
       expect(changed).toBe(true);
-      const settingsAdded = mockedAddOrUpdate.mock.calls[0][2];
-      expect(settingsAdded).toEqual({
-        ...codelessBaseline,
-        [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+      expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net8,
       });
-      expect(settingsAdded).not.toHaveProperty(workflowCodefulEnabledKey);
     });
 
     it('rulesEngine: regenerates the codeless baseline plus AzureWebJobsFeatureFlags (indistinguishable from customCode, same content)', async () => {
@@ -426,6 +469,7 @@ describe('projectFilesConsistency', () => {
       mockedIsCodeful.mockResolvedValue(false);
       mockedHasCodefulWorkflowSetting.mockResolvedValue(false);
       mockedTryGetCustomCodeProjects.mockResolvedValue(['some/rules-engine-path']);
+      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.NetFx);
 
       const { changed } = await ensureLocalSettingsFile(context, projectPath);
 

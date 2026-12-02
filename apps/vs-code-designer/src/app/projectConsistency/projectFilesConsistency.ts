@@ -7,6 +7,7 @@ import {
   appKindSetting,
   azureWebJobsFeatureFlagsKey,
   connectionsFileName,
+  customCodeDotNetVersionSettingKey,
   designTimeDirectoryName,
   extensionBundleId,
   hostFileName,
@@ -34,6 +35,7 @@ import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../utils/appS
 import { hasJdbcDriverJars } from '../utils/java/jdbcConnector';
 import { writeFormattedJson } from '../utils/fs';
 import { parseJson } from '../utils/parseJson';
+import { detectCustomCodeTargetFramework } from '../utils/customCodeUtils';
 import { ProjectPackageType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import { type ILocalSettingsJson, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
@@ -77,7 +79,7 @@ export async function ensureProjectFiles(context: IActionContext, projectPath: s
   try {
     const [projectPackageType, projectType] = await Promise.all([detectProjectPackageType(projectPath), detectProjectType(projectPath)]);
     const hostResult = await ensureHostFile(projectPath, projectPackageType, projectType);
-    const localSettings = await ensureLocalSettingsFile(context, projectPath);
+    const localSettings = await ensureLocalSettingsFile(context, projectPath, projectPackageType, projectType);
     const designTimeData = await ensureDesignTimeFiles(context, projectPath);
 
     const changed = [...hostResult.changedArtifacts, ...localSettings.changedArtifacts, ...designTimeData.changedArtifacts];
@@ -145,16 +147,25 @@ export async function ensureHostFile(
  */
 export async function ensureLocalSettingsFile(
   context: IActionContext,
-  projectPath: string
+  projectPath: string,
+  projectPackageType?: ProjectPackageType,
+  logicAppType?: ProjectType
 ): Promise<{ changed: boolean; addedSettings: string[]; changedArtifacts: string[] }> {
   const localSettingsPath = path.join(projectPath, localSettingsFileName);
   const fileExisted = await fse.pathExists(localSettingsPath);
 
-  const logicAppType = await detectProjectType(projectPath);
+  projectPackageType ??= await detectProjectPackageType(projectPath);
+  logicAppType ??= await detectProjectType(projectPath);
   const hasJdbcDrivers = await hasJdbcDriverJars(projectPath);
+  const customCodeTargetFramework =
+    logicAppType === ProjectType.customCode ? await detectCustomCodeTargetFramework(projectPath) : undefined;
+  const customCodeDotNetVersion =
+    !fileExisted && projectPackageType === ProjectPackageType.Bundle && logicAppType === ProjectType.logicApp
+      ? TargetFramework.Net10
+      : customCodeTargetFramework;
   const baselineValues =
     generateLocalSettingsJson(projectPath, logicAppType, {
-      customCodeDotNetVersion: !fileExisted && logicAppType === ProjectType.logicApp ? TargetFramework.Net10 : undefined,
+      customCodeDotNetVersion,
       hasJdbcDriverJars: hasJdbcDrivers,
     }).Values ?? {};
   const referencedSettings = await getReferencedAppSettings(projectPath);
@@ -165,7 +176,7 @@ export async function ensureLocalSettingsFile(
   const settingsToAdd: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(baselineValues)) {
-    if (currentValues[key] === undefined) {
+    if (currentValues[key] === undefined || (key === customCodeDotNetVersionSettingKey && currentValues[key] !== value)) {
       settingsToAdd[key] = value;
     }
   }

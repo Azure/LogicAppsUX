@@ -89,9 +89,18 @@ export async function isCustomCodeFunctionsProject(folderPath: string): Promise<
  */
 export async function detectCustomCodeTargetFramework(projectPath: string): Promise<TargetFramework | undefined> {
   const customCodeProjects = await tryGetLogicAppCustomCodeFunctionsProjects(projectPath);
-  if (customCodeProjects && customCodeProjects.length > 0) {
-    const metadata = await getCustomCodeFunctionsProjectMetadata(customCodeProjects[0]);
-    return metadata?.targetFramework;
+  for (const customCodeProject of customCodeProjects ?? []) {
+    const files = await fse.readdir(customCodeProject);
+    const csprojFile = files.find((file) => file.endsWith('.csproj'));
+    if (!csprojFile) {
+      continue;
+    }
+
+    const csprojContent = await fse.readFile(path.join(customCodeProject, csprojFile), 'utf-8');
+    const targetFramework = getCustomCodeTargetFramework(csprojContent);
+    if (targetFramework) {
+      return targetFramework;
+    }
   }
 
   return undefined;
