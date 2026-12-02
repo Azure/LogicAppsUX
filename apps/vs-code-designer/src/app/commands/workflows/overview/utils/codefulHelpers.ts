@@ -62,7 +62,7 @@ export async function getCodefulWorkflowCallbackInfo(
   };
 }
 
-export function getCodefulHttpTriggerCallbackUrl(baseUrl: string, workflowName: string, triggerName: string): ICallbackUrlResponse {
+function getCodefulHttpTriggerCallbackUrl(baseUrl: string, workflowName: string, triggerName: string): ICallbackUrlResponse {
   const origin = baseUrl.split(managementApiPrefix)[0] || baseUrl.replace(/\/runtime\/webhooks\/workflow\/api\/management$/, '');
   return {
     value: `${origin}/api/CodefulWorkflowHttpTrigger/scaleUnits/prod-00/workflows/${workflowName}/triggers/${triggerName}/invoke`,
@@ -122,11 +122,11 @@ export async function getCodefulWorkflowPropertiesList(
   );
 }
 
-export function getFallbackCodefulTriggerName(workflowContent: string, hasHttpTrigger: boolean): string | undefined {
+function getFallbackCodefulTriggerName(workflowContent: string, hasHttpTrigger: boolean): string | undefined {
   return hasHttpTrigger ? extractHttpTriggerName(workflowContent) : extractTriggerNameFromCodeful(workflowContent);
 }
 
-export function isHttpRequestTrigger(workflowData: CodefulWorkflowData, workflowContent?: string): boolean {
+function isHttpRequestTrigger(workflowData: CodefulWorkflowData, workflowContent?: string): boolean {
   const triggerType = workflowData.triggerType?.toLowerCase();
   const triggerKind = workflowData.triggerKind?.toLowerCase();
   if (triggerType === 'request') {
@@ -177,7 +177,7 @@ export function getCodefulWorkflowContent(
   };
 }
 
-export async function getCodefulTriggerData(
+async function getCodefulTriggerData(
   context: IActionContext,
   workflowName: string,
   baseUrl: string,
