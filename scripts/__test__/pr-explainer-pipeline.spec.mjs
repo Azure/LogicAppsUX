@@ -46,7 +46,18 @@ import {
   resolveComparisonBase,
   stripSingleOuterJsonFence,
 } from '../pr-explainer/request.mjs';
-import { formatStepSummary, generate, parseRunArgs, prepare, publish, withLiveRunAttempt } from '../pr-explainer/run.mjs';
+import {
+  buildDiagnostics,
+  formatSasExpirySummaryWarning,
+  formatStepSummary,
+  generate,
+  inspectSasExpiry,
+  parseRunArgs,
+  prepare,
+  publish,
+  run,
+  withLiveRunAttempt,
+} from '../pr-explainer/run.mjs';
 import { buildEvidenceIndex, createCounters, groundSources, sanitizeText, verifyDiagram, verifyResult } from '../pr-explainer/verify.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2836,6 +2847,224 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(html).not.toMatch(/<script\b/i);
       expect(html).not.toMatch(/\son\w+=/i);
       expect(html).not.toContain('token.startsWith("tok_")');
+    });
+  });
+
+  describe('SAS expiry job summary warning', () => {
+    const fixedNowMs = Date.parse('2026-12-01T12:00:00.000Z');
+    const secretHost = 'https://otto-secret-edge.internal.example/api/pr-explainer/v1';
+    const secretSig = 'SUPER_SECRET_SIG_TOKEN_999';
+
+    it('returns null when se is missing, >7 days away, invalid URL, or unparseable se', () => {
+      expect(inspectSasExpiry('', { nowMs: fixedNowMs })).toBeNull();
+      expect(inspectSasExpiry(null, { nowMs: fixedNowMs })).toBeNull();
+      expect(inspectSasExpiry('not-a-valid-url', { nowMs: fixedNowMs })).toBeNull();
+      expect(inspectSasExpiry(`${secretHost}?sig=${secretSig}`, { nowMs: fixedNowMs })).toBeNull();
+      expect(inspectSasExpiry(`${secretHost}?se=&sig=${secretSig}`, { nowMs: fixedNowMs })).toBeNull();
+      expect(inspectSasExpiry(`${secretHost}?se=not-a-date&sig=${secretSig}`, { nowMs: fixedNowMs })).toBeNull();
+      // 7 days + 1 second away -> outside default 7-day warning window.
+      expect(
+        inspectSasExpiry(`${secretHost}?se=2026-12-08T12:00:01.0000000Z&sig=${secretSig}`, {
+          nowMs: fixedNowMs,
+        })
+      ).toBeNull();
+      expect(formatSasExpirySummaryWarning(null)).toBe('');
+    });
+
+    it('returns expiring_soon within 7 days (including .NET "o" 7-digit ISO and uppercase SE) and renders warning once on generate only', () => {
+      // .NET "o" 7-digit fractional-second UTC format, 6.5 days away -> ceil = 7 days.
+      const dotNetSe = '2026-12-08T00:00:00.0000000Z';
+      const warning = inspectSasExpiry(`${secretHost}?SE=${encodeURIComponent(dotNetSe)}&sig=${secretSig}`, {
+        nowMs: fixedNowMs,
+      });
+      expect(warning).toEqual({
+        daysRemaining: 7,
+        expiresAt: '2026-12-08T00:00:00.000Z',
+        status: 'expiring_soon',
+      });
+
+      // Singular `1 day` when < 24 hours remain.
+      const oneDayWarning = inspectSasExpiry(`${secretHost}?se=2026-12-02T00:00:00.0000000Z&sig=${secretSig}`, {
+        nowMs: fixedNowMs,
+      });
+      expect(oneDayWarning).toEqual({
+        daysRemaining: 1,
+        expiresAt: '2026-12-02T00:00:00.000Z',
+        status: 'expiring_soon',
+      });
+      expect(formatSasExpirySummaryWarning(oneDayWarning)).toContain('expires in 1 day (`2026-12-02T00:00:00.000Z`)');
+
+      const generateDiag = buildDiagnostics({
+        mode: 'live',
+        outcome: 'generated_live',
+        sasExpiryWarning: warning,
+        stage: 'generate',
+      });
+      const generateSummary = formatStepSummary(generateDiag);
+      expect(generateSummary).toContain('> [!WARNING]');
+      expect(generateSummary).toContain('`OTTO_PR_EXPLAINER_URL` SAS expires in 7 days (`2026-12-08T00:00:00.000Z`)');
+      expect(generateSummary).toContain('`pr-explainer` GitHub Environment');
+      // Zero leakage of URL, origin, path, sig=, or raw 7-digit se string.
+      expect(generateSummary).not.toContain(secretHost);
+      expect(generateSummary).not.toContain('otto-secret-edge.internal.example');
+      expect(generateSummary).not.toContain('/api/pr-explainer/v1');
+      expect(generateSummary).not.toContain(secretSig);
+      expect(generateSummary).not.toContain('sig=');
+      expect(generateSummary).not.toContain(dotNetSe);
+
+      // Must NOT duplicate on `stage: 'publish'`.
+      const publishDiag = { ...generateDiag, stage: 'publish' };
+      const publishSummary = formatStepSummary(publishDiag);
+      expect(publishSummary).not.toContain('> [!WARNING]');
+      expect(publishSummary).not.toContain('OTTO_PR_EXPLAINER_URL');
+    });
+
+    it('returns expired when se <= nowMs and formats expired warning without leaking URL', () => {
+      const exactBoundary = inspectSasExpiry(`${secretHost}?se=2026-12-01T12:00:00.0000000Z&sig=${secretSig}`, {
+        nowMs: fixedNowMs,
+      });
+      expect(exactBoundary).toEqual({
+        daysRemaining: 0,
+        expiresAt: '2026-12-01T12:00:00.000Z',
+        status: 'expired',
+      });
+
+      const pastWarning = inspectSasExpiry(`${secretHost}?se=2026-11-28T00:00:00.0000000Z&sig=${secretSig}`, {
+        nowMs: fixedNowMs,
+      });
+      expect(pastWarning).toEqual({
+        daysRemaining: 0,
+        expiresAt: '2026-11-28T00:00:00.000Z',
+        status: 'expired',
+      });
+
+      const block = formatSasExpirySummaryWarning(pastWarning);
+      expect(block).toContain('> [!WARNING]');
+      expect(block).toContain('`OTTO_PR_EXPLAINER_URL` SAS expired on `2026-11-28T00:00:00.000Z`');
+      expect(block).toContain('`pr-explainer` GitHub Environment');
+      expect(block).not.toContain(secretHost);
+      expect(block).not.toContain(secretSig);
+      expect(block).not.toContain('0000000Z');
+    });
+
+    it('records sasExpiryWarning in generate() even on idempotent skip (skipOtto: true) and emits once in --mode all', async () => {
+      const expiringIso = new Date(Date.now() + 3 * 86_400_000).toISOString();
+      const expiringUrl = `${secretHost}?se=${encodeURIComponent(expiringIso)}&sig=${secretSig}`;
+
+      const skipState = {
+        built: {
+          bundleDigest: fixtures.validLiveRequest.bundleDigest,
+          evidenceSummary: { additions: 1, binaryFiles: 0, deletions: 0, files: [], filesChanged: 1, omissions: [] },
+          fallbackReason: null,
+          isDivergent: false,
+          mode: 'live',
+          ok: true,
+          pr: fixtures.validLiveRequest.pr,
+          reason: null,
+          request: fixtures.validLiveRequest,
+          requestId: fixtures.validLiveRequest.requestId,
+          serializedBytes: 1234,
+        },
+        existingSticky: { duplicateIds: [], primary: { id: 101 } },
+        idempotency: { reason: 'skipped_live_match', skipOtto: true, skipWrite: true },
+        repository: fixtures.validLiveRequest.repository,
+        runId: '4242',
+        strict: false,
+      };
+
+      const fetchSpy = vi.fn();
+      const skippedGen = await generate({
+        endpointUrl: expiringUrl,
+        fetchImpl: fetchSpy,
+        state: skipState,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(skippedGen.diagnostics.outcome).toBe('skipped_live_match');
+      expect(skippedGen.diagnostics.sasExpiryWarning).toEqual({
+        daysRemaining: 3,
+        expiresAt: expiringIso,
+        status: 'expiring_soon',
+      });
+      const serializedDiag = JSON.stringify(skippedGen.diagnostics);
+      expect(serializedDiag).not.toContain(secretHost);
+      expect(serializedDiag).not.toContain(secretSig);
+
+      // Verify `--mode all` emits the warning once into GITHUB_STEP_SUMMARY without leakage.
+      const modeAllTemp = mkdtempSync(path.join(os.tmpdir(), 'pr-explainer-sas-all-'));
+      const origSummary = process.env.GITHUB_STEP_SUMMARY;
+      const origOttoUrl = process.env.OTTO_PR_EXPLAINER_URL;
+      const origOttoOrigin = process.env.OTTO_PR_EXPLAINER_ORIGIN;
+      const origToken = process.env.GITHUB_TOKEN;
+      try {
+        const repoDir = path.join(modeAllTemp, 'repo');
+        const outDir = path.join(modeAllTemp, 'out');
+        const summaryPath = path.join(modeAllTemp, 'step-summary.md');
+        mkdirSync(repoDir, { recursive: true });
+        runGit(repoDir, ['init', '-b', 'main']);
+        writeFileSync(path.join(repoDir, 'a.txt'), 'v1\n');
+        runGit(repoDir, ['add', '.']);
+        runGit(repoDir, ['commit', '-m', 'init']);
+        const baseSha = runGit(repoDir, ['rev-parse', 'HEAD']);
+        writeFileSync(path.join(repoDir, 'a.txt'), 'v2\n');
+        runGit(repoDir, ['add', '.']);
+        runGit(repoDir, ['commit', '-m', 'update']);
+        const headSha = runGit(repoDir, ['rev-parse', 'HEAD']);
+
+        process.env.GITHUB_STEP_SUMMARY = summaryPath;
+        process.env.OTTO_PR_EXPLAINER_URL = expiringUrl;
+        // Force immediate local fallback without network calls via origin mismatch.
+        process.env.OTTO_PR_EXPLAINER_ORIGIN = 'https://expected-other.example';
+        delete process.env.GITHUB_TOKEN;
+
+        // Dry-run `--mode all` transitions stage to `publish` after fallback generation
+        // and should emit the SAS warning exactly once.
+        const res = await run([
+          '--mode',
+          'all',
+          '--base',
+          baseSha,
+          '--head',
+          headSha,
+          '--pr',
+          '99',
+          '--repo-root',
+          repoDir,
+          '--out-dir',
+          outDir,
+          '--dry-run',
+        ]);
+        expect(res.exitCode).toBe(0);
+        expect(res.diagnostics.stage).toBe('publish');
+        expect(res.diagnostics.sasExpiryWarning?.status).toBe('expiring_soon');
+
+        const writtenSummary = readFileSync(summaryPath, 'utf8');
+        expect((writtenSummary.match(/> \[!WARNING\]/g) ?? []).length).toBe(1);
+        expect(writtenSummary).toContain('`OTTO_PR_EXPLAINER_URL` SAS expires in 3 days');
+        expect(writtenSummary).not.toContain(secretHost);
+        expect(writtenSummary).not.toContain(secretSig);
+      } finally {
+        if (origSummary === undefined) {
+          delete process.env.GITHUB_STEP_SUMMARY;
+        } else {
+          process.env.GITHUB_STEP_SUMMARY = origSummary;
+        }
+        if (origOttoUrl === undefined) {
+          delete process.env.OTTO_PR_EXPLAINER_URL;
+        } else {
+          process.env.OTTO_PR_EXPLAINER_URL = origOttoUrl;
+        }
+        if (origOttoOrigin === undefined) {
+          delete process.env.OTTO_PR_EXPLAINER_ORIGIN;
+        } else {
+          process.env.OTTO_PR_EXPLAINER_ORIGIN = origOttoOrigin;
+        }
+        if (origToken === undefined) {
+          delete process.env.GITHUB_TOKEN;
+        } else {
+          process.env.GITHUB_TOKEN = origToken;
+        }
+        rmSync(modeAllTemp, { force: true, recursive: true });
+      }
     });
   });
 

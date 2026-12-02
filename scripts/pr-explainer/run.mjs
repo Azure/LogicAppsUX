@@ -24,6 +24,84 @@ import { createCounters, verifyResult } from './verify.mjs';
 
 const VALID_MODES = new Set(['all', 'generate', 'prepare', 'publish']);
 const SHA40_REGEX = /^[0-9a-f]{40}$/;
+const MS_PER_DAY = 86_400_000;
+const DEFAULT_SAS_WARN_WINDOW_DAYS = 7;
+
+/**
+ * Inspect the `se` (SAS expiry) query parameter on the Otto callback URL and return a
+ * strictly redacted warning descriptor when expired or within `warnWindowDays` of expiry.
+ *
+ * Security invariants:
+ * - Never throws on empty or malformed URLs.
+ * - Never echoes the callback URL, origin, path, `sig=`, or raw `se` parameter value.
+ */
+export function inspectSasExpiry(callbackUrl, { nowMs = Date.now(), warnWindowDays = DEFAULT_SAS_WARN_WINDOW_DAYS } = {}) {
+  if (typeof callbackUrl !== 'string' || callbackUrl.trim() === '') {
+    return null;
+  }
+  if (!Number.isFinite(nowMs) || !Number.isFinite(warnWindowDays) || warnWindowDays < 0) {
+    return null;
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(callbackUrl);
+  } catch {
+    return null;
+  }
+
+  // Look up `se` case-insensitively (Otto Edge formats `se` with .NET "o" ISO-8601 UTC).
+  let rawSe = null;
+  for (const [key, value] of parsedUrl.searchParams.entries()) {
+    if (key.toLowerCase() === 'se') {
+      rawSe = value;
+      break;
+    }
+  }
+  if (!rawSe || rawSe.trim() === '') {
+    return null;
+  }
+
+  const expiresAtMs = Date.parse(rawSe);
+  if (!Number.isFinite(expiresAtMs)) {
+    return null;
+  }
+
+  const remainingMs = expiresAtMs - nowMs;
+  if (remainingMs > warnWindowDays * MS_PER_DAY) {
+    return null;
+  }
+
+  const expired = remainingMs <= 0;
+  return {
+    daysRemaining: expired ? 0 : Math.ceil(remainingMs / MS_PER_DAY),
+    expiresAt: new Date(expiresAtMs).toISOString(),
+    status: expired ? 'expired' : 'expiring_soon',
+  };
+}
+
+/**
+ * Format a concise GitHub Markdown `[!WARNING]` alert for `$GITHUB_STEP_SUMMARY`
+ * advising secret rotation in the `pr-explainer` GitHub Environment.
+ */
+export function formatSasExpirySummaryWarning(warning) {
+  if (!warning || typeof warning !== 'object') {
+    return '';
+  }
+  const expiresAt = typeof warning.expiresAt === 'string' ? warning.expiresAt : 'unknown';
+  if (warning.status === 'expired') {
+    return [
+      '> [!WARNING]',
+      `> \`OTTO_PR_EXPLAINER_URL\` SAS expired on \`${expiresAt}\`. Rotate the secret in the \`pr-explainer\` GitHub Environment.`,
+    ].join('\n');
+  }
+  const days = Number.isFinite(warning.daysRemaining) ? warning.daysRemaining : 0;
+  const unit = days === 1 ? 'day' : 'days';
+  return [
+    '> [!WARNING]',
+    `> \`OTTO_PR_EXPLAINER_URL\` SAS expires in ${days} ${unit} (\`${expiresAt}\`). Rotate the secret in the \`pr-explainer\` GitHub Environment.`,
+  ].join('\n');
+}
 
 function parsePositiveInt(raw, flagName) {
   if (!/^[1-9]\d*$/.test(String(raw))) {
@@ -147,6 +225,7 @@ export function buildDiagnostics({
   publishAction = null,
   duplicateCommentCount = 0,
   runId = null,
+  sasExpiryWarning = null,
   strict = false,
 }) {
   return {
@@ -173,6 +252,7 @@ export function buildDiagnostics({
     requestId,
     responseBytes,
     runId: normalizeValidRunId(runId),
+    sasExpiryWarning: sasExpiryWarning ?? null,
     schemaVersion: 1,
     stage,
     strict: Boolean(strict),
@@ -181,8 +261,10 @@ export function buildDiagnostics({
 
 /**
  * Format a concise, redacted Markdown summary suitable for `$GITHUB_STEP_SUMMARY`.
+ * Emits the SAS expiry warning once on `stage: 'generate'` by default (or when explicitly
+ * enabled for `--mode all`) so separate `publish` runs do not duplicate it.
  */
-export function formatStepSummary(diagnostics) {
+export function formatStepSummary(diagnostics, { includeSasWarning = diagnostics?.stage === 'generate' } = {}) {
   const lines = [
     '### PR Explainer Diagnostics',
     '',
@@ -199,14 +281,18 @@ export function formatStepSummary(diagnostics) {
     `| Duration (ms) | ${diagnostics.durationMs} |`,
     `| Publish action | \`${diagnostics.publishAction ?? 'none'}\` |`,
   ];
+  const sasWarningBlock = includeSasWarning ? formatSasExpirySummaryWarning(diagnostics?.sasExpiryWarning) : '';
+  if (sasWarningBlock) {
+    lines.push('', sasWarningBlock);
+  }
   return `${lines.join('\n')}\n`;
 }
 
-function writeStepSummaryIfConfigured(diagnostics, summaryPath = process.env.GITHUB_STEP_SUMMARY) {
+function writeStepSummaryIfConfigured(diagnostics, summaryPath = process.env.GITHUB_STEP_SUMMARY, options = undefined) {
   if (!summaryPath) {
     return;
   }
-  appendFileSync(summaryPath, formatStepSummary(diagnostics), 'utf8');
+  appendFileSync(summaryPath, formatStepSummary(diagnostics, options), 'utf8');
 }
 
 function summarizeEvidence(evidence) {
@@ -414,6 +500,9 @@ export async function generate({
   const effectiveRunId = normalizeValidRunId(runId) ?? normalizeValidRunId(state.runId);
   const built = state.built;
   const repository = state.repository;
+  // Evaluate SAS expiry up front before any early return so every run reaching `generate`
+  // surfaces an expiring/expired token warning in the job summary (even on skips/aborts).
+  const sasExpiryWarning = inspectSasExpiry(endpointUrl);
 
   if (!built.ok) {
     // Unsupported history (zero or multiple merge bases): NEVER publish in any mode.
@@ -424,6 +513,7 @@ export async function generate({
       outcome: built.reason,
       pr: built.pr ?? null,
       runId: effectiveRunId,
+      sasExpiryWarning,
       stage: 'generate',
       strict,
     });
@@ -448,6 +538,7 @@ export async function generate({
       requestBytes: built.serializedBytes,
       requestId: built.requestId,
       runId: isFallbackSkip || isPreserveLiveSkip ? null : effectiveRunId,
+      sasExpiryWarning,
       stage: 'generate',
       strict,
     });
@@ -490,6 +581,7 @@ export async function generate({
           requestBytes: built.serializedBytes,
           requestId: built.requestId,
           runId: effectiveRunId,
+          sasExpiryWarning,
           stage: 'generate',
           strict,
         });
@@ -543,6 +635,7 @@ export async function generate({
       requestId: built.requestId,
       responseBytes,
       runId: effectiveRunId,
+      sasExpiryWarning,
       stage: 'generate',
       strict: true,
     });
@@ -584,6 +677,7 @@ export async function generate({
         requestId: built.requestId,
         responseBytes,
         runId: effectiveRunId,
+        sasExpiryWarning,
         stage: 'generate',
         strict,
       });
@@ -641,6 +735,7 @@ export async function generate({
     requestId: built.requestId,
     responseBytes,
     runId: mode === 'live' ? effectiveRunId : null,
+    sasExpiryWarning,
     stage: 'generate',
     strict,
   });
@@ -845,7 +940,8 @@ export async function run(argv = process.argv.slice(2)) {
       state,
       strict: options.strict,
     });
-    writeStepSummaryIfConfigured(published.diagnostics);
+    // Separate `--mode publish` runs never duplicate the SAS warning already emitted in `generate`.
+    writeStepSummaryIfConfigured(published.diagnostics, process.env.GITHUB_STEP_SUMMARY, { includeSasWarning: false });
     return { diagnostics: published.diagnostics, exitCode: published.ok ? 0 : 1 };
   }
 
@@ -885,7 +981,8 @@ export async function run(argv = process.argv.slice(2)) {
     state: prepared.state,
     strict: options.strict,
   });
-  writeStepSummaryIfConfigured(published.diagnostics);
+  // Emit the SAS expiry warning once in `--mode all` even when `publish` transitions stage to `publish`.
+  writeStepSummaryIfConfigured(published.diagnostics, process.env.GITHUB_STEP_SUMMARY, { includeSasWarning: true });
   return { diagnostics: published.diagnostics, exitCode: published.ok ? 0 : 1 };
 }
 
