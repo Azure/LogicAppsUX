@@ -2,9 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { isNullOrUndefined } from '@microsoft/logic-apps-shared';
+import { HTTP_METHODS, isNullOrUndefined } from '@microsoft/logic-apps-shared';
 import { ext } from '../../../../../extensionVariables';
-import { localize } from '../../../../../localize';
 import { getLocalSettingsJson } from '../../../../utils/appSettings/localSettings';
 import { getAzureConnectorDetailsForLocalProject } from '../../../azureConnectors/azureConnectorDetails';
 import { getConnectionsJson, getLogicAppProjectRoot } from '../../../../utils/codeless/connection';
@@ -14,9 +13,7 @@ import {
   getCodefulWorkflowContent,
   getCodefulWorkflowPropertiesList,
   getCodefulWorkflowCallbackInfo,
-  getCodefulWorkflowDataList,
   getCodefulWorkflowHasHttpTrigger,
-  getRuntimeCodefulWorkflows,
 } from '../utils/codefulHelpers';
 import { getWorkflowPropertiesListSignature } from '../utils/overviewHelpers';
 import LocalOverviewPanel from './localOverviewPanel';
@@ -25,6 +22,11 @@ import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
 import { readFileSync } from 'fs';
 import { basename, dirname } from 'path';
 import * as vscode from 'vscode';
+import type { CodefulWorkflowData } from '../utils/types';
+import { designerApiLoadTimeout } from '../../../../../constants';
+import { sendRequest } from '../../../../utils/requestUtils';
+import { localize } from '../../../../../localize';
+import { delay } from '../../../../utils/delay';
 
 export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   private codefulWorkflowFileContent = '';
@@ -47,40 +49,18 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
       await launchProjectDebugger(this.context, this.projectPath);
     }
 
-    this.baseUrl = this.getBaseUrl();
-    if (!this.baseUrl) {
-      ext.outputChannel.appendLog(
-        localize(
-          'overviewCallbackUrlUnavailable',
-          'Callback URL is not available because the workflow runtime is not running. Start debugging or run "func host start" to enable the Run Trigger button.'
-        )
-      );
-    }
-
-    this.localSettings = this.projectPath
-      ? (await getLocalSettingsJson(this.context, this.projectPath)).Values || {}
-      : {};
+    this.localSettings = this.projectPath ? (await getLocalSettingsJson(this.context, this.projectPath)).Values || {} : {};
 
     const fileContent = readFileSync(this.workflowFilePath, 'utf8');
     this.codefulWorkflowFileContent = fileContent;
 
-    const codefulWorkflowData = await getCodefulWorkflowDataList(
-      this.context,
-      this.workflowFilePath,
-      fileContent,
-      this.baseUrl,
-      this.apiVersion
-    );
-    const codefulWorkflows = codefulWorkflowData.workflows;
-    this.isCodefulRuntimeMetadataConfirmed = codefulWorkflowData.fromRuntime;
-
-    if (codefulWorkflows.length === 0) {
-      throw new Error(localize('noCodefulWorkflowsFound', 'No codeful workflows were found in this project.'));
-    }
+    const runtimeWorkflowData = await this.waitForRuntimeCodefulWorkflows(() => this.getBaseUrl());
+    this.baseUrl = runtimeWorkflowData.baseUrl;
+    this.isCodefulRuntimeMetadataConfirmed = true;
 
     this.workflowPropertiesList = await getCodefulWorkflowPropertiesList(
       this.context,
-      codefulWorkflows,
+      runtimeWorkflowData.workflows,
       this.workflowFilePath,
       fileContent,
       this.baseUrl,
@@ -113,6 +93,11 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   }
 
   protected async onIntervalTick(): Promise<void> {
+    if (!this.baseUrl) {
+      this.isCodefulRuntimeMetadataConfirmed = false;
+      return;
+    }
+
     if (this.baseUrl && !this.isCodefulRuntimeMetadataConfirmed) {
       await this.refreshCodefulRuntimeMetadata(this.baseUrl);
     }
@@ -157,7 +142,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   }
 
   private async refreshCodefulRuntimeMetadata(baseUrl: string): Promise<void> {
-    const runtimeWorkflows = await getRuntimeCodefulWorkflows(this.context, baseUrl, this.apiVersion);
+    const runtimeWorkflows = await this.getRuntimeCodefulWorkflows(baseUrl);
     if (runtimeWorkflows.length > 0) {
       const refreshedWorkflowPropertiesList = await getCodefulWorkflowPropertiesList(
         this.context,
@@ -197,5 +182,84 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
         });
       }
     }
+  }
+
+  private async waitForRuntimeCodefulWorkflows(
+    getBaseUrl: () => string | undefined,
+    timeoutMs = designerApiLoadTimeout
+  ): Promise<{ baseUrl: string; workflows: CodefulWorkflowData[] }> {
+    const startTime = Date.now();
+
+    do {
+      const baseUrl = getBaseUrl();
+      if (baseUrl) {
+        const workflows = await this.getRuntimeCodefulWorkflows(baseUrl);
+        if (workflows.length > 0) {
+          return { baseUrl, workflows };
+        }
+      }
+
+      if (Date.now() - startTime < timeoutMs) {
+        await delay(1000);
+      }
+    } while (Date.now() - startTime < timeoutMs);
+
+    throw new Error(
+      localize(
+        'codefulWorkflowListApiTimeout',
+        'The workflow runtime did not return any codeful workflows. Check the workflow build and runtime output, then try again.'
+      )
+    );
+  }
+
+  private async getRuntimeCodefulWorkflows(baseUrl: string): Promise<CodefulWorkflowData[]> {
+    const workflowsUrl = `${baseUrl}/workflows?api-version=${this.apiVersion}`;
+    const maxRetries = 4;
+    const initialDelayMs = 1000;
+
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        const workflowsResponse = await sendRequest(this.context, {
+          url: workflowsUrl,
+          method: HTTP_METHODS.GET,
+        });
+        const parsed = JSON.parse(workflowsResponse);
+        const workflows: {
+          name: string;
+          kind?: string;
+          triggers?: Record<string, { type?: string; kind?: string; properties?: { type?: string; kind?: string } }>;
+        }[] = Array.isArray(parsed) ? parsed : (parsed?.value ?? []);
+
+        if (workflows.length > 0) {
+          return workflows.map((workflow) => {
+            const [runtimeTriggerName, trigger] = Object.entries(workflow.triggers ?? {})[0] ?? [];
+            return {
+              workflowName: workflow.name,
+              workflowKind: workflow.kind ?? 'Stateful',
+              triggerName: runtimeTriggerName,
+              triggerType: trigger?.properties?.type ?? trigger?.type,
+              triggerKind: trigger?.properties?.kind ?? trigger?.kind,
+            };
+          });
+        }
+      } catch (error) {
+        if (attempt === maxRetries - 1) {
+          ext.outputChannel.appendLog(
+            localize(
+              'codefulWorkflowListApiFailed',
+              'Failed to get codeful workflows from the runtime at "{0}": {1}',
+              workflowsUrl,
+              error instanceof Error ? error.message : String(error)
+            )
+          );
+        }
+      }
+
+      if (attempt < maxRetries - 1) {
+        await delay(initialDelayMs * 2 ** attempt);
+      }
+    }
+
+    return [];
   }
 }

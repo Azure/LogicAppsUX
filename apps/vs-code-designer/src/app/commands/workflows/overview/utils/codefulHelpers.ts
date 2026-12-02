@@ -7,20 +7,12 @@ import { managementApiPrefix } from '../../../../../constants';
 import { ext } from '../../../../../extensionVariables';
 import { localize } from '../../../../../localize';
 import { sendRequest } from '../../../../utils/requestUtils';
-import { delay } from '../../../../utils/delay';
-import {
-  detectCodefulWorkflow,
-  extractTriggerNameFromCodeful,
-  extractHttpTriggerName,
-  hasHttpRequestTrigger,
-} from '../../../../utils/codeful';
+import { extractTriggerNameFromCodeful, extractHttpTriggerName, hasHttpRequestTrigger } from '../../../../utils/codeful';
 import { getCodefulWorkflowMetadata } from '../../../../languageServer/languageClient';
 import { getWorkflowProperties } from './overviewHelpers';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { ICallbackUrlResponse } from '@microsoft/vscode-extension-logic-apps';
-import type { CodefulTriggerData, CodefulWorkflowData, CodefulWorkflowDataResult, OverviewWorkflowProperties } from './types';
-import { readFileSync, readdirSync } from 'fs';
-import { basename, dirname, join } from 'path';
+import type { CodefulTriggerData, CodefulWorkflowData, OverviewWorkflowProperties } from './types';
 
 export async function getCodefulWorkflowCallbackInfo(
   context: IActionContext,
@@ -128,169 +120,6 @@ export async function getCodefulWorkflowPropertiesList(
       );
     })
   );
-}
-
-export async function getCodefulWorkflowDataList(
-  context: IActionContext,
-  workflowFilePath: string,
-  workflowContent: string,
-  baseUrl: string | undefined,
-  apiVersion: string
-): Promise<CodefulWorkflowDataResult> {
-  if (baseUrl) {
-    const runtimeWorkflows = await getRuntimeCodefulWorkflows(context, baseUrl, apiVersion);
-    if (runtimeWorkflows.length > 0) {
-      return {
-        workflows: runtimeWorkflows,
-        fromRuntime: true,
-      };
-    }
-  }
-
-  const hasHttpTrigger = hasHttpRequestTrigger(workflowContent);
-  const fallbackTriggerName = getFallbackCodefulTriggerName(workflowContent, hasHttpTrigger);
-  const sourceWorkflows = getCodefulWorkflows(workflowFilePath);
-  if (sourceWorkflows.length > 0) {
-    return {
-      workflows: sourceWorkflows.map((workflow) => ({
-        ...workflow,
-        triggerName: fallbackTriggerName,
-        triggerType: hasHttpTrigger ? 'Request' : undefined,
-        triggerKind: hasHttpTrigger ? 'Http' : undefined,
-      })),
-      fromRuntime: false,
-    };
-  }
-
-  const workflowInfo = detectCodefulWorkflow(workflowContent);
-  return {
-    workflows: workflowInfo
-      ? [
-          {
-            workflowName: workflowInfo.workflowName,
-            workflowKind:
-              workflowInfo.workflowType === 'agent' ? 'Agent' : workflowInfo.workflowType === 'stateless' ? 'Stateless' : 'Stateful',
-            triggerName: fallbackTriggerName,
-            triggerType: hasHttpTrigger ? 'Request' : undefined,
-            triggerKind: hasHttpTrigger ? 'Http' : undefined,
-          },
-        ]
-      : [],
-    fromRuntime: false,
-  };
-}
-
-export async function getRuntimeCodefulWorkflows(
-  context: IActionContext,
-  baseUrl: string,
-  apiVersion: string
-): Promise<CodefulWorkflowData[]> {
-  const workflowsUrl = `${baseUrl}/workflows?api-version=${apiVersion}`;
-  const maxRetries = 4;
-  const initialDelayMs = 1000;
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      const workflowsResponse = await sendRequest(context, {
-        url: workflowsUrl,
-        method: HTTP_METHODS.GET,
-      });
-      const parsed = JSON.parse(workflowsResponse);
-      const workflows: {
-        name: string;
-        kind?: string;
-        triggers?: Record<string, { type?: string; kind?: string; properties?: { type?: string; kind?: string } }>;
-      }[] = Array.isArray(parsed) ? parsed : (parsed?.value ?? []);
-
-      if (workflows.length > 0) {
-        return workflows.map((workflow) => {
-          const [runtimeTriggerName, trigger] = Object.entries(workflow.triggers ?? {})[0] ?? [];
-          return {
-            workflowName: workflow.name,
-            workflowKind: workflow.kind ?? 'Stateful',
-            triggerName: runtimeTriggerName,
-            triggerType: trigger?.properties?.type ?? trigger?.type,
-            triggerKind: trigger?.properties?.kind ?? trigger?.kind,
-          };
-        });
-      }
-    } catch (error) {
-      if (attempt === maxRetries - 1) {
-        ext.outputChannel.appendLog(
-          localize(
-            'codefulWorkflowListApiFailed',
-            'Failed to get codeful workflows from the runtime at "{0}": {1}',
-            workflowsUrl,
-            error instanceof Error ? error.message : String(error)
-          )
-        );
-      }
-    }
-
-    if (attempt < maxRetries - 1) {
-      await delay(initialDelayMs * 2 ** attempt);
-    }
-  }
-
-  return [];
-}
-
-export function getCodefulWorkflows(filePath: string): CodefulWorkflowData[] {
-  const workflows: CodefulWorkflowData[] = [];
-  const visitedFiles = new Set<string>();
-  const projectDir = dirname(filePath);
-
-  const extractWorkflowsFromFile = (currentFilePath: string): void => {
-    if (visitedFiles.has(currentFilePath)) {
-      return;
-    }
-    visitedFiles.add(currentFilePath);
-
-    try {
-      const fileContent = readFileSync(currentFilePath, 'utf8');
-      const workflowRegex =
-        /(CreateConversationalAgent|CreateAgentWorkflow|CreateStatefulWorkflow|CreateStatelessWorkflow)\s*\(\s*["']([^"']+)["']/g;
-      let match: RegExpExecArray | null;
-      while ((match = workflowRegex.exec(fileContent)) !== null) {
-        const factoryMethod = match[1];
-        const workflowName = match[2];
-        if (workflowName && !workflows.some((workflow) => workflow.workflowName === workflowName)) {
-          workflows.push({
-            workflowName,
-            workflowKind:
-              factoryMethod === 'CreateStatelessWorkflow'
-                ? 'Stateless'
-                : factoryMethod === 'CreateConversationalAgent' || factoryMethod === 'CreateAgentWorkflow'
-                  ? 'Agent'
-                  : 'Stateful',
-          });
-        }
-      }
-
-      const files = readdirSync(projectDir);
-      for (const file of files) {
-        if (file.endsWith('.cs') && file !== basename(currentFilePath)) {
-          extractWorkflowsFromFile(join(projectDir, file));
-        }
-      }
-    } catch (error) {
-      ext.outputChannel.appendLog(
-        localize(
-          'codefulWorkflowNameParseFailed',
-          'Failed to parse codeful workflow names from "{0}": {1}',
-          currentFilePath,
-          error instanceof Error ? error.message : String(error)
-        )
-      );
-    }
-  };
-
-  extractWorkflowsFromFile(filePath);
-  return workflows;
-}
-
-export function getCodefulWorkflowNames(filePath: string): string[] {
-  return getCodefulWorkflows(filePath).map((workflow) => workflow.workflowName);
 }
 
 export function getFallbackCodefulTriggerName(workflowContent: string, hasHttpTrigger: boolean): string | undefined {

@@ -46,7 +46,6 @@ const mocks = vi.hoisted(() => {
     launchProjectDebugger: vi.fn(),
     openMonitoringView: vi.fn(),
     readFileSync: vi.fn(),
-    readdirSync: vi.fn().mockReturnValue([]),
     removeWebviewPanelFromCache: vi.fn(),
     sendRequest: vi.fn(),
     shouldUpdateOverviewCallbackInfo: vi.fn(),
@@ -65,7 +64,6 @@ vi.mock('vscode', () => ({
 
 vi.mock('fs', () => ({
   readFileSync: mocks.readFileSync,
-  readdirSync: mocks.readdirSync,
 }));
 
 vi.mock('@microsoft/logic-apps-shared', () => ({
@@ -135,7 +133,6 @@ vi.mock('../../../../../utils/delay', () => ({
 }));
 
 vi.mock('../../../../../utils/codeful', () => ({
-  detectCodefulWorkflow: vi.fn(),
   extractTriggerNameFromCodeful: vi.fn(),
   extractHttpTriggerName: mocks.extractHttpTriggerName,
   hasHttpRequestTrigger: mocks.hasHttpRequestTrigger,
@@ -192,7 +189,6 @@ describe('LocalCodefulOverviewPanel', () => {
     mocks.createWebviewPanel.mockReturnValue(panel);
     mocks.tryGetWebviewPanel.mockReturnValue(undefined);
     mocks.isRuntimeUp.mockResolvedValue(true);
-    mocks.readdirSync.mockReturnValue([]);
     mocks.getCodefulWorkflowMetadata.mockResolvedValue({ workflowName: 'workflow-a', triggerName: 'lspManual' });
     mocks.getLogicAppProjectRoot.mockResolvedValue('D:\\project');
     mocks.getLocalSettingsJson.mockResolvedValue({ Values: {} });
@@ -216,16 +212,21 @@ describe('LocalCodefulOverviewPanel', () => {
     (ext as any).workflowRuntimePort = 7071;
   });
 
-  it('initializes a codeful overview with discovered workflows and LSP fallback trigger metadata', async () => {
+  it('initializes a codeful overview with runtime workflows and LSP fallback trigger metadata', async () => {
     const codefulContent = `
-      WorkflowBuilderFactory.CreateStatefulWorkflow("workflow-a", builder => {});
-      WorkflowBuilderFactory.CreateStatefulWorkflow("workflow-b", builder => {});
+      var workflowName = GetWorkflowName();
+      WorkflowBuilderFactory.CreateStatefulWorkflow(workflowName, builder => {});
       var trigger = WorkflowTriggers.BuiltIn.CreateHttpTrigger();
     `;
     mocks.readFileSync.mockReturnValue(codefulContent);
     mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string; method: string }) => {
       if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
-        return JSON.stringify({ value: [] });
+        return JSON.stringify({
+          value: [
+            { name: 'workflow-a', kind: 'Stateful' },
+            { name: 'workflow-b', kind: 'Stateful' },
+          ],
+        });
       }
       if (request.url.includes('/triggers?api-version=2019-10-01-edge-preview')) {
         return JSON.stringify({ value: [] });
@@ -257,13 +258,29 @@ describe('LocalCodefulOverviewPanel', () => {
     );
   });
 
-  it('preserves stateless kind during source-only workflow discovery', async () => {
-    mocks.isRuntimeUp.mockResolvedValue(false);
+  it('preserves stateless kind from runtime workflow metadata', async () => {
     mocks.readFileSync.mockReturnValue(`
       var trigger = WorkflowTriggers.BuiltIn.CreateHttpTrigger();
       var workflow = trigger.Then(response);
-      return new[] { WorkflowFactory.CreateStatelessWorkflow("stateless-workflow", workflow) };
+      return new[] { WorkflowFactory.CreateStatelessWorkflow(GetWorkflowName(), workflow) };
     `);
+    mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
+      if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({
+          value: [
+            {
+              name: 'stateless-workflow',
+              kind: 'Stateless',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        });
+      }
+      if (request.url.includes('/listCallbackUrl?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({ value: `callback:${request.url}`, method: 'POST' });
+      }
+      throw new Error(`Unexpected request ${request.url}`);
+    });
 
     const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
     await codefulPanel.create();
@@ -279,65 +296,17 @@ describe('LocalCodefulOverviewPanel', () => {
     expect(workflowProperties.stateType).toBe('Stateless');
   });
 
-  it('posts per-workflow callback URL updates when the runtime base URL appears', async () => {
-    vi.useFakeTimers();
+  it('waits for the runtime base URL before initializing workflow metadata', async () => {
     (ext as any).workflowRuntimePort = undefined;
+    mocks.isRuntimeUp.mockResolvedValue(false);
+    mocks.delay.mockImplementationOnce(async () => {
+      (ext as any).workflowRuntimePort = 7071;
+    });
     mocks.extractHttpTriggerName.mockReturnValue('manual');
     const codefulContent = `
-      WorkflowBuilderFactory.CreateStatefulWorkflow("workflow-a", builder => {});
-      WorkflowBuilderFactory.CreateStatefulWorkflow("workflow-b", builder => {});
+      WorkflowBuilderFactory.CreateStatefulWorkflow(GetWorkflowName(), builder => {});
       var trigger = WorkflowTriggers.BuiltIn.CreateHttpTrigger("manual");
     `;
-    mocks.readFileSync.mockReturnValue(codefulContent);
-    mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
-      if (request.url.includes('/listCallbackUrl?api-version=2019-10-01-edge-preview')) {
-        return JSON.stringify({ value: `callback:${request.url}`, method: 'POST' });
-      }
-      throw new Error(`Unexpected request ${request.url}`);
-    });
-
-    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
-    await codefulPanel.create();
-
-    const messageHandler = panel.webview.onDidReceiveMessage.mock.calls[0][0];
-    await messageHandler({ command: ExtensionCommand.initialize });
-
-    const initCall = panel.webview.postMessage.mock.calls.find(([msg]: any) => msg.command === ExtensionCommand.initialize_frame);
-    expect(initCall?.[0].data.baseUrl).toBeUndefined();
-
-    (ext as any).workflowRuntimePort = 7071;
-    await vi.advanceTimersByTimeAsync(5000);
-
-    expect(panel.webview.postMessage).toHaveBeenCalledWith({
-      command: ExtensionCommand.update_runtime_base_url,
-      data: { baseUrl: 'http://localhost:7071/runtime/webhooks/workflow/api/management' },
-    });
-    expect(panel.webview.postMessage).toHaveBeenCalledWith({
-      command: ExtensionCommand.update_callback_info,
-      data: {
-        workflowName: 'workflow-a',
-        callbackInfo: expect.objectContaining({
-          value: expect.stringContaining('/workflows/workflow-a/triggers/manual/listCallbackUrl'),
-        }),
-      },
-    });
-    expect(panel.webview.postMessage).toHaveBeenCalledWith({
-      command: ExtensionCommand.update_callback_info,
-      data: {
-        workflowName: 'workflow-b',
-        callbackInfo: expect.objectContaining({
-          value: expect.stringContaining('/workflows/workflow-b/triggers/manual/listCallbackUrl'),
-        }),
-      },
-    });
-
-    vi.useRealTimers();
-  });
-
-  it('refreshes source-fallback workflows from runtime metadata when runtime appears', async () => {
-    vi.useFakeTimers();
-    (ext as any).workflowRuntimePort = undefined;
-    const codefulContent = 'WorkflowFactory.CreateStatefulWorkflow("source-workflow", workflow);';
     mocks.readFileSync.mockReturnValue(codefulContent);
     mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
       if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
@@ -363,6 +332,57 @@ describe('LocalCodefulOverviewPanel', () => {
     const messageHandler = panel.webview.onDidReceiveMessage.mock.calls[0][0];
     await messageHandler({ command: ExtensionCommand.initialize });
 
+    const initCall = panel.webview.postMessage.mock.calls.find(([msg]: any) => msg.command === ExtensionCommand.initialize_frame);
+    expect(mocks.launchProjectDebugger).toHaveBeenCalledWith(context, 'D:\\project');
+    expect(initCall?.[0].data.baseUrl).toBe('http://localhost:7071/runtime/webhooks/workflow/api/management');
+    expect(initCall?.[0].data.workflowPropertiesList[0].name).toBe('runtime-workflow');
+  });
+
+  it('keeps the last workflow list while stopped and refreshes it after runtime restart', async () => {
+    vi.useFakeTimers();
+    let runtimeWorkflowName = 'workflow-a';
+    const codefulContent = 'WorkflowFactory.CreateStatefulWorkflow(GetWorkflowName(), workflow);';
+    mocks.readFileSync.mockReturnValue(codefulContent);
+    mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
+      if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({
+          value: [
+            {
+              name: runtimeWorkflowName,
+              kind: 'Stateful',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        });
+      }
+      if (request.url.includes('/listCallbackUrl?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({ value: `callback:${request.url}`, method: 'POST' });
+      }
+      throw new Error(`Unexpected request ${request.url}`);
+    });
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    await codefulPanel.create();
+
+    const messageHandler = panel.webview.onDidReceiveMessage.mock.calls[0][0];
+    await messageHandler({ command: ExtensionCommand.initialize });
+    const initCall = panel.webview.postMessage.mock.calls.find(([msg]: any) => msg.command === ExtensionCommand.initialize_frame);
+    expect(initCall?.[0].data.workflowPropertiesList[0].name).toBe('workflow-a');
+
+    (ext as any).workflowRuntimePort = undefined;
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(panel.webview.postMessage).toHaveBeenCalledWith({
+      command: ExtensionCommand.update_runtime_base_url,
+      data: { baseUrl: undefined },
+    });
+    expect(panel.webview.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: ExtensionCommand.update_workflow_properties,
+      })
+    );
+
+    runtimeWorkflowName = 'workflow-b';
     (ext as any).workflowRuntimePort = 7071;
     await vi.advanceTimersByTimeAsync(5000);
 
@@ -370,15 +390,15 @@ describe('LocalCodefulOverviewPanel', () => {
       command: ExtensionCommand.update_workflow_properties,
       data: {
         workflowProperties: expect.objectContaining({
-          name: 'runtime-workflow',
+          name: 'workflow-b',
           triggerName: 'manual',
           callbackInfo: expect.objectContaining({
-            value: expect.stringContaining('/workflows/runtime-workflow/triggers/manual/listCallbackUrl'),
+            value: expect.stringContaining('/workflows/workflow-b/triggers/manual/listCallbackUrl'),
           }),
         }),
         workflowPropertiesList: [
           expect.objectContaining({
-            name: 'runtime-workflow',
+            name: 'workflow-b',
             triggerName: 'manual',
           }),
         ],
@@ -387,6 +407,15 @@ describe('LocalCodefulOverviewPanel', () => {
     });
 
     vi.useRealTimers();
+  });
+
+  it('fails when the runtime does not return any codeful workflows before the timeout', async () => {
+    mocks.sendRequest.mockResolvedValue(JSON.stringify({ value: [] }));
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+
+    await expect(
+      (codefulPanel as any).waitForRuntimeCodefulWorkflows(() => 'http://localhost:7071/runtime/webhooks/workflow/api/management', 0)
+    ).rejects.toThrow('The workflow runtime did not return any codeful workflows.');
   });
 
   it('uses trigger details to resolve callback URLs when runtime workflow metadata omits trigger type', async () => {
