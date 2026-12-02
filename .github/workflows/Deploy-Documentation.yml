@@ -80,14 +80,7 @@ jobs:
           output_location: 'apps/docs/build'
 
   close_pull_request_job:
-    # Only tear down previews that could have been deployed: labeled PRs from this repo (fork runs get no secrets).
-    if: |
-      github.event_name == 'pull_request'
-      && github.event.action == 'closed'
-      && github.actor != 'csigs'
-      && github.actor != 'azure-logic-apps-automation'
-      && contains(github.event.pull_request.labels.*.name, 'Documentation')
-      && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name == 'pull_request' && github.event.action == 'closed') && github.actor != 'csigs' && github.actor != 'azure-logic-apps-automation'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     name: Close Pull Request Job
