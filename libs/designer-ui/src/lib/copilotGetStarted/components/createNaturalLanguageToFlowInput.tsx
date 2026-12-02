@@ -1,10 +1,10 @@
 import { ChatInput, type ChatInputHandle } from '../../chatbot/components/chatInputBox';
-import { useBoolean, useId } from '@fluentui/react-hooks';
+import { useId } from '../../useId';
 import { DirectionalHint } from '@fluentui/react/lib/Callout';
 import type { IContextualMenuItem } from '@fluentui/react/lib/ContextualMenu';
 import { ContextualMenu, ContextualMenuItemType } from '@fluentui/react/lib/ContextualMenu';
 import { KeyCodes } from '@fluentui/react/lib/Utilities';
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 
 interface CreateNaturalLanguageToFlowInputProps<Suggestion extends string> {
   searchString: string;
@@ -41,8 +41,12 @@ function CreateNaturalLanguageToFlowInputInternal<Suggestion extends string>({
   autoFocus,
   dataAutomationId,
 }: CreateNaturalLanguageToFlowInputProps<Suggestion>) {
-  const [shouldMenuFocusOnMount, { setTrue: focusMenuOnMount, setFalse: doNotFocusMenuOnMount }] = useBoolean(false);
-  const [isMenuOpen, { setTrue: openMenu, setFalse: closeMenu }] = useBoolean(false);
+  const [shouldMenuFocusOnMount, setShouldMenuFocusOnMount] = useState(false);
+  const focusMenuOnMount = useCallback(() => setShouldMenuFocusOnMount(true), []);
+  const doNotFocusMenuOnMount = useCallback(() => setShouldMenuFocusOnMount(false), []);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const openMenu = useCallback(() => setIsMenuOpen(true), []);
+  const closeMenu = useCallback(() => setIsMenuOpen(false), []);
 
   const textFieldRef = React.useRef<ChatInputHandle>(null);
   const menuRef = React.useRef<HTMLDivElement>(null);

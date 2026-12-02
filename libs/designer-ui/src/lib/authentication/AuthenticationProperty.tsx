@@ -1,8 +1,8 @@
+import { mergeClasses } from '@fluentui/react-components';
 import type { BaseEditorProps, ChangeHandler } from '../editor/base';
 import { StringEditor } from '../editor/string';
 import type { AuthProperty } from './util';
 import { Label } from '../label';
-import { css } from '@fluentui/utilities';
 
 interface AuthenticationPropertyProps extends Partial<BaseEditorProps> {
   AuthProperty: AuthProperty;
@@ -25,7 +25,7 @@ export const AuthenticationProperty = ({
         <StringEditor
           {...props}
           valueType={AuthProperty.type}
-          className={css('msla-authentication-editor-expanded-editor', props.passwordMask && 'hasIcon')}
+          className={mergeClasses('msla-authentication-editor-expanded-editor', props.passwordMask && 'hasIcon')}
           initialValue={initialValue}
           placeholder={AuthProperty.placeHolder}
           basePlugins={{ tokens: true, passwordMask: props.passwordMask }}

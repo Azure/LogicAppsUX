@@ -7,7 +7,6 @@ import type { TokenGroup, Token } from '@microsoft/logic-apps-shared';
 import { getReducedTokenList } from './tokenpickerhelpers';
 import type { TokenPickerBaseProps } from './tokenpickersection';
 import { Icon, useTheme } from '@fluentui/react';
-import { useBoolean } from '@fluentui/react-hooks';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { darken, hex2rgb, lighten, replaceWhiteSpaceWithUnderscore } from '@microsoft/logic-apps-shared';
 import Fuse from 'fuse.js';
@@ -51,7 +50,8 @@ export const TokenPickerOptions = ({
   } catch {
     editor = null;
   }
-  const [moreOptions, { toggle: toggleMoreOptions }] = useBoolean(true);
+  const [moreOptions, setMoreOptions] = useState(true);
+  const toggleMoreOptions = () => setMoreOptions((prev) => !prev);
   const [filteredTokens, setFilteredTokens] = useState(section.tokens);
 
   const searchableTokens: SearchOutputToken[] = useMemo(

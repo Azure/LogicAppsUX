@@ -8,6 +8,7 @@ import {
   DrawerHeaderNavigation,
   DrawerHeaderTitle,
   Field,
+  Input,
   mergeClasses,
   MessageBar,
   MessageBarBody,
@@ -32,7 +33,7 @@ import {
   RunService,
   type RunFilterOptions,
 } from '@microsoft/logic-apps-shared';
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIntl } from 'react-intl';
 import { useDispatch } from 'react-redux';
@@ -70,12 +71,30 @@ import {
 } from '@fluentui/react-icons';
 import { RunTreeView } from '../runTreeView';
 import { useWorkflowHasAgentLoop } from '../../../core/state/designerView/designerViewSelectors';
-import { AgentChatContent } from './agentChatContent';
 import { RunHistoryEntryInfo } from './runHistoryEntryInfo';
 import { RunMenu } from './runMenu';
 import StatusIndicator from './statusIndicator';
-import { DatePicker } from '@fluentui/react-datepicker-compat';
-import { TimePicker } from '@fluentui/react-timepicker-compat';
+
+const AgentChatContent = lazy(() => import('./agentChatContent').then((m) => ({ default: m.AgentChatContent })));
+
+const formatDateInputValue = (date: Date | null): string => {
+  if (!date) {
+    return '';
+  }
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const formatTimeInputValue = (date: Date | null): string => {
+  if (!date) {
+    return '';
+  }
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+};
 
 // MARK: End Imports
 
@@ -175,15 +194,20 @@ export const RunHistoryPanel = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMonitoringView, selectedRunInstance]);
 
-  const onCustomDateSelect = useCallback(
+  const onCustomDateChange = useCallback(
     (setter: React.Dispatch<React.SetStateAction<Date | null>>, defaultHour = 0, defaultMinute = 0) =>
-      (date: Date | null | undefined) => {
-        if (!date) {
+      (_e: unknown, data: { value: string }) => {
+        if (!data.value) {
           setter(null);
           return;
         }
+        const parts = data.value.split('-').map(Number);
+        if (parts.length !== 3 || parts.some(Number.isNaN)) {
+          return;
+        }
+        const [year, month, day] = parts;
         setter((prev) => {
-          const updated = new Date(date);
+          const updated = new Date(year, month - 1, day);
           if (prev) {
             updated.setHours(prev.getHours(), prev.getMinutes(), 0, 0);
           } else {
@@ -196,11 +220,14 @@ export const RunHistoryPanel = () => {
   );
 
   const onCustomTimeChange = useCallback(
-    (setter: React.Dispatch<React.SetStateAction<Date | null>>) => (_e: unknown, data: { selectedTime: Date | null }) => {
+    (setter: React.Dispatch<React.SetStateAction<Date | null>>) => (_e: unknown, data: { value: string }) => {
       setter((prev) => {
         const base = prev ? new Date(prev) : new Date();
-        if (data.selectedTime) {
-          base.setHours(data.selectedTime.getHours(), data.selectedTime.getMinutes(), 0, 0);
+        if (data.value) {
+          const parts = data.value.split(':').map(Number);
+          if (parts.length >= 2 && !Number.isNaN(parts[0]) && !Number.isNaN(parts[1])) {
+            base.setHours(parts[0], parts[1], 0, 0);
+          }
         } else {
           base.setHours(0, 0, 0, 0);
         }
@@ -741,11 +768,6 @@ export const RunHistoryPanel = () => {
   // Track fetching state for run ID lookups
   const isFetchingFilteredRun = runsByIdsQuery.isFetching;
 
-  const [compatMountNode, setCompatMountNode] = useState<HTMLElement | undefined>(undefined);
-  useEffect(() => {
-    setCompatMountNode(document.getElementById('fluent-compat-component-mount') ?? undefined);
-  }, []);
-
   // MARK: Components
 
   const CollapseButton = () => (
@@ -944,47 +966,45 @@ export const RunHistoryPanel = () => {
                 {filters?.['timeInterval'] === 'custom' && (
                   <div className={styles.flexbox}>
                     <Field label={customStartLabel} style={{ flex: 1 }}>
-                      <DatePicker
+                      <Input
+                        type="date"
                         className={styles.smallInput}
                         size="small"
+                        aria-label={selectDatePlaceholder}
                         placeholder={selectDatePlaceholder}
-                        value={customStart}
-                        isMonthPickerVisible={false}
-                        onSelectDate={onCustomDateSelect(setCustomStart)}
+                        value={formatDateInputValue(customStart)}
+                        onChange={onCustomDateChange(setCustomStart)}
                         style={{ marginBottom: '4px' }}
-                        mountNode={compatMountNode}
                       />
-                      <TimePicker
+                      <Input
+                        type="time"
                         className={styles.smallInput}
                         size="small"
+                        aria-label={selectTimePlaceholder}
                         placeholder={selectTimePlaceholder}
-                        dateAnchor={customStart ?? undefined}
-                        selectedTime={customStart}
-                        onTimeChange={onCustomTimeChange(setCustomStart)}
-                        clearable
-                        mountNode={compatMountNode}
+                        value={formatTimeInputValue(customStart)}
+                        onChange={onCustomTimeChange(setCustomStart)}
                       />
                     </Field>
                     <Field label={customEndLabel} style={{ flex: 1, minWidth: 0 }}>
-                      <DatePicker
+                      <Input
+                        type="date"
                         className={styles.smallInput}
                         size="small"
+                        aria-label={selectDatePlaceholder}
                         placeholder={selectDatePlaceholder}
-                        value={customEnd}
-                        isMonthPickerVisible={false}
-                        onSelectDate={onCustomDateSelect(setCustomEnd, 23, 59)}
+                        value={formatDateInputValue(customEnd)}
+                        onChange={onCustomDateChange(setCustomEnd, 23, 59)}
                         style={{ marginBottom: '4px' }}
-                        mountNode={compatMountNode}
                       />
-                      <TimePicker
+                      <Input
+                        type="time"
                         className={styles.smallInput}
                         size="small"
+                        aria-label={selectTimePlaceholder}
                         placeholder={selectTimePlaceholder}
-                        dateAnchor={customEnd ?? undefined}
-                        selectedTime={customEnd}
-                        onTimeChange={onCustomTimeChange(setCustomEnd)}
-                        clearable
-                        mountNode={compatMountNode}
+                        value={formatTimeInputValue(customEnd)}
+                        onChange={onCustomTimeChange(setCustomEnd)}
                       />
                     </Field>
                   </div>
@@ -1151,7 +1171,9 @@ export const RunHistoryPanel = () => {
             {runQuery.isLoading || runQuery.isFetching ? <Spinner style={{ padding: '16px' }} /> : null}
           </div>
         ) : equals(selectedContentTab, 'chat') ? (
-          <AgentChatContent />
+          <Suspense fallback={<Spinner style={{ padding: '16px' }} />}>
+            <AgentChatContent />
+          </Suspense>
         ) : null}
       </DrawerBody>
     </Drawer>

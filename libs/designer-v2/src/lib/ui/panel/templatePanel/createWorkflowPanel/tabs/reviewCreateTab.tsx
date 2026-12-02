@@ -1,9 +1,8 @@
 import type { AppDispatch } from '../../../../../core/state/templates/store';
 import type { IntlShape } from 'react-intl';
-import { MessageBar } from '@fluentui/react-components';
+import { MessageBar, Spinner } from '@fluentui/react-components';
 import constants from '../../../../../common/constants';
 import type { TemplateTabProps } from '@microsoft/designer-ui';
-import { Spinner, SpinnerSize } from '@fluentui/react';
 import { closePanel, selectPanelTab } from '../../../../../core/state/templates/panelSlice';
 import type { CreateWorkflowTabProps } from '../createWorkflowPanel';
 import { clearTemplateDetails } from '../../../../../core/state/templates/templateSlice';
@@ -64,7 +63,7 @@ export const reviewCreateTab = (
       {
         type: 'action',
         text: isCreating ? (
-          <Spinner size={SpinnerSize.xSmall} />
+          <Spinner size="extra-tiny" />
         ) : isCreateView ? (
           intl.formatMessage({
             defaultMessage: 'Create',

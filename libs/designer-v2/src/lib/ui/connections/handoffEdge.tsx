@@ -3,8 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttri
 import { useDispatch } from 'react-redux';
 import type { ElkExtendedEdge } from '@microsoft/logic-apps-graph-layout';
 import { EdgeLabelRenderer, useReactFlow, type EdgeProps, type XYPosition } from '@xyflow/react';
-import { css } from '@fluentui/utilities';
-import { Button } from '@fluentui/react-components';
+import { Button, mergeClasses } from '@fluentui/react-components';
 import { EdgePillButton, getNodeLineStroke, useEdgeActiveState, useNodeLineStyles, designerUiTokens } from '@microsoft/designer-ui-v2';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
 import { useIntl } from 'react-intl';
@@ -270,7 +269,7 @@ const HandoffEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({ id, source, targ
         <defs>
           <marker
             id={capGuid}
-            className={css('handoff', colorClass)}
+            className={mergeClasses('handoff', colorClass)}
             viewBox="0 0 20 20"
             refX="6"
             refY="8"
@@ -288,7 +287,9 @@ const HandoffEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({ id, source, targ
         ref={pathRef}
         style={shared ? { ...style, ...stroke } : style}
         className={
-          shared ? css('msla-shared-edge-path', line.base, line.dashedNeutral) : css('react-flow__edge-path', 'handoff', colorClass)
+          shared
+            ? mergeClasses('msla-shared-edge-path', line.base, line.dashedNeutral)
+            : mergeClasses('react-flow__edge-path', 'handoff', colorClass)
         }
         data-line={shared ? 'dashedNeutral' : undefined}
         d={splinePath}
@@ -320,7 +321,7 @@ const HandoffEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({ id, source, targ
             strokeWidth: stroke.strokeWidth,
             strokeDasharray: 'none',
           }}
-          className={css('msla-shared-edge-cap', line.base, line.dashedNeutral)}
+          className={mergeClasses('msla-shared-edge-cap', line.base, line.dashedNeutral)}
         />
       )}
 

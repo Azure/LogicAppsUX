@@ -83,7 +83,6 @@ export const DesignerProvider = ({ id, locale = 'en', options, children }: Desig
                   </div>
                 </SharedNodeUiScope>
               </LayoutProvider>
-              <div id="fluent-compat-component-mount" />
             </FluentProvider>
           </ThemeProvider>
         </ProviderWrappedContext.Provider>

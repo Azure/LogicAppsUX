@@ -1,4 +1,4 @@
-import { useTheme } from '@fluentui/react';
+import { useIsDarkMode } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { Divider, Tooltip, Text } from '@fluentui/react-components';
 import { EmptyTrafficLightDot, Failed, Skipped, Succeeded, TimedOut, TrafficLightDot } from '@microsoft/designer-ui';
 import { idDisplayCase, RUN_AFTER_COLORS, RUN_AFTER_STATUS } from '@microsoft/logic-apps-shared';
@@ -17,8 +17,8 @@ export interface CollapsedRunAfterIndicatorProps {
 
 export function RunAfterIndicator({ statuses, sourceNodeId }: RunAfterIndicatorProps): JSX.Element {
   const intl = useIntl();
-  const { isInverted } = useTheme();
-  const themeName = isInverted ? 'dark' : 'light';
+  const isDarkMode = useIsDarkMode();
+  const themeName = isDarkMode ? 'dark' : 'light';
   const normalizedStatuses = statuses.map((status) => status.toUpperCase()) as RUN_AFTER_STATUS[];
 
   const Dot = useCallback(

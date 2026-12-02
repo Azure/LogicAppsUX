@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { extractErrorInfo, getMonitoringError, getMonitoringTabError, ErrorRun } from '../error';
-import { MessageBarType } from '@fluentui/react/lib/MessageBar';
+import { MessageBarType } from '@fluentui/react';
 import constants from '../../constants';
 
 // Common test data

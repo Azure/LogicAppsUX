@@ -3,7 +3,6 @@ import { useNodeDisplayName } from '../../../../core/state/workflow/workflowSele
 import { RunAfterActionStatuses } from './runafteractionstatuses';
 import { RunAfterTrafficLights } from './runaftertrafficlights';
 import { Button, Divider, Tooltip } from '@fluentui/react-components';
-import { useBoolean } from '@fluentui/react-hooks';
 import {
   bundleIcon,
   ChevronDown24Filled,
@@ -13,9 +12,8 @@ import {
   Delete24Filled,
   Delete24Regular,
 } from '@fluentui/react-icons';
-import { useCallback, useMemo, type MouseEvent } from 'react';
+import { useCallback, useMemo, useState, type MouseEvent } from 'react';
 import { useIntl } from 'react-intl';
-import { format } from 'util';
 
 const DeleteIcon = bundleIcon(Delete24Filled, Delete24Regular);
 const ChevronDownIcon = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
@@ -52,7 +50,8 @@ export const RunAfterActionDetails = ({
   onDelete,
   onStatusChange,
 }: RunAfterActionDetailsProps) => {
-  const [expanded, setExpanded] = useBoolean(false);
+  const [expanded, setExpanded] = useState(false);
+  const toggleExpanded = useCallback(() => setExpanded((prev) => !prev), []);
 
   const intl = useIntl();
 
@@ -76,9 +75,9 @@ export const RunAfterActionDetails = ({
         <Button
           className="msla-run-after-edge-header-contents"
           appearance="subtle"
-          onClick={setExpanded.toggle}
+          onClick={toggleExpanded}
           icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-          aria-label={format(expanded ? `${collapseAriaLabel} ${title}` : `${expandAriaLabel} ${title}`, title)}
+          aria-label={expanded ? `${collapseAriaLabel} ${title}` : `${expandAriaLabel} ${title}`}
         >
           <img alt="" className="msla-run-after-node-image" role="presentation" src={iconUri} />
           <span className="msla-run-after-node-title">{title}</span>

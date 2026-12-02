@@ -1,5 +1,4 @@
-import { mergeClasses, Text } from '@fluentui/react-components';
-import { Spinner, SpinnerSize } from '@fluentui/react';
+import { mergeClasses, Spinner, Text } from '@fluentui/react-components';
 import { useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { useTemplatesStrings } from '../templatesStrings';
@@ -31,7 +30,7 @@ export const ResourceDisplay = (props: ResourceDisplayProps) => {
     <div className={mergeClasses('msla-templates-review-block basics', cssOverrides?.root)}>
       <div className="msla-templates-review-block">
         <Text weight={labelWeight}>{resourceStrings.SUBSCRIPTION}</Text>
-        {subscriptionLoading ? <Spinner size={SpinnerSize.xSmall} /> : <Text weight={valueWeight}>{subscriptionDisplayName}</Text>}
+        {subscriptionLoading ? <Spinner size="extra-tiny" /> : <Text weight={valueWeight}>{subscriptionDisplayName}</Text>}
       </div>
       <div className="msla-templates-review-block">
         <Text weight={labelWeight}>{resourceStrings.LOCATION}</Text>

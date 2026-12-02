@@ -2,7 +2,6 @@ import constants from '../common/constants';
 import type { RequestData } from '../common/models/Query';
 import { isSuccessResponse } from '../core/util';
 import { CopilotPanelHeader } from './panelheader';
-import { getId } from '@fluentui/react';
 import {
   LogEntryLevel,
   LoggerService,
@@ -73,7 +72,7 @@ export const CoPilotChatbot = ({
     {
       type: ConversationItemType.Greeting,
       origin: FlowOrigin.Default,
-      id: getId(),
+      id: guid(),
       date: new Date(),
       reaction: undefined,
       workflowEditingEnabled: workflowEditorEnabled,
