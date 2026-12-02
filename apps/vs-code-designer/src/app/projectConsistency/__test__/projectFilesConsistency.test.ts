@@ -491,16 +491,19 @@ describe('projectFilesConsistency', () => {
       }
     );
 
-    it('customCode: repairs a stale runtime setting to match the sibling project target', async () => {
+    it.each([
+      [TargetFramework.Net10, TargetFramework.Net8],
+      [TargetFramework.Net8, TargetFramework.Net10],
+    ])('customCode: repairs a stale %s runtime setting to the detected %s target', async (staleVersion, targetFramework) => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedTryGetCustomCodeProjects.mockResolvedValue(['some/custom-code-path']);
-      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net8);
+      mockedDetectCustomCodeTargetFramework.mockResolvedValue(targetFramework);
       mockedGetLocalSettingsJson.mockResolvedValue({
         IsEncrypted: false,
         Values: {
           ...codelessBaseline,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+          [customCodeDotNetVersionSettingKey]: staleVersion,
         },
       });
 
@@ -508,7 +511,7 @@ describe('projectFilesConsistency', () => {
 
       expect(changed).toBe(true);
       expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
-        [customCodeDotNetVersionSettingKey]: TargetFramework.Net8,
+        [customCodeDotNetVersionSettingKey]: targetFramework,
       });
     });
 
@@ -562,6 +565,25 @@ describe('projectFilesConsistency', () => {
         [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
         [workflowCodefulEnabledKey]: 'true',
       });
+    });
+
+    it('codeful: removes a stale custom-code runtime setting', async () => {
+      mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
+      mockedIsCodeful.mockResolvedValue(true);
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          ...codelessBaseline,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [workflowCodefulEnabledKey]: 'true',
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath);
+
+      expect(changed).toBe(true);
+      expect(mockedRemoveLocalAppSettings).toHaveBeenCalledWith(context, projectPath, [customCodeDotNetVersionSettingKey]);
     });
   });
 

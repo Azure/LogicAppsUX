@@ -225,7 +225,12 @@ describe('vscodeConsistency', () => {
     expect(writeFormattedJson).not.toHaveBeenCalled();
   });
 
-  it('rewrites only the stale .vscode file when drift is detected and the user confirms', async () => {
+  it.each([
+    [tasksFileName, { version: 'stale', tasks: [] }],
+    [launchFileName, { version: 'stale', configurations: [] }],
+    [settingsFileName, {}],
+    [extensionsFileName, { recommendations: [] }],
+  ])('rewrites only stale %s when drift is detected and the user confirms', async (staleFileName, staleContent) => {
     const folder = createWorkspaceFolder(projectPath, 'logicapp');
     const expectedConfig = {
       projectType: ProjectType.logicApp,
@@ -237,8 +242,12 @@ describe('vscodeConsistency', () => {
     };
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
       const fileName = String(filePath);
+      if (fileName.endsWith(staleFileName)) {
+        return staleContent;
+      }
+
       if (fileName.endsWith(tasksFileName)) {
-        return { version: 'stale', tasks: [] };
+        return generateTasksJson(expectedConfig);
       }
 
       if (fileName.endsWith(launchFileName)) {
@@ -262,10 +271,13 @@ describe('vscodeConsistency', () => {
       DialogResponses.dontWarnAgain
     );
     expect(fse.ensureDir).toHaveBeenCalledWith(path.join(projectPath, vscodeFolderName));
-    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(
-      path.join(projectPath, vscodeFolderName, tasksFileName),
-      generateTasksJson(expectedConfig)
-    );
+    const expectedContent = {
+      [tasksFileName]: generateTasksJson(expectedConfig),
+      [launchFileName]: generateLaunchJson(expectedConfig),
+      [settingsFileName]: generateSettingsJson(expectedConfig),
+      [extensionsFileName]: generateExtensionsJson(),
+    }[staleFileName];
+    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(path.join(projectPath, vscodeFolderName, staleFileName), expectedContent);
   });
 
   it('rewrites only a malformed owned .vscode file', async () => {

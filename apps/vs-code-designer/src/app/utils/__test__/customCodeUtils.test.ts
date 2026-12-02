@@ -416,6 +416,7 @@ describe('customCodeUtils', () => {
     it.each([
       [TargetFramework.Net8, () => validNet8CsprojContent],
       [TargetFramework.Net10, () => validNet10CsprojContent],
+      [TargetFramework.NetFx, () => validNetFxCsprojContent],
     ])('reads %s directly from the linked sibling csproj without requiring a source file', async (targetFramework, getCsprojContent) => {
       vi.spyOn(verifyProjectUtils, 'isLogicAppProject').mockResolvedValue(true);
       vi.spyOn(fse, 'readdir').mockImplementation(async (p: string) => {
