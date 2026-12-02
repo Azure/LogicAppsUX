@@ -82,7 +82,7 @@ export function inspectSasExpiry(callbackUrl, { nowMs = Date.now(), warnWindowDa
 
 /**
  * Format a concise GitHub Markdown `[!WARNING]` alert for `$GITHUB_STEP_SUMMARY`
- * advising secret rotation in the `pr-explainer` GitHub Environment.
+ * advising secret rotation in the `PR-CI` GitHub Environment.
  */
 export function formatSasExpirySummaryWarning(warning) {
   if (!warning || typeof warning !== 'object') {
@@ -92,14 +92,14 @@ export function formatSasExpirySummaryWarning(warning) {
   if (warning.status === 'expired') {
     return [
       '> [!WARNING]',
-      `> \`OTTO_PR_EXPLAINER_URL\` SAS expired on \`${expiresAt}\`. Rotate the secret in the \`pr-explainer\` GitHub Environment.`,
+      `> \`OTTO_PR_EXPLAINER_URL\` SAS expired on \`${expiresAt}\`. Rotate the secret in the \`PR-CI\` GitHub Environment.`,
     ].join('\n');
   }
   const days = Number.isFinite(warning.daysRemaining) ? warning.daysRemaining : 0;
   const unit = days === 1 ? 'day' : 'days';
   return [
     '> [!WARNING]',
-    `> \`OTTO_PR_EXPLAINER_URL\` SAS expires in ${days} ${unit} (\`${expiresAt}\`). Rotate the secret in the \`pr-explainer\` GitHub Environment.`,
+    `> \`OTTO_PR_EXPLAINER_URL\` SAS expires in ${days} ${unit} (\`${expiresAt}\`). Rotate the secret in the \`PR-CI\` GitHub Environment.`,
   ].join('\n');
 }
 

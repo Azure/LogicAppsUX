@@ -41,11 +41,11 @@ Supported flags:
 
 ## GitHub Environment Setup (Operators)
 
-Configure a protected GitHub Environment named `pr-explainer` restricted to the default branch:
+Configure a protected GitHub Environment named `PR-CI` restricted to the default branch:
 - **Secret**: `OTTO_PR_EXPLAINER_URL` — provisioned HTTPS callback URL for this repository's dedicated workflow.
 - **Variable**: `OTTO_PR_EXPLAINER_ORIGIN` — expected HTTPS origin (and optional fixed path prefix) validated before every request.
 
-To roll back, disable `.github/workflows/pr-explainer.yml` or revoke/clear `OTTO_PR_EXPLAINER_URL` in the `pr-explainer` Environment. Normal PR runs degrade cleanly to an **Evidence-only fallback — no Otto analysis** sticky comment and remain non-required.
+To roll back, disable `.github/workflows/pr-explainer.yml` or revoke/clear `OTTO_PR_EXPLAINER_URL` in the `PR-CI` Environment. Normal PR runs degrade cleanly to an **Evidence-only fallback — no Otto analysis** sticky comment and remain non-required.
 
 ## Reviewer Notes
 

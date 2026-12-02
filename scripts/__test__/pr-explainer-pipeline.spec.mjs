@@ -1445,7 +1445,8 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(yml).toContain('authorType: pr.user?.type ?? null');
       expect(yml).toContain('isDraft: Boolean(pr.draft)');
       expect(yml).toContain('permissions: {}');
-      expect(yml).toContain('environment: pr-explainer');
+      expect(yml).toContain('environment: PR-CI');
+      expect(yml).not.toContain('environment: pr-explainer');
       expect(yml).toContain('cancel-in-progress: false');
       expect(yml).toContain('actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5');
       expect(yml).toContain('actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5');
@@ -2941,7 +2942,8 @@ describe('PR Explainer W3 Pipeline', () => {
       const generateSummary = formatStepSummary(generateDiag);
       expect(generateSummary).toContain('> [!WARNING]');
       expect(generateSummary).toContain('`OTTO_PR_EXPLAINER_URL` SAS expires in 7 days (`2026-12-08T00:00:00.000Z`)');
-      expect(generateSummary).toContain('`pr-explainer` GitHub Environment');
+      expect(generateSummary).toContain('`PR-CI` GitHub Environment');
+      expect(generateSummary).not.toContain('`pr-explainer` GitHub Environment');
       // Zero leakage of URL, origin, path, sig=, or raw 7-digit se string.
       expect(generateSummary).not.toContain(secretHost);
       expect(generateSummary).not.toContain('otto-secret-edge.internal.example');
@@ -2979,7 +2981,8 @@ describe('PR Explainer W3 Pipeline', () => {
       const block = formatSasExpirySummaryWarning(pastWarning);
       expect(block).toContain('> [!WARNING]');
       expect(block).toContain('`OTTO_PR_EXPLAINER_URL` SAS expired on `2026-11-28T00:00:00.000Z`');
-      expect(block).toContain('`pr-explainer` GitHub Environment');
+      expect(block).toContain('`PR-CI` GitHub Environment');
+      expect(block).not.toContain('`pr-explainer` GitHub Environment');
       expect(block).not.toContain(secretHost);
       expect(block).not.toContain(secretSig);
       expect(block).not.toContain('0000000Z');
