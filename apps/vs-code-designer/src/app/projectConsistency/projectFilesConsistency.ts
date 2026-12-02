@@ -36,7 +36,6 @@ import { hasJdbcDriverJars } from '../utils/java/jdbcConnector';
 import { writeFormattedJson } from '../utils/fs';
 import { parseJson } from '../utils/parseJson';
 import { detectCustomCodeTargetFramework } from '../utils/customCodeUtils';
-import { removeLocalAppSettings } from '../utils/appSettings/removeLocalAppSettings';
 import { ProjectPackageType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import { type ILocalSettingsJson, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
@@ -177,19 +176,11 @@ export async function ensureLocalSettingsFile(
   const currentValues = currentSettings.Values ?? {};
 
   const settingsToAdd: Record<string, string> = {};
-  const settingsToRemove: string[] = [];
 
   for (const [key, value] of Object.entries(baselineValues)) {
     if (currentValues[key] === undefined || (key === customCodeDotNetVersionSettingKey && currentValues[key] !== value)) {
       settingsToAdd[key] = value;
     }
-  }
-
-  const currentCustomCodeDotNetVersion = currentValues[customCodeDotNetVersionSettingKey];
-  const shouldRemoveCustomCodeDotNetVersion =
-    currentCustomCodeDotNetVersion !== undefined && projectPackageType === ProjectPackageType.Nuget;
-  if (shouldRemoveCustomCodeDotNetVersion) {
-    settingsToRemove.push(customCodeDotNetVersionSettingKey);
   }
 
   for (const key of referencedSettings) {
@@ -219,15 +210,8 @@ export async function ensureLocalSettingsFile(
   const addedSettings = Object.keys(settingsToAdd);
   if (!fileExisted || addedSettings.length > 0) {
     await addOrUpdateLocalAppSettings(context, projectPath, settingsToAdd);
-  }
-  if (settingsToRemove.length > 0) {
-    await removeLocalAppSettings(context, projectPath, settingsToRemove);
-  }
-  if (!fileExisted || addedSettings.length > 0 || settingsToRemove.length > 0) {
     const addedSuffix = addedSettings.length > 0 ? ` (added ${addedSettings.length} setting(s): ${addedSettings.join(', ')})` : '';
-    const removedSuffix =
-      settingsToRemove.length > 0 ? ` (removed ${settingsToRemove.length} setting(s): ${settingsToRemove.join(', ')})` : '';
-    return { changed: true, addedSettings, changedArtifacts: [`${localSettingsFileName}${addedSuffix}${removedSuffix}`] };
+    return { changed: true, addedSettings, changedArtifacts: [`${localSettingsFileName}${addedSuffix}`] };
   }
 
   return { changed: false, addedSettings: [], changedArtifacts: [] };
