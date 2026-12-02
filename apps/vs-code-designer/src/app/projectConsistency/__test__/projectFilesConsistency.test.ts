@@ -27,6 +27,7 @@ import {
   workflowOperationDiscoveryHostModeKey,
 } from '../../../constants';
 import * as localSettings from '../../utils/appSettings/localSettings';
+import { removeLocalAppSettings } from '../../utils/appSettings/removeLocalAppSettings';
 import { writeFormattedJson } from '../../utils/fs';
 import { hasCodefulSdkReference, hasCodefulWorkflowSetting } from '../../utils/codeful';
 import {
@@ -62,6 +63,10 @@ vi.mock('../../utils/appSettings/localSettings', async (importActual) => {
     getLocalSettingsJson: vi.fn(),
   };
 });
+
+vi.mock('../../utils/appSettings/removeLocalAppSettings', () => ({
+  removeLocalAppSettings: vi.fn(),
+}));
 
 vi.mock('../../utils/fs', () => ({
   writeFormattedJson: vi.fn(),
@@ -108,6 +113,7 @@ const mockedFse = fse as unknown as {
   readdir: ReturnType<typeof vi.fn>;
 };
 const mockedAddOrUpdate = localSettings.addOrUpdateLocalAppSettings as unknown as ReturnType<typeof vi.fn>;
+const mockedRemoveLocalAppSettings = removeLocalAppSettings as unknown as ReturnType<typeof vi.fn>;
 const mockedGetLocalSettingsJson = localSettings.getLocalSettingsJson as unknown as ReturnType<typeof vi.fn>;
 const mockedWriteFormattedJson = writeFormattedJson as unknown as ReturnType<typeof vi.fn>;
 const mockedIsCodeful = hasCodefulSdkReference as unknown as ReturnType<typeof vi.fn>;
@@ -246,7 +252,7 @@ describe('projectFilesConsistency', () => {
 
       expect(changed).toBe(true);
       expect(mockedAddOrUpdate.mock.calls[0][2]).not.toHaveProperty(customCodeDotNetVersionSettingKey);
-      expect(mockedAddOrUpdate).toHaveBeenCalledWith(context, projectPath, expect.any(Object), false, [customCodeDotNetVersionSettingKey]);
+      expect(mockedRemoveLocalAppSettings).toHaveBeenCalledWith(context, projectPath, [customCodeDotNetVersionSettingKey]);
     });
 
     it('removes a stale custom-code runtime setting from a NuGet custom-code project', async () => {
@@ -262,7 +268,7 @@ describe('projectFilesConsistency', () => {
       const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.customCode);
 
       expect(changed).toBe(true);
-      expect(mockedAddOrUpdate).toHaveBeenCalledWith(context, projectPath, expect.any(Object), false, [customCodeDotNetVersionSettingKey]);
+      expect(mockedRemoveLocalAppSettings).toHaveBeenCalledWith(context, projectPath, [customCodeDotNetVersionSettingKey]);
     });
 
     it('leaves a NuGet custom-code project unchanged when the stale setting is already absent', async () => {
@@ -522,7 +528,7 @@ describe('projectFilesConsistency', () => {
       const { changed } = await ensureLocalSettingsFile(context, projectPath);
 
       expect(changed).toBe(true);
-      expect(mockedAddOrUpdate).toHaveBeenCalledWith(context, projectPath, {}, false, [customCodeDotNetVersionSettingKey]);
+      expect(mockedRemoveLocalAppSettings).toHaveBeenCalledWith(context, projectPath, [customCodeDotNetVersionSettingKey]);
     });
 
     it('rulesEngine: regenerates the codeless baseline plus AzureWebJobsFeatureFlags (indistinguishable from customCode, same content)', async () => {

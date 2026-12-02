@@ -141,9 +141,9 @@ describe('vscodeConsistency', () => {
         case enableProjectConsistencyChecksSetting:
           return true;
         case funcVersionSetting:
-          return '~4';
+          return FuncVersion.v4;
         case projectLanguageSetting:
-          return 'JavaScript';
+          return ProjectLanguage.JavaScript;
         default:
           return undefined;
       }

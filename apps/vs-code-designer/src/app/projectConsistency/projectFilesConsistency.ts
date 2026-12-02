@@ -36,6 +36,7 @@ import { hasJdbcDriverJars } from '../utils/java/jdbcConnector';
 import { writeFormattedJson } from '../utils/fs';
 import { parseJson } from '../utils/parseJson';
 import { detectCustomCodeTargetFramework } from '../utils/customCodeUtils';
+import { removeLocalAppSettings } from '../utils/appSettings/removeLocalAppSettings';
 import { ProjectPackageType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import { type ILocalSettingsJson, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
@@ -220,9 +221,14 @@ export async function ensureLocalSettingsFile(
     settingsToAdd[ProjectDirectoryPathKey] = projectPath;
   }
 
-  if (!fileExisted || Object.keys(settingsToAdd).length > 0 || settingsToRemove.length > 0) {
-    await addOrUpdateLocalAppSettings(context, projectPath, settingsToAdd, false, settingsToRemove);
-    const addedSettings = Object.keys(settingsToAdd);
+  const addedSettings = Object.keys(settingsToAdd);
+  if (!fileExisted || addedSettings.length > 0) {
+    await addOrUpdateLocalAppSettings(context, projectPath, settingsToAdd);
+  }
+  if (settingsToRemove.length > 0) {
+    await removeLocalAppSettings(context, projectPath, settingsToRemove);
+  }
+  if (!fileExisted || addedSettings.length > 0 || settingsToRemove.length > 0) {
     const addedSuffix = addedSettings.length > 0 ? ` (added ${addedSettings.length} setting(s): ${addedSettings.join(', ')})` : '';
     const removedSuffix =
       settingsToRemove.length > 0 ? ` (removed ${settingsToRemove.length} setting(s): ${settingsToRemove.join(', ')})` : '';

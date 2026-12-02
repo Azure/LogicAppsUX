@@ -31,14 +31,12 @@ import { detectProjectType } from '../project';
  * @param {string} projectPath - Project path with local.settings.json file.
  * @param {boolean} settingsToAdd - Settings data to updata.
  * @param {boolean} isDesignTime - A flag indicating whether it is design time or not.
- * @param {string[]} settingsToRemove - Setting keys to remove.
  */
 export async function addOrUpdateLocalAppSettings(
   context: IActionContext,
   projectPath: string,
   settingsToAdd: Record<string, string>,
-  isDesignTime = false,
-  settingsToRemove: string[] = []
+  isDesignTime = false
 ): Promise<void> {
   const localSettingsPath: string = path.join(projectPath, localSettingsFileName);
   const existingContent = fse.existsSync(localSettingsPath) ? (await fse.readFile(localSettingsPath)).toString() : '';
@@ -57,9 +55,6 @@ export async function addOrUpdateLocalAppSettings(
     ...settings.Values,
     ...settingsToAdd,
   };
-  for (const key of settingsToRemove) {
-    delete settings.Values[key];
-  }
 
   await writeFormattedJson(localSettingsPath, settings);
   if (wasEncrypted) {

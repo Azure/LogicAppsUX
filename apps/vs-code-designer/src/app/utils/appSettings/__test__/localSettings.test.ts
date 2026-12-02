@@ -31,7 +31,7 @@ vi.mock('../../../commands/appSettings/encryptLocalSettings', () => ({
 import * as fse from 'fs-extra';
 import * as path from 'path';
 import { ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
-import { addCustomCodeDotNetVersionSetting, addOrUpdateLocalAppSettings } from '../localSettings';
+import { addCustomCodeDotNetVersionSetting } from '../localSettings';
 
 describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
   let tempDir: string;
@@ -62,20 +62,6 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
   const readLocalSettings = async () => fse.readJson(path.join(projectPath, 'local.settings.json'));
 
   describe('positive cases', () => {
-    it('removes selected settings while preserving unrelated values', async () => {
-      await writeExistingLocalSettings({
-        Existing: 'keep-me',
-        LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
-      });
-
-      await addOrUpdateLocalAppSettings(mockContext, projectPath, {}, false, ['LOGIC_APPS_CUSTOMCODE_DOTNETVERSION']);
-
-      expect(await readLocalSettings()).toEqual({
-        IsEncrypted: false,
-        Values: { Existing: 'keep-me' },
-      });
-    });
-
     it.each([undefined, TargetFramework.Net8, TargetFramework.Net10, TargetFramework.NetFx])(
       'defaults new regular projects to .NET 10 with framework=%s and preserves unrelated settings',
       async (targetFramework) => {
