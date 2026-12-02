@@ -160,9 +160,11 @@ export async function ensureLocalSettingsFile(
   const customCodeTargetFramework =
     logicAppType === ProjectType.customCode ? await detectCustomCodeTargetFramework(projectPath) : undefined;
   const customCodeDotNetVersion =
-    !fileExisted && projectPackageType === ProjectPackageType.Bundle && logicAppType === ProjectType.logicApp
-      ? TargetFramework.Net10
-      : customCodeTargetFramework;
+    projectPackageType === ProjectPackageType.Nuget
+      ? undefined
+      : !fileExisted && logicAppType === ProjectType.logicApp
+        ? TargetFramework.Net10
+        : customCodeTargetFramework;
   const baselineValues =
     generateLocalSettingsJson(projectPath, logicAppType, {
       customCodeDotNetVersion,
@@ -174,11 +176,24 @@ export async function ensureLocalSettingsFile(
   const currentValues = currentSettings.Values ?? {};
 
   const settingsToAdd: Record<string, string> = {};
+  const settingsToRemove: string[] = [];
 
   for (const [key, value] of Object.entries(baselineValues)) {
     if (currentValues[key] === undefined || (key === customCodeDotNetVersionSettingKey && currentValues[key] !== value)) {
       settingsToAdd[key] = value;
     }
+  }
+
+  const currentCustomCodeDotNetVersion = currentValues[customCodeDotNetVersionSettingKey];
+  const expectedCustomCodeDotNetVersion = baselineValues[customCodeDotNetVersionSettingKey];
+  const shouldRemoveCustomCodeDotNetVersion =
+    currentCustomCodeDotNetVersion !== undefined &&
+    (projectPackageType === ProjectPackageType.Nuget ||
+      logicAppType === ProjectType.codeful ||
+      logicAppType === ProjectType.rulesEngine ||
+      (logicAppType === ProjectType.customCode && expectedCustomCodeDotNetVersion === undefined));
+  if (shouldRemoveCustomCodeDotNetVersion) {
+    settingsToRemove.push(customCodeDotNetVersionSettingKey);
   }
 
   for (const key of referencedSettings) {
@@ -205,11 +220,13 @@ export async function ensureLocalSettingsFile(
     settingsToAdd[ProjectDirectoryPathKey] = projectPath;
   }
 
-  if (!fileExisted || Object.keys(settingsToAdd).length > 0) {
-    await addOrUpdateLocalAppSettings(context, projectPath, settingsToAdd);
+  if (!fileExisted || Object.keys(settingsToAdd).length > 0 || settingsToRemove.length > 0) {
+    await addOrUpdateLocalAppSettings(context, projectPath, settingsToAdd, false, settingsToRemove);
     const addedSettings = Object.keys(settingsToAdd);
     const addedSuffix = addedSettings.length > 0 ? ` (added ${addedSettings.length} setting(s): ${addedSettings.join(', ')})` : '';
-    return { changed: true, addedSettings, changedArtifacts: [`${localSettingsFileName}${addedSuffix}`] };
+    const removedSuffix =
+      settingsToRemove.length > 0 ? ` (removed ${settingsToRemove.length} setting(s): ${settingsToRemove.join(', ')})` : '';
+    return { changed: true, addedSettings, changedArtifacts: [`${localSettingsFileName}${addedSuffix}${removedSuffix}`] };
   }
 
   return { changed: false, addedSettings: [], changedArtifacts: [] };

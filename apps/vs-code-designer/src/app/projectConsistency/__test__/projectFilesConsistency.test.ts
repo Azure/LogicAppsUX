@@ -234,13 +234,56 @@ describe('projectFilesConsistency', () => {
     });
 
     it('does not add the regular project default when regenerating a NuGet package project', async () => {
-      mockFiles({});
-      mockedGetLocalSettingsJson.mockResolvedValue({ IsEncrypted: false, Values: {} });
+      mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+        },
+      });
 
       const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.logicApp);
 
       expect(changed).toBe(true);
       expect(mockedAddOrUpdate.mock.calls[0][2]).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+      expect(mockedAddOrUpdate).toHaveBeenCalledWith(context, projectPath, expect.any(Object), false, [customCodeDotNetVersionSettingKey]);
+    });
+
+    it('removes a stale custom-code runtime setting from a NuGet custom-code project', async () => {
+      mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
+      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net10);
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.customCode);
+
+      expect(changed).toBe(true);
+      expect(mockedAddOrUpdate).toHaveBeenCalledWith(context, projectPath, expect.any(Object), false, [customCodeDotNetVersionSettingKey]);
+    });
+
+    it('leaves a NuGet custom-code project unchanged when the stale setting is already absent', async () => {
+      mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
+      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net10);
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          [appKindSetting]: logicAppKind,
+          [ProjectDirectoryPathKey]: projectPath,
+          [workerRuntimeKey]: WorkerRuntime.Dotnet,
+          [azureWebJobsStorageKey]: localEmulatorConnectionString,
+          [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.customCode);
+
+      expect(changed).toBe(false);
+      expect(mockedAddOrUpdate).not.toHaveBeenCalled();
     });
 
     it('adds only missing referenced placeholders without overwriting existing values', async () => {
@@ -461,6 +504,25 @@ describe('projectFilesConsistency', () => {
       expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
         [customCodeDotNetVersionSettingKey]: TargetFramework.Net8,
       });
+    });
+
+    it('customCode: removes the stale runtime setting for a .NET Framework sibling project', async () => {
+      mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
+      mockedTryGetCustomCodeProjects.mockResolvedValue(['some/rules-engine-path']);
+      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.NetFx);
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          ...codelessBaseline,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath);
+
+      expect(changed).toBe(true);
+      expect(mockedAddOrUpdate).toHaveBeenCalledWith(context, projectPath, {}, false, [customCodeDotNetVersionSettingKey]);
     });
 
     it('rulesEngine: regenerates the codeless baseline plus AzureWebJobsFeatureFlags (indistinguishable from customCode, same content)', async () => {
