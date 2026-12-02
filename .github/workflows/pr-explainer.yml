@@ -54,6 +54,9 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
+          # setup-node v5 defaults package-manager-cache: true and invokes pnpm when root
+          # package.json declares packageManager; runners lack pnpm and scripts/pr-explainer has zero npm deps.
+          package-manager-cache: false
 
       - name: Evaluate PR eligibility
         id: check
@@ -155,6 +158,8 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
+          # Disable setup-node v5 auto package-manager caching (no pnpm on runner; zero npm deps).
+          package-manager-cache: false
 
       - name: Verify pinned base and fetch PR head as Git objects only
         env:

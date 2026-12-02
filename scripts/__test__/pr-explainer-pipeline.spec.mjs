@@ -1450,6 +1450,44 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(yml).toContain('actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5');
       expect(yml).toContain('actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5');
       expect(yml).toContain('actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6');
+
+      // Every actions/setup-node@v5 step MUST disable package-manager-cache because sparse-checkout
+      // cone mode checks out root package.json (which declares packageManager: pnpm), while runners
+      // have no pnpm installed and scripts/pr-explainer has zero npm dependencies.
+      const lines = yml.split(/\r?\n/);
+      const setupNodeWithBlocks = [];
+      for (let i = 0; i < lines.length; i++) {
+        const usesMatch = lines[i].match(/^(\s*(?:-\s+)?)uses:\s*actions\/setup-node@/);
+        if (!usesMatch) {
+          continue;
+        }
+        const keyIndent = usesMatch[1].length;
+        let inWith = false;
+        const withLines = [];
+        for (let j = i + 1; j < lines.length; j++) {
+          const line = lines[j];
+          if (line.trim() === '' || line.trimStart().startsWith('#')) {
+            continue;
+          }
+          const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
+          if (indent < keyIndent) {
+            break;
+          }
+          if (indent === keyIndent) {
+            inWith = /^with:\s*(?:#.*)?$/.test(line.trim());
+            continue;
+          }
+          if (inWith) {
+            withLines.push(line);
+          }
+        }
+        setupNodeWithBlocks.push(withLines.join('\n'));
+      }
+      expect(setupNodeWithBlocks).toHaveLength(2);
+      for (const withBlock of setupNodeWithBlocks) {
+        expect(withBlock).toMatch(/^\s+package-manager-cache:\s*false(?:\s+#.*)?$/m);
+        expect(withBlock).not.toMatch(/^\s+cache\s*:/m);
+      }
       expect(yml).toContain('persist-credentials: false');
       expect(yml).toContain('submodules: false');
       expect(yml).toContain('lfs: false');
