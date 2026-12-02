@@ -516,26 +516,41 @@ function pickWindowDropIndex(sourceWindows) {
 }
 
 function buildEvidenceSummary(evidence, rawFilesOverride = null) {
-  const files = Array.isArray(rawFilesOverride) ? rawFilesOverride : Array.isArray(evidence?.files) ? evidence.files : [];
+  const rawFiles = Array.isArray(rawFilesOverride) ? rawFilesOverride : Array.isArray(evidence?.files) ? evidence.files : [];
   let additions = 0;
   let deletions = 0;
   let binaryFiles = 0;
-  for (const file of files) {
+  const files = [];
+  for (const file of rawFiles) {
     if (!file || typeof file !== 'object') {
       continue;
     }
-    if (file.binary) {
+    const binary = Boolean(file.binary);
+    const fileAdditions = !binary && Number.isSafeInteger(file.additions) && file.additions >= 0 ? file.additions : 0;
+    const fileDeletions = !binary && Number.isSafeInteger(file.deletions) && file.deletions >= 0 ? file.deletions : 0;
+    if (binary) {
       binaryFiles += 1;
     } else {
-      additions += Number.isSafeInteger(file.additions) && file.additions >= 0 ? file.additions : 0;
-      deletions += Number.isSafeInteger(file.deletions) && file.deletions >= 0 ? file.deletions : 0;
+      additions += fileAdditions;
+      deletions += fileDeletions;
+    }
+    if (files.length < 200 && typeof file.path === 'string') {
+      files.push({
+        additions: binary ? null : fileAdditions,
+        binary,
+        deletions: binary ? null : fileDeletions,
+        path: file.path,
+        previousPath: typeof file.previousPath === 'string' ? file.previousPath : null,
+        status: typeof file.status === 'string' ? file.status : 'M',
+      });
     }
   }
   return {
     additions,
     binaryFiles,
     deletions,
-    filesChanged: files.length,
+    files,
+    filesChanged: rawFiles.length,
     omissions: Array.isArray(evidence?.omissions) ? evidence.omissions.map((item) => ({ ...item })) : [],
     sourceWindowsTruncated: Boolean(evidence?.sourceWindowsTruncated),
   };

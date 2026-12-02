@@ -16,6 +16,7 @@ import {
   upsertSticky,
 } from '../pr-explainer/publish.mjs';
 import {
+  buildCitationShortPathMap,
   buildPinnedSourceUrl,
   COMMENT_MARKER,
   compileMermaid,
@@ -26,10 +27,12 @@ import {
   formatSafeMarkdownFilename,
   MAX_COMMENT_BYTES,
   NOT_ESTABLISHED_TEXT,
+  normalizeDiagramForPreview,
   normalizeValidRunId,
   RENDERER_VERSION,
   renderStickyComment,
   sanitizeMermaidLabel,
+  stripArtifactRunLink,
 } from '../pr-explainer/render-comment.mjs';
 import { HTML_CSP, MAX_HTML_BYTES, renderExplainerHtml } from '../pr-explainer/render-html.mjs';
 import {
@@ -408,10 +411,9 @@ describe('PR Explainer W3 Pipeline', () => {
         requestId: fitted.countsOnlyRequestId,
       });
       expect(comment).toContain(FALLBACK_BANNER);
-      expect(comment).toContain('| Files changed | 40 |');
-      expect(comment).toContain('| Binary files | 1 |');
-      expect(comment).toContain('| Lines added | +390 |');
-      expect(comment).toContain('| Lines deleted | -117 |');
+      expect(comment).toContain('## Otto PR Explainer');
+      expect(comment).toContain('40 files · +390 / \u2212117 · 1 binary');
+      expect(comment).toContain('<details><summary>Changed Files (40)</summary>');
 
       const html = renderExplainerHtml({
         evidenceSummary: fitted.evidenceSummary,
@@ -423,7 +425,7 @@ describe('PR Explainer W3 Pipeline', () => {
       });
       expect(html).toContain('<tr><th>Files changed</th><td>40</td></tr>');
       expect(html).toContain('<tr><th>Additions</th><td>+390</td></tr>');
-      expect(html).toContain('<tr><th>Deletions</th><td>-117</td></tr>');
+      expect(html).toContain('<tr><th>Deletions</th><td>\u2212117</td></tr>');
     });
 
     it('drops second windows across paths before first windows when fitting window budget', () => {
@@ -751,12 +753,19 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(verified.ok).toBe(true);
 
       const mermaid = compileMermaid(verified.result.diagram);
+      expect(mermaid).toContain('flowchart TB');
       expect(mermaid).toContain('subgraph l0[');
-      expect(mermaid).toContain('n0[');
-      expect(mermaid).toContain('n1[');
+      expect(mermaid).toContain('n0("');
+      expect(mermaid).toContain('n1("');
       expect(mermaid).toContain('-.->');
+      // Theme-native Mermaid: zero custom CSS or init overrides.
+      expect(mermaid).not.toContain('classDef');
+      expect(mermaid).not.toMatch(/^\s*class\s/m);
+      expect(mermaid).not.toMatch(/^\s*style\s/m);
+      expect(mermaid).not.toContain('linkStyle');
+      expect(mermaid).not.toContain('%%{');
       // Never emits raw LLM node ID as a Mermaid identifier or raw directive line.
-      expect(mermaid).not.toMatch(/^\s*node_a\[/m);
+      expect(mermaid).not.toMatch(/^\s*node_a[([{"\s]/m);
       expect(mermaid).not.toMatch(/^\s*click\s/m);
       expect(mermaid).not.toContain('javascript:');
       expect(mermaid).not.toContain('<img');
@@ -797,8 +806,10 @@ describe('PR Explainer W3 Pipeline', () => {
           { basis: 'observed', change: 'added', id: 'b', label: 'Guard: auth---svc', laneId: null, sources: [] },
         ],
       });
-      expect(seqMermaid).toContain('participant n0 as Client web-app modified');
-      expect(seqMermaid).toContain('participant n1 as Guard auth-svc added');
+      expect(seqMermaid).toContain('sequenceDiagram\n  autonumber');
+      expect(seqMermaid).toContain('participant n0 as Client web-app');
+      expect(seqMermaid).toContain('participant n1 as + Guard auth-svc');
+      expect(seqMermaid).toContain('n0->>n1: calls v1-v2');
       expect(seqMermaid).not.toContain('Client:');
 
       const pinnedUrl = buildPinnedSourceUrl(fixtures.validLiveRequest.repository, {
@@ -876,8 +887,9 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(Buffer.byteLength(html, 'utf8')).toBeLessThanOrEqual(MAX_HTML_BYTES);
       expect(html).toContain(HTML_CSP);
       expect(html).toContain('<svg ');
-      expect(html).toContain('<title id="diagram-title">');
-      expect(html).toContain('<desc id="diagram-desc">');
+      expect(html).toContain('<title id="diagram-title-0">');
+      expect(html).toContain('<desc id="diagram-desc-0">');
+      expect(html).toContain('tabindex="0"');
       expect(html).toContain('prefers-color-scheme: dark');
       expect(html).toContain('<details');
       expect(html).not.toMatch(/<script\b/i);
@@ -1587,14 +1599,62 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(liveComment).not.toContain('@org/team');
       expect(liveComment).not.toContain('user@example.com');
       expect(liveComment).toContain(safeSpan);
-      // Citation label is fully escaped/neutralized (no bare www.evil.example in label),
-      // while the link URL still targets the percent-encoded raw GitHub blob path.
+      // Compact citation chip uses safe disambiguated basename (`file.ts:L1-L3`),
+      // while the link URL targets the percent-encoded raw GitHub blob path and
+      // Changed Files table carries the neutralized full path.
       expect(liveComment).toContain(
-        '[dir/\\[id\\]/\\`bad\\`\\!\\[img\\]\\(\\[link removed\\]\\)\\(at\\)admin/user\\(at\\)example.com/file.ts:L1-L3]'
+        '[`file.ts:L1-L3`](https://github.com/Azure/LogicAppsUX/blob/2222222222222222222222222222222222222222/dir/%5Bid%5D/%60bad%60%21%5Bimg%5D%28www.evil.example%29%40admin/user%40example.com/file.ts#L1-L3)'
       );
-      expect(liveComment).toContain(
-        '(https://github.com/Azure/LogicAppsUX/blob/2222222222222222222222222222222222222222/dir/%5Bid%5D/%60bad%60%21%5Bimg%5D%28www.evil.example%29%40admin/user%40example.com/file.ts#L1-L3)'
+      expect(liveComment).not.toContain('www.evil.example)');
+
+      // When a hostile filename IS the basename itself, citation label falls back to fully
+      // escaped literal text while still targeting the percent-encoded raw GitHub blob path.
+      const hostileBasenamePath = 'dir/[id]`bad`![img](www.evil.example)@admin_user@example.com.ts';
+      const hostileBaseReq = {
+        ...hostileRequest,
+        evidence: {
+          ...hostileRequest.evidence,
+          files: [{ ...hostileRequest.evidence.files[0], path: hostileBasenamePath }],
+          sourceWindows: [{ ...hostileRequest.evidence.sourceWindows[0], path: hostileBasenamePath }],
+        },
+      };
+      const verifiedBase = verifyResult(
+        {
+          ...fixtures.validLiveResponse,
+          beforeAfter: [],
+          diagram: null,
+          overview: [
+            {
+              basis: 'observed',
+              sources: [
+                {
+                  commitSha: hostileBaseReq.pr.headSha,
+                  endLine: firstWin.startLine + firstWin.lines.length - 1,
+                  path: hostileBasenamePath,
+                  startLine: firstWin.startLine,
+                },
+              ],
+              text: 'Updates hostile basename.',
+            },
+          ],
+          reviewCheckpoints: [],
+          testingNotes: [],
+          walkthrough: [],
+        },
+        hostileBaseReq
       );
+      expect(verifiedBase.ok).toBe(true);
+      const hostileBaseComment = renderStickyComment({
+        mode: 'live',
+        request: hostileBaseReq,
+        result: verifiedBase.result,
+        runId: '4242',
+      });
+      expect(hostileBaseComment).toContain(
+        '[\\[id\\]\\`bad\\`\\!\\[img\\]\\(\\[link removed\\]\\)\\(at\\)admin_user\\(at\\)example.com.ts:L1-L3]'
+      );
+      expect(hostileBaseComment).not.toContain('@admin');
+      expect(hostileBaseComment).not.toContain('user@example.com');
 
       const fallbackComment = renderStickyComment({
         evidenceSummary: {
@@ -1713,17 +1773,25 @@ describe('PR Explainer W3 Pipeline', () => {
         runId: '4242',
       });
 
-      // CSS `.edge` must set `fill: none;` so self-loop `<path>` is never filled.
+      // CSS `.edge` must set `fill: none;` so curved `<path>` edges are never filled.
       expect(html).toContain('.edge { fill: none;');
 
-      // Flowchart line edge must NOT connect node centers (123, 79 -> 123, 211);
-      // it clips to source bottom border (y=106) and target top border minus 2px pad (y=182).
-      expect(html).not.toContain('x1="123" y1="79" x2="123" y2="211"');
-      expect(html).toContain('<line x1="123" y1="106" x2="123" y2="182" class="edge" marker-end="url(#arrow)" />');
+      // Ranked lane-aware flowchart edges render as smooth cubic Bézier `<path d="M ... C ...">`
+      // clipped to node borders (never center-to-center `<line>`).
+      expect(html).toMatch(
+        /<path d="M [\d.]+ [\d.]+ C [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+ [\d.]+" fill="none" class="edge" marker-end="url\(#arrow-0\)" \/>/
+      );
+      expect(html).not.toMatch(/<line [^>]*class="edge"/);
 
-      // Self-loop renders as a `<path fill="none">` exiting right border (218) and ending 2px outside (220),
-      // never a zero-length `<line>`.
-      expect(html).toContain('<path d="M 218 69 C 244 57 244 101 220 89" fill="none" class="edge" marker-end="url(#arrow)" />');
+      // Self-loop renders as a cubic Bézier `<path fill="none">` exiting right border and re-entering 2px outside.
+      const pathMatches = [
+        ...html.matchAll(
+          /<path d="M ([\d.]+) ([\d.]+) C [^"]+ ([\d.]+) ([\d.]+)" fill="none" class="edge" marker-end="url\(#arrow-0\)" \/>/g
+        ),
+      ];
+      expect(pathMatches.length).toBe(2);
+      // Self-loop ends 2px outside the same right border it exited (`endX === startX + 2`).
+      expect(pathMatches.some(([, sx, , ex]) => Number(ex) === Number(sx) + 2)).toBe(true);
 
       // Screen-reader `.sr-only` text equivalent must emit human-readable node labels, not raw node IDs.
       const srSection = html.slice(
@@ -1732,9 +1800,9 @@ describe('PR Explainer W3 Pipeline', () => {
       );
       const firstLabel = resultWithSelfLoop.diagram.nodes[0].label;
       const secondLabel = resultWithSelfLoop.diagram.nodes[1].label;
-      expect(srSection).toContain(`${firstLabel} &rarr; ${secondLabel}`);
-      expect(srSection).toContain(`${firstLabel} &rarr; ${firstLabel}: retry loop`);
-      expect(srSection).not.toContain(`<li>${resultWithSelfLoop.diagram.nodes[0].id} &rarr;`);
+      expect(srSection).toContain(`<strong>${firstLabel}</strong> \u2192 <strong>${secondLabel}</strong>`);
+      expect(srSection).toContain(`<strong>${firstLabel}</strong> \u2192 <strong>${firstLabel}</strong>: retry loop`);
+      expect(srSection).not.toContain(`<strong>${resultWithSelfLoop.diagram.nodes[0].id}</strong>`);
 
       // Tight maxBytes fallback path must strictly stay within maxBytes and close HTML cleanly.
       const tightCap = 320;
@@ -2209,6 +2277,477 @@ describe('PR Explainer W3 Pipeline', () => {
         repo: baseRepo,
       });
       expect(readyDecision.eligible).toBe(true);
+    });
+  });
+
+  describe('PR Explainer UX v2 modernization', () => {
+    it('upgrades existing v1 live sticky to v2 on live target and preserves v1 live on fallback (never downgrades)', async () => {
+      expect(RENDERER_VERSION).toBe(2);
+      const reqId = fixtures.validLiveRequest.requestId;
+      const v1LiveSticky = {
+        id: 501,
+        metadata: {
+          mode: 'live',
+          reason: null,
+          rendererVersion: 1,
+          requestId: reqId,
+          runId: '1000',
+          schemaVersion: 1,
+        },
+      };
+      const v2LiveSticky = {
+        id: 502,
+        metadata: {
+          mode: 'live',
+          reason: null,
+          rendererVersion: 2,
+          requestId: reqId,
+          runId: '2000',
+          schemaVersion: 1,
+        },
+      };
+      const v2FallbackSticky = {
+        id: 503,
+        metadata: {
+          mode: 'fallback',
+          reason: 'otto_unavailable',
+          rendererVersion: 2,
+          requestId: reqId,
+          runId: null,
+          schemaVersion: 1,
+        },
+      };
+
+      // Existing live v2 with matching requestId skips both Otto and write.
+      expect(decideIdempotency(v2LiveSticky, { rendererVersion: 2, requestId: reqId, targetMode: 'live' })).toEqual({
+        reason: 'live_up_to_date',
+        skipOtto: true,
+        skipWrite: true,
+      });
+
+      // Existing live v1 with matching requestId upgrades in place when targetMode is live.
+      expect(decideIdempotency(v1LiveSticky, { rendererVersion: 2, requestId: reqId, targetMode: 'live' })).toEqual({
+        reason: 'update_required',
+        skipOtto: false,
+        skipWrite: false,
+      });
+
+      // Existing live v1 is PRESERVED (never downgraded to fallback) when targetMode is fallback.
+      expect(
+        decideIdempotency(v1LiveSticky, {
+          rendererVersion: 2,
+          requestId: reqId,
+          targetMode: 'fallback',
+          targetReason: 'otto_unavailable',
+        })
+      ).toEqual({
+        reason: 'skipped_preserve_live',
+        skipOtto: false,
+        skipWrite: true,
+      });
+
+      // Existing fallback v2 with identical requestId + rendererVersion + reason skips write.
+      expect(
+        decideIdempotency(v2FallbackSticky, {
+          rendererVersion: 2,
+          requestId: reqId,
+          targetMode: 'fallback',
+          targetReason: 'otto_unavailable',
+        })
+      ).toEqual({
+        reason: 'fallback_up_to_date',
+        skipOtto: false,
+        skipWrite: true,
+      });
+
+      // End-to-end generate() + publish() with skipped_preserve_live does not overwrite the comment and fails --strict.
+      const api = {
+        createIssueComment: vi.fn(),
+        deleteIssueComment: vi.fn(),
+        getPullRequest: vi.fn(async () => ({
+          base: { repo: { id: 1 }, sha: fixtures.validLiveRequest.pr.baseSha },
+          head: { repo: { id: 1 }, sha: fixtures.validLiveRequest.pr.headSha },
+          state: 'open',
+        })),
+        updateIssueComment: vi.fn(),
+      };
+      const preserveState = {
+        built: {
+          bundleDigest: fixtures.validLiveRequest.bundleDigest,
+          evidenceSummary: { additions: 1, binaryFiles: 0, deletions: 0, filesChanged: 1, omissions: [] },
+          fallbackReason: 'otto_unavailable',
+          mode: 'fallback',
+          ok: true,
+          pr: fixtures.validLiveRequest.pr,
+          request: null,
+          requestId: reqId,
+          serializedBytes: 0,
+        },
+        existingSticky: { duplicateIds: [], primary: v1LiveSticky },
+        idempotency: { reason: 'skipped_preserve_live', skipOtto: false, skipWrite: true },
+        repository: fixtures.validLiveRequest.repository,
+        runId: '4242',
+      };
+      const genStrict = await generate({ api, dryRun: false, state: preserveState, strict: true });
+      expect(genStrict.ok).toBe(false);
+      expect(genStrict.shouldPublish).toBe(false);
+      expect(genStrict.diagnostics.outcome).toBe('skipped_preserve_live');
+
+      const strictPreserve = await publish({
+        api,
+        comment: genStrict.comment,
+        diagnostics: genStrict.diagnostics,
+        dryRun: false,
+        state: preserveState,
+        strict: true,
+      });
+      expect(strictPreserve.ok).toBe(false);
+      expect(strictPreserve.diagnostics.outcome).toBe('skipped_preserve_live');
+      expect(api.updateIssueComment).not.toHaveBeenCalled();
+      expect(api.createIssueComment).not.toHaveBeenCalled();
+
+      const genNonStrict = await generate({ api, dryRun: false, state: preserveState, strict: false });
+      expect(genNonStrict.ok).toBe(true);
+      expect(genNonStrict.diagnostics.outcome).toBe('skipped_preserve_live');
+      const nonStrictPreserve = await publish({
+        api,
+        comment: genNonStrict.comment,
+        diagnostics: genNonStrict.diagnostics,
+        dryRun: false,
+        state: preserveState,
+        strict: false,
+      });
+      expect(nonStrictPreserve.ok).toBe(true);
+      expect(nonStrictPreserve.diagnostics.outcome).toBe('skipped_preserve_live');
+    });
+
+    it('normalizes diagrams: coerces unknown laneId to null, picks primary connected component, lists other changed areas, and omits <2 node graphs', () => {
+      const src = fixtures.validLiveResponse.overview[0].sources;
+      const diagram = {
+        direction: 'LR',
+        edges: [
+          // Smaller unchanged component (2 nodes, 0 changed)
+          { basis: 'observed', from: 'u1', label: 'steady', sources: src, to: 'u2' },
+          // Primary component: 3 nodes, 2 changed, branching at p1 -> p2 and p1 -> p3
+          { basis: 'observed', from: 'p1', label: 'validate token quickly before routing', sources: src, to: 'p2' },
+          { basis: 'inferred', from: 'p1', label: 'reject invalid', sources: src, to: 'p3' },
+          // Straight-line transition p2 -> p4 (outDegree(p2)=1, inDegree(p4)=1 => label omitted in Mermaid)
+          { basis: 'observed', from: 'p2', label: 'straight line label', sources: src, to: 'p4' },
+        ],
+        kind: 'flowchart',
+        lanes: [{ id: 'core', label: 'Core Layer' }],
+        nodes: [
+          { basis: 'observed', change: 'unchanged', id: 'u1', label: 'Legacy Caller', laneId: null, sources: src },
+          { basis: 'observed', change: 'unchanged', id: 'u2', label: 'Legacy Sink', laneId: null, sources: src },
+          {
+            basis: 'observed',
+            change: 'added',
+            id: 'p1',
+            label: 'Token Guard Service (added)',
+            laneId: 'core',
+            sources: src,
+          },
+          {
+            basis: 'observed',
+            change: 'modified',
+            id: 'p2',
+            label: 'Session Middleware - inferred',
+            laneId: 'nonexistent-lane',
+            sources: src,
+          },
+          { basis: 'observed', change: 'removed', id: 'p3', label: 'Old Bypass', laneId: 'core', sources: src },
+          { basis: 'observed', change: 'unchanged', id: 'p4', label: 'Audit Logger', laneId: null, sources: src },
+          // Isolated changed node outside primary component -> must appear in Other changed areas.
+          { basis: 'observed', change: 'modified', id: 'iso', label: 'Telemetry Config', laneId: null, sources: src },
+        ],
+      };
+
+      const normalized = normalizeDiagramForPreview(diagram);
+      expect(normalized.renderable).toBe(true);
+      // Unknown laneId on p2 is coerced to null rather than dropping p2!
+      const p2 = normalized.primaryComponent.nodes.find((n) => n.id === 'p2');
+      expect(p2).toBeDefined();
+      expect(p2.laneId).toBeNull();
+      expect(normalized.primaryComponent.nodes.map((n) => n.id)).toEqual(['p1', 'p2', 'p3', 'p4']);
+      expect(normalized.otherChangedNodes.map((n) => n.id)).toEqual(['iso']);
+
+      const mermaid = compileMermaid(diagram);
+      expect(mermaid.startsWith('flowchart TB\n')).toBe(true);
+      expect(mermaid).not.toContain('flowchart LR');
+      // Zero custom CSS or theme directives.
+      expect(mermaid).not.toMatch(/^\s*(classDef|class|style|linkStyle|direction)\b/m);
+      expect(mermaid).not.toContain('%%{');
+      // Shape + prefix grammar with stray `(added)` / `- inferred` noise stripped.
+      expect(mermaid).toContain('n0(["+ Token Guard Service"])');
+      expect(mermaid).toContain('n1("Session Middleware")');
+      expect(mermaid).toContain('n2{{"\u2212 Old Bypass"}}');
+      expect(mermaid).toContain('n3["Audit Logger"]');
+      // Branch edge labels emitted (truncated to <=22 chars at word boundary); straight-line label omitted!
+      expect(mermaid).toContain('n0 -->|"validate token..."| n1');
+      expect(mermaid).toContain('n0 -.->|"reject invalid"| n2');
+      expect(mermaid).toContain('n1 --> n3');
+      expect(mermaid).not.toContain('straight line label');
+
+      // Comment includes flowchart legend and #### Other changed areas for isolated changed node.
+      const comment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: { ...fixtures.validLiveResponse, diagram },
+        runId: '4242',
+      });
+      expect(comment).toContain('<sub>Solid = observed · dashed = inferred · <code>+</code> added · <code>\u2212</code> removed</sub>');
+      expect(comment).toContain('#### Other changed areas');
+      expect(comment).toContain('Telemetry Config');
+
+      // Single-node or self-loop-only flowchart omits Mermaid fence completely.
+      const nonRenderable = {
+        direction: 'TB',
+        edges: [{ basis: 'observed', from: 'only', label: 'self', sources: src, to: 'only' }],
+        kind: 'flowchart',
+        lanes: [],
+        nodes: [{ basis: 'observed', change: 'modified', id: 'only', label: 'Single Node', laneId: null, sources: src }],
+      };
+      expect(compileMermaid(nonRenderable)).toBeNull();
+      const singleComment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: { ...fixtures.validLiveResponse, diagram: nonRenderable },
+        runId: '4242',
+      });
+      expect(singleComment).not.toContain('```mermaid');
+      expect(singleComment).toContain('#### Other changed areas');
+      expect(singleComment).toContain('Single Node');
+    });
+
+    it('renders sequence diagrams <=4 with autonumber + inference notes, and >4 as numbered cited text', () => {
+      const src = fixtures.validLiveResponse.overview[0].sources;
+      const smallSeq = {
+        direction: 'LR',
+        edges: [
+          { basis: 'observed', from: 'a', label: 'submit request', sources: src, to: 'b' },
+          { basis: 'inferred', from: 'b', label: 'async webhook', sources: src, to: 'c' },
+        ],
+        kind: 'sequence',
+        lanes: [],
+        nodes: [
+          { basis: 'observed', change: 'added', id: 'a', label: 'Gateway', laneId: null, sources: src },
+          { basis: 'observed', change: 'modified', id: 'b', label: 'Validator', laneId: null, sources: src },
+          { basis: 'observed', change: 'removed', id: 'c', label: 'Legacy Sink', laneId: null, sources: src },
+        ],
+      };
+
+      const mermaid = compileMermaid(smallSeq);
+      expect(mermaid).toContain('sequenceDiagram\n  autonumber');
+      expect(mermaid).toContain('participant n0 as + Gateway');
+      expect(mermaid).toContain('participant n1 as Validator');
+      expect(mermaid).toContain('participant n2 as \u2212 Legacy Sink');
+      expect(mermaid).toContain('n0->>n1: submit request');
+      expect(mermaid).toContain('n1->>n2: async webhook');
+
+      const seqComment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: { ...fixtures.validLiveResponse, diagram: smallSeq },
+        runId: '4242',
+      });
+      expect(seqComment).toContain('```mermaid');
+      expect(seqComment).not.toContain('Solid = observed');
+      expect(seqComment).toContain('<sub>Inferred interactions (step numbers match diagram above):</sub>');
+      expect(seqComment).toContain('2. **Validator** \u2192 **Legacy Sink**: async webhook *(inferred)*');
+
+      // >4 participants omits Mermaid and emits numbered cited text equivalent in the comment.
+      const largeSeq = {
+        direction: 'LR',
+        edges: [
+          { basis: 'observed', from: 'p1', label: 'step one', sources: src, to: 'p2' },
+          { basis: 'inferred', from: 'p2', label: 'step two', sources: src, to: 'p3' },
+          { basis: 'observed', from: 'p3', label: 'step three', sources: src, to: 'p4' },
+          { basis: 'observed', from: 'p4', label: 'step four', sources: src, to: 'p5' },
+        ],
+        kind: 'sequence',
+        lanes: [],
+        nodes: [
+          { basis: 'observed', change: 'added', id: 'p1', label: 'Alpha', laneId: null, sources: src },
+          { basis: 'observed', change: 'modified', id: 'p2', label: 'Beta', laneId: null, sources: src },
+          { basis: 'observed', change: 'modified', id: 'p3', label: 'Gamma', laneId: null, sources: src },
+          { basis: 'observed', change: 'modified', id: 'p4', label: 'Delta', laneId: null, sources: src },
+          { basis: 'observed', change: 'unchanged', id: 'p5', label: 'Epsilon', laneId: null, sources: src },
+        ],
+      };
+      expect(compileMermaid(largeSeq)).toBeNull();
+      const largeComment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: { ...fixtures.validLiveResponse, diagram: largeSeq },
+        runId: '4242',
+      });
+      expect(largeComment).not.toContain('```mermaid');
+      expect(largeComment).toContain('1. **Alpha** \u2192 **Beta**: step one');
+      expect(largeComment).toContain('2. **Beta** \u2192 **Gamma**: step two *(inferred)*');
+    });
+
+    it('renders unified v2 sticky layout, disambiguated citation chips, stripArtifactRunLink, and closed <details> sections', () => {
+      // Disambiguation: unique basename stays short, colliding basenames expand to parent/basename,
+      // and sanitization collisions append ` (2)`.
+      const map = buildCitationShortPathMap(['src/a/index.ts', 'src/b/index.ts', 'src/unique.ts', 'docs/file<a>.ts', 'docs/file<b>.ts']);
+      expect(map.get('src/unique.ts')).toBe('unique.ts');
+      expect(map.get('src/a/index.ts')).toBe('a/index.ts');
+      expect(map.get('src/b/index.ts')).toBe('b/index.ts');
+      // When sanitization still collides after expanding full path depth, appends ` (2)`.
+      const collisionMap = buildCitationShortPathMap(['x/<.ts', 'x/>.ts']);
+      expect(collisionMap.get('x/<.ts')).toBe('x/<.ts');
+      expect(collisionMap.get('x/>.ts')).toBe('x/>.ts (2)');
+
+      const diffBasePr = {
+        ...fixtures.validLiveRequest.pr,
+        baseSha: '9999999999999999999999999999999999999999',
+        comparisonBaseSha: fixtures.validLiveRequest.pr.comparisonBaseSha,
+      };
+      const reqWithMergeBase = {
+        ...fixtures.validLiveRequest,
+        evidence: {
+          ...fixtures.validLiveRequest.evidence,
+          files: [
+            ...fixtures.validLiveRequest.evidence.files,
+            {
+              additions: null,
+              binary: true,
+              deletions: null,
+              path: 'assets/logo.png',
+              previousPath: 'assets/old-logo.png',
+              status: 'R',
+            },
+          ],
+          omissions: [...(fixtures.validLiveRequest.evidence.omissions ?? []), { path: 'assets/logo.png', reason: 'binary' }],
+        },
+        pr: diffBasePr,
+      };
+      const respWithMergeBase = {
+        ...fixtures.validLiveResponse,
+        baseSha: diffBasePr.baseSha,
+      };
+      const verified = verifyResult(respWithMergeBase, reqWithMergeBase);
+      expect(verified.ok).toBe(true);
+
+      const comment = renderStickyComment({
+        mode: 'live',
+        request: reqWithMergeBase,
+        result: verified.result,
+        runId: '987654321',
+      });
+
+      expect(comment).toContain('## Otto PR Explainer');
+      expect(comment).toContain(
+        '<sub>Snapshot: `9999999` \u2192 `2222222` (merge-base `1111111`) · 3 files · +10 / \u22123 · 1 binary · [Offline report](https://github.com/Azure/LogicAppsUX/actions/runs/987654321)</sub>'
+      );
+      expect(comment).toContain('### Overview');
+      expect(comment).toContain('### Architecture & Flow');
+      expect(comment).toContain('### Before & After');
+      expect(comment).toContain('### Review Checkpoints\n\n1. ');
+      expect(comment).toContain('<details><summary>Walkthrough</summary>');
+      expect(comment).toContain('<details><summary>Testing Notes</summary>');
+      expect(comment).toContain('<details><summary>Changed Files (3)</summary>');
+      expect(comment).toContain('`assets/old-logo.png` \u2192 `assets/logo.png`');
+      expect(comment).toContain('<details><summary>Coverage &amp; Omissions</summary>');
+      // Compact citation chip uses basename rather than full path.
+      expect(comment).toContain('[`guard.ts:L1-L6`](');
+
+      // stripArtifactRunLink cleanly strips only the Offline report segment without breaking </sub>.
+      const stripped = stripArtifactRunLink(comment);
+      expect(stripped).not.toContain('[Offline report]');
+      expect(stripped).toContain(
+        '<sub>Snapshot: `9999999` \u2192 `2222222` (merge-base `1111111`) · 3 files · +10 / \u22123 · 1 binary</sub>'
+      );
+    });
+
+    it('renders modernized offline HTML with dual-theme tokens, 3px rails, explicit badges, and ranked lane-aware SVGs with cycle gutters', () => {
+      const src = fixtures.validLiveResponse.overview[0].sources;
+      const multiCompDiagram = {
+        direction: 'LR',
+        edges: [
+          // Component 1: cycle a -> b -> a across two lanes
+          { basis: 'observed', from: 'a', label: 'authorize', sources: src, to: 'b' },
+          { basis: 'inferred', from: 'b', label: 'retry refresh', sources: src, to: 'a' },
+          // Component 2: separate connected component c -> d
+          { basis: 'observed', from: 'c', label: 'emit metric', sources: src, to: 'd' },
+        ],
+        kind: 'flowchart',
+        lanes: [
+          { id: 'edge', label: 'Edge' },
+          { id: 'auth', label: 'Auth' },
+        ],
+        nodes: [
+          { basis: 'observed', change: 'added', id: 'a', label: 'Ingress Proxy', laneId: 'edge', sources: src },
+          { basis: 'observed', change: 'modified', id: 'b', label: 'Token Verifier', laneId: 'auth', sources: src },
+          { basis: 'observed', change: 'removed', id: 'c', label: 'Legacy Counter', laneId: null, sources: src },
+          { basis: 'observed', change: 'unchanged', id: 'd', label: 'Metrics Sink', laneId: null, sources: src },
+          { basis: 'observed', change: 'added', id: 'iso', label: 'Isolated Feature Flag', laneId: null, sources: src },
+        ],
+      };
+
+      const html = renderExplainerHtml({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: { ...fixtures.validLiveResponse, diagram: multiCompDiagram },
+        runId: '4242',
+      });
+
+      // Exact Light & Dark dual-theme CSS variables.
+      for (const token of [
+        '--bg: #f6f8fa;',
+        '--card: #ffffff;',
+        '--border: #d0d7de;',
+        '--text: #1f2328;',
+        '--muted: #59636e;',
+        '--accent: #0969da;',
+        '--added: #1a7f37;',
+        '--removed: #cf222e;',
+        '--connector: #656d76;',
+        '--bg: #0d1117;',
+        '--card: #161b22;',
+        '--border: #30363d;',
+        '--text: #e6edf3;',
+        '--muted: #9da7b3;',
+        '--accent: #58a6ff;',
+        '--added: #3fb950;',
+        '--removed: #f85149;',
+        '--connector: #8b949e;',
+      ]) {
+        expect(html).toContain(token);
+      }
+
+      // 15px / 1.5 typography, 12px card radius, 3px semantic rails (cards + SVG nodes), explicit badges.
+      expect(html).toContain('font-size: 15px;');
+      expect(html).toContain('line-height: 1.5;');
+      expect(html).toContain('border-radius: 12px;');
+      expect(html).toContain('border-left: 3px solid var(--accent);');
+      expect(html).toContain('height="3" rx="1.5" class="node-rail node-rail-added"');
+      expect(html).toContain('>Added</text>');
+      expect(html).toContain('>Modified</text>');
+      expect(html).toContain('>Removed</text>');
+      expect(html).toContain('>Unchanged</text>');
+
+      // Renders BOTH connected components as separate ranked SVGs with unique IDs + tabindex="0" containers.
+      expect(html).toContain('<title id="diagram-title-0">PR architecture flowchart</title>');
+      expect(html).toContain('<title id="diagram-title-1">PR architecture flowchart (component 2)</title>');
+      expect(html).toContain('id="arrow-0"');
+      expect(html).toContain('id="arrow-1"');
+      expect((html.match(/class="diagram-scroll" tabindex="0"/g) ?? []).length).toBe(2);
+
+      // Cycle back-edge routed via cubic Bézier through side gutter; forward edges also cubic Bézier.
+      expect(html).toContain('class="edge edge-inferred" marker-end="url(#arrow-0)"');
+      expect(html).not.toMatch(/<line [^>]*class="edge"/);
+
+      // Isolated changed node rendered under Other changed areas with 3px left semantic rail & explicit badge.
+      expect(html).toContain('<h3>Other changed areas</h3>');
+      expect(html).toContain('class="area-card rail-left-added"');
+      expect(html).toContain('Isolated Feature Flag');
+
+      // Security invariants still hold.
+      expect(html).toContain(HTML_CSP);
+      expect(html).not.toMatch(/<script\b/i);
+      expect(html).not.toMatch(/\son\w+=/i);
+      expect(html).not.toContain('token.startsWith("tok_")');
     });
   });
 

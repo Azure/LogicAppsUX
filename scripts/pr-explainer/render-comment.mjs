@@ -1,16 +1,22 @@
 /**
- * Deterministic GitHub sticky PR comment renderer and Mermaid compiler.
+ * Deterministic GitHub sticky PR comment renderer and theme-native Mermaid compiler (v2).
  *
  * Security & UX invariants:
- * - Compiles native GitHub Mermaid strictly from verified DiagramIR using generated
- *   safe IDs (`l0`.., `n0`..) and a conservative label alphabet — never emits LLM markup.
- * - First two lines are ALWAYS exact versioned marker + compact Sticky metadata JSON.
- * - Produces a 30-second reviewer layout: overview, Mermaid diagram, before/after
- *   (rendering missing sides as "Not established by the evidence."), review checkpoints,
- *   and collapsible walkthrough/testing details.
- * - Fallback mode explicitly renders "Evidence-only fallback — no Otto analysis" with
- *   verified Git counts and pinned SHAs only (no invented behavior or diagram).
- * - Hard-capped at 48 KiB (49,152 UTF-8 bytes) without breaking UTF-8 or Markdown fences.
+ * - Compiles native GitHub Mermaid strictly from normalized, verified DiagramIR using
+ *   compiler-generated IDs (`l0`.., `n0`..), a conservative label alphabet, and ZERO custom
+ *   Mermaid CSS (`classDef`/`class`/`style`/`linkStyle`/`%%{init}%%`) so GitHub's native
+ *   Dark and Light Mermaid themes own fills, borders, and text.
+ * - First two lines are ALWAYS exact versioned marker (`<!-- pr-explainer:v1 -->`) + compact
+ *   Sticky metadata JSON (`rendererVersion: 2`, `schemaVersion: 1`).
+ * - Produces a unified modern reviewer layout: snapshot metadata line, Overview,
+ *   Architecture & Flow (always `flowchart TB` in comments, or sequence `<= 4` participants
+ *   with `autonumber`), Before & After table, numbered Review Checkpoints, and closed sibling
+ *   `<details>` sections (Walkthrough, Testing Notes, Changed Files, Coverage & Omissions).
+ * - Model prose is strictly literal text (`escapeMarkdownProse`); clickable links are emitted
+ *   ONLY for pinned source citations and the trusted workflow-run offline report link.
+ * - Fallback mode renders "Evidence-only fallback — no Otto analysis" with verified Git counts,
+ *   Changed Files, and Coverage & Omissions (no invented behavior or diagram).
+ * - Hard-capped at 48 KiB (49,152 UTF-8 bytes) without cutting links, fences, or HTML tags.
  */
 
 import { canonicalJson, isSafeRepoPath } from './request.mjs';
@@ -19,7 +25,7 @@ import { sanitizeText } from './verify.mjs';
 export const COMMENT_MARKER = '<!-- pr-explainer:v1 -->';
 export const META_PREFIX = '<!-- pr-explainer-meta: ';
 export const META_SUFFIX = ' -->';
-export const RENDERER_VERSION = 1;
+export const RENDERER_VERSION = 2;
 export const MAX_COMMENT_BYTES = 49152;
 export const FALLBACK_BANNER = 'Evidence-only fallback — no Otto analysis';
 export const NOT_ESTABLISHED_TEXT = 'Not established by the evidence.';
@@ -27,6 +33,21 @@ export const NOT_ESTABLISHED_TEXT = 'Not established by the evidence.';
 const ALLOWED_HOSTS = new Set(['github.com', 'msft.ghe.com']);
 const SHA40_REGEX = /^[0-9a-f]{40}$/;
 export const RUN_ID_REGEX = /^[1-9][0-9]{0,19}$/;
+
+const UNICODE_MINUS = '\u2212';
+const UNICODE_ARROW = '\u2192';
+const MAX_MERMAID_NODE_LABEL_CHARS = 36;
+const MAX_MERMAID_EDGE_LABEL_CHARS = 22;
+const MAX_SEQUENCE_MERMAID_NODES = 4;
+
+const STATUS_LABELS = Object.freeze({
+  A: 'Added',
+  C: 'Copied',
+  D: 'Deleted',
+  M: 'Modified',
+  R: 'Renamed',
+  T: 'Type changed',
+});
 
 /**
  * Normalize and validate a GitHub Actions numeric run ID against `/^[1-9][0-9]{0,19}$/`.
@@ -38,6 +59,27 @@ export function normalizeValidRunId(runId) {
   }
   const str = String(runId).trim();
   return RUN_ID_REGEX.test(str) ? str : null;
+}
+
+/**
+ * Strip stray status or basis annotations that an LLM may append to a diagram label
+ * (e.g. `(added)`, `[modified]`, `- inferred`) so the renderer's own shape/prefix grammar
+ * remains the single clean visual encoding.
+ */
+function stripMermaidLabelNoise(input) {
+  if (typeof input !== 'string') {
+    return '';
+  }
+  let text = input.trim();
+  let prev = null;
+  while (text !== prev) {
+    prev = text;
+    text = text
+      .replace(/\s*(?:[-–—]\s*)?\binferred\b\s*$/i, '')
+      .replace(/\s*[([]\s*(?:added|modified|removed|unchanged|inferred)\s*[)\]]\s*$/i, '')
+      .trim();
+  }
+  return text;
 }
 
 /**
@@ -66,119 +108,299 @@ export function sanitizeMermaidLabel(input, { allowEmpty = false } = {}) {
 }
 
 /**
- * Deterministically compile a verified DiagramIR into native GitHub Mermaid markup.
- * Generates fresh `n0`, `n1`, ... node IDs and `l0`, `l1`, ... lane IDs so model-supplied
- * identifiers never appear directly in Mermaid syntax.
+ * Fit text to `maxChars` at a word boundary with `...`, never leaving only `prefix` behind.
  */
-export function compileMermaid(diagram) {
-  if (!diagram || typeof diagram !== 'object') {
+function fitLabelAtWordBoundary(text, maxChars, prefixLength = 0) {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  const budget = maxChars - 3;
+  if (budget <= 0) {
+    return text.slice(0, maxChars);
+  }
+  const slice = text.slice(0, budget);
+  const lastSpace = slice.lastIndexOf(' ');
+  if (lastSpace > prefixLength) {
+    return `${slice.slice(0, lastSpace).trimEnd()}...`;
+  }
+  return `${slice.trimEnd()}...`;
+}
+
+function formatMermaidNodeLabel(node) {
+  const cleaned = sanitizeMermaidLabel(stripMermaidLabelNoise(node.label));
+  const prefix = node.change === 'added' ? '+ ' : node.change === 'removed' ? `${UNICODE_MINUS} ` : '';
+  return fitLabelAtWordBoundary(`${prefix}${cleaned}`, MAX_MERMAID_NODE_LABEL_CHARS, prefix.length);
+}
+
+function formatMermaidEdgeLabel(rawLabel, { allowEmpty = true } = {}) {
+  const cleaned = sanitizeMermaidLabel(stripMermaidLabelNoise(rawLabel ?? ''), { allowEmpty });
+  if (!cleaned) {
+    return '';
+  }
+  return fitLabelAtWordBoundary(cleaned, MAX_MERMAID_EDGE_LABEL_CHARS, 0);
+}
+
+/**
+ * Normalize a verified DiagramIR for comment and offline HTML preview rendering:
+ * - Coerces any unknown flowchart `laneId` to `null` (unlaned) rather than dropping the node.
+ * - For flowcharts, computes weakly connected components over edges connecting distinct
+ *   surviving nodes (`edge.from !== edge.to`) and selects ONE primary connected component by:
+ *     (1) most changed nodes (`change !== 'unchanged'`),
+ *     (2) most observed edges (`basis === 'observed'`),
+ *     (3) renderable connected component over isolated single node on ties,
+ *     (4) earliest original node index.
+ * - Collects all verified changed (`change !== 'unchanged'`) nodes outside the primary
+ *   rendered component into `otherChangedNodes` without inventing connectors.
+ * - Marks `renderable = false` when the primary component has `< 2` nodes or no edge
+ *   between two distinct nodes.
+ */
+export function normalizeDiagramForPreview(diagram) {
+  if (!diagram || typeof diagram !== 'object' || !Array.isArray(diagram.nodes) || diagram.nodes.length === 0) {
     return null;
   }
 
+  const kind = diagram.kind === 'sequence' ? 'sequence' : diagram.kind === 'flowchart' ? 'flowchart' : null;
+  if (!kind) {
+    return null;
+  }
+
+  const declaredLanes = kind === 'flowchart' && Array.isArray(diagram.lanes) ? diagram.lanes : [];
+  const declaredLaneIds = new Set(declaredLanes.map((l) => l.id));
+
+  const origIndexById = new Map();
+  const normalizedNodes = [];
+  for (let i = 0; i < diagram.nodes.length; i++) {
+    const node = diagram.nodes[i];
+    if (!node || typeof node.id !== 'string' || origIndexById.has(node.id)) {
+      continue;
+    }
+    origIndexById.set(node.id, i);
+    const laneId = kind === 'flowchart' && typeof node.laneId === 'string' && declaredLaneIds.has(node.laneId) ? node.laneId : null;
+    normalizedNodes.push({
+      ...node,
+      laneId,
+    });
+  }
+
+  if (normalizedNodes.length === 0) {
+    return null;
+  }
+
+  const validEdges = (Array.isArray(diagram.edges) ? diagram.edges : []).filter(
+    (e) => e && origIndexById.has(e.from) && origIndexById.has(e.to)
+  );
+
+  if (kind === 'sequence') {
+    const hasDistinctEdge = validEdges.some((e) => e.from !== e.to);
+    const renderable = normalizedNodes.length >= 2 && hasDistinctEdge;
+    const primaryComponent = {
+      changedCount: normalizedNodes.filter((n) => n.change !== 'unchanged').length,
+      earliestIndex: 0,
+      edges: validEdges,
+      lanes: [],
+      nodes: normalizedNodes,
+      observedEdgeCount: validEdges.filter((e) => e.from !== e.to && e.basis === 'observed').length,
+      renderable,
+    };
+    return {
+      components: [primaryComponent],
+      kind,
+      otherChangedNodes: renderable ? [] : normalizedNodes.filter((n) => n.change !== 'unchanged'),
+      primaryComponent,
+      renderable,
+    };
+  }
+
+  // Flowchart: compute weakly connected components over edges connecting distinct surviving nodes.
+  const adjacency = new Map(normalizedNodes.map((n) => [n.id, new Set()]));
+  for (const edge of validEdges) {
+    if (edge.from !== edge.to) {
+      adjacency.get(edge.from).add(edge.to);
+      adjacency.get(edge.to).add(edge.from);
+    }
+  }
+
+  const visited = new Set();
+  const nodeById = new Map(normalizedNodes.map((n) => [n.id, n]));
+  const components = [];
+
+  for (const node of normalizedNodes) {
+    if (visited.has(node.id)) {
+      continue;
+    }
+    const queue = [node.id];
+    visited.add(node.id);
+    const compIds = new Set();
+    while (queue.length > 0) {
+      const current = queue.shift();
+      compIds.add(current);
+      for (const neighbor of adjacency.get(current) ?? []) {
+        if (!visited.has(neighbor)) {
+          visited.add(neighbor);
+          queue.push(neighbor);
+        }
+      }
+    }
+
+    const compNodes = Array.from(compIds)
+      .sort((a, b) => origIndexById.get(a) - origIndexById.get(b))
+      .map((id) => nodeById.get(id));
+    const compEdges = validEdges.filter((e) => compIds.has(e.from) && compIds.has(e.to));
+    const distinctEdges = compEdges.filter((e) => e.from !== e.to);
+    const compLanes = declaredLanes.filter((lane) => compNodes.some((n) => n.laneId === lane.id));
+    const changedCount = compNodes.filter((n) => n.change !== 'unchanged').length;
+    const observedEdgeCount = distinctEdges.filter((e) => e.basis === 'observed').length;
+    const earliestIndex = origIndexById.get(compNodes[0].id);
+    const renderable = compNodes.length >= 2 && distinctEdges.length >= 1;
+
+    components.push({
+      changedCount,
+      earliestIndex,
+      edges: compEdges,
+      lanes: compLanes,
+      nodes: compNodes,
+      observedEdgeCount,
+      renderable,
+    });
+  }
+
+  // Pick ONE primary connected component by:
+  // (1) most changed nodes, (2) most observed edges, (3) connected over isolated on tie,
+  // (4) earliest original node index.
+  const ranked = [...components].sort((a, b) => {
+    return (
+      b.changedCount - a.changedCount ||
+      b.observedEdgeCount - a.observedEdgeCount ||
+      Number(b.renderable) - Number(a.renderable) ||
+      a.earliestIndex - b.earliestIndex
+    );
+  });
+
+  const primaryComponent = ranked[0] ?? null;
+  const renderable = Boolean(primaryComponent?.renderable);
+  const primaryIds = new Set(renderable ? primaryComponent.nodes.map((n) => n.id) : []);
+  const otherChangedNodes = normalizedNodes.filter((n) => n.change !== 'unchanged' && !primaryIds.has(n.id));
+
+  return {
+    components: ranked,
+    kind,
+    otherChangedNodes,
+    primaryComponent,
+    renderable,
+  };
+}
+
+/**
+ * Deterministically compile a verified DiagramIR into theme-native GitHub Mermaid markup.
+ *
+ * - Always emits `flowchart TB` in comments so diagrams never collide with GitHub's
+ *   bottom-right Mermaid pan/zoom HUD.
+ * - Never emits `classDef`, `class`, `style`, `linkStyle`, `%%{init}%%`, or YAML themes.
+ * - Generates fresh `n0`, `n1`, ... node IDs and `l0`, `l1`, ... lane IDs.
+ * - Returns `null` when the normalized primary component is not renderable (`< 2` nodes or
+ *   no edge between distinct nodes) or when a sequence diagram has `> 4` participants.
+ */
+export function compileMermaid(diagram) {
+  const normalized = normalizeDiagramForPreview(diagram);
+  if (!normalized || !normalized.renderable || !normalized.primaryComponent) {
+    return null;
+  }
+
+  const { primaryComponent } = normalized;
   const nodeIdMap = new Map();
-  diagram.nodes.forEach((node, index) => {
+  primaryComponent.nodes.forEach((node, index) => {
     nodeIdMap.set(node.id, `n${index}`);
   });
 
-  if (diagram.kind === 'sequence') {
-    const lines = ['sequenceDiagram'];
-    for (const node of diagram.nodes) {
+  if (normalized.kind === 'sequence') {
+    if (primaryComponent.nodes.length > MAX_SEQUENCE_MERMAID_NODES) {
+      return null;
+    }
+    const lines = ['sequenceDiagram', '  autonumber'];
+    for (const node of primaryComponent.nodes) {
       const safeId = nodeIdMap.get(node.id);
-      const suffix = node.change === 'unchanged' ? '' : ` [${node.change}]`;
-      const label = sanitizeMermaidLabel(`${node.label}${suffix}`);
+      const label = formatMermaidNodeLabel(node);
       lines.push(`  participant ${safeId} as ${label}`);
     }
-    for (const edge of diagram.edges) {
+    for (const edge of primaryComponent.edges) {
       const fromId = nodeIdMap.get(edge.from);
       const toId = nodeIdMap.get(edge.to);
       if (!fromId || !toId) {
         continue;
       }
-      const arrow = edge.basis === 'inferred' ? '-->>' : '->>';
-      const rawLabel =
-        edge.basis === 'inferred' && edge.label
-          ? `${edge.label} inferred`
-          : edge.label || (edge.basis === 'inferred' ? 'inferred' : 'calls');
-      const label = sanitizeMermaidLabel(rawLabel);
-      lines.push(`  ${fromId}${arrow}${toId}: ${label}`);
+      const label = formatMermaidEdgeLabel(edge.label, { allowEmpty: true }) || 'calls';
+      lines.push(`  ${fromId}->>${toId}: ${label}`);
     }
     return lines.join('\n');
   }
 
-  if (diagram.kind === 'flowchart') {
-    const direction = diagram.direction === 'TB' ? 'TB' : 'LR';
-    const lines = [`flowchart ${direction}`];
-    const laneIdMap = new Map();
-    const lanes = Array.isArray(diagram.lanes) ? diagram.lanes : [];
-    lanes.forEach((lane, index) => {
-      laneIdMap.set(lane.id, `l${index}`);
-    });
+  // Flowchart: always TB in comments; shape + prefix grammar with zero custom CSS.
+  const lines = ['flowchart TB'];
+  const laneIdMap = new Map();
+  primaryComponent.lanes.forEach((lane, index) => {
+    laneIdMap.set(lane.id, `l${index}`);
+  });
 
-    // Emit nodes grouped into declared lanes first, then ungrouped nodes.
-    for (const lane of lanes) {
-      const safeLaneId = laneIdMap.get(lane.id);
-      const laneNodes = diagram.nodes.filter((n) => n.laneId === lane.id);
-      if (laneNodes.length === 0) {
-        continue;
-      }
-      lines.push(`  subgraph ${safeLaneId}["${sanitizeMermaidLabel(lane.label)}"]`);
-      for (const node of laneNodes) {
-        const safeId = nodeIdMap.get(node.id);
-        const inferredTag = node.basis === 'inferred' ? ' - inferred' : '';
-        lines.push(`    ${safeId}["${sanitizeMermaidLabel(`${node.label}${inferredTag}`)}"]`);
-      }
-      lines.push('  end');
+  const emitNode = (node, indent) => {
+    const safeId = nodeIdMap.get(node.id);
+    const label = formatMermaidNodeLabel(node);
+    if (node.change === 'added') {
+      return `${indent}${safeId}(["${label}"])`;
     }
+    if (node.change === 'modified') {
+      return `${indent}${safeId}("${label}")`;
+    }
+    if (node.change === 'removed') {
+      return `${indent}${safeId}{{"${label}"}}`;
+    }
+    return `${indent}${safeId}["${label}"]`;
+  };
 
-    for (const node of diagram.nodes) {
-      if (node.laneId !== null) {
-        continue;
-      }
-      const safeId = nodeIdMap.get(node.id);
-      const inferredTag = node.basis === 'inferred' ? ' - inferred' : '';
-      lines.push(`  ${safeId}["${sanitizeMermaidLabel(`${node.label}${inferredTag}`)}"]`);
+  // Nonempty declared lanes in declaration order (no `direction` inside subgraph).
+  for (const lane of primaryComponent.lanes) {
+    const safeLaneId = laneIdMap.get(lane.id);
+    const laneNodes = primaryComponent.nodes.filter((n) => n.laneId === lane.id);
+    if (laneNodes.length === 0) {
+      continue;
     }
-
-    for (const edge of diagram.edges) {
-      const fromId = nodeIdMap.get(edge.from);
-      const toId = nodeIdMap.get(edge.to);
-      if (!fromId || !toId) {
-        continue;
-      }
-      const arrow = edge.basis === 'inferred' ? '-.->' : '-->';
-      const labelText = sanitizeMermaidLabel(edge.label, { allowEmpty: true });
-      const taggedLabel = edge.basis === 'inferred' ? (labelText ? `${labelText} inferred` : 'inferred') : labelText;
-      if (taggedLabel.length > 0) {
-        lines.push(`  ${fromId} ${arrow}|"${taggedLabel}"| ${toId}`);
-      } else {
-        lines.push(`  ${fromId} ${arrow} ${toId}`);
-      }
+    const laneLabel = fitLabelAtWordBoundary(sanitizeMermaidLabel(lane.label), MAX_MERMAID_NODE_LABEL_CHARS, 0);
+    lines.push(`  subgraph ${safeLaneId}["${laneLabel}"]`);
+    for (const node of laneNodes) {
+      lines.push(emitNode(node, '    '));
     }
-
-    // Accessible high-contrast classes that remain legible in GitHub light and dark themes.
-    const classesByChange = {
-      added: [],
-      modified: [],
-      removed: [],
-      unchanged: [],
-    };
-    for (const node of diagram.nodes) {
-      classesByChange[node.change]?.push(nodeIdMap.get(node.id));
-    }
-    lines.push('  classDef added fill:#dafbe1,stroke:#1a7f37,color:#1f2328');
-    lines.push('  classDef modified fill:#ddf4ff,stroke:#0969da,color:#1f2328');
-    lines.push('  classDef removed fill:#ffebe9,stroke:#cf222e,color:#1f2328');
-    lines.push('  classDef unchanged fill:#f6f8fa,stroke:#6e7781,color:#1f2328');
-    for (const [change, ids] of Object.entries(classesByChange)) {
-      if (ids.length > 0) {
-        lines.push(`  class ${ids.join(',')} ${change}`);
-      }
-    }
-
-    return lines.join('\n');
+    lines.push('  end');
   }
 
-  return null;
+  // Unlaned nodes (including nodes whose unknown laneId was coerced to null).
+  for (const node of primaryComponent.nodes) {
+    if (node.laneId !== null) {
+      continue;
+    }
+    lines.push(emitNode(node, '  '));
+  }
+
+  const distinctEdges = primaryComponent.edges.filter((e) => e.from !== e.to && nodeIdMap.has(e.from) && nodeIdMap.has(e.to));
+  const outDegree = new Map();
+  const inDegree = new Map();
+  for (const edge of distinctEdges) {
+    outDegree.set(edge.from, (outDegree.get(edge.from) ?? 0) + 1);
+    inDegree.set(edge.to, (inDegree.get(edge.to) ?? 0) + 1);
+  }
+
+  for (const edge of distinctEdges) {
+    const fromId = nodeIdMap.get(edge.from);
+    const toId = nodeIdMap.get(edge.to);
+    const arrow = edge.basis === 'inferred' ? '-.->' : '-->';
+    const isBranchEdge = (outDegree.get(edge.from) ?? 0) >= 2 || (inDegree.get(edge.to) ?? 0) >= 2;
+    const fittedLabel = isBranchEdge ? formatMermaidEdgeLabel(edge.label, { allowEmpty: true }) : '';
+    if (fittedLabel.length > 0) {
+      lines.push(`  ${fromId} ${arrow}|"${fittedLabel}"| ${toId}`);
+    } else {
+      lines.push(`  ${fromId} ${arrow} ${toId}`);
+    }
+  }
+
+  return lines.join('\n');
 }
 
 function encodeMarkdownUrlSegment(segment) {
@@ -287,6 +509,19 @@ export function formatSafeCodeSpan(text) {
 }
 
 /**
+ * Format an untrusted filename for a GFM table cell: uses a safe code span when the path
+ * contains no pipes (GFM splits table cells on unescaped `|` even inside code spans),
+ * falling back to escaped literal text when pipes are present.
+ */
+function formatSafeTablePath(filePath) {
+  const neutralized = neutralizePathAutolinksAndHtml(filePath).replace(/\s+/g, ' ').trim();
+  if (neutralized.includes('|')) {
+    return formatSafeMarkdownFilename(filePath);
+  }
+  return formatSafeCodeSpan(filePath);
+}
+
+/**
  * Escape a Markdown table cell value: escapes backslashes BEFORE pipes so a trailing
  * backslash before `|` can never unescape the pipe delimiter.
  */
@@ -311,43 +546,169 @@ export function escapeMarkdownProse(text, { tableCell = false } = {}) {
   return tableCell ? escaped.replace(/\|/g, '\\|') : escaped;
 }
 
-function formatSourceCitations(repository, sources) {
+/**
+ * Build a deterministic map from each distinct cited raw `source.path` to its shortest
+ * unique display suffix (`basename` -> `parent/basename` -> longer suffix). If two distinct
+ * raw paths still collide after sanitization at full length, appends ` (2)`, ` (3)`, etc.
+ */
+export function buildCitationShortPathMap(paths) {
+  const uniquePaths = Array.from(new Set(paths.filter((p) => typeof p === 'string' && p.length > 0))).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0
+  );
+  const segmentsByPath = new Map(uniquePaths.map((p) => [p, p.split('/')]));
+  const depthByPath = new Map(uniquePaths.map((p) => [p, 1]));
+
+  const candidateFor = (rawPath) => {
+    const segs = segmentsByPath.get(rawPath);
+    const depth = depthByPath.get(rawPath);
+    return segs.slice(Math.max(0, segs.length - depth)).join('/');
+  };
+
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    const groups = new Map();
+    for (const rawPath of uniquePaths) {
+      const key = formatSafeMarkdownFilename(candidateFor(rawPath));
+      if (!groups.has(key)) {
+        groups.set(key, []);
+      }
+      groups.get(key).push(rawPath);
+    }
+    for (const group of groups.values()) {
+      if (group.length <= 1) {
+        continue;
+      }
+      for (const rawPath of group) {
+        const segs = segmentsByPath.get(rawPath);
+        const currentDepth = depthByPath.get(rawPath);
+        if (currentDepth < segs.length) {
+          depthByPath.set(rawPath, currentDepth + 1);
+          progressed = true;
+        }
+      }
+    }
+  }
+
+  // Final collision disambiguation when sanitization normalizes two distinct paths identically.
+  const seenKeys = new Map();
+  const result = new Map();
+  for (const rawPath of uniquePaths) {
+    const shortRaw = candidateFor(rawPath);
+    const safeKey = formatSafeMarkdownFilename(shortRaw);
+    const count = (seenKeys.get(safeKey) ?? 0) + 1;
+    seenKeys.set(safeKey, count);
+    result.set(rawPath, count === 1 ? shortRaw : `${shortRaw} (${count})`);
+  }
+  return result;
+}
+
+function collectResultCitedPaths(result, normalizedDiagram) {
+  const paths = [];
+  const addSources = (sources) => {
+    if (!Array.isArray(sources)) {
+      return;
+    }
+    for (const s of sources) {
+      if (s && typeof s.path === 'string') {
+        paths.push(s.path);
+      }
+    }
+  };
+  for (const claim of result.overview ?? []) {
+    addSources(claim.sources);
+  }
+  for (const pair of result.beforeAfter ?? []) {
+    if (pair.before) {
+      addSources(pair.before.sources);
+    }
+    if (pair.after) {
+      addSources(pair.after.sources);
+    }
+  }
+  for (const claim of result.reviewCheckpoints ?? []) {
+    addSources(claim.sources);
+  }
+  for (const claim of result.walkthrough ?? []) {
+    addSources(claim.sources);
+  }
+  for (const claim of result.testingNotes ?? []) {
+    addSources(claim.sources);
+  }
+  if (normalizedDiagram) {
+    for (const node of normalizedDiagram.primaryComponent?.nodes ?? []) {
+      addSources(node.sources);
+    }
+    for (const edge of normalizedDiagram.primaryComponent?.edges ?? []) {
+      addSources(edge.sources);
+    }
+    for (const node of normalizedDiagram.otherChangedNodes ?? []) {
+      addSources(node.sources);
+    }
+  }
+  return paths;
+}
+
+/**
+ * Render compact disambiguated citation chips (`[`shortPath:L10-L20`](pinnedUrl)`).
+ * Preserves `formatSafeMarkdownFilename` neutralization and exact full `buildPinnedSourceUrl`.
+ * Falls back to escaped plain `[label](url)` when the neutralized short label contains
+ * backticks (or pipes inside GFM table cells) so neither code spans nor table rows can break.
+ */
+function formatSourceCitations(repository, sources, { pathMap = null, inTableCell = false } = {}) {
   const parts = [];
-  for (const source of sources) {
+  for (const source of sources ?? []) {
     const lineRange = source.startLine === source.endLine ? `L${source.startLine}` : `L${source.startLine}-L${source.endLine}`;
-    const safePathLabel = formatSafeMarkdownFilename(source.path);
-    const label = `${safePathLabel}:${lineRange}`;
+    const shortRaw = pathMap?.get(source.path) ?? source.path;
+    const neutralizedShort = neutralizePathAutolinksAndHtml(shortRaw).replace(/\s+/g, ' ').trim();
+    const safeEscapedLabel = `${formatSafeMarkdownFilename(shortRaw)}:${lineRange}`;
     const url = buildPinnedSourceUrl(repository, source);
-    parts.push(url ? `[${label}](${url})` : label);
+
+    const hasBacktick = neutralizedShort.includes('`');
+    const hasPipe = neutralizedShort.includes('|');
+    const usePlainLink = hasBacktick || (inTableCell && hasPipe) || /[[\]\\]/.test(neutralizedShort);
+
+    if (usePlainLink) {
+      parts.push(url ? `[${safeEscapedLabel}](${url})` : safeEscapedLabel);
+    } else {
+      const chipLabel = `${neutralizedShort}:${lineRange}`;
+      parts.push(url ? `[\`${chipLabel}\`](${url})` : `\`${chipLabel}\``);
+    }
   }
   return parts.join(', ');
 }
 
-function formatClaimLine(repository, claim) {
+function formatClaimLine(repository, claim, pathMap) {
   const basisBadge = claim.basis === 'inferred' ? ' *(inferred)*' : '';
-  const cites = formatSourceCitations(repository, claim.sources);
+  const cites = formatSourceCitations(repository, claim.sources, { pathMap });
   return `${escapeMarkdownProse(claim.text)}${basisBadge} (${cites})`;
 }
 
 /**
  * Format a claim for a GFM table cell: escapes all GFM metacharacters and pipes via
- * `escapeMarkdownProse(..., { tableCell: true })` while keeping `formatSourceCitations`
- * single-escaped (citation labels already escape `\` before `|` and link delimiters, and
- * URLs percent-encode both).
+ * `escapeMarkdownProse(..., { tableCell: true })` while keeping compact citation links safe
+ * for GFM tables (`inTableCell: true`).
  */
-function formatClaimTableCell(repository, claim) {
+function formatClaimTableCell(repository, claim, pathMap) {
   const basisBadge = claim.basis === 'inferred' ? ' *(inferred)*' : '';
-  const cites = formatSourceCitations(repository, claim.sources);
+  const cites = formatSourceCitations(repository, claim.sources, { inTableCell: true, pathMap });
   return `${escapeMarkdownProse(claim.text, { tableCell: true })}${basisBadge} (${cites})`;
 }
 
 function shortSha(sha) {
-  return typeof sha === 'string' ? sha.slice(0, 8) : '';
+  return typeof sha === 'string' ? sha.slice(0, 7) : '';
 }
 
 function summarizeEvidence(request, evidenceSummary) {
   if (evidenceSummary) {
-    return evidenceSummary;
+    return {
+      ...evidenceSummary,
+      files: Array.isArray(evidenceSummary.files)
+        ? evidenceSummary.files
+        : Array.isArray(request?.evidence?.files)
+          ? request.evidence.files
+          : [],
+    };
   }
   const files = request?.evidence?.files ?? [];
   const omissions = request?.evidence?.omissions ?? [];
@@ -355,6 +716,7 @@ function summarizeEvidence(request, evidenceSummary) {
     additions: files.reduce((sum, f) => sum + (f.additions ?? 0), 0),
     binaryFiles: files.filter((f) => f.binary).length,
     deletions: files.reduce((sum, f) => sum + (f.deletions ?? 0), 0),
+    files,
     filesChanged: files.length,
     omissions,
     sourceWindowsTruncated: Boolean(request?.evidence?.sourceWindowsTruncated),
@@ -409,15 +771,92 @@ function buildArtifactRunLink(repository, runId) {
   return `https://${repository.host}/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/actions/runs/${validRunId}`;
 }
 
+function buildSnapshotSubLine(pr, stats, runUrl = null) {
+  const mergeBasePart =
+    pr.comparisonBaseSha && pr.comparisonBaseSha !== pr.baseSha ? ` (merge-base \`${shortSha(pr.comparisonBaseSha)}\`)` : '';
+  const filePart = stats.filesChanged === 1 ? '1 file' : `${stats.filesChanged} files`;
+  const binaryPart = stats.binaryFiles > 0 ? ` · ${stats.binaryFiles} binary` : '';
+  const reportPart = runUrl ? ` · [Offline report](${runUrl})` : '';
+  return `<sub>Snapshot: \`${shortSha(pr.baseSha)}\` ${UNICODE_ARROW} \`${shortSha(pr.headSha)}\`${mergeBasePart} · ${filePart} · +${stats.additions} / ${UNICODE_MINUS}${stats.deletions}${binaryPart}${reportPart}</sub>`;
+}
+
 /**
- * Strip the offline HTML workflow-run artifact link line from a rendered sticky comment
+ * Strip the offline HTML workflow-run artifact link from a rendered sticky comment
  * when artifact upload did not succeed, preserving sticky metadata and verified prose.
  */
 export function stripArtifactRunLink(comment) {
   if (typeof comment !== 'string') {
     return comment;
   }
+  // v2 snapshot line format: ` · [Offline report](https://...)`
+  const strippedV2 = comment.replace(/ · \[Offline report\]\([^)]+\)/, '');
+  if (strippedV2 !== comment) {
+    return strippedV2;
+  }
+  // Legacy v1 standalone line format.
   return comment.replace(/\n\nOffline HTML explainer: download `pr-explainer-bundle` from \[Actions run [^\n]+\n/, '\n');
+}
+
+function formatDiagramTextEquivalentLines(repository, normalizedDiagram, pathMap) {
+  const comp = normalizedDiagram?.primaryComponent;
+  if (!comp || !Array.isArray(comp.edges) || comp.edges.length === 0) {
+    return [];
+  }
+  const nodeLabelById = new Map(comp.nodes.map((n) => [n.id, n.label]));
+  const lines = [];
+  let idx = 0;
+  for (const edge of comp.edges) {
+    idx += 1;
+    const fromLabel = escapeMarkdownProse(nodeLabelById.get(edge.from) ?? edge.from);
+    const toLabel = escapeMarkdownProse(nodeLabelById.get(edge.to) ?? edge.to);
+    const labelPart = edge.label ? `: ${escapeMarkdownProse(edge.label)}` : '';
+    const basisPart = edge.basis === 'inferred' ? ' *(inferred)*' : '';
+    const cites = formatSourceCitations(repository, edge.sources, { pathMap });
+    const citesPart = cites ? ` (${cites})` : '';
+    lines.push(`${idx}. **${fromLabel}** ${UNICODE_ARROW} **${toLabel}**${labelPart}${basisPart}${citesPart}`);
+  }
+  return lines;
+}
+
+function formatChangedFilesDetails(files, maxRows = 100) {
+  if (!Array.isArray(files) || files.length === 0) {
+    return null;
+  }
+  const lines = ['', `<details><summary>Changed Files (${files.length})</summary>`, '', '| Status | Path | Diff |', '| --- | --- | ---: |'];
+  const shown = files.slice(0, maxRows);
+  for (const file of shown) {
+    const statusLabel = STATUS_LABELS[file.status] ?? escapeMarkdownTableCell(file.status ?? 'Modified');
+    const pathCell = file.previousPath
+      ? `${formatSafeTablePath(file.previousPath)} ${UNICODE_ARROW} ${formatSafeTablePath(file.path)}`
+      : formatSafeTablePath(file.path);
+    const diffCell = file.binary ? 'binary' : `+${file.additions ?? 0} / ${UNICODE_MINUS}${file.deletions ?? 0}`;
+    lines.push(`| ${statusLabel} | ${pathCell} | ${diffCell} |`);
+  }
+  if (files.length > shown.length) {
+    lines.push('', `*Showing first ${shown.length} of ${files.length} changed files.*`);
+  }
+  lines.push('', '</details>');
+  return lines.join('\n');
+}
+
+function formatOmissionsDetails(stats, maxRows = 30) {
+  const omissions = Array.isArray(stats.omissions) ? stats.omissions : [];
+  if (omissions.length === 0 && !stats.sourceWindowsTruncated) {
+    return null;
+  }
+  const lines = ['', '<details><summary>Coverage &amp; Omissions</summary>', ''];
+  if (stats.sourceWindowsTruncated) {
+    lines.push('- Source windows were truncated to stay within the request budget.');
+  }
+  const shown = omissions.slice(0, maxRows);
+  for (const omission of shown) {
+    lines.push(`- ${formatSafeCodeSpan(omission.path)} (${omission.reason})`);
+  }
+  if (omissions.length > shown.length) {
+    lines.push(`- *${omissions.length - shown.length} additional omissions truncated.*`);
+  }
+  lines.push('', '</details>');
+  return lines.join('\n');
 }
 
 /**
@@ -455,119 +894,168 @@ export function renderStickyComment({
 
   const headerLines = [COMMENT_MARKER, `${META_PREFIX}${canonicalJson(meta)}${META_SUFFIX}`];
   const stats = summarizeEvidence(request, evidenceSummary);
-  const revisionLine = `Pinned snapshot: \`${shortSha(resolvedPr.comparisonBaseSha)}..${shortSha(resolvedPr.headSha)}\` (target base \`${shortSha(resolvedPr.baseSha)}\`) · ${stats.filesChanged} file(s), +${stats.additions}/-${stats.deletions}${stats.binaryFiles > 0 ? `, ${stats.binaryFiles} binary` : ''}`;
 
   if (mode !== 'live' || !result) {
-    const sections = [
+    const coreSections = [
       ...headerLines,
       '',
-      '## PR Explainer',
+      '## Otto PR Explainer',
+      '',
+      buildSnapshotSubLine(resolvedPr, stats, null),
       '',
       `> **${FALLBACK_BANNER}** (reason: \`${meta.reason}\`)`,
-      '',
-      revisionLine,
-      '',
-      '| Metric | Verified Value |',
-      '| --- | ---: |',
-      `| Files changed | ${stats.filesChanged} |`,
-      `| Binary files | ${stats.binaryFiles} |`,
-      `| Lines added | +${stats.additions} |`,
-      `| Lines deleted | -${stats.deletions} |`,
-      `| Omissions logged | ${stats.omissions?.length ?? 0} |`,
-      '',
-      `Pinned revisions: base \`${resolvedPr.baseSha}\`, comparison base \`${resolvedPr.comparisonBaseSha}\`, head \`${resolvedPr.headSha}\`.`,
     ];
-    if (stats.omissions && stats.omissions.length > 0) {
-      const omissionPreview = stats.omissions
-        .slice(0, 15)
-        .map((o) => `- ${formatSafeCodeSpan(o.path)} (${o.reason})`)
-        .join('\n');
-      sections.push('', '<details><summary>Coverage limits & omissions</summary>', '', omissionPreview, '', '</details>');
+
+    const optionalBlocks = [];
+    const filesDetails = formatChangedFilesDetails(stats.files);
+    if (filesDetails) {
+      optionalBlocks.push({ priority: 1, text: filesDetails });
     }
-    return enforceCommentByteCap(sections.join('\n'), headerLines, maxBytes);
+    const omissionsDetails = formatOmissionsDetails(stats);
+    if (omissionsDetails) {
+      optionalBlocks.push({ priority: 2, text: omissionsDetails });
+    }
+
+    return assembleUnderBudget(coreSections, optionalBlocks, headerLines, maxBytes);
   }
 
+  const normalizedDiagram = normalizeDiagramForPreview(result.diagram);
+  const pathMap = buildCitationShortPathMap(collectResultCitedPaths(result, normalizedDiagram));
   const runUrl = buildArtifactRunLink(resolvedRepo, meta.runId);
-  const artifactLine = runUrl
-    ? `Offline HTML explainer: download \`pr-explainer-bundle\` from [Actions run ${meta.runId}](${runUrl}) and open \`index.html\` locally (artifacts expire per repo retention policy).`
-    : null;
 
-  const coreSections = [...headerLines, '', '## PR Explainer', '', revisionLine];
-  if (artifactLine) {
-    coreSections.push('', artifactLine);
-  }
-
-  // 1. Overview (always included in 30-second layout).
-  coreSections.push('', '### Overview', '');
+  const coreSections = [
+    ...headerLines,
+    '',
+    '## Otto PR Explainer',
+    '',
+    buildSnapshotSubLine(resolvedPr, stats, runUrl),
+    '',
+    '### Overview',
+    '',
+  ];
   for (const claim of result.overview) {
-    coreSections.push(`- ${formatClaimLine(resolvedRepo, claim)}`);
+    coreSections.push(`- ${formatClaimLine(resolvedRepo, claim, pathMap)}`);
   }
 
-  // Optional sections assembled in priority order so we can gracefully trim under 48 KiB.
+  // Optional sections assembled in priority order so we can progressively trim under 48 KiB
+  // without ever cutting a link, Mermaid fence, or `<details>` block.
   const optionalBlocks = [];
 
-  // 2. Native GitHub Mermaid diagram.
+  // 1. Architecture & Flow (flowchart TB / sequence <= 4 / sequence > 4 text / other changed areas).
   const mermaid = compileMermaid(result.diagram);
-  if (mermaid) {
-    optionalBlocks.push({
-      priority: 1,
-      text: ['', '### Architecture & Flow', '', '```mermaid', mermaid, '```'].join('\n'),
-    });
+  const isWideSequence =
+    normalizedDiagram?.kind === 'sequence' &&
+    normalizedDiagram.renderable &&
+    normalizedDiagram.primaryComponent.nodes.length > MAX_SEQUENCE_MERMAID_NODES;
+  const otherChangedNodes = normalizedDiagram?.otherChangedNodes ?? [];
+
+  if (mermaid || isWideSequence || otherChangedNodes.length > 0) {
+    const archLines = ['', '### Architecture & Flow'];
+    if (mermaid && normalizedDiagram.kind === 'flowchart') {
+      archLines.push(
+        '',
+        `<sub>Solid = observed · dashed = inferred · <code>+</code> added · <code>${UNICODE_MINUS}</code> removed</sub>`,
+        '',
+        '```mermaid',
+        mermaid,
+        '```'
+      );
+    } else if (mermaid && normalizedDiagram.kind === 'sequence') {
+      archLines.push('', '```mermaid', mermaid, '```');
+      const nodeLabelById = new Map(normalizedDiagram.primaryComponent.nodes.map((n) => [n.id, n.label]));
+      const inferredNotes = [];
+      normalizedDiagram.primaryComponent.edges.forEach((edge, idx) => {
+        if (edge.basis === 'inferred') {
+          const fromLabel = escapeMarkdownProse(nodeLabelById.get(edge.from) ?? edge.from);
+          const toLabel = escapeMarkdownProse(nodeLabelById.get(edge.to) ?? edge.to);
+          const detail = edge.label ? `: ${escapeMarkdownProse(edge.label)}` : '';
+          const cites = formatSourceCitations(resolvedRepo, edge.sources, { pathMap });
+          inferredNotes.push(`${idx + 1}. **${fromLabel}** ${UNICODE_ARROW} **${toLabel}**${detail} *(inferred)* (${cites})`);
+        }
+      });
+      if (inferredNotes.length > 0) {
+        archLines.push('', '<sub>Inferred interactions (step numbers match diagram above):</sub>', '', ...inferredNotes);
+      }
+    } else if (isWideSequence) {
+      const seqLines = formatDiagramTextEquivalentLines(resolvedRepo, normalizedDiagram, pathMap);
+      if (seqLines.length > 0) {
+        archLines.push('', ...seqLines);
+      }
+    }
+
+    if (otherChangedNodes.length > 0) {
+      archLines.push('', '#### Other changed areas', '');
+      for (const node of otherChangedNodes) {
+        const prefix = node.change === 'added' ? '+ ' : node.change === 'removed' ? `${UNICODE_MINUS} ` : '';
+        const cites = formatSourceCitations(resolvedRepo, node.sources, { pathMap });
+        const basisPart = node.basis === 'inferred' ? ' *(inferred)*' : '';
+        archLines.push(`- ${prefix}**${escapeMarkdownProse(node.label)}** (${node.change})${basisPart} (${cites})`);
+      }
+    }
+
+    optionalBlocks.push({ priority: 1, text: archLines.join('\n') });
   }
 
-  // 3. Before / After table.
+  // 2. Before & After table.
   if (result.beforeAfter.length > 0) {
     const baLines = ['', '### Before & After', '', '| Before | After |', '| --- | --- |'];
     for (const pair of result.beforeAfter) {
-      const beforeCell = pair.before ? formatClaimTableCell(resolvedRepo, pair.before) : NOT_ESTABLISHED_TEXT;
-      const afterCell = pair.after ? formatClaimTableCell(resolvedRepo, pair.after) : NOT_ESTABLISHED_TEXT;
+      const beforeCell = pair.before ? formatClaimTableCell(resolvedRepo, pair.before, pathMap) : NOT_ESTABLISHED_TEXT;
+      const afterCell = pair.after ? formatClaimTableCell(resolvedRepo, pair.after, pathMap) : NOT_ESTABLISHED_TEXT;
       baLines.push(`| ${beforeCell} | ${afterCell} |`);
     }
     optionalBlocks.push({ priority: 2, text: baLines.join('\n') });
   }
 
-  // 4. Review checkpoints.
+  // 3. Review Checkpoints (numbered list).
   if (result.reviewCheckpoints.length > 0) {
     const rcLines = ['', '### Review Checkpoints', ''];
-    for (const claim of result.reviewCheckpoints) {
-      rcLines.push(`- ${formatClaimLine(resolvedRepo, claim)}`);
-    }
+    result.reviewCheckpoints.forEach((claim, idx) => {
+      rcLines.push(`${idx + 1}. ${formatClaimLine(resolvedRepo, claim, pathMap)}`);
+    });
     optionalBlocks.push({ priority: 3, text: rcLines.join('\n') });
   }
 
-  // 5. Collapsible walkthrough & testing notes.
-  if (result.walkthrough.length > 0 || result.testingNotes.length > 0) {
-    const detailLines = ['', '<details><summary>Detailed walkthrough &amp; testing notes</summary>'];
+  // 4. Closed sibling `<details>` sections: Walkthrough, Testing Notes, Changed Files, Coverage & Omissions.
+  const diagramTextLines = normalizedDiagram?.renderable ? formatDiagramTextEquivalentLines(resolvedRepo, normalizedDiagram, pathMap) : [];
+  if (result.walkthrough.length > 0 || diagramTextLines.length > 0) {
+    const wtLines = ['', '<details><summary>Walkthrough</summary>'];
     if (result.walkthrough.length > 0) {
-      detailLines.push('', '#### Walkthrough', '');
+      wtLines.push('');
       for (const claim of result.walkthrough) {
-        detailLines.push(`- ${formatClaimLine(resolvedRepo, claim)}`);
+        wtLines.push(`- ${formatClaimLine(resolvedRepo, claim, pathMap)}`);
       }
     }
-    if (result.testingNotes.length > 0) {
-      detailLines.push('', '#### Testing Notes', '');
-      for (const claim of result.testingNotes) {
-        detailLines.push(`- ${formatClaimLine(resolvedRepo, claim)}`);
-      }
+    if (diagramTextLines.length > 0) {
+      wtLines.push('', '#### Diagram text equivalent', '', ...diagramTextLines);
     }
-    detailLines.push('', '</details>');
-    optionalBlocks.push({ priority: 4, text: detailLines.join('\n') });
+    wtLines.push('', '</details>');
+    optionalBlocks.push({ priority: 4, text: wtLines.join('\n') });
   }
 
-  // 6. Coverage limits & omissions notice.
-  if ((stats.omissions && stats.omissions.length > 0) || stats.sourceWindowsTruncated) {
-    const covLines = ['', '<details><summary>Coverage limits &amp; omissions</summary>', ''];
-    if (stats.sourceWindowsTruncated) {
-      covLines.push('- Source windows were truncated to stay within the request budget.');
+  if (result.testingNotes.length > 0) {
+    const tnLines = ['', '<details><summary>Testing Notes</summary>', ''];
+    for (const claim of result.testingNotes) {
+      tnLines.push(`- ${formatClaimLine(resolvedRepo, claim, pathMap)}`);
     }
-    for (const omission of (stats.omissions ?? []).slice(0, 20)) {
-      covLines.push(`- ${formatSafeCodeSpan(omission.path)} (${omission.reason})`);
-    }
-    covLines.push('', '</details>');
-    optionalBlocks.push({ priority: 5, text: covLines.join('\n') });
+    tnLines.push('', '</details>');
+    optionalBlocks.push({ priority: 5, text: tnLines.join('\n') });
   }
 
-  // Assemble from highest priority down while staying strictly within maxBytes.
+  const filesDetails = formatChangedFilesDetails(stats.files);
+  if (filesDetails) {
+    optionalBlocks.push({ priority: 6, text: filesDetails });
+  }
+
+  const omissionsDetails = formatOmissionsDetails(stats);
+  if (omissionsDetails) {
+    optionalBlocks.push({ priority: 7, text: omissionsDetails });
+  }
+
+  return assembleUnderBudget(coreSections, optionalBlocks, headerLines, maxBytes);
+}
+
+function assembleUnderBudget(coreSections, optionalBlocks, headerLines, maxBytes) {
   let output = coreSections.join('\n');
   let trimmed = false;
   for (const block of optionalBlocks) {
@@ -593,21 +1081,62 @@ function enforceCommentByteCap(text, headerLines, maxBytes) {
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) {
     return text;
   }
-  // Never truncate mid-fence or corrupt the two mandatory header lines.
-  const prefix = `${headerLines.join('\n')}\n\n`;
+  // Never corrupt the two mandatory header lines or cut mid-link, mid-fence, or mid-tag.
+  const headerText = headerLines.join('\n');
   const suffix = '\n\n*(Truncated to fit 48 KiB comment cap.)*';
-  const bodyBudget = Math.max(0, maxBytes - Buffer.byteLength(prefix, 'utf8') - Buffer.byteLength(suffix, 'utf8'));
-  const body = text.slice(headerLines.join('\n').length).trimStart();
-  const buf = Buffer.from(body, 'utf8');
-  let cut = Math.min(buf.length, bodyBudget);
-  while (cut > 0 && (buf[cut] & 0xc0) === 0x80) {
-    cut -= 1;
+  const bodyLines = text.slice(headerText.length).trimStart().split('\n');
+
+  const keptLines = [];
+  let inFence = false;
+  let openDetails = 0;
+
+  for (const line of bodyLines) {
+    const candidateLines = [...keptLines, line];
+    const isFenceToggle = line.trim().startsWith('```');
+    const nextInFence = isFenceToggle ? !inFence : inFence;
+    let nextOpenDetails = openDetails;
+    if (!nextInFence) {
+      if (line.includes('<details')) {
+        nextOpenDetails += 1;
+      }
+      if (line.includes('</details>')) {
+        nextOpenDetails = Math.max(0, nextOpenDetails - 1);
+      }
+    }
+
+    const closeTags = (nextInFence ? '\n```' : '') + (nextOpenDetails > 0 ? '\n</details>'.repeat(nextOpenDetails) : '');
+    const candidate = `${headerText}\n\n${candidateLines.join('\n')}${closeTags}${suffix}`;
+    if (Buffer.byteLength(candidate, 'utf8') > maxBytes) {
+      break;
+    }
+    keptLines.push(line);
+    inFence = nextInFence;
+    openDetails = nextOpenDetails;
   }
-  let safeBody = buf.subarray(0, cut).toString('utf8');
-  const fenceCount = (safeBody.match(/```/g) ?? []).length;
-  if (fenceCount % 2 === 1) {
-    const lastFence = safeBody.lastIndexOf('```');
-    safeBody = safeBody.slice(0, lastFence).trimEnd();
+
+  // If we stopped inside an open fence or `<details>` block, drop back to before it opened so
+  // we never emit a half-truncated Mermaid fence or broken `<details>` block.
+  if (inFence) {
+    const lastFenceIdx = keptLines.map((l) => l.trim().startsWith('```')).lastIndexOf(true);
+    if (lastFenceIdx >= 0) {
+      keptLines.length = lastFenceIdx;
+    }
   }
-  return `${prefix}${safeBody}${suffix}`;
+  while (openDetails > 0) {
+    const lastDetailsIdx = keptLines.map((l) => l.includes('<details')).lastIndexOf(true);
+    if (lastDetailsIdx >= 0) {
+      keptLines.length = lastDetailsIdx;
+    }
+    openDetails -= 1;
+  }
+
+  const trimmedBody = keptLines.join('\n').trimEnd();
+  const assembled = trimmedBody.length > 0 ? `${headerText}\n\n${trimmedBody}${suffix}` : `${headerText}${suffix}`;
+  if (Buffer.byteLength(assembled, 'utf8') <= maxBytes) {
+    return assembled;
+  }
+
+  // Last-resort minimal valid sticky comment under an ultra-tight test cap.
+  const minimal = `${headerText}\n\n*(Truncated to fit comment cap.)*`;
+  return Buffer.byteLength(minimal, 'utf8') <= maxBytes ? minimal : headerText;
 }

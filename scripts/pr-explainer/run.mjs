@@ -210,23 +210,38 @@ function writeStepSummaryIfConfigured(diagnostics, summaryPath = process.env.GIT
 }
 
 function summarizeEvidence(evidence) {
-  const files = Array.isArray(evidence?.files) ? evidence.files : [];
+  const rawFiles = Array.isArray(evidence?.files) ? evidence.files : [];
   let additions = 0;
   let deletions = 0;
   let binaryFiles = 0;
-  for (const file of files) {
-    if (file.binary) {
+  const files = [];
+  for (const file of rawFiles) {
+    const binary = Boolean(file.binary);
+    const fileAdditions = !binary && Number.isSafeInteger(file.additions) ? file.additions : 0;
+    const fileDeletions = !binary && Number.isSafeInteger(file.deletions) ? file.deletions : 0;
+    if (binary) {
       binaryFiles += 1;
     } else {
-      additions += Number.isSafeInteger(file.additions) ? file.additions : 0;
-      deletions += Number.isSafeInteger(file.deletions) ? file.deletions : 0;
+      additions += fileAdditions;
+      deletions += fileDeletions;
+    }
+    if (files.length < 200 && typeof file.path === 'string') {
+      files.push({
+        additions: binary ? null : fileAdditions,
+        binary,
+        deletions: binary ? null : fileDeletions,
+        path: file.path,
+        previousPath: typeof file.previousPath === 'string' ? file.previousPath : null,
+        status: typeof file.status === 'string' ? file.status : 'M',
+      });
     }
   }
   return {
     additions,
     binaryFiles,
     deletions,
-    filesChanged: files.length,
+    files,
+    filesChanged: rawFiles.length,
     omissions: Array.isArray(evidence?.omissions) ? evidence.omissions : [],
     sourceWindowsTruncated: Boolean(evidence?.sourceWindowsTruncated),
   };
@@ -327,9 +342,11 @@ export async function prepare({
     ? built.reason
     : idempotency.skipOtto
       ? 'skipped_live_match'
-      : idempotency.skipWrite
-        ? 'skipped_fallback_match'
-        : 'prepared';
+      : idempotency.reason === 'skipped_preserve_live'
+        ? 'skipped_preserve_live'
+        : idempotency.skipWrite
+          ? 'skipped_fallback_match'
+          : 'prepared';
 
   const diagnostics = buildDiagnostics({
     bundleDigest: built.bundleDigest ?? null,
@@ -417,27 +434,29 @@ export async function generate({
   }
 
   if (state.idempotency?.skipOtto || state.idempotency?.skipWrite) {
-    const isFallbackSkip = !state.idempotency.skipOtto && built.mode === 'fallback';
+    const isPreserveLiveSkip = state.idempotency?.reason === 'skipped_preserve_live';
+    const isFallbackSkip = !state.idempotency.skipOtto && !isPreserveLiveSkip && built.mode === 'fallback';
+    const outcome = isPreserveLiveSkip ? 'skipped_preserve_live' : isFallbackSkip ? 'skipped_fallback_match' : 'skipped_live_match';
     const diagnostics = buildDiagnostics({
       bundleDigest: built.bundleDigest,
       durationMs: Date.now() - startedAt,
       duplicateCommentCount: state.existingSticky?.duplicateIds?.length ?? 0,
-      fallbackReason: isFallbackSkip ? built.fallbackReason : null,
+      fallbackReason: isFallbackSkip || isPreserveLiveSkip ? built.fallbackReason : null,
       mode: isFallbackSkip ? 'fallback' : 'live',
-      outcome: isFallbackSkip ? 'skipped_fallback_match' : 'skipped_live_match',
+      outcome,
       pr: built.pr,
       requestBytes: built.serializedBytes,
       requestId: built.requestId,
-      runId: isFallbackSkip ? null : effectiveRunId,
+      runId: isFallbackSkip || isPreserveLiveSkip ? null : effectiveRunId,
       stage: 'generate',
       strict,
     });
     if (outDir) {
       writeJson(path.join(outDir, 'diagnostics.json'), diagnostics);
     }
-    // Identical fallback comments must still fail `--strict` runs; only confirmed live matches
-    // pass strict mode via the idempotency shortcut.
-    return { comment: null, diagnostics, html: null, ok: isFallbackSkip ? !strict : true, shouldPublish: false };
+    // Identical fallback comments (and fallback runs preserving an older live sticky) must
+    // still fail `--strict`; only confirmed live matches pass strict mode via idempotency.
+    return { comment: null, diagnostics, html: null, ok: isFallbackSkip || isPreserveLiveSkip ? !strict : true, shouldPublish: false };
   }
 
   let mode = built.mode;
@@ -659,16 +678,17 @@ export async function publish({
   const startedAt = Date.now();
   const isLiveSkip = prevDiagnostics?.outcome === 'skipped_live_match';
   const isFallbackSkip = prevDiagnostics?.outcome === 'skipped_fallback_match';
+  const isPreserveLiveSkip = prevDiagnostics?.outcome === 'skipped_preserve_live';
   const isAborted = Boolean(prevDiagnostics?.outcome?.startsWith('aborted_'));
-  const skipOutcome = isLiveSkip || isFallbackSkip || isAborted;
+  const skipOutcome = isLiveSkip || isFallbackSkip || isPreserveLiveSkip || isAborted;
 
   if (!comment || !prevDiagnostics || skipOutcome) {
     // In strict mode, only a confirmed live match or intentional abort succeeds;
-    // a skipped fallback match MUST still fail closed.
+    // a skipped fallback match (or preserved older live sticky during fallback) MUST fail closed.
     return {
       diagnostics: prevDiagnostics,
       ok: !strict || isLiveSkip || isAborted,
-      publishResult: { action: 'skipped', reason: 'nothing_to_publish' },
+      publishResult: { action: 'skipped', reason: isPreserveLiveSkip ? 'skipped_preserve_live' : 'nothing_to_publish' },
     };
   }
 

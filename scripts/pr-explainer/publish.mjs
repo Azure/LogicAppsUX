@@ -271,6 +271,15 @@ export function evaluateEligibility({
 /**
  * Determine whether an existing sticky comment allows skipping Otto generation
  * and/or skipping a GitHub comment write.
+ *
+ * Renderer upgrade & preservation invariants (v2):
+ * - Existing live sticky with matching `requestId` and `rendererVersion >= current`
+ *   skips Otto and skips writes (`live_up_to_date` -> `skipped_live_match`).
+ * - Existing live sticky with matching `requestId` and `rendererVersion < current` (e.g. v1)
+ *   is updated in place (`update_required`) when `targetMode === 'live'`, and preserved
+ *   (`skipped_preserve_live` — never downgraded to fallback) when `targetMode === 'fallback'`.
+ * - Existing fallback sticky NEVER suppresses a live attempt; it only skips an identical
+ *   fallback rewrite with the same `(requestId, rendererVersion, reason)`.
  */
 export function decideIdempotency(
   existingSticky,
@@ -281,9 +290,17 @@ export function decideIdempotency(
     return { skipOtto: false, skipWrite: false, reason: 'no_existing_sticky' };
   }
 
-  // An identical live sticky skips Otto and skips writes (never downgrades live to fallback).
-  if (meta.mode === 'live' && meta.requestId === requestId && meta.rendererVersion === rendererVersion) {
-    return { skipOtto: true, skipWrite: true, reason: 'live_up_to_date' };
+  if (meta.mode === 'live' && meta.requestId === requestId) {
+    if (meta.rendererVersion >= rendererVersion) {
+      // Current (or newer) live sticky skips Otto and skips writes; never downgrades to fallback.
+      return { skipOtto: true, skipWrite: true, reason: 'live_up_to_date' };
+    }
+    if (targetMode === 'fallback') {
+      // Older live sticky (e.g. v1) MUST NEVER be downgraded to a fallback comment.
+      return { skipOtto: false, skipWrite: true, reason: 'skipped_preserve_live' };
+    }
+    // Older live sticky (e.g. v1) is upgraded in place when a newer live render is targeted.
+    return { skipOtto: false, skipWrite: false, reason: 'update_required' };
   }
 
   // A fallback sticky NEVER suppresses a live attempt; it only suppresses an identical fallback rewrite.
