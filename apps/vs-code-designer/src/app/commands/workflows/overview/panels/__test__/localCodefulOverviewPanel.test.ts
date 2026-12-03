@@ -397,6 +397,110 @@ describe('LocalCodefulOverviewPanel', () => {
     vi.useRealTimers();
   });
 
+  it('allows only one runtime metadata refresh at a time', async () => {
+    let resolveRefresh: ((value: { bodyAsText: string }) => void) | undefined;
+    mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
+      if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({
+          value: [
+            {
+              name: 'workflow-a',
+              kind: 'Stateful',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        });
+      }
+      if (request.url.includes('/listCallbackUrl?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({ value: `callback:${request.url}`, method: 'POST' });
+      }
+      throw new Error(`Unexpected request ${request.url}`);
+    });
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    await codefulPanel.create();
+
+    mocks.sendRequestWithTimeout.mockClear();
+    mocks.sendRequestWithTimeout.mockImplementation(
+      async () =>
+        await new Promise<{ bodyAsText: string }>((resolve) => {
+          resolveRefresh = resolve;
+        })
+    );
+    (codefulPanel as any).isCodefulRuntimeMetadataConfirmed = false;
+
+    const firstRefresh = (codefulPanel as any).onIntervalTick();
+    const secondRefresh = (codefulPanel as any).onIntervalTick();
+
+    expect(mocks.sendRequestWithTimeout).toHaveBeenCalledTimes(1);
+    await secondRefresh;
+
+    resolveRefresh?.({
+      bodyAsText: JSON.stringify({
+        value: [
+          {
+            name: 'workflow-b',
+            kind: 'Stateful',
+            triggers: { manual: { type: 'Request', kind: 'Http' } },
+          },
+        ],
+      }),
+    });
+    await firstRefresh;
+
+    expect((codefulPanel as any).isCodefulRuntimeMetadataRefreshInProgress).toBe(false);
+  });
+
+  it('ignores runtime metadata returned after the runtime base URL changes', async () => {
+    let resolveRefresh: ((value: { bodyAsText: string }) => void) | undefined;
+    mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
+      if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({
+          value: [
+            {
+              name: 'workflow-a',
+              kind: 'Stateful',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        });
+      }
+      if (request.url.includes('/listCallbackUrl?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({ value: `callback:${request.url}`, method: 'POST' });
+      }
+      throw new Error(`Unexpected request ${request.url}`);
+    });
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    await codefulPanel.create();
+
+    mocks.sendRequestWithTimeout.mockImplementation(
+      async () =>
+        await new Promise<{ bodyAsText: string }>((resolve) => {
+          resolveRefresh = resolve;
+        })
+    );
+    (codefulPanel as any).isCodefulRuntimeMetadataConfirmed = false;
+
+    const refresh = (codefulPanel as any).onIntervalTick();
+    (codefulPanel as any).baseUrl = undefined;
+    resolveRefresh?.({
+      bodyAsText: JSON.stringify({
+        value: [
+          {
+            name: 'stale-workflow',
+            kind: 'Stateful',
+            triggers: { manual: { type: 'Request', kind: 'Http' } },
+          },
+        ],
+      }),
+    });
+    await refresh;
+
+    expect((codefulPanel as any).workflowPropertiesList[0].name).toBe('workflow-a');
+    expect((codefulPanel as any).isCodefulRuntimeMetadataConfirmed).toBe(false);
+  });
+
   it('retries an empty workflow list until workflows are registered', async () => {
     let listRequestCount = 0;
     mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {

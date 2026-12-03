@@ -24,6 +24,7 @@ import { delay } from '../../../../utils/delay';
 
 export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   private isCodefulRuntimeMetadataConfirmed = false;
+  private isCodefulRuntimeMetadataRefreshInProgress = false;
   private workflowPropertiesListSignature = '';
 
   constructor(context: IActionContext, node: vscode.Uri) {
@@ -77,8 +78,16 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
       return;
     }
 
-    if (this.baseUrl && !this.isCodefulRuntimeMetadataConfirmed) {
-      await this.refreshCodefulRuntimeMetadata(this.baseUrl);
+    if (this.isCodefulRuntimeMetadataConfirmed || this.isCodefulRuntimeMetadataRefreshInProgress) {
+      return;
+    }
+
+    const refreshBaseUrl = this.baseUrl;
+    this.isCodefulRuntimeMetadataRefreshInProgress = true;
+    try {
+      await this.refreshCodefulRuntimeMetadata(refreshBaseUrl);
+    } finally {
+      this.isCodefulRuntimeMetadataRefreshInProgress = false;
     }
   }
 
@@ -122,6 +131,10 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
 
   private async refreshCodefulRuntimeMetadata(baseUrl: string): Promise<void> {
     const runtimeWorkflows = await this.getRuntimeCodefulWorkflows(baseUrl);
+    if (this.baseUrl !== baseUrl) {
+      return;
+    }
+
     if (runtimeWorkflows.length > 0) {
       const refreshedWorkflowPropertiesList = await getCodefulWorkflowPropertiesList(
         this.context,
@@ -130,6 +143,10 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
         this.apiVersion,
         this.localSettings
       );
+      if (this.baseUrl !== baseUrl) {
+        return;
+      }
+
       const refreshedSignature = getWorkflowPropertiesListSignature(refreshedWorkflowPropertiesList);
       this.isCodefulRuntimeMetadataConfirmed = true;
 
