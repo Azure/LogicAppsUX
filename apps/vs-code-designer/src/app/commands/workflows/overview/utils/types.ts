@@ -28,9 +28,3 @@ export interface CodefulWorkflowData {
   triggerType?: string;
   triggerKind?: string;
 }
-
-export interface CodefulTriggerData {
-  triggerName?: string;
-  triggerType?: string;
-  triggerKind?: string;
-}

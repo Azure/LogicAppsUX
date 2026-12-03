@@ -20,7 +20,6 @@ import { getWorkflowPropertiesListSignature } from '../utils/overviewHelpers';
 import LocalOverviewPanel from './localOverviewPanel';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
-import { readFileSync } from 'fs';
 import { basename, dirname } from 'path';
 import * as vscode from 'vscode';
 import type { CodefulWorkflowData } from '../utils/types';
@@ -29,7 +28,6 @@ import { localize } from '../../../../../localize';
 import { delay } from '../../../../utils/delay';
 
 export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
-  private codefulWorkflowFileContent = '';
   private isCodefulRuntimeMetadataConfirmed = false;
   private workflowPropertiesListSignature = '';
 
@@ -51,9 +49,6 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
 
     this.localSettings = this.projectPath ? (await getLocalSettingsJson(this.context, this.projectPath)).Values || {} : {};
 
-    const fileContent = readFileSync(this.workflowFilePath, 'utf8');
-    this.codefulWorkflowFileContent = fileContent;
-
     const runtimeWorkflowData = await this.waitForRuntimeCodefulWorkflows(() => this.getBaseUrl());
     this.baseUrl = runtimeWorkflowData.baseUrl;
     this.isCodefulRuntimeMetadataConfirmed = true;
@@ -61,8 +56,6 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     this.workflowPropertiesList = await getCodefulWorkflowPropertiesList(
       this.context,
       runtimeWorkflowData.workflows,
-      this.workflowFilePath,
-      fileContent,
       this.baseUrl,
       this.apiVersion,
       this.localSettings
@@ -147,8 +140,6 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
       const refreshedWorkflowPropertiesList = await getCodefulWorkflowPropertiesList(
         this.context,
         runtimeWorkflows,
-        this.workflowFilePath,
-        this.codefulWorkflowFileContent,
         baseUrl,
         this.apiVersion,
         this.localSettings
@@ -227,6 +218,14 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
         break;
       }
 
+      let workflows:
+        | {
+            name: string;
+            kind?: string;
+            triggers?: Record<string, { type?: string; kind?: string; properties?: { type?: string; kind?: string } }>;
+          }[]
+        | undefined;
+
       try {
         const workflowsResponse = await sendRequestWithTimeout(
           this.context,
@@ -238,24 +237,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
           undefined
         );
         const parsed = JSON.parse(workflowsResponse.bodyAsText ?? '');
-        const workflows: {
-          name: string;
-          kind?: string;
-          triggers?: Record<string, { type?: string; kind?: string; properties?: { type?: string; kind?: string } }>;
-        }[] = Array.isArray(parsed) ? parsed : (parsed?.value ?? []);
-
-        if (workflows.length > 0) {
-          return workflows.map((workflow) => {
-            const [runtimeTriggerName, trigger] = Object.entries(workflow.triggers ?? {})[0] ?? [];
-            return {
-              workflowName: workflow.name,
-              workflowKind: workflow.kind ?? 'Stateful',
-              triggerName: runtimeTriggerName,
-              triggerType: trigger?.properties?.type ?? trigger?.type,
-              triggerKind: trigger?.properties?.kind ?? trigger?.kind,
-            };
-          });
-        }
+        workflows = Array.isArray(parsed) ? parsed : (parsed?.value ?? []);
       } catch (error) {
         if (attempt === maxRetries - 1 || Date.now() >= deadline) {
           ext.outputChannel.appendLog(
@@ -267,6 +249,30 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
             )
           );
         }
+      }
+
+      if (workflows && workflows.length > 0) {
+        return workflows.map((workflow) => {
+          const [triggerName, trigger] = Object.entries(workflow.triggers ?? {})[0] ?? [];
+          const triggerType = trigger?.properties?.type ?? trigger?.type;
+          if (!triggerName || !triggerType) {
+            throw new Error(
+              localize(
+                'codefulWorkflowTriggerMetadataMissing',
+                'The workflow runtime did not return trigger metadata for codeful workflow "{0}".',
+                workflow.name
+              )
+            );
+          }
+
+          return {
+            workflowName: workflow.name,
+            workflowKind: workflow.kind ?? 'Stateful',
+            triggerName,
+            triggerType,
+            triggerKind: trigger?.properties?.kind ?? trigger?.kind,
+          };
+        });
       }
 
       const remainingMs = deadline - Date.now();

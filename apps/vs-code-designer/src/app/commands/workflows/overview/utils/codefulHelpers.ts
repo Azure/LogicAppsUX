@@ -7,12 +7,10 @@ import { managementApiPrefix } from '../../../../../constants';
 import { ext } from '../../../../../extensionVariables';
 import { localize } from '../../../../../localize';
 import { sendRequest } from '../../../../utils/requestUtils';
-import { extractTriggerNameFromCodeful, extractHttpTriggerName, hasHttpRequestTrigger } from '../../../../utils/codeful';
-import { getCodefulWorkflowMetadata } from '../../../../languageServer/languageClient';
 import { getWorkflowProperties } from './overviewHelpers';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { ICallbackUrlResponse } from '@microsoft/vscode-extension-logic-apps';
-import type { CodefulTriggerData, CodefulWorkflowData, OverviewWorkflowProperties } from './types';
+import type { CodefulWorkflowData, OverviewWorkflowProperties } from './types';
 
 export async function getCodefulWorkflowCallbackInfo(
   context: IActionContext,
@@ -73,60 +71,37 @@ function getCodefulHttpTriggerCallbackUrl(baseUrl: string, workflowName: string,
 export async function getCodefulWorkflowPropertiesList(
   context: IActionContext,
   codefulWorkflows: CodefulWorkflowData[],
-  workflowFilePath: string,
-  workflowContent: string,
-  baseUrl: string | undefined,
+  baseUrl: string,
   apiVersion: string,
   localSettings: Record<string, string>
 ): Promise<OverviewWorkflowProperties[]> {
   return await Promise.all(
     codefulWorkflows.map(async (workflowData) => {
-      const triggerData =
-        baseUrl && (!workflowData.triggerName || !workflowData.triggerType)
-          ? await getCodefulTriggerData(context, workflowData.workflowName, baseUrl, apiVersion).catch(() => undefined)
-          : undefined;
-      const resolvedWorkflowData: CodefulWorkflowData = {
-        ...workflowData,
-        triggerName: workflowData.triggerName ?? triggerData?.triggerName,
-        triggerType: workflowData.triggerType ?? triggerData?.triggerType,
-        triggerKind: workflowData.triggerKind ?? triggerData?.triggerKind,
-      };
-      const hasHttpTrigger = isHttpRequestTrigger(resolvedWorkflowData, workflowContent);
-      const workflowTriggerName =
-        resolvedWorkflowData.triggerName ??
-        (await getCodefulWorkflowMetadata(workflowFilePath, resolvedWorkflowData.workflowName)
-          .then((metadata) => metadata?.triggerName)
-          .catch(() => undefined)) ??
-        getFallbackCodefulTriggerName(workflowContent, hasHttpTrigger);
-      const codefulWorkflowContent = getCodefulWorkflowContent(resolvedWorkflowData, workflowTriggerName, hasHttpTrigger);
-      const codefulCallbackInfo =
-        baseUrl && workflowTriggerName
-          ? await getCodefulWorkflowCallbackInfo(
-              context,
-              baseUrl,
-              resolvedWorkflowData.workflowName,
-              workflowTriggerName,
-              apiVersion,
-              hasHttpTrigger
-            )
-          : undefined;
+      const hasHttpTrigger = isHttpRequestTrigger(workflowData);
+      const codefulWorkflowContent = getCodefulWorkflowContent(workflowData, workflowData.triggerName, hasHttpTrigger);
+      const codefulCallbackInfo = workflowData.triggerName
+        ? await getCodefulWorkflowCallbackInfo(
+            context,
+            baseUrl,
+            workflowData.workflowName,
+            workflowData.triggerName,
+            apiVersion,
+            hasHttpTrigger
+          )
+        : undefined;
 
       return getWorkflowProperties(
-        resolvedWorkflowData.workflowName,
+        workflowData.workflowName,
         codefulWorkflowContent,
         localSettings,
         codefulCallbackInfo,
-        workflowTriggerName
+        workflowData.triggerName
       );
     })
   );
 }
 
-function getFallbackCodefulTriggerName(workflowContent: string, hasHttpTrigger: boolean): string | undefined {
-  return hasHttpTrigger ? extractHttpTriggerName(workflowContent) : extractTriggerNameFromCodeful(workflowContent);
-}
-
-function isHttpRequestTrigger(workflowData: CodefulWorkflowData, workflowContent?: string): boolean {
+function isHttpRequestTrigger(workflowData: CodefulWorkflowData): boolean {
   const triggerType = workflowData.triggerType?.toLowerCase();
   const triggerKind = workflowData.triggerKind?.toLowerCase();
   if (triggerType === 'request') {
@@ -137,7 +112,7 @@ function isHttpRequestTrigger(workflowData: CodefulWorkflowData, workflowContent
     return true;
   }
 
-  return workflowContent ? hasHttpRequestTrigger(workflowContent) : false;
+  return false;
 }
 
 export function getCodefulWorkflowHasHttpTrigger(workflowProperties: OverviewWorkflowProperties): boolean {
@@ -175,27 +150,4 @@ export function getCodefulWorkflowContent(
     },
     kind: workflowData.workflowKind ?? 'Stateful',
   };
-}
-
-async function getCodefulTriggerData(
-  context: IActionContext,
-  workflowName: string,
-  baseUrl: string,
-  apiVersion: string
-): Promise<CodefulTriggerData | undefined> {
-  const triggersUrl = `${baseUrl}/workflows/${workflowName}/triggers?api-version=${apiVersion}`;
-  const response: string = await sendRequest(context, {
-    url: triggersUrl,
-    method: HTTP_METHODS.GET,
-  });
-  const triggersData = JSON.parse(response);
-
-  if (triggersData?.value?.length > 0) {
-    const trigger = triggersData.value[0];
-    return {
-      triggerName: trigger.name,
-      triggerType: trigger.properties?.type ?? trigger.type,
-      triggerKind: trigger.properties?.kind ?? trigger.kind,
-    };
-  }
 }
