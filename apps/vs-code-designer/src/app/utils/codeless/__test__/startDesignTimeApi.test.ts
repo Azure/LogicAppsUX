@@ -260,6 +260,44 @@ describe('startAllDesignTimeApis', () => {
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(expect.stringContaining('Unable to validate the func child process PID'));
   });
 
+  it('does not replace a host when an external stop races with process-validation restart', async () => {
+    const project = path.resolve('validation-stop-project');
+    const workdir = path.join(project, 'workflow-designtime');
+    const child = Object.assign(new EventEmitter(), {
+      pid: 20457,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    vi.mocked(os.platform).mockReturnValue('linux');
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    ext.designTimeInstances.set(project, { port: 7071, childFuncPid: '30001' });
+    startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
+    vi.mocked(axios.get).mockResolvedValue({} as any);
+    let resolveProcessLookup!: (value: any[]) => void;
+    vi.mocked(findProcess).mockReturnValue(
+      new Promise((resolve) => {
+        resolveProcessLookup = resolve;
+      }) as any
+    );
+    vi.spyOn(process, 'kill').mockReturnValue(true);
+
+    const validating = startDesignTimeApi(createMockContext(), project);
+    await vi.waitFor(() => expect(findProcess).toHaveBeenCalled());
+    const stopping = stopDesignTimeApi(project);
+    await vi.waitFor(() => expect(process.kill).toHaveBeenCalledTimes(1));
+
+    child.emit('exit', null, 'SIGKILL');
+    await stopping;
+    resolveProcessLookup([]);
+    await validating;
+
+    expect(ext.designTimeInstances.has(project)).toBe(false);
+    expect(reserveFreePort).not.toHaveBeenCalled();
+    expect(cp.spawn).toHaveBeenCalledTimes(1);
+  }, 8000);
+
   it('reuses the in-flight startup promise for concurrent calls on the same project', async () => {
     let rejectCreateDirectory: ((error: Error) => void) | undefined;
     const createDirectoryPromise = new Promise<void>((_resolve, reject) => {
@@ -279,6 +317,32 @@ describe('startAllDesignTimeApis', () => {
     const designTimeInstance = ext.designTimeInstances.get('D:/workspace/app-one');
     expect(designTimeInstance?.startupPromise).toBeUndefined();
     expect(designTimeInstance?.startupError).toContain('startup still failed');
+  });
+
+  it('cancels a pre-spawn startup before removing its tracked state', async () => {
+    const project = path.resolve('pre-spawn-stop-project');
+    let resolveCreateDirectory!: () => void;
+    workspace.fs.createDirectory = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCreateDirectory = resolve;
+        })
+    ) as any;
+
+    const starting = startDesignTimeApi(createMockContext(), project);
+    await vi.waitFor(() => expect(resolveCreateDirectory).toBeTypeOf('function'));
+    const stopping = stopDesignTimeApi(project);
+
+    expect(ext.designTimeInstances.has(project)).toBe(true);
+    expect(releaseReservedPort).not.toHaveBeenCalled();
+
+    resolveCreateDirectory();
+    await expect(starting).rejects.toThrow('Design-time startup was stopped before process launch.');
+    await stopping;
+
+    expect(cp.spawn).not.toHaveBeenCalled();
+    expect(ext.designTimeInstances.has(project)).toBe(false);
+    expect(releaseReservedPort).toHaveBeenCalledWith(7071);
   });
 
   it('does not restart a running linux design-time host when the tracked child func process is valid', async () => {
@@ -307,12 +371,73 @@ describe('startAllDesignTimeApis', () => {
   });
 
   it('releases the reserved port when stopping a design-time host so it can be reused', async () => {
-    vi.mocked(os.platform).mockReturnValue('linux' as any);
+    vi.mocked(os.platform).mockReturnValue('darwin');
     vi.mocked(cp.spawn).mockReturnValue({} as any);
     ext.designTimeInstances.set('D:/workspace/app-one', { port: 7071, process: { pid: 111 } as any, childFuncPid: '222' });
 
     await stopDesignTimeApi('D:/workspace/app-one');
 
+    expect(releaseReservedPort).toHaveBeenCalledWith(7071);
+    expect(ext.designTimeInstances.has('D:/workspace/app-one')).toBe(false);
+  });
+
+  it('retains the process and reserved port when Linux cleanup fails', async () => {
+    const project = path.resolve('owned-design-time-project');
+    const workdir = path.join(project, 'workflow-designtime');
+    const child = Object.assign(new EventEmitter(), {
+      pid: 20457,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    const cleanupFailure = Object.assign(new Error('cleanup failed'), { code: 'EPERM' });
+    vi.mocked(os.platform).mockReturnValue('linux');
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    ext.designTimeInstances.set(project, { port: 7071 });
+    startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw cleanupFailure;
+    });
+
+    await expect(stopDesignTimeApi(project)).rejects.toBe(cleanupFailure);
+
+    expect(ext.designTimeInstances.get(project)).toMatchObject({ port: 7071, process: child });
+    expect(releaseReservedPort).not.toHaveBeenCalled();
+  });
+
+  it('blocks a new start until an in-flight stop finishes', async () => {
+    const project = path.resolve('owned-design-time-project');
+    const workdir = path.join(project, 'workflow-designtime');
+    const child = Object.assign(new EventEmitter(), {
+      pid: 20457,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    vi.mocked(os.platform).mockReturnValue('linux');
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    ext.designTimeInstances.set(project, { port: 7071 });
+    startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
+    vi.spyOn(process, 'kill').mockReturnValue(true);
+
+    const stopping = stopDesignTimeApi(project);
+    const starting = startDesignTimeApi(createMockContext(), project);
+    await Promise.resolve();
+
+    expect(getExperimentalBundleRuntime).not.toHaveBeenCalled();
+    expect(ext.designTimeInstances.get(project)?.process).toBe(child);
+    expect(() => startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start'])).toThrow(
+      `Cannot start the design-time process for "${project}" until the previous process cleanup succeeds.`
+    );
+    expect(cp.spawn).toHaveBeenCalledTimes(1);
+
+    child.emit('exit', null, 'SIGKILL');
+    await stopping;
+    await expect(starting).rejects.toThrow('skip startup after logging');
+
+    expect(ext.designTimeInstances.get(project)?.process).toBeUndefined();
     expect(releaseReservedPort).toHaveBeenCalledWith(7071);
   });
 
@@ -401,9 +526,62 @@ describe('startAllDesignTimeApis', () => {
     expect(ext.designTimeInstances.get(project)).toMatchObject({
       startupError: primary.message,
       isStarting: false,
-      process: undefined,
+      process: child,
+      childFuncPid: '30001',
       startupPromise: undefined,
     });
+
+    await expect(startDesignTimeApi(createMockContext(), project)).rejects.toThrow('secondary cleanup failure');
+    expect(cp.spawn).toHaveBeenCalledTimes(1);
+
+    vi.mocked(process.kill).mockImplementation(() => {
+      child.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+    await stopDesignTimeApi(project);
+
+    workspace.fs.createDirectory = vi.fn().mockRejectedValue(new Error('new startup attempted')) as any;
+    await expect(startDesignTimeApi(createMockContext(), project)).rejects.toThrow('new startup attempted');
+    expect(releaseReservedPort).toHaveBeenCalledWith(7071);
+  });
+
+  it('keeps Windows startup-failure cleanup fire-and-forget', async () => {
+    const project = path.resolve('windows-startup-cleanup-project');
+    const primary = new Error('original startup failure');
+    const child = Object.assign(new EventEmitter(), {
+      pid: 111,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    const taskkillCallbacks: Array<() => void> = [];
+    vi.mocked(os.platform).mockReturnValue('win32');
+    workspace.fs.createDirectory = vi.fn().mockResolvedValue(undefined) as any;
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    vi.spyOn(cp, 'exec').mockImplementation(((_command: string, callback?: cp.ExecException | any) => {
+      taskkillCallbacks.push(() => callback?.(null, '', ''));
+      return {} as cp.ChildProcess;
+    }) as any);
+    vi.mocked(axios.get)
+      .mockRejectedValueOnce(new Error('not ready'))
+      .mockResolvedValueOnce({} as any);
+    vi.mocked(findChildProcess).mockResolvedValue('222');
+    vi.mocked(productFs.readFileSync).mockImplementation(() => {
+      throw primary;
+    });
+
+    await expect(startDesignTimeApi(createMockContext(), project)).rejects.toBe(primary);
+
+    expect(cp.exec).toHaveBeenCalledWith('taskkill /pid 222 /t /f', expect.any(Function));
+    expect(cp.exec).toHaveBeenCalledWith('taskkill /pid 111 /t /f', expect.any(Function));
+    expect(ext.designTimeInstances.get(project)?.process).toBe(child);
+
+    const stopping = stopDesignTimeApi(project);
+    taskkillCallbacks.forEach((callback) => callback());
+    await stopping;
+    expect(ext.designTimeInstances.has(project)).toBe(false);
+    expect(releaseReservedPort).toHaveBeenCalledWith(7071);
   });
 });
 
@@ -416,6 +594,8 @@ describe('startDesignTimeProcess', () => {
     vi.clearAllMocks();
     ext.designTimeInstances.clear();
     vi.mocked(os.platform).mockReturnValue('win32');
+    ext.designTimeInstances.set(path.dirname('synthetic-designtime'), {});
+    ext.designTimeInstances.set(path.dirname('D:/workspace/app-one/workflow-designtime'), {});
     stdout = new EventEmitter();
     stderr = new EventEmitter();
     outputChannel = {
@@ -443,6 +623,15 @@ describe('startDesignTimeProcess', () => {
   it('keeps production spawn environment inheritance unchanged', () => {
     startDesignTimeProcess(outputChannel as any, 'synthetic-designtime', 'func', ['host', 'start']);
     expect(cp.spawn).toHaveBeenCalledWith('func', ['host', 'start'], { cwd: 'synthetic-designtime', shell: true });
+  });
+
+  it('refuses to spawn without tracked process state', () => {
+    ext.designTimeInstances.clear();
+
+    expect(() => startDesignTimeProcess(outputChannel as any, 'synthetic-designtime', 'func', ['host', 'start'])).toThrow(
+      'Cannot start the design-time process for "." without tracked process state.'
+    );
+    expect(cp.spawn).not.toHaveBeenCalled();
   });
 
   it('suppresses repeated failing health-check output while preserving other host output', () => {
@@ -545,5 +734,69 @@ describe('startDesignTimeProcess', () => {
       'Language worker issue found when launching func most likely due to a conflicting port. Restarting design-time process.'
     );
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith('Conflicting port found when launching func. Restarting design-time process.');
+  });
+
+  it.each([
+    ['stdout', 'Failed to start a new language worker for runtime: node\n'],
+    ['stderr', 'Port 7071 is unavailable. Close the process using that port, or specify another port using --port.\n'],
+  ] as const)('does not restart after %s-triggered cleanup fails', async (stream, output) => {
+    const project = path.resolve('owned-design-time-project');
+    const workdir = path.join(project, 'workflow-designtime');
+    const child = Object.assign(new EventEmitter(), {
+      pid: 20457,
+      stdout,
+      stderr,
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    vi.mocked(os.platform).mockReturnValue('linux');
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    ext.designTimeInstances.set(project, { port: 7071 });
+    startDesignTimeProcess(outputChannel as any, workdir, 'func', ['host', 'start']);
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('cleanup failed'), { code: 'EPERM' });
+    });
+
+    (stream === 'stdout' ? stdout : stderr).emit('data', output);
+
+    await vi.waitFor(() =>
+      expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to stop design-time process before restart. Error: Error: cleanup failed')
+      )
+    );
+    expect(ext.designTimeInstances.get(project)).toMatchObject({ port: 7071, process: child });
+    expect(releaseReservedPort).not.toHaveBeenCalled();
+    expect(getExperimentalBundleRuntime).not.toHaveBeenCalled();
+    expect(cp.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not automatically restart after a concurrent external stop request', async () => {
+    const project = path.resolve('automatic-restart-stop-project');
+    const workdir = path.join(project, 'workflow-designtime');
+    const child = Object.assign(new EventEmitter(), {
+      pid: 20457,
+      stdout,
+      stderr,
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    vi.mocked(os.platform).mockReturnValue('linux');
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    ext.designTimeInstances.set(project, { port: 7071 });
+    startDesignTimeProcess(outputChannel as any, workdir, 'func', ['host', 'start']);
+    vi.spyOn(process, 'kill').mockReturnValue(true);
+
+    stdout.emit('data', 'Failed to start a new language worker for runtime: node\n');
+    await vi.waitFor(() => expect(process.kill).toHaveBeenCalledTimes(1));
+    const stopping = stopDesignTimeApi(project);
+    expect(process.kill).toHaveBeenCalledTimes(1);
+
+    child.emit('exit', null, 'SIGKILL');
+    await stopping;
+    await Promise.resolve();
+
+    expect(ext.designTimeInstances.has(project)).toBe(false);
+    expect(getExperimentalBundleRuntime).not.toHaveBeenCalled();
+    expect(cp.spawn).toHaveBeenCalledTimes(1);
   });
 });

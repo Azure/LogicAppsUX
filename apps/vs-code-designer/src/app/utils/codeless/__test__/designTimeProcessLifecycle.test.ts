@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as cp from 'child_process';
 import { EventEmitter } from 'events';
 import * as os from 'os';
-import { spawnDesignTimeProcess, stopDesignTimeProcess, stopDesignTimeProcessAfterStartupFailure } from '../designTimeProcessLifecycle';
+import { spawnDesignTimeProcess, stopDesignTimeProcess } from '../designTimeProcessLifecycle';
 
 describe('design-time process lifecycle', () => {
   let child: cp.ChildProcess;
@@ -113,6 +113,7 @@ describe('design-time process lifecycle', () => {
       Object.assign(child, exitState);
 
       await expect(stopDesignTimeProcess(child, undefined)).rejects.toThrow('Cannot verify a live Linux design-time process-group leader.');
+      await expect(stopDesignTimeProcess(child, undefined)).rejects.toThrow('Cannot verify a live Linux design-time process-group leader.');
       expect(killSpy).not.toHaveBeenCalled();
       expect(child.listenerCount('exit')).toBe(0);
     }
@@ -143,7 +144,7 @@ describe('design-time process lifecycle', () => {
     expect(child.listenerCount('exit')).toBe(0);
   });
 
-  it('bounds the direct-child exit wait and removes its listener', async () => {
+  it('retains ownership after a timeout so cleanup can be retried', async () => {
     vi.useFakeTimers();
     spawnOwnedChild();
     killSpy.mockReturnValue(true);
@@ -156,6 +157,13 @@ describe('design-time process lifecycle', () => {
     await stopping;
     expect(child.listenerCount('exit')).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+
+    killSpy.mockImplementation(() => {
+      child.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+    await stopDesignTimeProcess(child, undefined);
+    expect(killSpy).toHaveBeenCalledTimes(2);
   });
 
   it('consumes ownership so the same child cannot replay a process-group kill', async () => {
@@ -210,32 +218,5 @@ describe('design-time process lifecycle', () => {
     await stopDesignTimeProcess(createChild(undefined), undefined);
 
     expect(cp.exec).not.toHaveBeenCalled();
-  });
-
-  it('keeps Windows startup-failure cleanup fire-and-forget', () => {
-    vi.mocked(os.platform).mockReturnValue('win32');
-    vi.mocked(cp.exec).mockReturnValue(createChild(20457));
-
-    expect(stopDesignTimeProcessAfterStartupFailure(createChild(111), '222')).toBeUndefined();
-
-    expect(cp.exec).toHaveBeenCalledWith('taskkill /pid 222 /t /f');
-    expect(cp.exec).toHaveBeenCalledWith('taskkill /pid 111 /t /f');
-  });
-
-  it('awaits the owned direct child during Linux startup-failure cleanup', async () => {
-    spawnOwnedChild();
-    killSpy.mockReturnValue(true);
-
-    let resolved = false;
-    const cleanup = stopDesignTimeProcessAfterStartupFailure(child, '30001')?.then(() => {
-      resolved = true;
-    });
-    await Promise.resolve();
-
-    expect(resolved).toBe(false);
-    expect(killSpy).toHaveBeenCalledExactlyOnceWith(-20457, 'SIGKILL');
-    child.emit('exit', null, 'SIGKILL');
-    await cleanup;
-    expect(resolved).toBe(true);
   });
 });

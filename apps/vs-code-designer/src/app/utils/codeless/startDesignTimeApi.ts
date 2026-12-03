@@ -46,9 +46,12 @@ import {
 } from '../bundleFeed';
 import { releaseReservedPort, reserveFreePort } from '../portReservation';
 import { warnIfJdbcJavaRuntimeMissing } from '../java/jdbcConnector';
-import { spawnDesignTimeProcess, stopDesignTimeProcess, stopDesignTimeProcessAfterStartupFailure } from './designTimeProcessLifecycle';
+import { spawnDesignTimeProcess, stopDesignTimeProcess } from './designTimeProcessLifecycle';
 
 const maxValidationRestarts = 3;
+const designTimeCleanupPromises = new WeakMap<FuncInstance, Promise<void>>();
+const designTimeStopRequests = new WeakSet<FuncInstance>();
+const designTimeStopVersions = new Map<string, number>();
 
 function isFailingHealthCheckLogLine(line: string): boolean {
   const normalizedLine = line.toLowerCase();
@@ -158,17 +161,40 @@ function getDesignTimeInstance(projectPath: string): FuncInstance {
   return designTimeInst;
 }
 
-function stopTrackedDesignTimeProcess(projectPath: string): Promise<void> | undefined {
+function cleanupFailedDesignTimeStartup(projectPath: string): Promise<void> | undefined {
   const designTimeInst = ext.designTimeInstances.get(projectPath);
   if (!designTimeInst?.process) {
     return;
   }
 
   const { process, childFuncPid } = designTimeInst;
-  designTimeInst.process = undefined;
-  designTimeInst.childFuncPid = undefined;
+  const cleanupPromise = stopDesignTimeProcess(process, childFuncPid).then(() => {
+    if (designTimeInst.process === process) {
+      designTimeInst.process = undefined;
+      designTimeInst.childFuncPid = undefined;
+    }
+    if (designTimeCleanupPromises.get(designTimeInst) === cleanupPromise) {
+      designTimeCleanupPromises.delete(designTimeInst);
+    }
+  });
+  designTimeCleanupPromises.set(designTimeInst, cleanupPromise);
+  return cleanupPromise;
+}
 
-  return stopDesignTimeProcessAfterStartupFailure(process, childFuncPid);
+async function restartDesignTimeApiAfterStop(projectPath: string, telemetryEvent: string): Promise<void> {
+  const stopVersion = designTimeStopVersions.get(projectPath) ?? 0;
+  try {
+    await stopDesignTimeApi(projectPath, { requestStop: false });
+  } catch (error) {
+    ext.outputChannel.appendLog(`Failed to stop design-time process before restart. Error: ${error}`);
+    return;
+  }
+  if ((designTimeStopVersions.get(projectPath) ?? 0) !== stopVersion) {
+    return;
+  }
+  await callWithTelemetryAndErrorHandling(telemetryEvent, async (actionContext: IActionContext) => {
+    await startDesignTimeApi(actionContext, projectPath);
+  });
 }
 
 /**
@@ -179,7 +205,11 @@ function stopTrackedDesignTimeProcess(projectPath: string): Promise<void> | unde
  */
 export async function startDesignTimeApi(context: IActionContext, projectPath: string, currRetry = 0): Promise<void> {
   context.telemetry.properties.projectPath = projectPath;
-  const designTimeInst = getDesignTimeInstance(projectPath);
+  let designTimeInst = getDesignTimeInstance(projectPath);
+  while (designTimeCleanupPromises.has(designTimeInst)) {
+    await designTimeCleanupPromises.get(designTimeInst);
+    designTimeInst = getDesignTimeInstance(projectPath);
+  }
 
   if (designTimeInst.startupPromise) {
     context.telemetry.properties.skippingAlreadyInProgress = 'true';
@@ -269,6 +299,9 @@ async function startDesignTimeApiInternal(
       // found" and unhealthy storage forever — surfacing a clear, actionable
       // error here is strictly better than letting the host start broken.
       await ensureExtensionBundleHealthy(context, { version: experimentalBundle?.folderVersion });
+      if (designTimeStopRequests.has(designTimeInst)) {
+        throw new Error('Design-time startup was stopped before process launch.');
+      }
 
       startDesignTimeProcess(
         ext.outputChannel,
@@ -303,11 +336,13 @@ async function startDesignTimeApiInternal(
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       designTimeInst.startupError = errorMessage;
+      const cleanupPromise = cleanupFailedDesignTimeStartup(projectPath);
       if (os.platform() === 'linux') {
         // Cleanup failure is secondary to the original startup failure.
-        await stopTrackedDesignTimeProcess(projectPath)?.catch(() => undefined);
-      } else {
-        stopTrackedDesignTimeProcess(projectPath);
+        await cleanupPromise?.catch(() => undefined);
+      } else if (cleanupPromise) {
+        // Preserve fire-and-forget startup cleanup on Windows and macOS.
+        cleanupPromise.catch(() => undefined);
       }
       throw error;
     } finally {
@@ -349,7 +384,11 @@ async function validateRunningFuncProcess(projectPath: string, currRetry: number
     return;
   }
 
+  const stopVersion = designTimeStopVersions.get(projectPath) ?? 0;
   const correctFuncProcess = await checkFuncProcessId(projectPath);
+  if (ext.designTimeInstances.get(projectPath) !== designTimeInst || (designTimeStopVersions.get(projectPath) ?? 0) !== stopVersion) {
+    return;
+  }
 
   if (correctFuncProcess) {
     processValidationCache.set(projectPath, { timestamp: now, isValid: true });
@@ -376,8 +415,11 @@ async function validateRunningFuncProcess(projectPath: string, currRetry: number
     )
   );
   processValidationCache.delete(projectPath);
-  await stopDesignTimeApi(projectPath);
+  await stopDesignTimeApi(projectPath, { requestStop: false, waitForStartup: false });
   await callWithTelemetryAndErrorHandling('validateRunningFuncProcess.startDesignTimeApi', async (actionContext: IActionContext) => {
+    if ((designTimeStopVersions.get(projectPath) ?? 0) !== stopVersion) {
+      return;
+    }
     await startDesignTimeApi(actionContext, projectPath, currRetry + 1);
   });
 }
@@ -528,6 +570,14 @@ export function startDesignTimeProcess(
   let cmdOutput = '';
   let cmdOutputIncludingStderr = '';
   const formattedArgs: string = args.join(' ');
+  const projectPath = workingDirectory ? path.dirname(workingDirectory) : '';
+  const designTimeInst = ext.designTimeInstances.get(projectPath);
+  if (!designTimeInst) {
+    throw new Error(`Cannot start the design-time process for "${projectPath}" without tracked process state.`);
+  }
+  if (designTimeCleanupPromises.has(designTimeInst)) {
+    throw new Error(`Cannot start the design-time process for "${projectPath}" until the previous process cleanup succeeds.`);
+  }
 
   const designChildProcess = spawnDesignTimeProcess(command, args, workingDirectory, environment);
 
@@ -537,7 +587,6 @@ export function startDesignTimeProcess(
     );
   }
 
-  const projectPath = workingDirectory ? path.dirname(workingDirectory) : '';
   const appendStdout = outputChannel ? createDesignTimeHostOutputAppender(outputChannel) : undefined;
   const appendStderr = outputChannel ? createDesignTimeHostOutputAppender(outputChannel) : undefined;
   const stdout = designChildProcess.stdout;
@@ -555,18 +604,9 @@ export function startDesignTimeProcess(
       );
 
       // TODO(aeldridge): Double check if this is correct error handling for failed language worker start.
-      stopDesignTimeApi(projectPath)
-        .catch((error) => {
-          ext.outputChannel.appendLog(`Failed to stop design-time process before restart. Error: ${error}`);
-        })
-        .finally(() => {
-          callWithTelemetryAndErrorHandling(
-            'designTimeError.languageWorkerFailed.startDesignTimeApi',
-            async (actionContext: IActionContext) => {
-              await startDesignTimeApi(actionContext, projectPath);
-            }
-          );
-        });
+      restartDesignTimeApiAfterStop(projectPath, 'designTimeError.languageWorkerFailed.startDesignTimeApi').catch((error) => {
+        ext.outputChannel.appendLog(`Failed to restart design-time process. Error: ${error}`);
+      });
     }
   });
   stdout?.on('end', () => appendStdout?.flush());
@@ -583,45 +623,81 @@ export function startDesignTimeProcess(
     if (data.toLowerCase().includes(portUnavailableText.toLowerCase())) {
       ext.outputChannel.appendLog('Conflicting port found when launching func. Restarting design-time process.');
 
-      stopDesignTimeApi(projectPath)
-        .catch((error) => {
-          ext.outputChannel.appendLog(`Failed to stop design-time process before restart. Error: ${error}`);
-        })
-        .finally(() => {
-          callWithTelemetryAndErrorHandling('designTimeError.portUnavailable.startDesignTimeApi', async (actionContext: IActionContext) => {
-            await startDesignTimeApi(actionContext, projectPath);
-          });
-        });
+      restartDesignTimeApiAfterStop(projectPath, 'designTimeError.portUnavailable.startDesignTimeApi').catch((error) => {
+        ext.outputChannel.appendLog(`Failed to restart design-time process. Error: ${error}`);
+      });
     }
   });
   stderr?.on('end', () => appendStderr?.flush());
   stderr?.on('close', () => appendStderr?.flush());
 
-  const designTimeInst = ext.designTimeInstances.get(projectPath);
-  if (designTimeInst) {
-    designTimeInst.process = designChildProcess;
-  }
+  designTimeInst.process = designChildProcess;
 }
 
 export async function stopAllDesignTimeApis(): Promise<void> {
   await Promise.allSettled([...ext.designTimeInstances.keys()].map((projectPath) => stopDesignTimeApi(projectPath)));
 }
 
-export async function stopDesignTimeApi(projectPath: string): Promise<void> {
+export async function stopDesignTimeApi(
+  projectPath: string,
+  options: { requestStop?: boolean; waitForStartup?: boolean } = {}
+): Promise<void> {
   ext.outputChannel.appendLog(`Stopping Design Time Api for project: ${projectPath}`);
+  if (options.requestStop !== false) {
+    designTimeStopVersions.set(projectPath, (designTimeStopVersions.get(projectPath) ?? 0) + 1);
+  }
   const designTimeInst = ext.designTimeInstances.get(projectPath);
   if (!designTimeInst) {
     return;
   }
 
+  const existingCleanupPromise = designTimeCleanupPromises.get(designTimeInst);
+  if (existingCleanupPromise) {
+    try {
+      await existingCleanupPromise;
+      if (ext.designTimeInstances.get(projectPath) === designTimeInst && !designTimeInst.process) {
+        ext.designTimeInstances.delete(projectPath);
+        releaseReservedPort(designTimeInst.port);
+      }
+      designTimeCleanupPromises.delete(designTimeInst);
+      designTimeStopRequests.delete(designTimeInst);
+      return;
+    } catch {
+      // Retry the retained process below.
+    }
+  }
+
   const { process: proc, childFuncPid } = designTimeInst;
-  ext.designTimeInstances.delete(projectPath);
-  releaseReservedPort(designTimeInst.port);
   if (proc === null || proc === undefined) {
+    if (designTimeInst.startupPromise && options.waitForStartup !== false) {
+      designTimeStopRequests.add(designTimeInst);
+      await designTimeInst.startupPromise.catch(() => undefined);
+      if (ext.designTimeInstances.get(projectPath) === designTimeInst && designTimeInst.process) {
+        await stopDesignTimeApi(projectPath);
+        return;
+      }
+    }
+    if (ext.designTimeInstances.get(projectPath) === designTimeInst) {
+      ext.designTimeInstances.delete(projectPath);
+    }
+    designTimeCleanupPromises.delete(designTimeInst);
+    designTimeStopRequests.delete(designTimeInst);
+    releaseReservedPort(designTimeInst.port);
     return;
   }
 
-  await stopDesignTimeProcess(proc, childFuncPid);
+  const cleanupPromise = stopDesignTimeProcess(proc, childFuncPid).then(() => {
+    if (ext.designTimeInstances.get(projectPath) === designTimeInst && designTimeInst.process === proc) {
+      ext.designTimeInstances.delete(projectPath);
+      releaseReservedPort(designTimeInst.port);
+    }
+    if (designTimeCleanupPromises.get(designTimeInst) === cleanupPromise) {
+      designTimeCleanupPromises.delete(designTimeInst);
+    }
+    designTimeStopRequests.delete(designTimeInst);
+  });
+  designTimeCleanupPromises.set(designTimeInst, cleanupPromise);
+  await cleanupPromise;
 }
 
 export function scheduleStartAllDesignTimeApis(): void {

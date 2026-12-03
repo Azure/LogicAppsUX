@@ -35,24 +35,6 @@ export function spawnDesignTimeProcess(
   return child;
 }
 
-export function stopDesignTimeProcessAfterStartupFailure(
-  child: cp.ChildProcess,
-  childFuncPid: string | undefined
-): Promise<void> | undefined {
-  if (os.platform() === Platform.windows) {
-    if (childFuncPid) {
-      execUnawaitedTaskkill(childFuncPid);
-    }
-    execUnawaitedTaskkill(child.pid);
-    return;
-  }
-  if (os.platform() === 'linux') {
-    return killOwnedLinuxProcessGroup(child);
-  }
-
-  killTrackedUnixProcesses(child, childFuncPid);
-}
-
 export async function stopDesignTimeProcess(child: cp.ChildProcess, childFuncPid: string | undefined): Promise<void> {
   if (os.platform() === Platform.windows) {
     const killPromises: Promise<void>[] = [];
@@ -97,7 +79,6 @@ async function killOwnedLinuxProcessGroup(child: cp.ChildProcess): Promise<void>
     // An exited leader's PID may have been reused, so its remembered group is
     // no longer sufficient authority to signal.
     if (child.exitCode !== null || child.signalCode !== null) {
-      ownedLinuxProcessGroups.delete(child);
       throw new Error('Cannot verify a live Linux design-time process-group leader.');
     }
 
@@ -116,7 +97,6 @@ async function killOwnedLinuxProcessGroup(child: cp.ChildProcess): Promise<void>
       return;
     }
 
-    ownedLinuxProcessGroups.delete(child);
     await Promise.race([
       exited,
       new Promise<never>((_resolve, reject) => {
@@ -126,6 +106,7 @@ async function killOwnedLinuxProcessGroup(child: cp.ChildProcess): Promise<void>
         );
       }),
     ]);
+    ownedLinuxProcessGroups.delete(child);
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -146,9 +127,4 @@ function execTaskkill(pid: number | string | undefined): Promise<void> {
       resolve();
     });
   });
-}
-
-// Startup-failure cleanup remains fire-and-forget on Windows.
-function execUnawaitedTaskkill(pid: number | string | undefined): void {
-  cp.exec(`taskkill /pid ${pid} /t /f`);
 }
