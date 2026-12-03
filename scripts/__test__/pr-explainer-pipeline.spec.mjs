@@ -1190,6 +1190,303 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(check.fresh).toBe(false);
       expect(check.reason).toBe('snapshot_stale');
     });
+
+    it('allows same-repo PRs from private-membership maintainers via authorPermission and rejects read-only contributors', () => {
+      const contributorSameRepoPr = {
+        author_association: 'CONTRIBUTOR',
+        base: { ref: 'main', repo: baseRepo, sha: baseSha },
+        draft: false,
+        head: { repo: baseRepo, sha: headSha },
+        labels: [],
+        state: 'open',
+        user: { login: 'private-member', type: 'User' },
+      };
+
+      for (const perm of ['write', 'maintain', 'admin']) {
+        expect(
+          evaluateEligibility({
+            actorPermission: perm,
+            authorPermission: perm,
+            eventAction: 'opened',
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            pr: contributorSameRepoPr,
+            repo: baseRepo,
+          })
+        ).toEqual({ eligible: true, isFork: false, reason: 'same_repo_trusted_author' });
+      }
+
+      for (const perm of ['read', 'triage', 'none', null]) {
+        expect(
+          evaluateEligibility({
+            actorPermission: perm,
+            authorPermission: perm,
+            eventAction: 'opened',
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            pr: contributorSameRepoPr,
+            repo: baseRepo,
+          })
+        ).toEqual({ eligible: false, isFork: false, reason: 'untrusted_author_association' });
+      }
+    });
+
+    it('auto-allows trusted maintainer public fork PRs and rejects all negative-control fork cases', () => {
+      const maintainerForkRepo = {
+        full_name: 'maintainer-dev/LogicAppsUX',
+        id: 888,
+        owner: { login: 'maintainer-dev', type: 'User' },
+        private: false,
+      };
+      const maintainerForkPr = {
+        author_association: 'CONTRIBUTOR',
+        base: { ref: 'main', repo: baseRepo, sha: baseSha },
+        draft: false,
+        head: { repo: maintainerForkRepo, sha: headSha },
+        labels: [],
+        state: 'open',
+        user: { login: 'maintainer-dev', type: 'User' },
+      };
+
+      // Positive: opened / synchronize / reopened / ready_for_review with write/maintain/admin author + actor + personal head owner.
+      for (const [action, perm] of [
+        ['opened', 'write'],
+        ['synchronize', 'maintain'],
+        ['reopened', 'admin'],
+        ['ready_for_review', 'write'],
+      ]) {
+        expect(
+          evaluateEligibility({
+            actorPermission: perm,
+            authorPermission: perm,
+            eventAction: action,
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            headOwnerPermission: perm,
+            pr: maintainerForkPr,
+            repo: baseRepo,
+          })
+        ).toEqual({ eligible: true, isFork: true, reason: 'public_fork_trusted_maintainer' });
+      }
+
+      // Negative: any one of author / actor / headOwner lacking write+ permission -> rejected.
+      for (const overrides of [
+        { authorPermission: 'read' },
+        { actorPermission: 'read' },
+        { headOwnerPermission: 'read' },
+        { headOwnerPermission: 'none' },
+      ]) {
+        expect(
+          evaluateEligibility({
+            actorPermission: 'write',
+            authorPermission: 'write',
+            eventAction: 'opened',
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            headOwnerPermission: 'write',
+            pr: maintainerForkPr,
+            repo: baseRepo,
+            ...overrides,
+          })
+        ).toEqual({ eligible: false, isFork: true, reason: 'fork_requires_label_event' });
+      }
+
+      // Negative: org-owned fork rejected even if headOwnerPermission were write.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          authorPermission: 'write',
+          eventAction: 'opened',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'write',
+          pr: {
+            ...maintainerForkPr,
+            head: {
+              ...maintainerForkPr.head,
+              repo: { ...maintainerForkRepo, owner: { login: 'some-org', type: 'Organization' } },
+            },
+          },
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_requires_label_event' });
+
+      // Negative: SHA mismatch on eventBaseSha or eventHeadSha -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          authorPermission: 'write',
+          eventAction: 'synchronize',
+          eventBaseSha: baseSha,
+          eventHeadSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'write',
+          pr: maintainerForkPr,
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_sha_mismatch' });
+
+      // Negative: private fork -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'admin',
+          authorPermission: 'admin',
+          eventAction: 'opened',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'admin',
+          pr: {
+            ...maintainerForkPr,
+            head: { ...maintainerForkPr.head, repo: { ...maintainerForkRepo, private: true } },
+          },
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'private_fork_unsupported' });
+
+      // Negative: workflow_dispatch on maintainer fork -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'admin',
+          authorPermission: 'admin',
+          eventName: 'workflow_dispatch',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'admin',
+          pr: maintainerForkPr,
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_dispatch_disallowed' });
+
+      // Negative: unrelated labeled event (e.g. needs-pr-update) on maintainer fork -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          authorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'write',
+          labelName: 'needs-pr-update',
+          pr: maintainerForkPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_wrong_label' });
+    });
+
+    it('rechecks author/actor/headOwner permissions live in recheckSnapshot, deduplicates lookups, skips timeline for maintainer forks, and handles 404 as none', async () => {
+      const maintainerForkRepo = {
+        full_name: 'lambrianmsft/LogicAppsUX',
+        id: 888,
+        owner: { login: 'lambrianmsft', type: 'User' },
+        private: false,
+      };
+      const maintainerForkPr = {
+        author_association: 'CONTRIBUTOR',
+        base: { ref: 'main', repo: baseRepo, sha: baseSha },
+        draft: false,
+        head: { repo: maintainerForkRepo, sha: headSha },
+        labels: [],
+        state: 'open',
+        user: { login: 'lambrianmsft', type: 'User' },
+      };
+      const baseEligibilityInput = {
+        actor: 'lambrianmsft',
+        actorPermission: 'write',
+        authorLogin: 'lambrianmsft',
+        authorPermission: 'write',
+        authorType: 'User',
+        eventAction: 'synchronize',
+        eventBaseSha: baseSha,
+        eventHeadSha: headSha,
+        eventName: 'pull_request_target',
+        eventRef: 'refs/heads/main',
+        headOwnerPermission: 'write',
+        repo: baseRepo,
+        runAttempt: 1,
+      };
+
+      // Deduplicated lookup (actor === author === headOwner -> 1 call) and NO timeline query needed.
+      const timelineSpy = vi.fn(async () => []);
+      const maintainerApi = {
+        getCollaboratorPermission: vi.fn(async () => 'maintain'),
+        getPullRequest: vi.fn(async () => maintainerForkPr),
+        listIssueTimelineEvents: timelineSpy,
+      };
+      const ok = await recheckSnapshot({
+        api: maintainerApi,
+        eligibilityInput: baseEligibilityInput,
+        expectedBaseSha: baseSha,
+        expectedHeadSha: headSha,
+        owner: 'Azure',
+        prNumber: 9783,
+        repo: 'LogicAppsUX',
+      });
+      expect(ok).toEqual({ fresh: true, pr: maintainerForkPr, reason: 'fresh' });
+      expect(maintainerApi.getCollaboratorPermission).toHaveBeenCalledTimes(1);
+      expect(timelineSpy).not.toHaveBeenCalled();
+
+      // Live downgrade on any of author, actor, or headOwner revokes eligibility.
+      const distinctForkPr = {
+        ...maintainerForkPr,
+        head: {
+          ...maintainerForkPr.head,
+          repo: { ...maintainerForkRepo, owner: { login: 'fork-owner', type: 'User' } },
+        },
+        user: { login: 'pr-author', type: 'User' },
+      };
+      const distinctInput = {
+        ...baseEligibilityInput,
+        actor: 'trigger-actor',
+        authorLogin: 'pr-author',
+      };
+      for (const downgradedUser of ['pr-author', 'trigger-actor', 'fork-owner']) {
+        const downgradedApi = {
+          getCollaboratorPermission: vi.fn(async ({ username }) => {
+            if (username === downgradedUser) {
+              const err = new Error('Not Found');
+              err.status = 404;
+              throw err;
+            }
+            return 'write';
+          }),
+          getPullRequest: vi.fn(async () => distinctForkPr),
+          listIssueTimelineEvents: vi.fn(async () => []),
+        };
+        const revoked = await recheckSnapshot({
+          api: downgradedApi,
+          eligibilityInput: distinctInput,
+          expectedBaseSha: baseSha,
+          expectedHeadSha: headSha,
+          owner: 'Azure',
+          prNumber: 9783,
+          repo: 'LogicAppsUX',
+        });
+        expect(revoked.fresh).toBe(false);
+        expect(revoked.reason).toBe('eligibility_revoked:fork_requires_label_event');
+      }
+
+      // createGitHubApiClient.getCollaboratorPermission treats HTTP 404 cleanly as 'none'.
+      const fetch404 = vi.fn(async () => ({ ok: false, status: 404 }));
+      const ghClient = createGitHubApiClient({ fetchImpl: fetch404, token: 'test-token' });
+      await expect(ghClient.getCollaboratorPermission({ owner: 'Azure', repo: 'LogicAppsUX', username: 'unknown-user' })).resolves.toBe(
+        'none'
+      );
+    });
   });
 
   describe('orchestrator, redaction audit, and GitHub Actions workflow security policy', () => {
@@ -1442,7 +1739,10 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(yml).toContain("if: needs.preflight.outputs.eligible == 'true' && github.ref == 'refs/heads/main'");
       expect(yml).toContain('EVENT_REF: ${{ github.ref }}');
       expect(yml).toContain('authorLogin: pr.user?.login ?? null');
+      expect(yml).toContain('authorPermission,');
       expect(yml).toContain('authorType: pr.user?.type ?? null');
+      expect(yml).toContain('headOwnerPermission,');
+      expect(yml).toContain("headOwner?.type === 'User'");
       expect(yml).toContain('isDraft: Boolean(pr.draft)');
       expect(yml).toContain('permissions: {}');
       expect(yml).toContain('environment: PR-CI');
