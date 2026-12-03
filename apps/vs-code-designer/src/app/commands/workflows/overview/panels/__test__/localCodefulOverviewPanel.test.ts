@@ -501,6 +501,65 @@ describe('LocalCodefulOverviewPanel', () => {
     expect((codefulPanel as any).isCodefulRuntimeMetadataConfirmed).toBe(false);
   });
 
+  it('logs every background metadata refresh failure and retries without replacing the last workflow list', async () => {
+    mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
+      if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({
+          value: [
+            {
+              name: 'workflow-a',
+              kind: 'Stateful',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        });
+      }
+      if (request.url.includes('/listCallbackUrl?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({ value: `callback:${request.url}`, method: 'POST' });
+      }
+      throw new Error(`Unexpected request ${request.url}`);
+    });
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    await codefulPanel.create();
+
+    vi.mocked(ext.outputChannel.appendLog).mockClear();
+    mocks.sendRequestWithTimeout.mockResolvedValue({
+      bodyAsText: JSON.stringify({
+        value: [{ name: 'invalid-workflow', kind: 'Stateful' }],
+      }),
+    });
+    (codefulPanel as any).isCodefulRuntimeMetadataConfirmed = false;
+
+    await expect((codefulPanel as any).onIntervalTick()).resolves.toBeUndefined();
+    await expect((codefulPanel as any).onIntervalTick()).resolves.toBeUndefined();
+
+    expect((codefulPanel as any).workflowPropertiesList[0].name).toBe('workflow-a');
+    expect((codefulPanel as any).isCodefulRuntimeMetadataConfirmed).toBe(false);
+    expect((codefulPanel as any).isCodefulRuntimeMetadataRefreshInProgress).toBe(false);
+    expect(ext.outputChannel.appendLog).toHaveBeenCalledTimes(2);
+    expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(
+      'Failed to refresh codeful workflow metadata: The workflow runtime did not return trigger metadata for codeful workflow "invalid-workflow".'
+    );
+
+    mocks.sendRequestWithTimeout.mockResolvedValue({
+      bodyAsText: JSON.stringify({
+        value: [
+          {
+            name: 'workflow-b',
+            kind: 'Stateful',
+            triggers: { manual: { type: 'Request', kind: 'Http' } },
+          },
+        ],
+      }),
+    });
+
+    await expect((codefulPanel as any).onIntervalTick()).resolves.toBeUndefined();
+
+    expect((codefulPanel as any).workflowPropertiesList[0].name).toBe('workflow-b');
+    expect((codefulPanel as any).isCodefulRuntimeMetadataConfirmed).toBe(true);
+  });
+
   it('retries an empty workflow list until workflows are registered', async () => {
     let listRequestCount = 0;
     mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {

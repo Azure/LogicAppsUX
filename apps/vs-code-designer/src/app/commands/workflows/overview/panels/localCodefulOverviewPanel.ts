@@ -86,6 +86,12 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     this.isCodefulRuntimeMetadataRefreshInProgress = true;
     try {
       await this.refreshCodefulRuntimeMetadata(refreshBaseUrl);
+    } catch (error) {
+      this.isCodefulRuntimeMetadataConfirmed = false;
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      ext.outputChannel.appendLog(
+        localize('codefulWorkflowMetadataRefreshFailed', 'Failed to refresh codeful workflow metadata: {0}', errorMessage)
+      );
     } finally {
       this.isCodefulRuntimeMetadataRefreshInProgress = false;
     }
