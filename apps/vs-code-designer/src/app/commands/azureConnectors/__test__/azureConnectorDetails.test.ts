@@ -83,8 +83,9 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     vi.mocked(getAzureDevOpsFederatedCredentialConfig).mockReturnValue(undefined);
   });
 
-  it('defaults cancelled Azure connector discovery to disabled settings via globalState', async () => {
+  it('returns disabled details without persisting skip state when Azure connector discovery is cancelled', async () => {
     vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: {} } as any);
+    context.enabled = true;
     vi.mocked(createAzureWizard).mockReturnValue({
       prompt: vi.fn().mockRejectedValue({ isUserCancelledError: true }),
       execute: vi.fn(),
@@ -93,7 +94,8 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     const details = await getAzureConnectorDetailsForLocalProject(context, projectPath);
 
     expect(details).toEqual({ enabled: false });
-    expect(mockGlobalStateUpdate).toHaveBeenCalledWith(`azureConnectors.skipped.${projectPath}`, true);
+    expect(mockGlobalStateUpdate).not.toHaveBeenCalled();
+    expect(context.enabled).toBeUndefined();
     expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
     expect(getAuthData).not.toHaveBeenCalled();
   });

@@ -11,7 +11,7 @@ import {
   azurePublicBaseUrl,
 } from '../../../constants';
 import { createAzureWizard, type IAzureConnectorsContext } from './azureConnectorWizard';
-import { isConnectorSetupSkipped, setConnectorSetupSkipped } from '../../state/connectors';
+import { isConnectorSetupSkipped } from '../../state/connectors';
 import { getLocalSettingsJson } from '../../utils/appSettings/localSettings';
 import { getAuthData } from '../../utils/codeless/getAuthorizationToken';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../utils/services/VSCodeAzureSubscriptionProvider';
@@ -70,7 +70,7 @@ export async function getAzureConnectorDetailsForLocalProject(
       }
 
       context.telemetry.properties.useDefaultAzureConnectorDetails = 'true';
-      await setConnectorSetupSkipped(projectPath);
+      connectorsContext.enabled = undefined;
       const defaultDetails = { enabled: false };
       azureDetailsCache.set(projectPath, { timestamp: now, details: defaultDetails });
       return defaultDetails;

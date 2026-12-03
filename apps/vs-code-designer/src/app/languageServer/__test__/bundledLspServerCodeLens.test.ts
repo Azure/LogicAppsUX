@@ -325,6 +325,27 @@ describe.skipIf(!sdkPackagePath || (!process.env.SDK_NUPKG_PATH && !existsSync(s
     expect(JSON.stringify(agentCodeLens.command?.arguments)).toContain('agent');
   }, 60_000);
 
+  it('returns the ApiManagement connector type for managed connector source', async () => {
+    lspProcess = await startBundledLspServer();
+    const documentUri = pathToFileURL(path.join(await createTempDirectory(), 'WeatherWorkflow.cs')).toString();
+    lspProcess.notify('textDocument/didOpen', {
+      textDocument: {
+        uri: documentUri,
+        languageId: 'csharp',
+        version: 1,
+        text: managedWorkflowSource,
+      },
+    });
+
+    const codeLenses = await lspProcess.request<CodeLensResult[]>('textDocument/codeLens', {
+      textDocument: { uri: documentUri },
+    });
+    const managedConnectorLens = codeLenses.find((lens) => lens.command?.title?.includes('Create connection'));
+
+    expect(managedConnectorLens).toBeDefined();
+    expect(managedConnectorLens?.command?.arguments?.[3]).toBe('ApiManagement');
+  }, 60_000);
+
   it('returns symbol metadata for repeated hover requests', async () => {
     lspProcess = await startBundledLspServer();
     const documentUri = pathToFileURL(path.join(await createTempDirectory(), 'AgentWorkflow.cs')).toString();
@@ -445,5 +466,22 @@ public class AgentWorkflow
             }).WithName("WeatherAgent");
 
         return new[] { WorkflowFactory.CreateAgentWorkflow("AgentWorkflow", trigger.Then(agent)) };
+    }
+}`;
+
+const managedWorkflowSource = `
+using Microsoft.Azure.Workflows.Sdk;
+using Microsoft.Azure.Workflows.Sdk.Connectors.Msnweather;
+
+public class WeatherWorkflow : IWorkflowProvider
+{
+    public FlowDefinition[] GetWorkflows()
+    {
+        var trigger = WorkflowTriggers.BuiltIn.CreateHttpTrigger();
+        var weather = WorkflowActions.Managed.Msnweather("msnweather").CurrentWeather(
+            location: () => "98058",
+            units: () => UnitsInput.Imperial);
+
+        return new[] { WorkflowFactory.CreateStatefulWorkflow("WeatherWorkflow", trigger.Then(weather)) };
     }
 }`;

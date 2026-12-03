@@ -9,7 +9,7 @@ import {
 } from '@microsoft/logic-apps-designer';
 import { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import type { Connection, ConnectionCreationInfo } from '@microsoft/logic-apps-shared';
-import { getRecordEntry, isArmResourceId, Theme } from '@microsoft/logic-apps-shared';
+import { getRecordEntry, isArmResourceId, isServiceProviderOperation, Theme } from '@microsoft/logic-apps-shared';
 import { getDesignerServices } from '../designer/servicesHelper';
 import { VSCodeContext } from '../../webviewCommunication';
 import { useDispatch, useSelector } from 'react-redux';
@@ -22,16 +22,8 @@ import { useConnectionViewStyles } from './connectionViewStyles';
 import { Button, Text, Title3 } from '@fluentui/react-components';
 import { useIntl } from 'react-intl';
 
-const managedConnectorTypes = new Set([
-  'apiconnection',
-  'apiconnectionnotification',
-  'apiconnectionwebhook',
-  'openapiconnection',
-  'openapiconnectionnotification',
-  'openapiconnectionwebhook',
-]);
-
-const isManagedConnector = (connectorType: string): boolean => managedConnectorTypes.has(connectorType.toLowerCase());
+const requiresAzureConnectorSetup = (connectorName: string, connectorType: string): boolean =>
+  connectorName.toLowerCase() !== 'agent' && !isServiceProviderOperation(connectorType);
 
 const AzureConnectorsNotConfigured = () => {
   const vscode = useContext(VSCodeContext);
@@ -272,8 +264,9 @@ const ConfiguredConnectionView = ({ connectionViewState }: { connectionViewState
 export const ConnectionView = () => {
   const connectionViewState = useSelector((state: RootState) => state.connectionView);
   const styles = useConnectionViewStyles();
+  const { connector, panelMetaData } = connectionViewState;
   const azureConnectorsNotConfigured =
-    isManagedConnector(connectionViewState.connector.type) && connectionViewState.panelMetaData?.azureDetails?.enabled === false;
+    requiresAzureConnectorSetup(connector.name, connector.type) && panelMetaData?.azureDetails?.enabled === false;
 
   return (
     <div className={styles.connectionViewContainer}>
