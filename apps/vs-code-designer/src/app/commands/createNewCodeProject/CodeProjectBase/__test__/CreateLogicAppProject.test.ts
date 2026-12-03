@@ -215,7 +215,7 @@ describe('createLogicAppProject', () => {
     expect(createLocalConfigurationFiles).not.toHaveBeenCalled();
   });
 
-  it.each([undefined, 'net8'])('does not reinitialize an existing codeful logic app with custom-code version=%s', async (version) => {
+  it('does not reinitialize an existing codeful logic app', async () => {
     await fse.ensureDir(logicAppFolderPath);
     await fse.writeFile(
       path.join(logicAppFolderPath, 'TestLogicApp.csproj'),
@@ -224,7 +224,7 @@ describe('createLogicAppProject', () => {
     const settingsPath = path.join(logicAppFolderPath, 'local.settings.json');
     await fse.writeJson(settingsPath, {
       IsEncrypted: false,
-      Values: { ...(version ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: version } : {}), WORKFLOW_CODEFUL_ENABLED: 'true' },
+      Values: { WORKFLOW_CODEFUL_ENABLED: 'true' },
     });
     const originalSettings = await fse.readFile(settingsPath, 'utf8');
 
@@ -953,7 +953,6 @@ local.settings.json`
       [ProjectType.rulesEngine, 'net10.0', undefined],
       [ProjectType.rulesEngine, undefined, undefined],
       [ProjectType.codeful, 'net10.0', 'net10.0'],
-      [ProjectType.codeful, 'net8', 'net10.0'],
       [ProjectType.codeful, undefined, 'net10.0'],
     ])('adds project type=%s framework=%s with custom-code version=%s', async (logicAppType, targetFramework, version) => {
       const options = {

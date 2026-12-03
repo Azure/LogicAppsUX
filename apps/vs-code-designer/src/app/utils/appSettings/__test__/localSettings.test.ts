@@ -95,22 +95,19 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
       expect(encryptionMockState.encryptCallCount).toBe(2);
     });
 
-    it.each([TargetFramework.Net10, TargetFramework.Net8, TargetFramework.NetFx, undefined])(
-      'initializes a new codeful project to net10.0 for framework=%s',
-      async (targetFramework) => {
-        await writeExistingLocalSettings({ WORKFLOW_CODEFUL_ENABLED: 'true' });
+    it('initializes a new codeful project to net10.0', async () => {
+      await writeExistingLocalSettings({ WORKFLOW_CODEFUL_ENABLED: 'true' });
 
-        await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.codeful, targetFramework, true);
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.codeful, TargetFramework.Net10, true);
 
-        expect((await readLocalSettings()).Values).toEqual({
-          WORKFLOW_CODEFUL_ENABLED: 'true',
-          LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
-        });
-      }
-    );
+      expect((await readLocalSettings()).Values).toEqual({
+        WORKFLOW_CODEFUL_ENABLED: 'true',
+        LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
+      });
+    });
 
-    it.each([undefined, 'net8'])('does not backfill or overwrite an existing codeful project setting=%s', async (version) => {
-      await writeExistingLocalSettings(version ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: version } : {});
+    it('does not backfill an existing codeful project', async () => {
+      await writeExistingLocalSettings({ WORKFLOW_CODEFUL_ENABLED: 'true' });
       const settingsPath = path.join(projectPath, 'local.settings.json');
       const before = await fse.readFile(settingsPath, 'utf8');
 

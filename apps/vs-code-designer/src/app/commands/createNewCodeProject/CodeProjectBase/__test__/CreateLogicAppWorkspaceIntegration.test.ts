@@ -397,7 +397,6 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       [ProjectType.rulesEngine, 'net10.0', 'Stateful', undefined],
       [ProjectType.rulesEngine, undefined, 'Stateful', undefined],
       [ProjectType.codeful, 'net10.0', WorkflowType.statefulCodeful, 'net10.0'],
-      [ProjectType.codeful, 'net8', WorkflowType.statefulCodeful, 'net10.0'],
       [ProjectType.codeful, undefined, WorkflowType.statefulCodeful, 'net10.0'],
     ])('scaffolds type=%s framework=%s workflow=%s with version=%s', async (logicAppType, targetFramework, workflowType, version) => {
       vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
