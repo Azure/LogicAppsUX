@@ -374,6 +374,8 @@ Compilation evaluates the combined map, including its pages, schema paths, conne
 
 ## Test Input and Test Map
 
+When **Input Instance** is empty, use the inline **upload an input file** or **generate an instance** links as shortcuts to the **Test Input** menu actions. You can also type or paste XML directly into the editor.
+
 ### Prepare Input
 
 Expand the bottom panel and select **Input Instance**. Its editor contains the XML that Test Map will use.
@@ -404,14 +406,14 @@ Select **Publish** to open **Publish Data Map**. Publishing requires a trusted w
 
 ### Local Workspace
 
-1. Choose **Local Workspace**.
-2. Select the destination **Logic Apps project** from eligible projects in the open workspace.
+1. **Local Workspace** is selected automatically when an eligible Logic Apps project is present in the workspace.
+2. The first eligible **Logic Apps project** is selected automatically. Choose a different project if needed.
 3. Review **Publishing destination**, including the workspace, project, artifacts path, and source map.
 4. Select **Publish** and confirm any overwrite prompt for the compiled map.
 
 ![Publish Data Map with Local Workspace selected and the sample Orders project's destination and artifacts path displayed](mapper-publish-local.png)
 
-If no eligible Logic App project is found, add or open one first. Local publishing prepares runtime artifacts in that project; it does not change Azure or deploy the Logic App.
+If no eligible Logic App project is found, **Local Workspace** is disabled with an explanation and **Logic Apps Standard in Azure** is selected automatically. Add or open a Logic Apps project to publish locally. Local publishing prepares runtime artifacts in that project; it does not change Azure or deploy the Logic App.
 
 ### Logic Apps Standard in Azure
 

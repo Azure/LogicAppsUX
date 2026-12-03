@@ -866,16 +866,33 @@ test.describe('additional UI interactions', () => {
   test('Generate Instance populates input without automatically running a transform', async ({ mapper }) => {
     await mapper.open();
     const { ui, host } = mapper;
+    await ui.page.getByRole('button', { name: /Input Instance/ }).click();
     const generate = host.waitForNext('generateInstance');
-    await ui.bottomPanel.getByRole('button', { name: 'Generate Instance', exact: true }).click();
+    await ui.bottomPanel.getByRole('button', { name: 'generate an instance', exact: true }).click();
     expect((await generate).side).toBe('source');
     await host.send({ type: 'instanceGenerated', data: { side: 'source', xml: '<Order><OrderId>generated</OrderId></Order>' } });
 
     await expect(ui.bottomPanel).not.toHaveClass(/collapsed/);
     await expect(ui.instanceEditor).toBeVisible();
     await expect(ui.instanceEditor).toHaveValue('<Order><OrderId>generated</OrderId></Order>');
+    await expect(ui.bottomPanel.getByRole('button', { name: 'generate an instance', exact: true })).toHaveCount(0);
     expect(host.messages('testMapWithInput')).toHaveLength(0);
     expect(host.messages('update')).toHaveLength(0);
+  });
+
+  test('empty input upload shortcut stays available after clearing manual XML', async ({ mapper }) => {
+    await mapper.open();
+    const { ui, host } = mapper;
+    await ui.page.getByRole('button', { name: /Input Instance/ }).click();
+    const upload = ui.bottomPanel.getByRole('button', { name: 'upload an input file', exact: true });
+    await expect(upload).toBeVisible();
+    await ui.instanceEditor.fill('<Order/>');
+    await expect(upload).toHaveCount(0);
+    await ui.instanceEditor.fill('');
+    const request = host.waitForNext('uploadTestInput');
+    await upload.click();
+    await request;
+    expect(host.messages('testMapWithInput')).toHaveLength(0);
   });
 
   test('bottom panel Test Map sends trimmed manual input without requesting generation', async ({ mapper }) => {

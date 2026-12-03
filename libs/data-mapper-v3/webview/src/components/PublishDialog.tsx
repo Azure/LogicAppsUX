@@ -280,6 +280,9 @@ export function PublishDialog({ open, onClose, loadContext, loadAzureResources, 
       .then((result) => {
         if (active) {
           setContext(result);
+          const firstProject = result.localProjects[0];
+          setKind(firstProject ? 'local' : 'azure');
+          setLocalId(firstProject?.id ?? '');
         }
       })
       .catch((failure: unknown) => {
@@ -370,7 +373,7 @@ export function PublishDialog({ open, onClose, loadContext, loadAzureResources, 
                   <Radio value="local" label="Local Workspace" disabled={noLocalProjects} aria-describedby={localDescriptionId} />
                   <p id={localDescriptionId} className={styles.muted}>
                     {noLocalProjects
-                      ? 'Need a Logic Apps project to be present in the workspace.'
+                      ? 'No Logic Apps project is present in the workspace.'
                       : 'Publish to a Logic Apps project in the current workspace.'}
                   </p>
                 </div>

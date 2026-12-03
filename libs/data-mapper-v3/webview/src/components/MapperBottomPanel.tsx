@@ -1,5 +1,6 @@
 import {
   Button,
+  Link,
   Menu,
   MenuButton,
   MenuItem,
@@ -10,7 +11,6 @@ import {
   mergeClasses,
 } from '@fluentui/react-components';
 import { ArrowUpload16Regular, DocumentAdd16Regular } from '@fluentui/react-icons';
-// biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { VsCodeFluentProvider as FluentProvider } from '../fluentTheme';
@@ -55,6 +55,17 @@ const useStyles = makeStyles({
   body: { flex: 1, overflow: 'hidden', minHeight: 0 },
   content: { display: 'none', height: '100%' },
   contentActive: { display: 'flex', height: '250px' },
+  inputContent: { position: 'relative' },
+  inputHelp: {
+    position: 'absolute',
+    top: '32px',
+    left: '12px',
+    right: '12px',
+    color: 'var(--vscode-descriptionForeground)',
+    fontSize: '13px',
+    pointerEvents: 'none',
+    '& button': { pointerEvents: 'auto' },
+  },
   editor: {
     width: '100%',
     height: '100%',
@@ -113,6 +124,7 @@ interface BottomPanelViewProps extends BottomPanelCallbacks {
 function BottomPanelView(props: BottomPanelViewProps): React.ReactElement {
   const styles = useStyles();
   const { hasMap, activeTab, collapsed, inputXml, output, outputError } = props;
+  const [isInputEmpty, setIsInputEmpty] = React.useState(!inputXml.trim());
   return (
     <FluentProvider style={{ display: 'contents' }}>
       <div
@@ -164,15 +176,32 @@ function BottomPanelView(props: BottomPanelViewProps): React.ReactElement {
           </div>
         </div>
         <div className={styles.body}>
-          <div className={mergeClasses(styles.content, activeTab === 'instance' && styles.contentActive)}>
+          <div className={mergeClasses(styles.content, styles.inputContent, activeTab === 'instance' && styles.contentActive)}>
             <textarea
               data-mapper-tutorial="input-xml"
+              aria-label="Source XML"
               className={styles.editor}
               spellCheck={false}
               placeholder="Source XML"
               defaultValue={inputXml}
-              onChange={(event) => props.onInputChange(event.target.value)}
+              onChange={(event) => {
+                setIsInputEmpty(!event.target.value.trim());
+                props.onInputChange(event.target.value);
+              }}
             />
+            {isInputEmpty && (
+              <div className={styles.inputHelp}>
+                Click here to{' '}
+                <Link as="button" disabled={!hasMap} onClick={props.onUploadInput}>
+                  upload an input file
+                </Link>{' '}
+                or{' '}
+                <Link as="button" disabled={!hasMap} onClick={props.onGenerateInstance}>
+                  generate an instance
+                </Link>
+                .
+              </div>
+            )}
           </div>
           <div className={mergeClasses(styles.content, activeTab === 'output' && styles.contentActive)}>
             <pre className={mergeClasses(styles.output, outputError && styles.outputError)}>{output}</pre>
