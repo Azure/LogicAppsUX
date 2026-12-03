@@ -1,4 +1,5 @@
 trigger: none # Only run this pipeline when manually triggered
+pr: none
 
 parameters:
   - name: publishVersion
@@ -11,13 +12,13 @@ parameters:
 
 resources:
   pipelines:
-    - pipeline: build # identifier to use in pipeline resource variables
+    - pipeline: build # This must be "build"
       source: \Azure Tools\VSCode\Extensions\vscode-azurelogicapps # name of the pipeline that produces the artifacts
   repositories:
     - repository: azExtTemplates
       type: github
       name: microsoft/vscode-azuretools
-      ref: main
+      ref: azext-pt/v1
       endpoint: GitHub-AzureTools # The service connection to use when accessing this repository
 
 variables:
@@ -26,13 +27,12 @@ variables:
   - name: TeamName
     value: "Azure Tools for VS Code"
 
-# Use those templates
 extends:
-  template: azure-pipelines/release-extension.yml@azExtTemplates
+  template: azdo-pipelines/1es-mb-release-extension.yml@azExtTemplates
   parameters:
-    pipelineID: $(resources.pipeline.build.pipelineID)
-    runID: $(resources.pipeline.build.runID)
+    packageToPublish: vscode-azurelogicapps
     publishVersion: ${{ parameters.publishVersion }}
     dryRun: ${{ parameters.dryRun }}
-    environmentName: VSCodeDeployLAUX
+    releaseServiceConnection: ${{ variables.extensionReleaseServiceConnection }}
+    releaseApprovalEnvironment: VSCodeDeployLAUX
     npmFeed: ${{ variables.npmFeed }}
