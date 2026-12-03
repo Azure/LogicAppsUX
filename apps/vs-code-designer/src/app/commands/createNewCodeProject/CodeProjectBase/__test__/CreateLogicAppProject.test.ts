@@ -14,7 +14,7 @@ import {
   updateWorkspaceFile,
 } from '../CreateLogicAppWorkspace';
 import { createLogicAppVsCodeContents } from '../CreateLogicAppVSCodeContents';
-import { ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext, IProjectWizardContext } from '@microsoft/vscode-extension-logic-apps';
 import { hostFileName } from '../../../../../constants';
@@ -212,6 +212,30 @@ describe('createLogicAppProject', () => {
     // These should NOT be called when logic app already exists
     expect(createLogicAppAndWorkflow).not.toHaveBeenCalled();
     expect(createLogicAppVsCodeContents).not.toHaveBeenCalled();
+    expect(createLocalConfigurationFiles).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'net8'])('does not reinitialize an existing codeful logic app with custom-code version=%s', async (version) => {
+    await fse.ensureDir(logicAppFolderPath);
+    await fse.writeFile(
+      path.join(logicAppFolderPath, 'TestLogicApp.csproj'),
+      '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="1.0.0"/></ItemGroup></Project>'
+    );
+    const settingsPath = path.join(logicAppFolderPath, 'local.settings.json');
+    await fse.writeJson(settingsPath, {
+      IsEncrypted: false,
+      Values: { ...(version ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: version } : {}), WORKFLOW_CODEFUL_ENABLED: 'true' },
+    });
+    const originalSettings = await fse.readFile(settingsPath, 'utf8');
+
+    await createLogicAppProject(
+      mockContext,
+      { ...mockOptions, logicAppType: ProjectType.codeful, targetFramework: TargetFramework.Net10 },
+      workspaceRootFolder
+    );
+
+    expect(await fse.readFile(settingsPath, 'utf8')).toBe(originalSettings);
+    expect(createLogicAppAndWorkflow).not.toHaveBeenCalled();
     expect(createLocalConfigurationFiles).not.toHaveBeenCalled();
   });
 
@@ -928,8 +952,9 @@ local.settings.json`
       [ProjectType.logicApp, 'net10.0', 'net10.0'],
       [ProjectType.rulesEngine, 'net10.0', undefined],
       [ProjectType.rulesEngine, undefined, undefined],
-      [ProjectType.codeful, 'net10.0', undefined],
-      [ProjectType.codeful, undefined, undefined],
+      [ProjectType.codeful, 'net10.0', 'net10.0'],
+      [ProjectType.codeful, 'net8', 'net10.0'],
+      [ProjectType.codeful, undefined, 'net10.0'],
     ])('adds project type=%s framework=%s with custom-code version=%s', async (logicAppType, targetFramework, version) => {
       const options = {
         workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,
