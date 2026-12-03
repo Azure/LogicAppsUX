@@ -240,6 +240,9 @@ describe('LocalCodefulOverviewPanel', () => {
     expect(initializePayload.workflowPropertiesList).toHaveLength(2);
     expect(initializePayload.workflowPropertiesList.map((w: any) => w.name)).toEqual(['workflow-a', 'workflow-b']);
     expect(initializePayload.workflowPropertiesList[0].triggerName).toBe('manual');
+    expect(initializePayload.workflowPropertiesList[0].definition).toBeUndefined();
+    expect(initializePayload.workflowPropertiesList[0].isCallbackUrlSupported).toBe(true);
+    expect(initializePayload.workflowPropertiesList[1].isCallbackUrlSupported).toBe(false);
     expect(initializePayload.workflowPropertiesList[0].callbackInfo.value).toContain(
       '/workflows/workflow-a/triggers/manual/listCallbackUrl'
     );

@@ -10,12 +10,7 @@ import { getAzureConnectorDetailsForLocalProject } from '../../../azureConnector
 import { getConnectionsJson, getLogicAppProjectRoot } from '../../../../utils/codeless/connection';
 import { launchProjectDebugger } from '../../../../utils/vsCodeConfig/launch';
 import { isRuntimeUp } from '../../../../utils/startRuntimeApi';
-import {
-  getCodefulWorkflowContent,
-  getCodefulWorkflowPropertiesList,
-  getCodefulWorkflowCallbackInfo,
-  getCodefulWorkflowHasHttpTrigger,
-} from '../utils/codefulHelpers';
+import { getCodefulWorkflowPropertiesList, getCodefulWorkflowCallbackInfo } from '../utils/codefulHelpers';
 import { getWorkflowPropertiesListSignature } from '../utils/overviewHelpers';
 import LocalOverviewPanel from './localOverviewPanel';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
@@ -66,15 +61,6 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     this.workflowName = this.workflowProps.name;
     this.triggerName = this.workflowProps.triggerName;
     this.callbackInfo = this.workflowProps.callbackInfo;
-    this.workflowContent = getCodefulWorkflowContent(
-      {
-        workflowName: this.workflowProps.name,
-        workflowKind: this.workflowProps.kind ?? 'Stateful',
-        triggerName: this.workflowProps.triggerName,
-      },
-      this.workflowProps.triggerName,
-      getCodefulWorkflowHasHttpTrigger(this.workflowProps)
-    );
 
     if (this.projectPath) {
       this.azureDetails = await getAzureConnectorDetailsForLocalProject(this.context, this.projectPath);
@@ -107,7 +93,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
               workflow.name,
               workflow.triggerName,
               this.apiVersion,
-              getCodefulWorkflowHasHttpTrigger(workflow)
+              workflow.isCallbackUrlSupported ?? false
             )
           : undefined,
       }))
@@ -153,15 +139,6 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
         this.workflowName = this.workflowProps.name;
         this.triggerName = this.workflowProps.triggerName;
         this.callbackInfo = this.workflowProps.callbackInfo;
-        this.workflowContent = getCodefulWorkflowContent(
-          {
-            workflowName: this.workflowProps.name,
-            workflowKind: this.workflowProps.kind ?? 'Stateful',
-            triggerName: this.workflowProps.triggerName,
-          },
-          this.workflowProps.triggerName,
-          getCodefulWorkflowHasHttpTrigger(this.workflowProps)
-        );
         this.workflowPropertiesListSignature = refreshedSignature;
         this.panel?.webview.postMessage({
           command: ExtensionCommand.update_workflow_properties,

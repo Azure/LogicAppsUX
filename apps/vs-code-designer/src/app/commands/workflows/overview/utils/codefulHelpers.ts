@@ -7,7 +7,7 @@ import { managementApiPrefix } from '../../../../../constants';
 import { ext } from '../../../../../extensionVariables';
 import { localize } from '../../../../../localize';
 import { sendRequest } from '../../../../utils/requestUtils';
-import { getWorkflowProperties } from './overviewHelpers';
+import { getWorkflowStateType } from './overviewHelpers';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { ICallbackUrlResponse } from '@microsoft/vscode-extension-logic-apps';
 import type { CodefulWorkflowData, OverviewWorkflowProperties } from './types';
@@ -78,7 +78,6 @@ export async function getCodefulWorkflowPropertiesList(
   return await Promise.all(
     codefulWorkflows.map(async (workflowData) => {
       const hasHttpTrigger = isHttpRequestTrigger(workflowData);
-      const codefulWorkflowContent = getCodefulWorkflowContent(workflowData, workflowData.triggerName, hasHttpTrigger);
       const codefulCallbackInfo = workflowData.triggerName
         ? await getCodefulWorkflowCallbackInfo(
             context,
@@ -90,13 +89,14 @@ export async function getCodefulWorkflowPropertiesList(
           )
         : undefined;
 
-      return getWorkflowProperties(
-        workflowData.workflowName,
-        codefulWorkflowContent,
-        localSettings,
-        codefulCallbackInfo,
-        workflowData.triggerName
-      );
+      return {
+        name: workflowData.workflowName,
+        stateType: getWorkflowStateType(workflowData.workflowName, workflowData.workflowKind, localSettings),
+        callbackInfo: codefulCallbackInfo,
+        triggerName: workflowData.triggerName,
+        isCallbackUrlSupported: hasHttpTrigger,
+        kind: workflowData.workflowKind,
+      };
     })
   );
 }
@@ -113,41 +113,4 @@ function isHttpRequestTrigger(workflowData: CodefulWorkflowData): boolean {
   }
 
   return false;
-}
-
-export function getCodefulWorkflowHasHttpTrigger(workflowProperties: OverviewWorkflowProperties): boolean {
-  const trigger = workflowProperties.triggerName ? workflowProperties.definition?.triggers?.[workflowProperties.triggerName] : undefined;
-  return trigger?.type?.toLowerCase() === 'request' && trigger?.kind?.toLowerCase() === 'http';
-}
-
-// TODO(aeldridge): This should be actual workflow content
-export function getCodefulWorkflowContent(
-  workflowData: CodefulWorkflowData,
-  triggerName: string | undefined,
-  hasHttpTrigger: boolean
-): any {
-  return {
-    definition: {
-      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
-      contentVersion: '1.0.0.0',
-      triggers: triggerName
-        ? {
-            [triggerName]: hasHttpTrigger
-              ? {
-                  type: 'Request',
-                  kind: 'Http',
-                  inputs: {
-                    schema: {},
-                  },
-                }
-              : {
-                  type: 'Unknown',
-                },
-          }
-        : {},
-      actions: {},
-      outputs: {},
-    },
-    kind: workflowData.workflowKind ?? 'Stateful',
-  };
 }

@@ -12,7 +12,8 @@ export interface OverviewWorkflowProperties {
   statelessRunMode?: string;
   callbackInfo?: ICallbackUrlResponse;
   triggerName?: string;
-  definition: LogicAppsV2.WorkflowDefinition;
+  definition?: LogicAppsV2.WorkflowDefinition;
+  isCallbackUrlSupported?: boolean;
   kind?: string;
 }
 
