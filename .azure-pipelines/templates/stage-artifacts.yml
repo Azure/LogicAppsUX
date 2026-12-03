@@ -26,4 +26,22 @@ steps:
       Contents: "*.vsix"
       TargetFolder: "$(build.artifactstagingdirectory)/build/Root"
     condition: succeeded()
-    
+
+  # The azdo-pipelines release template expects the manifest and signature to be named after the VSIX
+  # (<vsix basename>.extension.manifest / <vsix basename>.extension.signature.p7s) and adjacent to it.
+  - pwsh: |
+      $root = "$(build.artifactstagingdirectory)/build/Root"
+      $vsix = Get-ChildItem -Path $root -Filter "vscode-azurelogicapps-*.vsix" -File
+      if ($vsix.Count -ne 1) {
+          Write-Error "Expected exactly one vscode-azurelogicapps VSIX in $root but found $($vsix.Count)."
+          exit 1
+      }
+      foreach ($suffix in 'extension.manifest', 'extension.signature.p7s') {
+          $source = Join-Path $root $suffix
+          if (Test-Path $source) {
+              Copy-Item $source (Join-Path $root "$($vsix.BaseName).$suffix")
+              Write-Output "Staged $($vsix.BaseName).$suffix"
+          }
+      }
+    displayName: "\U0001F449 Stage VSIX-named manifest and signature for release"
+    condition: succeeded()
