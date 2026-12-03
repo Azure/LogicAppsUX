@@ -1569,10 +1569,11 @@ describe('createLocalConfigurationFiles', () => {
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
       WORKFLOW_CODEFUL_ENABLED: 'true',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
-    // Verify exactly 8 properties exist (5 standard + auth method + feature flag + codeful-enabled).
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(8);
+    // Verify exactly 9 properties exist (5 standard + auth method + feature flag + codeful-enabled + custom-code runtime).
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(9);
   });
 
   it('should include codeful-specific build artifact patterns in .funcignore for codeful projects', async () => {

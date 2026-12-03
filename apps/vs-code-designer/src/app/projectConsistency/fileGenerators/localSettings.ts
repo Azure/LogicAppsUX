@@ -62,12 +62,14 @@ export function generateLocalSettingsJson(
     values[workflowCodefulEnabledKey] = 'true';
   }
   const customCodeDotNetVersion =
-    logicAppType === ProjectType.logicApp && options.customCodeDotNetVersion === TargetFramework.Net10
+    logicAppType === ProjectType.codeful
       ? TargetFramework.Net10
-      : logicAppType === ProjectType.customCode &&
-          (options.customCodeDotNetVersion === TargetFramework.Net8 || options.customCodeDotNetVersion === TargetFramework.Net10)
-        ? options.customCodeDotNetVersion
-        : undefined;
+      : logicAppType === ProjectType.logicApp && options.customCodeDotNetVersion === TargetFramework.Net10
+        ? TargetFramework.Net10
+        : logicAppType === ProjectType.customCode &&
+            (options.customCodeDotNetVersion === TargetFramework.Net8 || options.customCodeDotNetVersion === TargetFramework.Net10)
+          ? options.customCodeDotNetVersion
+          : undefined;
   if (customCodeDotNetVersion) {
     values[customCodeDotNetVersionSettingKey] = customCodeDotNetVersion;
   }

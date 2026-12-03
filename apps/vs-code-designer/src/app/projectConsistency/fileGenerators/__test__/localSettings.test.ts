@@ -174,6 +174,7 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
           ...baseRootValues,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
           [workflowCodefulEnabledKey]: 'true',
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
       expect(settings.Values).not.toHaveProperty('AzureFunctionsJobHost__extensionBundle__id');

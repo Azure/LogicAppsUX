@@ -32,7 +32,7 @@ The template retains the Functions Worker and Worker SDK, uses the latest stable
 
 This template cleanup applies to newly created custom code projects. It does not modify existing projects or the separate codeful Logic App application templates.
 
-New regular Logic App projects default `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0` without requiring a framework selection. Regenerating a missing `local.settings.json` for a regular bundle project applies the same default. Custom code repair derives the expected .NET 8 or .NET 10 setting from the associated `.csproj`; .NET Framework, Rules Engine, codeful projects, existing regular settings files, and package imports do not receive the regular-project default. `FUNCTIONS_INPROC_NET8_ENABLED` remains unchanged.
+New regular Logic App projects and codeful projects set `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0` without requiring a framework selection. Regenerating a missing `local.settings.json` for a regular bundle or codeful project applies the same default. Custom code repair derives the expected .NET 8 or .NET 10 setting from the associated `.csproj`; .NET Framework, Rules Engine, existing regular settings files, and package imports do not receive the regular-project default. `FUNCTIONS_INPROC_NET8_ENABLED` remains unchanged.
 
 Adding a .NET 10 custom code project to an existing Logic App also sets `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0` in that Logic App's `local.settings.json`, replacing an older value if present. Existing workflows and unrelated app settings are preserved.
 

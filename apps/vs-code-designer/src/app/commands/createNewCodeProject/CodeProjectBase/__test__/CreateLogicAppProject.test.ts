@@ -928,8 +928,8 @@ local.settings.json`
       [ProjectType.logicApp, 'net10.0', 'net10.0'],
       [ProjectType.rulesEngine, 'net10.0', undefined],
       [ProjectType.rulesEngine, undefined, undefined],
-      [ProjectType.codeful, 'net10.0', undefined],
-      [ProjectType.codeful, undefined, undefined],
+      [ProjectType.codeful, 'net10.0', 'net10.0'],
+      [ProjectType.codeful, undefined, 'net10.0'],
     ])('adds project type=%s framework=%s with custom-code version=%s', async (logicAppType, targetFramework, version) => {
       const options = {
         workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,

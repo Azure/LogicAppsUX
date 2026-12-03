@@ -230,6 +230,7 @@ describe('projectFilesConsistency', () => {
         [workflowAuthenticationMethodKey]: 'managedServiceIdentity',
         [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
         [workflowCodefulEnabledKey]: 'true',
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
       });
     });
 
@@ -568,10 +569,32 @@ describe('projectFilesConsistency', () => {
         ...codelessBaseline,
         [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
         [workflowCodefulEnabledKey]: 'true',
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
       });
     });
 
-    it('codeful: leaves an existing custom-code runtime setting unchanged', async () => {
+    it('codeful: repairs an existing custom-code runtime setting to Net 10', async () => {
+      mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
+      mockedIsCodeful.mockResolvedValue(true);
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          ...codelessBaseline,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [workflowCodefulEnabledKey]: 'true',
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net8,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath);
+
+      expect(changed).toBe(true);
+      expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+      });
+    });
+
+    it('codeful: preserves an existing Net 10 runtime setting', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedIsCodeful.mockResolvedValue(true);
       mockedGetLocalSettingsJson.mockResolvedValue({
