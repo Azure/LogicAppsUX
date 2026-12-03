@@ -14,7 +14,7 @@ import {
   updateWorkspaceFile,
 } from '../CreateLogicAppWorkspace';
 import { createLogicAppVsCodeContents } from '../CreateLogicAppVSCodeContents';
-import { ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext, IProjectWizardContext } from '@microsoft/vscode-extension-logic-apps';
 import { hostFileName } from '../../../../../constants';
@@ -212,6 +212,30 @@ describe('createLogicAppProject', () => {
     // These should NOT be called when logic app already exists
     expect(createLogicAppAndWorkflow).not.toHaveBeenCalled();
     expect(createLogicAppVsCodeContents).not.toHaveBeenCalled();
+    expect(createLocalConfigurationFiles).not.toHaveBeenCalled();
+  });
+
+  it('does not reinitialize an existing codeful logic app', async () => {
+    await fse.ensureDir(logicAppFolderPath);
+    await fse.writeFile(
+      path.join(logicAppFolderPath, 'TestLogicApp.csproj'),
+      '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="1.0.0"/></ItemGroup></Project>'
+    );
+    const settingsPath = path.join(logicAppFolderPath, 'local.settings.json');
+    await fse.writeJson(settingsPath, {
+      IsEncrypted: false,
+      Values: { WORKFLOW_CODEFUL_ENABLED: 'true' },
+    });
+    const originalSettings = await fse.readFile(settingsPath, 'utf8');
+
+    await createLogicAppProject(
+      mockContext,
+      { ...mockOptions, logicAppType: ProjectType.codeful, targetFramework: TargetFramework.Net10 },
+      workspaceRootFolder
+    );
+
+    expect(await fse.readFile(settingsPath, 'utf8')).toBe(originalSettings);
+    expect(createLogicAppAndWorkflow).not.toHaveBeenCalled();
     expect(createLocalConfigurationFiles).not.toHaveBeenCalled();
   });
 

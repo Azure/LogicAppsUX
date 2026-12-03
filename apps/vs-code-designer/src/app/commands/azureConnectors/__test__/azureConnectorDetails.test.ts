@@ -32,6 +32,10 @@ vi.mock('../../../utils/codeless/getAuthorizationToken', () => ({
   getAuthData: vi.fn(),
 }));
 
+vi.mock('../../../utils/services/VSCodeAzureSubscriptionProvider', () => ({
+  getAzureDevOpsFederatedCredentialConfig: vi.fn(),
+}));
+
 vi.mock('@microsoft/vscode-azext-utils', () => ({
   DialogResponses: {
     cancel: { title: 'Cancel' },
@@ -56,6 +60,7 @@ vi.mock('fs-extra', () => ({
 
 import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../../../utils/appSettings/localSettings';
 import { getAuthData } from '../../../utils/codeless/getAuthorizationToken';
+import { getAzureDevOpsFederatedCredentialConfig } from '../../../utils/services/VSCodeAzureSubscriptionProvider';
 import { createAzureWizard } from '../azureConnectorWizard';
 import { getAzureConnectorDetailsForLocalProject, invalidateAzureDetailsCache } from '../azureConnectorDetails';
 import { setConnectorSetupSkipped } from '../../../state/connectors';
@@ -75,6 +80,7 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     mockGlobalStateGet = vi.mocked(ext.context.globalState.get);
     mockGlobalStateUpdate = vi.mocked(ext.context.globalState.update);
     mockGlobalStateGet.mockReturnValue(undefined);
+    vi.mocked(getAzureDevOpsFederatedCredentialConfig).mockReturnValue(undefined);
   });
 
   it('defaults cancelled Azure connector discovery to disabled settings via globalState', async () => {
@@ -179,7 +185,7 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
         WORKFLOWS_LOCATION_NAME: 'westus',
       },
     } as any);
-    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token', account: { id: 'client-id.tenant-id' } } as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token', account: { id: 'client-id.home-tenant-id' } } as any);
 
     const details = await getAzureConnectorDetailsForLocalProject(context, projectPath);
 
@@ -191,6 +197,40 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
         subscriptionId: 'subscription-id',
         tenantId: 'tenant-id',
         clientId: 'client-id',
+      })
+    );
+  });
+
+  it('preserves the selected tenant and uses the configured WIF client ID for SDK sessions', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({
+      Values: {
+        [workflowSubscriptionIdKey]: 'subscription-id',
+        WORKFLOWS_TENANT_ID: 'selected-tenant-id',
+        WORKFLOWS_RESOURCE_GROUP_NAME: 'rg',
+        WORKFLOWS_LOCATION_NAME: 'westus',
+      },
+    } as any);
+    vi.mocked(getAzureDevOpsFederatedCredentialConfig).mockReturnValue({
+      serviceConnectionId: 'service-connection-id',
+      domain: 'wif-tenant-id',
+      clientId: 'wif-client-id',
+    });
+    vi.mocked(getAuthData).mockResolvedValue({
+      accessToken: 'wif-token',
+      account: { id: 'wif-tenant-id', label: 'wif-tenant-id' },
+      id: 'wif-tenant-id',
+      scopes: [],
+    });
+
+    const details = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(details).toEqual(
+      expect.objectContaining({
+        enabled: true,
+        accessToken: 'Bearer wif-token',
+        subscriptionId: 'subscription-id',
+        tenantId: 'selected-tenant-id',
+        clientId: 'wif-client-id',
       })
     );
   });
