@@ -1,6 +1,5 @@
 import {
   artifactsDirectory,
-  autoRuntimeDependenciesPathSettingKey,
   devContainerFolderName,
   builtinOperationSdksFolderName,
   funcIgnoreFileName,
@@ -9,13 +8,13 @@ import {
   jarFolderName,
   libDirectory,
   localSettingsFileName,
-  lspDirectory,
   rulesDirectory,
   schemasDirectory,
   testsDirectoryName,
   vscodeCommand,
   vscodeFolderName,
   workflowFileName,
+  CodefulSdkVersion,
 } from '../../../../constants';
 import { localize } from '../../../../localize';
 import { ext } from '../../../../extensionVariables';
@@ -43,7 +42,6 @@ import {
 } from '@microsoft/vscode-extension-logic-apps';
 import { createDevContainerContents, createLogicAppVsCodeContents } from './CreateLogicAppVSCodeContents';
 import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '../../../utils/cloudToLocalUtils';
-import { getGlobalSetting } from '../../../utils/vsCodeConfig/settings';
 import { addCustomCodeDotNetVersionSetting } from '../../../utils/appSettings/localSettings';
 import { createDataMapProject, dataMapperV3ViewType, forgetDataMapToOpen, rememberDataMapToOpen } from '../../../utils/dataMapperV3';
 
@@ -115,11 +113,14 @@ const getCodefulWorkflowTemplateFileName = (workflowType: WorkflowType): string 
   switch (workflowType) {
     case WorkflowType.statefulCodeful:
       return 'StatefulCodefulWorkflow';
+    case WorkflowType.statelessCodeful:
+      return 'StatelessCodefulWorkflow';
     case WorkflowType.agenticCodeful:
       return 'AgenticCodefulWorkflow';
     case WorkflowType.agentCodeful:
-    default:
       return 'AgentCodefulWorkflow';
+    default:
+      throw new Error(`Unsupported codeful workflow type: ${workflowType}`);
   }
 };
 
@@ -130,8 +131,6 @@ export const createCodefulWorkflowFile = async (
   workflowType: WorkflowType
 ) => {
   const workflowTemplateFileName = getCodefulWorkflowTemplateFileName(workflowType);
-  const targetDirectory = getGlobalSetting<string>(autoRuntimeDependenciesPathSettingKey);
-  const lspDirectoryPath = path.join(targetDirectory, lspDirectory);
 
   // Create the workflow-specific .cs file
   const capitalizedWorkflowName = (workflowName.charAt(0).toUpperCase() + workflowName.slice(1)).replace(/-/g, '_');
@@ -158,15 +157,12 @@ export const createCodefulWorkflowFile = async (
 
     // Create the .csproj file (only for first workflow)
     const templateProjPath = getAssetPath('CodefulProjectTemplate', 'CodefulProj');
-    const templateProjContent = await fse.readFile(templateProjPath, 'utf-8');
+    const templateProjContent = (await fse.readFile(templateProjPath, 'utf-8')).replace(
+      /<%= codefulSdkPackageVersion %>/g,
+      CodefulSdkVersion.WorkflowsSDK
+    );
     const csprojFilePath = path.join(logicAppFolderPath, `${logicAppName}.csproj`);
     await fse.writeFile(csprojFilePath, templateProjContent);
-
-    // Create nuget.config file (only for first workflow)
-    const templateNugetPath = getAssetPath('CodefulProjectTemplate', 'nuget');
-    const templateNugetContent = (await fse.readFile(templateNugetPath, 'utf-8')).replace(/<%= lspDirectory %>/g, `"${lspDirectoryPath}"`);
-    const nugetFilePath = path.join(logicAppFolderPath, 'nuget.config');
-    await fse.writeFile(nugetFilePath, templateNugetContent);
   }
 };
 
@@ -389,12 +385,6 @@ const validateSelectedProjects = async (
   if (uniqueFolders.size !== folders.length || overlappingFolders) {
     throw new Error('Selected project folders must be distinct and cannot collide with the workspace file.');
   }
-  if (selected.logicApp && options.logicAppType === ProjectType.codeful) {
-    const dependenciesPath = getGlobalSetting<string>(autoRuntimeDependenciesPathSettingKey);
-    if (typeof dependenciesPath !== 'string' || !path.isAbsolute(dependenciesPath)) {
-      throw new Error('Codeful generation requires a configured absolute runtime dependencies path.');
-    }
-  }
   if (!(await fse.stat(options.workspaceProjectPath.fsPath)).isDirectory()) {
     throw new Error('workspaceProjectPath must be an existing directory.');
   }
@@ -541,7 +531,7 @@ const createSelectedProjectsWorkspace = async (
       await createLogicAppAndWorkflow(normalized, logicAppFolderPath, context);
       const hostOptions = {
         ...normalized,
-        targetFramework: normalized.logicAppType === ProjectType.codeful ? TargetFramework.Net8 : normalized.targetFramework,
+        targetFramework: normalized.logicAppType === ProjectType.codeful ? TargetFramework.Net10 : normalized.targetFramework,
         logicAppType:
           normalized.logicAppType === ProjectType.logicApp && normalized.selectedProjects.customCode
             ? normalized.customCodeType
@@ -553,8 +543,14 @@ const createSelectedProjectsWorkspace = async (
       await createLibFolder(functionContext);
       if (normalized.selectedProjects.customCode) {
         await createRulesFiles(functionContext);
-        await addCustomCodeDotNetVersionSetting(context, logicAppFolderPath, normalized.customCodeType, normalized.targetFramework);
       }
+      await addCustomCodeDotNetVersionSetting(
+        context,
+        logicAppFolderPath,
+        normalized.selectedProjects.customCode ? normalized.customCodeType : normalized.logicAppType,
+        normalized.targetFramework,
+        true
+      );
     }
 
     if (normalized.selectedProjects.customCode) {
@@ -687,6 +683,10 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
     return;
   }
 
+  if (webviewProjectContext.logicAppType === ProjectType.codeful) {
+    webviewProjectContext.targetFramework = TargetFramework.Net10;
+  }
+
   await createWorkspaceFiles(fromPackage ? { ...webviewProjectContext, selectedProjects: undefined } : webviewProjectContext);
 
   // Create the workspace folder
@@ -702,7 +702,7 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
   mySubContext.functionFolderName = options.functionFolderName;
   mySubContext.functionAppName = options.functionName;
   mySubContext.functionAppNamespace = options.functionNamespace;
-  mySubContext.targetFramework = options.targetFramework;
+  mySubContext.targetFramework = webviewProjectContext.targetFramework;
   mySubContext.workspacePath = workspaceFolder;
 
   if (fromPackage) {
@@ -740,10 +740,13 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
       await createFunctionAppFilesStep.setup(mySubContext);
     }
 
-    // Records the .NET version used by the associated custom-code project (net8/net10.0) in the
-    // Logic App's own local.settings.json, at context.projectPath, the authoritative Logic App project
-    // directory. No-op for rulesEngine, codeful, standard, or NetFx.
-    await addCustomCodeDotNetVersionSetting(context, mySubContext.projectPath, mySubContext.projectType, mySubContext.targetFramework);
+    await addCustomCodeDotNetVersionSetting(
+      context,
+      mySubContext.projectPath,
+      mySubContext.projectType,
+      mySubContext.targetFramework,
+      true
+    );
 
     ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));
   }

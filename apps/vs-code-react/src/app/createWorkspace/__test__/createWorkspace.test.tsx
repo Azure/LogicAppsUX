@@ -282,7 +282,7 @@ describe('CreateWorkspace', () => {
             ...(selectedLabels.includes('Custom Code')
               ? {
                   customCodeType: ProjectType.customCode,
-                  targetFramework: TargetFramework.Net8,
+                  targetFramework: TargetFramework.Net10,
                   functionFolderName: 'functions',
                   functionNamespace: 'MyApp',
                   functionName: 'MyFunction',
@@ -605,14 +605,14 @@ describe('CreateWorkspace', () => {
       const framework = screen.getByRole('combobox', { name: '.NET version' });
       expect(framework).toHaveAccessibleName('.NET version');
       expect(screen.getByRole('radio', { name: 'Custom Code' })).toBeChecked();
-      expect(framework).toHaveValue(TargetFramework.Net8);
+      expect(framework).toHaveValue(TargetFramework.Net10);
       expect(framework).toBeEnabled();
       expect(
         within(framework)
           .getAllByRole('option')
           .map((option) => option.textContent)
-      ).toEqual(platform === Platform.windows ? ['.NET Framework', '.NET 8'] : ['.NET 8']);
-      expect(framework).toHaveAccessibleDescription('Use the latest .NET 8 for modern development and performance');
+      ).toEqual(platform === Platform.windows ? ['.NET Framework', '.NET 10'] : ['.NET 10']);
+      expect(framework).toHaveAccessibleDescription(/\.NET 10/);
       if (platform === Platform.windows) {
         expect(rules).toBeEnabled();
         expect(screen.getByRole('option', { name: '.NET Framework' })).toBeInTheDocument();
@@ -639,7 +639,7 @@ describe('CreateWorkspace', () => {
           expect(screen.getByText(description)).toBeInTheDocument();
         }
         fireEvent.click(screen.getByRole('radio', { name: 'Custom Code' }));
-        expect(screen.getByRole('combobox', { name: '.NET version' })).toHaveValue(TargetFramework.Net8);
+        expect(screen.getByRole('combobox', { name: '.NET version' })).toHaveValue(TargetFramework.Net10);
         expect(screen.getByRole('combobox', { name: '.NET version' })).toBeEnabled();
         expect(screen.getByRole('heading', { name: 'Configure Custom Code' })).toBeInTheDocument();
         expect(screen.getByRole('textbox', { name: 'Custom code folder name' })).toHaveValue('functions');
@@ -657,7 +657,7 @@ describe('CreateWorkspace', () => {
           command: ExtensionCommand.createWorkspace,
           data: expect.objectContaining({
             customCodeType: platform === Platform.windows ? ProjectType.rulesEngine : ProjectType.customCode,
-            targetFramework: platform === Platform.windows ? TargetFramework.NetFx : TargetFramework.Net8,
+            targetFramework: platform === Platform.windows ? TargetFramework.NetFx : TargetFramework.Net10,
           }),
         })
       );
@@ -975,6 +975,37 @@ describe('CreateWorkspace', () => {
         expect(mockPostMessage).toHaveBeenCalledWith(
           expect.objectContaining({
             command: ExtensionCommand.createLogicApp,
+          })
+        );
+      });
+    });
+
+    it('should use .NET 10 for codeful projects created by the Create Logic App flow', async () => {
+      renderWithStore(
+        {
+          flowType: 'createLogicApp',
+          currentStep: 1,
+          workspaceProjectPath: { fsPath: '/valid/path', path: '/valid/path' },
+          pathValidationResults: { '/valid/path': true },
+          workspaceName: 'my-ws',
+          logicAppType: ProjectType.codeful,
+          logicAppName: 'my-codeful-app',
+          workflowType: 'Stateful-Codeful',
+          workflowName: 'my-codeful-wf',
+          targetFramework: '',
+        },
+        <CreateLogicApp />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /create/i }));
+
+      await waitFor(() => {
+        expect(mockPostMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            command: ExtensionCommand.createLogicApp,
+            data: expect.objectContaining({
+              targetFramework: TargetFramework.Net10,
+            }),
           })
         );
       });

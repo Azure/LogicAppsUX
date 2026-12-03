@@ -34,11 +34,11 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as vscode from 'vscode';
 import { ensureWorkspace } from './app/commands/ensureWorkspace';
 import TelemetryReporter from '@vscode/extension-telemetry';
-import { createVSCodeAzureSubscriptionProvider } from './app/utils/services/VSCodeAzureSubscriptionProvider';
+import { createAzureSubscriptionProvider } from './app/utils/services/VSCodeAzureSubscriptionProvider';
 import { logExtensionSettings, logSubscriptions } from './app/utils/telemetry';
 import { registerAzureUtilsExtensionVariables } from '@microsoft/vscode-azext-azureutils';
 import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
-import { startLanguageServer } from './app/languageServer/languageServer';
+import { startLogicAppsLanguageClient } from './app/languageServer/languageClient';
 import { runPostExtractStepsFromCache } from './app/utils/cloudToLocalUtils';
 import { codefulProjectsExist } from './app/utils/codeful';
 import { logicAppDebugConfigProvider } from './app/utils/debug';
@@ -49,6 +49,7 @@ import { parameterizeAllConnections } from './app/commands/parameterizeConnectio
 import {
   getWorkspaceSetting,
   isManagedIdentityAuthEnabled,
+  isProjectConsistencyCheckEnabled,
   shouldParameterizeConnections,
   updateGlobalSetting,
 } from './app/utils/vsCodeConfig/settings';
@@ -88,8 +89,8 @@ export async function activate(context: vscode.ExtensionContext) {
   ext.telemetryReporter = new TelemetryReporter(telemetryString);
   context.subscriptions.push(ext.telemetryReporter);
 
-  ext.subscriptionProvider = createVSCodeAzureSubscriptionProvider();
   ext.outputChannel = createAzExtOutputChannel('Azure Logic Apps (Standard)', ext.prefix);
+  ext.subscriptionProvider = await createAzureSubscriptionProvider();
   registerDataMapperV3(context);
 
   registerUIExtensionVariables(ext);
@@ -130,22 +131,24 @@ export async function activate(context: vscode.ExtensionContext) {
         }
       });
 
-      const projectPaths = await getWorkspaceLogicAppRoots();
+      if (isProjectConsistencyCheckEnabled()) {
+        const projectPaths = await getWorkspaceLogicAppRoots();
 
-      activateContext.telemetry.properties.lastStep = 'ensureProjectFiles';
-      const ensureProjectFilesTasks = projectPaths.map(async (projectPath) => {
-        await callWithTelemetryAndErrorHandling('activate.ensureProjectFiles', async (actionContext: IActionContext) => {
-          actionContext.telemetry.properties.isActivationEvent = 'true';
-          await ensureProjectFiles(actionContext, projectPath);
+        activateContext.telemetry.properties.lastStep = 'ensureProjectFiles';
+        const ensureProjectFilesTasks = projectPaths.map(async (projectPath) => {
+          await callWithTelemetryAndErrorHandling('activate.ensureProjectFiles', async (actionContext: IActionContext) => {
+            actionContext.telemetry.properties.isActivationEvent = 'true';
+            await ensureProjectFiles(actionContext, projectPath);
+          });
         });
-      });
-      await Promise.all(ensureProjectFilesTasks);
+        await Promise.all(ensureProjectFilesTasks);
 
-      activateContext.telemetry.properties.lastStep = 'ensureVSCodeFiles';
-      callWithTelemetryAndErrorHandling('activate.ensureVSCodeFiles', async (actionContext: IActionContext) => {
-        actionContext.telemetry.properties.isActivationEvent = 'true';
-        await ensureVSCodeFiles(actionContext, projectPaths);
-      });
+        activateContext.telemetry.properties.lastStep = 'ensureVSCodeFiles';
+        callWithTelemetryAndErrorHandling('activate.ensureVSCodeFiles', async (actionContext: IActionContext) => {
+          actionContext.telemetry.properties.isActivationEvent = 'true';
+          await ensureVSCodeFiles(actionContext, projectPaths);
+        });
+      }
     }
 
     activateContext.telemetry.properties.lastStep = 'registerWorkspaceFolderChangeEvent';
@@ -216,10 +219,10 @@ export async function activate(context: vscode.ExtensionContext) {
           }
         });
 
-        runtimeContext.telemetry.properties.lastStep = 'startLanguageServer';
+        runtimeContext.telemetry.properties.lastStep = 'startLogicAppsLanguageClient';
         const hasCodefulProjects = await codefulProjectsExist();
         if (hasCodefulProjects && !runtimeInitializationCancelled) {
-          startLanguageServer();
+          startLogicAppsLanguageClient();
         }
       };
       if (shouldRequireStrictDependencyValidation()) {

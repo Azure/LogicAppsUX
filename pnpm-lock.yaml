@@ -141,13 +141,13 @@ importers:
         version: 4.6.0(vite@6.4.3(@types/node@24.7.2)(jiti@1.21.0)(less@4.2.0)(lightningcss@1.32.0)(terser@5.30.2)(yaml@2.8.3))
       '@vitest/coverage-istanbul':
         specifier: ^3.2.4
-        version: 3.2.4(vitest@3.2.6)
+        version: 3.2.4(vitest@3.2.6(@types/debug@4.1.12)(@types/node@24.7.2)(@vitest/ui@3.2.4)(happy-dom@20.9.0)(jiti@1.21.0)(jsdom@24.0.0)(less@4.2.0)(lightningcss@1.32.0)(terser@5.30.2)(yaml@2.8.3))
       '@vitest/ui':
         specifier: ^3.2.4
         version: 3.2.4(vitest@3.2.6)
       '@xyflow/system':
-        specifier: ^0.0.37
-        version: 0.0.37
+        specifier: ^0.0.69
+        version: 0.0.69
       D:
         specifier: ^1.0.0
         version: 1.0.0
@@ -389,6 +389,9 @@ importers:
       '@esbuild-plugins/node-globals-polyfill':
         specifier: ^0.2.3
         version: 0.2.3(esbuild@0.27.0)
+      '@microsoft/logic-apps-graph-layout':
+        specifier: workspace:*
+        version: link:../../libs/graph-layout
       '@types/lodash.isequal':
         specifier: ^4.5.8
         version: 4.5.8
@@ -398,6 +401,9 @@ importers:
       '@types/react-dom':
         specifier: 18.3.0
         version: 18.3.0
+      elkjs:
+        specifier: 0.8.2
+        version: 0.8.2
       rollup-plugin-polyfill-node:
         specifier: ^0.13.0
         version: 0.13.0(rollup@4.62.2)
@@ -572,8 +578,8 @@ importers:
         specifier: ^0.2.11
         version: 0.2.11(@azure/ms-rest-azure-env@2.0.0)(tslib@2.4.0)
       '@microsoft/vscode-azext-azureauth':
-        specifier: ^4.2.0
-        version: 4.2.1
+        specifier: ^5.1.1
+        version: 5.1.1
       '@microsoft/vscode-azext-azureutils':
         specifier: ^3.5.2
         version: 3.5.2(@azure/ms-rest-azure-env@2.0.0)(tslib@2.4.0)
@@ -869,7 +875,7 @@ importers:
         version: 18.3.0
       '@vitest/coverage-istanbul':
         specifier: ^3.2.4
-        version: 3.2.4(vitest@3.2.6)
+        version: 3.2.4(vitest@3.2.6(@types/debug@4.1.12)(@types/node@24.7.2)(@vitest/ui@3.2.4)(happy-dom@20.9.0)(jiti@1.21.0)(jsdom@26.1.0)(less@4.2.0)(lightningcss@1.32.0)(terser@5.30.2)(yaml@2.8.3))
       '@vitest/ui':
         specifier: ^3.2.4
         version: 3.2.4(vitest@3.2.6)
@@ -1092,8 +1098,8 @@ importers:
         specifier: 4.36.1
         version: 4.36.1(@tanstack/react-query@4.36.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@xyflow/react':
-        specifier: ^12.3.5
-        version: 12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^12.8.5
+        version: 12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       elkjs:
         specifier: 0.9.1
         version: 0.9.1
@@ -1180,8 +1186,8 @@ importers:
         specifier: 1.9.7
         version: 1.9.7(react-redux@8.0.2(@types/react-dom@18.3.0)(@types/react@18.3.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(redux@4.2.1))(react@18.3.1)
       '@xyflow/react':
-        specifier: ^12.3.5
-        version: 12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^12.8.5
+        version: 12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       fast-xml-parser:
         specifier: ^4.5.6
         version: 4.5.7
@@ -1239,7 +1245,7 @@ importers:
         version: 7.0.3
       css-loader:
         specifier: ^6.8.1
-        version: 6.10.0(webpack@5.96.1)
+        version: 6.10.0(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
       jsdom:
         specifier: ^24.1.3
         version: 24.1.3
@@ -1248,19 +1254,19 @@ importers:
         version: 4.2.0
       less-loader:
         specifier: 12.2.0
-        version: 12.2.0(less@4.2.0)(webpack@5.96.1)
+        version: 12.2.0(less@4.2.0)(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
       mini-css-extract-plugin:
         specifier: 2.9.2
-        version: 2.9.2(webpack@5.96.1)
+        version: 2.9.2(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
       monocart-coverage-reports:
         specifier: ^2.13.2
         version: 2.13.2
       style-loader:
         specifier: ^3.3.3
-        version: 3.3.4(webpack@5.96.1)
+        version: 3.3.4(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
       ts-loader:
         specifier: ^9.5.1
-        version: 9.6.2(loader-utils@3.2.1)(typescript@5.9.3)(webpack@5.96.1)
+        version: 9.6.2(loader-utils@3.2.1)(typescript@5.9.3)(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
       webpack:
         specifier: ^5.89.0
         version: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
@@ -1325,8 +1331,8 @@ importers:
         specifier: 4.36.1
         version: 4.36.1(@tanstack/react-query@4.36.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))
       '@xyflow/react':
-        specifier: ^12.3.5
-        version: 12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^12.8.5
+        version: 12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       elkjs:
         specifier: 0.8.2
         version: 0.8.2
@@ -1542,8 +1548,8 @@ importers:
         specifier: 4.36.1
         version: 4.36.1(@tanstack/react-query@4.36.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))
       '@xyflow/react':
-        specifier: ^12.3.5
-        version: 12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^12.8.5
+        version: 12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       dompurify:
         specifier: 3.4.12
         version: 3.4.12
@@ -1688,11 +1694,8 @@ importers:
         specifier: 4.36.1
         version: 4.36.1(@tanstack/react-query@4.36.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))
       '@xyflow/react':
-        specifier: ^12.3.5
-        version: 12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      elkjs:
-        specifier: 0.8.2
-        version: 0.8.2
+        specifier: ^12.8.5
+        version: 12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       file-saver:
         specifier: 2.0.5
         version: 2.0.5
@@ -1775,6 +1778,9 @@ importers:
       '@formatjs/intl':
         specifier: ^2.10.1
         version: 2.10.1(typescript@4.9.5)
+      '@microsoft/logic-apps-graph-layout':
+        specifier: workspace:*
+        version: link:../graph-layout
       '@types/file-saver':
         specifier: ^2.0.5
         version: 2.0.7
@@ -1794,6 +1800,15 @@ importers:
         specifier: ^1.0.2
         version: 1.0.2
 
+  libs/graph-layout:
+    devDependencies:
+      elkjs:
+        specifier: 0.8.2
+        version: 0.8.2
+      esbuild:
+        specifier: 0.25.5
+        version: 0.25.5
+
   libs/logic-apps-shared:
     dependencies:
       '@formatjs/intl':
@@ -1809,11 +1824,11 @@ importers:
         specifier: 4.36.1
         version: 4.36.1(@tanstack/react-query@4.36.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))
       '@xyflow/react':
-        specifier: ^12.3.5
-        version: 12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^12.8.5
+        version: 12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@xyflow/system':
-        specifier: ^0.0.37
-        version: 0.0.37
+        specifier: ^0.0.69
+        version: 0.0.69
       axios:
         specifier: 1.18.0
         version: 1.18.0(debug@4.4.3)
@@ -1868,8 +1883,8 @@ importers:
         specifier: 4.36.1
         version: 4.36.1(@tanstack/react-query@4.36.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))
       '@xyflow/react':
-        specifier: ^12.3.5
-        version: 12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^12.8.5
+        version: 12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       axios:
         specifier: 1.18.0
         version: 1.18.0(debug@4.4.3)
@@ -6222,8 +6237,9 @@ packages:
   '@microsoft/vscode-azext-azureappsettings@0.2.11':
     resolution: {integrity: sha1-2CkbOYn+he8YB4s2EAR2cMV0GRc=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureappsettings/-/vscode-azext-azureappsettings-0.2.11.tgz}
 
-  '@microsoft/vscode-azext-azureauth@4.2.1':
-    resolution: {integrity: sha1-PgbkUe+KD07UUH26CcoIiZDSmbM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureauth/-/vscode-azext-azureauth-4.2.1.tgz}
+  '@microsoft/vscode-azext-azureauth@5.1.1':
+    resolution: {integrity: sha1-dgO021nmWoLya7NQqNV88cDSisE=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureauth/-/vscode-azext-azureauth-5.1.1.tgz}
+    engines: {vscode: ^1.105.0}
 
   '@microsoft/vscode-azext-azureutils@3.5.2':
     resolution: {integrity: sha1-RmmmlNL+FoeL1W+PEH0Ug8QH9gM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/vscode-azext-azureutils/-/vscode-azext-azureutils-3.5.2.tgz}
@@ -6501,7 +6517,7 @@ packages:
     os: [android]
 
   '@rollup/rollup-android-arm64@4.52.5':
-    resolution: {integrity: sha1-JbmgHe72UYqUhDFWTJh7yyBSdPU=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-android-arm64/-/rollup-android-arm64-4.52.5.tgz}
+    resolution: {integrity: sha512-mQGfsIEFcu21mvqkEKKu2dYmtuSZOBMmAl5CFlPGLY94Vlcm+zWApK7F/eocsNzp8tKmbeBP8yXyAbx0XHsFNA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-android-arm64/-/rollup-android-arm64-4.52.5.tgz}
     cpu: [arm64]
     os: [android]
 
@@ -6511,7 +6527,7 @@ packages:
     os: [android]
 
   '@rollup/rollup-darwin-arm64@4.27.3':
-    resolution: {integrity: sha1-jHhuOI9+/w2DAVGp2PvwTAMbsH8=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-darwin-arm64/-/rollup-darwin-arm64-4.27.3.tgz}
+    resolution: {integrity: sha512-OuRysZ1Mt7wpWJ+aYKblVbJWtVn3Cy52h8nLuNSzTqSesYw1EuN6wKp5NW/4eSre3mp12gqFRXOKTcN3AI3LqA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-darwin-arm64/-/rollup-darwin-arm64-4.27.3.tgz}
     cpu: [arm64]
     os: [darwin]
 
@@ -6541,12 +6557,12 @@ packages:
     os: [darwin]
 
   '@rollup/rollup-freebsd-arm64@4.27.3':
-    resolution: {integrity: sha1-vLQRLLfmihLRSLA8vCHd5Ddy9Lw=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-freebsd-arm64/-/rollup-freebsd-arm64-4.27.3.tgz}
+    resolution: {integrity: sha512-58E0tIcwZ+12nK1WiLzHOD8I0d0kdrY/+o7yFVPRHuVGY3twBwzwDdTIBGRxLmyjciMYl1B/U515GJy+yn46qw==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-freebsd-arm64/-/rollup-freebsd-arm64-4.27.3.tgz}
     cpu: [arm64]
     os: [freebsd]
 
   '@rollup/rollup-freebsd-arm64@4.52.5':
-    resolution: {integrity: sha1-DnAnBUST80CbHyGaPqxe/RKO+Jk=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-freebsd-arm64/-/rollup-freebsd-arm64-4.52.5.tgz}
+    resolution: {integrity: sha512-QofO7i7JycsYOWxe0GFqhLmF6l1TqBswJMvICnRUjqCx8b47MTo46W8AoeQwiokAx3zVryVnxtBMcGcnX12LvA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-freebsd-arm64/-/rollup-freebsd-arm64-4.52.5.tgz}
     cpu: [arm64]
     os: [freebsd]
 
@@ -6556,7 +6572,7 @@ packages:
     os: [freebsd]
 
   '@rollup/rollup-freebsd-x64@4.27.3':
-    resolution: {integrity: sha1-x82faapDhHs32BnxLCrWM37CRfo=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-freebsd-x64/-/rollup-freebsd-x64-4.27.3.tgz}
+    resolution: {integrity: sha512-78fohrpcVwTLxg1ZzBMlwEimoAJmY6B+5TsyAZ3Vok7YabRBUvjYTsRXPTjGEvv/mfgVBepbW28OlMEz4w8wGA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-freebsd-x64/-/rollup-freebsd-x64-4.27.3.tgz}
     cpu: [x64]
     os: [freebsd]
 
@@ -6577,7 +6593,7 @@ packages:
     libc: [glibc]
 
   '@rollup/rollup-linux-arm-gnueabihf@4.52.5':
-    resolution: {integrity: sha1-qxtSLr5bfgbJlQTMOPbNi4CLpBw=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm-gnueabihf/-/rollup-linux-arm-gnueabihf-4.52.5.tgz}
+    resolution: {integrity: sha512-PsNAbcyv9CcecAUagQefwX8fQn9LQ4nZkpDboBOttmyffnInRy8R8dSg6hxxl2Re5QhHBf6FYIDhIj5v982ATQ==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm-gnueabihf/-/rollup-linux-arm-gnueabihf-4.52.5.tgz}
     cpu: [arm]
     os: [linux]
     libc: [glibc]
@@ -6595,7 +6611,7 @@ packages:
     libc: [musl]
 
   '@rollup/rollup-linux-arm-musleabihf@4.52.5':
-    resolution: {integrity: sha1-+Mwwtjjx7n49GOrCSvR+op2b6wA=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm-musleabihf/-/rollup-linux-arm-musleabihf-4.52.5.tgz}
+    resolution: {integrity: sha512-Fw4tysRutyQc/wwkmcyoqFtJhh0u31K+Q6jYjeicsGJJ7bbEq8LwPWV/w0cnzOqR2m694/Af6hpFayLJZkG2VQ==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm-musleabihf/-/rollup-linux-arm-musleabihf-4.52.5.tgz}
     cpu: [arm]
     os: [linux]
     libc: [musl]
@@ -6607,7 +6623,7 @@ packages:
     libc: [musl]
 
   '@rollup/rollup-linux-arm64-gnu@4.27.3':
-    resolution: {integrity: sha1-IEZVPpHYynM1mio7tHGCb7vcyaM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm64-gnu/-/rollup-linux-arm64-gnu-4.27.3.tgz}
+    resolution: {integrity: sha512-FPoJBLsPW2bDNWjSrwNuTPUt30VnfM8GPGRoLCYKZpPx0xiIEdFip3dH6CqgoT0RnoGXptaNziM0WlKgBc+OWQ==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm64-gnu/-/rollup-linux-arm64-gnu-4.27.3.tgz}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
@@ -6625,7 +6641,7 @@ packages:
     libc: [glibc]
 
   '@rollup/rollup-linux-arm64-musl@4.27.3':
-    resolution: {integrity: sha1-ij8F2651MQKuEKm8IWjHtrvupdo=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm64-musl/-/rollup-linux-arm64-musl-4.27.3.tgz}
+    resolution: {integrity: sha512-TKxiOvBorYq4sUpA0JT+Fkh+l+G9DScnG5Dqx7wiiqVMiRSkzTclP35pE6eQQYjP4Gc8yEkJGea6rz4qyWhp3g==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-arm64-musl/-/rollup-linux-arm64-musl-4.27.3.tgz}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
@@ -6643,7 +6659,7 @@ packages:
     libc: [musl]
 
   '@rollup/rollup-linux-loong64-gnu@4.52.5':
-    resolution: {integrity: sha1-duoDi1ScXGxfDQYpQmJ8QGZkLuI=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-loong64-gnu/-/rollup-linux-loong64-gnu-4.52.5.tgz}
+    resolution: {integrity: sha512-DkDk8pmXQV2wVrF6oq5tONK6UHLz/XcEVow4JTTerdeV1uqPeHxwcg7aFsfnSm9L+OO8WJsWotKM2JJPMWrQtA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-loong64-gnu/-/rollup-linux-loong64-gnu-4.52.5.tgz}
     cpu: [loong64]
     os: [linux]
     libc: [glibc]
@@ -6667,7 +6683,7 @@ packages:
     libc: [glibc]
 
   '@rollup/rollup-linux-ppc64-gnu@4.52.5':
-    resolution: {integrity: sha1-2aTD8KNJK8ePb9/oExrGHHNZzNU=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-ppc64-gnu/-/rollup-linux-ppc64-gnu-4.52.5.tgz}
+    resolution: {integrity: sha512-W/b9ZN/U9+hPQVvlGwjzi+Wy4xdoH2I8EjaCkMvzpI7wJUs8sWJ03Rq96jRnHkSrcHTpQe8h5Tg3ZzUPGauvAw==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-ppc64-gnu/-/rollup-linux-ppc64-gnu-4.52.5.tgz}
     cpu: [ppc64]
     os: [linux]
     libc: [glibc]
@@ -6691,7 +6707,7 @@ packages:
     libc: [glibc]
 
   '@rollup/rollup-linux-riscv64-gnu@4.52.5':
-    resolution: {integrity: sha1-h6sDPuvRqaHde2BQn2Mz7B+C2ZQ=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-riscv64-gnu/-/rollup-linux-riscv64-gnu-4.52.5.tgz}
+    resolution: {integrity: sha512-sjQLr9BW7R/ZiXnQiWPkErNfLMkkWIoCz7YMn27HldKsADEKa5WYdobaa1hmN6slu9oWQbB6/jFpJ+P2IkVrmw==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-riscv64-gnu/-/rollup-linux-riscv64-gnu-4.52.5.tgz}
     cpu: [riscv64]
     os: [linux]
     libc: [glibc]
@@ -6715,7 +6731,7 @@ packages:
     libc: [musl]
 
   '@rollup/rollup-linux-s390x-gnu@4.27.3':
-    resolution: {integrity: sha1-a5wE2EWTg2+ULOtN2QZEYz1f6HE=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-s390x-gnu/-/rollup-linux-s390x-gnu-4.27.3.tgz}
+    resolution: {integrity: sha512-d4wVu6SXij/jyiwPvI6C4KxdGzuZOvJ6y9VfrcleHTwo68fl8vZC5ZYHsCVPUi4tndCfMlFniWgwonQ5CUpQcA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-s390x-gnu/-/rollup-linux-s390x-gnu-4.27.3.tgz}
     cpu: [s390x]
     os: [linux]
     libc: [glibc]
@@ -6784,7 +6800,7 @@ packages:
     os: [openharmony]
 
   '@rollup/rollup-win32-arm64-msvc@4.27.3':
-    resolution: {integrity: sha1-Py25NHxd9eZien4S2TfOpSfWNSY=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-win32-arm64-msvc/-/rollup-win32-arm64-msvc-4.27.3.tgz}
+    resolution: {integrity: sha512-ogfbEVQgIZOz5WPWXF2HVb6En+kWzScuxJo/WdQTqEgeyGkaa2ui5sQav9Zkr7bnNCLK48uxmmK0TySm22eiuw==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-win32-arm64-msvc/-/rollup-win32-arm64-msvc-4.27.3.tgz}
     cpu: [arm64]
     os: [win32]
 
@@ -6799,12 +6815,12 @@ packages:
     os: [win32]
 
   '@rollup/rollup-win32-ia32-msvc@4.27.3':
-    resolution: {integrity: sha1-VPz5oTqY0/DkvmpLbii53KZ2UC8=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-win32-ia32-msvc/-/rollup-win32-ia32-msvc-4.27.3.tgz}
+    resolution: {integrity: sha512-ecE36ZBMLINqiTtSNQ1vzWc5pXLQHlf/oqGp/bSbi7iedcjcNb6QbCBNG73Euyy2C+l/fn8qKWEwxr+0SSfs3w==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-win32-ia32-msvc/-/rollup-win32-ia32-msvc-4.27.3.tgz}
     cpu: [ia32]
     os: [win32]
 
   '@rollup/rollup-win32-ia32-msvc@4.52.5':
-    resolution: {integrity: sha1-/HzUD0SDSnA8Hxw/6LzCfOR2zVA=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-win32-ia32-msvc/-/rollup-win32-ia32-msvc-4.52.5.tgz}
+    resolution: {integrity: sha512-Aufdpzp7DpOTULJCuvzqcItSGDH73pF3ko/f+ckJhxQyHtp67rHw3HMNxoIdDMUITJESNE6a8uh4Lo4SLouOUg==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-win32-ia32-msvc/-/rollup-win32-ia32-msvc-4.52.5.tgz}
     cpu: [ia32]
     os: [win32]
 
@@ -8173,17 +8189,14 @@ packages:
   '@xtuc/long@4.2.2':
     resolution: {integrity: sha1-0pHGpOl5ibXGHZrPOWrk/hM6cY0=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@xtuc/long/-/long-4.2.2.tgz}
 
-  '@xyflow/react@12.3.5':
-    resolution: {integrity: sha1-iMou/i3fEwC8Fxou95f3y0E4bKQ=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@xyflow/react/-/react-12.3.5.tgz}
+  '@xyflow/react@12.8.5':
+    resolution: {integrity: sha1-wB686zIcIkwkWOdAqVxut5MNlA8=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@xyflow/react/-/react-12.8.5.tgz}
     peerDependencies:
       react: 18.3.1
       react-dom: 18.3.1
 
-  '@xyflow/system@0.0.37':
-    resolution: {integrity: sha1-62Vr6KW2qinftFbOSFlFRDe0ejQ=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@xyflow/system/-/system-0.0.37.tgz}
-
-  '@xyflow/system@0.0.46':
-    resolution: {integrity: sha1-sKWRXVnA6lym0k4euQxaDX7aeGQ=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@xyflow/system/-/system-0.0.46.tgz}
+  '@xyflow/system@0.0.69':
+    resolution: {integrity: sha1-8ermF0DkaZ+uX7tYXVK1Hr3zRgU=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@xyflow/system/-/system-0.0.69.tgz}
 
   D@1.0.0:
     resolution: {integrity: sha1-w0ik4DT3KEe+USBvxTD8CJ6cwqk=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/D/-/D-1.0.0.tgz}
@@ -14698,7 +14711,7 @@ packages:
     os: [linux]
 
   sherif-linux-x64@0.8.4:
-    resolution: {integrity: sha1-rBcbztwl3WRWLSlaYF9iofb3PLA=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/sherif-linux-x64/-/sherif-linux-x64-0.8.4.tgz}
+    resolution: {integrity: sha512-S2BK9YLc12JMxg8ODIcceRW7Y4rmgrIEzUBOqp6NSeOz4Wq/34YdtimNRHzwrDOgjTpgUA/pt+TwPsGPXr+gNA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/sherif-linux-x64/-/sherif-linux-x64-0.8.4.tgz}
     cpu: [x64]
     os: [linux]
 
@@ -23545,11 +23558,12 @@ snapshots:
       - '@azure/ms-rest-azure-env'
       - tslib
 
-  '@microsoft/vscode-azext-azureauth@4.2.1':
+  '@microsoft/vscode-azext-azureauth@5.1.1':
     dependencies:
       '@azure/arm-resources-subscriptions': 2.1.0
-      '@azure/core-client': 1.10.0
-      '@azure/core-rest-pipeline': 1.22.0
+      '@azure/core-client': 1.10.1
+      '@azure/core-rest-pipeline': 1.22.2
+      '@azure/identity': 4.5.0
       '@azure/ms-rest-azure-env': 2.0.0
     transitivePeerDependencies:
       - supports-color
@@ -25455,7 +25469,23 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@vitest/coverage-istanbul@3.2.4(vitest@3.2.6)':
+  '@vitest/coverage-istanbul@3.2.4(vitest@3.2.6(@types/debug@4.1.12)(@types/node@24.7.2)(@vitest/ui@3.2.4)(happy-dom@20.9.0)(jiti@1.21.0)(jsdom@24.0.0)(less@4.2.0)(lightningcss@1.32.0)(terser@5.30.2)(yaml@2.8.3))':
+    dependencies:
+      '@istanbuljs/schema': 0.1.3
+      debug: 4.4.3(supports-color@8.1.1)
+      istanbul-lib-coverage: 3.2.2
+      istanbul-lib-instrument: 6.0.3
+      istanbul-lib-report: 3.0.1
+      istanbul-lib-source-maps: 5.0.6
+      istanbul-reports: 3.1.7
+      magicast: 0.3.5
+      test-exclude: 7.0.1
+      tinyrainbow: 2.0.0
+      vitest: 3.2.6(@types/debug@4.1.12)(@types/node@24.7.2)(@vitest/ui@3.2.4)(happy-dom@20.9.0)(jiti@1.21.0)(jsdom@24.0.0)(less@4.2.0)(lightningcss@1.32.0)(terser@5.30.2)(yaml@2.8.3)
+    transitivePeerDependencies:
+      - supports-color
+
+  '@vitest/coverage-istanbul@3.2.4(vitest@3.2.6(@types/debug@4.1.12)(@types/node@24.7.2)(@vitest/ui@3.2.4)(happy-dom@20.9.0)(jiti@1.21.0)(jsdom@26.1.0)(less@4.2.0)(lightningcss@1.32.0)(terser@5.30.2)(yaml@2.8.3))':
     dependencies:
       '@istanbuljs/schema': 0.1.3
       debug: 4.4.3(supports-color@8.1.1)
@@ -25802,17 +25832,17 @@ snapshots:
       '@webassemblyjs/ast': 1.12.1
       '@xtuc/long': 4.2.2
 
-  '@webpack-cli/configtest@2.1.1(webpack-cli@5.1.4)(webpack@5.96.1)':
+  '@webpack-cli/configtest@2.1.1(webpack-cli@5.1.4(webpack@5.96.1))(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))':
     dependencies:
       webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
       webpack-cli: 5.1.4(webpack@5.96.1)
 
-  '@webpack-cli/info@2.0.2(webpack-cli@5.1.4)(webpack@5.96.1)':
+  '@webpack-cli/info@2.0.2(webpack-cli@5.1.4(webpack@5.96.1))(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))':
     dependencies:
       webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
       webpack-cli: 5.1.4(webpack@5.96.1)
 
-  '@webpack-cli/serve@2.0.5(webpack-cli@5.1.4)(webpack@5.96.1)':
+  '@webpack-cli/serve@2.0.5(webpack-cli@5.1.4(webpack@5.96.1))(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))':
     dependencies:
       webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
       webpack-cli: 5.1.4(webpack@5.96.1)
@@ -25823,9 +25853,9 @@ snapshots:
 
   '@xtuc/long@4.2.2': {}
 
-  '@xyflow/react@12.3.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@xyflow/react@12.8.5(@types/react@18.3.0)(immer@9.0.21)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
-      '@xyflow/system': 0.0.46
+      '@xyflow/system': 0.0.69
       classcat: 5.0.4
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
@@ -25834,23 +25864,15 @@ snapshots:
       - '@types/react'
       - immer
 
-  '@xyflow/system@0.0.37':
+  '@xyflow/system@0.0.69':
     dependencies:
       '@types/d3-drag': 3.0.7
+      '@types/d3-interpolate': 3.0.4
       '@types/d3-selection': 3.0.10
       '@types/d3-transition': 3.0.8
       '@types/d3-zoom': 3.0.8
       d3-drag: 3.0.0
-      d3-selection: 3.0.0
-      d3-zoom: 3.0.0
-
-  '@xyflow/system@0.0.46':
-    dependencies:
-      '@types/d3-drag': 3.0.7
-      '@types/d3-selection': 3.0.10
-      '@types/d3-transition': 3.0.8
-      '@types/d3-zoom': 3.0.8
-      d3-drag: 3.0.0
+      d3-interpolate: 3.0.1
       d3-selection: 3.0.0
       d3-zoom: 3.0.0
 
@@ -27142,6 +27164,19 @@ snapshots:
     dependencies:
       hyphenate-style-name: 1.0.4
 
+  css-loader@6.10.0(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)):
+    dependencies:
+      icss-utils: 5.1.0(postcss@8.5.16)
+      postcss: 8.5.16
+      postcss-modules-extract-imports: 3.1.0(postcss@8.5.16)
+      postcss-modules-local-by-default: 4.2.0(postcss@8.5.16)
+      postcss-modules-scope: 3.2.1(postcss@8.5.16)
+      postcss-modules-values: 4.0.0(postcss@8.5.16)
+      postcss-value-parser: 4.2.0
+      semver: 7.7.2
+    optionalDependencies:
+      webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
+
   css-loader@6.10.0(webpack@5.96.1(esbuild@0.25.5)):
     dependencies:
       icss-utils: 5.1.0(postcss@8.5.16)
@@ -27154,19 +27189,6 @@ snapshots:
       semver: 7.7.2
     optionalDependencies:
       webpack: 5.96.1(esbuild@0.25.5)
-
-  css-loader@6.10.0(webpack@5.96.1):
-    dependencies:
-      icss-utils: 5.1.0(postcss@8.5.16)
-      postcss: 8.5.16
-      postcss-modules-extract-imports: 3.1.0(postcss@8.5.16)
-      postcss-modules-local-by-default: 4.2.0(postcss@8.5.16)
-      postcss-modules-scope: 3.2.1(postcss@8.5.16)
-      postcss-modules-values: 4.0.0(postcss@8.5.16)
-      postcss-value-parser: 4.2.0
-      semver: 7.7.2
-    optionalDependencies:
-      webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
 
   css-minimizer-webpack-plugin@5.0.1(clean-css@5.3.3)(esbuild@0.25.5)(lightningcss@1.32.0)(webpack@5.96.1(esbuild@0.25.5)):
     dependencies:
@@ -30401,7 +30423,7 @@ snapshots:
       fast-glob: 3.3.2
       yargs: 16.2.0
 
-  less-loader@12.2.0(less@4.2.0)(webpack@5.96.1):
+  less-loader@12.2.0(less@4.2.0)(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)):
     dependencies:
       less: 4.2.0
     optionalDependencies:
@@ -31486,17 +31508,17 @@ snapshots:
 
   min-indent@1.0.1: {}
 
+  mini-css-extract-plugin@2.9.2(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)):
+    dependencies:
+      schema-utils: 4.2.0
+      tapable: 2.2.1
+      webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
+
   mini-css-extract-plugin@2.9.2(webpack@5.96.1(esbuild@0.25.5)):
     dependencies:
       schema-utils: 4.2.0
       tapable: 2.2.1
       webpack: 5.96.1(esbuild@0.25.5)
-
-  mini-css-extract-plugin@2.9.2(webpack@5.96.1):
-    dependencies:
-      schema-utils: 4.2.0
-      tapable: 2.2.1
-      webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
 
   minimalistic-assert@1.0.1: {}
 
@@ -34342,7 +34364,7 @@ snapshots:
     dependencies:
       boundary: 2.0.0
 
-  style-loader@3.3.4(webpack@5.96.1):
+  style-loader@3.3.4(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)):
     dependencies:
       webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
 
@@ -34504,6 +34526,17 @@ snapshots:
       ansi-escapes: 7.0.0
       supports-hyperlinks: 3.2.0
 
+  terser-webpack-plugin@5.3.10(esbuild@0.25.5)(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)):
+    dependencies:
+      '@jridgewell/trace-mapping': 0.3.31
+      jest-worker: 27.5.1
+      schema-utils: 3.3.0
+      serialize-javascript: 6.0.2
+      terser: 5.30.2
+      webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
+    optionalDependencies:
+      esbuild: 0.25.5
+
   terser-webpack-plugin@5.3.10(esbuild@0.25.5)(webpack@5.96.1(esbuild@0.25.5)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
@@ -34512,17 +34545,6 @@ snapshots:
       serialize-javascript: 6.0.2
       terser: 5.30.2
       webpack: 5.96.1(esbuild@0.25.5)
-    optionalDependencies:
-      esbuild: 0.25.5
-
-  terser-webpack-plugin@5.3.10(esbuild@0.25.5)(webpack@5.96.1):
-    dependencies:
-      '@jridgewell/trace-mapping': 0.3.31
-      jest-worker: 27.5.1
-      schema-utils: 3.3.0
-      serialize-javascript: 6.0.2
-      terser: 5.30.2
-      webpack: 5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)
     optionalDependencies:
       esbuild: 0.25.5
 
@@ -34731,7 +34753,7 @@ snapshots:
 
   ts-interface-checker@0.1.13: {}
 
-  ts-loader@9.6.2(loader-utils@3.2.1)(typescript@5.9.3)(webpack@5.96.1):
+  ts-loader@9.6.2(loader-utils@3.2.1)(typescript@5.9.3)(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4)):
     dependencies:
       chalk: 4.1.2
       picomatch: 4.0.5
@@ -35532,9 +35554,9 @@ snapshots:
   webpack-cli@5.1.4(webpack@5.96.1):
     dependencies:
       '@discoveryjs/json-ext': 0.5.7
-      '@webpack-cli/configtest': 2.1.1(webpack-cli@5.1.4)(webpack@5.96.1)
-      '@webpack-cli/info': 2.0.2(webpack-cli@5.1.4)(webpack@5.96.1)
-      '@webpack-cli/serve': 2.0.5(webpack-cli@5.1.4)(webpack@5.96.1)
+      '@webpack-cli/configtest': 2.1.1(webpack-cli@5.1.4(webpack@5.96.1))(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
+      '@webpack-cli/info': 2.0.2(webpack-cli@5.1.4(webpack@5.96.1))(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
+      '@webpack-cli/serve': 2.0.5(webpack-cli@5.1.4(webpack@5.96.1))(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
       colorette: 2.0.20
       commander: 10.0.1
       cross-spawn: 7.0.6
@@ -35663,7 +35685,7 @@ snapshots:
       neo-async: 2.6.2
       schema-utils: 3.3.0
       tapable: 2.2.1
-      terser-webpack-plugin: 5.3.10(esbuild@0.25.5)(webpack@5.96.1)
+      terser-webpack-plugin: 5.3.10(esbuild@0.25.5)(webpack@5.96.1(esbuild@0.25.5)(webpack-cli@5.1.4))
       watchpack: 2.4.1
       webpack-sources: 3.2.3
     optionalDependencies:

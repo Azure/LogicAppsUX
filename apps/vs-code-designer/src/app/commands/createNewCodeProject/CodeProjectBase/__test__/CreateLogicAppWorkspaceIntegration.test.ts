@@ -8,8 +8,7 @@ import * as path from 'path';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { OpenBehavior, ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-apps';
-import { devContainerFolderName, devContainerFileName } from '../../../../../constants';
-import * as vscodeConfig from '../../../../utils/vsCodeConfig/settings';
+import { CodefulSdkVersion, devContainerFolderName, devContainerFileName } from '../../../../../constants';
 import { binariesExistSync } from '../../../../utils/binaries';
 import * as dataMapperV3 from '../../../../utils/dataMapperV3';
 import { BtmSerializer } from '../../../../../../../../libs/data-mapper-v3/src/schema/btmSerializer';
@@ -31,7 +30,6 @@ vi.mock('../../../../utils/binaries', () => ({
   binariesExist: vi.fn().mockReturnValue(true),
 }));
 
-// Import fs-extra after unmocking
 import * as fse from 'fs-extra';
 import * as CreateLogicAppWorkspaceModule from '../CreateLogicAppWorkspace';
 
@@ -265,7 +263,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         expect(workflow.definition.actions).toEqual({});
         expect(workflow.definition.triggers.When_a_HTTP_request_is_received).toMatchObject({ type: 'Request', kind: 'Http' });
         const settings = await fse.readJson(path.join(root, 'Orders', 'local.settings.json'));
-        expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(customCode ? TargetFramework.Net8 : undefined);
+        expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(customCode ? TargetFramework.Net8 : TargetFramework.Net10);
         expect(settings.Values.APP_KIND).toBe('workflowapp');
         expect(await fse.pathExists(path.join(root, 'Orders', '.vscode', 'tasks.json'))).toBe(true);
       }
@@ -558,9 +556,8 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect((await fse.readJson(getWorkspaceFilePath(options.workspaceName))).folders).toEqual([{ name: 'data-map', path: './data-map' }]);
     });
 
-    it.each([false, true])('keeps codeful tasks on net8 independently of net472 Custom Code: customCode=%s', async (customCode) => {
+    it.each([false, true])('keeps codeful tasks on .NET 10 independently of net472 Custom Code: customCode=%s', async (customCode) => {
       vi.mocked(binariesExistSync).mockReturnValue(true);
-      vi.spyOn(vscodeConfig, 'getGlobalSetting').mockReturnValue(tempDir);
       const options = {
         ...makeOptions({ logicApp: true, customCode, dataMap: false }),
         logicAppType: ProjectType.codeful,
@@ -572,7 +569,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       const tasks = await fse.readJson(path.join(root, 'Orders', '.vscode', 'tasks.json'));
       expect(tasks.tasks.find((task: { label: string }) => task.label === 'func: host start')).toMatchObject({
         dependsOn: 'build',
-        options: { cwd: `\${workspaceFolder}/bin/Debug/${TargetFramework.Net8}` },
+        options: { cwd: `\${workspaceFolder}/bin/Debug/${TargetFramework.Net10}` },
       });
       expect(JSON.stringify(tasks)).not.toContain('net472');
       if (customCode) {
@@ -583,7 +580,6 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
     });
 
     it('creates a codeful Stateful project from the existing templates in its separate folder', async () => {
-      vi.spyOn(vscodeConfig, 'getGlobalSetting').mockReturnValue(tempDir);
       const options = {
         ...makeOptions({ logicApp: true, customCode: false, dataMap: true }),
         logicAppType: ProjectType.codeful,
@@ -596,9 +592,14 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(workflow).toContain('namespace Orders');
       expect(workflow).toContain('public class ReceiveOrder : IWorkflowProvider');
       expect(workflow).toContain('WorkflowFactory.CreateStatefulWorkflow("ReceiveOrder", workflow)');
-      expect(await fse.pathExists(path.join(appRoot, 'Orders.csproj'))).toBe(true);
+      const csproj = await fse.readFile(path.join(appRoot, 'Orders.csproj'), 'utf8');
+      expect(csproj).toContain('<TargetFramework>net10.0</TargetFramework>');
+      expect(csproj).toContain(`<PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="${CodefulSdkVersion.WorkflowsSDK}"/>`);
+      expect(csproj).not.toContain('<%= codefulSdkPackageVersion %>');
+      const settings = await fse.readJson(path.join(appRoot, 'local.settings.json'));
+      expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(TargetFramework.Net10);
       expect(await fse.pathExists(path.join(appRoot, 'Program.cs'))).toBe(true);
-      expect(await fse.pathExists(path.join(appRoot, 'nuget.config'))).toBe(true);
+      expect(await fse.pathExists(path.join(appRoot, 'nuget.config'))).toBe(false);
       expect(await fse.pathExists(path.join(appRoot, 'ReceiveOrder', 'workflow.json'))).toBe(false);
     });
   });
@@ -813,6 +814,70 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
   });
 
   describe('Full Workspace Creation Integration', () => {
+    it.each([
+      [ProjectType.logicApp, undefined, 'Stateful', 'net10.0'],
+      [ProjectType.logicApp, 'net8', 'Stateless', 'net10.0'],
+      [ProjectType.logicApp, 'net10.0', 'Stateful', 'net10.0'],
+      [ProjectType.rulesEngine, 'net10.0', 'Stateful', undefined],
+      [ProjectType.rulesEngine, undefined, 'Stateful', undefined],
+      [ProjectType.codeful, 'net10.0', WorkflowType.statefulCodeful, 'net10.0'],
+      [ProjectType.codeful, undefined, WorkflowType.statefulCodeful, 'net10.0'],
+    ])('scaffolds type=%s framework=%s workflow=%s with version=%s', async (logicAppType, targetFramework, workflowType, version) => {
+      const options = {
+        workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,
+        workspaceName: 'SettingsWorkspace',
+        logicAppName: 'SettingsApp',
+        logicAppType,
+        workflowName: 'SettingsWorkflow',
+        workflowType,
+        functionFolderName: 'Functions',
+        functionName: 'TestFunction',
+        functionNamespace: 'TestNamespace',
+        targetFramework,
+      } as IWebviewProjectContext;
+
+      await createLogicAppWorkspace(mockContext, options, false);
+
+      const appPath = getLogicAppFolderPath(options.workspaceName, options.logicAppName);
+      const settings = await fse.readJson(path.join(appPath, 'local.settings.json'));
+      expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(version);
+      expect(settings.Values.FUNCTIONS_INPROC_NET8_ENABLED).toBe('1');
+      expect(settings.Values.AzureWebJobsStorage).toBe('UseDevelopmentStorage=true');
+      expect(settings.IsEncrypted).toBe(false);
+
+      if (logicAppType === ProjectType.codeful) {
+        const csproj = await fse.readFile(path.join(appPath, `${options.logicAppName}.csproj`), 'utf8');
+        expect(options.targetFramework).toBe(TargetFramework.Net10);
+        expect(csproj).toContain('<TargetFramework>net10.0</TargetFramework>');
+        expect(csproj).toContain('<PackageReference Include="Microsoft.Azure.Functions.Worker" Version="2.51.0" />');
+        expect(csproj).toContain('<PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.0.7" />');
+        expect(csproj).not.toContain('Microsoft.Azure.Functions.Worker.Core');
+        expect(csproj).toContain(`<PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="${CodefulSdkVersion.WorkflowsSDK}"/>`);
+        expect(csproj).not.toContain('<%= codefulSdkPackageVersion %>');
+      }
+    });
+
+    it('defaults a new regular workspace without a framework selection to .NET 10 custom code', async () => {
+      const options = {
+        workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,
+        workspaceName: 'RegularDefaultWorkspace',
+        logicAppName: 'RegularDefaultApp',
+        logicAppType: ProjectType.logicApp,
+        workflowName: 'DefaultWorkflow',
+        workflowType: 'Stateful',
+      } as IWebviewProjectContext;
+
+      await createLogicAppWorkspace(mockContext, options, false);
+
+      const appPath = getLogicAppFolderPath(options.workspaceName, options.logicAppName);
+      const settings = await fse.readJson(path.join(appPath, 'local.settings.json'));
+      expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+      expect(settings.IsEncrypted).toBe(false);
+      expect(settings.Values.FUNCTIONS_WORKER_RUNTIME).toBe('dotnet');
+      expect(settings.Values.FUNCTIONS_INPROC_NET8_ENABLED).toBe('1');
+      expect(await fse.pathExists(path.join(appPath, options.workflowName, 'workflow.json'))).toBe(true);
+    });
+
     it('should create complete workspace for standard logic app', async () => {
       const options: IWebviewProjectContext = {
         workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,

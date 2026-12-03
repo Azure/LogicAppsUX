@@ -77,6 +77,18 @@ describe('real shared canvas handles', () => {
     expect(getByTestId('handle-target')).toHaveAttribute('data-port-hit-surface', 'card');
   });
 
+  it.each([
+    { label: 'an editable shared', shared: true, readOnly: false, contained: false, interactive: true },
+    { label: 'a read-only shared', shared: true, readOnly: true, contained: false, interactive: false },
+    { label: 'a contained shared', shared: true, readOnly: false, contained: true, interactive: false },
+    { label: 'a legacy', shared: false, readOnly: false, contained: false, interactive: false },
+  ])('marks hover feedback only on $label source that can start a connection', ({ shared, readOnly, contained, interactive }) => {
+    state.shared = shared;
+    state.readOnly = readOnly;
+    const { getByTestId } = render(<EdgeDrawSourceHandle contained={contained} />);
+    expect(getByTestId('handle-source').getAttribute('data-port-interactive')).toBe(interactive ? 'true' : null);
+  });
+
   it('keeps structural default ports invisible and nonconnectable', () => {
     state.shared = true;
     const { container, getByTestId } = render(<DefaultHandle type="source" />);
@@ -135,5 +147,23 @@ describe('real shared canvas handles', () => {
     const { getByTestId } = render(<DefaultHandle type="source" id="actual-lane-identity" contained />);
     expect(getByTestId('handle-source')).toHaveAttribute('id', 'actual-lane-identity');
     expect(getByTestId('handle-source')).toHaveAttribute('data-connectable', 'false');
+  });
+
+  it('lays shared continuation handles on the horizontal axis for rightward branch progression', () => {
+    state.shared = true;
+    const { getAllByTestId } = render(
+      <>
+        <DefaultHandle type="target" axis="horizontal" />
+        <DefaultHandle type="source" axis="horizontal" />
+        <EdgeDrawTargetHandle axis="horizontal" />
+        <EdgeDrawSourceHandle axis="horizontal" />
+      </>
+    );
+    for (const handle of getAllByTestId('handle-target')) {
+      expect(handle).toHaveAttribute('data-position', 'left');
+    }
+    for (const handle of getAllByTestId('handle-source')) {
+      expect(handle).toHaveAttribute('data-position', 'right');
+    }
   });
 });

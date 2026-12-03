@@ -1,4 +1,4 @@
-import { makeStyles } from '@fluentui/react-components';
+import { makeStyles, shorthands, tokens } from '@fluentui/react-components';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
 import type { CSSProperties } from 'react';
 
@@ -30,6 +30,22 @@ export const useHandleStyles = makeStyles({
   bottom: {
     visibility: 'hidden',
     transform: 'translate(-50%, 0%)',
+  },
+
+  left: {
+    transform: 'translate(0%, -50%)',
+    left: '0px',
+    width: '100%',
+    height: '100%',
+    borderRadius: '2px',
+    background: 'transparent',
+    boxSizing: 'border-box',
+    zIndex: '2',
+  },
+
+  right: {
+    visibility: 'hidden',
+    transform: 'translate(0%, -50%)',
   },
 
   edgeDrawStart: {
@@ -65,6 +81,10 @@ export const useHandleStyles = makeStyles({
     bottom: `${nodeMetrics.handle.edgeOffset}px`,
     transform: 'translateX(-50%)',
   },
+  sharedSourceHorizontal: {
+    right: `${nodeMetrics.handle.edgeOffset}px`,
+    transform: 'translateY(-50%)',
+  },
   inputDot: {
     position: 'absolute',
     top: `${nodeMetrics.handle.edgeOffset}px`,
@@ -72,12 +92,50 @@ export const useHandleStyles = makeStyles({
     transform: 'translateX(-50%)',
     pointerEvents: 'none',
   },
+  inputDotHorizontal: {
+    position: 'absolute',
+    left: `${nodeMetrics.handle.edgeOffset}px`,
+    top: '50%',
+    transform: 'translateY(-50%)',
+    pointerEvents: 'none',
+  },
   dot: { pointerEvents: 'none' },
+  /**
+   * The visible dot is pointer-transparent so React Flow owns the drag; its own `:hover` therefore never
+   * fires. The port drives the dot's feedback instead: brand fill and a focus-style ring, with no size or
+   * position change so connection geometry is unaffected. `.connectingfrom` keeps it lit during the drag.
+   */
+  sharedSourceInteractive: {
+    cursor: 'crosshair',
+    '&:hover > *, &:focus-visible > *, &.connectingfrom > *': {
+      ...shorthands.borderColor(tokens.colorBrandStroke1),
+      backgroundColor: tokens.colorBrandBackground,
+      boxShadow: `0 0 0 3px ${tokens.colorBrandBackground2}`,
+    },
+    '@media (forced-colors: active)': {
+      '&:hover > *, &:focus-visible > *, &.connectingfrom > *': {
+        ...shorthands.borderColor('Highlight'),
+        backgroundColor: 'Highlight',
+        boxShadow: 'none',
+      },
+    },
+  },
+  /** Selected-node source port, matching legacy's selection tint without the hover ring. */
+  sharedSourceHighlighted: {
+    '& > *': { ...shorthands.borderColor(tokens.colorBrandStroke1) },
+  },
   merge: {
     position: 'absolute',
     left: '50%',
     bottom: `${-nodeMetrics.mergePoint.size / 2}px`,
     transform: 'translateX(-50%)',
     zIndex: 3,
+    '&[data-merge-add-source]': { pointerEvents: 'auto' },
+  },
+  mergeHorizontal: {
+    left: 'auto',
+    right: `${-nodeMetrics.mergePoint.size / 2}px`,
+    bottom: '50%',
+    transform: 'translateY(50%)',
   },
 });

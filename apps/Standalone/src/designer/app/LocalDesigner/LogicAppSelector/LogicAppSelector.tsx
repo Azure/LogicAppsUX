@@ -45,6 +45,7 @@ const fileOptions = [
   { key: 'AllScopeNodes.json', text: 'All Scope Nodes' },
   { key: 'Conditionals.json', text: 'Conditionals' },
   { key: 'MoreComplex.json', text: 'Conditionals (Complex)' },
+  { key: 'ConditionalsLongTokens.json', text: 'Conditionals (Long Tokens)' },
   // { key: 'ComplexConditionals.json', text: 'Conditionals (Complex)' },
   { key: 'Switch.json', text: 'Switch' },
   { key: 'simpleScoped.json', text: 'Scope' },

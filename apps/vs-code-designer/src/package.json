@@ -6,7 +6,7 @@
   "repository": "https://github.com/Azure/LogicAppsUX",
   "main": "main.js",
   "engines": {
-    "vscode": "^1.104.0"
+    "vscode": "^1.105.0"
   },
   "contributes": {
     "customEditors": [
@@ -1066,16 +1066,6 @@
             "type": "boolean",
             "description": "Enable to use SMB deployment for hybrid logic apps.",
             "default": false
-          },
-          "azureLogicAppsStandard.languageServerDLLPath": {
-            "type": "string",
-            "default": "",
-            "markdownDescription": "Absolute path to the server DLL."
-          },
-          "azureLogicAppsStandard.languageServerNupkgPath": {
-            "type": "string",
-            "default": "",
-            "markdownDescription": "Absolute path to the .nupkg file."
           },
           "azureLogicAppsStandard.useExperimentalExtensionBundle": {
             "type": "boolean",

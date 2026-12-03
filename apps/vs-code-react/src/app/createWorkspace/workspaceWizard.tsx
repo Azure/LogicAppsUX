@@ -74,7 +74,7 @@ export const WorkspaceWizard = () => {
       ? state.workflowType
       : WorkflowType.stateful,
     customCodeType: ProjectType.customCode,
-    targetFramework: TargetFramework.Net8,
+    targetFramework: TargetFramework.Net10,
     functionFolderName: state.functionFolderName || 'custom-code',
     functionNamespace: state.functionNamespace || 'Contoso.Functions',
     functionName: state.functionName || 'Run',
@@ -122,7 +122,7 @@ export const WorkspaceWizard = () => {
     ...(platform === Platform.windows
       ? [{ value: TargetFramework.NetFx, label: legacy.DOTNET_FRAMEWORK_OPTION, description: legacy.DOTNET_FRAMEWORK_DESCRIPTION }]
       : []),
-    { value: TargetFramework.Net8, label: legacy.DOTNET_8, description: legacy.DOTNET_8_DESCRIPTION },
+    { value: TargetFramework.Net10, label: legacy.DOTNET_10, description: legacy.DOTNET_10_DESCRIPTION },
   ];
   const selectedTargetFramework = targetFrameworkOptions.find((option) => option.value === form.targetFramework);
 
@@ -607,7 +607,7 @@ export const WorkspaceWizard = () => {
                             updateForm('customCodeType', option.value);
                             updateForm(
                               'targetFramework',
-                              option.value === ProjectType.rulesEngine ? TargetFramework.NetFx : TargetFramework.Net8
+                              option.value === ProjectType.rulesEngine ? TargetFramework.NetFx : TargetFramework.Net10
                             );
                           }}
                         />

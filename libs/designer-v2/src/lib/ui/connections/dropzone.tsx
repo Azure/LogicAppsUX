@@ -1,5 +1,5 @@
 /* eslint-disable react/display-name */
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { useIntl } from 'react-intl';
@@ -28,11 +28,17 @@ import { setEdgeContextMenuData } from '../../core/state/designerView/designerVi
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { useIsDraggingNode } from '../../core/hooks/useIsDraggingNode';
 import { DropTarget } from './dropTarget';
-import { useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
-import { EdgePillButton, NodeAddButton, NodeLine } from '@microsoft/designer-ui-v2';
+import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
+import { designerUiTokens, EdgePillButton, NodeAddButton, NodeLine } from '@microsoft/designer-ui-v2';
+import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
 import { AddFilled } from '@fluentui/react-icons';
 import { terminalConnectionLength, useConnectionStyles } from './connections.styles';
-import { Tooltip } from '@fluentui/react-components';
+import { mergeClasses, Tooltip } from '@fluentui/react-components';
+import type { PositioningShorthand } from '@fluentui/react-components';
+import { MergeHoverContext } from './mergeHover';
+
+// Side placement keeps the label off the vertical flow axis so it does not cover the upstream card.
+const sideTooltipPositioning: PositioningShorthand = { position: 'after', fallbackPositions: ['before', 'below', 'above'] };
 
 export interface DropZoneProps {
   graphId: string;
@@ -42,21 +48,46 @@ export interface DropZoneProps {
   tabIndex?: number;
   isRevealed?: boolean;
   sharedPresentation?: boolean;
+  axis?: 'vertical' | 'horizontal';
+  /** The canonical source-side Add; sibling controls on a fan-out must not also reveal. */
+  followsMerge?: boolean;
 }
 
 export const DropZone: React.FC<DropZoneProps> = memo(
-  ({ graphId, parentId, childId, isLeaf = false, tabIndex = 0, isRevealed, sharedPresentation }) => {
+  ({
+    graphId,
+    parentId,
+    childId,
+    isLeaf = false,
+    tabIndex = 0,
+    isRevealed,
+    sharedPresentation,
+    axis = 'vertical',
+    followsMerge = false,
+  }) => {
     const intl = useIntl();
     const dispatch = useDispatch<AppDispatch>();
     const isA2AWorkflow = useIsA2AWorkflow();
     const enabled = useSharedNodeUi();
     const shared = sharedPresentation ?? enabled;
+    const horizontal = shared && axis === 'horizontal';
     const readOnly = useReadOnly();
+    const monitoring = useMonitoringView();
+    // Shared presentation treats a monitoring canvas as locked even if a host leaves readOnly false, so the
+    // pill, terminal add, paste and drop paths can never mutate a run view. Legacy keeps its readOnly-only gate.
+    const locked = shared && (readOnly || monitoring);
+    // Editable shared edges keep the insert '+' on screen at rest, matching the legacy affordance; locked
+    // canvases keep the hidden pill so they never advertise an edit they cannot perform.
+    const restingVisibility = locked ? 'hidden' : 'visible';
     const styles = useConnectionStyles();
     const [hovered, setHovered] = useState(false);
     const [focused, setFocused] = useState(false);
     const terminal = isRevealed === undefined;
-    const revealed = terminal || isRevealed || hovered || focused;
+    const hoveredMerge = useContext(MergeHoverContext);
+    const activeFromMerge = shared && !locked && followsMerge && hoveredMerge !== undefined && hoveredMerge === parentId;
+    const revealed = terminal || (!locked && (isRevealed || hovered || focused || activeFromMerge));
+    const terminalControlSize = Math.max(nodeMetrics.actionAdd.buttonWidth, nodeMetrics.actionAdd.buttonHeight);
+    const controlSize = terminal ? terminalControlSize : nodeMetrics.edgeControl.hitTargetSize;
 
     const nodeMetadata = useNodeMetadata(removeIdTag(parentId ?? ''));
     const terminalVariant =
@@ -144,7 +175,7 @@ export const DropZone: React.FC<DropZoneProps> = memo(
     const hotkeyRef = useHotkeys(
       ['meta+v', 'ctrl+v'],
       async () => {
-        if (preventDropItemInA2A || (shared && readOnly)) {
+        if (preventDropItemInA2A || locked) {
           return;
         }
         const copiedNode = await retrieveClipboardData();
@@ -196,8 +227,11 @@ export const DropZone: React.FC<DropZoneProps> = memo(
             }
           );
 
+    const buttonId = normalizeAutomationId(
+      `msla-edge-button-${replaceWhiteSpaceWithUnderscore(parentName)}-${replaceWhiteSpaceWithUnderscore(childName) || 'undefined'}`
+    );
     const openMenu = useCallback(() => {
-      if (shared && readOnly) {
+      if (locked) {
         return;
       }
       const rect = buttonRef.current?.getBoundingClientRect();
@@ -207,13 +241,14 @@ export const DropZone: React.FC<DropZoneProps> = memo(
           parentId,
           childId,
           isLeaf,
+          ...(shared && { focusReturnElementId: buttonId }),
           location: {
             x: (rect?.left ?? 0) + (rect?.width ?? 0),
             y: (rect?.top ?? 0) + (rect?.height ?? 0) / 2,
           },
         })
       );
-    }, [dispatch, graphId, parentId, childId, isLeaf, shared, readOnly]);
+    }, [dispatch, graphId, parentId, childId, isLeaf, locked, shared, buttonId]);
     const actionButtonClick = useCallback(
       (e: React.MouseEvent<HTMLElement>) => {
         e.preventDefault();
@@ -221,10 +256,6 @@ export const DropZone: React.FC<DropZoneProps> = memo(
         openMenu();
       },
       [openMenu]
-    );
-
-    const buttonId = normalizeAutomationId(
-      `msla-edge-button-${replaceWhiteSpaceWithUnderscore(parentName)}-${replaceWhiteSpaceWithUnderscore(childName) || 'undefined'}`
     );
 
     const automationId = useCallback(
@@ -239,9 +270,13 @@ export const DropZone: React.FC<DropZoneProps> = memo(
 
     const buttonRef = useRef<HTMLDivElement>(null);
 
+    if (shared && monitoring && terminal) {
+      return null;
+    }
+
     return (
       <div ref={(node) => (hotkeyRef.current = node)}>
-        {isDragging && !(shared && readOnly) ? (
+        {isDragging && !locked ? (
           <DropTarget
             graphId={graphId}
             parentId={parentId}
@@ -257,6 +292,8 @@ export const DropZone: React.FC<DropZoneProps> = memo(
               className={styles.control}
               data-edge-control={terminal ? 'terminal' : 'insertion'}
               data-revealed={revealed}
+              data-active-from-merge={activeFromMerge || undefined}
+              style={{ width: controlSize, height: controlSize }}
               onMouseEnter={() => setHovered(true)}
               onMouseLeave={() => setHovered(false)}
               onFocus={() => setFocused(true)}
@@ -269,12 +306,12 @@ export const DropZone: React.FC<DropZoneProps> = memo(
               {terminal ? (
                 <>
                   <NodeLine
-                    className={styles.terminalLine}
+                    className={mergeClasses(styles.terminalLine, horizontal && styles.terminalLineHorizontal)}
                     variant={terminalVariant}
                     length={terminalConnectionLength}
-                    orientation="vertical"
+                    orientation={horizontal ? 'horizontal' : 'vertical'}
                   />
-                  <Tooltip content={tooltipText} relationship="label">
+                  <Tooltip content={tooltipText} relationship="label" positioning={sideTooltipPositioning}>
                     <NodeAddButton
                       id={buttonId}
                       data-automation-id={automationId('plus')}
@@ -282,7 +319,8 @@ export const DropZone: React.FC<DropZoneProps> = memo(
                       tabIndex={tabIndex}
                       onClick={actionButtonClick}
                       onContextMenu={actionButtonClick}
-                      disabled={readOnly}
+                      disabled={locked}
+                      active={activeFromMerge}
                       onMouseDown={(event) => event.stopPropagation()}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' || event.key === ' ') {
@@ -304,11 +342,14 @@ export const DropZone: React.FC<DropZoneProps> = memo(
                   icon={<AddFilled />}
                   tooltip={tooltipText}
                   ariaLabel={tooltipText}
+                  maskColor={designerUiTokens.canvasBackground}
                   tabIndex={tabIndex}
                   isRevealed={revealed}
+                  restingVisibility={restingVisibility}
+                  tooltipPlacement="side"
                   onActivate={openMenu}
                   onContextMenu={actionButtonClick}
-                  disabled={readOnly}
+                  disabled={locked}
                 />
               )}
             </div>

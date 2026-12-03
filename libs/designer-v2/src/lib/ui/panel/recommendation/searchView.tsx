@@ -7,13 +7,18 @@ import { useDebouncedEffect } from '@react-hookz/web';
 import type { FC } from 'react';
 import { useCallback, useEffect, useState, useMemo } from 'react';
 import { useDispatch } from 'react-redux';
-import { useDiscoveryPanelRelationshipIds, useIsAddingAgentTool } from '../../../core/state/panel/panelSelectors';
+import {
+  useDiscoveryPanelIsAddingTrigger,
+  useDiscoveryPanelRelationshipIds,
+  useIsAddingAgentTool,
+} from '../../../core/state/panel/panelSelectors';
 import { useIsA2AWorkflow, useIsAgenticWorkflow } from '../../../core/state/designerView/designerViewSelectors';
-import { useEnableNestedAgentLoops } from '../../../core/state/designerOptions/designerOptionsSelectors';
+import { useEnableNestedAgentLoops, useSharedNodeUi } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { DefaultSearchOperationsService } from './SearchOpeationsService';
 import constants from '../../../common/constants';
 import { ALLOWED_A2A_CONNECTOR_NAMES } from './helpers';
 import { useMcpServersQuery } from '../../../core/queries/browse';
+import { getPickerOperationGlyph } from '../../sharedNodeGlyph';
 
 type SearchViewProps = {
   searchTerm: string;
@@ -36,12 +41,14 @@ export const SearchView: FC<SearchViewProps> = ({
   displayRuntimeInfo,
 }) => {
   const isAgenticWorkflow = useIsAgenticWorkflow();
+  const isAddingTrigger = useDiscoveryPanelIsAddingTrigger();
   const parentGraphId = useDiscoveryPanelRelationshipIds().graphId;
   const isWithinAgenticLoop = useIsWithinAgenticLoop(parentGraphId);
   const isAgentTool = useIsAddingAgentTool();
   const isRoot = useMemo(() => parentGraphId === 'root', [parentGraphId]);
   const isA2AWorkflow = useIsA2AWorkflow();
   const enableNestedAgentLoops = useEnableNestedAgentLoops();
+  const sharedNodeUi = useSharedNodeUi();
 
   const dispatch = useDispatch<AppDispatch>();
 
@@ -139,14 +146,19 @@ export const SearchView: FC<SearchViewProps> = ({
   useDebouncedEffect(
     () => {
       const operations = isAgentTool ? [...allOperations, ...mcpServers] : allOperations;
-      const searchResultsPromise = new DefaultSearchOperationsService(operations).searchOperations(searchTerm, filterAgenticLoops);
+      // Exclude actions before Fuse applies its result limit so they cannot crowd out matching triggers.
+      const searchableOperations = isAddingTrigger ? operations.filter((operation) => !!operation.properties?.trigger) : operations;
+      const searchResultsPromise = new DefaultSearchOperationsService(searchableOperations).searchOperations(
+        searchTerm,
+        filterAgenticLoops
+      );
 
       searchResultsPromise.then((results) => {
         setSearchResults(results);
         setIsLoadingSearchResults(false);
       });
     },
-    [searchTerm, allOperations, filterAgenticLoops, isAgentTool, mcpServers],
+    [searchTerm, allOperations, filterAgenticLoops, isAddingTrigger, isAgentTool, mcpServers],
     200
   );
 
@@ -165,6 +177,7 @@ export const SearchView: FC<SearchViewProps> = ({
       groupByConnector={groupByConnector}
       setGroupByConnector={setGroupByConnector}
       displayRuntimeInfo={displayRuntimeInfo}
+      renderOperationIcon={sharedNodeUi ? getPickerOperationGlyph : undefined}
     />
   );
 };
