@@ -16,6 +16,9 @@ import { findChildProcess } from '../../../commands/pickFuncProcess';
 import { isProjectConsistencyCheckEnabled } from '../../vsCodeConfig/settings';
 import { startAllDesignTimeApis, startDesignTimeApi, startDesignTimeProcess, stopDesignTimeApi } from '../startDesignTimeApi';
 
+const nativeFs = await vi.importActual<typeof import('node:fs')>('node:fs');
+const nativeOs = await vi.importActual<typeof import('node:os')>('node:os');
+
 vi.mock('../../appSettings/localSettings', () => ({
   addOrUpdateLocalAppSettings: vi.fn(),
   getLocalSettingsSchema: vi.fn(() => ({ Values: {} })),
@@ -583,6 +586,91 @@ describe('startAllDesignTimeApis', () => {
     expect(ext.designTimeInstances.has(project)).toBe(false);
     expect(releaseReservedPort).toHaveBeenCalledWith(7071);
   });
+
+  it.skipIf(nativeOs.platform() !== 'linux')(
+    'kills real Linux owned descendants but leaves a foreign process alive',
+    async () => {
+      const nativeCp = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+      const nativeKill = process.kill.bind(process);
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation(nativeKill);
+      vi.mocked(os.platform).mockReturnValue('linux');
+      vi.mocked(cp.spawn).mockImplementation(nativeCp.spawn);
+      const foreign = nativeCp.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      let owned: cp.ChildProcess | undefined;
+      try {
+        // This is the native characterization from the previously working
+        // implementation: launcher and worker must share the owned detached
+        // group, and stopping it must not affect a foreign detached process.
+        const workerCode = 'setInterval(() => {}, 1000)';
+        const launcherCode = `const c=require("child_process").spawn(process.execPath,["-e",${JSON.stringify(
+          workerCode
+        )}],{stdio:"ignore"});console.log(JSON.stringify([process.pid,c.pid]));setInterval(()=>{},1000)`;
+        const project = path.dirname(nativeOs.tmpdir());
+        ext.designTimeInstances.set(project, {});
+        startDesignTimeProcess(undefined, nativeOs.tmpdir(), process.execPath, ['-e', `'${launcherCode}'`]);
+        owned = ext.designTimeInstances.get(project)?.process;
+        expect(owned).toBeDefined();
+
+        let output = '';
+        owned?.stdout?.on('data', (data) => {
+          output += data.toString();
+        });
+        await vi.waitFor(() => expect(output).toContain('\n'), { timeout: 2000, interval: 20 });
+
+        const descendants = JSON.parse(output.trim()) as number[];
+        expect(descendants).toHaveLength(2);
+        for (const pid of descendants) {
+          const stat = nativeFs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+          const fields = stat
+            .slice(stat.lastIndexOf(')') + 1)
+            .trim()
+            .split(/\s+/);
+          expect(Number(fields[2])).toBe(owned?.pid);
+          expect(Number(fields[3])).toBe(owned?.pid);
+        }
+
+        const isLive = (pid: number): boolean => {
+          try {
+            const stat = nativeFs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+            return !/^\s*[ZX]\b/.test(stat.slice(stat.lastIndexOf(')') + 1));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+              return false;
+            }
+            throw error;
+          }
+        };
+
+        expect(descendants.every(isLive)).toBe(true);
+        await stopDesignTimeApi(project);
+        await vi.waitFor(() => expect(descendants.every((pid) => !isLive(pid))).toBe(true), { timeout: 2000, interval: 20 });
+        expect(nativeKill(foreign.pid!, 0)).toBe(true);
+        expect(killSpy.mock.calls).toEqual([[-owned!.pid!, 'SIGKILL']]);
+      } finally {
+        killSpy.mockRestore();
+        for (const proc of [owned, foreign]) {
+          if (!proc?.pid) {
+            continue;
+          }
+          try {
+            nativeKill(-proc.pid, 'SIGKILL');
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+              throw error;
+            }
+          }
+          await vi.waitFor(() => expect(proc.exitCode !== null || proc.signalCode !== null).toBe(true), {
+            timeout: 1000,
+            interval: 20,
+          });
+        }
+      }
+    },
+    10000
+  );
 });
 
 describe('startDesignTimeProcess', () => {
