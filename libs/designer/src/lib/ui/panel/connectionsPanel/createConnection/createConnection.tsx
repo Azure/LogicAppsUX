@@ -444,9 +444,13 @@ export const CreateConnection = (props: CreateConnectionProps) => {
     if (Object.keys(capabilityEnabledParameters ?? {}).length === 0) {
       return true;
     }
-    return Object.entries(capabilityEnabledParameters).every(
-      ([key, parameter]) => parameter?.uiDefinition?.constraints?.required !== 'true' || !!parameterValues[key]
-    );
+    return Object.entries(capabilityEnabledParameters).every(([key, parameter]) => {
+      // Connectors such as ARM mark the legacy service principal parameters as optional, but client credentials need all of them.
+      if (legacyServicePrincipalSelected && isRequiredServicePrincipalParameter(key)) {
+        return hasParameterValue(parameterValues[key]);
+      }
+      return parameter?.uiDefinition?.constraints?.required !== 'true' || !!parameterValues[key];
+    });
   }, [
     showNameInput,
     connectionDisplayName,
@@ -454,6 +458,7 @@ export const CreateConnection = (props: CreateConnectionProps) => {
     legacyManagedIdentitySelected,
     selectedManagedIdentity,
     capabilityEnabledParameters,
+    legacyServicePrincipalSelected,
     parameterValues,
   ]);
 
@@ -1021,6 +1026,12 @@ const isServicePrincipalParameterVisible = (key: string, parameter: any): boolea
   }
   return true;
 };
+
+// The grant type is hidden and set on submit, so every other visible service principal parameter must be filled in.
+const isRequiredServicePrincipalParameter = (key: string): boolean =>
+  isServicePrinicipalConnectionParameter(key) && !equals(key, SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE);
+
+const hasParameterValue = (value: any): boolean => (typeof value === 'string' ? value.trim().length > 0 : !!value);
 
 export function parseParameterValues(
   parameterValues: Record<string, any>,
