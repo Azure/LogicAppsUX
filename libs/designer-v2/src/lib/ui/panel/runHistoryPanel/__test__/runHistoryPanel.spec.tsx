@@ -315,6 +315,22 @@ describe('RunHistoryPanel', () => {
       // All runs should be visible
       expect(screen.getAllByTestId(/^run-entry-/).length).toBe(mockRuns.length);
     });
+
+    it('should display the localized label of the selected status in the dropdown', () => {
+      renderPanel();
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle filters' }));
+
+      const statusDropdown = screen.getByRole('combobox', { name: 'Status' });
+      expect(statusDropdown).toHaveTextContent('All');
+
+      fireEvent.click(statusDropdown);
+      // StatusIndicator is mocked to render the raw status, so the option is located by its raw value.
+      fireEvent.click(screen.getByTestId('status-Running'));
+
+      // The raw filter value is "Running"; the dropdown must show its localized label instead.
+      expect(statusDropdown).toHaveTextContent('In progress');
+      expect(statusDropdown).not.toHaveTextContent('Running');
+    });
   });
 
   // ──────────────────────────────────────────────────────────
