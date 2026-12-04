@@ -19,6 +19,7 @@ import {
   buildCitationShortPathMap,
   buildPinnedSourceUrl,
   FALLBACK_BANNER,
+  formatPublicFallbackReason,
   NOT_ESTABLISHED_TEXT,
   normalizeDiagramForPreview,
 } from './render-comment.mjs';
@@ -708,7 +709,7 @@ export function renderExplainerHtml({
     sourceWindowsTruncated: Boolean(request?.evidence?.sourceWindowsTruncated),
   };
 
-  const title = `Otto PR Explainer — PR #${resolvedPr.number} (${resolvedRepo.owner}/${resolvedRepo.name})`;
+  const title = `PR Review Helper — PR #${resolvedPr.number} (${resolvedRepo.owner}/${resolvedRepo.name})`;
   const head = [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -731,7 +732,7 @@ export function renderExplainerHtml({
   const runHtml = runId ? ` · Run <code>${escapeHtml(String(runId))}</code>` : '';
   const headerSection = [
     '<header>',
-    '<h1>Otto PR Explainer</h1>',
+    '<h1>PR Review Helper</h1>',
     `<p class="meta"><strong>${escapeHtml(`${resolvedRepo.owner}/${resolvedRepo.name}`)}</strong> #${escapeHtml(String(resolvedPr.number))} · Snapshot: <code>${escapeHtml(resolvedPr.baseSha.slice(0, 7))}</code> ${UNICODE_ARROW} <code>${escapeHtml(resolvedPr.headSha.slice(0, 7))}</code>${mergeBaseHtml} · ${fileLabel} · +${stats.additions} / ${UNICODE_MINUS}${stats.deletions}${binaryHtml}${runHtml}</p>`,
     '</header>',
   ].join('\n');
@@ -741,7 +742,7 @@ export function renderExplainerHtml({
 
   if (mode !== 'live' || !result) {
     coreParts.push(
-      `<section class="banner"><strong>${escapeHtml(FALLBACK_BANNER)}</strong> (reason: <code>${escapeHtml(reason ?? 'otto_unavailable')}</code>)</section>`,
+      `<section class="banner"><strong>${escapeHtml(FALLBACK_BANNER)}</strong> (reason: <code>${escapeHtml(formatPublicFallbackReason(reason ?? 'otto_unavailable'))}</code>)</section>`,
       '<section class="card"><h2>Verified Git Summary</h2><table><tbody>',
       `<tr><th>Files changed</th><td>${stats.filesChanged}</td></tr>`,
       `<tr><th>Binary files</th><td>${stats.binaryFiles}</td></tr>`,
@@ -898,7 +899,7 @@ export function renderExplainerHtml({
   }
 
   // Ultra-compact valid HTML shell (still CSP-locked, no inline scripts) if even styledFallback exceeds a tight cap.
-  const compactPrefix = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><title>Otto PR Explainer</title></head><body><p>`;
+  const compactPrefix = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><title>PR Review Helper</title></head><body><p>`;
   const compactSuffix = '</p></body></html>\n';
   const compactMessage = `${escapeHtml(FALLBACK_BANNER)} (HTML size cap reached)`;
   const compactBudget = Math.max(0, maxBytes - Buffer.byteLength(compactPrefix, 'utf8') - Buffer.byteLength(compactSuffix, 'utf8'));
