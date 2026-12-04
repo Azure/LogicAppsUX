@@ -1,5 +1,4 @@
 import { TooltipHost, DirectionalHint, Icon } from '@fluentui/react';
-import { FontSizes } from '@fluentui/theme';
 import { useCardKeyboardInteraction } from '../card/hooks';
 import { useIntl } from 'react-intl';
 import { useNodeCollapseToggleStyles } from './styles';
@@ -47,7 +46,7 @@ const NodeCollapseToggle = (props: NodeCollapseToggleProps) => {
         tabIndex={disabled ? -1 : tabIndex}
         data-automation-id={`${id}-collapse-toggle`}
       >
-        <Icon iconName={iconName} styles={{ root: { fontSize: FontSizes.small } }} />
+        <Icon iconName={iconName} styles={{ root: { fontSize: '12px' } }} />
       </button>
     </TooltipHost>
   );

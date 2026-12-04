@@ -16,7 +16,6 @@ export default defineConfig({
     'react-dom',
     '@microsoft/logic-apps-shared',
     '@microsoft/designer-ui',
-    '@fluentui/react',
     '@fluentui/react-components',
     '@fluentui/react-icons',
     'react-intl',

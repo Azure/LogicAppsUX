@@ -1,8 +1,6 @@
 import { FlowPreview } from './flowPreview';
 import { ActionButton, IconButton } from '@fluentui/react';
-import { useRefEffect } from '@fluentui/react-hooks';
-import { format } from '@fluentui/react/lib/Utilities';
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 export const SuggestedFlowsSection: React.FC = () => {
@@ -132,13 +130,7 @@ export const SuggestedFlowsSection: React.FC = () => {
               iconProps={{ iconName: 'ChevronLeft' }}
               styles={suggestionNavigationButtonStyles}
             />
-            <span>
-              {format(
-                intlText.suggestedFlowNavigationPagination,
-                (selectedFlowSuggestionIndex ?? 0) + 1,
-                maxNavigatedFlowSuggestionIndex + 1
-              )}
-            </span>
+            <span>{intlText.suggestedFlowNavigationPagination}</span>
             <IconButton
               title={intlText.nextSuggestedFlow}
               ariaLabel={intlText.nextSuggestedFlow}
@@ -155,11 +147,11 @@ export const SuggestedFlowsSection: React.FC = () => {
 
 function useSmoothScrollOnceRef() {
   const focusSet = React.useRef(false);
-  return useRefEffect<HTMLDivElement>(($el) => {
-    if (!focusSet.current) {
+  return useCallback(($el: HTMLDivElement | null) => {
+    if ($el && !focusSet.current) {
       $el.scrollIntoView({ behavior: 'smooth' });
       $el.focus({ preventScroll: true });
       focusSet.current = true;
     }
-  });
+  }, []);
 }

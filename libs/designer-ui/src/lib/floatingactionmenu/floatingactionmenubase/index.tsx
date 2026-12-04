@@ -1,10 +1,10 @@
 import type { DynamicallyAddedParameterTypeType } from '../../dynamicallyaddedparameter';
 import { getMenuItemsForDynamicAddedParameters } from './helper';
 import { Icon, KeyCodes } from '@fluentui/react';
-import { useBoolean } from '@fluentui/react-hooks';
 import { ValidationErrorCode, ValidationException } from '@microsoft/logic-apps-shared';
 import type { PropsWithChildren } from 'react';
 import type React from 'react';
+import { useCallback, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 export type FloatingActionMenuItem = {
@@ -22,7 +22,8 @@ type FloatingActionMenuBaseProps = {
 
 export const FloatingActionMenuBase = (props: PropsWithChildren<FloatingActionMenuBaseProps>): JSX.Element => {
   const intl = useIntl();
-  const [expanded, { toggle: toggleExpanded }] = useBoolean(false);
+  const [expanded, setExpanded] = useState(false);
+  const toggleExpanded = useCallback(() => setExpanded((prev) => !prev), []);
 
   if (!props.supportedTypes?.length) {
     throw new ValidationException(ValidationErrorCode.INVALID_PARAMETERS, 'supportedTypes are necessary.');

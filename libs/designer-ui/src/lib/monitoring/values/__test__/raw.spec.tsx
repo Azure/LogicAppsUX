@@ -6,6 +6,10 @@ import React from 'react';
 describe('ui/monitoring/values/_raw', () => {
   let props: ValueProps;
 
+  beforeAll(async () => {
+    await import('../../../colorizer/highlight');
+  });
+
   beforeEach(() => {
     props = {
       displayName: 'display-name',
@@ -13,14 +17,20 @@ describe('ui/monitoring/values/_raw', () => {
     };
   });
 
-  it('should render', () => {
-    const tree = renderer.create(<RawValue {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+  it('should render', async () => {
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<RawValue {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
-  it('should rendered a zero-width space if value is empty', () => {
-    const tree = renderer.create(<RawValue {...props} value="" />).toJSON();
-    expect(tree).toMatchSnapshot();
+  it('should rendered a zero-width space if value is empty', async () => {
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<RawValue {...props} value="" />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
   it('should not render when not visible', () => {

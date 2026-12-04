@@ -21,11 +21,11 @@ import DeleteModal from './common/DeleteModal/DeleteModal';
 import { MultiSelectDeleteModal } from './common/DeleteModal/MultiSelectDeleteModal';
 import { DesignerDialog } from './DesignerDialog';
 import { PanelRoot } from './panel/panelRoot';
-import { css, setLayerHostSelector } from '@fluentui/react';
+import { setLayerHostSelector } from '@fluentui/react';
 import { mergeClasses, PanelLocation, MultiTriggerUnsupportedMessage } from '@microsoft/designer-ui';
 import type { CustomPanelLocation } from '@microsoft/designer-ui';
 import { HostService } from '@microsoft/logic-apps-shared';
-import { useEffect, useMemo, useRef } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
 import KeyboardBackendFactory, { isKeyboardDragTrigger } from 'react-dnd-accessible-backend';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { DndProvider, createTransition, MouseTransition } from 'react-dnd-multi-backend';
@@ -45,8 +45,13 @@ import { RunHistoryPanel } from './panel';
 import { useDesignerStyles } from './Designer.styles';
 import { RunDisplay } from './RunDisplay';
 import { KindChangeDialog } from './common/KindChangeDialog/KindChangeDialog';
-import { WorkflowExtractionDialog } from './panel/multiSelectPanel/workflowExtraction';
 import { designerUiTokens } from '@microsoft/designer-ui-v2';
+
+const WorkflowExtractionDialog = lazy(() =>
+  import('./panel/multiSelectPanel/workflowExtraction').then((module) => ({
+    default: module.WorkflowExtractionDialog,
+  }))
+);
 
 export interface DesignerProps {
   backgroundProps?: BackgroundProps;
@@ -288,7 +293,7 @@ export const Designer = (props: DesignerProps) => {
                 <DesignerContextualMenu />
                 <EdgeContextualMenu />
                 <RunDisplay />
-                <div className={css('msla-designer-tools', panelLocation === PanelLocation.Left && 'left-panel')}>
+                <div className={mergeClasses('msla-designer-tools', panelLocation === PanelLocation.Left && 'left-panel')}>
                   <Controls canvasRef={canvasRef} />
                   <Minimap />
                 </div>
@@ -306,7 +311,11 @@ export const Designer = (props: DesignerProps) => {
           <CanvasSizeMonitor canvasRef={canvasRef} />
           <DragPanMonitor canvasRef={canvasRef} />
           <KindChangeDialog />
-          <WorkflowExtractionDialog />
+          {extractionOpen ? (
+            <Suspense fallback={null}>
+              <WorkflowExtractionDialog />
+            </Suspense>
+          ) : null}
         </ReactFlowProvider>
         <div id={'msla-layer-host'} className={styles.layerHost} />
       </div>

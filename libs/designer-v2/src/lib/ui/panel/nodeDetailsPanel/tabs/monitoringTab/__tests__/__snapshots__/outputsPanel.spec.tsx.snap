@@ -560,7 +560,7 @@ exports[`OutputsPanel > Should render OutputsPanel with no outputs 1`] = `
           >
             <a
               aria-label="Download (Alt or Option + select)"
-              class="ms-Link root-184"
+              class="ms-Link root-127"
               download=""
               href="http://example.com"
               rel="noopener"
@@ -612,7 +612,7 @@ exports[`OutputsPanel > Should render OutputsPanel with no outputs 1`] = `
         >
           <a
             aria-label="Download (Alt or Option + select)"
-            class="ms-Link root-184"
+            class="ms-Link root-127"
             download=""
             href="http://example.com"
             rel="noopener"

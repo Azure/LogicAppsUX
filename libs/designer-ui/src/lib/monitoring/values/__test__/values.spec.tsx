@@ -14,6 +14,10 @@ import { describe, vi, beforeEach, afterEach, beforeAll, afterAll, it, test, exp
 import React from 'react';
 
 describe('ui/monitoring/values/value', () => {
+  beforeAll(async () => {
+    await import('../../../colorizer/highlight');
+  });
+
   it('should render a body link value', () => {
     const props: ValueProps = {
       displayName: 'displayName',
@@ -56,14 +60,17 @@ describe('ui/monitoring/values/value', () => {
     });
   });
 
-  it('should render a decimal value', () => {
+  it('should render a decimal value', async () => {
     const props: ValueProps = {
       displayName: 'display-name',
       format: 'decimal',
       value: '-123.45',
     };
-    const tree = renderer.create(<Value {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<Value {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
   it('should render a HTML value', () => {
@@ -90,25 +97,31 @@ describe('ui/monitoring/values/value', () => {
     expect(tree).toMatchSnapshot();
   });
 
-  it('should render a number value', () => {
+  it('should render a number value', async () => {
     const props: ValueProps = {
       displayName: 'display-name',
       value: -123.45,
     };
-    const tree = renderer.create(<Value {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<Value {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
-  it('should render a raw value', () => {
+  it('should render a raw value', async () => {
     const props: ValueProps = {
       displayName: 'raw',
       value: 'Hello World',
     };
-    const tree = renderer.create(<Value {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<Value {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
-  it('should render an XML value', () => {
+  it('should render an XML value', async () => {
     const props: ValueProps = {
       displayName: 'XML',
       value: {
@@ -116,8 +129,11 @@ describe('ui/monitoring/values/value', () => {
         $content: 'PHhtbD48L3htbD4=',
       },
     };
-    const tree = renderer.create(<Value {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<Value {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
   it('should not render when not visible', () => {

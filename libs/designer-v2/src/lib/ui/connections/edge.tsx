@@ -2,7 +2,7 @@ import type React from 'react';
 import { memo, useMemo, type HTMLAttributes } from 'react';
 import type { ElkExtendedEdge } from '@microsoft/logic-apps-graph-layout';
 import { EdgeLabelRenderer, getBezierPath, getSmoothStepPath, Position, useReactFlow, type EdgeProps } from '@xyflow/react';
-import { css } from '@fluentui/utilities';
+import { mergeClasses } from '@fluentui/react-components';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import {
   containsIdTag,
@@ -230,7 +230,7 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
         <defs>
           <marker
             id={capGuid}
-            className={css(highlighted ? 'highlighted' : '')}
+            className={mergeClasses(highlighted && 'highlighted')}
             viewBox="0 0 20 20"
             refX="6"
             refY="8"
@@ -247,8 +247,8 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
         style={shared ? { ...style, ...stroke } : style}
         className={
           shared
-            ? css('msla-shared-edge-path', lineStyles.base, lineStyles[variant])
-            : css('react-flow__edge-path', highlighted ? 'highlighted' : '')
+            ? mergeClasses('msla-shared-edge-path', lineStyles.base, lineStyles[variant])
+            : mergeClasses('react-flow__edge-path', highlighted && 'highlighted')
         }
         data-line={shared ? variant : undefined}
         data-line-highlighted={shared && highlighted ? '' : undefined}
@@ -276,7 +276,7 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
               strokeWidth: stroke.strokeWidth,
               strokeDasharray: 'none',
             }}
-            className={css('msla-shared-edge-cap', lineStyles.base, lineStyles[variant])}
+            className={mergeClasses('msla-shared-edge-cap', lineStyles.base, lineStyles[variant])}
           />
           <path
             d={d}

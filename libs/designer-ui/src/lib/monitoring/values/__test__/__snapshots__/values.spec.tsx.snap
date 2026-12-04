@@ -166,7 +166,7 @@ exports[`ui/monitoring/values/value > should render a key-value pairs details li
               aria-label="Headers"
               className="ms-FocusZone css-128 ms-DetailsHeader root-112"
               data-automationid="DetailsHeader"
-              data-focuszone-id="FocusZone3"
+              data-focuszone-id="FocusZone2"
               data-tabster="{"uncontrolled": {}}"
               onFocus={[Function]}
               onKeyDown={[Function]}
@@ -195,13 +195,13 @@ exports[`ui/monitoring/values/value > should render a key-value pairs details li
                 >
                   <span
                     className="ms-DetailsHeader-cellTitle cellTitle-135"
-                    id="header2-$key"
+                    id="header1-$key"
                     onClick={[Function]}
                     onContextMenu={[Function]}
                   >
                     <span
                       className="ms-DetailsHeader-cellName cellName-136"
-                      id="header2-$key-name"
+                      id="header1-$key-name"
                     >
                       Key
                     </span>
@@ -239,13 +239,13 @@ exports[`ui/monitoring/values/value > should render a key-value pairs details li
                 >
                   <span
                     className="ms-DetailsHeader-cellTitle cellTitle-135"
-                    id="header2-$value"
+                    id="header1-$value"
                     onClick={[Function]}
                     onContextMenu={[Function]}
                   >
                     <span
                       className="ms-DetailsHeader-cellName cellName-136"
-                      id="header2-$value-name"
+                      id="header1-$value-name"
                     >
                       Value
                     </span>
@@ -283,7 +283,7 @@ exports[`ui/monitoring/values/value > should render a key-value pairs details li
             >
               <div
                 className="ms-FocusZone css-128 focusZone-111"
-                data-focuszone-id="FocusZone4"
+                data-focuszone-id="FocusZone3"
                 data-tabster="{"uncontrolled": {}}"
                 onBlur={[Function]}
                 onFocus={[Function]}
@@ -313,13 +313,13 @@ exports[`ui/monitoring/values/value > should render a key-value pairs details li
                           aria-rowindex={2}
                           className="ms-FocusZone css-128 ms-DetailsRow root-143"
                           data-automationid="DetailsRow"
-                          data-focuszone-id="FocusZone6"
+                          data-focuszone-id="FocusZone5"
                           data-is-focusable={true}
                           data-item-index={0}
                           data-selection-index={0}
                           data-selection-touch-invoke={true}
                           data-tabster="{"uncontrolled": {}}"
-                          id="row1-0"
+                          id="row0-0"
                           onFocus={[Function]}
                           onKeyDown={[Function]}
                           onMouseDownCapture={[Function]}
@@ -369,13 +369,13 @@ exports[`ui/monitoring/values/value > should render a key-value pairs details li
                           aria-rowindex={3}
                           className="ms-FocusZone css-128 ms-DetailsRow root-143"
                           data-automationid="DetailsRow"
-                          data-focuszone-id="FocusZone8"
+                          data-focuszone-id="FocusZone7"
                           data-is-focusable={true}
                           data-item-index={1}
                           data-selection-index={1}
                           data-selection-touch-invoke={true}
                           data-tabster="{"uncontrolled": {}}"
-                          id="row1-1"
+                          id="row0-1"
                           onFocus={[Function]}
                           onKeyDown={[Function]}
                           onMouseDownCapture={[Function]}
@@ -425,13 +425,13 @@ exports[`ui/monitoring/values/value > should render a key-value pairs details li
                           aria-rowindex={4}
                           className="ms-FocusZone css-128 ms-DetailsRow root-143"
                           data-automationid="DetailsRow"
-                          data-focuszone-id="FocusZone10"
+                          data-focuszone-id="FocusZone9"
                           data-is-focusable={true}
                           data-item-index={2}
                           data-selection-index={2}
                           data-selection-touch-invoke={true}
                           data-tabster="{"uncontrolled": {}}"
-                          id="row1-2"
+                          id="row0-2"
                           onFocus={[Function]}
                           onKeyDown={[Function]}
                           onMouseDownCapture={[Function]}

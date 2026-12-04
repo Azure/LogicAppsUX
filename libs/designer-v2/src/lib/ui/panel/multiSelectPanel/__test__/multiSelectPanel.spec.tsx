@@ -157,7 +157,7 @@ vi.mock('../multiSelectPanel.styles', () => ({
   }),
 }));
 
-vi.mock('../workflowExtraction', () => ({
+vi.mock('../workflowExtractionAction', () => ({
   WorkflowExtractionAction: () => <button type="button">Extract workflow</button>,
 }));
 

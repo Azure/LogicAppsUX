@@ -1,8 +1,8 @@
+import { tokens } from '@fluentui/react-components';
 import { TokenPickerMode } from '../../../../tokenpicker';
 import type { IIconProps } from '@fluentui/react';
 import { css, DirectionalHint, IconButton } from '@fluentui/react';
 import { TooltipHost } from '@fluentui/react/lib/Tooltip';
-import { Depths } from '@fluentui/theme';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
@@ -151,7 +151,7 @@ export const TokenPickerButton = ({
           className={css('msla-token-picker-entrypoint-button-container')}
           ref={boxRef}
           onMouseDown={(e) => e.preventDefault()}
-          style={{ boxShadow: Depths.depth4 }}
+          style={{ boxShadow: tokens.shadow4 }}
         >
           {hideDynamicContent ? null : (
             <TooltipHost content={dynamicContentButtonText}>

@@ -365,7 +365,7 @@ describe('Designer', () => {
     expect(getHotkeyRegistration('ctrl+shift+p')?.options.enabled).toBe(false);
   });
 
-  it('treats an open extraction dialog as read-only and disables search shortcuts', () => {
+  it('treats an open extraction dialog as read-only and disables search shortcuts', async () => {
     mockExtractionOpen = true;
     mockCanUndo = true;
     mockCanRedo = true;
@@ -377,7 +377,7 @@ describe('Designer', () => {
     expect(getHotkeyRegistration('ctrl+y')?.options.enabled).toBe(false);
     expect(getHotkeyRegistration('delete')?.options.enabled).toBe(false);
     expect(screen.getByTestId('background').getAttribute('data-bg-color')).toBe('#80808010');
-    expect(screen.getByTestId('workflow-extraction-dialog')).toBeDefined();
+    expect(await screen.findByTestId('workflow-extraction-dialog')).toBeDefined();
   });
 
   it('preloads search only after nodes initialize in editable design mode', () => {

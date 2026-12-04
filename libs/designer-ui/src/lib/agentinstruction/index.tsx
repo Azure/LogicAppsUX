@@ -5,7 +5,6 @@ import { bundleIcon, Open12Regular, Open12Filled } from '@fluentui/react-icons';
 import { StringEditor } from './../editor/string';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseAgentInstruction, AGENT_INSTRUCTION_TYPES, serializeAgentInstructions } from './util';
-import { css } from '@fluentui/utilities';
 import { ArrayEditor, ArrayType } from '../arrayeditor';
 import { Label } from '../label';
 import { useAgentInstructionStyles } from './agentinstruction.styles';
@@ -91,7 +90,7 @@ export const AgentInstructionEditor = ({
         {!hideSystemInstructions && (
           <StringEditor
             {...props}
-            className={mergeClasses(styles.systemEditor, css(className, 'msla-agent-instruction-system-editor editor-custom'))}
+            className={mergeClasses(styles.systemEditor, className, 'msla-agent-instruction-system-editor editor-custom')}
             placeholder={systemPlaceholder}
             initialValue={systemMessage}
             editorBlur={(newState: ChangeState) => handleValueChange(newState, AGENT_INSTRUCTION_TYPES.SYSTEM)}

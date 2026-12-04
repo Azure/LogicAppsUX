@@ -136,12 +136,12 @@ describe('PanelRoot', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  test('should render NodeDetailsPanel when mode is Operation', () => {
+  test('should render NodeDetailsPanel when mode is Operation', async () => {
     mockUseCurrentPanelMode.mockReturnValue('Operation');
 
     render(<PanelRoot {...defaultProps} />, { wrapper: createWrapper() });
 
-    expect(screen.getByTestId('node-details-panel')).toBeDefined();
+    expect(await screen.findByTestId('node-details-panel')).toBeDefined();
   });
 
   test('should render loading spinner when isLoading is true', () => {
@@ -153,45 +153,45 @@ describe('PanelRoot', () => {
     expect(screen.getByTestId('loading-spinner')).toBeDefined();
   });
 
-  test('should render RecommendationPanelContext when mode is Discovery', () => {
+  test('should render RecommendationPanelContext when mode is Discovery', async () => {
     mockUseCurrentPanelMode.mockReturnValue('Discovery');
 
     render(<PanelRoot {...defaultProps} />, { wrapper: createWrapper() });
 
-    expect(screen.getByTestId('recommendation-panel')).toBeDefined();
+    expect(await screen.findByTestId('recommendation-panel')).toBeDefined();
   });
 
-  test('should render WorkflowParametersPanel when mode is WorkflowParameters', () => {
+  test('should render WorkflowParametersPanel when mode is WorkflowParameters', async () => {
     mockUseCurrentPanelMode.mockReturnValue('WorkflowParameters');
 
     render(<PanelRoot {...defaultProps} />, { wrapper: createWrapper() });
 
-    expect(screen.getByTestId('workflow-parameters-panel')).toBeDefined();
+    expect(await screen.findByTestId('workflow-parameters-panel')).toBeDefined();
   });
 
-  test('should render ConnectionPanel when mode is Connection', () => {
+  test('should render ConnectionPanel when mode is Connection', async () => {
     mockUseCurrentPanelMode.mockReturnValue('Connection');
 
     render(<PanelRoot {...defaultProps} />, { wrapper: createWrapper() });
 
-    expect(screen.getByTestId('connection-panel')).toBeDefined();
+    expect(await screen.findByTestId('connection-panel')).toBeDefined();
   });
 
-  test('should render ErrorsPanel when mode is Error', () => {
+  test('should render ErrorsPanel when mode is Error', async () => {
     mockUseCurrentPanelMode.mockReturnValue('Error');
 
     render(<PanelRoot {...defaultProps} />, { wrapper: createWrapper() });
 
-    expect(screen.getByTestId('errors-panel')).toBeDefined();
+    expect(await screen.findByTestId('errors-panel')).toBeDefined();
   });
 
-  test('should render NodeSearchDialog in a Dialog when mode is NodeSearch', () => {
+  test('should render NodeSearchDialog in a Dialog when mode is NodeSearch', async () => {
     mockUseCurrentPanelMode.mockReturnValue('NodeSearch');
 
     render(<PanelRoot {...defaultProps} />, { wrapper: createWrapper() });
 
     expect(screen.getByTestId('fluent-dialog')).toBeDefined();
-    expect(screen.getByTestId('node-search-dialog')).toBeDefined();
+    expect(await screen.findByTestId('node-search-dialog')).toBeDefined();
   });
 
   test('should render PanelResizer when isResizeable is true', () => {

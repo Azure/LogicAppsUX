@@ -1,5 +1,5 @@
 import { css, DetailsList, type IColumn, Label, SelectionMode } from '@fluentui/react';
-import { Link, Popover, PopoverSurface, PopoverTrigger, Text } from '@fluentui/react-components';
+import { Link, Popover, PopoverSurface, PopoverTrigger, Text, useId } from '@fluentui/react-components';
 import { updateTemplateParameterValue } from '../../../core/state/templates/templateSlice';
 import type { AppDispatch, RootState } from '../../../core/state/templates/store';
 import { useDispatch, useSelector } from 'react-redux';
@@ -7,7 +7,6 @@ import { getPropertyValue, isUndefinedOrEmptyString, type Template } from '@micr
 import { useFunctionalState } from '@react-hookz/web';
 import { type IntlShape, useIntl } from 'react-intl';
 import { useMemo } from 'react';
-import { useId } from '@fluentui/react-hooks';
 import { ParameterEditor } from './parametereditor';
 import { getWorkflowParameterTypeDisplayNames } from '@microsoft/designer-ui';
 

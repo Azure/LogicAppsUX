@@ -9,7 +9,6 @@ import { generateSchemaFromJsonString } from '../workflow/schema/generator';
 import type { IDialogStyles, IStyle } from '@fluentui/react';
 import type { IButtonStyles } from '@fluentui/react/lib/Button';
 import { ActionButton } from '@fluentui/react/lib/Button';
-import { FontSizes } from '@fluentui/theme';
 import { EditorLanguage } from '@microsoft/logic-apps-shared';
 import { useFunctionalState } from '@react-hookz/web';
 import { useRef, useState } from 'react';
@@ -24,7 +23,7 @@ const removeStyle: IStyle = {
 };
 const buttonStyles: IButtonStyles = {
   label: {
-    fontSize: FontSizes.medium,
+    fontSize: '14px',
   },
   root: removeStyle,
   rootHovered: removeStyle,

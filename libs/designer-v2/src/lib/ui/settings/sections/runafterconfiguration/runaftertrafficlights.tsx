@@ -1,4 +1,4 @@
-import { useTheme } from '@fluentui/react';
+import { useIsDarkMode } from '../../../../core/state/designerOptions/designerOptionsSelectors';
 import { EmptyTrafficLightDot, TrafficLightDot } from '@microsoft/designer-ui';
 import { RUN_AFTER_COLORS, RUN_AFTER_STATUS } from '@microsoft/logic-apps-shared';
 import { useCallback } from 'react';
@@ -8,8 +8,8 @@ export interface RunAfterTrafficLightsProps {
 }
 
 export function RunAfterTrafficLights({ statuses = [] }: RunAfterTrafficLightsProps): JSX.Element {
-  const { isInverted } = useTheme();
-  const themeName = isInverted ? 'dark' : 'light';
+  const isDarkMode = useIsDarkMode();
+  const themeName = isDarkMode ? 'dark' : 'light';
   const normalizedStatuses = statuses.map((status) => status.toUpperCase());
 
   const Dot = useCallback(

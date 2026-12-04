@@ -9,23 +9,31 @@ import {
   useOperationPanelSelectedNodeIds,
 } from '../../core/state/panel/panelSelectors';
 import { clearPanel } from '../../core/state/panel/panelSlice';
-import { ConnectionPanel } from './connectionsPanel/connectionsPanel';
-import { ErrorsPanel } from './errorsPanel/errorsPanel';
-import { NodeDetailsPanel } from './nodeDetailsPanel/nodeDetailsPanel';
-import { MultiSelectPanel } from './multiSelectPanel/multiSelectPanel';
-import { NodeSearchDialog } from './nodeSearchPanel/nodeSearchDialog';
-import { RecommendationPanelContext } from './recommendation/recommendationPanelContext';
-import { WorkflowParametersPanel } from './workflowParametersPanel/workflowParametersPanel';
-import { WorkflowParametersPanelFooter } from './workflowParametersPanel/workflowParametersPanelFooter';
 import { Panel, PanelType } from '@fluentui/react';
 import { Dialog, Spinner } from '@fluentui/react-components';
-import { isUndefined } from '@microsoft/applicationinsights-core-js';
 import type { CommonPanelProps, CustomPanelLocation } from '@microsoft/designer-ui';
 import { PanelLocation, PanelResizer, PanelSize } from '@microsoft/designer-ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { useIntl } from 'react-intl';
 import { useShowMultiSelectDeleteModal } from '../../core/state/designerView/designerViewSelectors';
+
+const ConnectionPanel = lazy(() => import('./connectionsPanel/connectionsPanel').then((module) => ({ default: module.ConnectionPanel })));
+const ErrorsPanel = lazy(() => import('./errorsPanel/errorsPanel').then((module) => ({ default: module.ErrorsPanel })));
+const NodeDetailsPanel = lazy(() => import('./nodeDetailsPanel/nodeDetailsPanel').then((module) => ({ default: module.NodeDetailsPanel })));
+const MultiSelectPanel = lazy(() => import('./multiSelectPanel/multiSelectPanel').then((module) => ({ default: module.MultiSelectPanel })));
+const NodeSearchDialog = lazy(() => import('./nodeSearchPanel/nodeSearchDialog').then((module) => ({ default: module.NodeSearchDialog })));
+const RecommendationPanelContext = lazy(() =>
+  import('./recommendation/recommendationPanelContext').then((module) => ({ default: module.RecommendationPanelContext }))
+);
+const WorkflowParametersPanel = lazy(() =>
+  import('./workflowParametersPanel/workflowParametersPanel').then((module) => ({ default: module.WorkflowParametersPanel }))
+);
+const WorkflowParametersPanelFooter = lazy(() =>
+  import('./workflowParametersPanel/workflowParametersPanelFooter').then((module) => ({
+    default: module.WorkflowParametersPanelFooter,
+  }))
+);
 
 export interface PanelRootProps {
   panelContainerRef: React.MutableRefObject<HTMLElement | null>;
@@ -131,7 +139,14 @@ export const PanelRoot = (props: PanelRootProps): JSX.Element | null => {
   }, [customPanelLocations, collapsed, dismissPanel, panelContainerElement, panelLocation, isResizeable, currentPanelMode]);
 
   const onRenderFooterContent = useMemo(
-    () => (currentPanelMode === 'WorkflowParameters' ? () => <WorkflowParametersPanelFooter /> : undefined),
+    () =>
+      currentPanelMode === 'WorkflowParameters'
+        ? () => (
+            <Suspense fallback={null}>
+              <WorkflowParametersPanelFooter />
+            </Suspense>
+          )
+        : undefined,
     [currentPanelMode]
   );
 
@@ -147,21 +162,22 @@ export const PanelRoot = (props: PanelRootProps): JSX.Element | null => {
     </div>
   );
 
-  const content = isLoadingPanel ? (
-    loadingContent
-  ) : currentPanelMode === 'WorkflowParameters' ? (
-    <WorkflowParametersPanel {...commonPanelProps} />
-  ) : currentPanelMode === 'Discovery' ? (
-    <RecommendationPanelContext {...commonPanelProps} />
-  ) : currentPanelMode === 'NodeSearch' ? (
-    <NodeSearchDialog {...commonPanelProps} focusReturnElementId={focusReturnElementId} />
-  ) : currentPanelMode === 'Connection' ? (
-    <ConnectionPanel {...commonPanelProps} />
-  ) : currentPanelMode === 'Error' ? (
-    <ErrorsPanel {...commonPanelProps} />
-  ) : null; // Caught above
+  const panelBody =
+    currentPanelMode === 'WorkflowParameters' ? (
+      <WorkflowParametersPanel {...commonPanelProps} />
+    ) : currentPanelMode === 'Discovery' ? (
+      <RecommendationPanelContext {...commonPanelProps} />
+    ) : currentPanelMode === 'NodeSearch' ? (
+      <NodeSearchDialog {...commonPanelProps} focusReturnElementId={focusReturnElementId} />
+    ) : currentPanelMode === 'Connection' ? (
+      <ConnectionPanel {...commonPanelProps} />
+    ) : currentPanelMode === 'Error' ? (
+      <ErrorsPanel {...commonPanelProps} />
+    ) : null; // Caught above
 
-  if (isUndefined(currentPanelMode)) {
+  const content = isLoadingPanel ? loadingContent : panelBody ? <Suspense fallback={loadingContent}>{panelBody}</Suspense> : null;
+
+  if (currentPanelMode === undefined) {
     return null;
   }
 
@@ -181,11 +197,9 @@ export const PanelRoot = (props: PanelRootProps): JSX.Element | null => {
   }
 
   return !isLoadingPanel && currentPanelMode === 'Operation' ? (
-    isMultiSelect ? (
-      <MultiSelectPanel {...commonPanelProps} />
-    ) : (
-      <NodeDetailsPanel {...commonPanelProps} />
-    )
+    <Suspense fallback={loadingContent}>
+      {isMultiSelect ? <MultiSelectPanel {...commonPanelProps} /> : <NodeDetailsPanel {...commonPanelProps} />}
+    </Suspense>
   ) : (
     <Panel
       className={`msla-panel-root-${currentPanelMode}`}

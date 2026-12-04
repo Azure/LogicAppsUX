@@ -1,53 +1,70 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useMemo } from 'react';
-import { EditorState, Compartment } from '@codemirror/state';
+import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView, lineNumbers as lineNumbersExtension, highlightActiveLine, highlightActiveLineGutter, keymap } from '@codemirror/view';
 import { history, defaultKeymap } from '@codemirror/commands';
 import { bracketMatching, foldGutter, indentOnInput, StreamLanguage } from '@codemirror/language';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
-import { linter } from '@codemirror/lint';
 import { search, searchKeymap } from '@codemirror/search';
-import { json, jsonParseLinter } from '@codemirror/lang-json';
-import { python } from '@codemirror/lang-python';
-import { javascript } from '@codemirror/lang-javascript';
-import { xml } from '@codemirror/lang-xml';
-import { yaml } from '@codemirror/lang-yaml';
-import { csharp } from '@codemirror/legacy-modes/mode/clike';
-import { powerShell } from '@codemirror/legacy-modes/mode/powershell';
 import { MergeView } from '@codemirror/merge';
 import { useTheme } from '@fluentui/react';
 import { EditorLanguage } from '@microsoft/logic-apps-shared';
 import { createFluentTheme } from './themes/fluent';
 import { createEventExtensions } from './extensions/events';
 import { createKeybindingExtensions } from './extensions/keybindings';
-import { workflow } from './languages';
 import type { CodeMirrorEditorProps, CodeMirrorEditorRef } from './types';
 
-const themeCompartment = new Compartment();
-const languageCompartment = new Compartment();
-const readOnlyCompartment = new Compartment();
-const keybindingsCompartment = new Compartment();
+const languageExtensionCache = new Map<string, Promise<Extension>>();
 
-const getLanguageExtension = (language?: string) => {
+export const loadLanguageExtension = (language?: string): Promise<Extension> => {
+  if (!language) {
+    return Promise.resolve([]);
+  }
+  const cached = languageExtensionCache.get(language);
+  if (cached) {
+    return cached;
+  }
+
+  let loader: Promise<Extension>;
   switch (language) {
     case EditorLanguage.javascript:
-      return javascript();
+      loader = import('@codemirror/lang-javascript').then(({ javascript }) => javascript());
+      break;
     case EditorLanguage.json:
-      return [json(), linter(jsonParseLinter())];
+      loader = Promise.all([import('@codemirror/lang-json'), import('@codemirror/lint')]).then(
+        ([{ json, jsonParseLinter }, { linter }]) => [json(), linter(jsonParseLinter())]
+      );
+      break;
     case EditorLanguage.xml:
-      return xml();
+      loader = import('@codemirror/lang-xml').then(({ xml }) => xml());
+      break;
     case EditorLanguage.yaml:
-      return yaml();
+      loader = import('@codemirror/lang-yaml').then(({ yaml }) => yaml());
+      break;
     case EditorLanguage.csharp:
-      return StreamLanguage.define(csharp);
+      loader = import('@codemirror/legacy-modes/mode/clike').then(({ csharp }) => StreamLanguage.define(csharp));
+      break;
     case EditorLanguage.powershell:
-      return StreamLanguage.define(powerShell);
+      loader = import('@codemirror/legacy-modes/mode/powershell').then(({ powerShell }) => StreamLanguage.define(powerShell));
+      break;
     case EditorLanguage.python:
-      return python();
+      loader = import('@codemirror/lang-python').then(({ python }) => python());
+      break;
     case EditorLanguage.templateExpressionLanguage:
-      return workflow();
+      loader = import('./languages').then(({ workflow }) => workflow());
+      break;
     default:
-      return [];
+      return Promise.resolve([]);
   }
+
+  const guardedLoader = loader.catch(() => {
+    if (languageExtensionCache.get(language) === guardedLoader) {
+      languageExtensionCache.delete(language);
+    }
+    return [] as Extension;
+  });
+
+  languageExtensionCache.set(language, guardedLoader);
+  return guardedLoader;
 };
 
 // Check if language already includes autocompletion (workflow has its own)
@@ -94,6 +111,17 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
     const viewRef = useRef<EditorView | null>(null);
     const mergeViewRef = useRef<MergeView | null>(null);
     const isInitializedRef = useRef(false);
+    const onEditorLoadedRef = useRef(onEditorLoaded);
+    onEditorLoadedRef.current = onEditorLoaded;
+    const { themeCompartment, languageCompartment, readOnlyCompartment, keybindingsCompartment } = useMemo(
+      () => ({
+        themeCompartment: new Compartment(),
+        languageCompartment: new Compartment(),
+        readOnlyCompartment: new Compartment(),
+        keybindingsCompartment: new Compartment(),
+      }),
+      []
+    );
 
     // Create ref methods
     const editorRef = useMemo<CodeMirrorEditorRef>(
@@ -223,7 +251,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
         // have to scroll after each "Find Next" (default reveals at the nearest edge).
         search({ scrollToMatch: (range) => EditorView.scrollIntoView(range, { y: 'center' }) }),
         themeCompartment.of(createFluentTheme(isInverted)),
-        languageCompartment.of(getLanguageExtension(language)),
+        languageCompartment.of([]),
         readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
         // Add autocompletion for languages that don't have built-in completion
         ...(languageHasBuiltInCompletion(language) ? [] : [autocompletion()]),
@@ -261,7 +289,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
               EditorView.editable.of(false),
               EditorState.readOnly.of(true),
               themeCompartment.of(createFluentTheme(isInverted)),
-              languageCompartment.of(getLanguageExtension(language)),
+              languageCompartment.of([]),
               EditorView.theme({
                 ...baseThemeSpec,
                 '.cm-changedLine': {
@@ -284,7 +312,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
         mergeViewRef.current = mergeView;
         viewRef.current = mergeView.b;
         onEditorRef?.(editorRef);
-        onEditorLoaded?.();
+        onEditorLoadedRef.current?.();
 
         return () => {
           mergeView.destroy();
@@ -306,7 +334,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
 
       viewRef.current = view;
       onEditorRef?.(editorRef);
-      onEditorLoaded?.();
+      onEditorLoadedRef.current?.();
 
       return () => {
         view.destroy();
@@ -331,21 +359,29 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
       }
     }, [isInverted]);
 
-    // Update language when it changes
+    // Update language when it changes (or when editor is recreated for merge view)
     useEffect(() => {
-      const newLang = getLanguageExtension(language);
-      if (viewRef.current) {
-        viewRef.current.dispatch({
-          effects: languageCompartment.reconfigure(newLang),
-        });
-      }
-      // Also update panel A in merge view
-      if (mergeViewRef.current) {
-        mergeViewRef.current.a.dispatch({
-          effects: languageCompartment.reconfigure(newLang),
-        });
-      }
-    }, [language]);
+      let cancelled = false;
+      loadLanguageExtension(language).then((newLang) => {
+        if (cancelled) {
+          return;
+        }
+        if (viewRef.current) {
+          viewRef.current.dispatch({
+            effects: languageCompartment.reconfigure(newLang),
+          });
+        }
+        // Also update panel A in merge view
+        if (mergeViewRef.current) {
+          mergeViewRef.current.a.dispatch({
+            effects: languageCompartment.reconfigure(newLang),
+          });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [language, showMerge, originalValue, languageCompartment]);
 
     // Update originalValue in merge view panel A when it changes
     useEffect(() => {

@@ -1,12 +1,13 @@
 import type React from 'react';
-import { useMemo, useRef, useCallback } from 'react';
-import { css, useTheme } from '@fluentui/react';
+import { lazy, Suspense, useCallback, useRef } from 'react';
+import { useTheme } from '@fluentui/react';
 import type { UTCDateTimeProps } from '../monitoring/values/types';
-import { type Language, themes, Highlight } from 'prism-react-renderer';
+import type { Language } from 'prism-react-renderer';
 import { useIntl } from 'react-intl';
-import { useCopyToClipboard } from 'react-use';
 import { CalendarClockFilled, CalendarClockRegular, CopyFilled, CopyRegular, bundleIcon } from '@fluentui/react-icons';
-import { Button, Tooltip } from '@fluentui/react-components';
+import { Button, mergeClasses, Tooltip } from '@fluentui/react-components';
+
+const LazyColorizerHighlight = lazy(() => import('./highlight').then((module) => ({ default: module.ColorizerHighlight })));
 
 const ClockIcon = bundleIcon(CalendarClockFilled, CalendarClockRegular);
 const CopyIcon = bundleIcon(CopyFilled, CopyRegular);
@@ -21,12 +22,36 @@ export interface ColorizerProps {
 
 export const Colorizer: React.FC<ColorizerProps> = ({ ariaLabel, code, utcProps, language = 'json' }) => {
   const { isInverted } = useTheme();
-  const theme = useMemo(() => (isInverted ? themes.vsDark : themes.vsLight), [isInverted]);
   const elementRef = useRef<HTMLPreElement | null>(null);
-  const [_, copyToClipboard] = useCopyToClipboard();
   const copyText = useCallback(() => {
-    copyToClipboard(code);
-  }, [code, copyToClipboard]);
+    const fallbackCopy = () => {
+      if (typeof document !== 'undefined') {
+        const textarea = document.createElement('textarea');
+        textarea.value = code;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        try {
+          textarea.select();
+          document.execCommand('copy');
+        } catch {
+          // Ignore copy failure in non-interactive environments
+        } finally {
+          document.body.removeChild(textarea);
+        }
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        Promise.resolve(navigator.clipboard.writeText(code)).catch(fallbackCopy);
+        return;
+      } catch {
+        // Fall through to execCommand fallback
+      }
+    }
+    fallbackCopy();
+  }, [code]);
   const intl = useIntl();
 
   const toggleLocalLabel = intl.formatMessage(
@@ -64,7 +89,7 @@ export const Colorizer: React.FC<ColorizerProps> = ({ ariaLabel, code, utcProps,
     <div
       aria-label={ariaLabel}
       aria-readonly={'true'}
-      className={css('msla-colorizer-wrapper', utcProps && 'date-time')}
+      className={mergeClasses('msla-colorizer-wrapper', utcProps && 'date-time')}
       role="textbox"
       tabIndex={0}
     >
@@ -83,19 +108,9 @@ export const Colorizer: React.FC<ColorizerProps> = ({ ariaLabel, code, utcProps,
           <Button aria-label={copyAria} icon={<CopyIcon />} appearance={'subtle'} onClick={copyText} />
         </Tooltip>
       </div>
-      <Highlight code={code} language={language} theme={theme}>
-        {({ className, style, tokens, getLineProps, getTokenProps }) => (
-          <pre ref={elementRef} className={className} style={style}>
-            {tokens.map((line, i) => (
-              <div key={i} {...getLineProps({ line })}>
-                {line.map((token, key) => (
-                  <span key={key} {...getTokenProps({ token })} />
-                ))}
-              </div>
-            ))}
-          </pre>
-        )}
-      </Highlight>
+      <Suspense fallback={<pre ref={elementRef}>{code}</pre>}>
+        <LazyColorizerHighlight code={code} language={language} isInverted={isInverted} elementRef={elementRef} />
+      </Suspense>
     </div>
   );
 };

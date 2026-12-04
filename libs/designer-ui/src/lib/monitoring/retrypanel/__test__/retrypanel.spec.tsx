@@ -9,11 +9,12 @@ import timezoneMock from 'timezone-mock';
 describe('lib/monitoring/retrypanel', () => {
   let minimal: RetryPanelProps;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     setIconOptions({
       disableWarnings: true,
     });
     timezoneMock.register('Etc/GMT-4');
+    await import('../../../colorizer/highlight');
   });
 
   afterAll(() => {
@@ -33,12 +34,15 @@ describe('lib/monitoring/retrypanel', () => {
     };
   });
 
-  it('should render', () => {
-    const tree = renderer.create(<RetryPanel {...minimal} />).toJSON();
-    expect(tree).toMatchSnapshot();
+  it('should render', async () => {
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<RetryPanel {...minimal} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
-  it('should render an end time and duration when available', () => {
+  it('should render an end time and duration when available', async () => {
     const props = {
       ...minimal,
       retryHistories: [
@@ -49,11 +53,14 @@ describe('lib/monitoring/retrypanel', () => {
       ],
     };
 
-    const tree = renderer.create(<RetryPanel {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<RetryPanel {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
-  it('should render a service request ID when available', () => {
+  it('should render a service request ID when available', async () => {
     const props = {
       ...minimal,
       retryHistories: [
@@ -64,11 +71,14 @@ describe('lib/monitoring/retrypanel', () => {
       ],
     };
 
-    const tree = renderer.create(<RetryPanel {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<RetryPanel {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
-  it('should render an error when available', () => {
+  it('should render an error when available', async () => {
     const props: RetryPanelProps = {
       ...minimal,
       retryHistories: [
@@ -84,8 +94,11 @@ describe('lib/monitoring/retrypanel', () => {
       ],
     };
 
-    const tree = renderer.create(<RetryPanel {...props} />).toJSON();
-    expect(tree).toMatchSnapshot();
+    let component!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      component = renderer.create(<RetryPanel {...props} />);
+    });
+    expect(component.toJSON()).toMatchSnapshot();
   });
 
   describe('visible', () => {

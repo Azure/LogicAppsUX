@@ -2,7 +2,7 @@ import { describe, beforeEach, it, expect, vi } from 'vitest';
 import { OutputsPanel, type OutputsPanelProps } from '../outputsPanel';
 import { IntlProvider } from 'react-intl';
 import { InitHostService } from '@microsoft/logic-apps-shared';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 describe('OutputsPanel', () => {
   let defaultProps: OutputsPanelProps;
@@ -46,20 +46,23 @@ describe('OutputsPanel', () => {
       </IntlProvider>
     );
 
-  it('Should render OutputsPanel with outputs', () => {
+  it('Should render OutputsPanel with outputs', async () => {
     const renderedComponent = renderComponent(defaultProps);
+    await waitFor(() => expect(renderedComponent.container.querySelector('pre.prism-code')).not.toBeNull());
     expect(renderedComponent).toMatchSnapshot();
   });
 
-  it('Should render OutputsPanel with loading state', () => {
+  it('Should render OutputsPanel with loading state', async () => {
     defaultProps.isLoading = true;
     const renderedComponent = renderComponent(defaultProps);
+    await waitFor(() => expect(renderedComponent.container.querySelector('pre.prism-code')).not.toBeNull());
     expect(renderedComponent).toMatchSnapshot();
   });
 
-  it('Should render OutputsPanel with error state', () => {
+  it('Should render OutputsPanel with error state', async () => {
     defaultProps.isError = true;
     const renderedComponent = renderComponent(defaultProps);
+    await waitFor(() => expect(renderedComponent.container.querySelector('pre.prism-code')).not.toBeNull());
     expect(renderedComponent).toMatchSnapshot();
   });
 
@@ -75,9 +78,10 @@ describe('OutputsPanel', () => {
     expect(renderedComponent).toMatchSnapshot();
   });
 
-  it('Should render OutputsPanel without uri', () => {
+  it('Should render OutputsPanel without uri', async () => {
     defaultProps.runMetaData.outputsLink = { contentSize: 0 };
     const renderedComponent = renderComponent(defaultProps);
+    await waitFor(() => expect(renderedComponent.container.querySelector('pre.prism-code')).not.toBeNull());
     expect(renderedComponent).toMatchSnapshot();
   });
 

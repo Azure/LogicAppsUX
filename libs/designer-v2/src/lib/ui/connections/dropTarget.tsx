@@ -1,7 +1,6 @@
-/* eslint-disable react/display-name */
 import { useMemo } from 'react';
 import { useDrop } from 'react-dnd';
-import { css } from '@fluentui/utilities';
+import { mergeClasses } from '@fluentui/react-components';
 import { containsIdTag } from '@microsoft/logic-apps-shared';
 
 import { useNodesTokenDependencies } from '../../core/state/operation/operationSelector';
@@ -67,7 +66,7 @@ export const DropTarget: React.FC<DropTargetProps> = ({
   return (
     <div
       ref={drop}
-      className={css('msla-drop-zone-viewmanager', canDrop ? 'canDrop' : 'cannotDrop')}
+      className={mergeClasses('msla-drop-zone-viewmanager', canDrop ? 'canDrop' : 'cannotDrop')}
       style={{ display: 'grid', placeItems: 'center' }}
     >
       {canDrop ? <AllowDropTarget fill="#0078D4" /> : <BlockDropTarget fill={isDarkMode ? '#252423' : '#edebe9'} />}

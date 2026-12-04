@@ -1,5 +1,5 @@
 import constants from '../constants';
-import { MessageBarType } from '@fluentui/react/lib/MessageBar';
+import { MessageBarType } from '@fluentui/react';
 import { isNullOrUndefined } from '@microsoft/logic-apps-shared';
 
 export interface ErrorProps {

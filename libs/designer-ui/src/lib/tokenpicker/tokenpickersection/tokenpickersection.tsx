@@ -16,6 +16,7 @@ export interface TokenPickerBaseProps {
   expressionEditorRef: MutableRefObject<CodeMirrorEditorRef | null>;
   expression: ExpressionEditorEvent;
   setExpression: Dispatch<SetStateAction<ExpressionEditorEvent>>;
+  queueExpressionInsert?: (text: string, caretOffset: number) => void;
   getValueSegmentFromToken: GetValueSegmentHandler;
   tokenClickedCallback?: (token: ValueSegment) => void;
 }

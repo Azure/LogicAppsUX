@@ -3,7 +3,6 @@ import { useMonitoringView, useReadOnly } from '../../../../core/state/designerO
 import type { ConnectionReference } from '../../../../common/models/workflow';
 import { openPanel } from '../../../../core/state/panel/panelSlice';
 import { NodeLinkButton } from './nodeLinkButton';
-import { css } from '@fluentui/react';
 import { Button, Spinner, Text, Tooltip, mergeClasses } from '@fluentui/react-components';
 import { useConnectionContainerStyles } from '@microsoft/designer-ui';
 import {
@@ -146,7 +145,7 @@ export const ConnectionEntry = ({
   const cardTitle = runtime ? runtimeConnectionText : (connection?.result?.properties.displayName ?? refId ?? disconnectedText);
 
   return (
-    <div key={refId} className={css('msla-connector-connections-card-connection', disconnected && 'disconnected')}>
+    <div key={refId} className={mergeClasses('msla-connector-connections-card-connection', disconnected && 'disconnected')}>
       <div className="msla-flex-header">
         {statusIconComponent}
         <Text size={300} weight="semibold" className="msla-flex-header-title">

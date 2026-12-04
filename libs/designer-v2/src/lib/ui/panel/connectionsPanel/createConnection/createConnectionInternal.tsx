@@ -6,7 +6,7 @@ import { useConnector, useGatewayServiceConfig, useGateways, useSubscriptions } 
 import { setIsCreatingConnection } from '../../../../core/state/panel/panelSlice';
 import { getConnectionParametersForAzureConnection, getSupportedParameterSets } from '../../../../core/utils/connectors/connections';
 import { CreateConnection, type CreateButtonTexts } from './createConnection';
-import { Spinner, SpinnerSize } from '@fluentui/react/lib/Spinner';
+import { Spinner } from '@fluentui/react-components';
 import type {
   ConnectionParameterSetValues,
   ConnectionParameterSets,
@@ -331,7 +331,7 @@ export const CreateConnectionInternal = (props: {
   if (connector?.properties === undefined) {
     return (
       <div className="msla-loading-container">
-        <Spinner size={SpinnerSize.small} label={loadingText} />
+        <Spinner size="small" label={loadingText} />
       </div>
     );
   }

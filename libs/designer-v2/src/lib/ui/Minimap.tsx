@@ -1,5 +1,5 @@
 import { useShowMinimap } from '../core/state/designerView/designerViewSelectors';
-import { useTheme } from '@fluentui/react';
+import { useIsDarkMode } from '../core/state/designerOptions/designerOptionsSelectors';
 import type { WorkflowNodeType } from '@microsoft/logic-apps-shared';
 import { useMemo, useCallback } from 'react';
 import type { XYPosition } from '@xyflow/react';
@@ -38,8 +38,8 @@ const Minimap = () => {
     },
     [setCenter]
   );
-  const { isInverted } = useTheme();
-  const nodeColors = useMemo(() => (isInverted ? nodeColorsDark : nodeColorsLight), [isInverted]);
+  const isDarkMode = useIsDarkMode();
+  const nodeColors = useMemo(() => (isDarkMode ? nodeColorsDark : nodeColorsLight), [isDarkMode]);
 
   if (!showMinimap) {
     return null;

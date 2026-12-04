@@ -11,7 +11,6 @@ import {
 } from '../../core/state/workflow/workflowSelectors';
 import { DropZone } from '../connections/dropzone';
 import { horizontalTerminalStyle } from '../connections/connections.styles';
-import { css } from '@fluentui/react';
 import { GraphContainer } from '@microsoft/designer-ui';
 import {
   SUBGRAPH_TYPES,
@@ -28,7 +27,7 @@ import { DefaultHandle } from './components/handles/DefaultHandle';
 import { AgentToolsDecoration, LoopBodyJoin, NodeFrame, nodeMetrics, useLoopBodyHoverClass } from '@microsoft/designer-ui-v2';
 import { getNodePresentation, type NodePresentation } from '../../core/utils/graph';
 import type { BranchGroupDecoration } from '../../core/graphlayout/helpers';
-import { makeStyles, tokens } from '@fluentui/react-components';
+import { makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
 
 const useStyles = makeStyles({
   group: { position: 'absolute', pointerEvents: 'none', minWidth: 0 },
@@ -103,7 +102,7 @@ const GraphContainerNode = ({ id, data }: NodeProps) => {
   return (
     <>
       <div
-        className={css(
+        className={mergeClasses(
           'msla-graph-container-wrapper',
           hasFooter && 'has-footer',
           isSubgraphContainer && 'is-subgraph',

@@ -26,7 +26,8 @@ import { setWorkflowExtractionDialogOpen } from '../../../../core/state/designer
 import { setFocusNode } from '../../../../core/state/workflow/workflowSlice';
 import { getOrderedSelectedChain, getTopLevelSelectedNodes } from '../../../../core/utils/multiselect';
 import { buildWorkflowExtractionPlan } from '../../../../core/utils/workflowExtraction';
-import { WorkflowExtractionAction, WorkflowExtractionDialog } from '../workflowExtraction';
+import { WorkflowExtractionDialog } from '../workflowExtraction';
+import { WorkflowExtractionAction } from '../workflowExtractionAction';
 import { getWorkflowExtractionPreview } from '../workflowExtractionPreview';
 
 vi.mock('@fluentui/react-components', async (importOriginal) => {

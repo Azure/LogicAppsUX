@@ -21,8 +21,7 @@ import {
   LoggerService,
   subscriptionPlaceholder,
 } from '@microsoft/logic-apps-shared';
-import JSZip from 'jszip';
-import saveAs from 'file-saver';
+import type JSZip from 'jszip';
 
 export const delimiter = '::::::';
 export const getTemplateConnectionsFromConnectionsData = (
@@ -305,12 +304,15 @@ export const getZippedTemplateForDownload = async (
     ],
   };
 
-  const zip = new JSZip();
+  const [jsZipModule, fileSaverModule] = await Promise.all([import('jszip'), import('file-saver')]);
+  const JSZipCtor = (jsZipModule.default ?? jsZipModule) as typeof JSZip;
+  const saveAsFn = fileSaverModule.default ?? fileSaverModule.saveAs;
+
+  const zip = new JSZipCtor();
   zipFolder(zip, folderStructure);
 
-  zip.generateAsync({ type: 'blob' }).then((content) => {
-    saveAs(content, 'LogicAppsTemplate.zip');
-  });
+  const content = await zip.generateAsync({ type: 'blob' });
+  saveAsFn(content, 'LogicAppsTemplate.zip');
 };
 
 const getWorkflowFolderContent = async (

@@ -1,7 +1,6 @@
-import { Label, Link, Text } from '@fluentui/react-components';
+import { Label, Link, mergeClasses, Text } from '@fluentui/react-components';
 import { Open16Regular } from '@fluentui/react-icons';
 import type { TemplatesSectionProps } from './templatesSectionModel';
-import { css } from '@fluentui/utilities';
 import { FieldSectionItem } from './fieldsectionitem';
 
 export const TemplatesSection = ({
@@ -16,7 +15,7 @@ export const TemplatesSection = ({
   children = null,
 }: TemplatesSectionProps) => {
   return (
-    <div className={css('msla-templates-section', cssOverrides?.['sectionContainer'])}>
+    <div className={mergeClasses('msla-templates-section', cssOverrides?.['sectionContainer'])}>
       {title ? (
         <Label className="msla-templates-section-title" required={isTitleRequired} htmlFor={titleHtmlFor}>
           {title}
@@ -34,7 +33,7 @@ export const TemplatesSection = ({
         </Text>
       ) : null}
       {onRenderInfoBar ? onRenderInfoBar() : null}
-      <div className={css('msla-templates-section-items', cssOverrides?.['sectionItems'])}>
+      <div className={mergeClasses('msla-templates-section-items', cssOverrides?.['sectionItems'])}>
         {items
           ? items.map((item, index) => {
               return <FieldSectionItem key={index} item={item} cssOverrides={cssOverrides} />;

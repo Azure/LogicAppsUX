@@ -7,13 +7,14 @@ import LegacyManagedIdentityDropdown from './formInputs/legacyManagedIdentityPic
 import LegacyMultiAuth, { LegacyMultiAuthOptions } from './formInputs/legacyMultiAuth';
 import type { ConnectionParameterProps } from './formInputs/universalConnectionParameter';
 import { UniversalConnectionParameter } from './formInputs/universalConnectionParameter';
-import { css, findIndex, type IDropdownOption } from '@fluentui/react';
+import type { IDropdownOption } from '@fluentui/react';
 import {
   Body1Strong,
   Button,
   Checkbox,
   type CheckboxOnChangeData,
   Divider,
+  mergeClasses,
   MessageBar,
   MessageBarActions,
   MessageBarBody,
@@ -791,7 +792,9 @@ export const CreateConnection = (props: CreateConnectionProps) => {
   // RENDER
 
   return (
-    <div className={classes?.['root'] ? css('msla-edit-connection-container', classes?.['root']) : 'msla-edit-connection-container'}>
+    <div
+      className={classes?.['root'] ? mergeClasses('msla-edit-connection-container', classes?.['root']) : 'msla-edit-connection-container'}
+    >
       {showActionBar ? <ActionList nodeIds={nodeIds} iconUri={iconUri} /> : null}
       {showActionBar ? <Divider /> : null}
 
@@ -799,7 +802,7 @@ export const CreateConnection = (props: CreateConnectionProps) => {
 
       <div
         className={
-          classes?.['content'] ? css('msla-create-connection-container', classes?.['content']) : 'msla-create-connection-container'
+          classes?.['content'] ? mergeClasses('msla-create-connection-container', classes?.['content']) : 'msla-create-connection-container'
         }
       >
         {/* Error Bar */}
@@ -892,7 +895,7 @@ export const CreateConnection = (props: CreateConnectionProps) => {
                                 text: option.displayName,
                               })),
                             required: `${
-                              findIndex<string>(operationManifest?.properties?.inputs?.required ?? [], (item, _index) =>
+                              (operationManifest?.properties?.inputs?.required ?? []).findIndex((item: string) =>
                                 equals(item, keyValue, true)
                               ) >= 0
                             }`,

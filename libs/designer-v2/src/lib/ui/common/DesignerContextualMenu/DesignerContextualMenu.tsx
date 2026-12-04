@@ -64,7 +64,7 @@ import { addNote } from '../../../core/state/notes/notesSlice';
 import { useReactFlow } from '@xyflow/react';
 import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from '../../panel/nodeDetailsPanel/childWorkflowHelpers';
 import { useRawInputsOutputs } from '../../panel/nodeDetailsPanel/useRawInputsOutputs';
-import { WorkflowExtractionAction } from '../../panel/multiSelectPanel/workflowExtraction';
+import { WorkflowExtractionAction } from '../../panel/multiSelectPanel/workflowExtractionAction';
 import { isWorkflowEditLocked } from '../../../core/state/designerOptions/workflowEditLock';
 
 const BulkDeleteIcon = bundleIcon(Delete24Filled, Delete24Regular);
