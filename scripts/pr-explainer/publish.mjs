@@ -5,7 +5,13 @@
  * Security & correctness invariants:
  * - Trusts sticky markers ONLY when authored by the host's exact Actions bot numeric ID
  *   (`41898282` on `github.com`, `44652` on `msft.ghe.com`) — never checks a `Bot` suffix.
- * - Fork / external PRs qualify ONLY on a first-attempt (`runAttempt === 1`) `labeled`
+ * - Same-repo PRs qualify on `pull_request_target` when the author holds `write`/`maintain`/`admin`
+ *   collaborator permission (covering private org membership where `author_association` is
+ *   `"CONTRIBUTOR"`) or has a trusted `author_association`, or via `external-approved` labeling.
+ * - Public fork PRs targeting `main` auto-qualify on `opened`/`synchronize`/`reopened`/`ready_for_review`
+ *   ONLY when the PR author, triggering actor, and personal (`User`-owned) fork owner all hold
+ *   `write`/`maintain`/`admin` permission on this repository and exact `(base.sha, head.sha)` match.
+ * - Other fork / external PRs qualify ONLY on a first-attempt (`runAttempt === 1`) `labeled`
  *   event adding `external-approved` by a `write`/`maintain`/`admin` actor whose live PR
  *   still carries the label and matches the exact `(base.sha, head.sha)` snapshot.
  *   Never inherited across `synchronize` pushes, never allowed via `workflow_dispatch`,
@@ -26,6 +32,7 @@ export const EXPECTED_BOT_IDS = Object.freeze({
 export const APPROVAL_LABEL = 'external-approved';
 const TRUSTED_ASSOCIATIONS = new Set(['COLLABORATOR', 'MEMBER', 'OWNER']);
 const WRITE_OR_HIGHER_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
+const TRUSTED_FORK_AUTO_ACTIONS = new Set(['opened', 'ready_for_review', 'reopened', 'synchronize']);
 const VALID_FALLBACK_REASONS = new Set(['no_text_evidence', 'otto_invalid', 'otto_unavailable', 'request_too_large', 'unconfigured']);
 const SHA40_REGEX = /^[0-9a-f]{40}$/;
 const DIGEST64_REGEX = /^[0-9a-f]{64}$/;
@@ -141,17 +148,22 @@ export function isSameRepoPr(pr, repo) {
  * - Closed PRs, draft PRs, and bot-authored PRs are never eligible.
  * - `workflow_dispatch` fails closed unless invoked on `refs/heads/main`.
  * - Same-repo PRs: eligible on `workflow_dispatch` (from `refs/heads/main`), or on
- *   `pull_request_target` when authored by a trusted repo association
- *   (`OWNER`/`MEMBER`/`COLLABORATOR`) or when explicitly labeled by a maintainer with
- *   write+ permission.
+ *   `pull_request_target` when the author holds `write`/`maintain`/`admin` collaborator
+ *   permission or a trusted repo association (`OWNER`/`MEMBER`/`COLLABORATOR`), or when
+ *   explicitly labeled by a maintainer with write+ permission.
  * - Fork/external PRs:
  *   - Private forks are rejected in v1.
  *   - `workflow_dispatch` is rejected for forks.
- *   - ONLY first-attempt (`runAttempt === 1`) `pull_request_target` `labeled` events
- *     adding `external-approved` by an actor with `write`/`maintain`/`admin` permission,
+ *   - Public forks targeting `main` on `opened`/`synchronize`/`reopened`/`ready_for_review`
+ *     are auto-allowed ONLY when author, actor, and personal (`User`-owned) fork head owner
+ *     all hold `write`/`maintain`/`admin` permission and exact `(eventBaseSha, eventHeadSha)`
+ *     match `(pr.base.sha, pr.head.sha)` when provided (`public_fork_trusted_maintainer`).
+ *   - Otherwise, ONLY first-attempt (`runAttempt === 1`) `pull_request_target` `labeled`
+ *     events adding `external-approved` by an actor with `write`/`maintain`/`admin` permission,
  *     with the label still present on the live PR and exact `(eventBaseSha, eventHeadSha)`
- *     matching `(pr.base.sha, pr.head.sha)`, are eligible.
- *   - Later `synchronize` pushes NEVER inherit a retained `external-approved` label.
+ *     matching `(pr.base.sha, pr.head.sha)`, are eligible (`public_fork_label_approved`).
+ *   - Later `synchronize` pushes on non-maintainer forks NEVER inherit a retained
+ *     `external-approved` label.
  */
 export function evaluateEligibility({
   eventName,
@@ -159,6 +171,8 @@ export function evaluateEligibility({
   eventRef = null,
   runAttempt = 1,
   actorPermission = null,
+  authorPermission = null,
+  headOwnerPermission = null,
   authorLogin = null,
   authorType = null,
   isDraft = false,
@@ -240,20 +254,50 @@ export function evaluateEligibility({
       }
       return { eligible: true, isFork: false, reason: 'same_repo_labeled' };
     }
-    if (TRUSTED_ASSOCIATIONS.has(pr.author_association)) {
+    if (WRITE_OR_HIGHER_PERMISSIONS.has(authorPermission) || TRUSTED_ASSOCIATIONS.has(pr.author_association)) {
       return { eligible: true, isFork: false, reason: 'same_repo_trusted_author' };
     }
     return { eligible: false, isFork: false, reason: 'untrusted_author_association' };
   }
 
   // External / fork PR rules (strict TOCTOU binding).
-  if (isPrivateRepo || Boolean(repo?.private)) {
+  if (isPrivateRepo || Boolean(repo?.private) || Boolean(pr.head?.repo?.private)) {
     return { eligible: false, isFork: true, reason: 'private_fork_unsupported' };
   }
   if (eventName === 'workflow_dispatch') {
     return { eligible: false, isFork: true, reason: 'fork_dispatch_disallowed' };
   }
-  if (eventName !== 'pull_request_target' || eventAction !== 'labeled') {
+  if (eventName !== 'pull_request_target') {
+    return { eligible: false, isFork: true, reason: 'fork_requires_label_event' };
+  }
+
+  // Public fork PRs from trusted repo maintainers auto-run on lifecycle events only when
+  // author, triggering actor, and personal (`User`-owned) fork owner all hold write+ permission.
+  if (TRUSTED_FORK_AUTO_ACTIONS.has(eventAction)) {
+    const isPersonalHeadFork = pr.head?.repo?.owner?.type === 'User';
+    const isTrustedMaintainerFork =
+      isPersonalHeadFork &&
+      WRITE_OR_HIGHER_PERMISSIONS.has(authorPermission) &&
+      WRITE_OR_HIGHER_PERMISSIONS.has(actorPermission) &&
+      WRITE_OR_HIGHER_PERMISSIONS.has(headOwnerPermission);
+
+    if (isTrustedMaintainerFork) {
+      if (eventBaseSha !== null && eventBaseSha !== undefined) {
+        if (!SHA40_REGEX.test(eventBaseSha) || pr.base?.sha !== eventBaseSha) {
+          return { eligible: false, isFork: true, reason: 'fork_sha_mismatch' };
+        }
+      }
+      if (eventHeadSha !== null && eventHeadSha !== undefined) {
+        if (!SHA40_REGEX.test(eventHeadSha) || pr.head?.sha !== eventHeadSha) {
+          return { eligible: false, isFork: true, reason: 'fork_sha_mismatch' };
+        }
+      }
+      return { eligible: true, isFork: true, reason: 'public_fork_trusted_maintainer' };
+    }
+    return { eligible: false, isFork: true, reason: 'fork_requires_label_event' };
+  }
+
+  if (eventAction !== 'labeled') {
     return { eligible: false, isFork: true, reason: 'fork_requires_label_event' };
   }
   if (Number(runAttempt) !== 1) {
@@ -408,27 +452,66 @@ export async function recheckSnapshot({ api, owner, repo, prNumber, expectedBase
     return { fresh: false, pr: livePr, reason: 'snapshot_stale' };
   }
 
+  const permissionCache = new Map();
+  async function lookupPermission(username) {
+    const normalized = typeof username === 'string' ? username.trim() : '';
+    if (!normalized || typeof api.getCollaboratorPermission !== 'function') {
+      return null;
+    }
+    const cacheKey = normalized.toLowerCase();
+    if (permissionCache.has(cacheKey)) {
+      return permissionCache.get(cacheKey);
+    }
+    let permission = 'none';
+    try {
+      permission = (await api.getCollaboratorPermission({ owner, repo, username: normalized })) ?? 'none';
+    } catch (err) {
+      if (err?.status === 404) {
+        permission = 'none';
+      } else {
+        throw err;
+      }
+    }
+    permissionCache.set(cacheKey, permission);
+    return permission;
+  }
+
+  const hasPermissionApi = typeof api.getCollaboratorPermission === 'function';
   let actorPermission = eligibilityInput?.actorPermission ?? null;
-  if (eligibilityInput?.actor && typeof api.getCollaboratorPermission === 'function') {
-    actorPermission = await api.getCollaboratorPermission({ owner, repo, username: eligibilityInput.actor });
+  if (eligibilityInput?.actor && hasPermissionApi) {
+    actorPermission = await lookupPermission(eligibilityInput.actor);
+  }
+
+  const resolvedAuthorLogin = livePr.user?.login ?? eligibilityInput?.authorLogin ?? null;
+  let authorPermission = eligibilityInput?.authorPermission ?? null;
+  if (hasPermissionApi) {
+    authorPermission = resolvedAuthorLogin ? await lookupPermission(resolvedAuthorLogin) : 'none';
+  }
+
+  // Only personal (`User`-owned) forks can satisfy maintainer fork auto-allow; treat org owners or 404 as 'none'.
+  const headOwner = livePr.head?.repo?.owner;
+  let headOwnerPermission = 'none';
+  if (!isSameRepoPr(livePr, eligibilityInput?.repo) && headOwner?.type === 'User' && typeof headOwner.login === 'string') {
+    headOwnerPermission = hasPermissionApi ? await lookupPermission(headOwner.login) : (eligibilityInput?.headOwnerPermission ?? 'none');
   }
 
   const effectiveAction = eligibilityInput?.eventAction ?? eligibilityInput?.action ?? null;
   const eligibility = evaluateEligibility({
     ...eligibilityInput,
     actorPermission,
+    authorPermission,
     eventAction: effectiveAction,
+    headOwnerPermission,
     pr: livePr,
   });
   if (!eligibility.eligible) {
     return { fresh: false, pr: livePr, reason: `eligibility_revoked:${eligibility.reason}` };
   }
 
-  // Close the fork label revocation + triage re-add race: whenever authorization relies on
-  // the `external-approved` label (`labeled` event or fork PR), inspect the PR timeline and
-  // verify the most recent event for that label is `labeled` by a write/maintain/admin actor.
-  const requiresLabelTimelineCheck =
-    (eligibilityInput?.eventName === 'pull_request_target' && effectiveAction === 'labeled') || eligibility.isFork;
+  // Close the fork label revocation + triage re-add race: whenever authorization relied on
+  // the `external-approved` label, inspect the PR timeline and verify the most recent event
+  // for that label is `labeled` by a write/maintain/admin actor.
+  const requiresLabelTimelineCheck = eligibility.reason === 'public_fork_label_approved' || eligibility.reason === 'same_repo_labeled';
   if (requiresLabelTimelineCheck) {
     if (typeof api.listIssueTimelineEvents !== 'function') {
       return { fresh: false, pr: livePr, reason: 'label_not_verified_on_timeline' };
@@ -450,14 +533,10 @@ export async function recheckSnapshot({ api, owner, repo, prNumber, expectedBase
       Boolean(eligibilityInput?.actor) && latestActorLogin.toLowerCase() === String(eligibilityInput.actor).trim().toLowerCase();
     let latestActorPermission = matchesOriginalActor ? actorPermission : null;
     if (!matchesOriginalActor) {
-      if (typeof api.getCollaboratorPermission !== 'function') {
+      if (!hasPermissionApi) {
         return { fresh: false, pr: livePr, reason: 'label_reapplied_without_maintainer_approval' };
       }
-      latestActorPermission = await api.getCollaboratorPermission({
-        owner,
-        repo,
-        username: latestActorLogin,
-      });
+      latestActorPermission = await lookupPermission(latestActorLogin);
     }
     if (!WRITE_OR_HIGHER_PERMISSIONS.has(latestActorPermission)) {
       return { fresh: false, pr: livePr, reason: 'label_reapplied_without_maintainer_approval' };
@@ -630,13 +709,20 @@ export function createGitHubApiClient({ token, apiBaseUrl = 'https://api.github.
     },
 
     async getCollaboratorPermission({ owner, repo, username }) {
-      const data = await requestJson(
-        'GET',
-        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators/${encodeURIComponent(username)}/permission`,
-        undefined,
-        { allowReadRetry: true }
-      );
-      return data?.permission ?? 'none';
+      try {
+        const data = await requestJson(
+          'GET',
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators/${encodeURIComponent(username)}/permission`,
+          undefined,
+          { allowReadRetry: true }
+        );
+        return data?.permission ?? 'none';
+      } catch (err) {
+        if (err?.status === 404) {
+          return 'none';
+        }
+        throw err;
+      }
     },
 
     async getPullRequest({ owner, repo, prNumber }) {

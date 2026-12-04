@@ -49,7 +49,7 @@ To roll back, disable `.github/workflows/pr-explainer.yml` or revoke/clear `OTTO
 
 ## Reviewer Notes
 
-- **Fork PRs**: External/fork PRs never run automatically on `opened` or `synchronize`. A maintainer with write/maintain/admin permissions can approve a single immutable `(base, head)` snapshot by applying the `external-approved` label; subsequent force-pushes do not inherit approval.
+- **Same-repo & Fork PRs**: Same-repo PRs targeting `main` run when the PR author holds `write`/`maintain`/`admin` collaborator permission (covering private org membership where `author_association` is `CONTRIBUTOR`) or a trusted repository association. Public fork PRs targeting `main` auto-run on `opened`/`synchronize`/`reopened`/`ready_for_review` only when the PR author, triggering actor, and personal (`User`-owned) fork owner all hold `write`/`maintain`/`admin` permissions on this repository and exact `(base, head)` SHAs match. All other external/fork PRs never run automatically on `opened` or `synchronize` — a maintainer with `write`/`maintain`/`admin` permissions must approve a single immutable `(base, head)` snapshot by applying the `external-approved` label (subsequent force-pushes do not inherit approval; private forks and `workflow_dispatch` on forks remain disallowed).
 - **Offline HTML**: Download the `pr-explainer-bundle` artifact from the linked Actions run and open `index.html` locally. Artifacts expire according to repository retention policy and contain no raw diffs, source windows, or external network requests.
 - **Provenance vs. truth**: Every rendered claim cites an exact verified file path, commit SHA, and line range from the PR diff, and inferred statements are labeled explicitly. Always review the linked source lines directly.
 
