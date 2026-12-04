@@ -334,6 +334,26 @@ describe('RunHistoryPanel', () => {
   });
 
   // ──────────────────────────────────────────────────────────
+  // MARK: Mode Filtering
+  // ──────────────────────────────────────────────────────────
+
+  describe('Mode Filtering', () => {
+    it('should display the localized label of the selected mode in the dropdown', () => {
+      renderPanel();
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle filters' }));
+
+      const modeDropdown = screen.getByRole('combobox', { name: 'Version' }); // the mode filter is labelled "Version"
+      expect(modeDropdown).toHaveTextContent('All');
+
+      fireEvent.click(modeDropdown);
+      fireEvent.click(screen.getByRole('option', { name: 'Production' }));
+
+      // The raw filter value is "Prod"; the dropdown must show its localized label instead.
+      expect(modeDropdown).toHaveTextContent(/^Production$/);
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────
   // MARK: Time Interval Filtering
   // ──────────────────────────────────────────────────────────
 

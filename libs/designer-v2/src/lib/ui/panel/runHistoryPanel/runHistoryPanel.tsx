@@ -905,7 +905,7 @@ export const RunHistoryPanel = () => {
                   <Field label={modeFilterLabel} style={{ flex: 1 }}>
                     <Dropdown
                       size="small"
-                      value={filters?.['mode'] ?? 'All'}
+                      value={filters?.['mode'] ? (modeTexts[filters['mode']] ?? filters['mode']) : modeTexts['All']}
                       defaultValue={'All'}
                       defaultSelectedOptions={[filters?.['mode'] ?? 'All']}
                       onActiveOptionChange={(_, data) => {
