@@ -111,6 +111,11 @@ export default class LocalOverviewPanel extends OverviewPanel {
       : undefined;
   }
 
+  protected isCurrentProjectRuntime(runtime: ProjectRuntime): boolean {
+    const currentRuntime = this.getProjectRuntime();
+    return currentRuntime?.task.runtimeInstanceId === runtime.task.runtimeInstanceId && currentRuntime.baseUrl === runtime.baseUrl;
+  }
+
   private async resolveProjectPath(): Promise<void> {
     if (!this.projectPath) {
       this.projectPath = await getLogicAppProjectRoot(this.context, this.workflowFilePath);

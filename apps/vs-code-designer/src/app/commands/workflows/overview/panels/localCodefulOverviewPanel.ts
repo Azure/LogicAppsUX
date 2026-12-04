@@ -188,7 +188,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
 
   private async getCodefulRuntimeMetadata(runtime: ProjectRuntime, deadline: number): Promise<OverviewWorkflowProperties[] | undefined> {
     const runtimeWorkflows = await this.getRuntimeCodefulWorkflows(runtime.baseUrl, deadline);
-    if (runtimeWorkflows.length === 0 || !this.isCurrentCodefulRuntime(runtime)) {
+    if (runtimeWorkflows.length === 0 || !this.isCurrentProjectRuntime(runtime)) {
       return undefined;
     }
 
@@ -202,7 +202,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
 
     // NOTE(aeldridge): Confirm that the runtime we fetched metadata for is still the current one before returning the properties list.
     // If not, the data is stale and should not be used.
-    return this.isCurrentCodefulRuntime(runtime) ? workflowPropertiesList : undefined;
+    return this.isCurrentProjectRuntime(runtime) ? workflowPropertiesList : undefined;
   }
 
   private async getRuntimeCodefulWorkflows(
@@ -283,10 +283,5 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     }
 
     return [];
-  }
-
-  private isCurrentCodefulRuntime(runtime: ProjectRuntime): boolean {
-    const currentRuntime = this.getProjectRuntime();
-    return currentRuntime?.task.runtimeInstanceId === runtime.task.runtimeInstanceId && currentRuntime.baseUrl === runtime.baseUrl;
   }
 }
