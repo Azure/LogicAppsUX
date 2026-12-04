@@ -715,7 +715,7 @@ export class StandardRunService implements IRunService {
       if (isStandardManagementError(e)) {
         throw e;
       }
-      return new Error(e.message);
+      throw new Error(e.message);
     }
   }
 

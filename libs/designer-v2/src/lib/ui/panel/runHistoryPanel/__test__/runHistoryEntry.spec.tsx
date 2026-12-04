@@ -3,6 +3,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
+import { StandardRunService } from '../../../../../../../logic-apps-shared/src/designer-client-services/lib/standard/run';
+import type { IHttpClient } from '../../../../../../../logic-apps-shared/src/designer-client-services/lib/httpClient';
 
 // ── Mock state toggles ──────────────────────────────────────────────────────
 let mockRunData: any = null;
@@ -11,11 +13,38 @@ const mockResubmitRun = vi.fn().mockResolvedValue(undefined);
 const mockCancelRun = vi.fn().mockResolvedValue(undefined);
 const mockRefetchRun = vi.fn();
 const mockInvalidateQueries = vi.fn();
+const mockStandardPost = vi.fn();
+const mockStandardHttpClient: IHttpClient = {
+  dispose: vi.fn(),
+  get: vi.fn(),
+  post: mockStandardPost,
+  patch: vi.fn(),
+  put: vi.fn(),
+  delete: vi.fn(),
+};
+const standardRunService = new StandardRunService({
+  apiVersion: '2022-05-01',
+  baseUrl: 'https://management.azure.com/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Web/sites/app/hostruntime/runtime/webhooks/workflow/api/management',
+  workflowName: 'workflow',
+  httpClient: mockStandardHttpClient,
+});
+let mockResubmitError: Error | null = null;
+const mockUseResubmitRun = (runId: string, triggerName: string) => ({
+  mutateAsync: async () => {
+    try {
+      return await standardRunService.resubmitRun(runId, triggerName);
+    } catch (error) {
+      mockResubmitError = error as Error;
+      throw error;
+    }
+  },
+  error: mockResubmitError,
+});
 
 // ── Runs queries ─────────────────────────────────────────────────────────────
 vi.mock('../../../../core/queries/runs', () => ({
   useRun: () => ({ data: mockRunData, refetch: mockRefetchRun }),
-  useResubmitRun: () => ({ mutateAsync: mockResubmitRun }),
+  useResubmitRun: (runId: string, triggerName: string) => mockUseResubmitRun(runId, triggerName),
   useCancelRun: () => ({ mutateAsync: mockCancelRun }),
   runsQueriesKeys: { runs: 'runs' },
 }));
@@ -101,6 +130,8 @@ describe('RunHistoryEntry', () => {
     mockCancelRun.mockClear();
     mockRefetchRun.mockClear();
     mockInvalidateQueries.mockClear();
+    mockStandardPost.mockReset().mockResolvedValue(undefined);
+    mockResubmitError = null;
     // Reset clipboard mock
     Object.assign(navigator, {
       clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -203,14 +234,37 @@ describe('RunHistoryEntry', () => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith('run1');
     });
 
-    it('should call resubmit and invalidate runs when retry is clicked', async () => {
+    it('resubmits through the Standard service with the historical run and trigger', async () => {
       renderEntry();
       const entry = screen.getByTestId('run-history-entry-info').parentElement!;
       fireEvent.contextMenu(entry);
       fireEvent.click(screen.getByText('Retry'));
       await waitFor(() => {
-        expect(mockResubmitRun).toHaveBeenCalled();
+        expect(mockStandardPost).toHaveBeenCalledWith({
+          uri: expect.stringMatching(/\/workflows\/workflow\/triggers\/manual\/histories\/run1\/resubmit\?api-version=2022-05-01$/),
+          headers: { 'If-Match': '*' },
+        });
+        expect(mockRefetchRun).toHaveBeenCalledOnce();
       });
+    });
+
+    it('reports a rejected Retry and does not refresh runs', async () => {
+      mockStandardPost.mockRejectedValueOnce(new Error('Retry request failed'));
+      const { rerender } = renderEntry();
+      const entry = screen.getByTestId('run-history-entry-info').parentElement!;
+      fireEvent.contextMenu(entry);
+      fireEvent.click(screen.getByText('Retry'));
+
+      await waitFor(() => expect(mockResubmitError).toEqual(new Error('Retry request failed')));
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <IntlProvider locale="en">
+            <RunHistoryEntry runId="run1" isSelected={false} onRunSelected={vi.fn()} addFilterCallback={vi.fn()} />
+          </IntlProvider>
+        </QueryClientProvider>
+      );
+      expect(await screen.findByText('Retry request failed')).toBeInTheDocument();
+      expect(mockRefetchRun).not.toHaveBeenCalled();
     });
 
     it('should call cancel and invalidate runs when cancel is clicked', async () => {
