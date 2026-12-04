@@ -18,7 +18,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
 import { basename, dirname } from 'path';
 import * as vscode from 'vscode';
-import type { CodefulWorkflowData } from '../utils/types';
+import type { CodefulWorkflowData, OverviewWorkflowProperties } from '../utils/types';
 import { designerApiLoadTimeout, managementApiPrefix } from '../../../../../constants';
 import { localize } from '../../../../../localize';
 import { delay } from '../../../../utils/delay';
@@ -54,18 +54,11 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
 
     this.localSettings = this.projectPath ? (await getLocalSettingsJson(this.context, this.projectPath)).Values || {} : {};
 
-    const runtimeWorkflowData = await this.waitForRuntimeCodefulWorkflows();
+    const runtimeWorkflowData = await this.waitForCodefulRuntimeMetadata();
     this.baseUrl = runtimeWorkflowData.runtime.baseUrl;
     this.codefulRuntimeInstanceId = runtimeWorkflowData.runtime.runtimeInstanceId;
     this.isCodefulRuntimeMetadataConfirmed = true;
-
-    this.workflowPropertiesList = await getCodefulWorkflowPropertiesList(
-      this.context,
-      runtimeWorkflowData.workflows,
-      this.baseUrl,
-      this.apiVersion,
-      this.localSettings
-    );
+    this.workflowPropertiesList = runtimeWorkflowData.workflowPropertiesList;
     this.workflowPropertiesListSignature = getWorkflowPropertiesListSignature(this.workflowPropertiesList);
 
     this.workflowProps = this.workflowPropertiesList[0];
@@ -156,56 +149,43 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   }
 
   private async refreshCodefulRuntimeMetadata(runtime: CodefulRuntimeIdentity): Promise<void> {
-    const runtimeWorkflows = await this.getRuntimeCodefulWorkflows(runtime.baseUrl);
-    if (!this.isCurrentCodefulRuntime(runtime)) {
+    const refreshedWorkflowPropertiesList = await this.getCodefulRuntimeMetadata(runtime, Date.now() + designerApiLoadTimeout);
+    if (!refreshedWorkflowPropertiesList) {
       return;
     }
 
-    if (runtimeWorkflows.length > 0) {
-      const refreshedWorkflowPropertiesList = await getCodefulWorkflowPropertiesList(
-        this.context,
-        runtimeWorkflows,
-        runtime.baseUrl,
-        this.apiVersion,
-        this.localSettings
-      );
-      if (!this.isCurrentCodefulRuntime(runtime)) {
-        return;
-      }
+    const refreshedSignature = getWorkflowPropertiesListSignature(refreshedWorkflowPropertiesList);
+    this.isCodefulRuntimeMetadataConfirmed = true;
 
-      const refreshedSignature = getWorkflowPropertiesListSignature(refreshedWorkflowPropertiesList);
-      this.isCodefulRuntimeMetadataConfirmed = true;
-
-      if (refreshedSignature !== this.workflowPropertiesListSignature) {
-        this.workflowPropertiesList = refreshedWorkflowPropertiesList;
-        this.workflowProps = this.workflowPropertiesList[0];
-        this.workflowName = this.workflowProps.name;
-        this.triggerName = this.workflowProps.triggerName;
-        this.callbackInfo = this.workflowProps.callbackInfo;
-        this.workflowPropertiesListSignature = refreshedSignature;
-        this.panel?.webview.postMessage({
-          command: ExtensionCommand.update_workflow_properties,
-          data: {
-            workflowProperties: this.workflowProps,
-            workflowPropertiesList: this.workflowPropertiesList,
-            kind: this.workflowProps.kind,
-          },
-        });
-      }
+    if (refreshedSignature !== this.workflowPropertiesListSignature) {
+      this.workflowPropertiesList = refreshedWorkflowPropertiesList;
+      this.workflowProps = this.workflowPropertiesList[0];
+      this.workflowName = this.workflowProps.name;
+      this.triggerName = this.workflowProps.triggerName;
+      this.callbackInfo = this.workflowProps.callbackInfo;
+      this.workflowPropertiesListSignature = refreshedSignature;
+      this.panel?.webview.postMessage({
+        command: ExtensionCommand.update_workflow_properties,
+        data: {
+          workflowProperties: this.workflowProps,
+          workflowPropertiesList: this.workflowPropertiesList,
+          kind: this.workflowProps.kind,
+        },
+      });
     }
   }
 
-  private async waitForRuntimeCodefulWorkflows(
+  private async waitForCodefulRuntimeMetadata(
     timeoutMs = designerApiLoadTimeout
-  ): Promise<{ runtime: CodefulRuntimeIdentity; workflows: CodefulWorkflowData[] }> {
+  ): Promise<{ runtime: CodefulRuntimeIdentity; workflowPropertiesList: OverviewWorkflowProperties[] }> {
     const deadline = Date.now() + timeoutMs;
 
     while (Date.now() < deadline) {
       const runtime = this.getCodefulRuntimeIdentity();
       if (runtime) {
-        const workflows = await this.getRuntimeCodefulWorkflows(runtime.baseUrl, deadline);
-        if (workflows.length > 0) {
-          return { runtime, workflows };
+        const workflowPropertiesList = await this.getCodefulRuntimeMetadata(runtime, deadline);
+        if (workflowPropertiesList) {
+          return { runtime, workflowPropertiesList };
         }
       }
 
@@ -221,6 +201,28 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
         'The workflow runtime did not return any codeful workflows. Check the workflow build and runtime output, then try again.'
       )
     );
+  }
+
+  private async getCodefulRuntimeMetadata(
+    runtime: CodefulRuntimeIdentity,
+    deadline: number
+  ): Promise<OverviewWorkflowProperties[] | undefined> {
+    const runtimeWorkflows = await this.getRuntimeCodefulWorkflows(runtime.baseUrl, deadline);
+    if (runtimeWorkflows.length === 0 || !this.isCurrentCodefulRuntime(runtime)) {
+      return undefined;
+    }
+
+    const workflowPropertiesList = await getCodefulWorkflowPropertiesList(
+      this.context,
+      runtimeWorkflows,
+      runtime.baseUrl,
+      this.apiVersion,
+      this.localSettings
+    );
+
+    // NOTE(aeldridge): Confirm that the runtime we fetched metadata for is still the current one before returning the properties list.
+    // If not, the data is stale and should not be used.
+    return this.isCurrentCodefulRuntime(runtime) ? workflowPropertiesList : undefined;
   }
 
   private async getRuntimeCodefulWorkflows(

@@ -344,6 +344,111 @@ describe('LocalCodefulOverviewPanel', () => {
     expect(initCall?.[0].data.workflowPropertiesList[0].name).toBe('runtime-workflow');
   });
 
+  it('retries initial discovery when the runtime instance changes during workflow listing', async () => {
+    let resolveFirstList: ((value: { bodyAsText: string }) => void) | undefined;
+    let listRequestCount = 0;
+    mocks.sendRequestWithTimeout.mockImplementation(async () => {
+      listRequestCount++;
+      if (listRequestCount === 1) {
+        return await new Promise<{ bodyAsText: string }>((resolve) => {
+          resolveFirstList = resolve;
+        });
+      }
+
+      return {
+        bodyAsText: JSON.stringify({
+          value: [
+            {
+              name: 'workflow-b',
+              kind: 'Stateful',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        }),
+      };
+    });
+    mocks.sendRequest.mockResolvedValue(JSON.stringify({ value: 'callback-b', method: 'POST' }));
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    const createPromise = codefulPanel.create();
+    await vi.waitFor(() => expect(mocks.sendRequestWithTimeout).toHaveBeenCalledTimes(1));
+
+    mocks.runningFuncTask = {
+      startTime: 2000,
+      processId: 200,
+      projectPath: 'D:\\project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-b',
+    };
+    resolveFirstList?.({
+      bodyAsText: JSON.stringify({
+        value: [
+          {
+            name: 'workflow-a',
+            kind: 'Stateful',
+            triggers: { manual: { type: 'Request', kind: 'Http' } },
+          },
+        ],
+      }),
+    });
+
+    await createPromise;
+
+    expect(listRequestCount).toBe(2);
+    expect((codefulPanel as any).workflowPropertiesList[0].name).toBe('workflow-b');
+    expect((codefulPanel as any).codefulRuntimeInstanceId).toBe('runtime-b');
+  });
+
+  it('retries initial discovery when the runtime instance changes during callback resolution', async () => {
+    let resolveFirstCallback: ((value: string) => void) | undefined;
+    let listRequestCount = 0;
+    let callbackRequestCount = 0;
+    mocks.sendRequestWithTimeout.mockImplementation(async () => {
+      listRequestCount++;
+      const workflowName = mocks.runningFuncTask?.runtimeInstanceId === 'runtime-a' ? 'workflow-a' : 'workflow-b';
+      return {
+        bodyAsText: JSON.stringify({
+          value: [
+            {
+              name: workflowName,
+              kind: 'Stateful',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        }),
+      };
+    });
+    mocks.sendRequest.mockImplementation(async () => {
+      callbackRequestCount++;
+      if (callbackRequestCount === 1) {
+        return await new Promise<string>((resolve) => {
+          resolveFirstCallback = resolve;
+        });
+      }
+      return JSON.stringify({ value: 'callback-b', method: 'POST' });
+    });
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    const createPromise = codefulPanel.create();
+    await vi.waitFor(() => expect(callbackRequestCount).toBe(1));
+
+    mocks.runningFuncTask = {
+      startTime: 2000,
+      processId: 200,
+      projectPath: 'D:\\project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-b',
+    };
+    resolveFirstCallback?.(JSON.stringify({ value: 'callback-a', method: 'POST' }));
+
+    await createPromise;
+
+    expect(listRequestCount).toBe(2);
+    expect(callbackRequestCount).toBe(2);
+    expect((codefulPanel as any).workflowPropertiesList[0].name).toBe('workflow-b');
+    expect((codefulPanel as any).codefulRuntimeInstanceId).toBe('runtime-b');
+  });
+
   it('stops initialization when debugger selection is cancelled', async () => {
     mocks.isRuntimeUp.mockResolvedValue(false);
     mocks.launchProjectDebugger.mockRejectedValue(new UserCancelledError('selectDebugConfig'));
@@ -680,7 +785,7 @@ describe('LocalCodefulOverviewPanel', () => {
     const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
     (codefulPanel as any).projectPath = 'D:\\project';
 
-    await expect((codefulPanel as any).waitForRuntimeCodefulWorkflows(1000)).rejects.toThrow(
+    await expect((codefulPanel as any).waitForCodefulRuntimeMetadata(1000)).rejects.toThrow(
       'The workflow runtime did not return any codeful workflows.'
     );
     expect(mocks.sendRequestWithTimeout).toHaveBeenCalledTimes(1);
@@ -699,7 +804,7 @@ describe('LocalCodefulOverviewPanel', () => {
     const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
     (codefulPanel as any).projectPath = 'D:\\project';
 
-    const result = expect((codefulPanel as any).waitForRuntimeCodefulWorkflows(1000)).rejects.toThrow(
+    const result = expect((codefulPanel as any).waitForCodefulRuntimeMetadata(1000)).rejects.toThrow(
       'The workflow runtime did not return any codeful workflows.'
     );
 
