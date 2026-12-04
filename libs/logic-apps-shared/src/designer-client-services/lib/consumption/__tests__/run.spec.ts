@@ -67,6 +67,27 @@ describe('ConsumptionRunService', () => {
     });
   });
 
+  describe('getActionLinks', () => {
+    test.each(['inputs', 'outputs'] as const)('should preserve the other side when %s returns 204 No Content', async (emptySide) => {
+      const inputsLink = { uri: 'https://test.com/inputs', contentSize: 100 };
+      const outputsLink = { uri: 'https://test.com/outputs', contentSize: 100 };
+      const inputs = { method: 'GET' };
+      const outputs = { statusCode: 200 };
+      const mockResponses = {
+        [inputsLink.uri]: emptySide === 'inputs' ? '' : inputs,
+        [outputsLink.uri]: emptySide === 'outputs' ? '' : outputs,
+      };
+      vi.mocked(mockHttpClient.get).mockImplementation(async ({ uri }) => mockResponses[uri]);
+
+      const result = await runService.getActionLinks({ inputsLink, outputsLink }, 'action');
+
+      expect(result).toEqual({
+        inputs: emptySide === 'inputs' ? {} : inputs,
+        outputs: emptySide === 'outputs' ? {} : outputs,
+      });
+    });
+  });
+
   describe('getMoreScopeRepetitions', () => {
     test('should fetch more scope repetitions using continuation token', async () => {
       const mockResponse = {
