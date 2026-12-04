@@ -16,7 +16,7 @@
  *   still carries the label and matches the exact `(base.sha, head.sha)` snapshot.
  *   Never inherited across `synchronize` pushes, never allowed via `workflow_dispatch`,
  *   and never allowed for private forks in v1.
- * - Live match on `(requestId, rendererVersion)` skips Otto and skips writes; fallback
+ * - Live match on `(requestId, rendererVersion)` skips analysis and skips writes; fallback
  *   NEVER suppresses a now-eligible live attempt (only suppresses identical fallback rewrites).
  * - Multiple valid markers update the lowest comment ID and report duplicates without deleting.
  * - Ambiguous POST/PATCH errors reread and reconcile rather than blindly retrying mutations.
@@ -325,12 +325,12 @@ export function evaluateEligibility({
 }
 
 /**
- * Determine whether an existing sticky comment allows skipping Otto generation
+ * Determine whether an existing sticky comment allows skipping analysis generation
  * and/or skipping a GitHub comment write.
  *
  * Renderer upgrade & preservation invariants (v2):
  * - Existing live sticky with matching `requestId` and `rendererVersion >= current`
- *   skips Otto and skips writes (`live_up_to_date` -> `skipped_live_match`).
+ *   skips analysis and skips writes (`live_up_to_date` -> `skipped_live_match`).
  * - Existing live sticky with matching `requestId` and `rendererVersion < current` (e.g. v1)
  *   is updated in place (`update_required`) when `targetMode === 'live'`, and preserved
  *   (`skipped_preserve_live` — never downgraded to fallback) when `targetMode === 'fallback'`.
@@ -348,7 +348,7 @@ export function decideIdempotency(
 
   if (meta.mode === 'live' && meta.requestId === requestId) {
     if (meta.rendererVersion >= rendererVersion) {
-      // Current (or newer) live sticky skips Otto and skips writes; never downgrades to fallback.
+      // Current (or newer) live sticky skips analysis and skips writes; never downgrades to fallback.
       return { skipOtto: true, skipWrite: true, reason: 'live_up_to_date' };
     }
     if (targetMode === 'fallback') {
@@ -436,7 +436,7 @@ function findLatestApprovalLabelEvent(events) {
 }
 
 /**
- * Re-fetch live PR state, base/head SHAs, and eligibility immediately before Otto invocation,
+ * Re-fetch live PR state, base/head SHAs, and eligibility immediately before analysis invocation,
  * artifact write, and publishing to guard against force-pushes, base branch moves, closed or
  * draft PRs, revoked approval labels, and triage re-application races.
  */

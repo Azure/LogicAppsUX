@@ -1,6 +1,6 @@
 /**
  * Wire-request builder, 98,304-byte budget fitter, comparison-base resolver,
- * and bounded HTTPS transport for the reusable Otto PR Explainer.
+ * and bounded HTTPS transport for the reusable PR Review Helper.
  *
  * Security & contract invariants:
  * - Zero npm dependencies; Node >=20 built-ins only.
@@ -878,7 +878,7 @@ async function readBoundedResponseText(response, maxBytes) {
 }
 
 /**
- * Invoke the deployed Otto HTTP callback once (NO automatic POST retry).
+ * Invoke the deployed analysis service HTTP callback once (NO automatic POST retry).
  * Enforces HTTPS-only exact origin, `redirect: 'error'`, 110s deadline,
  * 65,536-byte streamed response cap, and strict non-sensitive error reporting.
  */

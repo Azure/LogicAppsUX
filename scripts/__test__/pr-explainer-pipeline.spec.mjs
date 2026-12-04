@@ -422,7 +422,7 @@ describe('PR Explainer W3 Pipeline', () => {
         requestId: fitted.countsOnlyRequestId,
       });
       expect(comment).toContain(FALLBACK_BANNER);
-      expect(comment).toContain('## Otto PR Explainer');
+      expect(comment).toContain('## PR Review Helper');
       expect(comment).toContain('40 files · +390 / \u2212117 · 1 binary');
       expect(comment).toContain('<details><summary>Changed Files (40)</summary>');
 
@@ -1732,6 +1732,7 @@ describe('PR Explainer W3 Pipeline', () => {
 
     it('enforces all security invariants in .github/workflows/pr-explainer.yml and excludes Otto deployment files', () => {
       const yml = readFileSync(WORKFLOW_PATH, 'utf8');
+      expect(yml).toContain('name: PR Review Helper');
       expect(yml).toContain('pull_request_target:');
       expect(yml).toContain('types: [opened, synchronize, reopened, ready_for_review, labeled]');
       expect(yml).toContain('workflow_dispatch:');
@@ -3074,7 +3075,7 @@ describe('PR Explainer W3 Pipeline', () => {
         runId: '987654321',
       });
 
-      expect(comment).toContain('## Otto PR Explainer');
+      expect(comment).toContain('## PR Review Helper');
       expect(comment).toContain(
         '<sub>Snapshot: `9999999` \u2192 `2222222` (merge-base `1111111`) · 3 files · +10 / \u22123 · 1 binary · [Offline report](https://github.com/Azure/LogicAppsUX/actions/runs/987654321)</sub>'
       );
@@ -3241,8 +3242,9 @@ describe('PR Explainer W3 Pipeline', () => {
       });
       const generateSummary = formatStepSummary(generateDiag);
       expect(generateSummary).toContain('> [!WARNING]');
-      expect(generateSummary).toContain('`OTTO_PR_EXPLAINER_URL` SAS expires in 7 days (`2026-12-08T00:00:00.000Z`)');
-      expect(generateSummary).toContain('`PR-CI` GitHub Environment');
+      expect(generateSummary).toContain('PR Review Helper callback SAS token expires in 7 days (`2026-12-08T00:00:00.000Z`)');
+      expect(generateSummary).toContain('Rotate the callback URL secret in the `PR-CI` GitHub Environment.');
+      expect(generateSummary).not.toMatch(/otto/i);
       expect(generateSummary).not.toContain('`pr-explainer` GitHub Environment');
       // Zero leakage of URL, origin, path, sig=, or raw 7-digit se string.
       expect(generateSummary).not.toContain(secretHost);
@@ -3256,7 +3258,7 @@ describe('PR Explainer W3 Pipeline', () => {
       const publishDiag = { ...generateDiag, stage: 'publish' };
       const publishSummary = formatStepSummary(publishDiag);
       expect(publishSummary).not.toContain('> [!WARNING]');
-      expect(publishSummary).not.toContain('OTTO_PR_EXPLAINER_URL');
+      expect(publishSummary).not.toMatch(/otto/i);
     });
 
     it('returns expired when se <= nowMs and formats expired warning without leaking URL', () => {
@@ -3280,8 +3282,9 @@ describe('PR Explainer W3 Pipeline', () => {
 
       const block = formatSasExpirySummaryWarning(pastWarning);
       expect(block).toContain('> [!WARNING]');
-      expect(block).toContain('`OTTO_PR_EXPLAINER_URL` SAS expired on `2026-11-28T00:00:00.000Z`');
-      expect(block).toContain('`PR-CI` GitHub Environment');
+      expect(block).toContain('PR Review Helper callback SAS token expired on `2026-11-28T00:00:00.000Z`');
+      expect(block).toContain('Rotate the callback URL secret in the `PR-CI` GitHub Environment.');
+      expect(block).not.toMatch(/otto/i);
       expect(block).not.toContain('`pr-explainer` GitHub Environment');
       expect(block).not.toContain(secretHost);
       expect(block).not.toContain(secretSig);
@@ -3380,7 +3383,8 @@ describe('PR Explainer W3 Pipeline', () => {
 
         const writtenSummary = readFileSync(summaryPath, 'utf8');
         expect((writtenSummary.match(/> \[!WARNING\]/g) ?? []).length).toBe(1);
-        expect(writtenSummary).toContain('`OTTO_PR_EXPLAINER_URL` SAS expires in 3 days');
+        expect(writtenSummary).toContain('PR Review Helper callback SAS token expires in 3 days');
+        expect(writtenSummary).not.toMatch(/otto/i);
         expect(writtenSummary).not.toContain(secretHost);
         expect(writtenSummary).not.toContain(secretSig);
       } finally {
@@ -3406,6 +3410,105 @@ describe('PR Explainer W3 Pipeline', () => {
         }
         rmSync(modeAllTemp, { force: true, recursive: true });
       }
+    });
+  });
+
+  describe('Public branding ("PR Review Helper") and zero visible internal keywords', () => {
+    function stripHiddenMetaComment(markdown) {
+      return markdown.replace(/<!--\s*pr-explainer-meta:[\s\S]*?-->/g, '');
+    }
+
+    it('renders live comment, fallback comments (otto_unavailable & otto_invalid), and offline HTML as PR Review Helper with zero visible "otto"', () => {
+      expect(FALLBACK_BANNER).toBe('Evidence-only fallback — automated review analysis unavailable');
+      expect(FALLBACK_BANNER).not.toMatch(/otto/i);
+
+      // 1. Live comment (keeps native GitHub ```mermaid rendering).
+      const verified = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      expect(verified.ok).toBe(true);
+      const liveComment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '987654321',
+      });
+      expect(liveComment).toContain('## PR Review Helper');
+      expect(liveComment).toContain('```mermaid');
+      expect(stripHiddenMetaComment(liveComment)).not.toMatch(/otto/i);
+
+      // 2. Fallback comments for internal reasons preserve schema metadata while mapping visible reason neutrally.
+      const stripStyleBlocks = (html) => html.replace(/<style>[\s\S]*?<\/style>/g, '');
+      // Matches standalone or prefixed internal keywords (`Otto`, `otto_unavailable`, `OTTO_PR_EXPLAINER_URL`)
+      // while avoiding false positives on CSS `margin-bottom`.
+      const internalKeywordRe = /(?:^|[^a-z])otto/i;
+
+      for (const [internalReason, expectedPublicReason] of [
+        ['otto_unavailable', 'analysis_unavailable'],
+        ['otto_invalid', 'analysis_invalid'],
+        ['unconfigured', 'unconfigured'],
+      ]) {
+        const fallbackComment = renderStickyComment({
+          mode: 'fallback',
+          reason: internalReason,
+          request: fixtures.validLiveRequest,
+        });
+        expect(fallbackComment).toContain('## PR Review Helper');
+        expect(fallbackComment).toContain(`> **${FALLBACK_BANNER}** (reason: \`${expectedPublicReason}\`)`);
+        // Hidden metadata preserves canonical schema enum compatibility.
+        expect(parseStickyMetadata(fallbackComment)?.reason).toBe(internalReason);
+        // Visible comment body contains zero "otto".
+        expect(stripHiddenMetaComment(fallbackComment)).not.toMatch(/otto/i);
+
+        // 3. Offline HTML (fallback) renders PR Review Helper and maps internal reasons neutrally.
+        const fallbackHtml = renderExplainerHtml({
+          mode: 'fallback',
+          reason: internalReason,
+          request: fixtures.validLiveRequest,
+        });
+        expect(fallbackHtml).toContain('<title>PR Review Helper — PR #');
+        expect(fallbackHtml).toContain('<h1>PR Review Helper</h1>');
+        expect(fallbackHtml).toContain(`(reason: <code>${expectedPublicReason}</code>)`);
+        expect(stripStyleBlocks(fallbackHtml)).not.toMatch(/otto/i);
+        expect(fallbackHtml).not.toMatch(internalKeywordRe);
+      }
+
+      // 4. Offline HTML (live + ultra-compact cap fallback) renders PR Review Helper with zero "otto".
+      const liveHtml = renderExplainerHtml({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '987654321',
+      });
+      expect(liveHtml).toContain('<title>PR Review Helper — PR #');
+      expect(liveHtml).toContain('<h1>PR Review Helper</h1>');
+      expect(stripStyleBlocks(liveHtml)).not.toMatch(/otto/i);
+      expect(liveHtml).not.toMatch(internalKeywordRe);
+
+      const compactHtml = renderExplainerHtml({
+        maxBytes: 260,
+        mode: 'fallback',
+        reason: 'otto_unavailable',
+        request: fixtures.validLiveRequest,
+      });
+      expect(compactHtml).toContain('<title>PR Review Helper</title>');
+      expect(compactHtml).not.toMatch(/otto/i);
+
+      // 5. GitHub Step Summary with fallbackReason: 'otto_unavailable' and SAS warning contains zero "otto".
+      const summary = formatStepSummary(
+        buildDiagnostics({
+          fallbackReason: 'otto_unavailable',
+          mode: 'fallback',
+          outcome: 'generated_fallback',
+          sasExpiryWarning: {
+            daysRemaining: 2,
+            expiresAt: '2026-12-03T00:00:00.000Z',
+            status: 'expiring_soon',
+          },
+          stage: 'generate',
+        })
+      );
+      expect(summary).toContain('### PR Review Helper Diagnostics');
+      expect(summary).toContain('| Fallback reason | `analysis_unavailable` |');
+      expect(summary).not.toMatch(/otto/i);
     });
   });
 

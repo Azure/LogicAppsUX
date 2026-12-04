@@ -1,4 +1,4 @@
-name: PR Explainer
+name: PR Review Helper
 
 on:
   pull_request_target:

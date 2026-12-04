@@ -7,8 +7,8 @@
  *   only fixed stage/outcome codes, byte counts, durations, dropped-citation counters,
  *   and non-secret request/run identifiers — NEVER secrets, callback URLs, raw API
  *   bodies, raw exceptions, or source evidence.
- * - Normal CI degrades cleanly to "Evidence-only fallback — no Otto analysis" on missing
- *   configuration, Otto timeout/failure, or unusable output.
+ * - Normal CI degrades cleanly to "Evidence-only fallback — automated review analysis unavailable" on missing
+ *   configuration, analysis service timeout/failure, or unusable output.
  * - Strict mode (`--strict`) fails closed (non-zero exit) on degradation and publishes
  *   no fallback comment.
  */
@@ -17,7 +17,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writ
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGitHubApiClient, decideIdempotency, findSticky, recheckSnapshot, upsertSticky } from './publish.mjs';
-import { normalizeValidRunId, RENDERER_VERSION, renderStickyComment, stripArtifactRunLink } from './render-comment.mjs';
+import {
+  formatPublicFallbackReason,
+  normalizeValidRunId,
+  RENDERER_VERSION,
+  renderStickyComment,
+  stripArtifactRunLink,
+} from './render-comment.mjs';
 import { renderExplainerHtml } from './render-html.mjs';
 import { buildRequest, invokeOtto, MAX_REQUEST_BYTES } from './request.mjs';
 import { createCounters, verifyResult } from './verify.mjs';
@@ -28,7 +34,7 @@ const MS_PER_DAY = 86_400_000;
 const DEFAULT_SAS_WARN_WINDOW_DAYS = 7;
 
 /**
- * Inspect the `se` (SAS expiry) query parameter on the Otto callback URL and return a
+ * Inspect the `se` (SAS expiry) query parameter on the analysis service callback URL and return a
  * strictly redacted warning descriptor when expired or within `warnWindowDays` of expiry.
  *
  * Security invariants:
@@ -50,7 +56,7 @@ export function inspectSasExpiry(callbackUrl, { nowMs = Date.now(), warnWindowDa
     return null;
   }
 
-  // Look up `se` case-insensitively (Otto Edge formats `se` with .NET "o" ISO-8601 UTC).
+  // Look up `se` case-insensitively (Azure SAS tokens format `se` with .NET "o" ISO-8601 UTC).
   let rawSe = null;
   for (const [key, value] of parsedUrl.searchParams.entries()) {
     if (key.toLowerCase() === 'se') {
@@ -82,7 +88,8 @@ export function inspectSasExpiry(callbackUrl, { nowMs = Date.now(), warnWindowDa
 
 /**
  * Format a concise GitHub Markdown `[!WARNING]` alert for `$GITHUB_STEP_SUMMARY`
- * advising secret rotation in the `PR-CI` GitHub Environment.
+ * advising secret rotation in the `PR-CI` GitHub Environment without exposing
+ * internal service names or secret identifiers.
  */
 export function formatSasExpirySummaryWarning(warning) {
   if (!warning || typeof warning !== 'object') {
@@ -92,14 +99,14 @@ export function formatSasExpirySummaryWarning(warning) {
   if (warning.status === 'expired') {
     return [
       '> [!WARNING]',
-      `> \`OTTO_PR_EXPLAINER_URL\` SAS expired on \`${expiresAt}\`. Rotate the secret in the \`PR-CI\` GitHub Environment.`,
+      `> PR Review Helper callback SAS token expired on \`${expiresAt}\`. Rotate the callback URL secret in the \`PR-CI\` GitHub Environment.`,
     ].join('\n');
   }
   const days = Number.isFinite(warning.daysRemaining) ? warning.daysRemaining : 0;
   const unit = days === 1 ? 'day' : 'days';
   return [
     '> [!WARNING]',
-    `> \`OTTO_PR_EXPLAINER_URL\` SAS expires in ${days} ${unit} (\`${expiresAt}\`). Rotate the secret in the \`PR-CI\` GitHub Environment.`,
+    `> PR Review Helper callback SAS token expires in ${days} ${unit} (\`${expiresAt}\`). Rotate the callback URL secret in the \`PR-CI\` GitHub Environment.`,
   ].join('\n');
 }
 
@@ -265,15 +272,16 @@ export function buildDiagnostics({
  * enabled for `--mode all`) so separate `publish` runs do not duplicate it.
  */
 export function formatStepSummary(diagnostics, { includeSasWarning = diagnostics?.stage === 'generate' } = {}) {
+  const publicFallbackReason = diagnostics.fallbackReason ? formatPublicFallbackReason(diagnostics.fallbackReason) : 'none';
   const lines = [
-    '### PR Explainer Diagnostics',
+    '### PR Review Helper Diagnostics',
     '',
     '| Field | Value |',
     '| --- | --- |',
     `| Stage | \`${diagnostics.stage}\` |`,
     `| Outcome | \`${diagnostics.outcome}\` |`,
     `| Mode | \`${diagnostics.mode}\` |`,
-    `| Fallback reason | \`${diagnostics.fallbackReason ?? 'none'}\` |`,
+    `| Fallback reason | \`${publicFallbackReason}\` |`,
     `| Request ID | \`${diagnostics.requestId ?? 'n/a'}\` |`,
     `| Request bytes | ${diagnostics.requestBytes} / ${MAX_REQUEST_BYTES} |`,
     `| Comment bytes | ${diagnostics.commentBytes} |`,
@@ -335,7 +343,7 @@ function summarizeEvidence(evidence) {
 
 /**
  * Stage 1 (`prepare`): resolve comparison base, collect & fit bounded evidence, and
- * check existing sticky comment metadata so matching live results skip Otto cleanly.
+ * check existing sticky comment metadata so matching live results skip analysis cleanly.
  */
 export async function prepare({
   repoRoot = process.cwd(),
@@ -479,8 +487,8 @@ export function withLiveRunAttempt(eligibilityInput, env = process.env) {
 }
 
 /**
- * Stage 2 (`generate`): recheck live PR eligibility/snapshot before Otto invocation,
- * invoke Otto (when eligible and live), verify output independently, and render
+ * Stage 2 (`generate`): recheck live PR eligibility/snapshot before invoking the analysis service,
+ * invoke the analysis service (when eligible and live), verify output independently, and render
  * `comment.md`, offline `index.html` (live mode only), and redacted `diagnostics.json`.
  */
 export async function generate({
@@ -557,8 +565,8 @@ export async function generate({
   let responseBytes = 0;
 
   if (mode === 'live') {
-    // Recheck live PR approval/freshness BEFORE transmitting any evidence to Otto so a
-    // revoked fork approval or moved head SHA aborts without calling Otto.
+    // Recheck live PR approval/freshness BEFORE transmitting any evidence to the analysis
+    // service so a revoked fork approval or moved head SHA aborts without calling it.
     if (api && eligibilityInput && !dryRun) {
       const freshness = await recheckSnapshot({
         api,
@@ -649,10 +657,10 @@ export async function generate({
     throw new Error('Live sticky comment requires a valid numeric runId matching /^[1-9][0-9]{0,19}$/.');
   }
 
-  // Close the post-Otto pre-artifact TOCTOU gap: recheck live PR freshness and maintainer
-  // approval immediately after Otto returns and BEFORE rendering/writing `bundle/index.html`
-  // or returning `shouldPublish: true`, so a mid-generation push, close, draft conversion,
-  // or approval revocation aborts cleanly without uploading a stale artifact.
+  // Close the post-analysis pre-artifact TOCTOU gap: recheck live PR freshness and maintainer
+  // approval immediately after the analysis service returns and BEFORE rendering/writing
+  // `bundle/index.html` or returning `shouldPublish: true`, so a mid-generation push, close,
+  // draft conversion, or approval revocation aborts cleanly without uploading a stale artifact.
   if (mode === 'live' && api && eligibilityInput && !dryRun) {
     const postFreshness = await recheckSnapshot({
       api,

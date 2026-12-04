@@ -1,9 +1,9 @@
 /**
  * Independent response verifier, evidence grounding checker, diagram IR validator,
- * and adversarial text sanitizer for untrusted Otto PR Explainer output.
+ * and adversarial text sanitizer for untrusted PR Review Helper output.
  *
  * Security & correctness invariants:
- * - Treats every byte of Otto output as untrusted data.
+ * - Treats every byte of analysis service output as untrusted data.
  * - Drops invalid/out-of-range/inverted citations and counts them by fixed reason;
  *   NEVER clamps line numbers or joins adjacent source windows.
  * - Removes claims, nodes, and edges that lose all grounded sources; prunes affected
@@ -492,7 +492,7 @@ export function verifyDiagram(rawDiagram, evidenceIndex, counters = createCounte
 }
 
 /**
- * Independently verify an Otto response against the canonical v1 contract and
+ * Independently verify an analysis service response against the canonical v1 contract and
  * the exact transmitted request evidence.
  */
 export function verifyResult(rawResponse, request) {
