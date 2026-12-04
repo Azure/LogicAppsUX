@@ -14,7 +14,7 @@ vi.mock('@microsoft/vscode-azext-utils', () => ({
   registerEvent: registerEventMock,
 }));
 
-import { isFuncHostTask, registerFuncHostTaskEvents, runningFuncTaskMap } from '../funcHostTask';
+import { getRunningFuncTaskForProject, isFuncHostTask, registerFuncHostTaskEvents, runningFuncTaskMap } from '../funcHostTask';
 
 function createShellTask(command: string, scope?: vscode.WorkspaceFolder | vscode.TaskScope): vscode.Task {
   return {
@@ -163,6 +163,23 @@ describe('funcHostTask', () => {
       expect(runningFuncTaskMap.get(workspaceFolder)).toEqual({
         startTime: expect.any(Number),
         processId: 1234,
+        runtimeInstanceId: expect.any(String),
+      });
+
+      describe('getRunningFuncTaskForProject', () => {
+        it('returns only the runtime registered for the requested project', () => {
+          const taskInfo = {
+            processId: 1234,
+            startTime: 1000,
+            projectPath: 'D:\\test\\logicapp',
+            port: 7071,
+            runtimeInstanceId: 'runtime-instance-id',
+          };
+          runningFuncTaskMap.set(workspaceFolder, taskInfo);
+
+          expect(getRunningFuncTaskForProject('d:\\test\\logicapp')).toBe(taskInfo);
+          expect(getRunningFuncTaskForProject('D:\\test\\other')).toBeUndefined();
+        });
       });
     });
 

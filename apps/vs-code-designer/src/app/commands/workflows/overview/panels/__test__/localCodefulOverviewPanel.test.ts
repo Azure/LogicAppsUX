@@ -46,6 +46,15 @@ const mocks = vi.hoisted(() => {
     launchProjectDebugger: vi.fn(),
     openMonitoringView: vi.fn(),
     removeWebviewPanelFromCache: vi.fn(),
+    runningFuncTask: undefined as
+      | {
+          startTime: number;
+          processId: number;
+          projectPath: string;
+          port: number;
+          runtimeInstanceId: string;
+        }
+      | undefined,
     sendRequest: vi.fn(),
     sendRequestWithTimeout: vi.fn(),
     shouldUpdateOverviewCallbackInfo: vi.fn(),
@@ -126,6 +135,12 @@ vi.mock('../../../../../utils/startRuntimeApi', () => ({
   isRuntimeUp: mocks.isRuntimeUp,
 }));
 
+vi.mock('../../../../../utils/funcCoreTools/funcHostTask', () => ({
+  getRunningFuncTaskForProject: vi.fn((projectPath: string) =>
+    mocks.runningFuncTask?.projectPath.toLowerCase() === projectPath.toLowerCase() ? mocks.runningFuncTask : undefined
+  ),
+}));
+
 vi.mock('../../../../../utils/delay', () => ({
   delay: mocks.delay,
 }));
@@ -178,6 +193,13 @@ describe('LocalCodefulOverviewPanel', () => {
     mocks.tryGetWebviewPanel.mockReturnValue(undefined);
     mocks.isRuntimeUp.mockResolvedValue(true);
     mocks.launchProjectDebugger.mockResolvedValue(undefined);
+    mocks.runningFuncTask = {
+      startTime: 1000,
+      processId: 100,
+      projectPath: 'D:\\project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-a',
+    };
     mocks.delay.mockResolvedValue(undefined);
     mocks.sendRequestWithTimeout.mockImplementation(async (requestContext: any, request: { url: string; method: string }) => ({
       bodyAsText: await mocks.sendRequest(requestContext, request),
@@ -199,7 +221,6 @@ describe('LocalCodefulOverviewPanel', () => {
       operationOptions: workflowContent?.operationOptions,
       statelessRunMode: workflowContent?.statelessRunMode,
     }));
-    (ext as any).workflowRuntimePort = 7071;
   });
 
   it('initializes a codeful overview with runtime workflow and trigger metadata', async () => {
@@ -282,10 +303,16 @@ describe('LocalCodefulOverviewPanel', () => {
   });
 
   it('waits for the runtime base URL before initializing workflow metadata', async () => {
-    (ext as any).workflowRuntimePort = undefined;
+    mocks.runningFuncTask = undefined;
     mocks.isRuntimeUp.mockResolvedValue(false);
     mocks.delay.mockImplementationOnce(async () => {
-      (ext as any).workflowRuntimePort = 7071;
+      mocks.runningFuncTask = {
+        startTime: 1000,
+        processId: 100,
+        projectPath: 'D:\\project',
+        port: 7071,
+        runtimeInstanceId: 'runtime-a',
+      };
     });
     mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
       if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
@@ -357,7 +384,7 @@ describe('LocalCodefulOverviewPanel', () => {
     const initCall = panel.webview.postMessage.mock.calls.find(([msg]: any) => msg.command === ExtensionCommand.initialize_frame);
     expect(initCall?.[0].data.workflowPropertiesList[0].name).toBe('workflow-a');
 
-    (ext as any).workflowRuntimePort = undefined;
+    mocks.runningFuncTask = undefined;
     await vi.advanceTimersByTimeAsync(5000);
 
     expect(panel.webview.postMessage).toHaveBeenCalledWith({
@@ -371,7 +398,13 @@ describe('LocalCodefulOverviewPanel', () => {
     );
 
     runtimeWorkflowName = 'workflow-b';
-    (ext as any).workflowRuntimePort = 7071;
+    mocks.runningFuncTask = {
+      startTime: 2000,
+      processId: 200,
+      projectPath: 'D:\\project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-b',
+    };
     await vi.advanceTimersByTimeAsync(5000);
 
     expect(panel.webview.postMessage).toHaveBeenCalledWith({
@@ -395,6 +428,44 @@ describe('LocalCodefulOverviewPanel', () => {
     });
 
     vi.useRealTimers();
+  });
+
+  it('does not load workflows from another project running on the same port', async () => {
+    mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
+      if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({
+          value: [
+            {
+              name: 'workflow-a',
+              kind: 'Stateful',
+              triggers: { manual: { type: 'Request', kind: 'Http' } },
+            },
+          ],
+        });
+      }
+      if (request.url.includes('/listCallbackUrl?api-version=2019-10-01-edge-preview')) {
+        return JSON.stringify({ value: `callback:${request.url}`, method: 'POST' });
+      }
+      throw new Error(`Unexpected request ${request.url}`);
+    });
+
+    const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    await codefulPanel.create();
+
+    mocks.sendRequestWithTimeout.mockClear();
+    mocks.runningFuncTask = {
+      startTime: 2000,
+      processId: 200,
+      projectPath: 'D:\\other-project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-b',
+    };
+
+    await (codefulPanel as any).onIntervalTick();
+
+    expect(mocks.sendRequestWithTimeout).not.toHaveBeenCalled();
+    expect((codefulPanel as any).workflowPropertiesList[0].name).toBe('workflow-a');
+    expect((codefulPanel as any).isCodefulRuntimeMetadataConfirmed).toBe(false);
   });
 
   it('allows only one runtime metadata refresh at a time', async () => {
@@ -451,7 +522,7 @@ describe('LocalCodefulOverviewPanel', () => {
     expect((codefulPanel as any).isCodefulRuntimeMetadataRefreshInProgress).toBe(false);
   });
 
-  it('ignores runtime metadata returned after the runtime base URL changes', async () => {
+  it('ignores runtime metadata returned after a same-port runtime instance change', async () => {
     let resolveRefresh: ((value: { bodyAsText: string }) => void) | undefined;
     mocks.sendRequest.mockImplementation(async (_context: any, request: { url: string }) => {
       if (request.url.endsWith('/workflows?api-version=2019-10-01-edge-preview')) {
@@ -483,7 +554,15 @@ describe('LocalCodefulOverviewPanel', () => {
     (codefulPanel as any).isCodefulRuntimeMetadataConfirmed = false;
 
     const refresh = (codefulPanel as any).onIntervalTick();
-    (codefulPanel as any).baseUrl = undefined;
+    mocks.runningFuncTask = undefined;
+    await (codefulPanel as any).onIntervalTick();
+    mocks.runningFuncTask = {
+      startTime: 2000,
+      processId: 200,
+      projectPath: 'D:\\project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-b',
+    };
     resolveRefresh?.({
       bodyAsText: JSON.stringify({
         value: [
@@ -599,10 +678,11 @@ describe('LocalCodefulOverviewPanel', () => {
       vi.setSystemTime(Date.now() + delayMs);
     });
     const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    (codefulPanel as any).projectPath = 'D:\\project';
 
-    await expect(
-      (codefulPanel as any).waitForRuntimeCodefulWorkflows(() => 'http://localhost:7071/runtime/webhooks/workflow/api/management', 1000)
-    ).rejects.toThrow('The workflow runtime did not return any codeful workflows.');
+    await expect((codefulPanel as any).waitForRuntimeCodefulWorkflows(1000)).rejects.toThrow(
+      'The workflow runtime did not return any codeful workflows.'
+    );
     expect(mocks.sendRequestWithTimeout).toHaveBeenCalledTimes(1);
 
     vi.useRealTimers();
@@ -617,10 +697,11 @@ describe('LocalCodefulOverviewPanel', () => {
         })
     );
     const codefulPanel = new LocalCodefulOverviewPanel(context, vscode.Uri.file(codefulFilePath) as any);
+    (codefulPanel as any).projectPath = 'D:\\project';
 
-    const result = expect(
-      (codefulPanel as any).waitForRuntimeCodefulWorkflows(() => 'http://localhost:7071/runtime/webhooks/workflow/api/management', 1000)
-    ).rejects.toThrow('The workflow runtime did not return any codeful workflows.');
+    const result = expect((codefulPanel as any).waitForRuntimeCodefulWorkflows(1000)).rejects.toThrow(
+      'The workflow runtime did not return any codeful workflows.'
+    );
 
     await vi.advanceTimersByTimeAsync(1000);
     await result;

@@ -14,6 +14,7 @@ import { registerEvent } from '@microsoft/vscode-azext-utils';
 import * as vscode from 'vscode';
 import { delay } from '../delay';
 import * as cp from 'child_process';
+import { randomUUID } from 'crypto';
 import * as os from 'os';
 import * as path from 'path';
 import { Platform } from '@microsoft/vscode-extension-logic-apps';
@@ -21,6 +22,9 @@ export interface IRunningFuncTask {
   startTime: number;
   processId: number;
   childProcessId?: any[];
+  projectPath?: string;
+  port?: number;
+  runtimeInstanceId?: string;
 }
 
 export const runningFuncTaskMap: Map<vscode.WorkspaceFolder | vscode.TaskScope, IRunningFuncTask> = new Map();
@@ -51,6 +55,20 @@ export function getRunningFuncTaskForWorkspace(workspaceFolder: vscode.Workspace
     }
   }
   return undefined;
+}
+
+export function getRunningFuncTaskForProject(projectPath: string): IRunningFuncTask | undefined {
+  const normalizedProjectPath = path.normalize(projectPath);
+  return Array.from(runningFuncTaskMap.values()).find((runningFuncTask) => {
+    if (!runningFuncTask.projectPath) {
+      return false;
+    }
+
+    const normalizedTaskProjectPath = path.normalize(runningFuncTask.projectPath);
+    return process.platform === Platform.windows
+      ? normalizedTaskProjectPath.toLowerCase() === normalizedProjectPath.toLowerCase()
+      : normalizedTaskProjectPath === normalizedProjectPath;
+  });
 }
 
 function deleteRunningFuncTask(workspaceFolder: vscode.WorkspaceFolder): void {
@@ -176,7 +194,11 @@ export function registerFuncHostTaskEvents(): void {
       context.errorHandling.suppressDisplay = true;
       context.telemetry.suppressIfSuccessful = true;
       if (e.execution.task.scope !== undefined && isFuncHostTask(e.execution.task)) {
-        runningFuncTaskMap.set(e.execution.task.scope, { startTime: Date.now(), processId: e.processId });
+        runningFuncTaskMap.set(e.execution.task.scope, {
+          startTime: Date.now(),
+          processId: e.processId,
+          runtimeInstanceId: randomUUID(),
+        });
       }
     }
   );
