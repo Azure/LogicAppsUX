@@ -23,7 +23,7 @@ import { basename, dirname } from 'path';
 import * as vscode from 'vscode';
 import { sendRequest } from '../../../../utils/requestUtils';
 
-interface ProjectRuntime {
+export interface ProjectRuntime {
   baseUrl: string;
   task: IRunningFuncTask;
 }

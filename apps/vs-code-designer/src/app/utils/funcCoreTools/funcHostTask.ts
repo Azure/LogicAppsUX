@@ -24,7 +24,7 @@ export interface IRunningFuncTask {
   childProcessId?: any[];
   projectPath?: string;
   port?: number;
-  runtimeInstanceId?: string;
+  runtimeInstanceId: string;
 }
 
 export const runningFuncTaskMap: Map<vscode.WorkspaceFolder | vscode.TaskScope, IRunningFuncTask> = new Map();

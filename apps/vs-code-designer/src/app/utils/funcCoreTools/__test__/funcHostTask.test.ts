@@ -187,7 +187,11 @@ describe('funcHostTask', () => {
       registerFuncHostTaskEvents();
       const endHandler = registerEventMock.mock.calls.find((call) => call[0] === 'azureLogicAppsStandard.onDidEndTask')?.[2];
       const task = createProcessTask('func start --port 7072', workspaceFolder);
-      runningFuncTaskMap.set(workspaceFolder, { processId: 5678, startTime: Date.now() });
+      runningFuncTaskMap.set(workspaceFolder, {
+        processId: 5678,
+        startTime: Date.now(),
+        runtimeInstanceId: 'runtime-instance-id',
+      });
 
       await endHandler(
         { errorHandling: {}, telemetry: {} },

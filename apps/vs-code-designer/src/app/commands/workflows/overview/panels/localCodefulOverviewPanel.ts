@@ -11,6 +11,7 @@ import { getConnectionsJson } from '../../../../utils/codeless/connection';
 import { getCodefulWorkflowPropertiesList, getCodefulWorkflowCallbackInfo } from '../utils/codefulHelpers';
 import { getWorkflowPropertiesListSignature } from '../utils/overviewHelpers';
 import LocalOverviewPanel from './localOverviewPanel';
+import type { ProjectRuntime } from './localOverviewPanel';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
 import { basename, dirname } from 'path';
@@ -19,12 +20,6 @@ import type { CodefulWorkflowData, OverviewWorkflowProperties } from '../utils/t
 import { designerApiLoadTimeout } from '../../../../../constants';
 import { localize } from '../../../../../localize';
 import { delay } from '../../../../utils/delay';
-
-interface CodefulRuntimeIdentity {
-  baseUrl: string;
-  port: number;
-  runtimeInstanceId: string;
-}
 
 export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   private codefulRuntimeInstanceId?: string;
@@ -48,7 +43,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
 
     const runtimeWorkflowData = await this.waitForCodefulRuntimeMetadata();
     this.baseUrl = runtimeWorkflowData.runtime.baseUrl;
-    this.codefulRuntimeInstanceId = runtimeWorkflowData.runtime.runtimeInstanceId;
+    this.codefulRuntimeInstanceId = runtimeWorkflowData.runtime.task.runtimeInstanceId;
     this.isCodefulRuntimeMetadataConfirmed = true;
     this.workflowPropertiesList = runtimeWorkflowData.workflowPropertiesList;
     this.workflowPropertiesListSignature = getWorkflowPropertiesListSignature(this.workflowPropertiesList);
@@ -68,15 +63,15 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   }
 
   protected async onIntervalTick(): Promise<void> {
-    const runtime = this.getCodefulRuntimeIdentity();
+    const runtime = this.getProjectRuntime();
     if (!runtime) {
       this.codefulRuntimeInstanceId = undefined;
       this.isCodefulRuntimeMetadataConfirmed = false;
       return;
     }
 
-    if (runtime.runtimeInstanceId !== this.codefulRuntimeInstanceId) {
-      this.codefulRuntimeInstanceId = runtime.runtimeInstanceId;
+    if (runtime.task.runtimeInstanceId !== this.codefulRuntimeInstanceId) {
+      this.codefulRuntimeInstanceId = runtime.task.runtimeInstanceId;
       this.isCodefulRuntimeMetadataConfirmed = false;
     }
 
@@ -136,7 +131,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     this.callbackInfo = this.workflowPropertiesList?.[0]?.callbackInfo;
   }
 
-  private async refreshCodefulRuntimeMetadata(runtime: CodefulRuntimeIdentity): Promise<void> {
+  private async refreshCodefulRuntimeMetadata(runtime: ProjectRuntime): Promise<void> {
     const refreshedWorkflowPropertiesList = await this.getCodefulRuntimeMetadata(runtime, Date.now() + designerApiLoadTimeout);
     if (!refreshedWorkflowPropertiesList) {
       return;
@@ -165,11 +160,11 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
 
   private async waitForCodefulRuntimeMetadata(
     timeoutMs = designerApiLoadTimeout
-  ): Promise<{ runtime: CodefulRuntimeIdentity; workflowPropertiesList: OverviewWorkflowProperties[] }> {
+  ): Promise<{ runtime: ProjectRuntime; workflowPropertiesList: OverviewWorkflowProperties[] }> {
     const deadline = Date.now() + timeoutMs;
 
     while (Date.now() < deadline) {
-      const runtime = this.getCodefulRuntimeIdentity();
+      const runtime = this.getProjectRuntime();
       if (runtime) {
         const workflowPropertiesList = await this.getCodefulRuntimeMetadata(runtime, deadline);
         if (workflowPropertiesList) {
@@ -191,10 +186,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     );
   }
 
-  private async getCodefulRuntimeMetadata(
-    runtime: CodefulRuntimeIdentity,
-    deadline: number
-  ): Promise<OverviewWorkflowProperties[] | undefined> {
+  private async getCodefulRuntimeMetadata(runtime: ProjectRuntime, deadline: number): Promise<OverviewWorkflowProperties[] | undefined> {
     const runtimeWorkflows = await this.getRuntimeCodefulWorkflows(runtime.baseUrl, deadline);
     if (runtimeWorkflows.length === 0 || !this.isCurrentCodefulRuntime(runtime)) {
       return undefined;
@@ -293,21 +285,8 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     return [];
   }
 
-  private getCodefulRuntimeIdentity(): CodefulRuntimeIdentity | undefined {
-    const projectRuntime = this.getProjectRuntime();
-    if (!projectRuntime?.task.port || !projectRuntime.task.runtimeInstanceId) {
-      return undefined;
-    }
-
-    return {
-      baseUrl: projectRuntime.baseUrl,
-      port: projectRuntime.task.port,
-      runtimeInstanceId: projectRuntime.task.runtimeInstanceId,
-    };
-  }
-
-  private isCurrentCodefulRuntime(runtime: CodefulRuntimeIdentity): boolean {
-    const currentRuntime = this.getCodefulRuntimeIdentity();
-    return currentRuntime?.runtimeInstanceId === runtime.runtimeInstanceId && currentRuntime.baseUrl === runtime.baseUrl;
+  private isCurrentCodefulRuntime(runtime: ProjectRuntime): boolean {
+    const currentRuntime = this.getProjectRuntime();
+    return currentRuntime?.task.runtimeInstanceId === runtime.task.runtimeInstanceId && currentRuntime.baseUrl === runtime.baseUrl;
   }
 }
