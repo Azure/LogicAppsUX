@@ -61,7 +61,7 @@ export async function getCodefulWorkflowCallbackInfo(
 }
 
 function getCodefulHttpTriggerCallbackUrl(baseUrl: string, workflowName: string, triggerName: string): ICallbackUrlResponse {
-  const origin = baseUrl.split(managementApiPrefix)[0] || baseUrl.replace(/\/runtime\/webhooks\/workflow\/api\/management$/, '');
+  const origin = baseUrl.split(managementApiPrefix)[0];
   return {
     value: `${origin}/api/CodefulWorkflowHttpTrigger/scaleUnits/prod-00/workflows/${workflowName}/triggers/${triggerName}/invoke`,
     method: HTTP_METHODS.POST,
