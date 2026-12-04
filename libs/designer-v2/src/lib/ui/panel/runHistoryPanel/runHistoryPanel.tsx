@@ -925,7 +925,7 @@ export const RunHistoryPanel = () => {
                   <Field label={timeIntervalFilterLabel} style={{ flex: 1 }}>
                     <Dropdown
                       size="small"
-                      value={filters?.['timeInterval'] ? timeIntervalTexts[filters['timeInterval']] : 'All'}
+                      value={filters?.['timeInterval'] ? timeIntervalTexts[filters['timeInterval']] : timeIntervalTexts['All']}
                       defaultValue={'All'}
                       defaultSelectedOptions={[filters?.['timeInterval'] ?? 'All']}
                       onActiveOptionChange={(_, data) => {
