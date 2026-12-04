@@ -2,15 +2,12 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { HTTP_METHODS, isNullOrUndefined } from '@microsoft/logic-apps-shared';
+import { HTTP_METHODS } from '@microsoft/logic-apps-shared';
 import { sendRequestWithTimeout } from '@microsoft/vscode-azext-azureutils';
 import { ext } from '../../../../../extensionVariables';
 import { getLocalSettingsJson } from '../../../../utils/appSettings/localSettings';
 import { getAzureConnectorDetailsForLocalProject } from '../../../azureConnectors/azureConnectorDetails';
-import { getConnectionsJson, getLogicAppProjectRoot } from '../../../../utils/codeless/connection';
-import { launchProjectDebugger } from '../../../../utils/vsCodeConfig/launch';
-import { isRuntimeUp } from '../../../../utils/startRuntimeApi';
-import { getRunningFuncTaskForProject } from '../../../../utils/funcCoreTools/funcHostTask';
+import { getConnectionsJson } from '../../../../utils/codeless/connection';
 import { getCodefulWorkflowPropertiesList, getCodefulWorkflowCallbackInfo } from '../utils/codefulHelpers';
 import { getWorkflowPropertiesListSignature } from '../utils/overviewHelpers';
 import LocalOverviewPanel from './localOverviewPanel';
@@ -19,7 +16,7 @@ import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
 import { basename, dirname } from 'path';
 import * as vscode from 'vscode';
 import type { CodefulWorkflowData, OverviewWorkflowProperties } from '../utils/types';
-import { designerApiLoadTimeout, managementApiPrefix } from '../../../../../constants';
+import { designerApiLoadTimeout } from '../../../../../constants';
 import { localize } from '../../../../../localize';
 import { delay } from '../../../../utils/delay';
 
@@ -45,12 +42,7 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   }
 
   protected async initializeOverviewData(): Promise<void> {
-    this.projectPath = await getLogicAppProjectRoot(this.context, this.workflowFilePath);
-
-    const existingRuntime = this.getCodefulRuntimeIdentity();
-    if (!isNullOrUndefined(this.projectPath) && (!existingRuntime || !(await isRuntimeUp(existingRuntime.port)))) {
-      await launchProjectDebugger(this.context, this.projectPath);
-    }
+    await this.ensureProjectRuntimeStarted();
 
     this.localSettings = this.projectPath ? (await getLocalSettingsJson(this.context, this.projectPath)).Values || {} : {};
 
@@ -104,10 +96,6 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
     } finally {
       this.isCodefulRuntimeMetadataRefreshInProgress = false;
     }
-  }
-
-  protected getBaseUrl(): string | undefined {
-    return this.getCodefulRuntimeIdentity()?.baseUrl;
   }
 
   protected async handleCallbackInfoUpdate(baseUrl: string): Promise<void> {
@@ -306,19 +294,15 @@ export default class LocalCodefulOverviewPanel extends LocalOverviewPanel {
   }
 
   private getCodefulRuntimeIdentity(): CodefulRuntimeIdentity | undefined {
-    if (!this.projectPath) {
-      return undefined;
-    }
-
-    const runningTask = getRunningFuncTaskForProject(this.projectPath);
-    if (!runningTask?.port || !runningTask.runtimeInstanceId) {
+    const projectRuntime = this.getProjectRuntime();
+    if (!projectRuntime?.task.port || !projectRuntime.task.runtimeInstanceId) {
       return undefined;
     }
 
     return {
-      baseUrl: `http://localhost:${runningTask.port}${managementApiPrefix}`,
-      port: runningTask.port,
-      runtimeInstanceId: runningTask.runtimeInstanceId,
+      baseUrl: projectRuntime.baseUrl,
+      port: projectRuntime.task.port,
+      runtimeInstanceId: projectRuntime.task.runtimeInstanceId,
     };
   }
 
