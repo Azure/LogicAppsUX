@@ -1,15 +1,18 @@
-import { FluentProvider, makeStyles, Toolbar, ToolbarButton, ToolbarGroup, tokens } from '@fluentui/react-components';
+import { Badge, makeStyles, Toolbar, ToolbarButton, ToolbarGroup, tokens } from '@fluentui/react-components';
 import { Beaker20Regular, Bot20Regular, CloudArrowUp20Regular, PlayCircle20Regular } from '@fluentui/react-icons';
-// biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { getVsCodeFluentTheme, useTypographyStyles } from '../fluentTheme';
+import { VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
+import { PublishDialog } from './PublishDialog';
+import type { AzurePublishQuery, PublishContext, PublishDestination, PublishTarget } from '../../../src/protocol/publishProtocol';
 
 interface MapperToolbarViewProps {
   disabled: boolean;
   status: string;
   onCopilot(): void;
-  onDeploy(): void;
+  loadPublishContext(): Promise<PublishContext>;
+  loadAzureResources(query: AzurePublishQuery): Promise<PublishDestination[]>;
+  onPublish(target: PublishTarget): Promise<boolean>;
   onTest(): void;
   onValidateAndCompile(): void;
 }
@@ -39,6 +42,10 @@ const useStyles = makeStyles({
   command: {
     color: 'var(--vscode-foreground)',
   },
+  newBadge: {
+    marginLeft: tokens.spacingHorizontalXS,
+    flexShrink: 0,
+  },
   primaryCommand: {
     color: 'var(--vscode-textLink-foreground)',
   },
@@ -47,7 +54,7 @@ const useStyles = makeStyles({
     color: 'var(--vscode-descriptionForeground)',
   },
   statusActive: {
-    color: '#4fc1ff',
+    color: 'var(--vscode-textLink-foreground, var(--vscode-foreground))',
   },
 });
 
@@ -55,15 +62,18 @@ function MapperToolbarView({
   disabled,
   status,
   onCopilot,
-  onDeploy,
+  loadPublishContext,
+  loadAzureResources,
+  onPublish,
   onTest,
   onValidateAndCompile,
 }: MapperToolbarViewProps): React.ReactElement {
   const styles = useStyles();
   const typographyStyles = useTypographyStyles();
+  const [publishOpen, setPublishOpen] = React.useState(false);
 
   return (
-    <FluentProvider theme={getVsCodeFluentTheme()} className={styles.provider}>
+    <FluentProvider className={styles.provider}>
       <Toolbar className={`mapper-toolbar ${styles.toolbar} ${typographyStyles.base}`} aria-label="Map commands">
         <ToolbarGroup className={styles.group}>
           <ToolbarButton
@@ -83,18 +93,31 @@ function MapperToolbarView({
             className={styles.command}
             icon={<CloudArrowUp20Regular />}
             disabled={disabled}
-            onClick={onDeploy}
+            onClick={() => setPublishOpen(true)}
           >
-            Deploy to Logic Apps
+            Publish
+            <Badge appearance="tint" color="success" size="small" className={styles.newBadge}>
+              New
+            </Badge>
           </ToolbarButton>
           <ToolbarButton id="btn-copilot" className={styles.primaryCommand} icon={<Bot20Regular />} disabled={disabled} onClick={onCopilot}>
-            Data Mapper Assistant
+            Assistant
+            <Badge appearance="tint" color="success" size="small" className={styles.newBadge}>
+              New
+            </Badge>
           </ToolbarButton>
         </ToolbarGroup>
         <span className={`${styles.status} ${status ? styles.statusActive : ''}`} id="toolbar-status" role="status">
           {status}
         </span>
       </Toolbar>
+      <PublishDialog
+        open={publishOpen}
+        onClose={() => setPublishOpen(false)}
+        loadContext={loadPublishContext}
+        loadAzureResources={loadAzureResources}
+        onPublish={onPublish}
+      />
     </FluentProvider>
   );
 }
@@ -105,7 +128,11 @@ export class MapperToolbar extends HTMLElement {
     disabled: true,
     status: '',
     onCopilot: () => {},
-    onDeploy: () => {},
+    loadPublishContext: async () => {
+      throw new Error('The mapper is not ready to publish.');
+    },
+    loadAzureResources: async () => [],
+    onPublish: async () => false,
     onTest: () => {},
     onValidateAndCompile: () => {},
   };

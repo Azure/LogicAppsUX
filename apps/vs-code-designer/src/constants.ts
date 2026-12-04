@@ -150,6 +150,9 @@ export const extensionCommand = {
   viewContent: 'azureLogicAppsStandard.viewContent',
   openFile: 'azureLogicAppsStandard.openFile',
   createProject: 'azureLogicAppsStandard.createProject',
+  createMapperProject: 'azureLogicAppsStandard.createMapperProject',
+  createCustomCodeProject: 'azureLogicAppsStandard.createCustomCodeProject',
+  createLogicAppProject: 'azureLogicAppsStandard.createLogicAppProject',
   createWorkspace: 'azureLogicAppsStandard.createWorkspace',
   cloudToLocal: 'azureLogicAppsStandard.cloudToLocal',
   buildCustomCodeFunctionsProject: 'azureLogicAppsStandard.buildCustomCodeFunctionsProject',
@@ -210,7 +213,6 @@ export const extensionCommand = {
   enableLocalManagedIdentityAuth: 'azureLogicAppsStandard.enableLocalManagedIdentityAuth',
   loadDataMapFile: 'azureLogicAppsStandard.dataMap.loadDataMapFile',
   debugLogicApp: 'azureLogicAppsStandard.debugLogicApp',
-  switchToDataMapperV2: 'azureLogicAppsStandard.dataMap.switchToDataMapperV2',
   openLanguageServerConnectionView: 'azureLogicAppsStandard.openLanguageServerConnectionView',
   sdkLspApplyEdits: 'azureLogicAppsStandard.sdklsp.applyEdits',
   enableDevContainer: 'azureLogicAppsStandard.enableDevContainer',
@@ -229,6 +231,7 @@ export type extensionEvent = (typeof extensionEvent)[keyof typeof extensionEvent
 
 export const extensionContext = {
   hasProject: 'azureLogicAppsStandard.hasProject',
+  logicAppProjectFolders: 'azureLogicAppsStandard.logicAppProjectFolders',
   isCodeful: 'azureLogicAppsStandard.isCodeful',
   customCodeFunctionsFolders: 'azureLogicAppsStandard.customCode.functionsFolders',
   customCodeEligibleLogicAppFolders: 'azureLogicAppsStandard.customCode.eligibleLogicAppFolders',
@@ -273,7 +276,6 @@ export const gitCommand = 'git';
 
 // Project settings
 export const projectLanguageSetting = 'projectLanguage';
-export const dataMapperVersionSetting = 'dataMapperVersion';
 export const designerVersionSetting = 'designerVersion';
 export const funcVersionSetting = 'projectRuntime';
 export const projectSubpathSetting = 'projectSubpath';

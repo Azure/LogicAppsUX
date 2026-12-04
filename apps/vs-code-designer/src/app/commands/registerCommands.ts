@@ -72,7 +72,6 @@ import { debugLogicApp } from './debugLogicApp';
 import { syncCloudSettings } from './syncCloudSettings';
 import { getDebugSymbolDll } from '../utils/debug';
 import { AppSettingsTreeItem, AppSettingTreeItem } from '@microsoft/vscode-azext-azureappsettings';
-import { switchToDataMapperV2 } from './setDataMapperVersion';
 import { reportAnIssue } from '../utils/reportAnIssue';
 import { localize } from '../../localize';
 import { guid } from '@microsoft/logic-apps-shared';
@@ -87,8 +86,11 @@ export function registerCommands(): void {
   registerCommandWithTreeNodeUnwrapping(extensionCommand.openDesigner, openDesigner);
   registerCommandWithTreeNodeUnwrapping(extensionCommand.openFile, openFile);
   registerCommandWithTreeNodeUnwrapping(extensionCommand.viewContent, viewContent);
-  registerCommand(extensionCommand.createProject, createProject);
-  registerCommand(extensionCommand.createWorkspace, createWorkspace);
+  registerCommand(extensionCommand.createProject, (context: IActionContext) => createProject(context));
+  registerCommand(extensionCommand.createMapperProject, (context: IActionContext) => createProject(context, 'dataMap'));
+  registerCommand(extensionCommand.createCustomCodeProject, (context: IActionContext) => createProject(context, 'customCode'));
+  registerCommand(extensionCommand.createLogicAppProject, (context: IActionContext) => createProject(context, 'logicApp'));
+  registerCommand(extensionCommand.createWorkspace, (context: IActionContext) => createWorkspace(context));
   registerCommand(extensionCommand.cloudToLocal, cloudToLocal);
   registerCommand(extensionCommand.createWorkflow, createWorkflow);
   registerCommandWithTreeNodeUnwrapping(extensionCommand.createLogicApp, createLogicApp);
@@ -172,7 +174,6 @@ export function registerCommands(): void {
   registerCommand(extensionCommand.createCustomCodeFunction, createCustomCodeFunction);
   registerCommand(extensionCommand.addCustomCode, addCustomCode);
   registerCommand(extensionCommand.debugLogicApp, debugLogicApp);
-  registerCommand(extensionCommand.switchToDataMapperV2, switchToDataMapperV2);
   registerCommand(extensionCommand.enableDevContainer, enableDevContainer);
 
   // Connections

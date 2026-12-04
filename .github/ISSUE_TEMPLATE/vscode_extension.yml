@@ -1,0 +1,155 @@
+name: '🧩 Logic Apps VS Code Extension Issue'
+description: Create an issue specifically for the Azure Logic Apps (Standard) VS Code extension
+labels: ['VSCode', 'triage']
+type: 'Bug'
+assignees:
+  - preetriti1
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue.
+
+        This issue tracker is for reporting bugs found in the Azure Logic Apps (Standard) VS Code extension (https://github.com/Azure/LogicAppsUX)
+        If you have a question about how to achieve something and are struggling with a broader Logic App issue, please post a question
+        inside of Logic App's Discussion repo: https://github.com/Azure/logicapps/discussions
+        If it's an issue about the docs, please go to the Logic App's documentation repo (https://github.com/Azure/logicapps)
+
+        Before submitting a new bug/issue, please check the links below to see if there is a solution or question posted there already:
+         - Open Issue's tab: https://github.com/Azure/LogicAppsUX/issues?q=is%3Aissue%20state%3Aopen%20sort%3Aupdated-desc%20label%3AVSCode
+         - Closed Issues tab: https://github.com/Azure/LogicAppsUX/issues?q=is%3Aissue%20state%3Aclosed%20sort%3Aupdated-desc%20label%3AVSCode
+
+        Please refer to the Troubleshooting Guide to help with filling in this information: https://aka.ms/lauxtsg
+        The more information you fill in, the better we can help you.
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: How severe is this issue?
+      options:
+        - 'P1 - Critical (Blocking production)'
+        - 'P2 - High (Major functionality broken)'
+        - 'P3 - Medium (Minor functionality affected)'
+        - 'P4 - Low (Cosmetic/minor inconvenience)'
+    validations:
+      required: true
+
+  - type: dropdown
+    id: project_type
+    attributes:
+      label: Project Type
+      description: Which type of project are you working with?
+      options:
+        - 'Logic Apps Project'
+        - 'Custom code'
+        - 'Data Mapper'
+        - 'Other'
+    validations:
+      required: true
+
+  - type: input
+    id: extension_version
+    attributes:
+      label: Extension Version
+      description: The Azure Logic Apps (Standard) extension version. Find it in the Extensions view (Ctrl+Shift+X) on the extension's details page.
+      placeholder: 'e.g., 5.110.5'
+    validations:
+      required: true
+
+  - type: input
+    id: regression
+    attributes:
+      label: Are you experiencing a regression?
+      description: If yes, please provide the last working version/date
+      placeholder: 'e.g., Worked in v5.100.0 or worked until last week'
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug with repro steps
+      description: Provide a clear and concise description of the challenge you are running into.
+      placeholder: |
+        Expected behavior:
+        - What should happen
+
+        Actual behavior:
+        - What actually happens
+
+        Steps to reproduce:
+        1. Open workspace '...'
+        2. Run command '...' / Click on '....'
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots_or_videos
+    attributes:
+      label: Screenshots or Videos
+      description: |
+        If applicable, add screenshots or a video to help explain your problem.
+        For more information on the supported file image/file types and the file size limits, please refer
+        to the following link: https://docs.github.com/en/github/writing-on-github/working-with-advanced-formatting/attaching-files
+      placeholder: |
+        You can drag your video or image files inside of this editor ↓
+
+  - type: markdown
+    attributes:
+      value: |
+        ### Data Mapper only
+        Fill in the fields below only if you selected **Data Mapper** as the Project Type.
+
+  - type: dropdown
+    id: map_type
+    attributes:
+      label: Map Type (Data Mapper only)
+      description: Which map format are you working with?
+      options:
+        - 'BTM'
+        - 'Legacy (LML)'
+        - 'Not applicable'
+    validations:
+      required: false
+
+  - type: textarea
+    id: schema_details
+    attributes:
+      label: Schema Details (Data Mapper only)
+      description: Source and target schema types, and whether the map was imported from BizTalk.
+      placeholder: |
+        - Source schema type: [e.g., XML, JSON, Flat file]
+        - Target schema type: [e.g., XML, JSON, Flat file]
+        - Imported from BizTalk: [Yes/No]
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Please provide environment details
+      placeholder: |
+        - VS Code Version: [e.g. 1.104.0]
+        - Operating System: [e.g. Windows 11, macOS 14.2, Ubuntu 22.04]
+        - .NET SDK Version: [if applicable]
+        - Azure Functions Core Tools Version: [if applicable]
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output logs
+      description: If applicable, paste relevant logs from the Output panel ("Azure Logic Apps" channel). Remove any secrets before posting.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Add any other context about the problem here.

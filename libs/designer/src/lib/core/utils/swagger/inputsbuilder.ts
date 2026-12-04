@@ -467,7 +467,6 @@ function getPathInputs(
         const input = inputs[inputKey];
         const pathname = parsePathnameFromUri(input);
         if (basePath && basePath !== '/') {
-          // eslint-disable-next-line no-param-reassign
           operationPath = `${basePath}${operationPath}`;
         }
         const partialPathInputs = processPathInputs(pathname, operationPath);
