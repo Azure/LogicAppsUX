@@ -1,6 +1,7 @@
 import { MockHttpClient } from '../../../../../__test__/mock-http-client';
 import { CreateConnection, parseParameterValues, type CreateConnectionProps } from '../createConnection';
 import { UniversalConnectionParameter } from '../formInputs/universalConnectionParameter';
+import { LegacyMultiAuthOptions } from '../formInputs/legacyMultiAuth';
 import {
   InitConnectionParameterEditorService,
   type IConnectionParameterEditorService,
@@ -453,6 +454,45 @@ describe('ui/createConnection', () => {
     });
   });
 
+  describe('legacy service principal validation', () => {
+    const armLikeConnector: Connector = {
+      ...baseConnector,
+      properties: {
+        ...baseConnector.properties,
+        connectionParameters: mockOauthWithTenantParameters,
+      },
+    };
+
+    const renderServicePrincipalForm = () => {
+      renderer.render(<CreateConnection connector={armLikeConnector} checkOAuthCallback={vi.fn()} createConnectionCallback={vi.fn()} />);
+      const legacyMultiAuth = findLegacyMultiAuth(findConnectionCreateDiv(renderer.getRenderOutput())) as ReactElement;
+      legacyMultiAuth.props.onChange(undefined, { key: LegacyMultiAuthOptions.servicePrincipal });
+    };
+
+    const getParameter = (key: string) =>
+      findParameterComponents(findConnectionCreateDiv(renderer.getRenderOutput()), UniversalConnectionParameter).find(
+        (parameter) => parameter.props.parameterKey === key
+      ) as ReactElement;
+
+    const isCreateDisabled = () => findCreateButton(renderer.getRenderOutput()).props.disabled;
+
+    it('keeps Create disabled until client ID, client secret and tenant are filled in, even though they are not marked required', () => {
+      renderServicePrincipalForm();
+      expect(getParameter('token:clientId')).toBeDefined();
+      expect(isCreateDisabled()).toBe(true);
+
+      getParameter('token:clientId').props.setValue('client-id');
+      getParameter('token:TenantId').props.setValue('tenant-id');
+      expect(isCreateDisabled()).toBe(true);
+
+      getParameter('token:clientSecret').props.setValue('   ');
+      expect(isCreateDisabled()).toBe(true);
+
+      getParameter('token:clientSecret').props.setValue('client-secret');
+      expect(isCreateDisabled()).toBe(false);
+    });
+  });
+
   describe('create connection callback arguments', () => {
     it('should match expected arguments for OAuth auth', () => {
       const props: CreateConnectionProps = {
@@ -597,6 +637,15 @@ describe('ui/createConnection', () => {
       expect(findMultiAuthManagedIdentityPicker(createConnection)).toBeUndefined();
     });
   });
+
+  function findCreateButton(createConnection: ReactElement) {
+    const actionsContainer = React.Children.toArray(createConnection.props.children).find(
+      (child) => (child as ReactElement)?.props?.className === 'msla-edit-connection-actions-container'
+    ) as ReactElement;
+    return React.Children.toArray(actionsContainer.props.children).find(
+      (child) => (child as ReactElement)?.props?.['data-automation-id'] === 'create-connection-button'
+    ) as ReactElement;
+  }
 
   function findConnectionCreateDiv(createConnection: ReactElement) {
     return React.Children.toArray(createConnection.props.children).find(
