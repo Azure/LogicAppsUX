@@ -218,6 +218,27 @@ describe('FloatingRunButton', () => {
       expect(mockOnRun).not.toHaveBeenCalled();
     });
 
+    it('uses the Standard payload draft operation when a payload is submitted without a body', async () => {
+      renderWithProviders({ ...defaultProps, isDraftMode: true, isConsumption: false });
+
+      const buttons = screen.getAllByRole('button');
+      fireEvent.click(buttons[1]);
+      fireEvent.click(await screen.findByRole('button', { name: 'Run draft with payload' }));
+
+      await waitFor(() => expect(mockRunTrigger).toHaveBeenCalledOnce());
+      expect(mockRunTrigger).toHaveBeenCalledWith(
+        expect.objectContaining({
+          value: expect.stringMatching(/\/triggers\/manual\/runDraftWithPayload$/),
+          method: 'POST',
+        }),
+        {
+          headers: { 'Content-Type': 'application/json' },
+          body: undefined,
+        }
+      );
+      expect(mockOnRun).toHaveBeenCalledWith('test-run-id-123');
+    });
+
     it('should render in draft mode', () => {
       renderWithProviders({ ...defaultProps, isDraftMode: true });
       expect(screen.getByText('Run draft')).toBeInTheDocument();

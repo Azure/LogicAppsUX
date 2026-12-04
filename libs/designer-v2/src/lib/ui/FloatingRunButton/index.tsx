@@ -179,7 +179,7 @@ export const FloatingRunButton = ({
       setRunStatusMessage(runStatusMessages.runningDraft);
 
       try {
-        const standardUrl = `${siteResourceId}/hostruntime/runtime/webhooks/workflow/api/management/workflows/${workflowName}/triggers/${triggerId}/${contentBody ? 'runDraftWithPayload' : 'runDraft'}`;
+        const standardUrl = `${siteResourceId}/hostruntime/runtime/webhooks/workflow/api/management/workflows/${workflowName}/triggers/${triggerId}/${payload ? 'runDraftWithPayload' : 'runDraft'}`;
         const consumptionUrl = `${siteResourceId}/drafts/default/run`;
         const callbackInfo: any = {
           value: isConsumption ? consumptionUrl : standardUrl,

@@ -8,6 +8,8 @@ import {
   MenuList,
   MenuPopover,
   MenuTrigger,
+  MessageBar,
+  MessageBarBody,
   mergeClasses,
   tokens,
   Tooltip,
@@ -30,7 +32,7 @@ import {
   DismissCircleRegular,
 } from '@fluentui/react-icons';
 import { useIntl } from 'react-intl';
-import { equals, LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
+import { equals, LogEntryLevel, LoggerService, parseErrorMessage } from '@microsoft/logic-apps-shared';
 import { TeachingPopup } from '@microsoft/designer-ui';
 import { useIsFirstDesignerV2Load } from '../../../core/state/designerOptions/designerOptionsSelectors';
 
@@ -85,7 +87,10 @@ const RunHistoryEntry = (props: {
     setOpenRunButtonEl(el);
   }, []);
 
-  const { mutateAsync: resubmitRun } = useResubmitRun(run?.name ?? '', (run?.properties.trigger as any)?.name ?? '');
+  const { mutateAsync: resubmitRun, error: resubmitError } = useResubmitRun(
+    run?.name ?? '',
+    (run?.properties.trigger as any)?.name ?? ''
+  );
   const { mutateAsync: cancelRun } = useCancelRun(run?.id ?? '');
 
   const invalidateRuns = useCallback(() => {
@@ -99,8 +104,7 @@ const RunHistoryEntry = (props: {
   }, [run?.id]);
 
   const onResubmit = useCallback(async () => {
-    await resubmitRun();
-    invalidateRuns();
+    await resubmitRun().then(invalidateRuns, () => undefined);
   }, [resubmitRun, invalidateRuns]);
 
   const onCancel = useCallback(async () => {
@@ -295,6 +299,11 @@ const RunHistoryEntry = (props: {
           withArrow={true}
           handlePopupPrimaryOnClick={dismissTeachingBubble}
         />
+      ) : null}
+      {resubmitError ? (
+        <MessageBar intent="error">
+          <MessageBarBody>{parseErrorMessage(resubmitError)}</MessageBarBody>
+        </MessageBar>
       ) : null}
       <Divider style={{ margin: '4px 0' }} />
     </>
