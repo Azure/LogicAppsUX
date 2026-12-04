@@ -276,7 +276,11 @@ describe('pickFuncProcessInternal', () => {
     (getRunningFuncTaskForWorkspace as any).mockImplementation((folder: vscode.WorkspaceFolder) => runningFuncTaskMap.get(folder));
     (sendRequestWithTimeout as any).mockResolvedValue({ parsedBody: { state: 'Running' } });
     (executeIfNotActive as any).mockImplementation(async () => {
-      runningFuncTaskMap.set(workspaceFolder, { startTime: Date.now(), processId: 1234 });
+      runningFuncTaskMap.set(workspaceFolder, {
+        startTime: Date.now(),
+        processId: 1234,
+        runtimeInstanceId: 'runtime-instance-id',
+      });
     });
     (vscode.EventEmitter as any).mockImplementation(() => ({ fire: vi.fn() }));
     Object.assign(vscode, { Task: ApiTask, ShellExecution: ApiShellExecution });
@@ -842,7 +846,11 @@ describe('pickFuncProcessInternal', () => {
 
   it('starts the func task after publishing and returns the tracked workflow process id', async () => {
     (getProjFiles as any).mockImplementation(async () => {
-      runningFuncTaskMap.set(workspaceFolder, { startTime: Date.now(), processId: 1234 });
+      runningFuncTaskMap.set(workspaceFolder, {
+        startTime: Date.now(),
+        processId: 1234,
+        runtimeInstanceId: 'runtime-instance-id',
+      });
       return ['CodefulLogicApp.csproj'];
     });
 
@@ -870,7 +878,11 @@ describe('pickFuncProcessInternal', () => {
     (delay as any).mockImplementation(async () => {
       delayCount += 1;
       if (delayCount === 2) {
-        runningFuncTaskMap.set(workspaceFolder, { startTime: Date.now(), processId: 5678 });
+        runningFuncTaskMap.set(workspaceFolder, {
+          startTime: Date.now(),
+          processId: 5678,
+          runtimeInstanceId: 'runtime-instance-id',
+        });
       }
     });
 
@@ -981,6 +993,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     vi.spyOn(findChildProcessModule, 'getChildProcesses').mockImplementation(async (pid: number) => {
@@ -1006,6 +1019,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     vi.spyOn(findChildProcessModule, 'getChildProcesses').mockImplementation(async (pid: number) => {
@@ -1030,6 +1044,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     vi.spyOn(findChildProcessModule, 'getChildProcesses').mockImplementation(async (pid: number) => {
@@ -1054,6 +1069,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     vi.spyOn(findChildProcessModule, 'getChildProcesses').mockResolvedValue([{ processId: 444, name: 'node.exe', parentProcessId: 100 }]);
@@ -1073,6 +1089,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     vi.spyOn(findChildProcessModule, 'getChildProcesses').mockImplementation(async (pid: number) => {
@@ -1104,6 +1121,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     // ps-tree returns all descendants of a given PID.
@@ -1132,6 +1150,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
       childProcessId: ['111', '222'],
     };
 
@@ -1150,6 +1169,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
       childProcessId: ['100', undefined],
     };
 
@@ -1168,6 +1188,7 @@ describe('pickWorkflowDebugProcess', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: 100,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     vi.spyOn(findChildProcessModule, 'getChildProcesses').mockResolvedValue([]);
@@ -1277,6 +1298,7 @@ describe('custom code dual-attach', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: rootPid,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     const result = await pickFuncProcessModule.pickChildProcess(taskInfo);
@@ -1289,6 +1311,7 @@ describe('custom code dual-attach', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: rootPid,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     // Custom code debug configs set preferHostChildProcess=false because
@@ -1302,6 +1325,7 @@ describe('custom code dual-attach', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: rootPid,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     // Step 1: workflow debug process selection (what debugLogicApp does first)
@@ -1373,6 +1397,7 @@ describe('multi-dotnet descendant trees', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: rootPid,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     const result = await pickFuncProcessModule.pickWorkflowDebugProcess(taskInfo, false);
@@ -1385,6 +1410,7 @@ describe('multi-dotnet descendant trees', () => {
     const taskInfo: IRunningFuncTask = {
       startTime: Date.now(),
       processId: rootPid,
+      runtimeInstanceId: 'runtime-instance-id',
     };
 
     const result = await pickFuncProcessModule.pickChildProcess(taskInfo);

@@ -40,6 +40,7 @@ describe('pickCustomCodeNetHostProcessInternal', () => {
   const testFuncTask: IRunningFuncTask = {
     startTime: Date.now(),
     processId: Number(testFuncPid),
+    runtimeInstanceId: 'runtime-instance-id',
   };
 
   beforeEach(() => {
@@ -94,6 +95,7 @@ describe('pickCustomCodeWorkerChildProcess', async () => {
   const testFuncTask: IRunningFuncTask = {
     startTime: Date.now(),
     processId: Number(testFuncPid),
+    runtimeInstanceId: 'runtime-instance-id',
   };
 
   beforeEach(() => {
