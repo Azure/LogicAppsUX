@@ -49,18 +49,18 @@ export async function addOrUpdateLocalAppSettings(
   settingsToAdd: Record<string, string>,
   isDesignTime = false
 ): Promise<void> {
-  await mutateLocalAppSettings(
-    context,
-    projectPath,
-    (settings) => {
-      settings.Values = {
-        ...settings.Values,
-        ...settingsToAdd,
-      };
-      return true;
-    },
-    { createIfMissing: true, isDesignTime }
-  );
+  const result = await readLocalSettings(context, projectPath, isDesignTime, false);
+  try {
+    result.settings.Values = {
+      ...result.settings.Values,
+      ...settingsToAdd,
+    };
+    await writeFormattedJson(result.localSettingsPath, result.settings);
+  } finally {
+    if (result.wasEncrypted) {
+      await encryptLocalSettings(result.localSettingsUri);
+    }
+  }
 }
 
 /**
@@ -160,7 +160,6 @@ export function extractAppSettingReferences(content: string): string[] {
 }
 
 interface LocalSettingsReadResult {
-  fileExisted: boolean;
   localSettingsPath: string;
   localSettingsUri: Uri;
   settings: ILocalSettingsJson;
@@ -194,7 +193,7 @@ async function readLocalSettings(
           resolvedSettings.Values[azureWebJobsSecretStorageTypeKey] = azureStorageTypeSetting;
           delete resolvedSettings.Values[azureWebJobsStorageKey];
         }
-        return { fileExisted, localSettingsPath, localSettingsUri, settings: resolvedSettings, wasEncrypted };
+        return { localSettingsPath, localSettingsUri, settings: resolvedSettings, wasEncrypted };
       } catch (error) {
         const message: string = localize('failedToParse', 'Failed to parse "{0}": {1}.', localSettingsFileName, parseError(error).message);
         throw new Error(message);
@@ -207,7 +206,7 @@ async function readLocalSettings(
   const settings = isDesignTime
     ? generateDesignTimeLocalSettingsJson(projectPath, config.projectType, useNodeWorker)
     : generateLocalSettingsJson(projectPath, config);
-  return { fileExisted, localSettingsPath, localSettingsUri, settings, wasEncrypted };
+  return { localSettingsPath, localSettingsUri, settings, wasEncrypted };
 }
 
 async function readDecryptedLocalSettings(
@@ -226,30 +225,6 @@ async function readDecryptedLocalSettings(
   } finally {
     if (restoreEncryptionAfterRead) {
       await encryptLocalSettings(localSettingsUri);
-    }
-  }
-}
-
-async function mutateLocalAppSettings(
-  context: IActionContext,
-  projectPath: string,
-  mutation: (settings: ILocalSettingsJson) => boolean,
-  options: { createIfMissing?: boolean; isDesignTime?: boolean } = {}
-): Promise<void> {
-  if (!options.createIfMissing && !fse.existsSync(path.join(projectPath, localSettingsFileName))) {
-    return;
-  }
-  const result = await readLocalSettings(context, projectPath, options.isDesignTime ?? false, false);
-  try {
-    result.settings.Values ??= {};
-    const changed = mutation(result.settings);
-    if ((!result.fileExisted && !options.createIfMissing) || (!changed && result.fileExisted)) {
-      return;
-    }
-    await writeFormattedJson(result.localSettingsPath, result.settings);
-  } finally {
-    if (result.wasEncrypted) {
-      await encryptLocalSettings(result.localSettingsUri);
     }
   }
 }
