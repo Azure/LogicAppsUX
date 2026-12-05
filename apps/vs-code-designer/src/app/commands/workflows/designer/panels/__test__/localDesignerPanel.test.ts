@@ -329,7 +329,7 @@ describe('LocalDesignerPanel', () => {
       expect(createUnitTest).toHaveBeenCalled();
       expect(addConnection).toHaveBeenCalledWith(expect.anything(), mockUri.fsPath, { name: 'conn' });
       expect(env.openExternal).toHaveBeenCalledWith('https://login.example.com');
-      expect(createDataMap).toHaveBeenCalledWith(mockContext);
+      expect(createDataMap).toHaveBeenCalledWith(expect.anything());
       expect(ext.telemetryReporter.sendTelemetryEvent).toHaveBeenCalledWith('designerArea', { area: 'designerArea' });
       expect(openUrl).toHaveBeenCalledWith('https://github.com/Azure/LogicAppsUX/issues/new?template=bug_report.yml');
       expect((instance as any).panel.webview.postMessage).toHaveBeenCalledWith(

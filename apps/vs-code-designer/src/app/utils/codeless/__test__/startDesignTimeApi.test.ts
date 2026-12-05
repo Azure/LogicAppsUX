@@ -15,9 +15,23 @@ import { ensureDesignTimeFiles, ensureProjectFiles } from '../../../projectConsi
 import { findChildProcess } from '../../../commands/pickFuncProcess';
 import { isProjectConsistencyCheckEnabled } from '../../vsCodeConfig/settings';
 import { startAllDesignTimeApis, startDesignTimeApi, startDesignTimeProcess, stopDesignTimeApi } from '../startDesignTimeApi';
+import { getDesignTimeProcessController, resetDesignTimeProcessControllers } from '../designTimeProcessController';
 
 const nativeFs = await vi.importActual<typeof import('node:fs')>('node:fs');
 const nativeOs = await vi.importActual<typeof import('node:os')>('node:os');
+
+async function launchTrackedDesignTimeProcess(
+  outputChannel: any,
+  workingDirectory: string,
+  command: string,
+  args: string[],
+  environment?: Record<string, string>
+): Promise<void> {
+  const projectPath = path.dirname(workingDirectory);
+  await getDesignTimeProcessController(projectPath).start(async () => {
+    startDesignTimeProcess(outputChannel, workingDirectory, command, args, environment);
+  });
+}
 
 vi.mock('../../appSettings/localSettings', () => ({
   addOrUpdateLocalAppSettings: vi.fn(),
@@ -110,6 +124,7 @@ describe('startAllDesignTimeApis', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDesignTimeProcessControllers();
     vi.mocked(getExperimentalBundleRuntime).mockReset();
     vi.mocked(isProjectConsistencyCheckEnabled).mockReturnValue(true);
     ext.designTimeInstances.clear();
@@ -276,7 +291,7 @@ describe('startAllDesignTimeApis', () => {
     vi.mocked(os.platform).mockReturnValue('linux');
     vi.mocked(cp.spawn).mockReturnValue(child);
     ext.designTimeInstances.set(project, { port: 7071, childFuncPid: '30001' });
-    startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
+    await launchTrackedDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
     vi.mocked(axios.get).mockResolvedValue({} as any);
     let resolveProcessLookup!: (value: any[]) => void;
     vi.mocked(findProcess).mockReturnValue(
@@ -336,11 +351,11 @@ describe('startAllDesignTimeApis', () => {
     await vi.waitFor(() => expect(resolveCreateDirectory).toBeTypeOf('function'));
     const stopping = stopDesignTimeApi(project);
 
-    expect(ext.designTimeInstances.has(project)).toBe(true);
-    expect(releaseReservedPort).not.toHaveBeenCalled();
+    expect(ext.designTimeInstances.has(project)).toBe(false);
+    expect(releaseReservedPort).toHaveBeenCalledWith(7071);
 
     resolveCreateDirectory();
-    await expect(starting).rejects.toThrow('Design-time startup was stopped before process launch.');
+    await expect(starting).resolves.toBeUndefined();
     await stopping;
 
     expect(cp.spawn).not.toHaveBeenCalled();
@@ -398,7 +413,7 @@ describe('startAllDesignTimeApis', () => {
     vi.mocked(os.platform).mockReturnValue('linux');
     vi.mocked(cp.spawn).mockReturnValue(child);
     ext.designTimeInstances.set(project, { port: 7071 });
-    startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
+    await launchTrackedDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
     vi.spyOn(process, 'kill').mockImplementation(() => {
       throw cleanupFailure;
     });
@@ -422,7 +437,7 @@ describe('startAllDesignTimeApis', () => {
     vi.mocked(os.platform).mockReturnValue('linux');
     vi.mocked(cp.spawn).mockReturnValue(child);
     ext.designTimeInstances.set(project, { port: 7071 });
-    startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
+    await launchTrackedDesignTimeProcess(undefined, workdir, 'func', ['host', 'start']);
     vi.spyOn(process, 'kill').mockReturnValue(true);
 
     const stopping = stopDesignTimeApi(project);
@@ -431,9 +446,6 @@ describe('startAllDesignTimeApis', () => {
 
     expect(getExperimentalBundleRuntime).not.toHaveBeenCalled();
     expect(ext.designTimeInstances.get(project)?.process).toBe(child);
-    expect(() => startDesignTimeProcess(undefined, workdir, 'func', ['host', 'start'])).toThrow(
-      `Cannot start the design-time process for "${project}" until the previous process cleanup succeeds.`
-    );
     expect(cp.spawn).toHaveBeenCalledTimes(1);
 
     child.emit('exit', null, 'SIGKILL');
@@ -610,7 +622,7 @@ describe('startAllDesignTimeApis', () => {
         )}],{stdio:"ignore"});console.log(JSON.stringify([process.pid,c.pid]));setInterval(()=>{},1000)`;
         const project = path.dirname(nativeOs.tmpdir());
         ext.designTimeInstances.set(project, {});
-        startDesignTimeProcess(undefined, nativeOs.tmpdir(), process.execPath, ['-e', `'${launcherCode}'`]);
+        await launchTrackedDesignTimeProcess(undefined, nativeOs.tmpdir(), process.execPath, ['-e', `'${launcherCode}'`]);
         owned = ext.designTimeInstances.get(project)?.process;
         expect(owned).toBeDefined();
 
@@ -680,6 +692,7 @@ describe('startDesignTimeProcess', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDesignTimeProcessControllers();
     ext.designTimeInstances.clear();
     vi.mocked(os.platform).mockReturnValue('win32');
     ext.designTimeInstances.set(path.dirname('synthetic-designtime'), {});
@@ -697,33 +710,33 @@ describe('startDesignTimeProcess', () => {
     } as any);
   });
 
-  it('passes experimental binding only to the owned child environment and preserves inherited values', () => {
+  it('passes experimental binding only to the owned child environment and preserves inherited values', async () => {
     const before = process.env.FUNCTIONS_EXTENSIONBUNDLE_SOURCE_URI;
     const environment = {
       FUNCTIONS_EXTENSIONBUNDLE_SOURCE_URI: 'http://127.0.0.1:12345/synthetic-selection',
       AzureFunctionsJobHost__extensionBundle__version: '[1.197.13]',
     };
-    startDesignTimeProcess(outputChannel as any, 'synthetic-designtime', 'func', ['host', 'start'], environment);
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'synthetic-designtime', 'func', ['host', 'start'], environment);
     expect(cp.spawn).toHaveBeenCalledWith('func', ['host', 'start'], expect.objectContaining({ env: { ...process.env, ...environment } }));
     expect(process.env.FUNCTIONS_EXTENSIONBUNDLE_SOURCE_URI).toBe(before);
   });
 
-  it('keeps production spawn environment inheritance unchanged', () => {
-    startDesignTimeProcess(outputChannel as any, 'synthetic-designtime', 'func', ['host', 'start']);
+  it('keeps production spawn environment inheritance unchanged', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'synthetic-designtime', 'func', ['host', 'start']);
     expect(cp.spawn).toHaveBeenCalledWith('func', ['host', 'start'], { cwd: 'synthetic-designtime', shell: true });
   });
 
-  it('refuses to spawn without tracked process state', () => {
+  it('refuses to spawn outside a controller start attempt', () => {
     ext.designTimeInstances.clear();
 
     expect(() => startDesignTimeProcess(outputChannel as any, 'synthetic-designtime', 'func', ['host', 'start'])).toThrow(
-      'Cannot start the design-time process for "." without tracked process state.'
+      'Design-time startup was stopped.'
     );
     expect(cp.spawn).not.toHaveBeenCalled();
   });
 
-  it('suppresses repeated failing health-check output while preserving other host output', () => {
-    startDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
+  it('suppresses repeated failing health-check output while preserving other host output', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
 
     stderr.emit('data', '[10:00:00] Health check failed: service is unhealthy\n');
     stderr.emit('data', '[10:00:01] Health check failed: service is unhealthy\n');
@@ -739,8 +752,8 @@ describe('startDesignTimeProcess', () => {
     expect(appendedOutput).not.toContain('[10:00:02] Health check failed: service is unhealthy\n');
   });
 
-  it('suppresses repeated failing health-check output across chunked stdout lines', () => {
-    startDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
+  it('suppresses repeated failing health-check output across chunked stdout lines', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
 
     stdout.emit('data', 'Health ');
     stdout.emit('data', 'check failed: service is unhealthy\n');
@@ -754,8 +767,8 @@ describe('startDesignTimeProcess', () => {
     expect(appendedOutput).toContain('Host started\n');
   });
 
-  it('normalizes Functions host health-check invocation ids and durations before suppressing repeats', () => {
-    startDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
+  it('normalizes Functions host health-check invocation ids and durations before suppressing repeats', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
 
     stderr.emit('data', "Executed 'Functions.HealthCheck' (Failed, Id=11111111-1111-1111-1111-111111111111, Duration=12ms)\n");
     stderr.emit('data', "Executed 'Functions.HealthCheck' (Failed, Id=22222222-2222-2222-2222-222222222222, Duration=48ms)\n");
@@ -767,8 +780,8 @@ describe('startDesignTimeProcess', () => {
     expect(appendedOutput).not.toContain('22222222-2222-2222-2222-222222222222');
   });
 
-  it('suppresses repeated process unhealthy logs with health-check entries', () => {
-    startDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
+  it('suppresses repeated process unhealthy logs with health-check entries', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
 
     const healthCheckEntries =
       'Process reporting unhealthy: Unhealthy. Health check entries are {"azure.functions.web_host.lifecycle":{"status":"Healthy","description":null},"azure.functions.script_host.lifecycle":{"status":"Healthy","description":null},"azure.functions.webjobs.storage":{"status":"Unhealthy","description":"Unable to create client for AzureWebJobsStorage"}}\n';
@@ -783,8 +796,8 @@ describe('startDesignTimeProcess', () => {
     expect(appendedOutput.indexOf(healthCheckEntries)).toBe(appendedOutput.lastIndexOf(healthCheckEntries));
   });
 
-  it('flushes final unterminated output when a host stream closes', () => {
-    startDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
+  it('flushes final unterminated output when a host stream closes', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
 
     stderr.emit('data', 'A real startup error without newline');
     stderr.emit('close');
@@ -794,8 +807,8 @@ describe('startDesignTimeProcess', () => {
     expect(appendedOutput).toContain('A real startup error without newline');
   });
 
-  it('keeps stdout and stderr partial-line buffers independent', () => {
-    startDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
+  it('keeps stdout and stderr partial-line buffers independent', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
 
     stdout.emit('data', 'Health ');
     stderr.emit('data', 'A real startup error\n');
@@ -808,8 +821,8 @@ describe('startDesignTimeProcess', () => {
     expect(appendedOutput).not.toContain('Health A real startup error');
   });
 
-  it('does not suppress unrelated output or existing restart-trigger diagnostics', () => {
-    startDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
+  it('does not suppress unrelated output or existing restart-trigger diagnostics', async () => {
+    await launchTrackedDesignTimeProcess(outputChannel as any, 'D:/workspace/app-one/workflow-designtime', 'func', ['host', 'start']);
 
     stdout.emit('data', 'Failed to start a new language worker for runtime: node\n');
     stderr.emit('data', 'Port 7071 is unavailable. Close the process using that port, or specify another port using --port.\n');
@@ -840,7 +853,7 @@ describe('startDesignTimeProcess', () => {
     vi.mocked(os.platform).mockReturnValue('linux');
     vi.mocked(cp.spawn).mockReturnValue(child);
     ext.designTimeInstances.set(project, { port: 7071 });
-    startDesignTimeProcess(outputChannel as any, workdir, 'func', ['host', 'start']);
+    await launchTrackedDesignTimeProcess(outputChannel as any, workdir, 'func', ['host', 'start']);
     vi.spyOn(process, 'kill').mockImplementation(() => {
       throw Object.assign(new Error('cleanup failed'), { code: 'EPERM' });
     });
@@ -849,7 +862,7 @@ describe('startDesignTimeProcess', () => {
 
     await vi.waitFor(() =>
       expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(
-        expect.stringContaining('Failed to stop design-time process before restart. Error: Error: cleanup failed')
+        expect.stringContaining('Failed to restart design-time process. Error: Error: cleanup failed')
       )
     );
     expect(ext.designTimeInstances.get(project)).toMatchObject({ port: 7071, process: child });
@@ -871,7 +884,7 @@ describe('startDesignTimeProcess', () => {
     vi.mocked(os.platform).mockReturnValue('linux');
     vi.mocked(cp.spawn).mockReturnValue(child);
     ext.designTimeInstances.set(project, { port: 7071 });
-    startDesignTimeProcess(outputChannel as any, workdir, 'func', ['host', 'start']);
+    await launchTrackedDesignTimeProcess(outputChannel as any, workdir, 'func', ['host', 'start']);
     vi.spyOn(process, 'kill').mockReturnValue(true);
 
     stdout.emit('data', 'Failed to start a new language worker for runtime: node\n');

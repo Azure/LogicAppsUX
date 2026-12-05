@@ -304,7 +304,9 @@ export default class LocalDesignerPanel extends DesignerPanel {
 
       case ExtensionCommand.openRelativeLink: {
         if (msg.content === '/dataMapper') {
-          createDataMap(this.context);
+          await callWithTelemetryAndErrorHandling('LocalDesignerPanel.createDataMap', async (actionContext: IActionContext) => {
+            await createDataMap(actionContext);
+          });
         }
         break;
       }
