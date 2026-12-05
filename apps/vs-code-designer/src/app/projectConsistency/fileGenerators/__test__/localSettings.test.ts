@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { ProjectPackageType, ProjectType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import { generateLocalSettingsJson, generateDesignTimeLocalSettingsJson } from '../localSettings';
 import {
   ProjectDirectoryPathKey,
@@ -121,22 +121,22 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
       }
     );
 
-    it('does not add the runtime setting for a .NET Framework custom code project', () => {
+    it('falls back to Net 10 for a .NET Framework custom code project', () => {
       expect(
         generateLocalSettingsJson(projectPath, {
           projectType: ProjectType.customCode,
           customCodeTargetFramework: TargetFramework.NetFx,
         }).Values
-      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+      ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
     });
 
-    it('does not add the runtime setting to excluded project types', () => {
+    it('adds the Net 10 runtime setting to Rules Engine', () => {
       expect(
         generateLocalSettingsJson(projectPath, {
           projectType: ProjectType.rulesEngine,
           customCodeTargetFramework: TargetFramework.Net10,
         }).Values
-      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+      ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
     });
 
     it('customCode: adds the multi-language worker feature flag', () => {
@@ -145,6 +145,7 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
         Values: {
           ...baseRootValues,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
     });
@@ -155,6 +156,7 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
         Values: {
           ...baseRootValues,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
     });
@@ -173,30 +175,10 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
       expect(settings.Values).not.toHaveProperty('AzureFunctionsJobHost__extensionBundle__id');
     });
 
-    it('codeless NuGet: omits the custom-code runtime setting', () => {
+    it('codeless NuGet: includes the Net 10 runtime setting', () => {
       expect(
         generateLocalSettingsJson(projectPath, {
           projectType: ProjectType.logicApp,
-          projectPackageType: ProjectPackageType.Nuget,
-        }).Values
-      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
-    });
-
-    it('package import: omits the regular-project custom-code runtime default', () => {
-      expect(
-        generateLocalSettingsJson(projectPath, {
-          projectType: ProjectType.logicApp,
-          isPackageImport: true,
-        }).Values
-      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
-    });
-
-    it('package import with custom code: retains the detected framework setting', () => {
-      expect(
-        generateLocalSettingsJson(projectPath, {
-          projectType: ProjectType.customCode,
-          customCodeTargetFramework: TargetFramework.Net10,
-          isPackageImport: true,
         }).Values
       ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
     });

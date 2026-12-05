@@ -37,7 +37,6 @@ import {
   getAzureWebJobsStorage,
   getLocalSettingsJson,
   removeAppKindFromLocalSettings,
-  removeLocalAppSettings,
   setLocalAppSetting,
 } from '../localSettings';
 
@@ -197,67 +196,6 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
       await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.rulesEngine, TargetFramework.Net8);
 
       expect(await fse.pathExists(path.join(projectPath, 'local.settings.json'))).toBe(false);
-    });
-  });
-
-  describe('removeLocalAppSettings', () => {
-    it('removes selected settings while preserving unrelated values', async () => {
-      await writeExistingLocalSettings({
-        Existing: 'keep-me',
-        LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
-      });
-
-      await removeLocalAppSettings(mockContext, projectPath, ['LOGIC_APPS_CUSTOMCODE_DOTNETVERSION']);
-
-      expect(await readLocalSettings()).toEqual({
-        IsEncrypted: false,
-        Values: { Existing: 'keep-me' },
-      });
-    });
-
-    it('does not rewrite when none of the requested settings exist', async () => {
-      await writeExistingLocalSettings({ Existing: 'keep-me' });
-      const settingsPath = path.join(projectPath, 'local.settings.json');
-      const before = await fse.readFile(settingsPath, 'utf8');
-
-      await removeLocalAppSettings(mockContext, projectPath, ['LOGIC_APPS_CUSTOMCODE_DOTNETVERSION']);
-
-      expect(await fse.readFile(settingsPath, 'utf8')).toBe(before);
-    });
-
-    it('does not create a missing settings file', async () => {
-      await removeLocalAppSettings(mockContext, projectPath, ['LOGIC_APPS_CUSTOMCODE_DOTNETVERSION']);
-
-      expect(await fse.pathExists(path.join(projectPath, 'local.settings.json'))).toBe(false);
-    });
-
-    it('preserves the standard parse error for malformed settings', async () => {
-      const settingsPath = path.join(projectPath, 'local.settings.json');
-      await fse.writeFile(settingsPath, '{ malformed');
-
-      await expect(removeLocalAppSettings(mockContext, projectPath, ['LOGIC_APPS_CUSTOMCODE_DOTNETVERSION'])).rejects.toThrow(
-        'Failed to parse'
-      );
-      expect(await fse.readFile(settingsPath, 'utf8')).toBe('{ malformed');
-    });
-
-    it('re-encrypts encrypted settings after removal', async () => {
-      await writeExistingLocalSettings(
-        {
-          Existing: 'keep-me',
-          LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
-        },
-        true
-      );
-
-      await removeLocalAppSettings(mockContext, projectPath, ['LOGIC_APPS_CUSTOMCODE_DOTNETVERSION']);
-
-      expect(await readLocalSettings()).toEqual({
-        IsEncrypted: true,
-        Values: { Existing: 'keep-me' },
-      });
-      expect(encryptionMockState.decryptCallCount).toBe(1);
-      expect(encryptionMockState.encryptCallCount).toBe(1);
     });
   });
 

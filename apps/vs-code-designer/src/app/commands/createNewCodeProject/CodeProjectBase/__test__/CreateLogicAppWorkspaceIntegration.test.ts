@@ -394,8 +394,8 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       [ProjectType.logicApp, undefined, 'Stateful', 'net10.0'],
       [ProjectType.logicApp, 'net8', 'Stateless', 'net10.0'],
       [ProjectType.logicApp, 'net10.0', 'Stateful', 'net10.0'],
-      [ProjectType.rulesEngine, 'net10.0', 'Stateful', undefined],
-      [ProjectType.rulesEngine, undefined, 'Stateful', undefined],
+      [ProjectType.rulesEngine, 'net10.0', 'Stateful', 'net10.0'],
+      [ProjectType.rulesEngine, undefined, 'Stateful', 'net10.0'],
       [ProjectType.codeful, 'net10.0', WorkflowType.statefulCodeful, 'net10.0'],
       [ProjectType.codeful, undefined, WorkflowType.statefulCodeful, 'net10.0'],
     ])('scaffolds type=%s framework=%s workflow=%s with version=%s', async (logicAppType, targetFramework, workflowType, version) => {
@@ -583,10 +583,10 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
 
-    it('does not write LOGIC_APPS_CUSTOMCODE_DOTNETVERSION for a NetFx custom code workspace', async () => {
+    it('defaults LOGIC_APPS_CUSTOMCODE_DOTNETVERSION to Net 10 for a NetFx custom code workspace', async () => {
       const localSettings = await runWorkspaceCreation('NetFxWorkspaceSetting', 'NetFxWorkspaceApp', 'net472');
 
-      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
 
     it('writes the setting to the Logic App folder (authoritative path), not the workspace root or function folder', async () => {

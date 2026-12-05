@@ -9,7 +9,6 @@ import {
   jarFolderName,
   libDirectory,
   localSettingsFileName,
-  logicAppsProjectMetadataFileName,
   rulesDirectory,
   schemasDirectory,
   testsDirectoryName,
@@ -38,6 +37,7 @@ import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-ex
 import { createDevContainerContents, createLogicAppVsCodeContents } from './CreateLogicAppVSCodeContents';
 import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '../../../utils/cloudToLocalUtils';
 import { getLocalSettingsProjectConfig } from '../../../utils/appSettings/localSettings';
+import { ensureLocalSettingsFile } from '../../../projectConsistency/projectFilesConsistency';
 
 export async function createRulesFiles(context: IFunctionWizardContext): Promise<void> {
   if (context.projectType === ProjectType.rulesEngine) {
@@ -159,8 +159,7 @@ export const createCodefulWorkflowFile = async (
 
 export async function createLocalConfigurationFiles(
   webviewProjectContext: IWebviewProjectContext,
-  logicAppFolderPath: string,
-  options: { isPackageImport?: boolean } = {}
+  logicAppFolderPath: string
 ): Promise<void> {
   const { logicAppType, targetFramework } = webviewProjectContext;
   const funcignore: string[] = [
@@ -177,7 +176,6 @@ export async function createLocalConfigurationFiles(
   const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, {
     ...detectedConfig,
     customCodeTargetFramework: targetFramework ?? detectedConfig.customCodeTargetFramework,
-    isPackageImport: options.isPackageImport,
     projectType: logicAppType,
   });
 
@@ -194,11 +192,6 @@ export async function createLocalConfigurationFiles(
 
   const localSettingsJsonPath: string = path.join(logicAppFolderPath, localSettingsFileName);
   await writeFormattedJson(localSettingsJsonPath, localSettingsJson);
-  if (options.isPackageImport) {
-    await writeFormattedJson(path.join(logicAppFolderPath, vscodeFolderName, logicAppsProjectMetadataFileName), {
-      source: 'package',
-    });
-  }
 
   const gitignorePath = path.join(logicAppFolderPath, gitignoreFileName);
   const gitIgnoreFile = 'GitIgnoreFile';
@@ -349,7 +342,7 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
 
   await createDevContainerContents(webviewProjectContext, workspaceFolder);
 
-  await createLocalConfigurationFiles(webviewProjectContext, logicAppFolderPath, { isPackageImport: fromPackage });
+  await createLocalConfigurationFiles(webviewProjectContext, logicAppFolderPath);
 
   if ((await isGitInstalled(workspaceFolder)) && !(await isInsideRepo(workspaceFolder))) {
     await gitInit(workspaceFolder);
@@ -361,6 +354,7 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
 
   if (fromPackage) {
     await logicAppPackageProcessing(mySubContext);
+    await ensureLocalSettingsFile(context, logicAppFolderPath, webviewProjectContext.logicAppType);
     ext.outputChannel.appendLog(localize('finishedExtractingPackage', 'Finished extracting package into a logic app workspace.'));
   } else {
     if (webviewProjectContext.logicAppType === ProjectType.customCode || webviewProjectContext.logicAppType === ProjectType.rulesEngine) {

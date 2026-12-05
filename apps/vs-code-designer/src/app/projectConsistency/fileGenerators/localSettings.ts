@@ -21,20 +21,12 @@ import {
   workerRuntimeKey,
 } from '../../../constants';
 import { isManagedIdentityAuthEnabled } from '../../utils/vsCodeConfig/settings';
-import {
-  ProjectPackageType,
-  ProjectType,
-  TargetFramework,
-  WorkerRuntime,
-  type ILocalSettingsJson,
-} from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkerRuntime, type ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
 
 export interface LocalSettingsProjectConfig {
   projectType?: ProjectType;
-  projectPackageType?: ProjectPackageType;
   customCodeTargetFramework?: TargetFramework;
   hasJdbcDriverJars?: boolean;
-  isPackageImport?: boolean;
   referencedAppSettings?: string[];
 }
 
@@ -45,7 +37,7 @@ export interface LocalSettingsProjectConfig {
  * @param config - The detected or creation-time project shape and content signals.
  */
 export function generateLocalSettingsJson(projectPath?: string, config: LocalSettingsProjectConfig = {}): ILocalSettingsJson {
-  const { projectType, projectPackageType = ProjectPackageType.Bundle } = config;
+  const { projectType } = config;
   const values: Record<string, string> = {};
 
   values[azureWebJobsStorageKey] = localEmulatorConnectionString;
@@ -67,7 +59,7 @@ export function generateLocalSettingsJson(projectPath?: string, config: LocalSet
   if (projectType === ProjectType.codeful) {
     values[workflowCodefulEnabledKey] = 'true';
   }
-  const customCodeDotNetVersion = getCustomCodeDotNetVersion(config, projectPackageType);
+  const customCodeDotNetVersion = getCustomCodeDotNetVersion(config);
   if (customCodeDotNetVersion) {
     values[customCodeDotNetVersionSettingKey] = customCodeDotNetVersion;
   }
@@ -81,26 +73,14 @@ export function generateLocalSettingsJson(projectPath?: string, config: LocalSet
   };
 }
 
-function getCustomCodeDotNetVersion(
-  config: LocalSettingsProjectConfig,
-  projectPackageType: ProjectPackageType
-): TargetFramework | undefined {
-  if (
-    (config.isPackageImport && config.projectType === ProjectType.logicApp) ||
-    (projectPackageType === ProjectPackageType.Nuget && config.projectType !== ProjectType.codeful)
-  ) {
-    return undefined;
-  }
-  if (config.projectType === ProjectType.logicApp || config.projectType === ProjectType.codeful) {
-    return TargetFramework.Net10;
-  }
+function getCustomCodeDotNetVersion(config: LocalSettingsProjectConfig): TargetFramework | undefined {
   if (
     config.projectType === ProjectType.customCode &&
     (config.customCodeTargetFramework === TargetFramework.Net8 || config.customCodeTargetFramework === TargetFramework.Net10)
   ) {
     return config.customCodeTargetFramework;
   }
-  return undefined;
+  return config.projectType === undefined ? undefined : TargetFramework.Net10;
 }
 
 /**

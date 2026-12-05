@@ -5,14 +5,12 @@
 import {
   azureWebJobsStorageKey,
   localSettingsFileName,
-  logicAppsProjectMetadataFileName,
   appKindSetting,
   azureWebJobsSecretStorageTypeKey,
   azureStorageTypeSetting,
   connectionsFileName,
   customCodeDotNetVersionSettingKey,
   parametersFileName,
-  vscodeFolderName,
   workflowFileName,
 } from '../../../constants';
 import { localize } from '../../../localize';
@@ -32,12 +30,11 @@ import * as fse from 'fs-extra';
 import * as path from 'path';
 import { Uri } from 'vscode';
 import { useNodeDesignTimeWorker } from '../vsCodeConfig/settings';
-import { detectProjectPackageType, detectProjectType } from '../project';
+import { detectProjectType } from '../project';
 import { detectCustomCodeTargetFramework } from '../customCodeUtils';
 import { hasJdbcDriverJars } from '../java/jdbcConnector';
 
 const appSettingReferenceRegex = /appsetting\(\s*['"]([^'"]+)['"]\s*\)/g;
-const packageImportReadmeMarker = '## Azure Logic Apps workspace - Create from package';
 
 /**
  * Updates local.settings.json file.
@@ -64,19 +61,6 @@ export async function addOrUpdateLocalAppSettings(
     },
     { createIfMissing: true, isDesignTime }
   );
-}
-
-export async function removeLocalAppSettings(context: IActionContext, projectPath: string, settingsToRemove: string[]): Promise<void> {
-  await mutateLocalAppSettings(context, projectPath, (settings) => {
-    let changed = false;
-    for (const key of settingsToRemove) {
-      if (settings.Values?.[key] !== undefined) {
-        delete settings.Values[key];
-        changed = true;
-      }
-    }
-    return changed;
-  });
 }
 
 /**
@@ -120,19 +104,15 @@ export async function getLocalSettingsJson(
 }
 
 export async function getLocalSettingsProjectConfig(projectPath: string): Promise<LocalSettingsProjectConfig> {
-  const [projectType, projectPackageType, hasJdbcDriverJarsValue, isPackageImport, referencedAppSettings] = await Promise.all([
+  const [projectType, hasJdbcDriverJarsValue, referencedAppSettings] = await Promise.all([
     detectProjectType(projectPath),
-    detectProjectPackageType(projectPath),
     hasJdbcDriverJars(projectPath),
-    isPackageImportedProject(projectPath),
     getReferencedAppSettings(projectPath),
   ]);
   return {
     projectType,
-    projectPackageType,
     customCodeTargetFramework: projectType === ProjectType.customCode ? await detectCustomCodeTargetFramework(projectPath) : undefined,
     hasJdbcDriverJars: hasJdbcDriverJarsValue,
-    isPackageImport,
     referencedAppSettings,
   };
 }
@@ -283,19 +263,6 @@ async function readFileTextSafe(filePath: string): Promise<string> {
     // Missing or unreadable project files do not contribute referenced settings.
   }
   return '';
-}
-
-async function isPackageImportedProject(projectPath: string): Promise<boolean> {
-  try {
-    const metadata = await fse.readJson(path.join(projectPath, vscodeFolderName, logicAppsProjectMetadataFileName));
-    if (metadata?.source === 'package') {
-      return true;
-    }
-  } catch {
-    // Older imported projects predate machine-owned provenance metadata.
-  }
-  const readmeContent = await readFileTextSafe(path.join(projectPath, 'README.md'));
-  return readmeContent.includes(packageImportReadmeMarker);
 }
 
 /**

@@ -251,62 +251,13 @@ describe('projectFilesConsistency', () => {
         },
       });
 
-      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.logicApp);
+      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectType.logicApp);
 
       expect(changed).toBe(false);
       expect(mockedAddOrUpdate).not.toHaveBeenCalled();
     });
 
-    it('does not add the regular Net 10 default to an imported package project', async () => {
-      mockFiles({
-        [`${projectPath}/local.settings.json`]: '{}',
-        [`${projectPath}/.vscode/logicAppsProject.json`]: JSON.stringify({ source: 'package' }),
-      });
-      mockedGetLocalSettingsJson.mockResolvedValue({
-        IsEncrypted: false,
-        Values: {
-          [appKindSetting]: logicAppKind,
-          [ProjectDirectoryPathKey]: projectPath,
-          [workerRuntimeKey]: WorkerRuntime.Dotnet,
-          [azureWebJobsStorageKey]: localEmulatorConnectionString,
-          [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
-        },
-      });
-
-      const { changed } = await ensureLocalSettingsFile(context, projectPath);
-
-      expect(changed).toBe(false);
-      expect(mockedAddOrUpdate).not.toHaveBeenCalled();
-    });
-
-    it('repairs the detected custom-code runtime setting for an imported project', async () => {
-      mockFiles({
-        [`${projectPath}/local.settings.json`]: '{}',
-        [`${projectPath}/.vscode/logicAppsProject.json`]: JSON.stringify({ source: 'package' }),
-      });
-      mockedTryGetCustomCodeProjects.mockResolvedValue(['some/custom-code-path']);
-      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net10);
-      mockedGetLocalSettingsJson.mockResolvedValue({
-        IsEncrypted: false,
-        Values: {
-          [appKindSetting]: logicAppKind,
-          [ProjectDirectoryPathKey]: projectPath,
-          [workerRuntimeKey]: WorkerRuntime.Dotnet,
-          [azureWebJobsStorageKey]: localEmulatorConnectionString,
-          [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
-          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-        },
-      });
-
-      const { changed } = await ensureLocalSettingsFile(context, projectPath);
-
-      expect(changed).toBe(true);
-      expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
-        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
-      });
-    });
-
-    it('leaves an existing runtime setting unchanged for a NuGet custom-code project', async () => {
+    it('leaves an existing runtime setting unchanged for a custom-code project', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net10);
       mockedGetLocalSettingsJson.mockResolvedValue({
@@ -322,13 +273,13 @@ describe('projectFilesConsistency', () => {
         },
       });
 
-      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.customCode);
+      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectType.customCode);
 
       expect(changed).toBe(false);
       expect(mockedAddOrUpdate).not.toHaveBeenCalled();
     });
 
-    it('leaves a NuGet custom-code project unchanged when the stale setting is already absent', async () => {
+    it('adds the detected runtime setting when a custom-code project setting is absent', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net10);
       mockedGetLocalSettingsJson.mockResolvedValue({
@@ -343,10 +294,12 @@ describe('projectFilesConsistency', () => {
         },
       });
 
-      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectPackageType.Nuget, ProjectType.customCode);
+      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectType.customCode);
 
-      expect(changed).toBe(false);
-      expect(mockedAddOrUpdate).not.toHaveBeenCalled();
+      expect(changed).toBe(true);
+      expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+      });
     });
 
     it('adds only missing referenced placeholders without overwriting existing values', async () => {
@@ -538,7 +491,7 @@ describe('projectFilesConsistency', () => {
       mockedGetLocalSettingsJson.mockResolvedValue({ IsEncrypted: false, Values: {} });
     });
 
-    it('logicApp (codeless): regenerates the 5-key codeless baseline, no AzureWebJobsFeatureFlags', async () => {
+    it('logicApp (codeless): regenerates the base settings plus the Net 10 default', async () => {
       mockedIsCodeful.mockResolvedValue(false);
       mockedIsCustomCodeInRoot.mockResolvedValue(false);
 
@@ -601,7 +554,7 @@ describe('projectFilesConsistency', () => {
       });
     });
 
-    it('customCode: leaves an existing runtime setting unchanged for a .NET Framework sibling project', async () => {
+    it('customCode: keeps the Net 10 default for a .NET Framework sibling project', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedTryGetCustomCodeProjects.mockResolvedValue(['some/rules-engine-path']);
       mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.NetFx);
@@ -635,6 +588,7 @@ describe('projectFilesConsistency', () => {
       expect(settingsAdded).toEqual({
         ...codelessBaseline,
         [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
       });
       expect(settingsAdded).not.toHaveProperty(workflowCodefulEnabledKey);
     });

@@ -76,7 +76,7 @@ export async function ensureProjectFiles(context: IActionContext, projectPath: s
   try {
     const [projectPackageType, projectType] = await Promise.all([detectProjectPackageType(projectPath), detectProjectType(projectPath)]);
     const hostResult = await ensureHostFile(projectPath, projectPackageType, projectType);
-    const localSettings = await ensureLocalSettingsFile(context, projectPath, projectPackageType, projectType);
+    const localSettings = await ensureLocalSettingsFile(context, projectPath, projectType);
     const designTimeData = await ensureDesignTimeFiles(context, projectPath);
 
     const changed = [...hostResult.changedArtifacts, ...localSettings.changedArtifacts, ...designTimeData.changedArtifacts];
@@ -145,7 +145,6 @@ export async function ensureHostFile(
 export async function ensureLocalSettingsFile(
   context: IActionContext,
   projectPath: string,
-  projectPackageType?: ProjectPackageType,
   logicAppType?: ProjectType
 ): Promise<{ changed: boolean; addedSettings: string[]; changedArtifacts: string[] }> {
   const localSettingsPath = path.join(projectPath, localSettingsFileName);
@@ -155,7 +154,6 @@ export async function ensureLocalSettingsFile(
   const baselineValues =
     generateLocalSettingsJson(projectPath, {
       ...detectedConfig,
-      projectPackageType: projectPackageType ?? detectedConfig.projectPackageType,
       projectType: logicAppType ?? detectedConfig.projectType,
     }).Values ?? {};
 
