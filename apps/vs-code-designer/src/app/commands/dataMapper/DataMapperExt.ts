@@ -26,7 +26,11 @@ export default class DataMapperExt {
     dataMapName?: string,
     mapDefinitionData?: MapDefinitionData
   ): Promise<void> {
-    await startBackendRuntime(context, projectPath);
+    try {
+      await startBackendRuntime(context, projectPath);
+    } catch {
+      return;
+    }
     const name =
       dataMapName ??
       (await context.ui.showInputBox({

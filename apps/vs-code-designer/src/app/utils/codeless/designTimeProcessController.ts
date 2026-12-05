@@ -1,0 +1,260 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import { ext, type FuncInstance } from '../../../extensionVariables';
+import { releaseReservedPort, reserveFreePort } from '../portReservation';
+import * as os from 'os';
+import type * as cp from 'child_process';
+import { spawnDesignTimeProcess, stopDesignTimeProcess } from './designTimeProcessLifecycle';
+
+export class DesignTimeStartCancelledError extends Error {
+  constructor() {
+    super('Design-time startup was stopped.');
+  }
+}
+
+export type DesignTimeStartOperation = (signal: AbortSignal) => Promise<void>;
+
+interface StartAttempt {
+  abortController: AbortController;
+  child?: cp.ChildProcess;
+  instance: FuncInstance;
+  promise: Promise<void>;
+  revision: number;
+}
+
+interface CleanupAttempt {
+  child: cp.ChildProcess;
+  promise: Promise<void>;
+}
+
+export class DesignTimeProcessController {
+  private attempt: StartAttempt | undefined;
+  private readonly childRevisions = new WeakMap<cp.ChildProcess, number>();
+  private cleanup: CleanupAttempt | undefined;
+  private cleanupFailure: unknown;
+  private revision = 0;
+  private startOperation: DesignTimeStartOperation | undefined;
+
+  constructor(readonly projectPath: string) {}
+
+  get instance(): FuncInstance {
+    let instance = ext.designTimeInstances.get(this.projectPath);
+    if (!instance) {
+      instance = {};
+      ext.designTimeInstances.set(this.projectPath, instance);
+    }
+    return instance;
+  }
+
+  get process(): cp.ChildProcess | undefined {
+    return ext.designTimeInstances.get(this.projectPath)?.process;
+  }
+
+  async start(operation: DesignTimeStartOperation): Promise<void> {
+    const revision = this.revision;
+    const previousAttempt = this.attempt;
+    if (previousAttempt && previousAttempt.revision !== revision) {
+      await previousAttempt.promise.catch(() => undefined);
+    }
+    if (this.cleanup || (this.cleanupFailure && this.process)) {
+      await this.retryFailedCleanup();
+    }
+    if (this.revision !== revision) {
+      throw new DesignTimeStartCancelledError();
+    }
+    if (this.attempt?.revision === revision) {
+      return this.attempt.promise;
+    }
+    if (!this.process || !this.startOperation) {
+      this.startOperation = operation;
+    }
+
+    const instance = this.instance;
+    const abortController = new AbortController();
+    const attempt = { abortController, instance, revision } as StartAttempt;
+    this.attempt = attempt;
+    const promise = this.runStartAttempt(attempt, operation);
+    attempt.promise = promise;
+    instance.startupPromise = promise;
+    instance.isStarting = true;
+    return promise;
+  }
+
+  async ensurePort(signal: AbortSignal): Promise<number> {
+    const instance = this.instance;
+    if (instance.port) {
+      return instance.port;
+    }
+
+    const port = await reserveFreePort();
+    if (signal.aborted || this.attempt?.instance !== instance || ext.designTimeInstances.get(this.projectPath) !== instance) {
+      releaseReservedPort(port);
+      throw new DesignTimeStartCancelledError();
+    }
+    instance.port = port;
+    return port;
+  }
+
+  spawn(command: string, args: string[], workingDirectory: string | undefined, environment?: Record<string, string>): cp.ChildProcess {
+    const attempt = this.attempt;
+    if (!attempt || attempt.revision !== this.revision || attempt.abortController.signal.aborted) {
+      throw new DesignTimeStartCancelledError();
+    }
+    if (attempt.child) {
+      throw new Error(`The design-time process for "${this.projectPath}" has already been spawned.`);
+    }
+
+    const child = spawnDesignTimeProcess(command, args, workingDirectory, environment);
+    attempt.child = child;
+    this.childRevisions.set(child, attempt.revision);
+    attempt.instance.process = child;
+    return child;
+  }
+
+  throwIfStopped(signal: AbortSignal): void {
+    if (signal.aborted) {
+      throw new DesignTimeStartCancelledError();
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.revision++;
+    this.attempt?.abortController.abort();
+    await this.stopCurrentProcess();
+  }
+
+  async restart(expectedChild: cp.ChildProcess | undefined): Promise<void> {
+    const revision = this.revision;
+    const operation = this.startOperation;
+    if (
+      !operation ||
+      this.process !== expectedChild ||
+      (expectedChild !== undefined && this.childRevisions.get(expectedChild) !== revision)
+    ) {
+      return;
+    }
+
+    const attemptPromise = this.attempt?.promise;
+    this.attempt?.abortController.abort();
+    await this.stopCurrentProcess();
+    await attemptPromise?.catch(() => undefined);
+    if (this.revision === revision) {
+      await this.start(operation);
+    }
+  }
+
+  private async runStartAttempt(attempt: StartAttempt, operation: DesignTimeStartOperation): Promise<void> {
+    try {
+      await operation(attempt.abortController.signal);
+      this.throwIfStopped(attempt.abortController.signal);
+      attempt.instance.startupError = undefined;
+    } catch (error) {
+      if (!(error instanceof DesignTimeStartCancelledError)) {
+        attempt.instance.startupError = error instanceof Error ? error.message : String(error);
+      }
+      if (attempt.child && attempt.instance.process === attempt.child) {
+        const cleanupPromise = this.cleanupProcess(attempt.child, attempt.instance);
+        if (os.platform() === 'linux') {
+          await cleanupPromise.catch(() => undefined);
+        } else {
+          cleanupPromise.catch(() => undefined);
+        }
+      }
+      throw error;
+    } finally {
+      attempt.instance.isStarting = false;
+      attempt.instance.startupPromise = undefined;
+      if (this.attempt === attempt) {
+        this.attempt = undefined;
+      }
+    }
+  }
+
+  private async retryFailedCleanup(): Promise<void> {
+    if (this.cleanup) {
+      await this.cleanup.promise;
+      return;
+    }
+    const child = this.process;
+    if (this.cleanupFailure && child) {
+      await this.cleanupProcess(child, this.instance);
+    }
+  }
+
+  private async stopCurrentProcess(): Promise<void> {
+    const instance = ext.designTimeInstances.get(this.projectPath);
+    if (!instance) {
+      return;
+    }
+
+    if (this.cleanup) {
+      try {
+        await this.cleanup.promise;
+      } catch {
+        // Retry the retained process below.
+      }
+    }
+
+    const child = instance.process;
+    if (child) {
+      await this.cleanupProcess(child, instance);
+    }
+    this.releaseInstance(instance);
+  }
+
+  private cleanupProcess(child: cp.ChildProcess, instance: FuncInstance): Promise<void> {
+    if (this.cleanup?.child === child) {
+      return this.cleanup.promise;
+    }
+
+    const promise = stopDesignTimeProcess(child, instance.childFuncPid)
+      .then(() => {
+        if (instance.process === child) {
+          instance.process = undefined;
+          instance.childFuncPid = undefined;
+        }
+        this.cleanupFailure = undefined;
+      })
+      .catch((error) => {
+        this.cleanupFailure = error;
+        throw error;
+      })
+      .finally(() => {
+        if (this.cleanup?.promise === promise) {
+          this.cleanup = undefined;
+        }
+      });
+    this.cleanup = { child, promise };
+    return promise;
+  }
+
+  private releaseInstance(instance: FuncInstance): void {
+    if (instance.process || ext.designTimeInstances.get(this.projectPath) !== instance) {
+      return;
+    }
+    ext.designTimeInstances.delete(this.projectPath);
+    releaseReservedPort(instance.port);
+    instance.port = undefined;
+  }
+}
+
+const designTimeControllers = new Map<string, DesignTimeProcessController>();
+
+export function getDesignTimeProcessController(projectPath: string): DesignTimeProcessController {
+  let controller = designTimeControllers.get(projectPath);
+  if (!controller) {
+    controller = new DesignTimeProcessController(projectPath);
+    designTimeControllers.set(projectPath, controller);
+  }
+  return controller;
+}
+
+export function getDesignTimeControllerProjectPaths(): string[] {
+  return [...new Set([...designTimeControllers.keys(), ...ext.designTimeInstances.keys()])];
+}
+
+export function resetDesignTimeProcessControllers(): void {
+  designTimeControllers.clear();
+}

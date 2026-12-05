@@ -11,7 +11,7 @@ import {
   designerApiLoadTimeout,
   type hostFileContent,
 } from '../../../constants';
-import { ext, type FuncInstance } from '../../../extensionVariables';
+import { ext } from '../../../extensionVariables';
 
 // Cache validation results to avoid expensive process checks (3-4 seconds on Windows)
 // This balances safety (detecting wrong func process) with performance
@@ -30,7 +30,6 @@ import { type IActionContext, type IAzExtOutputChannel, callWithTelemetryAndErro
 import type { ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
 import { Platform } from '@microsoft/vscode-extension-logic-apps';
 import axios from 'axios';
-import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -45,8 +44,13 @@ import {
   waitForExtensionBundleReady,
   getExperimentalBundleRuntime,
 } from '../bundleFeed';
-import { releaseReservedPort, reserveFreePort } from '../portReservation';
 import { warnIfJdbcJavaRuntimeMissing } from '../java/jdbcConnector';
+import {
+  DesignTimeStartCancelledError,
+  getDesignTimeControllerProjectPaths,
+  getDesignTimeProcessController,
+  type DesignTimeProcessController,
+} from './designTimeProcessController';
 
 const maxValidationRestarts = 3;
 
@@ -148,50 +152,6 @@ async function isTrackedUnixFuncProcessRunning(...trackedProcessIds: Array<numbe
   return false;
 }
 
-function killTrackedUnixProcesses(process: cp.ChildProcess, childFuncPid?: string): void {
-  const trackedProcessIds = new Set<string>();
-  if (childFuncPid) {
-    trackedProcessIds.add(childFuncPid);
-  }
-  if (process.pid) {
-    trackedProcessIds.add(process.pid.toString());
-  }
-
-  for (const trackedProcessId of trackedProcessIds) {
-    cp.spawn('kill', ['-9', trackedProcessId]);
-  }
-}
-
-function getDesignTimeInstance(projectPath: string): FuncInstance {
-  let designTimeInst = ext.designTimeInstances.get(projectPath);
-  if (!designTimeInst) {
-    designTimeInst = {};
-    ext.designTimeInstances.set(projectPath, designTimeInst);
-  }
-
-  return designTimeInst;
-}
-
-function stopTrackedDesignTimeProcess(projectPath: string): void {
-  const designTimeInst = ext.designTimeInstances.get(projectPath);
-  if (!designTimeInst?.process) {
-    return;
-  }
-
-  const { process, childFuncPid } = designTimeInst;
-  designTimeInst.process = undefined;
-  designTimeInst.childFuncPid = undefined;
-
-  if (os.platform() === Platform.windows) {
-    if (childFuncPid) {
-      cp.exec(`taskkill /pid ${childFuncPid} /t /f`);
-    }
-    cp.exec(`taskkill /pid ${process.pid} /t /f`);
-  } else {
-    killTrackedUnixProcesses(process, childFuncPid);
-  }
-}
-
 /**
  * Starts the design-time API for the given project path.
  * @param context - The action context for telemetry.
@@ -200,145 +160,148 @@ function stopTrackedDesignTimeProcess(projectPath: string): void {
  */
 export async function startDesignTimeApi(context: IActionContext, projectPath: string, currRetry = 0): Promise<void> {
   context.telemetry.properties.projectPath = projectPath;
-  const designTimeInst = getDesignTimeInstance(projectPath);
+  const controller = getDesignTimeProcessController(projectPath);
+  const startOperation = (signal: AbortSignal) => startDesignTimeApiInternal(context, controller, projectPath, signal);
 
-  if (designTimeInst.startupPromise) {
-    context.telemetry.properties.skippingAlreadyInProgress = 'true';
-    context.errorHandling.suppressDisplay = true;
-    await designTimeInst.startupPromise;
+  try {
+    await controller.start(startOperation);
+  } catch (error) {
+    if (error instanceof DesignTimeStartCancelledError) {
+      return;
+    }
+    throw error;
+  }
+
+  const cached = processValidationCache.get(projectPath);
+  if (cached && Date.now() - cached.timestamp < VALIDATION_CACHE_TTL) {
     return;
   }
 
-  designTimeInst.startupPromise = startDesignTimeApiInternal(context, designTimeInst, projectPath, currRetry);
-  await designTimeInst.startupPromise;
+  let retry = currRetry;
+  while (true) {
+    const designTimeInst = ext.designTimeInstances.get(projectPath);
+    if (!designTimeInst) {
+      return;
+    }
+    const process = designTimeInst?.process;
+    const correctFuncProcess = await checkFuncProcessId(projectPath);
+    if (ext.designTimeInstances.get(projectPath) !== designTimeInst || controller.process !== process) {
+      return;
+    }
+    if (correctFuncProcess) {
+      processValidationCache.set(projectPath, { timestamp: Date.now(), isValid: true });
+      return;
+    }
+    if (retry >= maxValidationRestarts) {
+      ext.outputChannel.appendLog(
+        localize(
+          'invalidChildFuncPidSkipRestart',
+          'Unable to validate the func child process PID for project at "{0}" after {1} restart attempt(s). Keeping the current design-time host running.',
+          projectPath,
+          retry
+        )
+      );
+      return;
+    }
+
+    ext.outputChannel.appendLog(
+      localize(
+        'invalidChildFuncPid',
+        'Invalid func child process PID set for project at "{0}". Restarting workflow design-time API.',
+        projectPath
+      )
+    );
+    processValidationCache.delete(projectPath);
+    await controller.restart(process);
+    retry++;
+  }
 }
 
 async function startDesignTimeApiInternal(
   context: IActionContext,
-  designTimeInst: FuncInstance,
+  controller: DesignTimeProcessController,
   projectPath: string,
-  currRetry: number
+  signal: AbortSignal
 ): Promise<void> {
-  try {
-    context.telemetry.properties.didStartDesignTime = 'false';
-
-    designTimeInst.startupError = undefined;
-    designTimeInst.isStarting = true;
-
-    if (!designTimeInst.port) {
-      designTimeInst.port = await reserveFreePort();
-    }
-
-    const url = `http://localhost:${designTimeInst.port}${designerStartApi}`;
-    const experimentalBundle = await getExperimentalBundleRuntime(context, projectPath);
-    if (await isDesignTimeUp(url)) {
-      if (designTimeInst.experimentalBundleSource !== experimentalBundle?.env.FUNCTIONS_EXTENSIONBUNDLE_SOURCE_URI) {
-        throw new Error(
-          "The running design-time host was not launched with the selected experimental bundle. Stop this project's design-time host and reopen the designer to apply the selection."
-        );
-      }
-      designTimeInst.isStarting = false;
-      context.telemetry.properties.isDesignTimeUp = 'true';
-      await validateRunningFuncProcess(projectPath, currRetry);
-      return;
-    }
-
-    try {
-      ext.outputChannel.appendLog(localize('startingDesignTimeApi', 'Starting Design Time Api for project: {0}', projectPath));
-
-      if (isProjectConsistencyCheckEnabled()) {
-        await ensureProjectFiles(context, projectPath);
-      } else {
-        await ensureDesignTimeFiles(context, projectPath);
-      }
-
-      warnIfJdbcJavaRuntimeMissing(context, projectPath).catch(() => undefined);
-
-      const designTimeDirectory = path.join(projectPath, designTimeDirectoryName);
-      const portArgs = `--port ${designTimeInst.port}`;
-      ext.outputChannel.appendLog(
-        localize(
-          'startingDesignTimeApiDetails',
-          'Launching design-time host for project "{0}" from "{1}" on port {2}.',
-          projectPath,
-          designTimeDirectory,
-          designTimeInst.port
-        )
+  context.telemetry.properties.didStartDesignTime = 'false';
+  const designTimeInst = controller.instance;
+  const port = await controller.ensurePort(signal);
+  const url = `http://localhost:${port}${designerStartApi}`;
+  const experimentalBundle = await getExperimentalBundleRuntime(context, projectPath);
+  if (await isDesignTimeUp(url, signal)) {
+    if (designTimeInst.experimentalBundleSource !== experimentalBundle?.env.FUNCTIONS_EXTENSIONBUNDLE_SOURCE_URI) {
+      throw new Error(
+        "The running design-time host was not launched with the selected experimental bundle. Stop this project's design-time host and reopen the designer to apply the selection."
       );
-
-      // If activation triggered a bundle (re)download (newer version or incomplete
-      // installation), wait for it to finish before spawning func.exe. Launching
-      // while the extension bundle is being re-extracted can lock the bundle folder
-      // on Windows and leave the design-time host pointing at a half-extracted bundle.
-      //
-      // When this call originates from inside `downloadExtensionBundle` itself
-      // (the post-install restart hook), `isInsideBundleDownloadScope()` is true
-      // and there is nothing to wait for — the bundle is on disk by then.
-      // Suppress the misleading "Waiting…" log in that case.
-      if (isExtensionBundleDownloadInFlight() && !isInsideBundleDownloadScope()) {
-        ext.outputChannel.appendLog(
-          localize(
-            'waitingForBundleReady',
-            'Waiting for Logic Apps extension bundle download to complete before starting design-time host for project "{0}"…',
-            projectPath
-          )
-        );
-        await waitForExtensionBundleReady();
-      }
-      // Refuse to spawn func.exe if the most recent bundle install attempt
-      // failed. Without a healthy bundle, func reports "No job functions
-      // found" and unhealthy storage forever — surfacing a clear, actionable
-      // error here is strictly better than letting the host start broken.
-      await ensureExtensionBundleHealthy(context, { version: experimentalBundle?.folderVersion });
-
-      startDesignTimeProcess(
-        ext.outputChannel,
-        designTimeDirectory,
-        getFunctionsCommand(),
-        ['host', 'start', portArgs],
-        experimentalBundle?.env
-      );
-      designTimeInst.experimentalBundleSource = experimentalBundle?.env.FUNCTIONS_EXTENSIONBUNDLE_SOURCE_URI;
-      await waitForDesignTimeStartUp(context, projectPath, url, true);
-      context.telemetry.properties.isDesignTimeUp = 'true';
-
-      ext.pinnedBundleVersion.set(projectPath, false);
-      const hostfilepath: Uri = Uri.file(path.join(designTimeDirectory, hostFileName));
-      const data = JSON.parse(fs.readFileSync(hostfilepath.fsPath, 'utf-8'));
-      if (experimentalBundle) {
-        ext.currentBundleVersion.set(projectPath, experimentalBundle.manifestVersion);
-        ext.pinnedBundleVersion.set(projectPath, true);
-      } else if (data.extensionBundle) {
-        const versionWithoutSpaces = data.extensionBundle.version.replace(/\s+/g, '');
-        const rangeWithoutSpaces = defaultVersionRange.replace(/\s+/g, '');
-        if (data.extensionBundle.id === extensionBundleId && versionWithoutSpaces === rangeWithoutSpaces) {
-          ext.currentBundleVersion.set(projectPath, ext.latestBundleVersion);
-        } else if (data.extensionBundle.id === extensionBundleId && versionWithoutSpaces !== rangeWithoutSpaces) {
-          ext.currentBundleVersion.set(projectPath, extractPinnedVersion(data.extensionBundle.version) ?? data.extensionBundle.version);
-          ext.pinnedBundleVersion.set(projectPath, true);
-        }
-      }
-      designTimeInst.startupError = undefined;
-      context.telemetry.properties.didStartDesignTime = 'true';
-      updateFuncIgnore(projectPath, [`${designTimeDirectoryName}/`]);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      designTimeInst.startupError = errorMessage;
-      stopTrackedDesignTimeProcess(projectPath);
-      throw error;
-    } finally {
-      designTimeInst.isStarting = false;
     }
-  } catch (error) {
-    designTimeInst.startupError = error instanceof Error ? error.message : String(error);
-    throw error;
-  } finally {
-    const currentInst = ext.designTimeInstances.get(projectPath);
-    if (currentInst) {
-      currentInst.isStarting = false;
-      currentInst.startupPromise = undefined;
+    context.telemetry.properties.isDesignTimeUp = 'true';
+    return;
+  }
+
+  ext.outputChannel.appendLog(localize('startingDesignTimeApi', 'Starting Design Time Api for project: {0}', projectPath));
+
+  if (isProjectConsistencyCheckEnabled()) {
+    await ensureProjectFiles(context, projectPath);
+  } else {
+    await ensureDesignTimeFiles(context, projectPath);
+  }
+
+  warnIfJdbcJavaRuntimeMissing(context, projectPath).catch(() => undefined);
+
+  const designTimeDirectory = path.join(projectPath, designTimeDirectoryName);
+  const portArgs = `--port ${port}`;
+  ext.outputChannel.appendLog(
+    localize(
+      'startingDesignTimeApiDetails',
+      'Launching design-time host for project "{0}" from "{1}" on port {2}.',
+      projectPath,
+      designTimeDirectory,
+      port
+    )
+  );
+
+  if (isExtensionBundleDownloadInFlight() && !isInsideBundleDownloadScope()) {
+    ext.outputChannel.appendLog(
+      localize(
+        'waitingForBundleReady',
+        'Waiting for Logic Apps extension bundle download to complete before starting design-time host for project "{0}"…',
+        projectPath
+      )
+    );
+    await waitForExtensionBundleReady();
+  }
+  await ensureExtensionBundleHealthy(context, { version: experimentalBundle?.folderVersion });
+  controller.throwIfStopped(signal);
+
+  startDesignTimeProcess(
+    ext.outputChannel,
+    designTimeDirectory,
+    getFunctionsCommand(),
+    ['host', 'start', portArgs],
+    experimentalBundle?.env
+  );
+  designTimeInst.experimentalBundleSource = experimentalBundle?.env.FUNCTIONS_EXTENSIONBUNDLE_SOURCE_URI;
+  await waitForDesignTimeStartUp(context, projectPath, url, true, signal);
+  context.telemetry.properties.isDesignTimeUp = 'true';
+
+  ext.pinnedBundleVersion.set(projectPath, false);
+  const hostfilepath: Uri = Uri.file(path.join(designTimeDirectory, hostFileName));
+  const data = JSON.parse(fs.readFileSync(hostfilepath.fsPath, 'utf-8'));
+  if (experimentalBundle) {
+    ext.currentBundleVersion.set(projectPath, experimentalBundle.manifestVersion);
+    ext.pinnedBundleVersion.set(projectPath, true);
+  } else if (data.extensionBundle) {
+    const versionWithoutSpaces = data.extensionBundle.version.replace(/\s+/g, '');
+    const rangeWithoutSpaces = defaultVersionRange.replace(/\s+/g, '');
+    if (data.extensionBundle.id === extensionBundleId && versionWithoutSpaces === rangeWithoutSpaces) {
+      ext.currentBundleVersion.set(projectPath, ext.latestBundleVersion);
+    } else if (data.extensionBundle.id === extensionBundleId && versionWithoutSpaces !== rangeWithoutSpaces) {
+      ext.currentBundleVersion.set(projectPath, extractPinnedVersion(data.extensionBundle.version) ?? data.extensionBundle.version);
+      ext.pinnedBundleVersion.set(projectPath, true);
     }
   }
+  context.telemetry.properties.didStartDesignTime = 'true';
+  updateFuncIgnore(projectPath, [`${designTimeDirectoryName}/`]);
 }
 
 function extractPinnedVersion(input: string): string | null {
@@ -351,51 +314,6 @@ function extractPinnedVersion(input: string): string | null {
     return match[1];
   }
   return null;
-}
-
-async function validateRunningFuncProcess(projectPath: string, currRetry: number): Promise<void> {
-  const designTimeInst = ext.designTimeInstances.get(projectPath);
-  if (!designTimeInst) {
-    return;
-  }
-
-  const cached = processValidationCache.get(projectPath);
-  const now = Date.now();
-  if (cached && now - cached.timestamp < VALIDATION_CACHE_TTL) {
-    return;
-  }
-
-  const correctFuncProcess = await checkFuncProcessId(projectPath);
-
-  if (correctFuncProcess) {
-    processValidationCache.set(projectPath, { timestamp: now, isValid: true });
-    return;
-  }
-
-  if (currRetry >= maxValidationRestarts) {
-    ext.outputChannel.appendLog(
-      localize(
-        'invalidChildFuncPidSkipRestart',
-        'Unable to validate the func child process PID for project at "{0}" after {1} restart attempt(s). Keeping the current design-time host running.',
-        projectPath,
-        currRetry
-      )
-    );
-    return;
-  }
-
-  ext.outputChannel.appendLog(
-    localize(
-      'invalidChildFuncPid',
-      'Invalid func child process PID set for project at "{0}". Restarting workflow design-time API.',
-      projectPath
-    )
-  );
-  processValidationCache.delete(projectPath);
-  await stopDesignTimeApi(projectPath);
-  await callWithTelemetryAndErrorHandling('validateRunningFuncProcess.startDesignTimeApi', async (actionContext: IActionContext) => {
-    await startDesignTimeApi(actionContext, projectPath, currRetry + 1);
-  });
 }
 
 async function checkFuncProcessId(projectPath: string): Promise<boolean> {
@@ -479,12 +397,16 @@ export async function waitForDesignTimeStartUp(
   context: IActionContext,
   projectPath: string,
   url: string,
-  setDesignTimeInst = false
+  setDesignTimeInst = false,
+  signal?: AbortSignal
 ): Promise<void> {
   const initialTime = Date.now();
   let isDesignTimeStarted = false;
   while (Date.now() - initialTime < designerApiLoadTimeout) {
-    if (await isDesignTimeUp(url)) {
+    if (signal?.aborted) {
+      throw new DesignTimeStartCancelledError();
+    }
+    if (await isDesignTimeUp(url, signal)) {
       isDesignTimeStarted = true;
       break;
     }
@@ -525,11 +447,14 @@ export async function waitForDesignTimeStartUp(
   );
 }
 
-export async function isDesignTimeUp(url: string): Promise<boolean> {
+export async function isDesignTimeUp(url: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    await axios.get(url);
+    await axios.get(url, { signal, timeout: 1000 });
     return Promise.resolve(true);
   } catch {
+    if (signal?.aborted) {
+      throw new DesignTimeStartCancelledError();
+    }
     return Promise.resolve(false);
   }
 }
@@ -544,14 +469,9 @@ export function startDesignTimeProcess(
   let cmdOutput = '';
   let cmdOutputIncludingStderr = '';
   const formattedArgs: string = args.join(' ');
-
-  const options: cp.SpawnOptions = {
-    cwd: workingDirectory || os.tmpdir(),
-    shell: true,
-    ...(environment ? { env: { ...process.env, ...environment } } : {}),
-  };
-
-  const designChildProcess = cp.spawn(command, args, options);
+  const projectPath = workingDirectory ? path.dirname(workingDirectory) : '';
+  const controller = getDesignTimeProcessController(projectPath);
+  const designChildProcess = controller.spawn(command, args, workingDirectory, environment);
 
   if (outputChannel) {
     outputChannel.appendLog(
@@ -559,7 +479,6 @@ export function startDesignTimeProcess(
     );
   }
 
-  const projectPath = workingDirectory ? path.dirname(workingDirectory) : '';
   const appendStdout = outputChannel ? createDesignTimeHostOutputAppender(outputChannel) : undefined;
   const appendStderr = outputChannel ? createDesignTimeHostOutputAppender(outputChannel) : undefined;
   const stdout = designChildProcess.stdout;
@@ -577,18 +496,9 @@ export function startDesignTimeProcess(
       );
 
       // TODO(aeldridge): Double check if this is correct error handling for failed language worker start.
-      stopDesignTimeApi(projectPath)
-        .catch((error) => {
-          ext.outputChannel.appendLog(`Failed to stop design-time process before restart. Error: ${error}`);
-        })
-        .finally(() => {
-          callWithTelemetryAndErrorHandling(
-            'designTimeError.languageWorkerFailed.startDesignTimeApi',
-            async (actionContext: IActionContext) => {
-              await startDesignTimeApi(actionContext, projectPath);
-            }
-          );
-        });
+      controller.restart(designChildProcess).catch((error) => {
+        ext.outputChannel.appendLog(`Failed to restart design-time process. Error: ${error}`);
+      });
     }
   });
   stdout?.on('end', () => appendStdout?.flush());
@@ -605,70 +515,22 @@ export function startDesignTimeProcess(
     if (data.toLowerCase().includes(portUnavailableText.toLowerCase())) {
       ext.outputChannel.appendLog('Conflicting port found when launching func. Restarting design-time process.');
 
-      stopDesignTimeApi(projectPath)
-        .catch((error) => {
-          ext.outputChannel.appendLog(`Failed to stop design-time process before restart. Error: ${error}`);
-        })
-        .finally(() => {
-          callWithTelemetryAndErrorHandling('designTimeError.portUnavailable.startDesignTimeApi', async (actionContext: IActionContext) => {
-            await startDesignTimeApi(actionContext, projectPath);
-          });
-        });
+      controller.restart(designChildProcess).catch((error) => {
+        ext.outputChannel.appendLog(`Failed to restart design-time process. Error: ${error}`);
+      });
     }
   });
   stderr?.on('end', () => appendStderr?.flush());
   stderr?.on('close', () => appendStderr?.flush());
-
-  const designTimeInst = ext.designTimeInstances.get(projectPath);
-  if (designTimeInst) {
-    designTimeInst.process = designChildProcess;
-  }
 }
 
 export async function stopAllDesignTimeApis(): Promise<void> {
-  await Promise.allSettled([...ext.designTimeInstances.keys()].map((projectPath) => stopDesignTimeApi(projectPath)));
+  await Promise.allSettled(getDesignTimeControllerProjectPaths().map((projectPath) => stopDesignTimeApi(projectPath)));
 }
 
 export async function stopDesignTimeApi(projectPath: string): Promise<void> {
   ext.outputChannel.appendLog(`Stopping Design Time Api for project: ${projectPath}`);
-  const designTimeInst = ext.designTimeInstances.get(projectPath);
-  if (!designTimeInst) {
-    return;
-  }
-
-  const { process: proc, childFuncPid } = designTimeInst;
-  ext.designTimeInstances.delete(projectPath);
-  releaseReservedPort(designTimeInst.port);
-  if (proc === null || proc === undefined) {
-    return;
-  }
-
-  if (os.platform() === Platform.windows) {
-    const killPromises: Promise<void>[] = [];
-    if (childFuncPid) {
-      killPromises.push(execTaskkill(childFuncPid));
-    }
-    killPromises.push(execTaskkill(proc.pid));
-    await Promise.allSettled(killPromises);
-  } else {
-    killTrackedUnixProcesses(proc, childFuncPid);
-  }
-}
-
-/**
- * Runs taskkill and waits for it to complete so file locks are released
- * before subsequent build steps.
- */
-function execTaskkill(pid: number | string | undefined): Promise<void> {
-  if (pid === undefined) {
-    return Promise.resolve();
-  }
-
-  return new Promise((resolve) => {
-    cp.exec(`taskkill /pid ${pid} /t /f`, () => {
-      resolve();
-    });
-  });
+  await getDesignTimeProcessController(projectPath).stop();
 }
 
 export function scheduleStartAllDesignTimeApis(): void {
