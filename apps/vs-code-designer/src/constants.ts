@@ -45,6 +45,7 @@ export const designTimeDirectoryName = 'workflow-designtime';
 export const testsDirectoryName = 'Tests';
 export const testMockOutputsDirectory = 'MockOutputs';
 export const vscodeFolderName = '.vscode';
+export const logicAppsProjectMetadataFileName = 'logicAppsProject.json';
 export const devContainerFolderName = '.devcontainer';
 export const assetsFolderName = 'assets';
 export const deploymentScriptTemplatesFolderName = 'DeploymentScriptTemplates';

@@ -808,6 +808,7 @@ describe('createLogicAppWorkspace', () => {
     vi.spyOn(cloudToLocalUtilsModule, 'unzipLogicAppPackageIntoWorkspace').mockResolvedValue(undefined);
     vi.spyOn(cloudToLocalUtilsModule, 'logicAppPackageProcessing').mockResolvedValue(undefined);
     vi.spyOn(localSettingsModule, 'addCustomCodeDotNetVersionSetting').mockResolvedValue(undefined);
+    vi.spyOn(localSettingsModule, 'getLocalSettingsProjectConfig').mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -823,18 +824,23 @@ describe('createLogicAppWorkspace', () => {
   it('initializes the regular project setting without a framework selection at the authoritative app path', async () => {
     await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, { ...mockOptionsLogicApp, targetFramework: undefined }, false);
 
-    expect(localSettingsModule.addCustomCodeDotNetVersionSetting).toHaveBeenCalledWith(
-      mockContext,
-      logicAppFolderPath,
-      ProjectType.logicApp,
-      undefined,
-      true
-    );
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+    expect(localSettingsModule.addCustomCodeDotNetVersionSetting).not.toHaveBeenCalled();
   });
 
   it('does not initialize the new-project default when importing a package', async () => {
     await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, mockOptionsLogicApp, true);
 
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+    expect(fsUtils.writeFormattedJson).toHaveBeenCalledWith(expect.stringContaining(path.join('.vscode', 'logicAppsProject.json')), {
+      source: 'package',
+    });
     expect(localSettingsModule.addCustomCodeDotNetVersionSetting).not.toHaveBeenCalled();
   });
 
@@ -1357,6 +1363,7 @@ describe('createLocalConfigurationFiles', () => {
     vi.mocked(path.resolve).mockImplementation((...args: string[]) => actualPath.resolve(...args));
     vi.mocked(fse.writeFile).mockResolvedValue(undefined);
     vi.mocked(fse.copyFile).mockResolvedValue(undefined);
+    vi.spyOn(localSettingsModule, 'getLocalSettingsProjectConfig').mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -1385,6 +1392,19 @@ describe('createLocalConfigurationFiles', () => {
         Values: expect.any(Object),
       })
     );
+  });
+
+  it('should include referenced app setting placeholders from the canonical generator', async () => {
+    vi.mocked(localSettingsModule.getLocalSettingsProjectConfig).mockResolvedValue({
+      referencedAppSettings: ['REFERENCED_SETTING'],
+    });
+
+    await CreateLogicAppWorkspaceModule.createLocalConfigurationFiles(mockContext, logicAppFolderPath);
+
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.REFERENCED_SETTING).toBe('');
   });
 
   it('should create .gitignore file by copying from template', async () => {
@@ -1449,10 +1469,11 @@ describe('createLocalConfigurationFiles', () => {
       APP_KIND: 'workflowapp',
       ProjectDirectoryPath: path.join('test', 'workspace', 'TestLogicApp'),
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
     // Verify no other properties exist
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(6);
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
   });
 
   it('should include global.json in .funcignore for custom code projects', async () => {

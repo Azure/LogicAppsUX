@@ -21,25 +21,31 @@ import {
   workerRuntimeKey,
 } from '../../../constants';
 import { isManagedIdentityAuthEnabled } from '../../utils/vsCodeConfig/settings';
-import { ProjectType, TargetFramework, WorkerRuntime, type ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
+import {
+  ProjectPackageType,
+  ProjectType,
+  TargetFramework,
+  WorkerRuntime,
+  type ILocalSettingsJson,
+} from '@microsoft/vscode-extension-logic-apps';
 
-export interface LocalSettingsJsonOptions {
-  customCodeDotNetVersion?: TargetFramework;
+export interface LocalSettingsProjectConfig {
+  projectType?: ProjectType;
+  projectPackageType?: ProjectPackageType;
+  customCodeTargetFramework?: TargetFramework;
   hasJdbcDriverJars?: boolean;
+  isPackageImport?: boolean;
+  referencedAppSettings?: string[];
 }
 
 /**
  * Generates the canonical local.settings.json content for a Logic App project.
  *
  * @param projectPath - The project path (used for ProjectDirectoryPath).
- * @param logicAppType - The project type (affects feature flags and codeful settings).
- * @param options - Optional project content signals that affect generated settings.
+ * @param config - The detected or creation-time project shape and content signals.
  */
-export function generateLocalSettingsJson(
-  projectPath?: string,
-  logicAppType?: ProjectType,
-  options: LocalSettingsJsonOptions = {}
-): ILocalSettingsJson {
+export function generateLocalSettingsJson(projectPath?: string, config: LocalSettingsProjectConfig = {}): ILocalSettingsJson {
+  const { projectType, projectPackageType = ProjectPackageType.Bundle } = config;
   const values: Record<string, string> = {};
 
   values[azureWebJobsStorageKey] = localEmulatorConnectionString;
@@ -54,30 +60,47 @@ export function generateLocalSettingsJson(
     values[workflowAuthenticationMethodKey] = workflowAuthenticationMethodMIValue;
   }
 
-  if ((logicAppType !== undefined && logicAppType !== ProjectType.logicApp) || options.hasJdbcDriverJars) {
+  if ((projectType !== undefined && projectType !== ProjectType.logicApp) || config.hasJdbcDriverJars) {
     values[azureWebJobsFeatureFlagsKey] = multiLanguageWorkerSetting;
   }
 
-  if (logicAppType === ProjectType.codeful) {
+  if (projectType === ProjectType.codeful) {
     values[workflowCodefulEnabledKey] = 'true';
   }
-  const customCodeDotNetVersion =
-    logicAppType === ProjectType.codeful
-      ? TargetFramework.Net10
-      : logicAppType === ProjectType.logicApp && options.customCodeDotNetVersion === TargetFramework.Net10
-        ? TargetFramework.Net10
-        : logicAppType === ProjectType.customCode &&
-            (options.customCodeDotNetVersion === TargetFramework.Net8 || options.customCodeDotNetVersion === TargetFramework.Net10)
-          ? options.customCodeDotNetVersion
-          : undefined;
+  const customCodeDotNetVersion = getCustomCodeDotNetVersion(config, projectPackageType);
   if (customCodeDotNetVersion) {
     values[customCodeDotNetVersionSettingKey] = customCodeDotNetVersion;
+  }
+  for (const settingName of config.referencedAppSettings ?? []) {
+    values[settingName] ??= '';
   }
 
   return {
     IsEncrypted: false,
     Values: values,
   };
+}
+
+function getCustomCodeDotNetVersion(
+  config: LocalSettingsProjectConfig,
+  projectPackageType: ProjectPackageType
+): TargetFramework | undefined {
+  if (
+    (config.isPackageImport && config.projectType === ProjectType.logicApp) ||
+    (projectPackageType === ProjectPackageType.Nuget && config.projectType !== ProjectType.codeful)
+  ) {
+    return undefined;
+  }
+  if (config.projectType === ProjectType.logicApp || config.projectType === ProjectType.codeful) {
+    return TargetFramework.Net10;
+  }
+  if (
+    config.projectType === ProjectType.customCode &&
+    (config.customCodeTargetFramework === TargetFramework.Net8 || config.customCodeTargetFramework === TargetFramework.Net10)
+  ) {
+    return config.customCodeTargetFramework;
+  }
+  return undefined;
 }
 
 /**

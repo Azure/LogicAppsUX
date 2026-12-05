@@ -51,6 +51,7 @@ import { ext } from '../../../extensionVariables';
 vi.mock('fs-extra', () => ({
   pathExists: vi.fn(),
   readFile: vi.fn(),
+  readJson: vi.fn(),
   readdir: vi.fn(),
 }));
 
@@ -105,6 +106,7 @@ const norm = (p: string): string => p.replace(/\\/g, '/');
 const mockedFse = fse as unknown as {
   pathExists: ReturnType<typeof vi.fn>;
   readFile: ReturnType<typeof vi.fn>;
+  readJson: ReturnType<typeof vi.fn>;
   readdir: ReturnType<typeof vi.fn>;
 };
 const mockedAddOrUpdate = localSettings.addOrUpdateLocalAppSettings as unknown as ReturnType<typeof vi.fn>;
@@ -140,6 +142,7 @@ function mockFiles(files: Record<string, string>): void {
   const has = (p: string) => Object.prototype.hasOwnProperty.call(normFiles, norm(p));
   mockedFse.pathExists.mockImplementation((p: string) => Promise.resolve(has(p)));
   mockedFse.readFile.mockImplementation((p: string) => Promise.resolve(Buffer.from(normFiles[norm(p)] ?? '')));
+  mockedFse.readJson.mockImplementation((p: string) => Promise.resolve(JSON.parse(normFiles[norm(p)] ?? '{}')));
 }
 
 describe('projectFilesConsistency', () => {
@@ -254,6 +257,55 @@ describe('projectFilesConsistency', () => {
       expect(mockedAddOrUpdate).not.toHaveBeenCalled();
     });
 
+    it('does not add the regular Net 10 default to an imported package project', async () => {
+      mockFiles({
+        [`${projectPath}/local.settings.json`]: '{}',
+        [`${projectPath}/.vscode/logicAppsProject.json`]: JSON.stringify({ source: 'package' }),
+      });
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          [appKindSetting]: logicAppKind,
+          [ProjectDirectoryPathKey]: projectPath,
+          [workerRuntimeKey]: WorkerRuntime.Dotnet,
+          [azureWebJobsStorageKey]: localEmulatorConnectionString,
+          [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath);
+
+      expect(changed).toBe(false);
+      expect(mockedAddOrUpdate).not.toHaveBeenCalled();
+    });
+
+    it('repairs the detected custom-code runtime setting for an imported project', async () => {
+      mockFiles({
+        [`${projectPath}/local.settings.json`]: '{}',
+        [`${projectPath}/.vscode/logicAppsProject.json`]: JSON.stringify({ source: 'package' }),
+      });
+      mockedTryGetCustomCodeProjects.mockResolvedValue(['some/custom-code-path']);
+      mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net10);
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          [appKindSetting]: logicAppKind,
+          [ProjectDirectoryPathKey]: projectPath,
+          [workerRuntimeKey]: WorkerRuntime.Dotnet,
+          [azureWebJobsStorageKey]: localEmulatorConnectionString,
+          [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath);
+
+      expect(changed).toBe(true);
+      expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+      });
+    });
+
     it('leaves an existing runtime setting unchanged for a NuGet custom-code project', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.Net10);
@@ -311,6 +363,7 @@ describe('projectFilesConsistency', () => {
           ProjectDirectoryPath: projectPath,
           AzureWebJobsStorage: 'UseDevelopmentStorage=true',
           FUNCTIONS_INPROC_NET8_ENABLED: '1',
+          LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
           WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
           EXISTING_SECRET: 'super-secret',
         },
@@ -335,6 +388,7 @@ describe('projectFilesConsistency', () => {
           ProjectDirectoryPath: projectPath,
           AzureWebJobsStorage: 'UseDevelopmentStorage=true',
           FUNCTIONS_INPROC_NET8_ENABLED: '1',
+          LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
           WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
         },
       });
@@ -344,6 +398,32 @@ describe('projectFilesConsistency', () => {
       expect(changed).toBe(false);
       expect(mockedAddOrUpdate).not.toHaveBeenCalled();
     });
+
+    it.each([undefined, TargetFramework.Net8])(
+      'repairs an existing regular project runtime setting from %s to Net 10',
+      async (existingVersion) => {
+        mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
+        mockedGetLocalSettingsJson.mockResolvedValue({
+          IsEncrypted: false,
+          Values: {
+            APP_KIND: 'workflowapp',
+            FUNCTIONS_WORKER_RUNTIME: 'dotnet',
+            ProjectDirectoryPath: projectPath,
+            AzureWebJobsStorage: 'UseDevelopmentStorage=true',
+            FUNCTIONS_INPROC_NET8_ENABLED: '1',
+            WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
+            ...(existingVersion ? { [customCodeDotNetVersionSettingKey]: existingVersion } : {}),
+          },
+        });
+
+        const { changed } = await ensureLocalSettingsFile(context, projectPath);
+
+        expect(changed).toBe(true);
+        expect(mockedAddOrUpdate.mock.calls[0][2]).toEqual({
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+        });
+      }
+    );
 
     it('updates ProjectDirectoryPath when it points to a stale path', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
@@ -379,6 +459,7 @@ describe('projectFilesConsistency', () => {
       ProjectDirectoryPath: projectPath,
       AzureWebJobsStorage: 'UseDevelopmentStorage=true',
       FUNCTIONS_INPROC_NET8_ENABLED: '1',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     };
 
     beforeEach(() => {
@@ -1286,6 +1367,7 @@ describe('projectFilesConsistency', () => {
         FUNCTIONS_WORKER_RUNTIME: 'dotnet',
         FUNCTIONS_INPROC_NET8_ENABLED: '1',
         ProjectDirectoryPath: projectPath,
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       },
     });
@@ -1361,6 +1443,7 @@ describe('projectFilesConsistency', () => {
           ProjectDirectoryPath: projectPath,
           AzureWebJobsStorage: 'UseDevelopmentStorage=true',
           FUNCTIONS_INPROC_NET8_ENABLED: '1',
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
           WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
         },
       });
@@ -1387,6 +1470,7 @@ describe('projectFilesConsistency', () => {
           ProjectDirectoryPath: projectPath,
           AzureWebJobsStorage: 'UseDevelopmentStorage=true',
           FUNCTIONS_INPROC_NET8_ENABLED: '1',
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
           WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
         },
       });
@@ -1435,6 +1519,7 @@ describe('projectFilesConsistency', () => {
         ProjectDirectoryPath: projectPath,
         AzureWebJobsStorage: 'UseDevelopmentStorage=true',
         FUNCTIONS_INPROC_NET8_ENABLED: '1',
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         // MI auth is mocked on (isManagedIdentityAuthEnabled -> true), so a fully-valid project must
         // already carry the managed-identity auth method or ensureLocalSettingsFile would add it.
         [workflowAuthenticationMethodKey]: 'managedServiceIdentity',

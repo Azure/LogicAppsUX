@@ -116,14 +116,25 @@ describe('createLogicAppProject', () => {
     (updateWorkspaceFile as Mock).mockResolvedValue(undefined);
     (createLogicAppAndWorkflow as Mock).mockResolvedValue(undefined);
     (createLogicAppVsCodeContents as Mock).mockResolvedValue(undefined);
-    (createLocalConfigurationFiles as Mock).mockImplementation(async (_ctx, appPath) => {
+    (createLocalConfigurationFiles as Mock).mockImplementation(async (projectContext: IWebviewProjectContext, appPath) => {
       await fse.ensureDir(appPath);
-      if (!(await fse.pathExists(path.join(appPath, 'local.settings.json')))) {
-        await fse.writeJson(path.join(appPath, 'local.settings.json'), {
-          IsEncrypted: false,
-          Values: { AzureWebJobsStorage: 'UseDevelopmentStorage=true' },
-        });
-      }
+      const settingsPath = path.join(appPath, 'local.settings.json');
+      const existing = (await fse.pathExists(settingsPath)) ? await fse.readJson(settingsPath) : { IsEncrypted: false, Values: {} };
+      const customCodeVersion =
+        projectContext.logicAppType === ProjectType.logicApp || projectContext.logicAppType === ProjectType.codeful
+          ? TargetFramework.Net10
+          : projectContext.logicAppType === ProjectType.customCode &&
+              (projectContext.targetFramework === TargetFramework.Net8 || projectContext.targetFramework === TargetFramework.Net10)
+            ? projectContext.targetFramework
+            : undefined;
+      await fse.writeJson(settingsPath, {
+        IsEncrypted: false,
+        Values: {
+          ...existing.Values,
+          AzureWebJobsStorage: 'UseDevelopmentStorage=true',
+          ...(customCodeVersion ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: customCodeVersion } : {}),
+        },
+      });
     });
     (createArtifactsFolder as Mock).mockResolvedValue(undefined);
     (createRulesFiles as Mock).mockResolvedValue(undefined);
@@ -875,6 +886,13 @@ describe('createLogicAppProject - Integration Tests', () => {
 
     // Mock createLocalConfigurationFiles with a custom implementation that creates files without templates
     vi.mocked(createLocalConfigurationFiles).mockImplementation(async (ctx, logicAppPath) => {
+      const customCodeVersion =
+        ctx.logicAppType === ProjectType.logicApp || ctx.logicAppType === ProjectType.codeful
+          ? TargetFramework.Net10
+          : ctx.logicAppType === ProjectType.customCode &&
+              (ctx.targetFramework === TargetFramework.Net8 || ctx.targetFramework === TargetFramework.Net10)
+            ? ctx.targetFramework
+            : undefined;
       await fse.writeJson(path.join(logicAppPath, hostFileName), {
         version: '2.0',
         extensionBundle: {
@@ -892,6 +910,7 @@ describe('createLogicAppProject - Integration Tests', () => {
           WORKFLOWS_RESOURCE_GROUP_NAME: '',
           WORKFLOWS_LOCATION_NAME: '',
           WORKFLOWS_MANAGEMENT_BASE_URI: '',
+          ...(customCodeVersion ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: customCodeVersion } : {}),
         },
       });
       await fse.writeFile(

@@ -9,6 +9,7 @@ import {
   jarFolderName,
   libDirectory,
   localSettingsFileName,
+  logicAppsProjectMetadataFileName,
   rulesDirectory,
   schemasDirectory,
   testsDirectoryName,
@@ -36,7 +37,7 @@ import type { IFunctionWizardContext, IWebviewProjectContext, StandardApp } from
 import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import { createDevContainerContents, createLogicAppVsCodeContents } from './CreateLogicAppVSCodeContents';
 import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '../../../utils/cloudToLocalUtils';
-import { addCustomCodeDotNetVersionSetting } from '../../../utils/appSettings/localSettings';
+import { getLocalSettingsProjectConfig } from '../../../utils/appSettings/localSettings';
 
 export async function createRulesFiles(context: IFunctionWizardContext): Promise<void> {
   if (context.projectType === ProjectType.rulesEngine) {
@@ -158,9 +159,10 @@ export const createCodefulWorkflowFile = async (
 
 export async function createLocalConfigurationFiles(
   webviewProjectContext: IWebviewProjectContext,
-  logicAppFolderPath: string
+  logicAppFolderPath: string,
+  options: { isPackageImport?: boolean } = {}
 ): Promise<void> {
-  const { logicAppType } = webviewProjectContext;
+  const { logicAppType, targetFramework } = webviewProjectContext;
   const funcignore: string[] = [
     '__blobstorage__',
     '__queuestorage__',
@@ -171,7 +173,13 @@ export async function createLocalConfigurationFiles(
     '.debug',
     'workflow-designtime',
   ];
-  const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, logicAppType);
+  const detectedConfig = await getLocalSettingsProjectConfig(logicAppFolderPath);
+  const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, {
+    ...detectedConfig,
+    customCodeTargetFramework: targetFramework ?? detectedConfig.customCodeTargetFramework,
+    isPackageImport: options.isPackageImport,
+    projectType: logicAppType,
+  });
 
   if (logicAppType !== ProjectType.logicApp) {
     funcignore.push('global.json');
@@ -186,6 +194,11 @@ export async function createLocalConfigurationFiles(
 
   const localSettingsJsonPath: string = path.join(logicAppFolderPath, localSettingsFileName);
   await writeFormattedJson(localSettingsJsonPath, localSettingsJson);
+  if (options.isPackageImport) {
+    await writeFormattedJson(path.join(logicAppFolderPath, vscodeFolderName, logicAppsProjectMetadataFileName), {
+      source: 'package',
+    });
+  }
 
   const gitignorePath = path.join(logicAppFolderPath, gitignoreFileName);
   const gitIgnoreFile = 'GitIgnoreFile';
@@ -336,7 +349,7 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
 
   await createDevContainerContents(webviewProjectContext, workspaceFolder);
 
-  await createLocalConfigurationFiles(webviewProjectContext, logicAppFolderPath);
+  await createLocalConfigurationFiles(webviewProjectContext, logicAppFolderPath, { isPackageImport: fromPackage });
 
   if ((await isGitInstalled(workspaceFolder)) && !(await isInsideRepo(workspaceFolder))) {
     await gitInit(workspaceFolder);
@@ -354,14 +367,6 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
       const createFunctionAppFilesStep = new CreateFunctionAppFiles();
       await createFunctionAppFilesStep.setup(mySubContext);
     }
-
-    await addCustomCodeDotNetVersionSetting(
-      context,
-      mySubContext.projectPath,
-      mySubContext.projectType,
-      mySubContext.targetFramework,
-      true
-    );
 
     ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));
   }

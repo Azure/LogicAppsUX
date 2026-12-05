@@ -6,17 +6,14 @@ import {
   ProjectDirectoryPathKey,
   appKindSetting,
   azureWebJobsFeatureFlagsKey,
-  connectionsFileName,
   customCodeDotNetVersionSettingKey,
   designTimeDirectoryName,
   extensionBundleId,
   hostFileName,
   localSettingsFileName,
-  parametersFileName,
   functionsInprocNet8Enabled,
   functionsInprocNet8EnabledTrue,
   workerRuntimeKey,
-  workflowFileName,
   workflowOperationDiscoveryHostModeKey,
   workflowAuthenticationMethodKey,
   workflowAuthenticationMethodMIValue,
@@ -31,12 +28,16 @@ import {
   generateLocalSettingsJson,
   generateDesignTimeLocalSettingsJson,
 } from './fileGenerators';
-import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../utils/appSettings/localSettings';
-import { hasJdbcDriverJars } from '../utils/java/jdbcConnector';
+import {
+  addOrUpdateLocalAppSettings,
+  extractAppSettingReferences,
+  getLocalSettingsJson,
+  getLocalSettingsProjectConfig,
+  getReferencedAppSettings,
+} from '../utils/appSettings/localSettings';
 import { writeFormattedJson } from '../utils/fs';
 import { parseJson } from '../utils/parseJson';
-import { detectCustomCodeTargetFramework } from '../utils/customCodeUtils';
-import { ProjectPackageType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectPackageType, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import { type ILocalSettingsJson, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as fse from 'fs-extra';
@@ -44,11 +45,7 @@ import * as path from 'path';
 import { Uri, workspace } from 'vscode';
 import { detectProjectPackageType, detectProjectType } from '../utils/project';
 
-/**
- * Matches app setting references such as `@appsetting('MY_SETTING')` and the interpolated
- * variant `@{appsetting('MY_SETTING')}`. Both single and double quotes are supported.
- */
-const appSettingReferenceRegex = /appsetting\(\s*['"]([^'"]+)['"]\s*\)/g;
+export { extractAppSettingReferences, getReferencedAppSettings };
 
 /**
  * App setting keys that must always be present (non-empty) for the design-time local.settings.json to be
@@ -154,23 +151,13 @@ export async function ensureLocalSettingsFile(
   const localSettingsPath = path.join(projectPath, localSettingsFileName);
   const fileExisted = await fse.pathExists(localSettingsPath);
 
-  projectPackageType ??= await detectProjectPackageType(projectPath);
-  logicAppType ??= await detectProjectType(projectPath);
-  const hasJdbcDrivers = await hasJdbcDriverJars(projectPath);
-  const customCodeTargetFramework =
-    logicAppType === ProjectType.customCode ? await detectCustomCodeTargetFramework(projectPath) : undefined;
-  const customCodeDotNetVersion =
-    projectPackageType === ProjectPackageType.Nuget
-      ? undefined
-      : !fileExisted && logicAppType === ProjectType.logicApp
-        ? TargetFramework.Net10
-        : customCodeTargetFramework;
+  const detectedConfig = await getLocalSettingsProjectConfig(projectPath);
   const baselineValues =
-    generateLocalSettingsJson(projectPath, logicAppType, {
-      customCodeDotNetVersion,
-      hasJdbcDriverJars: hasJdbcDrivers,
+    generateLocalSettingsJson(projectPath, {
+      ...detectedConfig,
+      projectPackageType: projectPackageType ?? detectedConfig.projectPackageType,
+      projectType: logicAppType ?? detectedConfig.projectType,
     }).Values ?? {};
-  const referencedSettings = await getReferencedAppSettings(projectPath);
 
   const currentSettings: ILocalSettingsJson = await getLocalSettingsJson(context, projectPath);
   const currentValues = currentSettings.Values ?? {};
@@ -180,12 +167,6 @@ export async function ensureLocalSettingsFile(
   for (const [key, value] of Object.entries(baselineValues)) {
     if (currentValues[key] === undefined || (key === customCodeDotNetVersionSettingKey && currentValues[key] !== value)) {
       settingsToAdd[key] = value;
-    }
-  }
-
-  for (const key of referencedSettings) {
-    if (currentValues[key] === undefined && settingsToAdd[key] === undefined) {
-      settingsToAdd[key] = '';
     }
   }
 
@@ -215,64 +196,6 @@ export async function ensureLocalSettingsFile(
   }
 
   return { changed: false, addedSettings: [], changedArtifacts: [] };
-}
-
-/**
- * Collects all app settings referenced by the logic app project. Scans connections.json,
- * parameters.json, and every workflow.json in the project for `@appsetting('name')` references.
- *
- * @param {string} projectPath - The logic app project root.
- * @returns {Promise<string[]>} Unique app setting names referenced anywhere in the project.
- */
-export async function getReferencedAppSettings(projectPath: string): Promise<string[]> {
-  const keys = new Set<string>();
-
-  const addReferences = (content: string): void => {
-    for (const key of extractAppSettingReferences(content)) {
-      keys.add(key);
-    }
-  };
-
-  addReferences(await readFileTextSafe(path.join(projectPath, connectionsFileName)));
-  addReferences(await readFileTextSafe(path.join(projectPath, parametersFileName)));
-
-  try {
-    const subPaths: string[] = await fse.readdir(projectPath);
-    for (const subPath of subPaths) {
-      const workflowFilePath = path.join(projectPath, subPath, workflowFileName);
-      if (await fse.pathExists(workflowFilePath)) {
-        addReferences(await readFileTextSafe(workflowFilePath));
-      }
-    }
-  } catch {
-    // If the project cannot be enumerated, fall back to connections/parameters references only.
-  }
-
-  return Array.from(keys);
-}
-
-/**
- * Extracts the unique set of app setting names referenced through `@appsetting('name')` /
- * `@{appsetting('name')}` expressions in the provided content.
- *
- * @param {string} content - Raw file content to scan.
- * @returns {string[]} Unique app setting names referenced in the content.
- */
-export function extractAppSettingReferences(content: string): string[] {
-  if (!content) {
-    return [];
-  }
-
-  const keys = new Set<string>();
-  appSettingReferenceRegex.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = appSettingReferenceRegex.exec(content)) !== null) {
-    if (match[1]) {
-      keys.add(match[1]);
-    }
-  }
-
-  return Array.from(keys);
 }
 
 /**

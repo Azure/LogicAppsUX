@@ -93,7 +93,7 @@ vi.mock('../../../utils/project', () => ({
   detectProjectType: vi.fn(),
 }));
 
-vi.mock('../../../utils/appSettings/removeLocalAppSettings', () => ({
+vi.mock('../../../utils/appSettings/localSettings', () => ({
   removeLocalAppSettings: vi.fn(),
 }));
 
@@ -152,7 +152,7 @@ import {
 } from '../../../utils/codeless/updateBuildFile';
 import * as fse from 'fs-extra';
 import * as vscode from 'vscode';
-import { removeLocalAppSettings } from '../../../utils/appSettings/removeLocalAppSettings';
+import { removeLocalAppSettings } from '../../../utils/appSettings/localSettings';
 
 describe('switchToDotnetProject', () => {
   let mockContext: IProjectWizardContext;
@@ -428,6 +428,12 @@ describe('switchToDotnetProject', () => {
       await switchToDotnetProject(mockContext, mockTarget);
 
       expect(addFileToBuildPath).toHaveBeenCalledWith(expect.any(Object), 'parameters.json');
+    });
+
+    it('should preserve the codeful Net 10 setting during codeful conversion', async () => {
+      await switchToDotnetProject(mockContext, mockTarget, '10', true);
+
+      expect(removeLocalAppSettings).not.toHaveBeenCalled();
     });
 
     it('should restore the original host.json and fail when the template does not generate one', async () => {
