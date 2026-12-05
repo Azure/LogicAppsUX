@@ -17,6 +17,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-apps';
 import { ext } from '../../../../../extensionVariables';
 import * as localSettingsModule from '../../../../utils/appSettings/localSettings';
+import * as projectFilesConsistencyModule from '../../../../projectConsistency/projectFilesConsistency';
 
 vi.mock('vscode', () => ({
   window: {
@@ -808,6 +809,12 @@ describe('createLogicAppWorkspace', () => {
     vi.spyOn(cloudToLocalUtilsModule, 'unzipLogicAppPackageIntoWorkspace').mockResolvedValue(undefined);
     vi.spyOn(cloudToLocalUtilsModule, 'logicAppPackageProcessing').mockResolvedValue(undefined);
     vi.spyOn(localSettingsModule, 'addCustomCodeDotNetVersionSetting').mockResolvedValue(undefined);
+    vi.spyOn(localSettingsModule, 'getLocalSettingsProjectConfig').mockResolvedValue({});
+    vi.spyOn(projectFilesConsistencyModule, 'ensureLocalSettingsFile').mockResolvedValue({
+      addedSettings: [],
+      changed: false,
+      changedArtifacts: [],
+    });
   });
 
   afterEach(() => {
@@ -823,18 +830,20 @@ describe('createLogicAppWorkspace', () => {
   it('initializes the regular project setting without a framework selection at the authoritative app path', async () => {
     await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, { ...mockOptionsLogicApp, targetFramework: undefined }, false);
 
-    expect(localSettingsModule.addCustomCodeDotNetVersionSetting).toHaveBeenCalledWith(
-      mockContext,
-      logicAppFolderPath,
-      ProjectType.logicApp,
-      undefined,
-      true
-    );
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+    expect(localSettingsModule.addCustomCodeDotNetVersionSetting).not.toHaveBeenCalled();
   });
 
-  it('does not initialize the new-project default when importing a package', async () => {
+  it('initializes the Net 10 default when importing a package', async () => {
     await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, mockOptionsLogicApp, true);
 
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     expect(localSettingsModule.addCustomCodeDotNetVersionSetting).not.toHaveBeenCalled();
   });
 
@@ -1044,9 +1053,24 @@ describe('createLogicAppWorkspace', () => {
   });
 
   it('should process logic app package when fromPackage is true', async () => {
+    const events: string[] = [];
+    vi.mocked(cloudToLocalUtilsModule.logicAppPackageProcessing).mockImplementation(async () => {
+      events.push('merge-package-settings');
+    });
+    vi.mocked(projectFilesConsistencyModule.ensureLocalSettingsFile).mockImplementation(async () => {
+      events.push('repair-canonical-settings');
+      return { addedSettings: [], changed: true, changedArtifacts: ['local.settings.json'] };
+    });
+
     await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, mockOptionsLogicApp, true);
 
     expect(cloudToLocalUtilsModule.logicAppPackageProcessing).toHaveBeenCalled();
+    expect(projectFilesConsistencyModule.ensureLocalSettingsFile).toHaveBeenCalledWith(
+      mockContext,
+      logicAppFolderPath,
+      ProjectType.logicApp
+    );
+    expect(events).toEqual(['merge-package-settings', 'repair-canonical-settings']);
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(expect.stringContaining('Finished extracting package'));
   });
 
@@ -1357,6 +1381,7 @@ describe('createLocalConfigurationFiles', () => {
     vi.mocked(path.resolve).mockImplementation((...args: string[]) => actualPath.resolve(...args));
     vi.mocked(fse.writeFile).mockResolvedValue(undefined);
     vi.mocked(fse.copyFile).mockResolvedValue(undefined);
+    vi.spyOn(localSettingsModule, 'getLocalSettingsProjectConfig').mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -1385,6 +1410,19 @@ describe('createLocalConfigurationFiles', () => {
         Values: expect.any(Object),
       })
     );
+  });
+
+  it('should include referenced app setting placeholders from the canonical generator', async () => {
+    vi.mocked(localSettingsModule.getLocalSettingsProjectConfig).mockResolvedValue({
+      referencedAppSettings: ['REFERENCED_SETTING'],
+    });
+
+    await CreateLogicAppWorkspaceModule.createLocalConfigurationFiles(mockContext, logicAppFolderPath);
+
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.REFERENCED_SETTING).toBe('');
   });
 
   it('should create .gitignore file by copying from template', async () => {
@@ -1449,10 +1487,11 @@ describe('createLocalConfigurationFiles', () => {
       APP_KIND: 'workflowapp',
       ProjectDirectoryPath: path.join('test', 'workspace', 'TestLogicApp'),
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
     // Verify no other properties exist
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(6);
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
   });
 
   it('should include global.json in .funcignore for custom code projects', async () => {
@@ -1496,10 +1535,11 @@ describe('createLocalConfigurationFiles', () => {
       ProjectDirectoryPath: path.join('test', 'workspace', 'TestLogicApp'),
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
-    // Verify exactly 7 properties exist (5 standard + auth method + 1 feature flag)
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
+    // Verify exactly 8 properties exist (5 standard + auth method + feature flag + custom-code runtime).
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(8);
   });
 
   it('should include global.json in .funcignore for rules engine projects', async () => {
@@ -1543,10 +1583,11 @@ describe('createLocalConfigurationFiles', () => {
       ProjectDirectoryPath: path.join('test', 'workspace', 'TestLogicApp'),
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
-    // Verify exactly 7 properties exist (5 standard + auth method + 1 feature flag)
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
+    // Verify exactly 8 properties exist (5 standard + auth method + feature flag + custom-code runtime).
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(8);
   });
 
   it('should create local.settings.json with exact required values for codeful projects', async () => {
@@ -1569,10 +1610,11 @@ describe('createLocalConfigurationFiles', () => {
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
       WORKFLOW_CODEFUL_ENABLED: 'true',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
-    // Verify exactly 8 properties exist (5 standard + auth method + feature flag + codeful-enabled).
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(8);
+    // Verify exactly 9 properties exist (5 standard + auth method + feature flag + codeful-enabled + custom-code runtime).
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(9);
   });
 
   it('should include codeful-specific build artifact patterns in .funcignore for codeful projects', async () => {

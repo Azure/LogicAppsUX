@@ -116,14 +116,23 @@ describe('createLogicAppProject', () => {
     (updateWorkspaceFile as Mock).mockResolvedValue(undefined);
     (createLogicAppAndWorkflow as Mock).mockResolvedValue(undefined);
     (createLogicAppVsCodeContents as Mock).mockResolvedValue(undefined);
-    (createLocalConfigurationFiles as Mock).mockImplementation(async (_ctx, appPath) => {
+    (createLocalConfigurationFiles as Mock).mockImplementation(async (projectContext: IWebviewProjectContext, appPath) => {
       await fse.ensureDir(appPath);
-      if (!(await fse.pathExists(path.join(appPath, 'local.settings.json')))) {
-        await fse.writeJson(path.join(appPath, 'local.settings.json'), {
-          IsEncrypted: false,
-          Values: { AzureWebJobsStorage: 'UseDevelopmentStorage=true' },
-        });
-      }
+      const settingsPath = path.join(appPath, 'local.settings.json');
+      const existing = (await fse.pathExists(settingsPath)) ? await fse.readJson(settingsPath) : { IsEncrypted: false, Values: {} };
+      const customCodeVersion =
+        projectContext.logicAppType === ProjectType.customCode &&
+        (projectContext.targetFramework === TargetFramework.Net8 || projectContext.targetFramework === TargetFramework.Net10)
+          ? projectContext.targetFramework
+          : TargetFramework.Net10;
+      await fse.writeJson(settingsPath, {
+        IsEncrypted: false,
+        Values: {
+          ...existing.Values,
+          AzureWebJobsStorage: 'UseDevelopmentStorage=true',
+          ...(customCodeVersion ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: customCodeVersion } : {}),
+        },
+      });
     });
     (createArtifactsFolder as Mock).mockResolvedValue(undefined);
     (createRulesFiles as Mock).mockResolvedValue(undefined);
@@ -506,7 +515,7 @@ describe('createLogicAppProject', () => {
       await createLogicAppProject(mockContext, customCodeOptions, workspaceRootFolder);
 
       const localSettings = await fse.readJson(path.join(logicAppFolderPath, 'local.settings.json'));
-      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
       expect(localSettings.Values.SomeExistingSetting).toBe('keepMe');
     });
 
@@ -875,6 +884,11 @@ describe('createLogicAppProject - Integration Tests', () => {
 
     // Mock createLocalConfigurationFiles with a custom implementation that creates files without templates
     vi.mocked(createLocalConfigurationFiles).mockImplementation(async (ctx, logicAppPath) => {
+      const customCodeVersion =
+        ctx.logicAppType === ProjectType.customCode &&
+        (ctx.targetFramework === TargetFramework.Net8 || ctx.targetFramework === TargetFramework.Net10)
+          ? ctx.targetFramework
+          : TargetFramework.Net10;
       await fse.writeJson(path.join(logicAppPath, hostFileName), {
         version: '2.0',
         extensionBundle: {
@@ -892,6 +906,7 @@ describe('createLogicAppProject - Integration Tests', () => {
           WORKFLOWS_RESOURCE_GROUP_NAME: '',
           WORKFLOWS_LOCATION_NAME: '',
           WORKFLOWS_MANAGEMENT_BASE_URI: '',
+          ...(customCodeVersion ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: customCodeVersion } : {}),
         },
       });
       await fse.writeFile(
@@ -950,8 +965,8 @@ local.settings.json`
       [ProjectType.logicApp, undefined, 'net10.0'],
       [ProjectType.logicApp, 'net8', 'net10.0'],
       [ProjectType.logicApp, 'net10.0', 'net10.0'],
-      [ProjectType.rulesEngine, 'net10.0', undefined],
-      [ProjectType.rulesEngine, undefined, undefined],
+      [ProjectType.rulesEngine, 'net10.0', 'net10.0'],
+      [ProjectType.rulesEngine, undefined, 'net10.0'],
       [ProjectType.codeful, 'net10.0', 'net10.0'],
       [ProjectType.codeful, undefined, 'net10.0'],
     ])('adds project type=%s framework=%s with custom-code version=%s', async (logicAppType, targetFramework, version) => {
@@ -1589,10 +1604,10 @@ local.settings.json`
       expect(localSettings.Values.FUNCTIONS_WORKER_RUNTIME).toBe('node');
     });
 
-    it('should not write LOGIC_APPS_CUSTOMCODE_DOTNETVERSION for NetFx custom code projects', async () => {
+    it('should default LOGIC_APPS_CUSTOMCODE_DOTNETVERSION to Net 10 for NetFx custom code projects', async () => {
       const localSettings = await runCreateLogicAppProject('net472');
 
-      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
   });
 
@@ -1664,9 +1679,9 @@ local.settings.json`
       expect(csContent).toContain('namespace Rules.Namespace');
       expect(csContent).toContain('class RulesFunction');
 
-      // rulesEngine projects must never receive the customCode-only setting, even with Net8.
+      // All Logic App project types receive the Net 10 default.
       const localSettings = await fse.readJson(path.join(logicAppFolderPath, 'local.settings.json'));
-      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
 
     it('should create ContosoPurchase.cs file for rules engine', async () => {
