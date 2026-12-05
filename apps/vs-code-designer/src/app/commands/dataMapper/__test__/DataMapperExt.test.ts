@@ -131,4 +131,46 @@ describe('DataMapperExt panel identity', () => {
     expect(ext.dataMapPanelManagers[getDataMapPanelKey(firstProjectPath, dataMapName)].mapDefinitionData).toBe(firstMapDefinitionData);
     expect(ext.dataMapPanelManagers[getDataMapPanelKey(secondProjectPath, dataMapName)].mapDefinitionData).toBe(secondMapDefinitionData);
   });
+
+  it('does not open a panel when backend startup fails', async () => {
+    mocks.startBackendRuntime.mockRejectedValueOnce(new Error('startup failed'));
+
+    await DataMapperExt.openDataMapperPanel(context, '/projects/alpha', 'orders');
+
+    expect(window.createWebviewPanel).not.toHaveBeenCalled();
+    expect(mocks.dataMapperPanelConstructor).not.toHaveBeenCalled();
+  });
+
+  it('prompts for and validates a new map name', async () => {
+    vi.mocked(context.ui.showInputBox).mockImplementation(async (options) => {
+      expect(await options?.validateInput?.('')).toBe('Data Map name cannot be empty');
+      expect(await options?.validateInput?.('1invalid')).toContain('must start with a letter');
+      expect(await options?.validateInput?.('valid-map')).toBeUndefined();
+      return 'prompted-map';
+    });
+
+    await DataMapperExt.openDataMapperPanel(context, '/projects/alpha');
+
+    expect(ext.dataMapPanelManagers[getDataMapPanelKey('/projects/alpha', 'prompted-map')]).toBeDefined();
+  });
+
+  it('loads nested map definitions', () => {
+    const mapDefinition = DataMapperExt.loadMapDefinition(
+      '$sourceSchema: source.xsd\n$targetSchema: target.xsd\nnested:\n  - value: mapped',
+      ext
+    );
+
+    expect(mapDefinition).toMatchObject({
+      $sourceSchema: 'source.xsd',
+      $targetSchema: 'target.xsd',
+      nested: [{ value: 'mapped' }],
+    });
+  });
+
+  it('reports malformed map definitions', () => {
+    const showError = vi.fn();
+
+    expect(DataMapperExt.loadMapDefinition('[unclosed', { showError })).toEqual({});
+    expect(showError).toHaveBeenCalledWith('Exception while parsing LML file!', expect.objectContaining({ modal: true }));
+  });
 });

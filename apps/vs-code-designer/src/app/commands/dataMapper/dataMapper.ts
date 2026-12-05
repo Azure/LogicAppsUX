@@ -24,7 +24,7 @@ export async function createDataMap(context: IActionContext): Promise<void> {
   if (!projectPath) {
     return;
   }
-  await DataMapperExt.openDataMapperPanel(context, projectPath);
+  DataMapperExt.openDataMapperPanel(context, projectPath);
 }
 
 export async function loadDataMapFile(context: IActionContext, uri: Uri): Promise<void> {
@@ -170,7 +170,7 @@ export async function loadDataMapFile(context: IActionContext, uri: Uri): Promis
   const dataMapName = path.basename(mapDefinitionPath, path.extname(mapDefinitionPath)).replace(draftMapDefinitionSuffix, ''); // Gets filename w/o ext (and w/o draft suffix)
 
   // Set map definition data to be loaded once webview sends webviewLoaded msg
-  await DataMapperExt.openDataMapperPanel(context, projectPath, dataMapName, {
+  DataMapperExt.openDataMapperPanel(context, projectPath, dataMapName, {
     mapDefinition,
     sourceSchemaFileName: path.basename(srcSchemaPath),
     targetSchemaFileName: path.basename(tgtSchemaPath),
