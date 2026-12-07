@@ -7,6 +7,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { ViewColumn, window } from 'vscode';
 import { ext } from '../../../../extensionVariables';
 import DataMapperExt, { getDataMapPanelKey } from '../DataMapperExt';
+import { DesignTimeStartCancelledError } from '../../../utils/codeless/designTimeProcessController';
 
 const mocks = vi.hoisted(() => {
   const dataMapperPanelConstructor = vi.fn(function (panel: any, dataMapName: string, panelKey: string, projectPath: string) {
@@ -35,7 +36,8 @@ vi.mock('../FxWorkflowRuntime', () => ({
 }));
 
 vi.mock('../../../../localize', () => ({
-  localize: (_key: string, defaultMessage: string) => defaultMessage,
+  localize: (_key: string, defaultMessage: string, ...args: unknown[]) =>
+    args.reduce((message, value, index) => message.replace(`{${index}}`, String(value)), defaultMessage),
 }));
 
 interface MockWebviewPanel {
@@ -137,8 +139,18 @@ describe('DataMapperExt panel identity', () => {
 
     await DataMapperExt.openDataMapperPanel(context, '/projects/alpha', 'orders');
 
+    expect(window.showErrorMessage).toHaveBeenCalledWith('Backend runtime failed to start. Error: "startup failed".');
     expect(window.createWebviewPanel).not.toHaveBeenCalled();
     expect(mocks.dataMapperPanelConstructor).not.toHaveBeenCalled();
+  });
+
+  it('does not report explicit startup cancellation as an error', async () => {
+    mocks.startBackendRuntime.mockRejectedValueOnce(new DesignTimeStartCancelledError());
+
+    await DataMapperExt.openDataMapperPanel(context, '/projects/alpha', 'orders');
+
+    expect(window.showErrorMessage).not.toHaveBeenCalled();
+    expect(window.createWebviewPanel).not.toHaveBeenCalled();
   });
 
   it('prompts for and validates a new map name', async () => {

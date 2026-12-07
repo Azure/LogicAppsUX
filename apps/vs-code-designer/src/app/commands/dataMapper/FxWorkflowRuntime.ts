@@ -64,6 +64,7 @@ export async function startBackendRuntime(context: IActionContext, projectPath: 
           ext.outputChannel.appendLine(localize('RuntimeAlreadyRunning', 'Backend runtime is already running'));
           return;
         }
+        await controller.prepareProcessReplacement(signal);
 
         const logicAppType = await detectProjectType(projectPath);
         const useNodeWorker = useNodeDesignTimeWorker(projectPath);

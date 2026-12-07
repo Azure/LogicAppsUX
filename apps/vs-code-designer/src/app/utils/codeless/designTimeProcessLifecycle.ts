@@ -77,8 +77,18 @@ async function killOwnedLinuxProcessGroup(child: cp.ChildProcess): Promise<void>
   let onExit: (() => void) | undefined;
   try {
     // An exited leader's PID may have been reused, so its remembered group is
-    // no longer sufficient authority to signal.
+    // no longer sufficient authority to signal. A missing group is already
+    // clean; an existing group remains unverifiable and must not be signaled.
     if (child.exitCode !== null || child.signalCode !== null) {
+      try {
+        process.kill(-groupId, 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ESRCH') {
+          ownedLinuxProcessGroups.delete(child);
+          return;
+        }
+        throw error;
+      }
       throw new Error('Cannot verify a live Linux design-time process-group leader.');
     }
 

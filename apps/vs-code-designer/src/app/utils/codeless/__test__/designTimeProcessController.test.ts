@@ -138,6 +138,81 @@ describe('DesignTimeProcessController', () => {
     expect(ext.designTimeInstances.get(projectPath)?.process).toBeUndefined();
   });
 
+  it('cleans an existing tracked process before spawning a replacement', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const oldChild = createChild(20457);
+    const newChild = createChild(20458);
+    vi.mocked(cp.spawn).mockReturnValueOnce(oldChild).mockReturnValueOnce(newChild);
+    await controller.start(async () => {
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+    });
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      oldChild.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+
+    await controller.start(async (signal) => {
+      await controller.prepareProcessReplacement(signal);
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+    });
+
+    expect(process.kill).toHaveBeenCalledWith(-20457, 'SIGKILL');
+    expect(controller.process).toBe(newChild);
+  });
+
+  it('does not spawn a replacement when existing process cleanup fails', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const oldChild = createChild();
+    vi.mocked(cp.spawn).mockReturnValue(oldChild);
+    await controller.start(async () => {
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+    });
+    const failure = Object.assign(new Error('cleanup failed'), { code: 'EPERM' });
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw failure;
+    });
+
+    await expect(
+      controller.start(async (signal) => {
+        await controller.prepareProcessReplacement(signal);
+        controller.spawn('func', ['host', 'start'], workingDirectory);
+      })
+    ).rejects.toBe(failure);
+
+    expect(cp.spawn).toHaveBeenCalledTimes(1);
+    expect(controller.process).toBe(oldChild);
+  });
+
+  it('ignores buffered diagnostics from a child being intentionally replaced', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const oldChild = createChild(20457);
+    const newChild = createChild(20458);
+    vi.mocked(cp.spawn).mockReturnValueOnce(oldChild).mockReturnValueOnce(newChild);
+    const oldOperation = vi.fn(async () => {
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+    });
+    const replacementOperation = vi.fn(async (signal: AbortSignal) => {
+      await controller.prepareProcessReplacement(signal);
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+    });
+    await controller.start(oldOperation);
+    let finishCleanup!: () => void;
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      finishCleanup = () => oldChild.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+
+    const replacement = controller.start(replacementOperation);
+    await vi.waitFor(() => expect(finishCleanup).toBeTypeOf('function'));
+    await controller.restart(oldChild);
+    finishCleanup();
+    await replacement;
+
+    expect(oldOperation).toHaveBeenCalledTimes(1);
+    expect(replacementOperation).toHaveBeenCalledTimes(1);
+    expect(controller.process).toBe(newChild);
+  });
+
   it('does not restart a stale child after an external stop', async () => {
     const controller = getDesignTimeProcessController(projectPath);
     const child = createChild();
@@ -226,6 +301,105 @@ describe('DesignTimeProcessController', () => {
     expect(firstOperation).toHaveBeenCalledTimes(2);
     expect(secondOperation).toHaveBeenCalledTimes(1);
     expect(controller.process).toBe(secondChild);
+  });
+
+  it('restarts a replacement with the operation that spawned the replacement child', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const firstChild = createChild(20457);
+    const replacementChild = createChild(20458);
+    const restartedChild = createChild(20459);
+    vi.mocked(cp.spawn).mockReturnValueOnce(firstChild).mockReturnValueOnce(replacementChild).mockReturnValueOnce(restartedChild);
+    const firstOperation = vi.fn(async () => {
+      if (!controller.process) {
+        controller.spawn('func', ['host', 'start'], workingDirectory);
+      }
+    });
+    const replacementOperation = vi.fn(async (signal: AbortSignal) => {
+      await controller.prepareProcessReplacement(signal);
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+    });
+    await controller.start(firstOperation);
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      (controller.process === firstChild ? firstChild : replacementChild).emit('exit', null, 'SIGKILL');
+      return true;
+    });
+    await controller.start(replacementOperation);
+
+    await controller.restart(replacementChild);
+
+    expect(firstOperation).toHaveBeenCalledTimes(1);
+    expect(replacementOperation).toHaveBeenCalledTimes(2);
+    expect(controller.process).toBe(restartedChild);
+  });
+
+  it('keeps the original start caller waiting until an automatic replacement is ready', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const firstChild = createChild(20457);
+    const secondChild = createChild(20458);
+    vi.mocked(cp.spawn).mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
+    let replacementReady!: () => void;
+    let attempt = 0;
+    const operation = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<void>((resolve, reject) => {
+          attempt++;
+          controller.spawn('func', ['host', 'start'], workingDirectory);
+          if (attempt === 1) {
+            signal.addEventListener('abort', () => reject(new DesignTimeStartCancelledError()), { once: true });
+          } else {
+            replacementReady = resolve;
+          }
+        })
+    );
+    const originalStart = controller.start(operation);
+    let originalResolved = false;
+    originalStart.then(() => {
+      originalResolved = true;
+    });
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      firstChild.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+
+    const restarting = controller.restart(firstChild);
+    await vi.waitFor(() => expect(operation).toHaveBeenCalledTimes(2));
+    expect(originalResolved).toBe(false);
+
+    replacementReady();
+    await Promise.all([originalStart, restarting]);
+    expect(originalResolved).toBe(true);
+    expect(controller.process).toBe(secondChild);
+  });
+
+  it('propagates a failed automatic replacement without an unhandled continuation rejection', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const child = createChild();
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    let finishOriginal!: () => void;
+    let attempt = 0;
+    const operation = vi.fn(async (signal: AbortSignal) => {
+      attempt++;
+      if (attempt === 1) {
+        controller.spawn('func', ['host', 'start'], workingDirectory);
+        await new Promise<void>((resolve) => {
+          finishOriginal = resolve;
+        });
+        controller.throwIfStopped(signal);
+        return;
+      }
+      throw new Error('replacement failed');
+    });
+    const original = controller.start(operation);
+    const originalRejection = expect(original).rejects.toThrow('replacement failed');
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      child.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+
+    const restartRejection = expect(controller.restart(child)).rejects.toThrow('replacement failed');
+    await restartRejection;
+    finishOriginal();
+    await originalRejection;
   });
 
   it('stops every registered project through the controller registry', async () => {

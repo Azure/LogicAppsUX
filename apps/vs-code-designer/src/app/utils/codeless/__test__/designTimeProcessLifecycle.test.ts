@@ -107,17 +107,32 @@ describe('design-time process lifecycle', () => {
   );
 
   it.each([{ exitCode: 0 }, { signalCode: 'SIGTERM' as NodeJS.Signals }])(
-    'rejects an exited leader instead of signaling a potentially reused process group: %o',
+    'rejects an exited leader while its process group still exists: %o',
     async (exitState) => {
       spawnOwnedChild();
       Object.assign(child, exitState);
+      killSpy.mockReturnValue(true);
 
       await expect(stopDesignTimeProcess(child, undefined)).rejects.toThrow('Cannot verify a live Linux design-time process-group leader.');
       await expect(stopDesignTimeProcess(child, undefined)).rejects.toThrow('Cannot verify a live Linux design-time process-group leader.');
-      expect(killSpy).not.toHaveBeenCalled();
+      expect(killSpy).toHaveBeenNthCalledWith(1, -20457, 0);
+      expect(killSpy).toHaveBeenNthCalledWith(2, -20457, 0);
       expect(child.listenerCount('exit')).toBe(0);
     }
   );
+
+  it('treats an exited leader with an absent process group as already clean', async () => {
+    spawnOwnedChild();
+    Object.assign(child, { exitCode: 0 });
+    killSpy.mockImplementation(() => {
+      throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+    });
+
+    await expect(stopDesignTimeProcess(child, undefined)).resolves.toBeUndefined();
+    await expect(stopDesignTimeProcess(child, undefined)).resolves.toBeUndefined();
+
+    expect(killSpy).toHaveBeenCalledExactlyOnceWith(-20457, 0);
+  });
 
   it('treats ESRCH as already absent without waiting for exit', async () => {
     spawnOwnedChild();
@@ -158,9 +173,9 @@ describe('design-time process lifecycle', () => {
     expect(child.listenerCount('exit')).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
 
+    Object.assign(child, { exitCode: 0 });
     killSpy.mockImplementation(() => {
-      child.emit('exit', null, 'SIGKILL');
-      return true;
+      throw Object.assign(new Error('gone'), { code: 'ESRCH' });
     });
     await stopDesignTimeProcess(child, undefined);
     expect(killSpy).toHaveBeenCalledTimes(2);

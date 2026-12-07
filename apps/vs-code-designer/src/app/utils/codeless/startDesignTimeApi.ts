@@ -239,6 +239,7 @@ async function startDesignTimeApiInternal(
     context.telemetry.properties.isDesignTimeUp = 'true';
     return;
   }
+  await controller.prepareProcessReplacement(signal);
 
   ext.outputChannel.appendLog(localize('startingDesignTimeApi', 'Starting Design Time Api for project: {0}', projectPath));
 

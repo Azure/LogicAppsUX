@@ -20,7 +20,9 @@ interface StartAttempt {
   abortController: AbortController;
   child?: cp.ChildProcess;
   instance: FuncInstance;
+  operation: DesignTimeStartOperation;
   promise: Promise<void>;
+  restartContinuation?: RestartContinuation;
   revision: number;
 }
 
@@ -29,11 +31,29 @@ interface CleanupAttempt {
   promise: Promise<void>;
 }
 
+interface RestartContinuation {
+  promise: Promise<void>;
+  reject: (error: unknown) => void;
+  resolve: () => void;
+}
+
+function createRestartContinuation(): RestartContinuation {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((promiseResolve, promiseReject) => {
+    resolve = promiseResolve;
+    reject = promiseReject;
+  });
+  promise.catch(() => undefined);
+  return { promise, reject, resolve };
+}
+
 export class DesignTimeProcessController {
   private attempt: StartAttempt | undefined;
   private readonly childRevisions = new WeakMap<cp.ChildProcess, number>();
   private cleanup: CleanupAttempt | undefined;
   private cleanupFailure: unknown;
+  private replacingChild: cp.ChildProcess | undefined;
   private revision = 0;
   private startOperation: DesignTimeStartOperation | undefined;
 
@@ -67,13 +87,9 @@ export class DesignTimeProcessController {
     if (this.attempt?.revision === revision) {
       return this.attempt.promise;
     }
-    if (!this.process || !this.startOperation) {
-      this.startOperation = operation;
-    }
-
     const instance = this.instance;
     const abortController = new AbortController();
-    const attempt = { abortController, instance, revision } as StartAttempt;
+    const attempt = { abortController, instance, operation, revision } as StartAttempt;
     this.attempt = attempt;
     const promise = this.runStartAttempt(attempt, operation);
     attempt.promise = promise;
@@ -97,6 +113,25 @@ export class DesignTimeProcessController {
     return port;
   }
 
+  async prepareProcessReplacement(signal: AbortSignal): Promise<void> {
+    this.throwIfStopped(signal);
+    const instance = this.instance;
+    const child = instance.process;
+    if (!child) {
+      return;
+    }
+
+    this.replacingChild = child;
+    try {
+      await this.cleanupProcess(child, instance);
+      this.throwIfStopped(signal);
+    } finally {
+      if (this.replacingChild === child) {
+        this.replacingChild = undefined;
+      }
+    }
+  }
+
   spawn(command: string, args: string[], workingDirectory: string | undefined, environment?: Record<string, string>): cp.ChildProcess {
     const attempt = this.attempt;
     if (!attempt || attempt.revision !== this.revision || attempt.abortController.signal.aborted) {
@@ -105,10 +140,14 @@ export class DesignTimeProcessController {
     if (attempt.child) {
       throw new Error(`The design-time process for "${this.projectPath}" has already been spawned.`);
     }
+    if (attempt.instance.process) {
+      throw new Error(`The existing design-time process for "${this.projectPath}" must be cleaned up before replacement.`);
+    }
 
     const child = spawnDesignTimeProcess(command, args, workingDirectory, environment);
     attempt.child = child;
     this.childRevisions.set(child, attempt.revision);
+    this.startOperation = attempt.operation;
     attempt.instance.process = child;
     return child;
   }
@@ -128,20 +167,41 @@ export class DesignTimeProcessController {
   async restart(expectedChild: cp.ChildProcess | undefined): Promise<void> {
     const revision = this.revision;
     const operation = this.startOperation;
+    const attempt = this.attempt;
     if (
       !operation ||
       this.process !== expectedChild ||
+      (expectedChild !== undefined && this.replacingChild === expectedChild) ||
       (expectedChild !== undefined && this.childRevisions.get(expectedChild) !== revision)
     ) {
       return;
     }
+    if (attempt?.restartContinuation) {
+      return attempt.restartContinuation.promise;
+    }
 
-    const attemptPromise = this.attempt?.promise;
-    this.attempt?.abortController.abort();
-    await this.stopCurrentProcess();
-    await attemptPromise?.catch(() => undefined);
-    if (this.revision === revision) {
-      await this.start(operation);
+    const restartContinuation = attempt ? createRestartContinuation() : undefined;
+    if (attempt && restartContinuation) {
+      attempt.restartContinuation = restartContinuation;
+    }
+    attempt?.abortController.abort();
+
+    try {
+      await this.stopCurrentProcess();
+      if (this.revision !== revision) {
+        throw new DesignTimeStartCancelledError();
+      }
+      if (this.attempt === attempt) {
+        this.attempt = undefined;
+      }
+      const replacement = this.start(operation);
+      if (restartContinuation) {
+        replacement.then(restartContinuation.resolve, restartContinuation.reject);
+      }
+      await replacement;
+    } catch (error) {
+      restartContinuation?.reject(error);
+      throw error;
     }
   }
 
@@ -149,8 +209,15 @@ export class DesignTimeProcessController {
     try {
       await operation(attempt.abortController.signal);
       this.throwIfStopped(attempt.abortController.signal);
+      if (!attempt.child && !this.process) {
+        this.startOperation = attempt.operation;
+      }
       attempt.instance.startupError = undefined;
     } catch (error) {
+      if (error instanceof DesignTimeStartCancelledError && attempt.restartContinuation) {
+        await attempt.restartContinuation.promise;
+        return;
+      }
       if (!(error instanceof DesignTimeStartCancelledError)) {
         attempt.instance.startupError = error instanceof Error ? error.message : String(error);
       }
@@ -164,9 +231,9 @@ export class DesignTimeProcessController {
       }
       throw error;
     } finally {
-      attempt.instance.isStarting = false;
-      attempt.instance.startupPromise = undefined;
       if (this.attempt === attempt) {
+        attempt.instance.isStarting = false;
+        attempt.instance.startupPromise = undefined;
         this.attempt = undefined;
       }
     }
