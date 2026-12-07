@@ -25,7 +25,7 @@ describe('debug', () => {
         })
       );
       (ext as any).outputChannel = { appendLog: vi.fn() };
-      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
+      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(true);
 
       const resolvePromise = logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any);
       await Promise.resolve();
@@ -51,6 +51,18 @@ describe('debug', () => {
       ).rejects.toThrow('activation failed');
 
       expect(executeCommand).not.toHaveBeenCalled();
+    });
+
+    it('fails when delegated logic app debugging does not start', async () => {
+      setDebugActivationReady(Promise.resolve());
+      (ext as any).outputChannel = { appendLog: vi.fn() };
+      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(false);
+
+      await expect(
+        logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any)
+      ).rejects.toThrow('Failed to start logic app debug configuration "Run logic app".');
+
+      expect(executeCommand).toHaveBeenCalledOnce();
     });
 
     it('fails when debug activation does not finish before the configured timeout', async () => {

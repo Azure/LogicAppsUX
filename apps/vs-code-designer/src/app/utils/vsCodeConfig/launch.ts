@@ -9,6 +9,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { getContainingWorkspaceFolder } from '../workspace';
 import { isNullOrUndefined } from '@microsoft/logic-apps-shared';
 import * as vscode from 'vscode';
+import { startLogicAppDebugging } from '../debug';
 
 const configurationsKey = 'configurations';
 const launchKey = 'launch';
@@ -31,6 +32,12 @@ export async function launchProjectDebugger(context: IActionContext, projectPath
         projectPath
       )
     );
+  }
+
+  // NOTE(aeldridge): logicapp debug config delegates to debugLogicApp command which handles the actual debugging process.
+  if (debugConfig.type === 'logicapp') {
+    await startLogicAppDebugging(workspaceFolder, debugConfig);
+    return;
   }
 
   if (!(await vscode.debug.startDebugging(workspaceFolder, debugConfig))) {

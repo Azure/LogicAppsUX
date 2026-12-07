@@ -13,6 +13,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   getContainingWorkspaceFolder: vi.fn(),
+  startLogicAppDebugging: vi.fn(),
 }));
 
 vi.mock('vscode', () => ({
@@ -26,6 +27,10 @@ vi.mock('vscode', () => ({
 
 vi.mock('../../workspace', () => ({
   getContainingWorkspaceFolder: mocks.getContainingWorkspaceFolder,
+}));
+
+vi.mock('../../debug', () => ({
+  startLogicAppDebugging: mocks.startLogicAppDebugging,
 }));
 
 const projectPath = 'D:\\workspace\\logic-app';
@@ -52,6 +57,7 @@ describe('utils/vsCodeConfig/launch', () => {
     vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({ get, update } as any);
     vi.mocked(vscode.debug.startDebugging).mockResolvedValue(true);
     mocks.getContainingWorkspaceFolder.mockReturnValue(workspaceFolder);
+    mocks.startLogicAppDebugging.mockResolvedValue(true);
   });
 
   it('propagates debug configuration picker cancellation', async () => {
@@ -81,6 +87,34 @@ describe('utils/vsCodeConfig/launch', () => {
     await expect(launchProjectDebugger(context, projectPath)).resolves.toBeUndefined();
 
     expect(vscode.debug.startDebugging).toHaveBeenCalledWith(workspaceFolder, debugConfig);
+  });
+
+  it('starts delegated logic app debugging directly', async () => {
+    const logicAppDebugConfig = {
+      name: 'Run logic app',
+      request: 'launch',
+      type: 'logicapp',
+    } as vscode.DebugConfiguration;
+    get.mockReturnValue([logicAppDebugConfig]);
+
+    await expect(launchProjectDebugger(context, projectPath)).resolves.toBeUndefined();
+
+    expect(mocks.startLogicAppDebugging).toHaveBeenCalledWith(workspaceFolder, logicAppDebugConfig);
+    expect(vscode.debug.startDebugging).not.toHaveBeenCalled();
+  });
+
+  it('propagates delegated logic app debugging failures', async () => {
+    const logicAppDebugConfig = {
+      name: 'Run logic app',
+      request: 'launch',
+      type: 'logicapp',
+    } as vscode.DebugConfiguration;
+    get.mockReturnValue([logicAppDebugConfig]);
+    mocks.startLogicAppDebugging.mockRejectedValue(new Error('delegated debug failed'));
+
+    await expect(launchProjectDebugger(context, projectPath)).rejects.toThrow('delegated debug failed');
+
+    expect(vscode.debug.startDebugging).not.toHaveBeenCalled();
   });
 
   it('reads and updates launch configuration values', async () => {

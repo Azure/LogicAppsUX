@@ -45,35 +45,45 @@ async function waitForDebugActivation(): Promise<void> {
   }
 }
 
+export async function startLogicAppDebugging(
+  folder: vscode.WorkspaceFolder | undefined,
+  debugConfig: vscode.DebugConfiguration
+): Promise<boolean> {
+  if (!debugConfig.funcRuntime) {
+    debugConfig.funcRuntime = 'coreclr';
+  }
+
+  const debugConfigName = debugConfig.name ?? folder?.name ?? 'logic app';
+  ext.outputChannel?.appendLog(
+    localize(
+      'resolveDebugConfigurationStart',
+      'Resolving logic app debug configuration "{0}" for workspace "{1}". funcRuntime={2}, customCodeRuntime={3}.',
+      debugConfigName,
+      folder?.uri.fsPath ?? 'unknown workspace',
+      debugConfig.funcRuntime,
+      debugConfig.customCodeRuntime ?? 'none'
+    )
+  );
+
+  try {
+    await waitForDebugActivation();
+    const started = await vscode.commands.executeCommand<boolean>(extensionCommand.debugLogicApp, debugConfig, folder);
+    if (!started) {
+      throw new Error(localize('logicAppDebuggerStartFailed', 'Failed to start logic app debug configuration "{0}".', debugConfigName));
+    }
+    return true;
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    ext.outputChannel?.appendLog(
+      localize('resolveDebugConfigurationFailed', 'Logic app debug configuration "{0}" failed. Error: {1}', debugConfigName, errorMessage)
+    );
+    throw error;
+  }
+}
+
 export const logicAppDebugConfigProvider: DebugConfigurationProvider = {
   resolveDebugConfiguration: async (folder, debugConfig) => {
-    if (!debugConfig.funcRuntime) {
-      debugConfig.funcRuntime = 'coreclr';
-    }
-
-    const debugConfigName = debugConfig.name ?? folder?.name ?? 'logic app';
-    ext.outputChannel?.appendLog(
-      localize(
-        'resolveDebugConfigurationStart',
-        'Resolving logic app debug configuration "{0}" for workspace "{1}". funcRuntime={2}, customCodeRuntime={3}.',
-        debugConfigName,
-        folder?.uri.fsPath ?? 'unknown workspace',
-        debugConfig.funcRuntime,
-        debugConfig.customCodeRuntime ?? 'none'
-      )
-    );
-
-    try {
-      await waitForDebugActivation();
-      await vscode.commands.executeCommand(extensionCommand.debugLogicApp, debugConfig, folder);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      ext.outputChannel?.appendLog(
-        localize('resolveDebugConfigurationFailed', 'Logic app debug configuration "{0}" failed. Error: {1}', debugConfigName, errorMessage)
-      );
-      throw error;
-    }
-
+    await startLogicAppDebugging(folder, debugConfig);
     return undefined;
   },
 };
