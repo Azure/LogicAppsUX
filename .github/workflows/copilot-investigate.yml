@@ -23,7 +23,7 @@ jobs:
     steps:
       - name: Select issues to investigate
         id: select
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const fs = require('fs');
@@ -149,7 +149,7 @@ jobs:
 
       - name: Upload selected issue context
         if: steps.select.outputs.issues != '[]'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: selected-issues
           path: /tmp/selected-issues/
@@ -170,13 +170,13 @@ jobs:
       matrix:
         issue_number: ${{ fromJSON(needs.select-issues.outputs.issues) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 50
           persist-credentials: false
 
       - name: Download selected issue context
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: selected-issues
           path: /tmp/selected-issues
@@ -247,7 +247,7 @@ jobs:
           cp /tmp/investigation.md "/tmp/investigation-out/investigation-${ISSUE_NUMBER}.md"
 
       - name: Upload investigation markdown artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: investigation-${{ matrix.issue_number }}
           path: /tmp/investigation-out/investigation-${{ matrix.issue_number }}.md
@@ -262,7 +262,7 @@ jobs:
       issues: write
     steps:
       - name: Download investigation artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         continue-on-error: true
         with:
           pattern: investigation-*
@@ -270,7 +270,7 @@ jobs:
           merge-multiple: true
 
       - name: Post investigation comments and apply labels
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           SELECTED_ISSUES: ${{ needs.select-issues.outputs.issues }}
           INVESTIGATE_RESULT: ${{ needs.investigate.result }}

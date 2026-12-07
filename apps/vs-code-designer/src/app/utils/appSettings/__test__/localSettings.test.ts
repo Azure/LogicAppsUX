@@ -95,6 +95,27 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
       expect(encryptionMockState.encryptCallCount).toBe(2);
     });
 
+    it('initializes a new codeful project to net10.0', async () => {
+      await writeExistingLocalSettings({ WORKFLOW_CODEFUL_ENABLED: 'true' });
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.codeful, TargetFramework.Net10, true);
+
+      expect((await readLocalSettings()).Values).toEqual({
+        WORKFLOW_CODEFUL_ENABLED: 'true',
+        LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
+      });
+    });
+
+    it('does not backfill an existing codeful project', async () => {
+      await writeExistingLocalSettings({ WORKFLOW_CODEFUL_ENABLED: 'true' });
+      const settingsPath = path.join(projectPath, 'local.settings.json');
+      const before = await fse.readFile(settingsPath, 'utf8');
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.codeful, TargetFramework.Net10, false);
+
+      expect(await fse.readFile(settingsPath, 'utf8')).toBe(before);
+    });
+
     it('writes LOGIC_APPS_CUSTOMCODE_DOTNETVERSION="net8" for customCode + Net8', async () => {
       await writeExistingLocalSettings({ AzureWebJobsStorage: 'UseDevelopmentStorage=true' });
 
@@ -168,8 +189,6 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
     it.each([
       [ProjectType.rulesEngine, TargetFramework.Net10],
       [ProjectType.rulesEngine, undefined],
-      [ProjectType.codeful, TargetFramework.Net10],
-      [ProjectType.codeful, undefined],
       [ProjectType.customCode, TargetFramework.NetFx],
       [ProjectType.customCode, undefined],
       [undefined, TargetFramework.Net10],
