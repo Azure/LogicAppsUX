@@ -29,7 +29,7 @@ jobs:
       COPILOT_CLI_VERSION: 1.0.115-4
     steps:
       - name: Check if contributor is trusted
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             if (!context.payload.pull_request) {
@@ -65,7 +65,7 @@ jobs:
             core.setFailed('External contributor - requires manual approval');
 
       - name: Checkout for prompt access
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # Keep the workflow and its regression test on the existing trusted event ref, never the PR head.
           sparse-checkout: |
@@ -78,7 +78,7 @@ jobs:
         run: node --test scripts/pr-ai-validation.test.mjs
 
       - name: Cache Copilot CLI download
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.npm
           key: copilot-cli-${{ runner.os }}-${{ env.COPILOT_CLI_VERSION }}
@@ -109,7 +109,7 @@ jobs:
 
       - name: Gather PR data
         id: gather
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const fs = require('fs');
@@ -301,7 +301,7 @@ jobs:
       - name: Fallback to Logic App
         if: steps.validate.outputs.cli_success != 'true'
         id: fallback
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           LOGIC_APP_URL: ${{ secrets.PR_VALIDATION_LOGIC_APP_URL }}
         with:
@@ -335,7 +335,7 @@ jobs:
 
       - name: Post result and manage labels
         if: always()
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           CLI_SUCCESS: ${{ steps.validate.outputs.cli_success }}
           CLI_MODEL: ${{ steps.validate.outputs.used_model }}

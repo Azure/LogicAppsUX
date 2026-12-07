@@ -93,7 +93,7 @@ export async function createLogicAppProject(context: IActionContext, options: an
     await createFunctionAppFilesStep.setup(mySubContext);
   }
 
-  // Only new regular projects receive the default; adding custom code keeps its selected framework.
+  // Only new regular and codeful projects receive the default; adding custom code keeps its selected framework.
   await addCustomCodeDotNetVersionSetting(
     context,
     mySubContext.projectPath,

@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [{ "$ref": "#/$defs/Request" }, { "$ref": "#/$defs/Response" }, { "$ref": "#/$defs/Sticky" }, { "$ref": "#/$defs/DiagramIR" }],
+  "$defs": {
+    "Sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "Digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "Count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "Positive": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "Path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "Id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" },
+    "Label": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "GitStatus": { "enum": ["A", "C", "D", "M", "R", "T"] },
+    "GitMode": { "enum": ["000000", "100644", "100755", "120000", "160000"] },
+    "Basis": { "enum": ["observed", "inferred"] },
+    "Change": { "enum": ["added", "modified", "removed", "unchanged"] },
+    "Repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "owner", "name"],
+      "properties": {
+        "host": { "enum": ["github.com", "msft.ghe.com"] },
+        "owner": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$" },
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,100}$" }
+      }
+    },
+    "Pr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "baseSha", "headSha", "comparisonBaseSha"],
+      "properties": {
+        "number": { "$ref": "#/$defs/Positive" },
+        "baseSha": { "$ref": "#/$defs/Sha" },
+        "headSha": { "$ref": "#/$defs/Sha" },
+        "comparisonBaseSha": { "$ref": "#/$defs/Sha" }
+      }
+    },
+    "File": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "previousPath", "status", "oldMode", "newMode", "binary", "additions", "deletions"],
+      "properties": {
+        "path": { "$ref": "#/$defs/Path" },
+        "previousPath": { "oneOf": [{ "$ref": "#/$defs/Path" }, { "type": "null" }] },
+        "status": { "$ref": "#/$defs/GitStatus" },
+        "oldMode": { "$ref": "#/$defs/GitMode" },
+        "newMode": { "$ref": "#/$defs/GitMode" },
+        "binary": { "type": "boolean" },
+        "additions": { "oneOf": [{ "$ref": "#/$defs/Count" }, { "type": "null" }] },
+        "deletions": { "oneOf": [{ "$ref": "#/$defs/Count" }, { "type": "null" }] }
+      }
+    },
+    "Patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "text"],
+      "properties": {
+        "path": { "$ref": "#/$defs/Path" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 12000 }
+      }
+    },
+    "Omission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "reason", "originalBytes", "includedBytes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/Path" },
+        "reason": { "enum": ["binary", "per_file_cap", "total_cap", "request_cap"] },
+        "originalBytes": { "oneOf": [{ "$ref": "#/$defs/Count" }, { "type": "null" }] },
+        "includedBytes": { "$ref": "#/$defs/Count" }
+      }
+    },
+    "Window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "commitSha", "startLine", "endLine", "lines"],
+      "properties": {
+        "path": { "$ref": "#/$defs/Path" },
+        "commitSha": { "$ref": "#/$defs/Sha" },
+        "startLine": { "$ref": "#/$defs/Positive" },
+        "endLine": { "$ref": "#/$defs/Positive" },
+        "lines": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "type": "string" } }
+      }
+    },
+    "Evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "patches", "omissions", "sourceWindows", "sourceWindowsTruncated"],
+      "properties": {
+        "files": { "type": "array", "items": { "$ref": "#/$defs/File" } },
+        "patches": { "type": "array", "items": { "$ref": "#/$defs/Patch" } },
+        "omissions": { "type": "array", "items": { "$ref": "#/$defs/Omission" } },
+        "sourceWindows": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/Window" } },
+        "sourceWindowsTruncated": { "type": "boolean" }
+      }
+    },
+    "Request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "repository", "pr", "requestId", "bundleDigest", "evidence"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "kind": { "const": "pr-explainer-request" },
+        "repository": { "$ref": "#/$defs/Repository" },
+        "pr": { "$ref": "#/$defs/Pr" },
+        "requestId": { "$ref": "#/$defs/Digest" },
+        "bundleDigest": { "$ref": "#/$defs/Digest" },
+        "evidence": { "$ref": "#/$defs/Evidence" }
+      }
+    },
+    "Source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "commitSha", "startLine", "endLine"],
+      "properties": {
+        "path": { "$ref": "#/$defs/Path" },
+        "commitSha": { "$ref": "#/$defs/Sha" },
+        "startLine": { "$ref": "#/$defs/Positive" },
+        "endLine": { "$ref": "#/$defs/Positive" }
+      }
+    },
+    "Sources": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/Source" } },
+    "Claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "basis", "sources"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 480 },
+        "basis": { "$ref": "#/$defs/Basis" },
+        "sources": { "$ref": "#/$defs/Sources" }
+      }
+    },
+    "BeforeAfter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before", "after"],
+      "properties": {
+        "before": { "oneOf": [{ "$ref": "#/$defs/Claim" }, { "type": "null" }] },
+        "after": { "oneOf": [{ "$ref": "#/$defs/Claim" }, { "type": "null" }] }
+      },
+      "not": { "properties": { "before": { "type": "null" }, "after": { "type": "null" } } }
+    },
+    "Lane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "label": { "$ref": "#/$defs/Label" }
+      }
+    },
+    "Node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "laneId", "change", "basis", "sources"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "label": { "$ref": "#/$defs/Label" },
+        "laneId": { "oneOf": [{ "$ref": "#/$defs/Id" }, { "type": "null" }] },
+        "change": { "$ref": "#/$defs/Change" },
+        "basis": { "$ref": "#/$defs/Basis" },
+        "sources": { "$ref": "#/$defs/Sources" }
+      }
+    },
+    "Edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "label", "basis", "sources"],
+      "properties": {
+        "from": { "$ref": "#/$defs/Id" },
+        "to": { "$ref": "#/$defs/Id" },
+        "label": { "type": "string", "maxLength": 80 },
+        "basis": { "$ref": "#/$defs/Basis" },
+        "sources": { "$ref": "#/$defs/Sources" }
+      }
+    },
+    "Nodes": { "type": "array", "minItems": 2, "maxItems": 12, "items": { "$ref": "#/$defs/Node" } },
+    "Edges": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/Edge" } },
+    "DiagramIR": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "direction", "lanes", "nodes", "edges"],
+          "properties": {
+            "kind": { "const": "flowchart" },
+            "direction": { "enum": ["LR", "TB"] },
+            "lanes": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/Lane" } },
+            "nodes": { "$ref": "#/$defs/Nodes" },
+            "edges": { "$ref": "#/$defs/Edges" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "nodes", "edges"],
+          "properties": {
+            "kind": { "const": "sequence" },
+            "nodes": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 12,
+              "items": {
+                "allOf": [{ "$ref": "#/$defs/Node" }, { "properties": { "laneId": { "type": "null" } } }]
+              }
+            },
+            "edges": { "$ref": "#/$defs/Edges" }
+          }
+        }
+      ]
+    },
+    "Response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "requestId",
+        "baseSha",
+        "headSha",
+        "comparisonBaseSha",
+        "bundleDigest",
+        "overview",
+        "beforeAfter",
+        "walkthrough",
+        "reviewCheckpoints",
+        "testingNotes",
+        "diagram"
+      ],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "kind": { "const": "pr-explainer-result" },
+        "requestId": { "$ref": "#/$defs/Digest" },
+        "baseSha": { "$ref": "#/$defs/Sha" },
+        "headSha": { "$ref": "#/$defs/Sha" },
+        "comparisonBaseSha": { "$ref": "#/$defs/Sha" },
+        "bundleDigest": { "$ref": "#/$defs/Digest" },
+        "overview": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/Claim" } },
+        "beforeAfter": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/BeforeAfter" } },
+        "walkthrough": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/Claim" } },
+        "reviewCheckpoints": { "type": "array", "maxItems": 3, "items": { "$ref": "#/$defs/Claim" } },
+        "testingNotes": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/Claim" } },
+        "diagram": { "oneOf": [{ "$ref": "#/$defs/DiagramIR" }, { "type": "null" }] }
+      }
+    },
+    "FallbackReason": {
+      "enum": ["unconfigured", "otto_unavailable", "otto_invalid", "no_text_evidence", "request_too_large"]
+    },
+    "Sticky": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "rendererVersion", "pr", "requestId", "bundleDigest", "mode", "reason", "runId"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "rendererVersion": { "$ref": "#/$defs/Positive" },
+        "pr": { "$ref": "#/$defs/Pr" },
+        "requestId": { "$ref": "#/$defs/Digest" },
+        "bundleDigest": { "$ref": "#/$defs/Digest" },
+        "mode": { "enum": ["live", "fallback"] },
+        "reason": { "oneOf": [{ "$ref": "#/$defs/FallbackReason" }, { "type": "null" }] },
+        "runId": { "oneOf": [{ "type": "string", "pattern": "^[1-9][0-9]{0,19}$" }, { "type": "null" }] }
+      },
+      "if": { "properties": { "mode": { "const": "live" } } },
+      "then": { "properties": { "reason": { "type": "null" }, "runId": { "type": "string" } } },
+      "else": { "properties": { "reason": { "$ref": "#/$defs/FallbackReason" }, "runId": { "type": "null" } } }
+    }
+  }
+}

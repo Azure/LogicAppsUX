@@ -17,6 +17,7 @@ import { activate } from '../main';
 const mocks = vi.hoisted(() => ({
   callWithTelemetryAndErrorHandling: vi.fn(),
   codefulProjectsExist: vi.fn(),
+  createAzureSubscriptionProvider: vi.fn(),
   createAzExtOutputChannel: vi.fn(),
   downloadExtensionBundle: vi.fn(),
   getAzureResourcesExtensionApi: vi.fn(),
@@ -168,7 +169,7 @@ vi.mock('../app/utils/managedIdentity', () => ({
 }));
 
 vi.mock('../app/utils/services/VSCodeAzureSubscriptionProvider', () => ({
-  createVSCodeAzureSubscriptionProvider: vi.fn(() => ({})),
+  createAzureSubscriptionProvider: mocks.createAzureSubscriptionProvider,
 }));
 
 vi.mock('../app/utils/strictDependencyValidation', () => ({
@@ -268,6 +269,7 @@ describe('activate design-time startup', () => {
       appendLog: vi.fn(),
       dispose: vi.fn(),
     });
+    mocks.createAzureSubscriptionProvider.mockResolvedValue({});
     mocks.downloadExtensionBundle.mockResolvedValue(undefined);
     mocks.getAzureResourcesExtensionApi.mockResolvedValue({});
     mocks.getResourceGroupsApi.mockResolvedValue({
@@ -288,6 +290,37 @@ describe('activate design-time startup', () => {
     vi.mocked(updateGlobalSetting).mockResolvedValue(undefined);
 
     ext.designTimeInstances.clear();
+  });
+
+  it('awaits asynchronous subscription provider creation and assigns the resolved provider', async () => {
+    const provider = { isSignedIn: vi.fn() };
+    let resolveProvider!: (value: typeof provider) => void;
+    mocks.createAzureSubscriptionProvider.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveProvider = resolve;
+      })
+    );
+    ext.subscriptionProvider = undefined as any;
+    let activationCompleted = false;
+
+    const activation = activate(createExtensionContext()).then(() => {
+      activationCompleted = true;
+    });
+    await flushPromises();
+
+    expect(activationCompleted).toBe(false);
+    resolveProvider(provider);
+    await activation;
+
+    expect(ext.subscriptionProvider).toBe(provider);
+    expect(mocks.createAzureSubscriptionProvider).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates subscription provider creation failures', async () => {
+    const failure = new Error('provider creation failed');
+    mocks.createAzureSubscriptionProvider.mockRejectedValueOnce(failure);
+
+    await expect(activate(createExtensionContext())).rejects.toBe(failure);
   });
 
   it('does not block activation while the auto-start prompt is unanswered', async () => {

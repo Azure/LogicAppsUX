@@ -1,0 +1,310 @@
+name: PR Review Helper
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number (same-repo PRs only)
+        required: true
+        type: number
+      strict:
+        description: Fail closed instead of posting evidence-only fallback
+        required: false
+        default: false
+        type: boolean
+
+# Least privilege at workflow level; each job grants only what it needs.
+permissions: {}
+
+jobs:
+  # Read-only preflight checks authorization before entering the serialized,
+  # secret-bearing Environment job so rejected events never cancel or queue
+  # behind an in-flight authorized run.
+  preflight:
+    # Enforce default-branch ref for both pull_request_target (PRs targeting main) and
+    # workflow_dispatch so non-main/backport PRs skip cleanly before entering the
+    # main-restricted `PR-CI` Environment.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.check.outputs.eligible }}
+      pr_number: ${{ steps.check.outputs.pr_number }}
+      base_sha: ${{ steps.check.outputs.base_sha }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+      strict: ${{ steps.check.outputs.strict }}
+      eligibility_json: ${{ steps.check.outputs.eligibility_json }}
+    steps:
+      - name: Checkout trusted base scripts
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+          lfs: false
+          sparse-checkout: |
+            scripts/pr-explainer
+          sparse-checkout-cone-mode: true
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          # setup-node v5 defaults package-manager-cache: true and invokes pnpm when root
+          # package.json declares packageManager; runners lack pnpm and scripts/pr-explainer has zero npm deps.
+          package-manager-cache: false
+
+      - name: Evaluate PR eligibility
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_ACTOR: ${{ github.actor }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          INPUT_STRICT: ${{ inputs.strict }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync } from 'node:fs';
+          import { createGitHubApiClient, evaluateEligibility } from './scripts/pr-explainer/publish.mjs';
+
+          const [owner, repo] = (process.env.GITHUB_REPOSITORY || '').split('/', 2);
+          const rawPrNumber = String(process.env.EVENT_PR_NUMBER || '');
+          if (!/^[1-9]\d*$/.test(rawPrNumber)) {
+            throw new Error('Invalid PR number.');
+          }
+          const prNumber = Number(rawPrNumber);
+          const api = createGitHubApiClient({
+            token: process.env.GITHUB_TOKEN,
+            apiBaseUrl: process.env.GITHUB_API_URL || 'https://api.github.com',
+          });
+
+          const pr = await api.getPullRequest({ owner, repo, prNumber });
+          const permissionCache = new Map();
+          const lookupPermission = async (username) => {
+            const normalized = typeof username === 'string' ? username.trim() : '';
+            if (!normalized) {
+              return 'none';
+            }
+            const cacheKey = normalized.toLowerCase();
+            if (permissionCache.has(cacheKey)) {
+              return permissionCache.get(cacheKey);
+            }
+            let permission = 'none';
+            try {
+              permission = (await api.getCollaboratorPermission({ owner, repo, username: normalized })) ?? 'none';
+            } catch (err) {
+              if (err?.status === 404) {
+                permission = 'none';
+              } else {
+                throw err;
+              }
+            }
+            permissionCache.set(cacheKey, permission);
+            return permission;
+          };
+
+          const actorPermission = process.env.EVENT_ACTOR ? await lookupPermission(process.env.EVENT_ACTOR) : null;
+          const authorPermission = pr.user?.login ? await lookupPermission(pr.user.login) : 'none';
+          const headOwner = pr.head?.repo?.owner;
+          const headOwnerPermission =
+            headOwner?.type === 'User' && headOwner?.login ? await lookupPermission(headOwner.login) : 'none';
+
+          const minimalRepo = {
+            full_name: pr.base?.repo?.full_name || `${owner}/${repo}`,
+            id: pr.base?.repo?.id ?? null,
+            private: Boolean(pr.base?.repo?.private),
+          };
+          const eligibilityInput = {
+            actor: process.env.EVENT_ACTOR || null,
+            actorPermission,
+            authorLogin: pr.user?.login ?? null,
+            authorPermission,
+            authorType: pr.user?.type ?? null,
+            eventAction: process.env.EVENT_ACTION || null,
+            eventBaseSha: process.env.EVENT_BASE_SHA || pr.base?.sha || null,
+            eventHeadSha: process.env.EVENT_HEAD_SHA || pr.head?.sha || null,
+            eventName: process.env.EVENT_NAME,
+            eventRef: process.env.EVENT_REF || null,
+            headOwnerPermission,
+            isDraft: Boolean(pr.draft),
+            isPrivateRepo: minimalRepo.private,
+            labelName: process.env.EVENT_LABEL || null,
+            repo: minimalRepo,
+            runAttempt: Number(process.env.RUN_ATTEMPT || '1'),
+          };
+
+          const decision = evaluateEligibility({ ...eligibilityInput, pr });
+          const out = process.env.GITHUB_OUTPUT;
+          const strict = process.env.EVENT_NAME === 'workflow_dispatch' && process.env.INPUT_STRICT === 'true';
+
+          appendFileSync(out, `eligible=${decision.eligible ? 'true' : 'false'}\n`);
+          appendFileSync(out, `pr_number=${prNumber}\n`);
+          appendFileSync(out, `base_sha=${pr.base.sha}\n`);
+          appendFileSync(out, `head_sha=${pr.head.sha}\n`);
+          appendFileSync(out, `strict=${strict ? 'true' : 'false'}\n`);
+          appendFileSync(out, `eligibility_json=${JSON.stringify(eligibilityInput)}\n`);
+          console.log(JSON.stringify({ eligible: decision.eligible, isFork: decision.isFork, reason: decision.reason }));
+          EOF
+
+  explain:
+    needs: preflight
+    if: needs.preflight.outputs.eligible == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: PR-CI
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: pr-explainer-${{ github.event.pull_request.number || inputs.pr_number }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout pinned trusted base commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+          # Disable setup-node v5 auto package-manager caching (no pnpm on runner; zero npm deps).
+          package-manager-cache: false
+
+      - name: Verify pinned base and fetch PR head as Git objects only
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED_CHECKOUT_SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+          BASE_SHA: ${{ needs.preflight.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from 'node:child_process';
+
+          const shaRe = /^[0-9a-f]{40}$/;
+          const expectedCheckout = process.env.EXPECTED_CHECKOUT_SHA || '';
+          const baseSha = process.env.BASE_SHA || '';
+          const headSha = process.env.HEAD_SHA || '';
+          const prNumber = process.env.PR_NUMBER || '';
+
+          if (!shaRe.test(expectedCheckout) || !shaRe.test(baseSha) || !shaRe.test(headSha) || !/^[1-9]\d*$/.test(prNumber)) {
+            throw new Error('Invalid pinned revision arguments.');
+          }
+
+          const actualHead = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+          if (actualHead !== expectedCheckout) {
+            throw new Error(`Trusted base checkout mismatch: expected ${expectedCheckout}, got ${actualHead}`);
+          }
+
+          // Fetch PR head into a fixed non-checked-out local ref using GIT_CONFIG_* env vars
+          // so the scoped auth header never appears in process argv or execFileSync error strings.
+          const basicAuth = Buffer.from(`x-access-token:${process.env.GITHUB_TOKEN || ''}`, 'utf8').toString('base64');
+          const serverUrl = (process.env.GITHUB_SERVER_URL || 'https://github.com').replace(/\/+$/, '');
+          const remoteUrl = `${serverUrl}/${process.env.GITHUB_REPOSITORY}.git`;
+          const fetchEnv = {
+            ...process.env,
+            GIT_CONFIG_COUNT: '2',
+            GIT_CONFIG_KEY_0: 'credential.helper',
+            GIT_CONFIG_VALUE_0: '',
+            GIT_CONFIG_KEY_1: `http.${serverUrl}/.extraHeader`,
+            GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${basicAuth}`,
+          };
+
+          execFileSync(
+            'git',
+            ['fetch', '--no-tags', remoteUrl, `+refs/pull/${prNumber}/head:refs/pr-explainer/head`],
+            { env: fetchEnv, stdio: ['ignore', 'pipe', 'pipe'] }
+          );
+
+          const fetchedHead = execFileSync('git', ['rev-parse', '--verify', 'refs/pr-explainer/head^{commit}'], {
+            encoding: 'utf8',
+          }).trim();
+          if (fetchedHead !== headSha) {
+            throw new Error(`Fetched PR head SHA mismatch: expected ${headSha}, got ${fetchedHead}`);
+          }
+
+          // Ensure base commit object exists locally as well (never checked out).
+          try {
+            execFileSync('git', ['rev-parse', '--verify', `${baseSha}^{commit}`], { stdio: 'ignore' });
+          } catch {
+            execFileSync(
+              'git',
+              ['fetch', '--no-tags', remoteUrl, `+${baseSha}:refs/pr-explainer/base`],
+              { env: fetchEnv, stdio: ['ignore', 'pipe', 'pipe'] }
+            );
+            execFileSync('git', ['rev-parse', '--verify', `${baseSha}^{commit}`], { stdio: 'ignore' });
+          }
+          EOF
+
+      - name: Prepare bounded PR evidence
+        id: prepare
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ needs.preflight.outputs.pr_number }}
+          BASE_SHA: ${{ needs.preflight.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.preflight.outputs.head_sha }}
+          STRICT_MODE: ${{ needs.preflight.outputs.strict }}
+        run: |
+          args=(--mode prepare --pr "$PR_NUMBER" --base "$BASE_SHA" --head "$HEAD_SHA" --out-dir "${RUNNER_TEMP}/pr-explainer")
+          if [ "$STRICT_MODE" = "true" ]; then
+            args+=(--strict)
+          fi
+          node scripts/pr-explainer/run.mjs "${args[@]}"
+
+      - name: Generate verified explainer and offline HTML
+        id: generate
+        continue-on-error: ${{ needs.preflight.outputs.strict != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_EXPLAINER_ELIGIBILITY_JSON: ${{ needs.preflight.outputs.eligibility_json }}
+          OTTO_PR_EXPLAINER_URL: ${{ secrets.OTTO_PR_EXPLAINER_URL }}
+          OTTO_PR_EXPLAINER_ORIGIN: ${{ vars.OTTO_PR_EXPLAINER_ORIGIN }}
+          STRICT_MODE: ${{ needs.preflight.outputs.strict }}
+        run: |
+          args=(--mode generate --out-dir "${RUNNER_TEMP}/pr-explainer")
+          if [ "$STRICT_MODE" = "true" ]; then
+            args+=(--strict)
+          fi
+          node scripts/pr-explainer/run.mjs "${args[@]}"
+
+      - name: Upload offline HTML explainer bundle
+        id: upload_bundle
+        if: steps.generate.outputs.mode == 'live'
+        continue-on-error: ${{ needs.preflight.outputs.strict != 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pr-explainer-bundle
+          path: |
+            ${{ runner.temp }}/pr-explainer/bundle/index.html
+            ${{ runner.temp }}/pr-explainer/bundle/diagnostics.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Recheck PR snapshot and publish sticky comment
+        if: steps.generate.outcome == 'success'
+        continue-on-error: ${{ needs.preflight.outputs.strict != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_EXPLAINER_ELIGIBILITY_JSON: ${{ needs.preflight.outputs.eligibility_json }}
+          STRICT_MODE: ${{ needs.preflight.outputs.strict }}
+          PR_EXPLAINER_ARTIFACT_UPLOADED: ${{ steps.upload_bundle.outcome == 'success' && steps.upload_bundle.outputs.artifact-id != '' }}
+        run: |
+          args=(--mode publish --out-dir "${RUNNER_TEMP}/pr-explainer")
+          if [ "$STRICT_MODE" = "true" ]; then
+            args+=(--strict)
+          fi
+          node scripts/pr-explainer/run.mjs "${args[@]}"

@@ -298,7 +298,7 @@ for (const [name, options] of [
 
 test('runs the regression suite from the existing trusted checkout before gathering data', () => {
   const checkout = workflow.split('      - name: Checkout for prompt access\n')[1]?.split('\n      - name: ')[0];
-  assert.ok(checkout?.includes('uses: actions/checkout@v5'));
+  assert.ok(checkout && /uses: actions\/checkout@[0-9a-f]{40} # v5/.test(checkout));
   assert.ok(!checkout.includes('ref:'));
   assert.ok(!checkout.includes('repository:'));
   assert.ok(checkout.includes('            prompts/copilot-pr-desc-check.md'));
