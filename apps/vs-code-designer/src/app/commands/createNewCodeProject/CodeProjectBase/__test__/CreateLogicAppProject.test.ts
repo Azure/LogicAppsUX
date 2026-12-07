@@ -550,7 +550,7 @@ describe('createLogicAppProject', () => {
       const rulesEngineOptions = {
         ...mockOptions,
         logicAppType: ProjectType.rulesEngine,
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       };
 
       const mockSetup = vi.fn().mockResolvedValue(undefined);
@@ -565,7 +565,7 @@ describe('createLogicAppProject', () => {
       expect(createRulesFiles).toHaveBeenCalledWith(
         expect.objectContaining({
           projectType: ProjectType.rulesEngine,
-          targetFramework: 'net8',
+          targetFramework: TargetFramework.NetFx,
         })
       );
     });
@@ -964,8 +964,8 @@ local.settings.json`
       [ProjectType.logicApp, undefined, 'net10.0'],
       [ProjectType.logicApp, 'net8', 'net10.0'],
       [ProjectType.logicApp, 'net10.0', 'net10.0'],
-      [ProjectType.rulesEngine, 'net10.0', undefined],
-      [ProjectType.rulesEngine, undefined, undefined],
+      [ProjectType.rulesEngine, 'net472', undefined],
+      [ProjectType.rulesEngine, undefined, 'net10.0'],
       [ProjectType.codeful, 'net10.0', 'net10.0'],
       [ProjectType.codeful, undefined, 'net10.0'],
     ])('adds project type=%s framework=%s with custom-code version=%s', async (logicAppType, targetFramework, version) => {
@@ -1622,7 +1622,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Mock createRulesFiles to create just the rules folder
@@ -1649,7 +1649,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1694,7 +1694,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1734,7 +1734,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1776,7 +1776,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1819,7 +1819,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Mock createRulesFiles to avoid template access issues

@@ -130,13 +130,22 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
       ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
     });
 
-    it('omits the runtime setting for Rules Engine regardless of a supplied target', () => {
+    it('omits the runtime setting for Rules Engine when targeting .NET Framework', () => {
       expect(
         generateLocalSettingsJson(projectPath, {
           projectType: ProjectType.rulesEngine,
-          customCodeTargetFramework: TargetFramework.Net10,
+          customCodeTargetFramework: TargetFramework.NetFx,
         }).Values
       ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+    });
+
+    it('ignores a stale .NET Framework selection after switching from Rules Engine to a standard Logic App', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.logicApp,
+          customCodeTargetFramework: TargetFramework.NetFx,
+        }).Values
+      ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
     });
 
     it('customCode: adds the multi-language worker feature flag', () => {
@@ -151,7 +160,12 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
     });
 
     it('rulesEngine: adds the multi-language worker feature flag', () => {
-      expect(generateLocalSettingsJson(projectPath, { projectType: ProjectType.rulesEngine })).toEqual({
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.rulesEngine,
+          customCodeTargetFramework: TargetFramework.NetFx,
+        })
+      ).toEqual({
         IsEncrypted: false,
         Values: {
           ...baseRootValues,

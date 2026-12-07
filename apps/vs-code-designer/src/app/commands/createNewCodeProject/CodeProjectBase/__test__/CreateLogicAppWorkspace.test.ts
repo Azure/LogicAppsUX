@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, type Mock } from 'vitest';
-import { WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import * as CreateLogicAppWorkspaceModule from '../CreateLogicAppWorkspace';
 import * as vscode from 'vscode';
 import * as fse from 'fs-extra';
@@ -765,7 +765,7 @@ describe('createLogicAppWorkspace', () => {
     functionFolderName: 'RulesFunctions',
     functionName: 'RulesFunction',
     functionNamespace: 'RulesNamespace',
-    targetFramework: 'net6.0',
+    targetFramework: TargetFramework.NetFx,
     packagePath: { fsPath: actualPath.join('test', 'package-rules.zip') } as vscode.Uri,
   } as any;
 
@@ -1364,6 +1364,7 @@ describe('createLocalConfigurationFiles', () => {
     logicAppName: 'TestLogicApp',
     logicAppType: ProjectType.rulesEngine,
     workflowName: 'TestWorkflow',
+    targetFramework: TargetFramework.NetFx,
   } as any;
 
   const mockContextCodeful: IWebviewProjectContext = {
