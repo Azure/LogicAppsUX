@@ -10,7 +10,9 @@ import {
   designTimeDirectoryName,
   extensionBundleId,
   hostFileName,
+  libDirectory,
   localSettingsFileName,
+  customDirectory,
   functionsInprocNet8Enabled,
   functionsInprocNet8EnabledTrue,
   workerRuntimeKey,
@@ -38,7 +40,7 @@ import {
 import { writeFormattedJson } from '../utils/fs';
 import { parseJson } from '../utils/parseJson';
 import { ProjectPackageType, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
-import { type ILocalSettingsJson, ProjectType } from '@microsoft/vscode-extension-logic-apps';
+import { type ILocalSettingsJson, ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as fse from 'fs-extra';
 import * as path from 'path';
@@ -159,11 +161,21 @@ export async function ensureLocalSettingsFile(
 
   const currentSettings: ILocalSettingsJson = await getLocalSettingsJson(context, projectPath);
   const currentValues = currentSettings.Values ?? {};
+  const hasPackagedCustomCodeArtifacts = await fse.pathExists(path.join(projectPath, libDirectory, customDirectory));
 
   const settingsToAdd: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(baselineValues)) {
-    if (currentValues[key] === undefined || (key === customCodeDotNetVersionSettingKey && currentValues[key] !== value)) {
+    const preserveExistingTargetFramework =
+      key === customCodeDotNetVersionSettingKey &&
+      detectedConfig.projectType === ProjectType.logicApp &&
+      detectedConfig.customCodeTargetFramework === undefined &&
+      hasPackagedCustomCodeArtifacts &&
+      (currentValues[key] === TargetFramework.Net8 || currentValues[key] === TargetFramework.Net10);
+    if (
+      currentValues[key] === undefined ||
+      (key === customCodeDotNetVersionSettingKey && currentValues[key] !== value && !preserveExistingTargetFramework)
+    ) {
       settingsToAdd[key] = value;
     }
   }

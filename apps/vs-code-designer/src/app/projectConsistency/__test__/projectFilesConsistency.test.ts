@@ -378,6 +378,30 @@ describe('projectFilesConsistency', () => {
       }
     );
 
+    it('preserves an imported Net 8 runtime setting when no linked custom-code project can be detected', async () => {
+      mockFiles({
+        [`${projectPath}/local.settings.json`]: '{}',
+        [`${projectPath}/lib/custom`]: '',
+      });
+      mockedGetLocalSettingsJson.mockResolvedValue({
+        IsEncrypted: false,
+        Values: {
+          APP_KIND: 'workflowapp',
+          FUNCTIONS_WORKER_RUNTIME: 'dotnet',
+          ProjectDirectoryPath: projectPath,
+          AzureWebJobsStorage: 'UseDevelopmentStorage=true',
+          FUNCTIONS_INPROC_NET8_ENABLED: '1',
+          WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net8,
+        },
+      });
+
+      const { changed } = await ensureLocalSettingsFile(context, projectPath, ProjectType.logicApp);
+
+      expect(changed).toBe(false);
+      expect(mockedAddOrUpdate).not.toHaveBeenCalled();
+    });
+
     it('updates ProjectDirectoryPath when it points to a stale path', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedFse.readdir.mockResolvedValue([]);
