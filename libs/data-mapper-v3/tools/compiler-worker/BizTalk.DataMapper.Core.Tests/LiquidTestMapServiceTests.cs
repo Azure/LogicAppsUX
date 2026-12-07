@@ -365,17 +365,53 @@ public sealed class LiquidTestMapServiceTests
     {
         var documents = new Dictionary<string, string>
         {
-            ["file:///C:/Schemas/legacy.json"] = """{"$schema":"http://json-schema.org/draft-04/schema#","type":"integer"}"""
+            ["file:///C:/Schemas/legacy.json"] = """{"$schema":"http://json-schema.org/draft-03/schema#","type":"integer"}"""
         };
         LiquidTestMapResult result = _service.TestMap(new(
             "true", "{}", """{"$ref":"legacy.json"}""", SourceSchemaBaseUri: "file:///C:/Schemas/root.json", SourceSchemaDocuments: documents));
 
         Assert.False(result.Success);
         Assert.Contains("Unsupported JSON Schema dialect", result.Error);
-        Assert.Contains("draft-04", result.Error);
+        Assert.Contains("draft-03", result.Error);
+    }
+
+    [Fact]
+    public void ValidatesDraft4SchemasIncludingBooleanExclusiveBoundsAndIds()
+    {
+        const string schema = """
+            {
+              "$schema": "http://json-schema.org/draft-04/schema#",
+              "id": "file:///C:/Schemas/root.json",
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "age": { "type": "integer", "minimum": 0, "exclusiveMinimum": true, "maximum": 10, "exclusiveMaximum": false },
+                "item": { "$ref": "item.json" }
+              },
+              "required": ["id"]
+            }
+            """;
+        var documents = new Dictionary<string, string>
+        {
+            ["file:///C:/Schemas/item.json"] = """{"type":"number","maximum":5,"exclusiveMaximum":true}"""
+        };
+        LiquidTestMapResult Test(string input) => _service.TestMap(new(
+            "{}", input, schema, SourceSchemaBaseUri: "file:///C:/Schemas/root.json", SourceSchemaDocuments: documents));
+
+        LiquidTestMapResult valid = Test("""{"id":"a","age":10,"item":4}""");
+        LiquidTestMapResult zeroAge = Test("""{"id":"a","age":0}""");
+        LiquidTestMapResult itemAtBound = Test("""{"id":"a","item":5}""");
+        LiquidTestMapResult missingId = Test("""{"age":1}""");
+
+        Assert.True(valid.Success, valid.Error);
+        Assert.False(zeroAge.Success);
+        Assert.False(itemAtBound.Success);
+        Assert.False(missingId.Success);
+        Assert.Contains("source schema", zeroAge.Error);
     }
 
     [Theory]
+    [InlineData("http://json-schema.org/draft-04/schema#")]
     [InlineData("http://json-schema.org/draft-06/schema#")]
     [InlineData("http://json-schema.org/draft-07/schema#")]
     [InlineData("https://json-schema.org/draft/2019-09/schema")]
@@ -495,7 +531,7 @@ public sealed class LiquidTestMapServiceTests
     public void ReportsMalformedOrUnsupportedSchemas()
     {
         LiquidTestMapResult malformed = _service.TestMap(new("{}", "{}", "{not-json}"));
-        LiquidTestMapResult unsupported = _service.TestMap(new("{}", "{}", """{"$schema":"http://json-schema.org/draft-04/schema#"}"""));
+        LiquidTestMapResult unsupported = _service.TestMap(new("{}", "{}", """{"$schema":"http://json-schema.org/draft-03/schema#"}"""));
         LiquidTestMapResult externalMetaSchema = _service.TestMap(new("{}", "{}", """{"$schema":"https://example.invalid/meta"}"""));
 
         Assert.False(malformed.Success);

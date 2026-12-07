@@ -34,9 +34,11 @@ and tags. It does not register `Json`, `JsonEscape`, or other custom filters,
 and disables Liquid includes. Constructs added only on newer DotLiquid master
 are not available. Templates must escape JSON strings themselves.
 
-Optional schemas are JSON text, not file paths. JSON Schema draft 6, draft 7,
-2019-09, and 2020-12 are supported; draft 4 is explicitly rejected because the
-validator does not support it. For each schema, the optional base URI is the
+Optional schemas are JSON text, not file paths. JSON Schema draft 4, draft 6,
+draft 7, 2019-09, and 2020-12 are supported. Draft 4 schemas are rewritten to
+equivalent draft 6 schemas before validation (`id` becomes `$id`, and boolean
+`exclusiveMaximum`/`exclusiveMinimum` become numeric bounds) because the
+validator has no draft 4 mode. For each schema, the optional base URI is the
 absolute `file:` URI of the main document; the corresponding documents map
 contains absolute `file:` URI keys and raw schema JSON values. The main schema
 is implicitly registered at its base URI. Relative references and fragments

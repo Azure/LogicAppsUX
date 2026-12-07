@@ -2,6 +2,7 @@ using System.Collections;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DotLiquid;
 using DotLiquid.FileSystems;
 using DotLiquid.NamingConventions;
@@ -40,6 +41,9 @@ public sealed class LiquidTestMapService
     private const int MaxSchemaUriBytes = 4096;
     private const int MaxDiagnostics = 20;
     private const int MaxDiagnosticCharacters = 600;
+
+    private const string Draft4Dialect = "http://json-schema.org/draft-04/schema";
+    private const string Draft6Dialect = "http://json-schema.org/draft-06/schema#";
 
     private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = 256 };
 
@@ -217,7 +221,7 @@ public sealed class LiquidTestMapService
         }
     }
 
-    private sealed record LoadedSchema(Uri BaseUri, JsonSchema Schema, JsonElement Root, string Text);
+    private sealed record LoadedSchema(Uri BaseUri, JsonSchema Schema, JsonElement Root, string Text, bool IsDraft4);
     private sealed record SchemaReference(string Value, Uri BaseUri);
     private sealed record SchemaResource(Uri Owner, JsonElement Root, Uri Scope, SpecVersion Version);
     private sealed record SchemaContext(Uri Owner, Uri Scope, SpecVersion Version);
@@ -238,7 +242,7 @@ public sealed class LiquidTestMapService
         try
         {
             Uri? mainUri = baseUri is null ? null : ReadDocumentUri(baseUri);
-            LoadedSchema main = LoadSchema(text, $"{schemaName} JSON schema", mainUri);
+            LoadedSchema main = LoadSchema(text, $"{schemaName} JSON schema", mainUri, inheritsDraft4: false);
             var schemas = new Dictionary<Uri, LoadedSchema> { [main.BaseUri] = main };
             if (documents is not null)
             {
@@ -253,7 +257,8 @@ public sealed class LiquidTestMapService
                         }
                         continue;
                     }
-                    schemas.Add(uri, LoadSchema(content, $"{schemaName} JSON schema document '{LimitMessage(documentUri)}'", uri));
+                    schemas.Add(uri, LoadSchema(
+                        content, $"{schemaName} JSON schema document '{LimitMessage(documentUri)}'", uri, main.IsDraft4));
                 }
             }
 
@@ -309,7 +314,7 @@ public sealed class LiquidTestMapService
         }
     }
 
-    private static LoadedSchema LoadSchema(string text, string description, Uri? baseUri)
+    private static LoadedSchema LoadSchema(string text, string description, Uri? baseUri, bool inheritsDraft4)
     {
         try
         {
@@ -319,13 +324,110 @@ public sealed class LiquidTestMapService
             {
                 throw new InvalidDataException($"{description} must be an object or boolean.");
             }
-            JsonSchema schema = JsonSchema.FromText(text, new JsonSerializerOptions { MaxDepth = 256 });
-            return new LoadedSchema(baseUri ?? schema.BaseUri, schema, root.Clone(), text);
+
+            // JsonSchema.Net has no draft-04 evaluator, so draft-04 documents are rewritten to equivalent draft-06 schemas.
+            JsonNode? node = JsonNode.Parse(text, documentOptions: DocumentOptions);
+            bool isDraft4 = IsDraft4Schema(node, inheritsDraft4);
+            string schemaText = UpgradeDraft4Schema(node, inheritsDraft4) ? node!.ToJsonString() : text;
+            using JsonDocument upgraded = JsonDocument.Parse(schemaText, DocumentOptions);
+            JsonSchema schema = JsonSchema.FromText(schemaText, new JsonSerializerOptions { MaxDepth = 256 });
+            return new LoadedSchema(baseUri ?? schema.BaseUri, schema, upgraded.RootElement.Clone(), text, isDraft4);
         }
         catch (JsonException exception)
         {
             throw new InvalidDataException(DescribeJsonError(description, text, exception), exception);
         }
+    }
+
+    private static readonly string[] SchemaMapKeywords =
+        ["properties", "patternProperties", "definitions", "$defs", "dependentSchemas", "dependencies"];
+
+    private static readonly string[] SchemaArrayKeywords = ["allOf", "anyOf", "oneOf", "prefixItems", "items"];
+
+    private static readonly string[] SubschemaKeywords =
+    [
+        "items", "additionalItems", "additionalProperties", "unevaluatedItems", "unevaluatedProperties", "contains",
+        "propertyNames", "not", "if", "then", "else", "contentSchema"
+    ];
+
+    private static bool IsDraft4Schema(JsonNode? schema, bool inherited)
+    {
+        if (schema is JsonObject obj && obj.TryGetPropertyValue("$schema", out JsonNode? value) &&
+            value is JsonValue dialectValue && dialectValue.TryGetValue(out string? dialect))
+        {
+            return string.Equals(dialect.EndsWith('#') ? dialect[..^1] : dialect, Draft4Dialect, StringComparison.Ordinal);
+        }
+        return inherited;
+    }
+
+    private static bool UpgradeDraft4Schema(JsonNode? node, bool inheritsDraft4)
+    {
+        if (node is not JsonObject schema)
+        {
+            return false;
+        }
+
+        bool isDraft4 = IsDraft4Schema(schema, inheritsDraft4);
+        bool changed = false;
+        if (isDraft4)
+        {
+            if (schema.ContainsKey("$schema"))
+            {
+                schema["$schema"] = Draft6Dialect;
+                changed = true;
+            }
+            if (schema["id"] is JsonValue id && id.TryGetValue(out string? _) && !schema.ContainsKey("$id"))
+            {
+                schema.Remove("id");
+                schema["$id"] = id;
+                changed = true;
+            }
+            changed |= UpgradeDraft4Bound(schema, "maximum", "exclusiveMaximum");
+            changed |= UpgradeDraft4Bound(schema, "minimum", "exclusiveMinimum");
+        }
+
+        var children = new List<JsonNode?>();
+        foreach (string keyword in SchemaMapKeywords)
+        {
+            if (schema[keyword] is JsonObject map)
+            {
+                children.AddRange(map.Select(entry => entry.Value));
+            }
+        }
+        foreach (string keyword in SchemaArrayKeywords)
+        {
+            if (schema[keyword] is JsonArray array)
+            {
+                children.AddRange(array);
+            }
+        }
+        foreach (string keyword in SubschemaKeywords)
+        {
+            if (schema[keyword] is JsonObject subschema)
+            {
+                children.Add(subschema);
+            }
+        }
+        foreach (JsonNode? child in children)
+        {
+            changed |= UpgradeDraft4Schema(child, isDraft4);
+        }
+        return changed;
+    }
+
+    private static bool UpgradeDraft4Bound(JsonObject schema, string boundKeyword, string exclusiveKeyword)
+    {
+        if (schema[exclusiveKeyword] is not JsonValue exclusive || !exclusive.TryGetValue(out bool isExclusive))
+        {
+            return false;
+        }
+        schema.Remove(exclusiveKeyword);
+        if (isExclusive && schema[boundKeyword] is JsonNode bound)
+        {
+            schema.Remove(boundKeyword);
+            schema[exclusiveKeyword] = bound;
+        }
+        return true;
     }
 
     private static Uri ReadDocumentUri(string text)
@@ -358,7 +460,7 @@ public sealed class LiquidTestMapService
             "https://json-schema.org/draft/2019-09/schema" => SpecVersion.Draft201909,
             "https://json-schema.org/draft/2020-12/schema" => SpecVersion.Draft202012,
             _ => throw new InvalidDataException(
-                $"Unsupported JSON Schema dialect '{LimitMessage(dialect)}'. External meta-schemas are disabled; use draft 6, 7, 2019-09, or 2020-12.")
+                $"Unsupported JSON Schema dialect '{LimitMessage(dialect)}'. External meta-schemas are disabled; use draft 4, 6, 7, 2019-09, or 2020-12.")
         };
     }
 

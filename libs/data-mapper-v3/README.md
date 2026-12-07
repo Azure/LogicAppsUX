@@ -101,8 +101,8 @@ or project `Schemas` folder; remote, missing, and escaping references are
 rejected. Importing an existing JSON BTM also brings its local schema dependencies;
 conflicting files are isolated in a new subfolder rather than overwritten.
 Dynamic references, anchors, nested identifiers, and external references with a
-base identifier are not supported. The test worker supports JSON Schema draft 6,
-draft 7, 2019-09, and 2020-12; unsupported constructs produce diagnostics.
+base identifier are not supported. The test worker supports JSON Schema draft 4,
+draft 6, draft 7, 2019-09, and 2020-12; unsupported constructs produce diagnostics.
 
 The schema root uses the saved BTM root name when present, otherwise the JSON
 Schema `title`, then the schema filename. Open objects may contain extra
