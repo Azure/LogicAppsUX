@@ -8,6 +8,7 @@ import {
   DesignTimeStartCancelledError,
   getDesignTimeProcessController,
   resetDesignTimeProcessControllers,
+  stopAllDesignTimeProcesses,
 } from '../designTimeProcessController';
 
 vi.mock('../../portReservation', () => ({
@@ -225,5 +226,29 @@ describe('DesignTimeProcessController', () => {
     expect(firstOperation).toHaveBeenCalledTimes(2);
     expect(secondOperation).toHaveBeenCalledTimes(1);
     expect(controller.process).toBe(secondChild);
+  });
+
+  it('stops every registered project through the controller registry', async () => {
+    const first = getDesignTimeProcessController('/workspace/first');
+    const second = getDesignTimeProcessController('/workspace/second');
+    const firstChild = createChild(20457);
+    const secondChild = createChild(20458);
+    vi.mocked(cp.spawn).mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
+    await first.start(async () => {
+      first.spawn('func', ['host', 'start'], '/workspace/first/workflow-designtime');
+    });
+    await second.start(async () => {
+      second.spawn('func', ['host', 'start'], '/workspace/second/workflow-designtime');
+    });
+    vi.spyOn(process, 'kill').mockImplementation((pid) => {
+      (pid === -20457 ? firstChild : secondChild).emit('exit', null, 'SIGKILL');
+      return true;
+    });
+
+    await stopAllDesignTimeProcesses();
+
+    expect(ext.designTimeInstances.size).toBe(0);
+    expect(process.kill).toHaveBeenCalledWith(-20457, 'SIGKILL');
+    expect(process.kill).toHaveBeenCalledWith(-20458, 'SIGKILL');
   });
 });

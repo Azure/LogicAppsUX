@@ -14,8 +14,18 @@ import { getExperimentalBundleRuntime } from '../../bundleFeed';
 import { ensureDesignTimeFiles, ensureProjectFiles } from '../../../projectConsistency/projectFilesConsistency';
 import { findChildProcess } from '../../../commands/pickFuncProcess';
 import { isProjectConsistencyCheckEnabled } from '../../vsCodeConfig/settings';
-import { startAllDesignTimeApis, startDesignTimeApi, startDesignTimeProcess, stopDesignTimeApi } from '../startDesignTimeApi';
-import { getDesignTimeProcessController, resetDesignTimeProcessControllers } from '../designTimeProcessController';
+import {
+  isDesignTimeUp,
+  startAllDesignTimeApis,
+  startDesignTimeApi,
+  startDesignTimeProcess,
+  stopDesignTimeApi,
+} from '../startDesignTimeApi';
+import {
+  DesignTimeStartCancelledError,
+  getDesignTimeProcessController,
+  resetDesignTimeProcessControllers,
+} from '../designTimeProcessController';
 
 const nativeFs = await vi.importActual<typeof import('node:fs')>('node:fs');
 const nativeOs = await vi.importActual<typeof import('node:os')>('node:os');
@@ -38,6 +48,38 @@ vi.mock('../../appSettings/localSettings', () => ({
   getLocalSettingsSchema: vi.fn(() => ({ Values: {} })),
   getLocalSettingsJson: vi.fn(() => ({ IsEncrypted: false, Values: {} })),
 }));
+
+describe('isDesignTimeUp', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('uses a bounded five-second request timeout', async () => {
+    const abortController = new AbortController();
+    vi.mocked(axios.get).mockResolvedValue({});
+
+    await expect(isDesignTimeUp('http://localhost:7071', abortController.signal)).resolves.toBe(true);
+
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:7071', {
+      signal: abortController.signal,
+      timeout: 5000,
+    });
+  });
+
+  it('treats a request timeout as not ready', async () => {
+    vi.mocked(axios.get).mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ECONNABORTED' }));
+
+    await expect(isDesignTimeUp('http://localhost:7071')).resolves.toBe(false);
+  });
+
+  it('surfaces stop cancellation instead of reporting not ready', async () => {
+    const abortController = new AbortController();
+    abortController.abort();
+    vi.mocked(axios.get).mockRejectedValue(new Error('canceled'));
+
+    await expect(isDesignTimeUp('http://localhost:7071', abortController.signal)).rejects.toBeInstanceOf(DesignTimeStartCancelledError);
+  });
+});
 
 vi.mock('../../../projectConsistency/projectFilesConsistency', () => ({
   ensureLocalSettingsFile: vi.fn(),

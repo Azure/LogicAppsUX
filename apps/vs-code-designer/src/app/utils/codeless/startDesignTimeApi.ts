@@ -47,12 +47,14 @@ import {
 import { warnIfJdbcJavaRuntimeMissing } from '../java/jdbcConnector';
 import {
   DesignTimeStartCancelledError,
-  getDesignTimeControllerProjectPaths,
   getDesignTimeProcessController,
   type DesignTimeProcessController,
 } from './designTimeProcessController';
 
 const maxValidationRestarts = 3;
+const designTimeHealthRequestTimeoutMs = 5000;
+
+export { stopAllDesignTimeProcesses as stopAllDesignTimeApis } from './designTimeProcessController';
 
 function isFailingHealthCheckLogLine(line: string): boolean {
   const normalizedLine = line.toLowerCase();
@@ -449,7 +451,7 @@ export async function waitForDesignTimeStartUp(
 
 export async function isDesignTimeUp(url: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    await axios.get(url, { signal, timeout: 1000 });
+    await axios.get(url, { signal, timeout: designTimeHealthRequestTimeoutMs });
     return Promise.resolve(true);
   } catch {
     if (signal?.aborted) {
@@ -522,10 +524,6 @@ export function startDesignTimeProcess(
   });
   stderr?.on('end', () => appendStderr?.flush());
   stderr?.on('close', () => appendStderr?.flush());
-}
-
-export async function stopAllDesignTimeApis(): Promise<void> {
-  await Promise.allSettled(getDesignTimeControllerProjectPaths().map((projectPath) => stopDesignTimeApi(projectPath)));
 }
 
 export async function stopDesignTimeApi(projectPath: string): Promise<void> {

@@ -240,6 +240,8 @@ export class DesignTimeProcessController {
   }
 }
 
+// Keep the registry private so all lifecycle mutation flows through this
+// module's controller API instead of becoming shared mutable extension state.
 const designTimeControllers = new Map<string, DesignTimeProcessController>();
 
 export function getDesignTimeProcessController(projectPath: string): DesignTimeProcessController {
@@ -251,8 +253,12 @@ export function getDesignTimeProcessController(projectPath: string): DesignTimeP
   return controller;
 }
 
-export function getDesignTimeControllerProjectPaths(): string[] {
+function getDesignTimeControllerProjectPaths(): string[] {
   return [...new Set([...designTimeControllers.keys(), ...ext.designTimeInstances.keys()])];
+}
+
+export async function stopAllDesignTimeProcesses(): Promise<void> {
+  await Promise.allSettled(getDesignTimeControllerProjectPaths().map((projectPath) => getDesignTimeProcessController(projectPath).stop()));
 }
 
 export function resetDesignTimeProcessControllers(): void {
