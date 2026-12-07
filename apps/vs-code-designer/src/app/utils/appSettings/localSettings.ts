@@ -65,9 +65,10 @@ export async function addOrUpdateLocalAppSettings(
 /**
  * Adds/updates the `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` app setting in the Logic App's local.settings.json
  * so the runtime knows which .NET version to use to resolve custom code assemblies. New regular Logic App
- * projects default to .NET 10 regardless of a framework selection. Custom-code projects use their selected
- * .NET 8 (`net8`) or .NET 10 (`net10.0`) framework. Existing regular projects, rules engine, codeful,
- * and custom-code projects targeting other frameworks (e.g. .NET Framework) are unchanged.
+ * and codeful projects default to .NET 10 regardless of a framework selection (the codeful template targets
+ * `net10.0`). Custom-code projects use their selected .NET 8 (`net8`) or .NET 10 (`net10.0`) framework.
+ * Existing regular and codeful projects, rules engine, and custom-code projects targeting other frameworks
+ * (e.g. .NET Framework) are unchanged.
  * Reuses {@link addOrUpdateLocalAppSettings} so unrelated existing settings and encrypted-settings behavior
  * are preserved.
  * @param {IActionContext} context - Command context.
@@ -84,7 +85,7 @@ export async function addCustomCodeDotNetVersionSetting(
   isNewProject = false
 ): Promise<void> {
   let customCodeDotNetVersion: TargetFramework;
-  if (projectType === ProjectType.logicApp && isNewProject) {
+  if ((projectType === ProjectType.logicApp || projectType === ProjectType.codeful) && isNewProject) {
     customCodeDotNetVersion = TargetFramework.Net10;
   } else if (
     projectType === ProjectType.customCode &&
