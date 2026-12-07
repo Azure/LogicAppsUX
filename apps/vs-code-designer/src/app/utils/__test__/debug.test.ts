@@ -4,8 +4,11 @@ import { ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-
 import { ext } from '../../../extensionVariables';
 import * as vscode from 'vscode';
 
+const debugActivationTimeoutMs = 30_000;
+
 describe('debug', () => {
   afterEach(() => {
+    vi.useRealTimers();
     setDebugActivationReady(Promise.resolve());
     vi.restoreAllMocks();
   });
@@ -46,6 +49,23 @@ describe('debug', () => {
       await expect(
         logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any)
       ).rejects.toThrow('activation failed');
+
+      expect(executeCommand).not.toHaveBeenCalled();
+    });
+
+    it('fails when debug activation does not finish before the configured timeout', async () => {
+      vi.useFakeTimers();
+      setDebugActivationReady(new Promise<void>(() => {}));
+      (ext as any).outputChannel = { appendLog: vi.fn() };
+      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
+
+      const resolvePromise = logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any);
+      const rejection = expect(resolvePromise).rejects.toThrow(
+        `Logic Apps debug prerequisites did not finish within ${debugActivationTimeoutMs / 1000} seconds.`
+      );
+
+      await vi.advanceTimersByTimeAsync(debugActivationTimeoutMs);
+      await rejection;
 
       expect(executeCommand).not.toHaveBeenCalled();
     });

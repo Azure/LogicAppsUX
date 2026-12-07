@@ -12,9 +12,37 @@ import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
 
 let debugActivationReady: Promise<void> = Promise.resolve();
+const debugActivationTimeoutMs = 30_000;
 
 export function setDebugActivationReady(promise: Promise<void>): void {
   debugActivationReady = promise;
+}
+
+async function waitForDebugActivation(): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    await Promise.race([
+      debugActivationReady,
+      new Promise<void>((_, reject) => {
+        timeout = setTimeout(() => {
+          reject(
+            new Error(
+              localize(
+                'debugActivationTimeout',
+                'Logic Apps debug prerequisites did not finish within {0} seconds.',
+                debugActivationTimeoutMs / 1000
+              )
+            )
+          );
+        }, debugActivationTimeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
 }
 
 export const logicAppDebugConfigProvider: DebugConfigurationProvider = {
@@ -36,17 +64,12 @@ export const logicAppDebugConfigProvider: DebugConfigurationProvider = {
     );
 
     try {
-      await debugActivationReady;
+      await waitForDebugActivation();
       await vscode.commands.executeCommand(extensionCommand.debugLogicApp, debugConfig, folder);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       ext.outputChannel?.appendLog(
-        localize(
-          'resolveDebugConfigurationFailed',
-          'Logic app debug configuration "{0}" failed. Error: {3}',
-          debugConfigName,
-          errorMessage
-        )
+        localize('resolveDebugConfigurationFailed', 'Logic app debug configuration "{0}" failed. Error: {3}', debugConfigName, errorMessage)
       );
       throw error;
     }
