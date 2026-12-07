@@ -165,22 +165,25 @@ describe('funcHostTask', () => {
         processId: 1234,
         runtimeInstanceId: expect.any(String),
       });
+    });
 
-      describe('getRunningFuncTaskForProject', () => {
-        it('returns only the runtime registered for the requested project', () => {
-          const taskInfo = {
-            processId: 1234,
-            startTime: 1000,
-            projectPath: 'D:\\test\\logicapp',
-            port: 7071,
-            runtimeInstanceId: 'runtime-instance-id',
-          };
-          runningFuncTaskMap.set(workspaceFolder, taskInfo);
+    it('returns only the runtime registered for the requested project', () => {
+      const taskInfo = {
+        processId: 1234,
+        startTime: 1000,
+        projectPath: 'D:\\test\\logicapp',
+        port: 7071,
+        runtimeInstanceId: 'runtime-instance-id',
+      };
+      runningFuncTaskMap.set(workspaceFolder, taskInfo);
 
-          expect(getRunningFuncTaskForProject('d:\\test\\logicapp')).toBe(taskInfo);
-          expect(getRunningFuncTaskForProject('D:\\test\\other')).toBeUndefined();
-        });
-      });
+      expect(getRunningFuncTaskForProject('D:\\test\\logicapp')).toBe(taskInfo);
+      if (process.platform === 'win32') {
+        expect(getRunningFuncTaskForProject('d:\\test\\logicapp')).toBe(taskInfo);
+      } else {
+        expect(getRunningFuncTaskForProject('d:\\test\\logicapp')).toBeUndefined();
+      }
+      expect(getRunningFuncTaskForProject('D:\\test\\other')).toBeUndefined();
     });
 
     it('clears the cached workflow runtime port when a func host task ends', async () => {
