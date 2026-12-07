@@ -229,8 +229,9 @@ describe('Learning Path shared inline C# scripts: cases072 and084', () => {
     const output = transform(compiled(payload), orderInput(payload.sourceSchema!.targetNamespace!, inputDate));
     expect(output.localName).toBe('SAPOrder');
     expect(output.namespaceURI).toBe(payload.targetSchema!.targetNamespace);
-    expect(text(output, 'OrderDate', payload.targetSchema!.targetNamespace)).toBe(expectedDate);
-    expect(text(output, 'EstimatedDeliveryDate', payload.targetSchema!.targetNamespace).trim()).not.toBe('');
+    // SAPOrder.xsd qualifies the global root but not the locally declared date elements.
+    expect(text(output, 'OrderDate', '')).toBe(expectedDate);
+    expect(text(output, 'EstimatedDeliveryDate', '').trim()).not.toBe('');
   });
 
   testTransform('case072 executes the zero-argument overload with a current-date-compatible result', async () => {

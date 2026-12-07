@@ -24,8 +24,8 @@ vi.mock('vscode', async () => {
   return {
     ...base,
     ViewColumn: { Beside: 2 },
-    window: { ...base.window, showTextDocument: vi.fn() },
-    workspace: { ...base.workspace, openTextDocument: vi.fn() },
+    window: { ...base.window, showTextDocument: vi.fn(), tabGroups: { all: [] } },
+    workspace: { ...base.workspace, openTextDocument: vi.fn(), textDocuments: [] },
   };
 });
 

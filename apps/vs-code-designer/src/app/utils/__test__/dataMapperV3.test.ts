@@ -28,6 +28,10 @@ vi.mock('btm-data-mapper/embedded', () => ({
 
 vi.mock('fs-extra', () => ({ pathExists: vi.fn().mockResolvedValue(true) }));
 
+vi.mock('../legacyDataMapperMigrationDialog', () => ({
+  migrateLegacyDataMapperProjects: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('vscode', () => {
   const file = (filePath: string) => ({
     scheme: 'file',
@@ -46,6 +50,7 @@ vi.mock('vscode', () => {
     window: { showErrorMessage: vi.fn(), showWarningMessage: vi.fn() },
     workspace: {
       onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
+      onDidGrantWorkspaceTrust: vi.fn(() => ({ dispose: vi.fn() })),
       createFileSystemWatcher: vi.fn(() => ({
         onDidCreate: vi.fn(() => ({ dispose: vi.fn() })),
         onDidChange: vi.fn(() => ({ dispose: vi.fn() })),

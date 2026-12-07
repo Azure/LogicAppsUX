@@ -20,9 +20,10 @@ vi.mock('vscode', async () => {
   return {
     ...base,
     ViewColumn: { Beside: 2 },
-    window: { ...base.window, showTextDocument: vi.fn() },
+    window: { ...base.window, showTextDocument: vi.fn(), tabGroups: { all: [] } },
     workspace: {
       ...base.workspace,
+      textDocuments: [],
       openTextDocument: vi.fn(),
       onDidChangeTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
     },
@@ -213,10 +214,23 @@ describe('map compilation and Test Map logging', () => {
 
   test.each([
     ['text', ''],
-    ['xml', '<?xml version="1.0"?><root> preserve <b>mixed</b> content </root>'],
+    [
+      'xml',
+      '<root><child><value>hello</value></child><next/></root>',
+      '<root>\n  <child>\n    <value>hello</value>\n  </child>\n  <next/>\n</root>',
+    ],
+    [
+      'xml',
+      '<?xml version="1.0" encoding="utf-8"?><TutorialOutput><Name>name 0</Name></TutorialOutput>',
+      '<?xml version="1.0" encoding="utf-8"?>\n<TutorialOutput>\n  <Name>name 0</Name>\n</TutorialOutput>',
+    ],
+    ['xml', '<root> preserve <b>mixed</b> content </root>'],
+    ['xml', '<root><value>   </value></root>'],
+    ['xml', '<root><value>  first\nsecond  </value></root>'],
+    ['xml', '<root xml:space="preserve"><a/><b/></root>'],
     ['text', '  text with < and &\r\n'],
     ['html', '<!DOCTYPE html><html><body><br><input disabled></body></html>'],
-  ])('preserves serialized %s output when saving and reporting success', async (method, outputXml) => {
+  ])('formats saved %s output and preview while preserving sensitive content', async (method, outputXml, expectedOutput = outputXml) => {
     const host = await setup();
     const xslt = `<x:stylesheet xmlns:x="http://www.w3.org/1999/XSL/Transform" version="1.0"><x:output method="${method}"/><x:template match="/"/></x:stylesheet>`;
     host.worker.compileMap.mockResolvedValue({ success: true, errors: [], warnings: [], xslt });
@@ -226,12 +240,12 @@ describe('map compilation and Test Map logging', () => {
 
     await host.submit({ type: 'testMapWithInput', data: { map: host.map, inputXml: '<Root/>' } });
 
-    expect(fs.writeFileSync).toHaveBeenCalledWith(expect.stringMatching(/_output\.xml$/), outputXml, 'utf-8');
+    expect(fs.writeFileSync).toHaveBeenCalledWith(expect.stringMatching(/_output\.xml$/), expectedOutput, 'utf-8');
     expect(vscode.window.showTextDocument).toHaveBeenCalledOnce();
     expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(expect.stringContaining('Test Map succeeded'));
     expect(host.postMessage).toHaveBeenLastCalledWith({
       type: 'testMapResult',
-      data: { output: expect.stringContaining(outputXml) },
+      data: { output: expect.stringContaining(`${'─'.repeat(50)}\n${expectedOutput}`) },
     });
   });
 
@@ -266,11 +280,11 @@ describe('map compilation and Test Map logging', () => {
 
     await host.submit({ type: 'testMapWithInput', data: { map: host.map, inputXml: '<Root/>' } });
 
-    const outputXml = `<?xml version="1.0" encoding="utf-8"?>${content}`;
+    const outputXml = `<?xml version="1.0" encoding="utf-8"?>\n${content}`;
     expect(fs.writeFileSync).toHaveBeenCalledWith(expect.stringMatching(/_output\.xml$/), outputXml, 'utf-8');
     expect(host.postMessage).toHaveBeenLastCalledWith({
       type: 'testMapResult',
-      data: { output: expect.stringContaining(outputXml) },
+      data: { output: expect.stringContaining(`<?xml version="1.0" encoding="utf-8"?>\n${content}`) },
     });
   });
 

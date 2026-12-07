@@ -155,32 +155,37 @@ describe('embedded mapper source integration', () => {
     );
   });
 
-  it.each([undefined, 'Keep Existing', 'Overwrite'])('preserves schema conflict safeguards for host import: %s', async (choice) => {
+  it.each([
+    { suffixOccupied: false, importedName: 'Shared_Imported.xsd' },
+    { suffixOccupied: true, importedName: 'Shared_Imported(1).xsd' },
+  ])('preserves conflicting schemas and rewrites BTM dependencies to $importedName', async ({ suffixOccupied, importedName }) => {
     const source = await createImportSource();
     const root = vscode.Uri.file(path.join(tempDir, 'Maps'));
     await createWorkspaceMapperProject(root, 'map');
-    const existing = path.join(root.fsPath, 'Schemas', 'Shared.xsd');
+    const schemas = path.join(root.fsPath, 'Schemas');
+    const existing = path.join(schemas, 'Shared.xsd');
+    const suffixed = path.join(schemas, 'Shared_Imported.xsd');
     await fs.writeFile(existing, 'existing schema');
+    if (suffixOccupied) {
+      await fs.writeFile(suffixed, 'another existing schema');
+    }
     vi.mocked(vscode.window.showOpenDialog).mockResolvedValueOnce([source]);
-    vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce(choice);
     const changed = vi.fn();
 
     await importExistingMap(root, changed, importContext(), hostOptions);
 
-    expect(await fs.readFile(existing, 'utf8')).toBe(
-      choice === 'Overwrite'
-        ? await fs.readFile(path.join(path.dirname(source.fsPath), 'Schemas', 'Shared.xsd'), 'utf8')
-        : 'existing schema'
-    );
-    if (choice) {
-      expect(changed).toHaveBeenCalledOnce();
-      expect(await fs.readFile(path.join(root.fsPath, 'Imported.btm'), 'utf8')).toContain('Schemas/Source.xsd');
-    } else {
-      expect(changed).not.toHaveBeenCalled();
-      expect(await fs.readdir(root.fsPath)).not.toContain('Imported.btm');
-      expect(await fs.readdir(path.join(root.fsPath, 'Schemas'))).toEqual(['Shared.xsd']);
-      expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+    expect(await fs.readFile(existing, 'utf8')).toBe('existing schema');
+    if (suffixOccupied) {
+      expect(await fs.readFile(suffixed, 'utf8')).toBe('another existing schema');
     }
+    expect(await fs.readFile(path.join(schemas, importedName), 'utf8')).toBe(
+      await fs.readFile(path.join(path.dirname(source.fsPath), 'Schemas', 'Shared.xsd'), 'utf8')
+    );
+    expect(await fs.readFile(path.join(schemas, 'Source.xsd'), 'utf8')).toContain(`schemaLocation="${importedName}"`);
+    const imported = new BtmSerializer().deserialize(await fs.readFile(path.join(root.fsPath, 'Imported.btm'), 'utf8'));
+    expect(imported.sourceSchema.location).toBe('Schemas/Source.xsd');
+    expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledOnce();
   });
 
   it('rejects LML selection even if a dialog bypasses the BTM filter', async () => {

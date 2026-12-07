@@ -40,9 +40,8 @@ import {
 import { errorCategory, getDataMapperLogger } from './logger';
 import { SCHEMA_BROWSE_DIRECTORY_KEY, getSelectedFileDirectory, resolveBrowseDirectory } from './browseLocation';
 import { copySchemaWithDependencies, getXsltOutputUri, listWorkspaceSchemas, schemasFolderName } from './workspaceStructure';
-import { validateTestMapOutput } from './testMapOutput';
+import { formatTestMapXmlOutput, validateTestMapOutput } from './testMapOutput';
 import { prepareTutorialSchemas } from './tutorialProvisioning';
-import formatXml from 'xml-formatter';
 
 export class MapEditorProvider implements vscode.CustomTextEditorProvider {
   public static readonly viewType = 'biztalkDataMapper.mapEditor';
@@ -858,15 +857,11 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 testMessages.push('✓ Transform completed');
               }
 
+              let outputMethod: ReturnType<typeof validateTestMapOutput>;
               try {
-                const outputMethod = validateTestMapOutput(compileResult.xslt, outputXml);
+                outputMethod = validateTestMapOutput(compileResult.xslt, outputXml);
                 if (outputMethod === 'xml') {
-                  outputXml = formatXml(this.normalizeXmlForUtf8(outputXml), {
-                    indentation: '  ',
-                    collapseContent: true,
-                    lineSeparator: '\n',
-                    throwOnFailure: false,
-                  });
+                  outputXml = this.normalizeXmlForUtf8(outputXml);
                 }
                 this.logger.info(`${operation}: ${outputMethod} output validation completed.`);
                 testMessages.push(
@@ -879,6 +874,14 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                   data: { output: '', error: `${testMessages.join('\n')}\n\n✗ Output validation failed:\n${validationError.message}` },
                 });
                 break;
+              }
+
+              if (outputMethod === 'xml') {
+                try {
+                  outputXml = formatTestMapXmlOutput(outputXml);
+                } catch (error) {
+                  this.logger.warn(`${operation}: could not format the XML output (${errorCategory(error)}); preserving original output.`);
+                }
               }
 
               // Step 5: Save output.xml

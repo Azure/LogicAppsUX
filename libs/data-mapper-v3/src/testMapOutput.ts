@@ -1,6 +1,29 @@
 import { SaxesParser } from 'saxes';
+import formatXml from 'xml-formatter';
 
 type OutputMethod = 'xml' | 'html' | 'text';
+
+export function formatTestMapXmlOutput(output: string): string {
+  let hasSensitiveText = false;
+  const formatted = formatXml(output, {
+    indentation: '  ',
+    collapseContent: true,
+    lineSeparator: '\n',
+    filter: (node) => {
+      // The formatter can trim whitespace-only and multiline text nodes.
+      if (
+        node.type === 'Text' &&
+        'content' in node &&
+        typeof node.content === 'string' &&
+        (!node.content.trim() || /[\r\n]/.test(node.content))
+      ) {
+        hasSensitiveText = true;
+      }
+      return true;
+    },
+  });
+  return hasSensitiveText ? output : formatted;
+}
 
 export function validateTestMapOutput(xslt: string, output: string): OutputMethod {
   let declaredMethod: string | undefined;

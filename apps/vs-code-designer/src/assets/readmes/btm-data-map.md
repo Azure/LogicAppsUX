@@ -398,7 +398,7 @@ Choose **Test Map** on the main toolbar or in the bottom panel. The current map 
 
 Compilation or transformation failure leaves an error to inspect and does not establish a successful map. Correct the reported problem and rerun. On success, inspect **Test Output** and the generated document, normally `__generated/<map-name>_output.xml`.
 
-XML output is formatted for readability; text and HTML outputs retain their format. Repeated runs refresh the same generated document and reuse its editor tab. Save or discard unsaved edits in a previous output document before rerunning. The output is not automatically validated against the target XSD: compare it with expected results and validate it separately when your workflow requires schema conformance.
+**Test Output** and the generated file indent XML for readability when possible, while preserving whitespace-sensitive content. Text and HTML outputs remain unchanged. Repeated runs refresh the same generated document and reuse its editor tab. Save or discard unsaved edits in a previous output document before rerunning. The output is not automatically validated against the target XSD: compare it with expected results and validate it separately when your workflow requires schema conformance.
 
 ## Publish
 
