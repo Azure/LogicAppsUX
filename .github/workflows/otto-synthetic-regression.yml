@@ -1,0 +1,49 @@
+name: Otto Synthetic Regression Pilot
+
+on:
+  pull_request:
+    branches:
+      - otto-synthetic-regression-baseline
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Otto synthetic regression ${{ matrix.phase }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [RED, GREEN]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # pull_request runs the merge workflow. Otto must independently verify its approved
+      # bytes and bind both native jobs to this run; the diagnostic alone is not proof.
+      - name: Run base-commit verifier
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PHASE: ${{ matrix.phase }}
+        run: |
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ "$(git --no-replace-objects cat-file -t "$BASE_SHA" 2>/dev/null)" != commit ]]; then
+            echo 'Otto verifier: invalid event base commit' >&2
+            exit 1
+          fi
+
+          verifier_path=.github/otto-synthetic-regression/verify.py
+          if [[ "$(git --no-replace-objects ls-tree --format='%(objectmode) %(objecttype)' "$BASE_SHA" -- "$verifier_path")" != '100644 blob' ]]; then
+            echo 'Otto verifier: expected a regular base verifier' >&2
+            exit 1
+          fi
+
+          verifier="$(mktemp "$RUNNER_TEMP/otto-synthetic-regression.XXXXXXXX")"
+          trap 'rm -f -- "$verifier"' EXIT
+          git --no-replace-objects cat-file blob "$BASE_SHA:$verifier_path" > "$verifier"
+          python3 -I "$verifier" "$PHASE"
