@@ -69,7 +69,7 @@ export const logicAppDebugConfigProvider: DebugConfigurationProvider = {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       ext.outputChannel?.appendLog(
-        localize('resolveDebugConfigurationFailed', 'Logic app debug configuration "{0}" failed. Error: {3}', debugConfigName, errorMessage)
+        localize('resolveDebugConfigurationFailed', 'Logic app debug configuration "{0}" failed. Error: {1}', debugConfigName, errorMessage)
       );
       throw error;
     }
