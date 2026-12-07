@@ -24,6 +24,7 @@ import { Add16Regular, ArrowDown16Regular, ArrowUp16Regular, Dismiss16Regular } 
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getVsCodeFluentTheme, useTypographyStyles } from '../fluentTheme';
+import { JsonLoopOptions, type JsonLoopOptionsValue, toJsonLoopOptions, validJsonLoopCount } from './JsonLoopOptions';
 
 export interface FunctoidConfigInput {
   isConstant: boolean;
@@ -52,12 +53,15 @@ export interface FunctoidConfigViewModel {
   inputs: FunctoidConfigInput[];
   label: string;
   comments: string;
+  loopOptions?: JsonLoopOptionsValue;
+  liquidPreview?: { fragment?: string };
 }
 
 export interface FunctoidConfigResult {
   inputs: FunctoidConfigResultInput[];
   label: string;
   comments: string;
+  loopOptions?: JsonLoopOptionsValue;
 }
 
 export interface FunctoidConfigCallbacks {
@@ -179,6 +183,16 @@ const useStyles = makeStyles({
     paddingTop: tokens.spacingVerticalM,
   },
   actions: { flexShrink: 0 },
+  preview: {
+    margin: 0,
+    maxHeight: '100px',
+    overflow: 'auto',
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+    fontFamily: tokens.fontFamilyMonospace,
+    backgroundColor: tokens.colorNeutralBackground2,
+    padding: tokens.spacingHorizontalS,
+  },
 });
 
 function expectedInputsText(minInputs: number, maxInputs: number): string {
@@ -199,9 +213,32 @@ function FunctoidConfigDialogView({ model, onSave, onCancel }: FunctoidConfigDia
   const [inputs, setInputs] = useState<FunctoidConfigInput[]>(() => model.inputs.map((input) => ({ ...input })));
   const [label, setLabel] = useState(model.label);
   const [comments, setComments] = useState(model.comments);
+  const [loopOptions, setLoopOptions] = useState(() => ({
+    reverse: model.loopOptions?.reverse ?? false,
+    skip: model.loopOptions?.skip?.toString() ?? '',
+    take: model.loopOptions?.take?.toString() ?? '',
+  }));
+  const [loopChanged, setLoopChanged] = useState(false);
 
-  const isValid = inputs.length >= model.minInputs && inputs.length <= model.maxInputs;
+  const isValid =
+    inputs.length >= model.minInputs &&
+    inputs.length <= model.maxInputs &&
+    (!model.loopOptions || (validJsonLoopCount(loopOptions.skip) && validJsonLoopCount(loopOptions.take)));
   const expected = expectedInputsText(model.minInputs, model.maxInputs);
+  const previewDraftChanged =
+    JSON.stringify(inputs.map(({ isConstant, value, defaultValue, sourceLabel }) => ({ isConstant, value, defaultValue, sourceLabel }))) !==
+      JSON.stringify(
+        model.inputs.map(({ isConstant, value, defaultValue, sourceLabel }) => ({ isConstant, value, defaultValue, sourceLabel }))
+      ) ||
+    label !== model.label ||
+    comments !== model.comments ||
+    (model.loopOptions &&
+      JSON.stringify(loopOptions) !==
+        JSON.stringify({
+          reverse: model.loopOptions.reverse ?? false,
+          skip: model.loopOptions.skip?.toString() ?? '',
+          take: model.loopOptions.take?.toString() ?? '',
+        }));
 
   const updateInput = (index: number, patch: Partial<FunctoidConfigInput>): void => {
     setInputs((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)));
@@ -242,6 +279,7 @@ function FunctoidConfigDialogView({ model, onSave, onCancel }: FunctoidConfigDia
       })),
       label,
       comments,
+      ...(model.loopOptions && loopChanged ? { loopOptions: toJsonLoopOptions(loopOptions) } : {}),
     });
   };
 
@@ -265,6 +303,19 @@ function FunctoidConfigDialogView({ model, onSave, onCancel }: FunctoidConfigDia
               <div className={styles.descriptionBlock}>
                 <div className={`config-label ${styles.heading}`}>Description</div>
                 <div className={`${styles.description} ${typographyStyles.base}`}>{model.description}</div>
+                {model.liquidPreview && (
+                  <Field label="Liquid preview" hint="Generated computation fragment; not a standalone template.">
+                    {previewDraftChanged ? (
+                      <div>Save changes and compile again to refresh the preview.</div>
+                    ) : model.liquidPreview.fragment ? (
+                      <pre className={styles.preview} role="document" aria-label="Liquid computation preview" tabIndex={0}>
+                        {model.liquidPreview.fragment}
+                      </pre>
+                    ) : (
+                      <div>No unambiguous generated fragment is available. Compile the current map to update the preview.</div>
+                    )}
+                  </Field>
+                )}
               </div>
               <TabList
                 className={`functoid-dialog-tabs ${styles.tabs}`}
@@ -284,6 +335,15 @@ function FunctoidConfigDialogView({ model, onSave, onCancel }: FunctoidConfigDia
               </TabList>
               {activeTab === 'inputs' && (
                 <div data-functoid-panel="inputs" className={`${styles.tabPanel} ${styles.inputTabPanel}`}>
+                  {model.loopOptions && (
+                    <JsonLoopOptions
+                      value={loopOptions}
+                      onChange={(value) => {
+                        setLoopOptions(value);
+                        setLoopChanged(true);
+                      }}
+                    />
+                  )}
                   <div className={styles.toolbar}>
                     <div>
                       <div className={`functoid-ordered-inputs-heading ${styles.heading}`}>Ordered inputs</div>
@@ -479,6 +539,14 @@ export class FunctoidConfigDialog extends HTMLElement {
     this.reactRoot = null;
     this.model = null;
     this.callbacks = null;
+  }
+
+  public setLiquidPreview(fragment?: string): void {
+    if (!this.model?.liquidPreview) {
+      return;
+    }
+    this.model = { ...this.model, liquidPreview: { fragment } };
+    this.renderReact();
   }
 
   private renderReact(): void {

@@ -1,6 +1,7 @@
 import type { MapDocument } from '../model/mapModel';
 import type { SchemaNode, SchemaTree } from '../model/schemaModel';
 import type { FunctoidSummary } from '../protocol/mapEditorProtocol';
+import { FunctoidRegistry } from '../functoids/functoidRegistry';
 import { layoutMapPage } from './mapLayout';
 import { SchemaPathResolver, linkSchemaPath } from '../schema/schemaPathResolver';
 
@@ -50,6 +51,16 @@ export interface MapPromptContextFile {
 const allowedRoots = new Set(['name', 'pages', 'options', 'targetValues']);
 const forbiddenSegments = new Set(['__proto__', 'prototype', 'constructor']);
 
+function isLiquidOnlyFunctoid(functoid: FunctoidSummary): boolean {
+  return functoid.liquidOnly === true || FunctoidRegistry.getInstance().getFunctoid(functoid.id)?.liquidOnly === true;
+}
+
+function isJsonSchema(reference: MapDocument['sourceSchema'], tree?: SchemaTree): boolean {
+  return tree
+    ? tree.sourceFormat === 'jsonSchema'
+    : reference.format === 'jsonSchema' || (reference.format !== 'xsd' && reference.location.toLowerCase().endsWith('.json'));
+}
+
 const layoutInstructions = `- For arranging, decluttering, or cleaning up functoid positions, use the compact layout operation instead of emitting individual x/y replacements or replacing whole pages.
 - {"op":"layout","path":"/pages"} arranges EVERY page in the map, including inactive pages.
 - {"op":"layout","path":"/pages/0"} arranges only page index 0. Use the appropriate index for a named page or the active page for "this page".
@@ -91,18 +102,23 @@ export function createMapPrompt(
 ): string {
   const sourcePaths = flattenSchema(sourceSchema);
   const targetPaths = flattenSchema(targetSchema);
-  const functoidCatalog = functoids.map((f) => ({
-    id: f.id,
-    name: f.name,
-    category: f.category,
-    description: f.description,
-    tooltip: f.tooltip,
-    minInputs: f.minInputs,
-    maxInputs: f.maxInputs,
-    hasOutput: f.hasOutput,
-  }));
+  const isJsonMap = isJsonSchema(map.sourceSchema, sourceSchema) && isJsonSchema(map.targetSchema, targetSchema);
+  const functoidCatalog = functoids
+    .filter((f) => isJsonMap || !isLiquidOnlyFunctoid(f))
+    .map((f) => ({
+      id: f.id,
+      name: f.name,
+      category: f.category,
+      description: f.description,
+      tooltip: f.tooltip,
+      minInputs: f.minInputs,
+      maxInputs: f.maxInputs,
+      hasOutput: f.hasOutput,
+      ...(isLiquidOnlyFunctoid(f) ? { liquidOnly: true } : {}),
+      ...(f.liquidSupport ? { liquidSupport: f.liquidSupport } : {}),
+    }));
 
-  return `You are the Logic App Data Mapper Agent. You specialize in BizTalk-compatible .btm graph editing, functoid wiring, schema paths, and mapper pages.
+  return `You are the Logic App Data Mapper Agent. You specialize in Logic Apps .btm graph editing, functoid wiring, schema paths, and mapper pages.
 
 Return only one JSON object with this shape:
 {"summary":"short description","patches":[{"op":"add|remove|replace|move|layout","path":"/JSON/pointer","value":null,"from":"/JSON/pointer"}]}
@@ -118,6 +134,7 @@ ${layoutInstructions}
 - Schema-node link endpoints use the schema path for sourceId/targetId and sourcePath/targetPath.
 - Functoid endpoints use the functoid instance ID and omit the corresponding schema path.
 - A new functoid must use a catalog functoid id and include every required field: id, functoidId, category, name, x, y, inputLinks, outputLinks, and parameters.
+- ${isJsonMap ? 'Catalog entries marked liquidOnly are Logic Apps extensions for JSON/Liquid maps, not BizTalk Server functoids. Do not use any entry marked unsupported or deferred.' : 'Logic Apps Liquid-only extensions are unavailable in this XSD/XSLT map; never propose them.'}
 - Always search the Available functoids catalog before choosing Scripting. Prefer a matching built-in functoid whenever one exists.
 - Do not implement built-in mapper operations with Scripting. Examples: use Add Days (functoidId 122) for adding days to a date, String Concatenate (107) for concatenation, Multiplication (120) for multiplication, and the matching catalog functoid for other standard operations.
 - Use Scripting only when no available built-in functoid can implement the requested behavior, or when the user explicitly requests custom script/code.
@@ -281,8 +298,12 @@ export function createMapPatchValidationContext(
   sourceSchema: SchemaTree | undefined,
   targetSchema: SchemaTree | undefined,
   functoids: FunctoidSummary[],
-  contextFiles: MapPromptContextFile[] = []
+  contextFiles: MapPromptContextFile[] = [],
+  map?: MapDocument
 ): MapPatchValidationContext {
+  const isJsonMap = map
+    ? isJsonSchema(map.sourceSchema, sourceSchema) && isJsonSchema(map.targetSchema, targetSchema)
+    : sourceSchema?.sourceFormat === 'jsonSchema' && targetSchema?.sourceFormat === 'jsonSchema';
   const sourceResolver = sourceSchema ? new SchemaPathResolver(sourceSchema) : undefined;
   const targetResolver = targetSchema ? new SchemaPathResolver(targetSchema) : undefined;
   return {
@@ -300,7 +321,7 @@ export function createMapPatchValidationContext(
         .filter((node) => node.type !== 'attribute' && hasSchemaChildren(targetSchema, node.path))
         .map((node) => targetResolver?.require(node.path).path || node.path)
     ),
-    functoidIds: new Set(functoids.map((functoid) => functoid.id)),
+    functoidIds: new Set(functoids.filter((functoid) => isJsonMap || !isLiquidOnlyFunctoid(functoid)).map((functoid) => functoid.id)),
     reverseEngineeringXslt: contextFiles.some((file) => /\.(xslt?|xsl)$/i.test(file.name)),
     expectedExternalMethods: extractExpectedExternalMethods(contextFiles),
   };

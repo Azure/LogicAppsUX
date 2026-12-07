@@ -4,7 +4,7 @@ A Logic App Data Mapper extension for Visual Studio Code with BizTalk-compatible
 
 ## Features
 
-- **Visual Schema Mapping** — Drag-and-drop mapping between source and target XSD schemas
+- **Visual Schema Mapping** — Drag-and-drop mapping between XSD schemas or between JSON Schemas
 - **Functoid Palette** — Built-in functoids:
   - **String**: Concatenate, Left, Right, Uppercase, Lowercase, Length, Substring, Trim, Contains
   - **Math**: Add, Subtract, Multiply, Divide, Modulo, Round, Floor, Ceiling, Abs, Max, Min
@@ -12,10 +12,11 @@ A Logic App Data Mapper extension for Visual Studio Code with BizTalk-compatible
   - **DateTime**: Current Date/Time, Add Days, Date Diff
   - **Conversion**: To String, To Number, ASCII/Character conversion
 - **Worker-based XSLT Compilation** — Compile maps out-of-process to XSLT 1.0 or 2.0 stylesheets
+- **JSON-to-JSON Mapping** — Compile JSON Schema maps to Liquid and test them with JSON input
 - **BTM File Support** — Native `.btm` file format (compatible with BizTalk Server maps)
 - **Auto-Link by Name** — Automatically link matching source/target nodes
 - **Multi-Page Maps** — Organize complex mappings across multiple pages
-- **Map Testing** — Test maps with sample XML input
+- **Map Testing** — Test maps with sample XML or JSON input
 - **Map Validation** — Validate map completeness and correctness
 
 ### Data Mapper Assistant layout
@@ -77,13 +78,57 @@ code --install-extension biztalk-data-mapper-1.0.0.vsix
 3. **Load schemas**: Click "Load Source Schema" / "Load Target Schema" buttons
 4. **Create links**: Click the connector (◉) on a source node, then click a target node
 5. **Add functoids**: Click a functoid in the palette to add it to the canvas
-6. **Compile**: Click the "Compile" button to generate XSLT
-7. **Test**: Click "Test" and select an input XML file
+6. **Compile**: Click the "Compile" button to generate XSLT or Liquid
+7. **Test**: Generate or paste input in the test panel, then click "Test Map"
+
+### JSON-to-JSON maps
+
+Select JSON Schemas on both sides to use Liquid mode; mixed JSON Schema/XSD
+maps are not supported. The palette automatically hides incompatible functoids:
+JSON-to-JSON maps show only Liquid-compatible functoids, XSD-to-XSD maps hide
+Liquid-only functoids, and mixed-schema maps show none. Existing canvas functoids
+are preserved when schemas change. The Problems panel reports unsupported mapping
+constructs. Compile writes
+`__generated/<map>.liquid` and shows a read-only Liquid preview. Test Map
+validates JSON input and output against their schemas and writes
+`__generated/<map>_output.json`. Deploy uploads the Liquid file to the Logic
+App's `Artifacts/Maps` folder for a Transform JSON to JSON action.
+
+Local JSON Schema `$ref` dependencies are copied with a selected schema and
+preloaded for offline validation; the worker does not access files or the network.
+References must stay inside the selected schema folder
+or project `Schemas` folder; remote, missing, and escaping references are
+rejected. Importing an existing JSON BTM also brings its local schema dependencies;
+conflicting files are isolated in a new subfolder rather than overwritten.
+Dynamic references, anchors, nested identifiers, and external references with a
+base identifier are not supported. The test worker supports JSON Schema draft 6,
+draft 7, 2019-09, and 2020-12; unsupported constructs produce diagnostics.
+
+The schema root uses the saved BTM root name when present, otherwise the JSON
+Schema `title`, then the schema filename. Open objects may contain extra
+properties, but those dynamic properties are not individually linkable; a
+schema-valued `additionalProperties` is not supported. Logic Apps extension
+functoids use FIDs in the 9100–9199 range and are available only in Liquid
+maps; maps using them are not compatible with BizTalk Server Mapper. Existing
+XSLT trim and integer semantics are preserved for compatibility.
+
+For JSON maps, direct scalar links can omit empty strings or emit null for a
+missing value on a nullable target. Direct array links and single-source Looping
+functoids can skip and take items, then reverse the selected slice. Value Changed
+compares scalar values once per array iteration and resets for each nested loop.
+Collection-valued link options and multi-source loop options are not yet supported.
+
+Split, Distinct Values, Sort Values, Remove Empty Values, and Number Sequence can
+produce scalar target arrays; unsupported item types and unsafe numeric sorting are
+diagnosed. Round accepts a constant precision from -12 through 12. Liquid Round
+with nonzero precision omits values outside ±1,000,000,000,000,000 and warns about
+that limit. Table Looping, Table Extractor, and Key Match remain unavailable in
+Liquid maps.
 
 ### Replace a source or target schema
 
 Right-click anywhere in the source or target schema pane and choose **Replace
-Source Schema…** or **Replace Target Schema…**, then select an XSD. The pane's
+Source Schema…** or **Replace Target Schema…**, then select an XSD or JSON Schema. The pane's
 **Replace…** button provides the same action using the keyboard. Empty panes
 offer **Add Source/Target Schema…** in the menu or the existing **Load Schema**
 button. Includes and imports are resolved using the normal schema loader.

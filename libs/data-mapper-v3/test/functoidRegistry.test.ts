@@ -89,4 +89,51 @@ describe('FunctoidRegistry', () => {
   test('should return undefined for unknown ID', () => {
     expect(registry.getFunctoid(9999)).toBeUndefined();
   });
+
+  test('registers the 26 Logic Apps extensions with their designed categories and arities', () => {
+    const specifications: [number, string, string, number, number][] = [
+      [9101, 'Replace', 'String', 3, 3],
+      [9102, 'Replace First', 'String', 3, 3],
+      [9103, 'Trim', 'String', 1, 1],
+      [9104, 'Capitalize Words', 'String', 1, 1],
+      [9105, 'Truncate', 'String', 2, 3],
+      [9106, 'Truncate Words', 'String', 2, 3],
+      [9107, 'Strip HTML', 'String', 1, 1],
+      [9108, 'Remove Line Breaks', 'String', 1, 1],
+      [9109, 'Line Breaks to <br />', 'String', 1, 1],
+      [9110, 'HTML Encode', 'String', 1, 1],
+      [9111, 'URL Encode', 'String', 1, 1],
+      [9112, 'URL Decode', 'String', 1, 1],
+      [9120, 'Contains', 'Logical', 2, 2],
+      [9121, 'Starts With', 'Logical', 2, 2],
+      [9122, 'Ends With', 'Logical', 2, 2],
+      [9123, 'Has Value', 'Logical', 2, 2],
+      [9124, 'Value Switch', 'Logical', 3, 100],
+      [9125, 'Default Value', 'Logical', 2, 2],
+      [9126, 'Value Changed', 'Logical', 1, 1],
+      [9130, 'Format Currency', 'Math', 1, 2],
+      [9140, 'Format Date', 'DateTime', 2, 2],
+      [9150, 'Split', 'Advanced', 2, 2],
+      [9151, 'Distinct Values', 'Advanced', 1, 1],
+      [9152, 'Sort Values', 'Advanced', 1, 2],
+      [9153, 'Remove Empty Values', 'Advanced', 1, 1],
+      [9154, 'Number Sequence', 'Advanced', 1, 2],
+    ];
+    expect(
+      registry
+        .getAllFunctoids()
+        .filter((definition) => definition.liquidOnly)
+        .map((definition) => definition.id)
+    ).toEqual(specifications.map(([id]) => id));
+    for (const [id, name, category, minInputs, maxInputs] of specifications) {
+      const definition = registry.getFunctoid(id)!;
+      expect(definition).toMatchObject({ name, category, minInputs, maxInputs, hasOutput: true, liquidOnly: true });
+      expect(definition.description).toBeTruthy();
+      expect(definition.tooltip).toMatch(/JSON\/Liquid maps only/);
+      expect(() => definition.generateXslt([], [])).toThrow(/Liquid-only.*not supported in XSLT/);
+    }
+    expect(registry.getFunctoid(116)).toMatchObject({ minInputs: 1, maxInputs: 2 });
+    expect(registry.getFunctoid(116)?.liquidOnly).toBeUndefined();
+    expect(registry.getFunctoid(9113)).toBeUndefined();
+  });
 });

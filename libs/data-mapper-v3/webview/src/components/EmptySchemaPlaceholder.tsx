@@ -1,9 +1,9 @@
-import { Dropdown, FluentProvider, Link, makeStyles, Option, Spinner, tokens } from '@fluentui/react-components';
-// biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
+import { Dropdown, FluentProvider, Link, makeStyles, Option, OptionGroup, Spinner, tokens } from '@fluentui/react-components';
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SchemaLoadError } from '../../../src/protocol/mapEditorProtocol';
 import { getVsCodeFluentTheme } from '../fluentTheme';
+import { groupSchemaOptions } from './schemaOptions';
 
 export type SchemaSide = 'source' | 'target';
 
@@ -37,8 +37,15 @@ function EmptySchemaPlaceholderView({
   availableSchemas,
   loading,
   error,
+  preferJson,
   onSelect,
-}: { side: SchemaSide; availableSchemas: string[]; loading: boolean; error?: SchemaLoadError } & EmptySchemaCallbacks): React.ReactElement {
+}: {
+  side: SchemaSide;
+  availableSchemas: string[];
+  loading: boolean;
+  error?: SchemaLoadError;
+  preferJson: boolean;
+} & EmptySchemaCallbacks): React.ReactElement {
   const styles = useStyles();
   const [selectedSchema, setSelectedSchema] = React.useState<string>();
   const pickerPlaceholder = `Choose ${side} schema`;
@@ -81,10 +88,14 @@ function EmptySchemaPlaceholderView({
               onSelect(isAddNew ? undefined : data.optionValue);
             }}
           >
-            {availableSchemas.map((schemaName) => (
-              <Option key={schemaName} value={schemaName} className={styles.option}>
-                {schemaName}
-              </Option>
+            {groupSchemaOptions(availableSchemas, preferJson).map((group) => (
+              <OptionGroup key={group.label} label={group.label}>
+                {group.paths.map((schemaName) => (
+                  <Option key={schemaName} value={schemaName} className={styles.option}>
+                    {schemaName}
+                  </Option>
+                ))}
+              </OptionGroup>
             ))}
             <Option value={addNewSchemaValue} className={styles.option}>
               Add new schema...
@@ -102,6 +113,7 @@ export class EmptySchemaPlaceholder extends HTMLElement {
   private availableSchemas: string[] = [];
   private loading = false;
   private error: SchemaLoadError | undefined;
+  private preferJson = false;
   private onSelect: (path?: string) => void = () => {};
 
   public configure(
@@ -109,10 +121,12 @@ export class EmptySchemaPlaceholder extends HTMLElement {
     availableSchemas: string[],
     onSelect: (path?: string) => void,
     loading = false,
-    error?: SchemaLoadError
+    error?: SchemaLoadError,
+    preferJson = false
   ): void {
     this.side = side;
     this.error = error;
+    this.preferJson = preferJson;
     this.availableSchemas = availableSchemas;
     this.onSelect = onSelect;
     this.loading = loading;
@@ -139,6 +153,7 @@ export class EmptySchemaPlaceholder extends HTMLElement {
         availableSchemas={this.availableSchemas}
         loading={this.loading}
         error={this.error}
+        preferJson={this.preferJson}
         onSelect={this.onSelect}
       />
     );

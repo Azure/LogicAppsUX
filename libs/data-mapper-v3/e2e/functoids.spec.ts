@@ -5,6 +5,7 @@ import { createMap, createMapFunctoid, createSchemaLink, paths } from './fixture
 
 const productionFunctoids = FunctoidRegistry.getInstance()
   .getAllFunctoids()
+  .filter((functoid) => !functoid.liquidOnly)
   .map((functoid) => ({
     id: functoid.id,
     name: functoid.name,

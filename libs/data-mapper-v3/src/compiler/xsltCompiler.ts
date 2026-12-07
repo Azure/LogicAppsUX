@@ -16,7 +16,7 @@
 import { XMLValidator } from 'fast-xml-parser';
 import { create } from 'xmlbuilder2';
 import type { MapDocument, MapPage, MapLink, MapFunctoid } from '../model';
-import { LinkEndpointType, SourceLinkOption, TargetLinkOption } from '../model';
+import { LinkEndpointType, ParameterType, SourceLinkOption, TargetLinkOption } from '../model';
 import type { FunctoidDefinition } from '../functoids';
 import { FunctoidRegistry } from '../functoids';
 import type { SchemaTree, SchemaNode } from '../model/schemaModel';
@@ -160,9 +160,11 @@ export class XsltCompiler {
     // When the source schema qualifies local elements, instance children live in the
     // source namespace and must be addressed with the s0: prefix in XPath expressions.
     this.sourceQualified = !!this.sourceNamespace && sourceSchema?.elementFormDefault === 'qualified';
+    this.validateLiquidOnlyFunctoids(map);
     if (map.customExtensionXml !== undefined && map.customXslt === undefined) {
       this.errors.push({ message: 'Custom extension-object XML requires custom XSLT' });
     }
+
     if (map.customExtensionXml && XMLValidator.validate(map.customExtensionXml) !== true) {
       this.errors.push({ message: 'Custom extension-object XML contains malformed XML' });
     }
@@ -204,6 +206,22 @@ export class XsltCompiler {
         warnings: this.warnings,
         assemblyPaths: Array.from(this.assemblyReferences),
       };
+    }
+  }
+
+  private validateLiquidOnlyFunctoids(map: MapDocument): void {
+    for (const page of map.pages) {
+      for (const functoid of page.functoids) {
+        const definition = this.registry.getFunctoid(functoid.functoidId);
+        if (definition?.liquidOnly) {
+          this.errors.push({
+            message: `[${page.name}] ${definition.name} (FID ${definition.id}) is a Logic Apps Liquid-only extension and is not supported in XSLT maps. Use JSON schemas or remove this functoid.`,
+            pageId: page.id,
+            pageName: page.name,
+            elementId: functoid.id,
+          });
+        }
+      }
     }
   }
 
@@ -938,6 +956,9 @@ export class XsltCompiler {
       this.errors.push({ message: `Unknown functoid: ${functoid.functoidId}`, elementId: functoid.id });
       return null;
     }
+    if (def.liquidOnly) {
+      return null;
+    }
 
     if (functoid.functoidId === 704) {
       const selectExpr = this.compileTableExtractor(functoid, page, linkGraph, contextPath);
@@ -1202,8 +1223,22 @@ export class XsltCompiler {
         this.addScriptFunction('MathMod', this.getMathModScript());
         return { kind: 'select', value: `userCSharp:MathMod(${inputs.map((i) => `string(${i})`).join(', ')})` };
       }
-      case 'Round':
-        return { kind: 'select', value: `round(${inputs[0]})` };
+      case 'Round': {
+        if (inputs.length < 2) {
+          return { kind: 'select', value: `round(${inputs[0]})` };
+        }
+        const parameter = functoid.parameters.find((item) => item.index === 1);
+        const rawPlaces = parameter?.type === ParameterType.Constant ? parameter.value.trim() : '';
+        const places = Number(rawPlaces);
+        if (!/^[+-]?\d+$/.test(rawPlaces) || !Number.isInteger(places) || places < -12 || places > 12) {
+          this.errors.push({ message: 'Round decimal places must be a constant integer between -12 and 12.', elementId: functoid.id });
+          return { kind: 'select', value: "''" };
+        }
+        const scale = 10 ** Math.abs(places);
+        const value =
+          places >= 0 ? `round(number(${inputs[0]}) * ${scale}) div ${scale}` : `round(number(${inputs[0]}) div ${scale}) * ${scale}`;
+        return { kind: 'select', value };
+      }
       case 'Floor':
       case 'Integer':
         return { kind: 'select', value: `floor(${inputs[0]})` };

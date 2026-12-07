@@ -38,6 +38,24 @@ export interface WorkerTestMapResult {
   diagnostics: string[];
 }
 
+export interface WorkerLiquidTestMapRequest {
+  template: string;
+  inputJson: string;
+  sourceSchema?: string;
+  targetSchema?: string;
+  sourceSchemaBaseUri?: string;
+  sourceSchemaDocuments?: Record<string, string>;
+  targetSchemaBaseUri?: string;
+  targetSchemaDocuments?: Record<string, string>;
+}
+
+export interface WorkerLiquidTestMapResult {
+  success: boolean;
+  outputJson?: string;
+  error?: string;
+  diagnostics: string[];
+}
+
 export interface WorkerCompileMapRequest {
   map: MapDocument;
   sourceSchema?: SchemaTree;
@@ -75,6 +93,10 @@ export class CompilerWorkerClient implements vscode.Disposable {
 
   public async testMap(request: WorkerTestMapRequest): Promise<WorkerTestMapResult> {
     return this.request<WorkerTestMapResult>('testMap', request, 60_000);
+  }
+
+  public async liquidTestMap(request: WorkerLiquidTestMapRequest): Promise<WorkerLiquidTestMapResult> {
+    return this.request<WorkerLiquidTestMapResult>('liquidTestMap', request, 30_000);
   }
 
   public async compileMap(request: WorkerCompileMapRequest): Promise<CompileResult> {

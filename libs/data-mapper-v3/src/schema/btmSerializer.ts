@@ -110,6 +110,33 @@ const BIZTALK_FID_CATEGORY_MAP: Record<number, FunctoidCategory> = {
   524: FunctoidCategory.DatabaseLookup, // Database Lookup
   574: FunctoidCategory.DatabaseLookup, // Value Extractor
   575: FunctoidCategory.DatabaseLookup, // Error Return
+  // Logic Apps Liquid extension functoids
+  9101: FunctoidCategory.String,
+  9102: FunctoidCategory.String,
+  9103: FunctoidCategory.String,
+  9104: FunctoidCategory.String,
+  9105: FunctoidCategory.String,
+  9106: FunctoidCategory.String,
+  9107: FunctoidCategory.String,
+  9108: FunctoidCategory.String,
+  9109: FunctoidCategory.String,
+  9110: FunctoidCategory.String,
+  9111: FunctoidCategory.String,
+  9112: FunctoidCategory.String,
+  9120: FunctoidCategory.Logical,
+  9121: FunctoidCategory.Logical,
+  9122: FunctoidCategory.Logical,
+  9123: FunctoidCategory.Logical,
+  9124: FunctoidCategory.Logical,
+  9125: FunctoidCategory.Logical,
+  9126: FunctoidCategory.Logical,
+  9130: FunctoidCategory.Math,
+  9140: FunctoidCategory.DateTime,
+  9150: FunctoidCategory.Advanced,
+  9151: FunctoidCategory.Advanced,
+  9152: FunctoidCategory.Advanced,
+  9153: FunctoidCategory.Advanced,
+  9154: FunctoidCategory.Advanced,
 };
 
 export class BtmSerializer {
@@ -205,10 +232,14 @@ export class BtmSerializer {
 
     // Source schema
     const srcTree = doc.ele('SrcTree');
+    this.validateSchemaReference(map.sourceSchema);
     if (!map.sourceSchema.location && map.sourceSchema.inlineSchemaXml) {
       srcTree.import(fragment(map.sourceSchema.inlineSchemaXml));
     } else {
-      srcTree.ele('Reference').att('Location', map.sourceSchema.location);
+      const reference = srcTree.ele('Reference').att('Location', map.sourceSchema.location);
+      if (map.sourceSchema.format === 'jsonSchema') {
+        reference.att('Format', 'JsonSchema');
+      }
     }
     if (map.sourceSchema.rootName) {
       srcTree.att('RootNode_Name', map.sourceSchema.rootName);
@@ -219,10 +250,14 @@ export class BtmSerializer {
 
     // Target schema
     const trgTree = doc.ele('TrgTree');
+    this.validateSchemaReference(map.targetSchema);
     if (!map.targetSchema.location && map.targetSchema.inlineSchemaXml) {
       trgTree.import(fragment(map.targetSchema.inlineSchemaXml));
     } else {
-      trgTree.ele('Reference').att('Location', map.targetSchema.location);
+      const reference = trgTree.ele('Reference').att('Location', map.targetSchema.location);
+      if (map.targetSchema.format === 'jsonSchema') {
+        reference.att('Format', 'JsonSchema');
+      }
     }
     if (map.targetSchema.rootName) {
       trgTree.att('RootNode_Name', map.targetSchema.rootName);
@@ -286,6 +321,24 @@ export class BtmSerializer {
         } else if (link.targetLinkOption === TargetLinkOption.BottomUp) {
           linkElem.att('Compiler-Directive', 'BottomUp');
         }
+        if (link.jsonOptions) {
+          const options = link.jsonOptions;
+          if (options.omitWhenEmpty !== undefined) {
+            linkElem.att('LogicApps-OmitWhenEmpty', String(options.omitWhenEmpty));
+          }
+          if (options.nullWhenMissing !== undefined) {
+            linkElem.att('LogicApps-NullWhenMissing', String(options.nullWhenMissing));
+          }
+          if (options.reverse !== undefined) {
+            linkElem.att('LogicApps-Reverse', String(options.reverse));
+          }
+          if (options.skip !== undefined) {
+            linkElem.att('LogicApps-Skip', String(options.skip));
+          }
+          if (options.take !== undefined) {
+            linkElem.att('LogicApps-Take', String(options.take));
+          }
+        }
       }
 
       // Functoids
@@ -303,6 +356,18 @@ export class BtmSerializer {
         }
         if (functoid.comments) {
           fElem.att('Comments', functoid.comments);
+        }
+        if (functoid.loopOptions) {
+          const options = functoid.loopOptions;
+          if (options.reverse !== undefined) {
+            fElem.att('LogicApps-Reverse', String(options.reverse));
+          }
+          if (options.skip !== undefined) {
+            fElem.att('LogicApps-Skip', String(options.skip));
+          }
+          if (options.take !== undefined) {
+            fElem.att('LogicApps-Take', String(options.take));
+          }
         }
 
         for (const param of functoid.parameters) {
@@ -474,9 +539,14 @@ export class BtmSerializer {
       return { location: '' };
     }
     const ref = tree['Reference'] || tree['reference'];
+    const format = this.parseSchemaFormat(ref?.['@_Format']);
+    if (format === 'jsonSchema' && !ref?.['@_Location']) {
+      throw new Error('JSON Schema references require a Location; inline JSON schemas are not supported');
+    }
     if (ref?.['@_Location']) {
       return {
         location: ref['@_Location'],
+        ...(format ? { format } : {}),
         rootName: tree['@_RootNode_Name'] || tree['@_RootNode'],
         namespace: tree['@_Namespace'],
       };
@@ -505,6 +575,30 @@ export class BtmSerializer {
       rootName: tree['@_RootNode_Name'] || tree['@_RootNode'],
       namespace: tree['@_Namespace'],
     };
+  }
+
+  private parseSchemaFormat(value: unknown): SchemaReference['format'] {
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value === 'string') {
+      switch (value.toLowerCase()) {
+        case 'jsonschema':
+          return 'jsonSchema';
+        case 'xsd':
+          return 'xsd';
+      }
+    }
+    throw new Error(`Unsupported BTM schema format '${String(value)}'`);
+  }
+
+  private validateSchemaReference(reference: SchemaReference): void {
+    if (reference.format === 'jsonSchema' && (!reference.location || reference.inlineSchemaXml)) {
+      throw new Error('JSON Schema references require a Location; inline JSON schemas are not supported');
+    }
+    if (reference.format !== undefined && reference.format !== 'jsonSchema' && reference.format !== 'xsd') {
+      throw new Error(`Unsupported BTM schema format '${String(reference.format)}'`);
+    }
   }
 
   private parsePages(pagesNode: any, scriptTypePrecedence: Array<{ type: ScriptType; enabled: boolean }>): MapPage[] {
@@ -570,6 +664,7 @@ export class BtmSerializer {
           label: l['@_Label'] || '',
           sourceLinkOption: this.parseSourceLinkOption(l['@_Compiler-Copy-Directive']),
           targetLinkOption: this.parseTargetLinkOption(l['@_Compiler-Directive']),
+          jsonOptions: this.parseJsonLinkOptions(l),
         };
       }
 
@@ -589,8 +684,37 @@ export class BtmSerializer {
         label: l['@_Label'] || '',
         sourceLinkOption: this.parseSourceLinkOption(l['@_Compiler-Copy-Directive']),
         targetLinkOption: this.parseTargetLinkOption(l['@_Compiler-Directive']),
+        jsonOptions: this.parseJsonLinkOptions(l),
       };
     });
+  }
+
+  private parseLoopOptions(element: any): MapFunctoid['loopOptions'] {
+    const reverse = element['@_LogicApps-Reverse'];
+    const skip = element['@_LogicApps-Skip'];
+    const take = element['@_LogicApps-Take'];
+    if (reverse === undefined && skip === undefined && take === undefined) {
+      return undefined;
+    }
+    return {
+      ...(reverse === undefined ? {} : { reverse: reverse === 'true' }),
+      ...(skip === undefined ? {} : { skip: Number(skip) }),
+      ...(take === undefined ? {} : { take: Number(take) }),
+    };
+  }
+
+  private parseJsonLinkOptions(element: any): MapLink['jsonOptions'] {
+    const omit = element['@_LogicApps-OmitWhenEmpty'];
+    const missing = element['@_LogicApps-NullWhenMissing'];
+    const loop = this.parseLoopOptions(element);
+    if (omit === undefined && missing === undefined && !loop) {
+      return undefined;
+    }
+    return {
+      ...loop,
+      ...(omit === undefined ? {} : { omitWhenEmpty: omit === 'true' }),
+      ...(missing === undefined ? {} : { nullWhenMissing: missing === 'true' }),
+    };
   }
 
   private parseSourceLinkOption(value: string | undefined): SourceLinkOption {
@@ -723,6 +847,7 @@ export class BtmSerializer {
         scriptContent: selectedScript?.content ?? this.parseScriptContent(f),
         scriptImplementations: this.parseScriptImplementations(f),
         tableLooping: this.parseTableLoopingData(f),
+        loopOptions: this.parseLoopOptions(f),
       };
     });
   }

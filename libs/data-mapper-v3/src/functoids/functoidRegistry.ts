@@ -1,7 +1,7 @@
 /**
  * BizTalk Data Mapper - Functoid Base and Registry
- * Defines the functoid framework and all built-in functoids.
- * Uses official BizTalk Server Functoid IDs (FIDs) from BaseFunctoidIDs enum.
+ * Defines BizTalk built-ins and Logic Apps JSON/Liquid extension functoids.
+ * Built-ins use official BizTalk FIDs; 9100–9199 is reserved for Logic Apps.
  */
 
 import { FunctoidCategory } from '../model';
@@ -15,6 +15,8 @@ export interface FunctoidDefinition {
   maxInputs: number;
   hasOutput: boolean;
   tooltip: string;
+  /** Logic Apps extension, available only to the JSON/Liquid backend. */
+  liquidOnly?: boolean;
   generateXslt: (inputs: string[], params: string[]) => string;
   generateScript?: (inputs: string[], params: string[]) => string;
 }
@@ -60,6 +62,234 @@ export class FunctoidRegistry {
     this.registerAdvancedFunctoids();
     this.registerDatabaseFunctoids();
     this.registerCumulativeFunctoids();
+    this.registerLiquidExtensionFunctoids();
+  }
+
+  private registerLiquidExtensionFunctoids(): void {
+    const definitions: Pick<FunctoidDefinition, 'id' | 'name' | 'category' | 'description' | 'minInputs' | 'maxInputs'>[] = [
+      {
+        id: 9101,
+        name: 'Replace',
+        category: FunctoidCategory.String,
+        description: 'Replace every literal occurrence of text.',
+        minInputs: 3,
+        maxInputs: 3,
+      },
+      {
+        id: 9102,
+        name: 'Replace First',
+        category: FunctoidCategory.String,
+        description: 'Replace the first literal occurrence of text.',
+        minInputs: 3,
+        maxInputs: 3,
+      },
+      {
+        id: 9103,
+        name: 'Trim',
+        category: FunctoidCategory.String,
+        description: 'Trim leading and trailing whitespace without collapsing inner whitespace.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9104,
+        name: 'Capitalize Words',
+        category: FunctoidCategory.String,
+        description: 'Capitalize each word and lowercase its remaining letters.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9105,
+        name: 'Truncate',
+        category: FunctoidCategory.String,
+        description: 'Truncate text to a length, optionally specifying an ellipsis.',
+        minInputs: 2,
+        maxInputs: 3,
+      },
+      {
+        id: 9106,
+        name: 'Truncate Words',
+        category: FunctoidCategory.String,
+        description: 'Truncate text to a number of words, optionally specifying an ellipsis.',
+        minInputs: 2,
+        maxInputs: 3,
+      },
+      {
+        id: 9107,
+        name: 'Strip HTML',
+        category: FunctoidCategory.String,
+        description: 'Remove HTML markup from text.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9108,
+        name: 'Remove Line Breaks',
+        category: FunctoidCategory.String,
+        description: 'Remove line breaks from text.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9109,
+        name: 'Line Breaks to <br />',
+        category: FunctoidCategory.String,
+        description: 'Convert line breaks to HTML break tags.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9110,
+        name: 'HTML Encode',
+        category: FunctoidCategory.String,
+        description: 'Escape HTML characters in text.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9111,
+        name: 'URL Encode',
+        category: FunctoidCategory.String,
+        description: 'Encode text for use in a URL.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9112,
+        name: 'URL Decode',
+        category: FunctoidCategory.String,
+        description: 'Decode URL-encoded text.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9120,
+        name: 'Contains',
+        category: FunctoidCategory.Logical,
+        description: 'Test whether a string or array contains a value.',
+        minInputs: 2,
+        maxInputs: 2,
+      },
+      {
+        id: 9121,
+        name: 'Starts With',
+        category: FunctoidCategory.Logical,
+        description: 'Test whether text starts with another string.',
+        minInputs: 2,
+        maxInputs: 2,
+      },
+      {
+        id: 9122,
+        name: 'Ends With',
+        category: FunctoidCategory.Logical,
+        description: 'Test whether text ends with another string.',
+        minInputs: 2,
+        maxInputs: 2,
+      },
+      {
+        id: 9123,
+        name: 'Has Value',
+        category: FunctoidCategory.Logical,
+        description: 'Test whether an object has a property with the given value.',
+        minInputs: 2,
+        maxInputs: 2,
+      },
+      {
+        id: 9124,
+        name: 'Value Switch',
+        category: FunctoidCategory.Logical,
+        description: 'Choose a value using input, when/then pairs, and an optional default.',
+        minInputs: 3,
+        maxInputs: 100,
+      },
+      {
+        id: 9125,
+        name: 'Default Value',
+        category: FunctoidCategory.Logical,
+        description: 'Replace a null or empty string with a default value.',
+        minInputs: 2,
+        maxInputs: 2,
+      },
+      {
+        id: 9126,
+        name: 'Value Changed',
+        category: FunctoidCategory.Logical,
+        description: 'Test whether a scalar value changed since the preceding iteration of a mapped array.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9130,
+        name: 'Format Currency',
+        category: FunctoidCategory.Math,
+        description: 'Format a value as currency using an optional culture.',
+        minInputs: 1,
+        maxInputs: 2,
+      },
+      {
+        id: 9140,
+        name: 'Format Date',
+        category: FunctoidCategory.DateTime,
+        description: 'Format a date using a .NET date format.',
+        minInputs: 2,
+        maxInputs: 2,
+      },
+      {
+        id: 9150,
+        name: 'Split',
+        category: FunctoidCategory.Advanced,
+        description: 'Split text using a separator; DotLiquid 2.0.361 removes empty entries.',
+        minInputs: 2,
+        maxInputs: 2,
+      },
+      {
+        id: 9151,
+        name: 'Distinct Values',
+        category: FunctoidCategory.Advanced,
+        description: 'Remove duplicate scalar values from an array; numeric items must be integers.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9152,
+        name: 'Sort Values',
+        category: FunctoidCategory.Advanced,
+        description: 'Sort string, boolean, or null array values; numeric and descending sorts are not supported.',
+        minInputs: 1,
+        maxInputs: 2,
+      },
+      {
+        id: 9153,
+        name: 'Remove Empty Values',
+        category: FunctoidCategory.Advanced,
+        description: 'Remove null values from a scalar array.',
+        minInputs: 1,
+        maxInputs: 1,
+      },
+      {
+        id: 9154,
+        name: 'Number Sequence',
+        category: FunctoidCategory.Advanced,
+        description: 'Generate a sequence from a count, or from inclusive start and end values.',
+        minInputs: 1,
+        maxInputs: 2,
+      },
+    ];
+
+    for (const definition of definitions) {
+      this.functoids.set(definition.id, {
+        ...definition,
+        hasOutput: true,
+        tooltip: `${definition.description} Logic Apps JSON/Liquid maps only.`,
+        liquidOnly: true,
+        generateXslt: () => {
+          throw new Error(
+            `${definition.name} (FID ${definition.id}) is a Logic Apps Liquid-only extension and is not supported in XSLT maps.`
+          );
+        },
+      });
+    }
   }
 
   // --- String Functoids (BizTalk FIDs 101-110) ---
@@ -253,11 +483,11 @@ export class FunctoidRegistry {
       id: 116,
       name: 'Round',
       category: FunctoidCategory.Math,
-      description: 'Rounds a number to the nearest integer',
+      description: 'Rounds a number, optionally to a specified number of decimal places',
       minInputs: 1,
-      maxInputs: 1,
+      maxInputs: 2,
       hasOutput: true,
-      tooltip: 'Round to nearest integer',
+      tooltip: 'Round to an integer or a constant number of decimal places',
       generateXslt: (inputs) => `round(${inputs[0]})`,
     });
 

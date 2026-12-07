@@ -1,7 +1,7 @@
 {
   "name": "btm-data-mapper",
   "displayName": "Logic App Data Mapper",
-  "description": "Logic App Data Mapper for VS Code - visual BizTalk-compatible schema mapping with functoids and XSLT generation",
+  "description": "Logic App Data Mapper for VS Code - visual schema mapping with functoids, XSLT, and Liquid generation",
   "version": "0.0.24",
   "publisher": "microsoft",
   "icon": "media/icons/biztalk-icon.jpg",
@@ -12,7 +12,7 @@
   },
   "private": true,
   "categories": ["Other", "Visualization"],
-  "keywords": ["biztalk", "mapper", "xslt", "xml", "schema", "data mapping", "functoids"],
+  "keywords": ["biztalk", "mapper", "xslt", "xml", "liquid", "json", "schema", "data mapping", "functoids"],
   "main": "./out/extension.js",
   "contributes": {
     "viewsContainers": {
@@ -106,7 +106,7 @@
       },
       {
         "command": "biztalkDataMapper.compileMap",
-        "title": "Logic App: Compile Map to XSLT"
+        "title": "Logic App: Compile Map"
       },
       {
         "command": "biztalkDataMapper.testMap",
@@ -241,7 +241,7 @@
     "test:e2e": "playwright test --config=playwright.config.ts",
     "test:e2e:coverage": "cross-env MAPPER_E2E_COVERAGE=1 playwright test --config=playwright.config.ts",
     "test:e2e:ui": "playwright test --config=playwright.config.ts --ui",
-    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license"
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",

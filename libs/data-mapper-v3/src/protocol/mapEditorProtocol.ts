@@ -1,8 +1,34 @@
 import type { CompileResult } from '../compiler/xsltCompiler';
+import type { FunctoidPreview } from '../compiler/liquid/liquidEmitter';
 import type { FunctoidCategory, MapDocument } from '../model/mapModel';
 import type { SchemaTree } from '../model/schemaModel';
 
 export type SchemaSide = 'source' | 'target';
+export type MapperMode = 'xslt' | 'liquid' | 'mixed' | 'incomplete';
+
+export function getMapperMode(source: SchemaTree | null | undefined, target: SchemaTree | null | undefined): MapperMode {
+  if (!source || !target) {
+    return 'incomplete';
+  }
+  const sourceJson = source.sourceFormat === 'jsonSchema';
+  const targetJson = target.sourceFormat === 'jsonSchema';
+  return sourceJson && targetJson ? 'liquid' : sourceJson || targetJson ? 'mixed' : 'xslt';
+}
+
+export interface MapperProblem {
+  severity: 'error' | 'warning';
+  message: string;
+  pageId?: string;
+  elementId?: string;
+  targetPath?: string;
+}
+
+export interface MapCompileResult extends CompileResult {
+  outputKind?: 'xslt' | 'liquid';
+  liquid?: string;
+  functoidPreviews?: FunctoidPreview[];
+  problems?: MapperProblem[];
+}
 
 export interface SchemaLoadError {
   reference: string;
@@ -20,6 +46,8 @@ export interface FunctoidSummary {
   maxInputs: number;
   hasOutput: boolean;
   tooltip: string;
+  liquidOnly?: boolean;
+  liquidSupport?: { level: string; unsupportedReason?: string };
 }
 
 export interface AssemblyMethodInfo {
@@ -94,6 +122,7 @@ export const WEBVIEW_TO_HOST_MESSAGE_TYPES = [
   'testMapWithInput',
   'browseAssembly',
   'exportXslt',
+  'viewGeneratedArtifact',
   'deployToLogicApps',
   'copilotPrompt',
   'browseCopilotContext',
@@ -120,14 +149,19 @@ export type WebviewToHostMessage =
   | { type: 'ready' }
   | { type: 'copyText'; data: { text: string } }
   | { type: 'update'; data: MapDocument }
-  | { type: 'compile'; data: MapDocument }
+  | { type: 'compile'; data: MapDocument; requestId?: string }
   | { type: 'loadSchema'; side: SchemaSide; path?: string; browse?: boolean }
   | { type: 'selectSchemaRoot'; side: SchemaSide; rootName: string }
   | { type: 'testMap' }
   | { type: 'generateInstance'; side: SchemaSide }
-  | { type: 'testMapWithInput'; data: { inputXml: string; map: MapDocument } }
+  | {
+      type: 'testMapWithInput';
+      data: { inputXml: string; inputJson?: never; map: MapDocument } | { inputJson: string; inputXml?: never; map: MapDocument };
+      requestId?: string;
+    }
   | { type: 'browseAssembly' }
   | { type: 'exportXslt'; data: MapDocument }
+  | { type: 'viewGeneratedArtifact'; data: MapDocument; requestId?: string }
   | { type: 'deployToLogicApps'; data: MapDocument }
   | { type: 'copilotPrompt'; data: { prompt: string; activePage: number } }
   | { type: 'browseCopilotContext' }
@@ -163,18 +197,19 @@ export type HostToWebviewMessage =
       type: 'schemaLoaded';
       data: { side: SchemaSide; schema: SchemaTree; path: string };
     }
-  | { type: 'compileResult'; data: CompileResult }
+  | { type: 'compileResult'; data: MapCompileResult; requestId?: string }
   | {
       type: 'assemblySelected';
       data: { path: string; classes: AssemblyClassInfo[] };
     }
   | {
       type: 'instanceGenerated';
-      data: { side: SchemaSide; xml: string; error?: string };
+      data: { side: SchemaSide; xml?: string; json?: string; error?: string };
     }
   | {
       type: 'testMapResult';
-      data: { output: string; error?: string };
+      data: { output: string; error?: string; outputFormat?: 'xml' | 'json'; diagnostics?: string[] };
+      requestId?: string;
     }
   | {
       type: 'copilotResult';
@@ -209,6 +244,13 @@ export function isWebviewToHostMessage(value: unknown): value is WebviewToHostMe
   if (!isObject(value) || typeof value.type !== 'string') {
     return false;
   }
+  if (
+    ['compile', 'viewGeneratedArtifact', 'testMapWithInput'].includes(value.type) &&
+    value.requestId !== undefined &&
+    typeof value.requestId !== 'string'
+  ) {
+    return false;
+  }
 
   switch (value.type) {
     case 'ready':
@@ -220,6 +262,7 @@ export function isWebviewToHostMessage(value: unknown): value is WebviewToHostMe
     case 'update':
     case 'compile':
     case 'exportXslt':
+    case 'viewGeneratedArtifact':
     case 'deployToLogicApps':
       return hasObjectData(value);
     case 'copilotPrompt': {
@@ -244,7 +287,12 @@ export function isWebviewToHostMessage(value: unknown): value is WebviewToHostMe
       return isSchemaSide(value.side);
     case 'testMapWithInput': {
       const data = value.data;
-      return isObject(data) && typeof data.inputXml === 'string' && isObject(data.map);
+      return (
+        isObject(data) &&
+        isObject(data.map) &&
+        ((typeof data.inputXml === 'string' && data.inputJson === undefined) ||
+          (typeof data.inputJson === 'string' && data.inputXml === undefined))
+      );
     }
     default:
       return false;
@@ -256,6 +304,9 @@ export function isHostToWebviewMessage(value: unknown): value is HostToWebviewMe
     return false;
   }
   const data = value.data;
+  if (['compileResult', 'testMapResult'].includes(value.type) && value.requestId !== undefined && typeof value.requestId !== 'string') {
+    return false;
+  }
 
   switch (value.type) {
     case 'executeCompile':
@@ -285,7 +336,10 @@ export function isHostToWebviewMessage(value: unknown): value is HostToWebviewMe
     case 'assemblySelected':
       return typeof data.path === 'string' && Array.isArray(data.classes);
     case 'instanceGenerated':
-      return isSchemaSide(data.side) && typeof data.xml === 'string';
+      return (
+        isSchemaSide(data.side) &&
+        ((typeof data.xml === 'string' && data.json === undefined) || (typeof data.json === 'string' && data.xml === undefined))
+      );
     case 'testMapResult':
       return typeof data.output === 'string';
     case 'copilotResult':

@@ -83,7 +83,7 @@ export function activate(context: vscode.ExtensionContext) {
         canSelectFiles: true,
         canSelectFolders: false,
         canSelectMany: true,
-        filters: { 'XSD Schema': ['xsd'] },
+        filters: { Schemas: ['xsd', 'json'], 'XSD Schema': ['xsd'], 'JSON Schema': ['json'] },
         openLabel: 'Add Schema',
         title: `Add schema files to ${schemasFolderName}`,
       });

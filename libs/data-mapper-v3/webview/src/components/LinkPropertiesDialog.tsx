@@ -1,5 +1,6 @@
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
@@ -11,25 +12,33 @@ import {
   Input,
   Select,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components';
 // biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { SourceLinkOption, TargetLinkOption } from '../../../src/model/mapModel';
+import { SourceLinkOption, TargetLinkOption, type JsonLinkOptions } from '../../../src/model/mapModel';
+import type { MapperMode } from '../../../src/protocol/mapEditorProtocol';
 import { getVsCodeFluentTheme, useTypographyStyles } from '../fluentTheme';
+import { JsonLoopOptions, toJsonLoopOptions, validJsonLoopCount } from './JsonLoopOptions';
 
 export interface LinkPropertiesResult {
   label?: string;
   sourceLinkOption?: SourceLinkOption;
   targetLinkOption?: TargetLinkOption;
+  jsonOptions?: JsonLinkOptions;
 }
 
 export interface LinkPropertiesViewModel extends LinkPropertiesResult {
   source: string;
   target: string;
   selectionCount?: number;
+  mode?: MapperMode;
   mixedFields?: { label: boolean; sourceLinkOption: boolean; targetLinkOption: boolean };
+  showJsonScalarOptions?: boolean;
+  showNullWhenMissing?: boolean;
+  showJsonLoopOptions?: boolean;
 }
 
 interface LinkPropertiesCallbacks {
@@ -66,7 +75,18 @@ function LinkPropertiesDialogView({
   const [labelChanged, setLabelChanged] = useState(false);
   const [sourceChanged, setSourceChanged] = useState(false);
   const [targetChanged, setTargetChanged] = useState(false);
+  const [omitWhenEmpty, setOmitWhenEmpty] = useState(model.jsonOptions?.omitWhenEmpty ?? false);
+  const [nullWhenMissing, setNullWhenMissing] = useState(model.jsonOptions?.nullWhenMissing ?? false);
+  const [loopOptions, setLoopOptions] = useState(() => ({
+    reverse: model.jsonOptions?.reverse ?? false,
+    skip: model.jsonOptions?.skip?.toString() ?? '',
+    take: model.jsonOptions?.take?.toString() ?? '',
+  }));
+  const [jsonChanged, setJsonChanged] = useState(false);
   const bulk = (model.selectionCount ?? 1) > 1;
+  const liquid = model.mode === 'liquid';
+  const hasLegacyTarget =
+    model.mixedFields?.targetLinkOption || (model.targetLinkOption !== undefined && model.targetLinkOption !== TargetLinkOption.Flattening);
 
   return (
     <FluentProvider theme={getVsCodeFluentTheme()} style={{ display: 'contents' }}>
@@ -79,7 +99,7 @@ function LinkPropertiesDialogView({
           }
         }}
       >
-        <DialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
+        <DialogSurface className={mergeClasses(styles.surface, typographyStyles.base)}>
           <DialogBody className={styles.body}>
             <DialogTitle>{bulk ? `Link Properties (${model.selectionCount})` : 'Link Properties'}</DialogTitle>
             <DialogContent className={styles.content}>
@@ -114,27 +134,72 @@ function LinkPropertiesDialogView({
                   )}
                   <option value={SourceLinkOption.ValueCopy}>Value Copy</option>
                   <option value={SourceLinkOption.NameCopy}>Name Copy</option>
-                  <option value={SourceLinkOption.MixedCopy}>Mixed Copy</option>
-                </Select>
-              </Field>
-              <Field label="Target link directive">
-                <Select
-                  value={targetLinkOption}
-                  onChange={(_event, data) => {
-                    setTargetLinkOption(data.value as TargetLinkOption);
-                    setTargetChanged(true);
-                  }}
-                >
-                  {model.mixedFields?.targetLinkOption && (
-                    <option value="" disabled>
-                      Multiple values
+                  {(!liquid || sourceLinkOption === SourceLinkOption.MixedCopy) && (
+                    <option value={SourceLinkOption.MixedCopy} disabled={liquid}>
+                      {liquid ? 'Mixed Copy (XML only)' : 'Mixed Copy'}
                     </option>
                   )}
-                  <option value={TargetLinkOption.Flattening}>Flattening</option>
-                  <option value={TargetLinkOption.TopDown}>Top Down</option>
-                  <option value={TargetLinkOption.BottomUp}>Bottom Up</option>
                 </Select>
               </Field>
+              {(!liquid || hasLegacyTarget) && (
+                <Field label={liquid ? 'Unsupported XML target directive' : 'Target link directive'}>
+                  <Select
+                    value={targetLinkOption}
+                    onChange={(_event, data) => {
+                      setTargetLinkOption(data.value as TargetLinkOption);
+                      setTargetChanged(true);
+                    }}
+                  >
+                    {model.mixedFields?.targetLinkOption && (
+                      <option value="" disabled>
+                        Multiple values
+                      </option>
+                    )}
+                    <option value={TargetLinkOption.Flattening}>{liquid ? 'Reset to automatic' : 'Flattening'}</option>
+                    {(!liquid || targetLinkOption === TargetLinkOption.TopDown) && (
+                      <option value={TargetLinkOption.TopDown} disabled={liquid}>
+                        Top Down{liquid ? ' (XML only)' : ''}
+                      </option>
+                    )}
+                    {(!liquid || targetLinkOption === TargetLinkOption.BottomUp) && (
+                      <option value={TargetLinkOption.BottomUp} disabled={liquid}>
+                        Bottom Up{liquid ? ' (XML only)' : ''}
+                      </option>
+                    )}
+                  </Select>
+                </Field>
+              )}
+              {liquid && model.showJsonScalarOptions && (
+                <>
+                  <Checkbox
+                    label="Omit when empty"
+                    checked={omitWhenEmpty}
+                    onChange={(_event, data) => {
+                      setOmitWhenEmpty(data.checked === true);
+                      setJsonChanged(true);
+                    }}
+                  />
+                  {model.showNullWhenMissing && (
+                    <Checkbox
+                      label="Null when missing"
+                      checked={nullWhenMissing}
+                      onChange={(_event, data) => {
+                        setNullWhenMissing(data.checked === true);
+                        setJsonChanged(true);
+                      }}
+                    />
+                  )}
+                </>
+              )}
+              {liquid && model.showJsonLoopOptions && (
+                <JsonLoopOptions
+                  value={loopOptions}
+                  onChange={(value) => {
+                    setLoopOptions(value);
+                    setJsonChanged(true);
+                  }}
+                />
+              )}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={onCancel}>
@@ -142,11 +207,22 @@ function LinkPropertiesDialogView({
               </Button>
               <Button
                 appearance="primary"
+                disabled={!!model.showJsonLoopOptions && (!validJsonLoopCount(loopOptions.skip) || !validJsonLoopCount(loopOptions.take))}
                 onClick={() =>
                   onSave({
                     label: !bulk || labelChanged ? label : undefined,
                     sourceLinkOption: (!bulk || sourceChanged) && sourceLinkOption ? sourceLinkOption : undefined,
                     targetLinkOption: (!bulk || targetChanged) && targetLinkOption ? targetLinkOption : undefined,
+                    ...(liquid && jsonChanged
+                      ? {
+                          jsonOptions: {
+                            ...model.jsonOptions,
+                            ...(model.showJsonScalarOptions ? { omitWhenEmpty: omitWhenEmpty || undefined } : {}),
+                            ...(model.showNullWhenMissing ? { nullWhenMissing: nullWhenMissing || undefined } : {}),
+                            ...(model.showJsonLoopOptions ? toJsonLoopOptions(loopOptions) : {}),
+                          },
+                        }
+                      : {}),
                   })
                 }
               >

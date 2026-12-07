@@ -7,8 +7,12 @@ import type { MappingCanvas } from './MappingCanvas';
 import type { FunctoidPalette } from './FunctoidPalette';
 import type { FunctoidConfigDialog, FunctoidConfigInput, FunctoidConfigResult } from './FunctoidConfigDialog';
 import type { ScriptingConfigDialog, ScriptingConfigResult, ScriptingConfigType, ScriptingFunctoidSummary } from './ScriptingConfigDialog';
-import type { SchemaNodePropertiesDialog, SchemaNodePropertiesViewModel, SchemaNodePropertyRow } from './SchemaNodePropertiesDialog';
+import type { SchemaNodePropertiesDialog, SchemaNodePropertiesViewModel } from './SchemaNodePropertiesDialog';
+import { getSchemaNodePropertyRows } from './schemaNodePropertyRows';
+import { createMapperSnippet, mapperSnippets, type MapperSnippetId } from './mapperSnippets';
 import { SchemaPathResolver } from '../../../src/schema/schemaPathResolver';
+import { lastMapperSchemaSegment, parentMapperSchemaPath } from './mapperSchemaPaths';
+import { isFunctoidAvailableInMode } from './mapperCapabilities';
 import type { LinkPropertiesDialog } from './LinkPropertiesDialog';
 import type { EmptySchemaPlaceholder } from './EmptySchemaPlaceholder';
 import type { MapperStatusBar } from './MapperStatusBar';
@@ -22,8 +26,11 @@ import {
   type AssemblyClassInfo,
   type AssemblyMethodInfo,
   createInitialMapperViewState,
+  getMapperMode,
   type HostToWebviewMessage,
+  type MapCompileResult,
   type MapEditorVsCodeApi,
+  type MapperProblem,
   type MapperViewState,
 } from '../../../src/protocol/mapEditorProtocol';
 import {
@@ -33,6 +40,7 @@ import {
   TargetLinkOption,
   type MapFunctoid,
   type MapLink,
+  type LoopOptions,
 } from '../../../src/model/mapModel';
 import {
   copyMappingSelection,
@@ -140,6 +148,11 @@ export class MapperAppController {
   private lastTargetSchema: unknown = undefined;
   private lastTargetSignature = '';
   private lastFunctoidsRef: unknown = undefined;
+  private lastPaletteMode = '';
+  private problems: MapperProblem[] = [];
+  private compilationRequestId?: string;
+  private liquidCompilationRequestId?: string;
+  private functoidPreviews: NonNullable<MapCompileResult['functoidPreviews']> = [];
   private lastModalKey = '';
   private notificationTimeout: ReturnType<typeof setTimeout> | null = null;
   private contextMenuCloseHandler: ((event: MouseEvent) => void) | null = null;
@@ -850,6 +863,7 @@ export class MapperAppController {
         break;
       case 'init': {
         this.initialized = true;
+        this.clearCompilationPreview();
         this.clearSchemaNodeSelection();
         this.state.compilerLinks = undefined;
         this.state.map = message.data.map;
@@ -864,6 +878,7 @@ export class MapperAppController {
       }
       case 'documentChanged': {
         this.state.compilerLinks = undefined;
+        this.clearCompilationPreview();
         this.state.map = message.data;
         this.updateLinkTrace();
         if (this.schemaNodeProperties) {
@@ -875,6 +890,7 @@ export class MapperAppController {
       case 'schemaStateChanged': {
         this.clearSchemaNodeSelection();
         this.state.compilerLinks = undefined;
+        this.clearCompilationPreview();
         this.state.map = message.data.map;
         this.state.sourceSchema = message.data.sourceSchema;
         this.state.targetSchema = message.data.targetSchema;
@@ -888,6 +904,7 @@ export class MapperAppController {
       }
       case 'schemaLoaded': {
         this.clearSchemaNodeSelection();
+        this.clearCompilationPreview();
         if (this.state.map) {
           for (const page of this.state.map.pages) {
             page.links = page.links.filter((link) =>
@@ -898,12 +915,18 @@ export class MapperAppController {
         if (message.data.side === 'source') {
           this.state.sourceSchema = message.data.schema;
           if (this.state.map) {
-            this.state.map.sourceSchema = { location: message.data.path };
+            this.state.map.sourceSchema = {
+              location: message.data.path,
+              format: message.data.schema.sourceFormat === 'jsonSchema' ? 'jsonSchema' : undefined,
+            };
           }
         } else {
           this.state.targetSchema = message.data.schema;
           if (this.state.map) {
-            this.state.map.targetSchema = { location: message.data.path };
+            this.state.map.targetSchema = {
+              location: message.data.path,
+              format: message.data.schema.sourceFormat === 'jsonSchema' ? 'jsonSchema' : undefined,
+            };
           }
         }
 
@@ -912,9 +935,13 @@ export class MapperAppController {
         setTimeout(() => this.redrawLinks(), 150);
         break;
       }
-      case 'compileResult':
-        this.showCompileResult(message.data);
+      case 'compileResult': {
+        if (message.requestId !== undefined && message.requestId !== this.compilationRequestId) {
+          break;
+        }
+        this.showCompileResult(message.data, message.requestId);
         break;
+      }
       case 'assemblySelected': {
         if (this.scriptingConfigDraft) {
           this.scriptingConfigDraft.assemblyPath = message.data.path || '';
@@ -939,14 +966,19 @@ export class MapperAppController {
       case 'instanceGenerated':
         this.showInstanceResult(message.data);
         break;
-      case 'testMapResult':
-        this.showTestMapResult(message.data);
+      case 'testMapResult': {
+        if (message.requestId !== undefined && message.requestId !== this.compilationRequestId) {
+          break;
+        }
+        this.showTestMapResult(message.data, message.requestId);
         break;
+      }
       case 'copilotResult': {
         this.copilotBusy = false;
         this.copilotMessage = message.data.message;
         if (message.data.applied && message.data.map) {
           this.state.compilerLinks = undefined;
+          this.clearCompilationPreview();
           this.state.map = message.data.map;
           this.updateLinkTrace();
         }
@@ -979,11 +1011,22 @@ export class MapperAppController {
   }
 
   private syncToolbar(): void {
+    const liquidMode = getMapperMode(this.state.sourceSchema, this.state.targetSchema) === 'liquid';
     this.toolbarEl.configure({
       disabled: !this.state.map,
       status: this.toolbarStatusMessage,
+      liquidMode,
       onValidateAndCompile: () => this.validateAndCompile(),
       onTest: () => this.runTestMap(),
+      onViewLiquid: () => {
+        if (this.state.map && liquidMode) {
+          this.bottomPanelCollapsed = false;
+          this.bottomPanelActiveTab = 'liquid';
+          this.bottomPanel?.setCollapsed(false);
+          this.bottomPanel?.setActiveTab('liquid');
+          this.vscode.postMessage({ type: 'viewGeneratedArtifact', data: this.state.map, requestId: this.beginCompilationRequest() });
+        }
+      },
       onDeploy: () => {
         if (this.state.map) {
           this.vscode.postMessage({ type: 'deployToLogicApps', data: this.state.map });
@@ -1024,14 +1067,34 @@ export class MapperAppController {
   }
 
   private syncPalette(): void {
-    if (this.lastFunctoidsRef !== this.state.functoids) {
+    const mode = getMapperMode(this.state.sourceSchema, this.state.targetSchema);
+    if (this.lastFunctoidsRef !== this.state.functoids || this.lastPaletteMode !== mode) {
       this.lastFunctoidsRef = this.state.functoids;
-      this.palette?.configure(this.state.functoids, (functoid) => this.addFunctoidToCanvas(functoid));
+      this.lastPaletteMode = mode;
+      const visible = this.state.functoids.filter((functoid) => mode === 'liquid' || this.isFunctoidAvailable(functoid.id));
+      const availableSnippets =
+        mode === 'liquid' ? mapperSnippets.filter((snippet) => snippet.steps.every((step) => this.isFunctoidAvailable(step.fid))) : [];
+      this.palette?.configure(
+        visible,
+        (functoid) => this.addFunctoidToCanvas(functoid),
+        mode,
+        availableSnippets,
+        (id) => this.addSnippet(id)
+      );
     }
   }
 
+  private isFunctoidAvailable(id: number): boolean {
+    const functoid = this.state.functoids.find((item) => item.id === id);
+    if (!functoid) {
+      return false;
+    }
+    return isFunctoidAvailableInMode(functoid, getMapperMode(this.state.sourceSchema, this.state.targetSchema));
+  }
+
   private syncSource(): void {
-    const signature = `${this.state.activePage}:${this.state.availableSchemas.join('|')}`;
+    const preferJson = this.state.targetSchema?.sourceFormat === 'jsonSchema';
+    const signature = `${this.state.activePage}:${this.state.availableSchemas.join('|')}:${preferJson}`;
     if (this.state.sourceSchema) {
       this.elements.sourceTree.hidden = false;
       this.elements.sourceEmpty.hidden = true;
@@ -1052,7 +1115,8 @@ export class MapperAppController {
         (path) => this.vscode.postMessage({ type: 'loadSchema', side: 'source', path, browse: path === undefined }),
         this.getConnectedPaths('source'),
         (rootName) => this.vscode.postMessage({ type: 'selectSchemaRoot', side: 'source', rootName }),
-        (node) => this.selectSchemaNode(node, 'source')
+        (node) => this.selectSchemaNode(node, 'source'),
+        preferJson
       );
       this.sourceTree = tree;
       this.lastSourceSchema = this.state.sourceSchema;
@@ -1065,7 +1129,8 @@ export class MapperAppController {
         this.state.availableSchemas,
         (path) => this.vscode.postMessage({ type: 'loadSchema', side: 'source', path, browse: path === undefined }),
         !this.initialized,
-        this.state.schemaErrors?.source
+        this.state.schemaErrors?.source,
+        preferJson
       );
       this.sourceTree = null;
       this.lastSourceSchema = undefined;
@@ -1074,7 +1139,8 @@ export class MapperAppController {
   }
 
   private syncTarget(): void {
-    const signature = `${this.state.activePage}:${this.state.availableSchemas.join('|')}`;
+    const preferJson = this.state.sourceSchema?.sourceFormat === 'jsonSchema';
+    const signature = `${this.state.activePage}:${this.state.availableSchemas.join('|')}:${preferJson}`;
     if (this.state.targetSchema) {
       this.elements.targetTree.hidden = false;
       this.elements.targetEmpty.hidden = true;
@@ -1095,7 +1161,8 @@ export class MapperAppController {
         (path) => this.vscode.postMessage({ type: 'loadSchema', side: 'target', path, browse: path === undefined }),
         this.getConnectedPaths('target'),
         (rootName) => this.vscode.postMessage({ type: 'selectSchemaRoot', side: 'target', rootName }),
-        (node) => this.selectSchemaNode(node, 'target')
+        (node) => this.selectSchemaNode(node, 'target'),
+        preferJson
       );
       this.targetTree = tree;
       this.lastTargetSchema = this.state.targetSchema;
@@ -1108,7 +1175,8 @@ export class MapperAppController {
         this.state.availableSchemas,
         (path) => this.vscode.postMessage({ type: 'loadSchema', side: 'target', path, browse: path === undefined }),
         !this.initialized,
-        this.state.schemaErrors?.target
+        this.state.schemaErrors?.target,
+        preferJson
       );
       this.targetTree = null;
       this.lastTargetSchema = undefined;
@@ -1238,20 +1306,27 @@ export class MapperAppController {
   }
 
   private syncBottom(): void {
-    this.bottomPanel?.configure(!!this.state.map, this.bottomPanelActiveTab, this.bottomPanelCollapsed, {
-      onGenerateInstance: () => {
-        this.bottomPanelCollapsed = false;
-        this.bottomPanelActiveTab = 'instance';
-        this.bottomPanel?.setCollapsed(false);
-        this.bottomPanel?.setActiveTab('instance');
-        this.vscode.postMessage({ type: 'generateInstance', side: 'source' });
+    this.bottomPanel?.configure(
+      !!this.state.map,
+      this.bottomPanelActiveTab,
+      this.bottomPanelCollapsed,
+      {
+        onGenerateInstance: () => {
+          this.bottomPanelCollapsed = false;
+          this.bottomPanelActiveTab = 'instance';
+          this.bottomPanel?.setCollapsed(false);
+          this.bottomPanel?.setActiveTab('instance');
+          this.vscode.postMessage({ type: 'generateInstance', side: 'source' });
+        },
+        onRunTest: () => this.runTestMap(),
+        onProblemSelect: (problem) => this.selectProblem(problem),
+        onViewStateChange: (tab, collapsed) => {
+          this.bottomPanelActiveTab = tab;
+          this.bottomPanelCollapsed = collapsed;
+        },
       },
-      onRunTest: () => this.runTestMap(),
-      onViewStateChange: (tab, collapsed) => {
-        this.bottomPanelActiveTab = tab;
-        this.bottomPanelCollapsed = collapsed;
-      },
-    });
+      getMapperMode(this.state.sourceSchema, this.state.targetSchema)
+    );
   }
 
   private syncStatus(): void {
@@ -1261,6 +1336,14 @@ export class MapperAppController {
       functoids: page?.functoids?.length || 0,
       sourceName: this.getFileName(this.state.map?.sourceSchema?.location),
       targetName: this.getFileName(this.state.map?.targetSchema?.location),
+      mode: getMapperMode(this.state.sourceSchema, this.state.targetSchema),
+      problemCount: this.problems.length,
+      onProblems: () => {
+        this.bottomPanelCollapsed = false;
+        this.bottomPanelActiveTab = 'problems';
+        this.bottomPanel?.setCollapsed(false);
+        this.bottomPanel?.setActiveTab('problems');
+      },
     });
   }
 
@@ -1381,6 +1464,22 @@ export class MapperAppController {
       this.closeLinkProperties();
       return;
     }
+    const liquid = getMapperMode(this.state.sourceSchema, this.state.targetSchema) === 'liquid';
+    const directJsonLink =
+      liquid && links.length === 1 && link.sourceType === LinkEndpointType.SchemaNode && link.targetType === LinkEndpointType.SchemaNode;
+    const sourceNode = directJsonLink
+      ? new SchemaPathResolver(this.state.sourceSchema ?? undefined, this.state.map?.options.ignoreNamespacesForLinks).resolve(
+          link.sourcePath || link.sourceId
+        )?.node
+      : undefined;
+    const targetNode = directJsonLink
+      ? new SchemaPathResolver(this.state.targetSchema ?? undefined, this.state.map?.options.ignoreNamespacesForLinks).resolve(
+          link.targetPath || link.targetId
+        )?.node
+      : undefined;
+    const isScalar = (type: string | undefined): boolean => !!type && type !== 'object' && type !== 'array';
+    const showJsonScalarOptions = isScalar(sourceNode?.json?.jsonType) && isScalar(targetNode?.json?.jsonType);
+    const showJsonLoopOptions = sourceNode?.json?.jsonType === 'array' && targetNode?.json?.jsonType === 'array';
     const mixedFields = {
       label: links.some((item) => (item.label ?? '') !== (link.label ?? '')),
       sourceLinkOption: links.some(
@@ -1407,8 +1506,13 @@ export class MapperAppController {
               : link.targetPath || link.targetId,
         selectionCount: links.length,
         mixedFields,
+        mode: getMapperMode(this.state.sourceSchema, this.state.targetSchema),
         sourceLinkOption: link.sourceLinkOption ?? SourceLinkOption.ValueCopy,
         targetLinkOption: link.targetLinkOption ?? TargetLinkOption.Flattening,
+        jsonOptions: link.jsonOptions,
+        showJsonScalarOptions,
+        showNullWhenMissing: showJsonScalarOptions && !!targetNode?.json?.nullable,
+        showJsonLoopOptions,
       },
       {
         onCancel: () => this.closeLinkProperties(),
@@ -1420,6 +1524,10 @@ export class MapperAppController {
               ?.links.filter((candidate) => properties.linkIds.includes(candidate.id)) ?? [];
           let changed = false;
           for (const currentLink of currentLinks) {
+            if (result.jsonOptions !== undefined && JSON.stringify(currentLink.jsonOptions ?? {}) !== JSON.stringify(result.jsonOptions)) {
+              currentLink.jsonOptions = result.jsonOptions;
+              changed = true;
+            }
             if (result.label !== undefined && currentLink.label !== (result.label.trim() || undefined)) {
               currentLink.label = result.label.trim() || undefined;
               changed = true;
@@ -1511,30 +1619,7 @@ export class MapperAppController {
 
   private getSchemaNodePropertiesModel(properties: SchemaNodeProperties): SchemaNodePropertiesViewModel {
     const node = properties.node;
-    const occurrence = `${node.minOccurs ?? (node.isOptional ? 0 : 1)}..${node.maxOccurs ?? 1}`;
-    const rawRows: [string, string | number | boolean | undefined][] = [
-      ['XPath', node.path],
-      ['Node kind', node.type || 'element'],
-      ['Data type', node.dataType],
-      ['Base type', node.baseType || node.restrictions?.baseType],
-      ['Namespace', properties.schemaNamespace],
-      ['Type namespace', node.dataTypeNamespace],
-      ['Occurrence', occurrence],
-      ['Optional', node.isOptional],
-      ['Nillable', node.nillable],
-      ['Default value', node.defaultValue],
-      ['Fixed value', node.fixedValue],
-    ];
-    const rows: SchemaNodePropertyRow[] = rawRows
-      .filter(([, value]) => value !== undefined && value !== '')
-      .map(([label, value]) => ({ label, value: String(value), isXPath: label === 'XPath' }));
-    if (node.restrictions) {
-      for (const [name, value] of Object.entries(node.restrictions)) {
-        if (value !== undefined) {
-          rows.push({ label: name, value: Array.isArray(value) ? value.join(', ') : String(value) });
-        }
-      }
-    }
+    const rows = getSchemaNodePropertyRows(node, properties.schemaNamespace);
 
     const schema = properties.side === 'source' ? this.state.sourceSchema : this.state.targetSchema;
     const resolver = new SchemaPathResolver(schema ?? undefined, this.state.map?.options.ignoreNamespacesForLinks);
@@ -1830,15 +1915,17 @@ export class MapperAppController {
 
   private updateMap(map: any): void {
     this.state.compilerLinks = undefined;
+    this.clearCompilationPreview();
     this.state.map = map;
     this.updateLinkTrace();
     this.vscode.postMessage({ type: 'update', data: map });
   }
 
   private addFunctoidToCanvas(functoid: any): void {
-    if (!this.state.map) {
+    if (!this.state.map || !this.isFunctoidAvailable(functoid.id)) {
       return;
     }
+
     const page = this.state.map.pages[this.state.activePage];
     page.functoids.push({
       id: `f_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
@@ -1855,8 +1942,38 @@ export class MapperAppController {
     this.redrawLinks();
   }
 
+  private addSnippet(id: MapperSnippetId): void {
+    const map = this.state.map;
+    const definition = mapperSnippets.find((item) => item.id === id);
+    if (
+      !map ||
+      !definition ||
+      getMapperMode(this.state.sourceSchema, this.state.targetSchema) !== 'liquid' ||
+      !definition.steps.every((step) => this.isFunctoidAvailable(step.fid))
+    ) {
+      return;
+    }
+    const page = map.pages[this.state.activePage];
+    if (!page) {
+      return;
+    }
+    const snippet = createMapperSnippet(definition, this.state.functoids, 80 + page.functoids.length * 60);
+    if (!snippet) {
+      return;
+    }
+    page.functoids.push(...snippet.functoids);
+    page.links.push(...snippet.links);
+    this.updateMap(map);
+    this.redrawLinks();
+    this.showNotification(
+      `${definition.label} snippet added`,
+      'success',
+      'Connect the source array to Iteration and the final functoid to a target field inside the mapped array.'
+    );
+  }
+
   private addFunctoidAtPosition(functoid: any, x: number, y: number): void {
-    if (!this.state.map) {
+    if (!this.state.map || !this.isFunctoidAvailable(functoid.id)) {
       return;
     }
     const page = this.state.map.pages[this.state.activePage];
@@ -1986,7 +2103,7 @@ export class MapperAppController {
     }
 
     // Send compile message
-    this.vscode.postMessage({ type: 'compile', data: this.state.map });
+    this.vscode.postMessage({ type: 'compile', data: this.state.map, requestId: this.beginCompilationRequest() });
   }
 
   private getValidationIssues(): string[] {
@@ -2027,6 +2144,9 @@ export class MapperAppController {
     if (!this.state.targetSchema) {
       issues.push('✗ No target schema loaded');
     }
+    if (getMapperMode(this.state.sourceSchema, this.state.targetSchema) === 'mixed') {
+      issues.push('✗ Mixed JSON/XML maps are not supported. Choose matching JSON Schemas or XSD schemas.');
+    }
 
     return issues;
   }
@@ -2035,19 +2155,32 @@ export class MapperAppController {
     if (!this.state.map) {
       return;
     }
-    // Combined flow: generate instance (if needed) → run XSLT transform
+    const mode = getMapperMode(this.state.sourceSchema, this.state.targetSchema);
+    if (
+      mode === 'mixed' ||
+      (mode === 'incomplete' &&
+        (this.state.sourceSchema?.sourceFormat === 'jsonSchema' || this.state.targetSchema?.sourceFormat === 'jsonSchema'))
+    ) {
+      this.showNotification('Choose matching source and target JSON Schemas before testing.', 'error');
+      return;
+    }
     this.bottomPanelCollapsed = false;
     this.bottomPanelActiveTab = 'instance';
     this.bottomPanel?.setCollapsed(false);
     this.bottomPanel?.setActiveTab('instance');
 
     const existingInput = this.bottomPanel?.getInputXml() || '';
+    this.bottomPanel?.setDiagnostics?.([]);
 
     if (existingInput) {
       // Already have input — go straight to transform
       this.bottomPanelActiveTab = 'output';
       this.bottomPanel?.setActiveTab('output');
-      this.vscode.postMessage({ type: 'testMapWithInput', data: { inputXml: existingInput, map: this.state.map } });
+      this.vscode.postMessage({
+        type: 'testMapWithInput',
+        requestId: this.beginCompilationRequest(),
+        data: mode === 'liquid' ? { inputJson: existingInput, map: this.state.map } : { inputXml: existingInput, map: this.state.map },
+      });
     } else {
       // Generate instance first, then auto-run transform on response
       this.pendingTestAfterGenerate = true;
@@ -2073,14 +2206,110 @@ export class MapperAppController {
     }
   }
 
-  private showCompileResult(result: any): void {
+  private showCompileResult(result: MapCompileResult, requestId?: string): void {
+    const correlated = requestId !== undefined && requestId === this.compilationRequestId;
+    this.liquidCompilationRequestId =
+      correlated && result.success && result.outputKind === 'liquid' && result.liquid ? requestId : undefined;
+    this.functoidPreviews = this.liquidCompilationRequestId
+      ? (result.functoidPreviews ?? []).filter(({ fragment }) => {
+          const first = result.liquid!.indexOf(fragment);
+          return !!fragment && first >= 0 && result.liquid!.indexOf(fragment, first + fragment.length) < 0;
+        })
+      : [];
+    this.elements.functoidDialog?.setLiquidPreview?.(this.getCurrentFunctoidPreview());
     this.state.compilerLinks = result.success ? (result.compilerLinks ?? []) : [];
+    this.problems = result.problems ?? [
+      ...result.errors.map((error) => ({ ...error, severity: 'error' as const })),
+      ...result.warnings.map((warning) => ({ ...warning, severity: 'warning' as const })),
+    ];
+    this.bottomPanel?.setProblems?.(this.problems);
+    if (result.outputKind === 'liquid') {
+      this.bottomPanel?.setLiquid?.(result.success ? (result.liquid ?? '') : '');
+    }
+    this.syncStatus();
     this.redrawLinks();
     if (result.success) {
-      this.showNotification('Compiled ✓', 'success');
+      this.showNotification(result.outputKind === 'liquid' ? 'Compiled to Liquid ✓' : 'Compiled ✓', 'success');
     } else {
-      this.showNotification('Compilation failed', 'error', result.errors.map((e: any) => e.message).join('\n'));
+      this.bottomPanelCollapsed = false;
+      this.bottomPanelActiveTab = 'problems';
+      this.bottomPanel?.setCollapsed?.(false);
+      this.bottomPanel?.setActiveTab?.('problems');
+      this.showNotification('Compilation failed', 'error', result.errors.map((error) => error.message).join('\n'));
     }
+  }
+
+  private clearCompilationPreview(): void {
+    this.compilationRequestId = undefined;
+    this.liquidCompilationRequestId = undefined;
+    this.functoidPreviews = [];
+    this.elements.functoidDialog?.setLiquidPreview?.(undefined);
+    this.problems = [];
+    this.bottomPanel?.setLiquid?.('');
+    this.bottomPanel?.setProblems?.([]);
+  }
+
+  private beginCompilationRequest(): string {
+    this.clearCompilationPreview();
+    const requestId = crypto.randomUUID();
+    this.compilationRequestId = requestId;
+    return requestId;
+  }
+
+  private getCurrentFunctoidPreview(): string | undefined {
+    const pageId = this.state.map?.pages[this.state.activePage]?.id;
+    const matching = this.functoidPreviews.filter(
+      (preview) => preview.pageId === pageId && preview.elementId === this.functoidPropertiesId
+    );
+    return matching.length === 1 ? matching[0].fragment : undefined;
+  }
+
+  private selectProblem(problem: MapperProblem): void {
+    const map = this.state.map;
+    if (!map) {
+      return;
+    }
+    const pageIndex = problem.pageId
+      ? map.pages.findIndex((page) => page.id === problem.pageId)
+      : problem.elementId
+        ? map.pages.findIndex(
+            (page) =>
+              page.functoids.some((item) => item.id === problem.elementId) || page.links.some((item) => item.id === problem.elementId)
+          )
+        : this.state.activePage;
+    if (pageIndex >= 0) {
+      this.state.activePage = pageIndex;
+    }
+    const page = map.pages[this.state.activePage];
+    if (problem.elementId && page?.functoids.some((item) => item.id === problem.elementId)) {
+      this.setSelection([], [problem.elementId]);
+    } else if (problem.elementId && page?.links.some((item) => item.id === problem.elementId)) {
+      this.setSelection([problem.elementId], []);
+    } else {
+      let found = false;
+      if (problem.targetPath) {
+        const node = new SchemaPathResolver(this.state.targetSchema ?? undefined, map.options.ignoreNamespacesForLinks).resolve(
+          problem.targetPath
+        )?.node;
+        if (node) {
+          this.selectSchemaNode(node, 'target');
+          this.targetTree?.revealNode(node.path);
+          found = true;
+        }
+      }
+      if (!found && problem.elementId) {
+        for (const side of ['source', 'target'] as const) {
+          const schema = side === 'source' ? this.state.sourceSchema : this.state.targetSchema;
+          const node = new SchemaPathResolver(schema ?? undefined, map.options.ignoreNamespacesForLinks).resolve(problem.elementId)?.node;
+          if (node) {
+            this.selectSchemaNode(node, side);
+            (side === 'source' ? this.sourceTree : this.targetTree)?.revealNode(node.path);
+            break;
+          }
+        }
+      }
+    }
+    this.renderView();
   }
 
   private showNotification(title: string, type: NotificationType, details?: string): void {
@@ -2112,11 +2341,10 @@ export class MapperAppController {
     for (const link of page.links) {
       const p = side === 'source' ? link.sourcePath : link.targetPath;
       if (p) {
-        const parts = p.split('/').filter((s: string) => s);
-        let cur = '';
-        for (const part of parts) {
-          cur += `/${part}`;
+        let cur = p;
+        while (cur) {
           paths.add(cur);
+          cur = parentMapperSchemaPath(cur);
         }
       }
     }
@@ -2146,12 +2374,7 @@ export class MapperAppController {
     return p ? p.split(/[/\\]/).pop() || p : 'None';
   }
   private getLastSegment(p: string): string {
-    return (
-      p
-        .split('/')
-        .filter((s) => s)
-        .pop() || p
-    );
+    return lastMapperSchemaSegment(p);
   }
 
   // Real BizTalk FIDs for the Scripting functoid
@@ -2164,6 +2387,11 @@ export class MapperAppController {
   private onFunctoidDoubleClick(functoidId: string): void {
     const functoid = this.getCurrentPageFunctoid(functoidId);
     if (!functoid) {
+      return;
+    }
+    if (getMapperMode(this.state.sourceSchema, this.state.targetSchema) === 'liquid' && !this.isFunctoidAvailable(functoid.functoidId)) {
+      const support = this.state.functoids.find((item) => item.id === functoid.functoidId)?.liquidSupport;
+      this.showNotification('Functoid is not available in Liquid maps', 'error', support?.unsupportedReason);
       return;
     }
     this.setSelection([], [functoidId]);
@@ -2396,6 +2624,12 @@ export class MapperAppController {
         inputs,
         label: this.functoidLabelDraft,
         comments: this.functoidCommentsDraft,
+        ...(getMapperMode(this.state.sourceSchema, this.state.targetSchema) === 'liquid'
+          ? { liquidPreview: { fragment: this.getCurrentFunctoidPreview() } }
+          : {}),
+        ...(getMapperMode(this.state.sourceSchema, this.state.targetSchema) === 'liquid' && functoid?.functoidId === 424
+          ? { loopOptions: functoid.loopOptions ?? {} }
+          : {}),
       },
       {
         onSave: (result) => this.applyFunctoidDialogResult(result),
@@ -2414,7 +2648,7 @@ export class MapperAppController {
     });
     this.functoidLabelDraft = result.label;
     this.functoidCommentsDraft = result.comments;
-    this.saveFunctoidProperties();
+    this.saveFunctoidProperties(result.loopOptions);
   }
 
   private createFunctoidInputsDraft(functoid: any): FunctoidInputDraft[] {
@@ -2464,7 +2698,7 @@ export class MapperAppController {
     return Array.from({ length: inputs.length }, (_, index) => inputs[index] || { type: ParameterType.Constant, value: '' });
   }
 
-  private saveFunctoidProperties(): void {
+  private saveFunctoidProperties(loopOptions?: LoopOptions): void {
     const functoid = this.getCurrentPageFunctoid(this.functoidPropertiesId!);
     if (!functoid || !this.functoidInputsDraft) {
       this.closeFunctoidDialog();
@@ -2498,6 +2732,9 @@ export class MapperAppController {
       .map((input) => input.linkId!);
     functoid.label = this.functoidLabelDraft.trim() || undefined;
     functoid.comments = this.functoidCommentsDraft.trim() || undefined;
+    if (loopOptions && functoid.functoidId === 424 && getMapperMode(this.state.sourceSchema, this.state.targetSchema) === 'liquid') {
+      functoid.loopOptions = loopOptions;
+    }
     this.updateMap(this.state.map);
     this.closeFunctoidDialog();
     this.showNotification('Functoid inputs updated', 'success');
@@ -2550,24 +2787,35 @@ export class MapperAppController {
     this.bottomPanelActiveTab = 'instance';
     this.bottomPanel?.setCollapsed(false);
     this.bottomPanel?.setActiveTab('instance');
-    this.bottomPanel?.setInputXml(data.xml || data.error || '');
+    const instance = data.json ?? data.xml ?? '';
+    if (data.error && data.json !== undefined) {
+      this.showNotification('JSON instance generation failed', 'error', data.error);
+    } else {
+      this.bottomPanel?.setInputXml(instance || data.error || '');
+    }
 
     // If Test Map triggered the generation, auto-run the transform now
-    if (this.pendingTestAfterGenerate && data.xml && this.state.map) {
+    if (this.pendingTestAfterGenerate && instance && !data.error && this.state.map) {
       this.pendingTestAfterGenerate = false;
       this.bottomPanelActiveTab = 'output';
       this.bottomPanel?.setActiveTab('output');
-      this.vscode.postMessage({ type: 'testMapWithInput', data: { inputXml: data.xml, map: this.state.map } });
+      this.vscode.postMessage({
+        type: 'testMapWithInput',
+        requestId: this.beginCompilationRequest(),
+        data: data.json !== undefined ? { inputJson: instance, map: this.state.map } : { inputXml: instance, map: this.state.map },
+      });
     } else {
       this.pendingTestAfterGenerate = false;
     }
   }
 
-  private showTestMapResult(data: any): void {
+  private showTestMapResult(data: any, requestId?: string): void {
     this.bottomPanelCollapsed = false;
     this.bottomPanelActiveTab = 'output';
     this.bottomPanel?.setCollapsed(false);
     this.bottomPanel?.setActiveTab('output');
+    this.bottomPanel?.setDiagnostics?.(Array.isArray(data.diagnostics) ? data.diagnostics : []);
+    this.bottomPanel?.setLiquidError?.(requestId && requestId === this.liquidCompilationRequestId ? data.error : undefined);
     if (data.error) {
       this.bottomPanel?.setOutput(`Error: ${data.error}`, true);
     } else {

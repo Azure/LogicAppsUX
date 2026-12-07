@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BizTalk.DataMapper.Core;
@@ -7,6 +8,7 @@ namespace BizTalk.DataMapper.Worker;
 internal static class Program
 {
     private const int ProtocolVersion = 1;
+    internal const int LiquidTimeoutExitCode = 124;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -17,6 +19,12 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = new UTF8Encoding(false);
+        if (args.Contains("--liquid-execute", StringComparer.OrdinalIgnoreCase))
+        {
+            return await RunLiquidOnce();
+        }
         if (!args.Contains("--worker", StringComparer.OrdinalIgnoreCase))
         {
             Console.Error.WriteLine("Use --worker to start the stdio protocol host.");
@@ -111,11 +119,39 @@ internal static class Program
                 }
             case "testMap":
                 return TestMap(request.Params, transformService);
+            case "liquidTestMap":
+                LiquidTestMapRequest liquidRequest = request.Params.Deserialize<LiquidTestMapRequest>(JsonOptions)
+                    ?? throw new InvalidDataException("liquidTestMap parameters are required.");
+                return await LiquidIsolatedExecutor.ExecuteAsync(liquidRequest, JsonOptions);
             case "shutdown":
                 return new { stopped = true };
             default:
                 throw new InvalidOperationException($"Unknown worker method '{request.Method}'.");
         }
+    }
+
+    private static async Task<int> RunLiquidOnce()
+    {
+        using var watchdog = new Timer(
+            _ => Environment.Exit(LiquidTimeoutExitCode),
+            null,
+            TimeSpan.FromSeconds(16),
+            Timeout.InfiniteTimeSpan);
+        LiquidTestMapResult result;
+        try
+        {
+            string line = await Console.In.ReadLineAsync() ?? throw new InvalidDataException("Liquid request is empty.");
+            LiquidTestMapRequest request = JsonSerializer.Deserialize<LiquidTestMapRequest>(line, JsonOptions)
+                ?? throw new InvalidDataException("Liquid request is empty.");
+            result = new LiquidTestMapService().TestMap(request);
+        }
+        catch (Exception exception)
+        {
+            result = LiquidTestMapResult.Failure($"Liquid worker failed: {exception.Message}");
+        }
+        await Console.Out.WriteLineAsync(JsonSerializer.Serialize(result, JsonOptions));
+        await Console.Out.FlushAsync();
+        return 0;
     }
 
     private static object TestMap(JsonElement parameters, TransformService service)

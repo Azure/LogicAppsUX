@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { applyMapPatches, createMapPatchValidationContext, createMapPrompt, parseMapPromptResponse } from '../src/copilot/mapPrompt';
 import type { MapDocument } from '../src/model/mapModel';
+import { FunctoidRegistry } from '../src/functoids/functoidRegistry';
 
 const map = {
   name: 'Original',
@@ -60,6 +61,36 @@ describe('Copilot map patches', () => {
     expect(prompt).toContain('Separate genuinely custom methods from compiler helpers');
     expect(prompt).toContain('Do not create source-record to target-record links');
     expect(prompt).toContain('audit every xsl:value-of');
+  });
+
+  test('shows Logic Apps extensions only when both schemas are JSON', () => {
+    const definition = FunctoidRegistry.getInstance().getFunctoid(9101)!;
+    const summary = {
+      id: definition.id,
+      name: definition.name,
+      category: definition.category,
+      description: definition.description,
+      tooltip: definition.tooltip,
+      minInputs: definition.minInputs,
+      maxInputs: definition.maxInputs,
+      hasOutput: definition.hasOutput,
+    };
+    const jsonMap = { ...map, sourceSchema: { location: 'source.json' }, targetSchema: { location: 'target.json' } };
+    const jsonPrompt = createMapPrompt('replace text', jsonMap, 0, undefined, undefined, [summary]);
+    expect(jsonPrompt).toContain('"id":9101');
+    expect(jsonPrompt).toContain('"liquidOnly":true');
+    expect(jsonPrompt).toContain('not BizTalk Server functoids');
+    expect(createMapPatchValidationContext(undefined, undefined, [summary], [], jsonMap).functoidIds.has(9101)).toBe(true);
+
+    const xmlPrompt = createMapPrompt('replace text', map, 0, undefined, undefined, [summary]);
+    expect(xmlPrompt).not.toContain('"id":9101');
+    expect(xmlPrompt).toContain('Liquid-only extensions are unavailable');
+    expect(createMapPatchValidationContext(undefined, undefined, [summary]).functoidIds.has(9101)).toBe(false);
+    expect(createMapPatchValidationContext(undefined, undefined, [summary], [], map).functoidIds.has(9101)).toBe(false);
+
+    const mixed = { ...jsonMap, targetSchema: { location: 'target.xsd' } };
+    expect(createMapPrompt('replace text', mixed, 0, undefined, undefined, [summary])).not.toContain('"id":9101');
+    expect(createMapPatchValidationContext(undefined, undefined, [summary], [], mixed).functoidIds.has(9101)).toBe(false);
   });
 
   test('parses fenced JSON and applies page edits without mutating the source', () => {

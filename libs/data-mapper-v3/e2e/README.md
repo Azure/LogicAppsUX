@@ -77,6 +77,7 @@ Native execution does not automatically contribute to browser coverage.
 | Pages and commands | Add, switch, rename, delete, last-page protection, zoom limits/reset, fit including branching/cyclic/isolated graph nodes, auto-link deduplication, context commands, copy/cut/paste and deploy payload | [pages.spec.ts](pages.spec.ts), [uiInteractions.spec.ts](uiInteractions.spec.ts) |
 | Themes and dismissal | Light/dark/high-contrast Fluent tokens and toolbar interaction; Escape and reopen for properties on both schema sides | [uiInteractions.spec.ts](uiInteractions.spec.ts) |
 | Validation and Test Map | Specific validation errors/warnings, blocked compilation, warning-only compilation, compiler errors, instance generation failure/retry, manual XML, output errors and panel state | [compileAndTest.spec.ts](compileAndTest.spec.ts), [uiInteractions.spec.ts](uiInteractions.spec.ts) |
+| JSON mapping | Select JSON Schemas, link fields, round-trip a BTM, compile it to Liquid, and send generated JSON to the mocked Test Map host | [jsonMapping.spec.ts](jsonMapping.spec.ts) |
 | Assistant | Empty prompts, button/keyboard submit, active page and trimmed payload, busy protection, context files, success/error replies, retry, unapplied proposals and applied map rendering | [copilot.spec.ts](copilot.spec.ts) |
 
 Sample maps and schemas live under [samples](samples), grouped into
@@ -87,8 +88,8 @@ Schema tests use the real TypeScript parser/dependency resolver before sending
 the resulting state through the mock host. Missing-file errors are constructed
 with the production error type/formatter; native filesystem lookup is not
 exercised. Sample-backed BTM/root tests explicitly skip non-Windows platforms
-because the supplied references use Windows path conventions. XSD structures
-are covered, not JSON or CSV schemas.
+because the supplied references use Windows path conventions. JSON schema
+selection and Liquid compilation are covered; CSV schemas are not.
 
 ## Source Coverage
 

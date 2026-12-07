@@ -26,6 +26,8 @@ export interface ScriptTypePreference {
 
 export interface SchemaReference {
   location: string;
+  /** Absent means the existing XSD format. */
+  format?: 'xsd' | 'jsonSchema';
   rootName?: string;
   namespace?: string;
   inlineSchemaXml?: string;
@@ -65,6 +67,18 @@ export interface MapLink {
   label?: string;
   sourceLinkOption?: SourceLinkOption;
   targetLinkOption?: TargetLinkOption;
+  jsonOptions?: JsonLinkOptions;
+}
+
+export interface LoopOptions {
+  reverse?: boolean;
+  skip?: number;
+  take?: number;
+}
+
+export interface JsonLinkOptions extends LoopOptions {
+  omitWhenEmpty?: boolean;
+  nullWhenMissing?: boolean;
 }
 
 export const SourceLinkOption = {
@@ -103,6 +117,7 @@ export interface MapFunctoid {
   scriptContent?: string;
   scriptImplementations?: ScriptImplementation[];
   tableLooping?: TableLoopingData;
+  loopOptions?: LoopOptions;
 }
 
 export interface ScriptImplementation {

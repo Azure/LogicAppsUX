@@ -67,6 +67,58 @@ function createMap(functoid: MapFunctoid): MapDocument {
 }
 
 describe('XsltCompiler functoid coverage', () => {
+  test.each([
+    { value: '-15', places: '-1', expected: '-10' },
+    { value: '12.345', places: '2', expected: '12.35' },
+  ])('Round with constant places executes as XPath 1.0: $value at $places', async ({ value, places, expected }) => {
+    const definition = FunctoidRegistry.getInstance().getFunctoid(116)!;
+    const map = createMap({
+      id: 'round',
+      functoidId: 116,
+      category: definition.category,
+      name: definition.name,
+      x: 0,
+      y: 0,
+      inputLinks: [],
+      outputLinks: [],
+      parameters: [],
+    });
+    map.pages[0].functoids[0].parameters = [
+      { index: 0, type: ParameterType.Constant, value },
+      { index: 1, type: ParameterType.Constant, value: places },
+    ];
+    const compiled = new XsltCompiler().compile(map, sourceSchema);
+    expect(compiled.success, JSON.stringify(compiled.errors)).toBe(true);
+    const { XmlParser, Xslt } = await import('xslt-processor');
+    const parser = new XmlParser();
+    const output = await new Xslt().xsltProcess(
+      parser.xmlParse('<Root xmlns="http://Test.FunctoidSource"/>'),
+      parser.xmlParse(compiled.xslt!)
+    );
+    expect(output).toContain(`<Result>${expected}</Result>`);
+  });
+
+  test('Round rejects fractional XSLT decimal places', () => {
+    const definition = FunctoidRegistry.getInstance().getFunctoid(116)!;
+    const map = createMap({
+      id: 'round',
+      functoidId: 116,
+      category: definition.category,
+      name: definition.name,
+      x: 0,
+      y: 0,
+      inputLinks: [],
+      outputLinks: [],
+      parameters: [],
+    });
+    map.pages[0].functoids[0].parameters.push({ index: 1, type: ParameterType.Constant, value: '1.5' });
+    const compiled = new XsltCompiler().compile(map, sourceSchema);
+    expect(compiled.success).toBe(false);
+    expect(compiled.errors).toContainEqual(
+      expect.objectContaining({ elementId: 'round', message: expect.stringMatching(/constant integer between -12 and 12/) })
+    );
+  });
+
   test.each(
     FunctoidRegistry.getInstance()
       .getAllFunctoids()
@@ -89,7 +141,12 @@ describe('XsltCompiler functoid coverage', () => {
 
     expect(result.xslt).toBeDefined();
     expect(XMLValidator.validate(result.xslt as string)).toBe(true);
-    if (invalidStandaloneFunctoids.has(definition.id)) {
+    if (definition.liquidOnly) {
+      expect(result.success).toBe(false);
+      expect(result.errors).toEqual([
+        expect.objectContaining({ elementId: 'f1', pageId: 'page1', message: expect.stringMatching(/Liquid-only.*not supported in XSLT/) }),
+      ]);
+    } else if (invalidStandaloneFunctoids.has(definition.id)) {
       expect(result.success).toBe(false);
       expect(result.errors[0].message).toMatch(/table-grid metadata|Database Lookup functoid/);
     } else {
@@ -99,6 +156,57 @@ describe('XsltCompiler functoid coverage', () => {
       expect(result.xslt).not.toContain('string-join(');
       expect(result.xslt).not.toContain('xsl:copy-of select=&quot;');
     }
+  });
+
+  test('diagnoses unused Liquid extensions on the correct page instead of silently dropping them', () => {
+    const definition = FunctoidRegistry.getInstance().getFunctoid(9150)!;
+    const functoid: MapFunctoid = {
+      id: 'split',
+      functoidId: definition.id,
+      category: definition.category,
+      name: definition.name,
+      x: 0,
+      y: 0,
+      inputLinks: [],
+      outputLinks: [],
+      parameters: [],
+    };
+    const map = createMap(functoid);
+    map.pages = [
+      { id: 'page1', name: 'Page 1', links: [], functoids: [] },
+      { id: 'json-page', name: 'JSON page', links: [], functoids: [functoid] },
+    ];
+
+    const result = new XsltCompiler().compile(map, sourceSchema);
+    expect(result.success).toBe(false);
+    expect(result.errors).toEqual([
+      expect.objectContaining({
+        pageId: 'json-page',
+        pageName: 'JSON page',
+        elementId: 'split',
+        message: expect.stringMatching(/Split \(FID 9150\).*Liquid-only.*Use JSON schemas or remove/),
+      }),
+    ]);
+  });
+
+  test('does not silently accept a Liquid extension when a map specifies custom XSLT', () => {
+    const definition = FunctoidRegistry.getInstance().getFunctoid(9103)!;
+    const map = createMap({
+      id: 'trim',
+      functoidId: definition.id,
+      category: definition.category,
+      name: definition.name,
+      x: 0,
+      y: 0,
+      inputLinks: [],
+      outputLinks: [],
+      parameters: [],
+    });
+    map.customXslt = '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0" />';
+    const result = new XsltCompiler().compile(map, sourceSchema);
+    expect(result.success).toBe(false);
+    expect(result.errors[0]).toMatchObject({ elementId: 'trim', pageId: 'page1' });
+    expect(result.errors[0].message).toContain('Liquid-only');
   });
 
   test('resolves chained functoids by compiled identity instead of page index', () => {

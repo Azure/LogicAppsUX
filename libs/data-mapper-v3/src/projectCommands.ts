@@ -1,6 +1,7 @@
 import { IMPORT_MAP_BROWSE_DIRECTORY_KEY, getSelectedFileDirectory } from './browseLocation';
 import { planLmlImport } from './lml/lmlImportPlanner';
 import { lmlEditorViewType } from './lml/editorProtocol';
+import { planJsonMapImport, prefixJsonMapImport } from './jsonMapImport';
 import { planMapImport } from './schema/mapImportPlanner';
 import type { MapImportPlan } from './schema/mapImportPlanner';
 import {
@@ -199,8 +200,10 @@ export async function importExistingMap(value: CommandTarget, onChanged: () => v
   const isLml = selected[0].path.toLowerCase().endsWith('.lml');
   const extension = isLml ? '.lml' : '.btm';
   let plan: MapImportPlan;
+  let jsonPlan: ReturnType<typeof planJsonMapImport>;
   try {
-    plan = isLml ? planLmlImport(selected[0].fsPath) : planMapImport(selected[0].fsPath);
+    jsonPlan = isLml ? undefined : planJsonMapImport(selected[0].fsPath);
+    plan = isLml ? planLmlImport(selected[0].fsPath) : (jsonPlan ?? planMapImport(selected[0].fsPath));
   } catch (error) {
     vscode.window.showErrorMessage(`Could not import "${selected[0].fsPath}": ${error instanceof Error ? error.message : String(error)}`);
     return;
@@ -233,12 +236,27 @@ export async function importExistingMap(value: CommandTarget, onChanged: () => v
   const schemasUri = vscode.Uri.joinPath(projectUri, schemasFolderName);
   const filesToWrite: { uri: vscode.Uri; data: Buffer }[] = [];
   const conflicts: { uri: vscode.Uri; data: Buffer; relativePath: string }[] = [];
-  for (const schemaFile of plan.schemaFiles) {
-    const uri = vscode.Uri.joinPath(schemasUri, ...schemaFile.relativePath.split('/'));
-    if (!(await pathExists(uri))) {
-      filesToWrite.push({ uri, data: schemaFile.data });
-    } else if (Buffer.compare(Buffer.from(await vscode.workspace.fs.readFile(uri)), schemaFile.data) !== 0) {
-      conflicts.push({ uri, data: schemaFile.data, relativePath: schemaFile.relativePath });
+  const classifySchemas = async (): Promise<void> => {
+    filesToWrite.length = 0;
+    conflicts.length = 0;
+    for (const schemaFile of plan.schemaFiles) {
+      const uri = vscode.Uri.joinPath(schemasUri, ...schemaFile.relativePath.split('/'));
+      if (!(await pathExists(uri))) {
+        filesToWrite.push({ uri, data: schemaFile.data });
+      } else if (Buffer.compare(Buffer.from(await vscode.workspace.fs.readFile(uri)), schemaFile.data) !== 0) {
+        conflicts.push({ uri, data: schemaFile.data, relativePath: schemaFile.relativePath });
+      }
+    }
+  };
+  await classifySchemas();
+  if (jsonPlan && conflicts.length > 0) {
+    const prefix = getDuplicateSafeName(plan.mapName, '', await readDirectoryNames(schemasUri));
+    jsonPlan = prefixJsonMapImport(jsonPlan, prefix);
+    plan = jsonPlan;
+    await classifySchemas();
+    if (conflicts.length > 0) {
+      vscode.window.showErrorMessage('Could not safely isolate conflicting JSON Schemas. Import into a separate mapper project.');
+      return;
     }
   }
   if (conflicts.length > 0) {

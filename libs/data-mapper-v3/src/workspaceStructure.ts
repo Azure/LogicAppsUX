@@ -1,7 +1,14 @@
 import * as path from 'path';
+import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { BtmSerializer } from './schema/btmSerializer';
-import { planSchemaImport } from './schema/mapImportPlanner';
+import { planSchemaCollectionImport, planSchemaImport } from './schema/mapImportPlanner';
+import {
+  assertJsonSchemaWithinDirectory,
+  getJsonSchemaReferences,
+  isJsonSchemaFile,
+  resolveLocalJsonSchemaReference,
+} from './jsonSchemaWorkspace';
 
 export const schemasFolderName = 'Schemas';
 export const generatedFolderName = '__generated';
@@ -47,7 +54,7 @@ export function getWorkspaceRoot(resource: vscode.Uri): vscode.Uri {
     return vscode.Uri.joinPath(resource, '..');
   }
   const extension = path.posix.extname(baseName).toLocaleLowerCase();
-  if (extension === '.btm' || extension === '.lml' || extension === '.xsd') {
+  if (extension === '.btm' || extension === '.lml' || extension === '.xsd' || extension === '.json') {
     return vscode.Uri.joinPath(resource, '..');
   }
   return resource;
@@ -156,7 +163,7 @@ export async function createEmptyMap(rootUri: vscode.Uri, baseName = defaultMapB
   return mapUri;
 }
 
-// Lists every .xsd under the Schemas folder as a posix path relative to it.
+// Lists schemas under the Schemas folder as posix paths relative to it.
 export async function listWorkspaceSchemas(mapUri: vscode.Uri): Promise<string[]> {
   const schemasUri = vscode.Uri.joinPath(getWorkspaceRootForMap(mapUri), schemasFolderName);
   const schemas: string[] = [];
@@ -166,6 +173,15 @@ export async function listWorkspaceSchemas(mapUri: vscode.Uri): Promise<string[]
         await visit(vscode.Uri.joinPath(folderUri, name), `${prefix}${name}/`);
       } else if (path.extname(name).toLocaleLowerCase() === '.xsd') {
         schemas.push(`${prefix}${name}`);
+      } else if (path.extname(name).toLocaleLowerCase() === '.json') {
+        try {
+          const content = Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folderUri, name))).toString('utf8');
+          if (isJsonSchemaFile(name, content)) {
+            schemas.push(`${prefix}${name}`);
+          }
+        } catch {
+          // A file that cannot be read cannot be selected as a schema.
+        }
       }
     }
   };
@@ -193,32 +209,61 @@ async function tryReadFile(uri: vscode.Uri): Promise<Buffer | undefined> {
 // Returns undefined when the user cancels.
 export async function copySchemaWithDependencies(sourceUri: vscode.Uri, mapUri: vscode.Uri): Promise<CopiedSchema | undefined> {
   const schemasUri = vscode.Uri.joinPath(getWorkspaceRootForMap(mapUri), schemasFolderName);
-  const plan = planSchemaImport(sourceUri.fsPath);
+  const isJson = path.extname(sourceUri.fsPath).toLowerCase() === '.json';
+  const plan = isJson
+    ? (() => {
+        const content = fs.readFileSync(sourceUri.fsPath, 'utf8');
+        if (!isJsonSchemaFile(sourceUri.fsPath, content)) {
+          throw new Error('The selected JSON file is not a recognizable JSON Schema.');
+        }
+        const relative = path.relative(schemasUri.fsPath, sourceUri.fsPath);
+        const alreadyInSchemas = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+        const allowedDirectory = alreadyInSchemas ? schemasUri.fsPath : path.dirname(sourceUri.fsPath);
+        if (alreadyInSchemas) {
+          assertJsonSchemaWithinDirectory(sourceUri.fsPath, allowedDirectory);
+        }
+        const result = planSchemaCollectionImport([sourceUri.fsPath], (filePath, schemaContent) =>
+          getJsonSchemaReferences(schemaContent, filePath)
+            .map((reference) => resolveLocalJsonSchemaReference(reference, filePath, allowedDirectory))
+            .filter((reference): reference is string => !!reference)
+            .map((reference) => path.relative(path.dirname(filePath), reference))
+        );
+        return { ...result, rootRelativePath: result.rootRelativePaths[0] };
+      })()
+    : planSchemaImport(sourceUri.fsPath);
   const toUri = (relativePath: string): vscode.Uri => vscode.Uri.joinPath(schemasUri, ...relativePath.split('/'));
 
-  let rootRelativePath = plan.rootRelativePath;
+  let prefix = '';
+  if (isJson) {
+    for (const file of plan.schemaFiles) {
+      const existing = await tryReadFile(toUri(file.relativePath));
+      if (existing && Buffer.compare(existing, file.data) !== 0) {
+        const stem = path.basename(sourceUri.fsPath).replace(/(?:\.schema)?\.json$/i, '') || 'json-schema';
+        prefix = `${getDuplicateSafeName(stem, '', await readDirectoryNames(schemasUri))}/`;
+        break;
+      }
+    }
+  }
+  let rootRelativePath = `${prefix}${plan.rootRelativePath}`;
   const writes: { uri: vscode.Uri; data: Buffer; isNew: boolean }[] = [];
   const conflicts: { uri: vscode.Uri; data: Buffer; relativePath: string }[] = [];
   for (const file of plan.schemaFiles) {
-    const uri = toUri(file.relativePath);
+    const relativePath = `${prefix}${file.relativePath}`;
+    const uri = toUri(relativePath);
     const existing = await tryReadFile(uri);
     if (!existing) {
       writes.push({ uri, data: file.data, isNew: true });
     } else if (Buffer.compare(existing, file.data) !== 0) {
-      if (file.relativePath === plan.rootRelativePath) {
+      if (relativePath === rootRelativePath) {
         // Keep the existing schema and add the new one alongside it under a unique name.
         const folderUri = vscode.Uri.joinPath(uri, '..');
-        const extension = path.posix.extname(file.relativePath) || '.xsd';
-        const fileName = getDuplicateSafeName(
-          path.posix.basename(file.relativePath, extension),
-          extension,
-          await readDirectoryNames(folderUri)
-        );
-        const folder = path.posix.dirname(file.relativePath);
+        const extension = path.posix.extname(relativePath) || '.xsd';
+        const fileName = getDuplicateSafeName(path.posix.basename(relativePath, extension), extension, await readDirectoryNames(folderUri));
+        const folder = path.posix.dirname(relativePath);
         rootRelativePath = folder === '.' ? fileName : `${folder}/${fileName}`;
         writes.push({ uri: vscode.Uri.joinPath(folderUri, fileName), data: file.data, isNew: true });
       } else {
-        conflicts.push({ uri, data: file.data, relativePath: file.relativePath });
+        conflicts.push({ uri, data: file.data, relativePath });
       }
     }
   }
@@ -254,9 +299,13 @@ export async function copySchemaWithDependencies(sourceUri: vscode.Uri, mapUri: 
 }
 
 export async function getXsltOutputUri(mapUri: vscode.Uri, suffix = ''): Promise<vscode.Uri> {
+  return getGeneratedOutputUri(mapUri, 'xslt', suffix);
+}
+
+export async function getGeneratedOutputUri(mapUri: vscode.Uri, extension: 'xslt' | 'liquid' | 'json', suffix = ''): Promise<vscode.Uri> {
   const rootUri = getWorkspaceRootForMap(mapUri);
-  const xsltUri = vscode.Uri.joinPath(rootUri, generatedFolderName);
-  await vscode.workspace.fs.createDirectory(xsltUri);
+  const outputDirectory = vscode.Uri.joinPath(rootUri, generatedFolderName);
+  await vscode.workspace.fs.createDirectory(outputDirectory);
   const mapName = path.posix.basename(mapUri.path, path.posix.extname(mapUri.path));
-  return vscode.Uri.joinPath(xsltUri, `${mapName}${suffix}.xslt`);
+  return vscode.Uri.joinPath(outputDirectory, `${mapName}${suffix}.${extension}`);
 }

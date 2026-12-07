@@ -4,17 +4,28 @@
  */
 
 import * as vscode from 'vscode';
-import { type HostToWebviewMessage, isWebviewToHostMessage, type SchemaLoadErrors, type SchemaSide } from './protocol/mapEditorProtocol';
+import {
+  type HostToWebviewMessage,
+  type MapCompileResult,
+  getMapperMode,
+  isWebviewToHostMessage,
+  type SchemaLoadErrors,
+  type SchemaSide,
+} from './protocol/mapEditorProtocol';
 import * as path from 'path';
 import * as fs from 'fs';
+import { pathToFileURL } from 'url';
 import { BtmSerializer } from './schema/btmSerializer';
 import { SchemaParser } from './schema/schemaParser';
 import { InstanceGenerator } from './schema/instanceGenerator';
-import { type MapDocument, type ScriptImplementation, ScriptType } from './model';
+import { JsonSchemaParser } from './schema/json/jsonSchemaParser';
+import { JsonInstanceGenerator } from './schema/json/jsonInstanceGenerator';
+import { type MapDocument, type ScriptImplementation, ScriptType, SourceLinkOption, TargetLinkOption } from './model';
 import { FunctoidRegistry } from './functoids';
 import { Xslt, XmlParser } from 'xslt-processor';
 import { CompilerWorkerClient } from './worker/compilerWorkerClient';
-import type { CompileResult } from './compiler/xsltCompiler';
+import { LiquidCompiler } from './compiler/liquid/liquidCompiler';
+import { getLiquidFunctoidSupport } from './compiler/liquid/liquidCapabilities';
 import type { SchemaTree } from './model/schemaModel';
 import { resolveSchemaDependencies } from './schema/schemaDependencyResolver';
 import { resolveSchemaFilePath } from './schema/schemaFileResolver';
@@ -29,7 +40,20 @@ import {
 } from './copilot/mapPrompt';
 import { errorCategory, getDataMapperLogger } from './logger';
 import { SCHEMA_BROWSE_DIRECTORY_KEY, getSelectedFileDirectory, resolveBrowseDirectory } from './browseLocation';
-import { copySchemaWithDependencies, getXsltOutputUri, listWorkspaceSchemas, schemasFolderName } from './workspaceStructure';
+import {
+  copySchemaWithDependencies,
+  getGeneratedOutputUri,
+  getXsltOutputUri,
+  listWorkspaceSchemas,
+  schemasFolderName,
+} from './workspaceStructure';
+import {
+  assertJsonSchemaWithinDirectory,
+  assertSafeJsonSchemaBaseIdentifiers,
+  collectJsonSchemaImports,
+  isJsonSchemaFile,
+  toJsonSchemaDocumentUris,
+} from './jsonSchemaWorkspace';
 
 export class MapEditorProvider implements vscode.CustomTextEditorProvider {
   public static readonly viewType = 'biztalkDataMapper.mapEditor';
@@ -38,7 +62,10 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
   private static activeWebviewPanel: vscode.WebviewPanel | undefined;
   private btmSerializer: BtmSerializer;
   private schemaParser: SchemaParser;
+  private jsonSchemaParser: JsonSchemaParser;
+  private readonly jsonSchemaSnapshots = new WeakMap<SchemaTree, { content: string; imports: Map<string, string> }>();
   private instanceGenerator: InstanceGenerator;
+  private jsonInstanceGenerator: JsonInstanceGenerator;
   private functoidRegistry: FunctoidRegistry;
   private compilerWorker: CompilerWorkerClient;
   private readonly logger = getDataMapperLogger();
@@ -47,7 +74,9 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
   constructor(private readonly context: vscode.ExtensionContext) {
     this.btmSerializer = new BtmSerializer();
     this.schemaParser = new SchemaParser();
+    this.jsonSchemaParser = new JsonSchemaParser();
     this.instanceGenerator = new InstanceGenerator();
+    this.jsonInstanceGenerator = new JsonInstanceGenerator();
     this.functoidRegistry = FunctoidRegistry.getInstance();
     this.compilerWorker = new CompilerWorkerClient(context);
   }
@@ -116,6 +145,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
       JSON.stringify({
         location: reference.location || '',
         rootName: reference.rootName || '',
+        format: reference.format || '',
         inlineSchemaXml: reference.inlineSchemaXml || '',
       });
     this.logger.info('Loading source schema and dependencies.');
@@ -194,7 +224,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
     };
     const schemasDirectory = vscode.Uri.joinPath(document.uri, '..', schemasFolderName);
     const schemaWatcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(schemasDirectory.fsPath, '**/*.[xX][sS][dD]')
+      new vscode.RelativePattern(schemasDirectory.fsPath, '**/*.{[xX][sS][dD],[jJ][sS][oO][nN]}')
     );
     schemaWatcher.onDidCreate(refreshAvailableSchemas);
     schemaWatcher.onDidDelete(refreshAvailableSchemas);
@@ -216,6 +246,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
         ...reference,
         rootName: tree.rootElement.name,
         namespace: tree.targetNamespace,
+        format: tree.sourceFormat === 'jsonSchema' ? 'jsonSchema' : undefined,
       });
       const confirmationMessage = confirmation.message(replacement.removedLinkCount, currentMap[`${side}Schema`]);
       if (confirmationMessage) {
@@ -279,6 +310,8 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
           maxInputs: f.maxInputs,
           hasOutput: f.hasOutput,
           tooltip: f.tooltip,
+          liquidOnly: f.liquidOnly,
+          liquidSupport: getLiquidFunctoidSupport(f.id),
         })),
       },
     };
@@ -353,7 +386,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
           case 'ready': {
             // Webview is ready, send init data now
             const availableSchemas = await listWorkspaceSchemas(document.uri);
-            this.logger.info(`Schemas folder "${schemasDirectory.fsPath}" contains ${availableSchemas.length} .xsd file(s).`);
+            this.logger.info(`Schemas folder "${schemasDirectory.fsPath}" contains ${availableSchemas.length} schema file(s).`);
             if (initData.type === 'init') {
               initData.data.availableSchemas = availableSchemas;
             }
@@ -405,12 +438,13 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             break;
           }
           case 'compile': {
-            const result = await this.compileMap(
-              this.loadCustomTransform(message.data as MapDocument, document),
-              sourceSchemaTree,
-              targetSchemaTree
-            );
-            if (result.success && result.xslt) {
+            const result = await this.compileMap(message.data as MapDocument, sourceSchemaTree, targetSchemaTree, document);
+            if (result.success && result.outputKind === 'liquid' && result.liquid !== undefined) {
+              const liquidUri = await getGeneratedOutputUri(document.uri, 'liquid');
+              await this.writeGeneratedArtifact(liquidUri, result.liquid);
+              this.logger.info(`${operation}: compiled Liquid saved.`);
+              vscode.window.showInformationMessage(`Map compiled to Liquid: ${path.basename(liquidUri.fsPath)}`);
+            } else if (result.success && result.xslt) {
               const xsltUri = await getXsltOutputUri(document.uri);
               await vscode.workspace.fs.writeFile(xsltUri, Buffer.from(result.xslt, 'utf-8'));
               this.logger.info(`${operation}: compiled XSLT saved; opening result.`);
@@ -424,6 +458,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             webviewPanel.webview.postMessage({
               type: 'compileResult',
               data: result,
+              requestId: message.requestId,
             });
             break;
           }
@@ -446,7 +481,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 const selectedSchemas = await vscode.window.showOpenDialog({
                   defaultUri: this.getSchemaBrowseDefaultUri(document.uri),
                   canSelectMany: false,
-                  filters: { 'XSD Schema': ['xsd'] },
+                  filters: { Schemas: ['xsd', 'json'], 'XSD Schema': ['xsd'], 'JSON Schema': ['json'] },
                   title: `Add ${message.side} Schema`,
                 });
                 if (!selectedSchemas?.length || !isCurrent()) {
@@ -484,7 +519,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                   break;
                 }
                 if (pickedRoot !== tree.rootElement.name) {
-                  reference = { location: relativePath, rootName: pickedRoot };
+                  reference = { ...reference, rootName: pickedRoot };
                   tree = await this.loadSchemaTree(reference, document.uri);
                   if (!isCurrent() || !tree) {
                     break;
@@ -514,7 +549,13 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                       removedLinkCount > 0
                         ? `Replacing the ${message.side} schema will remove ${removedLinkCount} unmatched link(s) across all pages. Links whose paths exist in the new schema and all functoids will be preserved.`
                         : 'All existing links and functoids will be preserved.';
-                    return `Replace the ${message.side} schema with "${path.basename(reference.location ?? '')}"? ${linkImpact} This change affects every map page.`;
+                    const oldIsJson = existingSchema.format === 'jsonSchema' || existingSchema.location?.toLowerCase().endsWith('.json');
+                    const newIsJson = tree.sourceFormat === 'jsonSchema';
+                    const modeChange =
+                      oldIsJson !== newIsJson
+                        ? ' All links will be revalidated and the output type may change between Liquid and XSLT.'
+                        : '';
+                    return `Replace the ${message.side} schema with "${path.basename(reference.location ?? '')}"? ${linkImpact} This change affects every map page.${modeChange}`;
                   },
                 },
                 () => {
@@ -575,11 +616,12 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             break;
           }
           case 'testMap': {
+            const json = getMapperMode(sourceSchemaTree, targetSchemaTree) === 'liquid';
             const inputFile = await vscode.window.showOpenDialog({
               defaultUri: this.getBrowseDefaultUri(document.uri),
               canSelectMany: false,
-              filters: { 'XML Files': ['xml'] },
-              title: 'Select Test Input XML',
+              filters: json ? { 'JSON Files': ['json'] } : { 'XML Files': ['xml'] },
+              title: json ? 'Select Test Input JSON' : 'Select Test Input XML',
             });
             if (inputFile && inputFile.length > 0) {
               await this.rememberBrowseSelection(inputFile[0]);
@@ -593,6 +635,11 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
           case 'generateInstance': {
             const side = message.side || 'source';
             let schemaTree = side === 'source' ? sourceSchemaTree : targetSchemaTree;
+            const reference = mapDoc[`${side}Schema`];
+            const jsonSide =
+              schemaTree?.sourceFormat === 'jsonSchema' ||
+              reference.format === 'jsonSchema' ||
+              (reference.format !== 'xsd' && reference.location.toLowerCase().endsWith('.json'));
             if (!schemaTree) {
               try {
                 const currentMap = this.btmSerializer.deserialize(
@@ -613,11 +660,10 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 const detail = error instanceof Error ? `: ${error.message}` : '';
                 webviewPanel.webview.postMessage({
                   type: 'instanceGenerated',
-                  data: {
-                    side,
-                    xml: '',
-                    error: `Could not load ${side} schema${detail}`,
-                  },
+                  data:
+                    schemaTree?.sourceFormat === 'jsonSchema' || jsonSide
+                      ? { side, json: '', error: `Could not load ${side} schema${detail}` }
+                      : { side, xml: '', error: `Could not load ${side} schema${detail}` },
                 });
                 break;
               }
@@ -625,6 +671,12 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             if (schemaTree) {
               try {
                 const map = this.btmSerializer.deserialize(document.getText());
+                if (schemaTree.sourceFormat === 'jsonSchema') {
+                  const json = this.jsonInstanceGenerator.generate(schemaTree, side === 'source' ? map.testValues : undefined);
+                  this.logger.info(`${operation}: JSON instance generated (${Buffer.byteLength(json)} bytes; contents omitted).`);
+                  webviewPanel.webview.postMessage({ type: 'instanceGenerated', data: { side, json } });
+                  break;
+                }
                 const xml = this.instanceGenerator.generate(
                   schemaTree,
                   side === 'source' ? map.testValues : undefined,
@@ -639,19 +691,59 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 this.logger.error(`${operation}: instance generation failed (${errorCategory(error)}).`);
                 webviewPanel.webview.postMessage({
                   type: 'instanceGenerated',
-                  data: { side, xml: '', error: error instanceof Error ? error.message : String(error) },
+                  data:
+                    schemaTree.sourceFormat === 'jsonSchema' || jsonSide
+                      ? { side, json: '', error: error instanceof Error ? error.message : String(error) }
+                      : { side, xml: '', error: error instanceof Error ? error.message : String(error) },
                 });
               }
             } else {
               this.logger.warn(`${operation}: cannot generate an instance without a schema.`);
               webviewPanel.webview.postMessage({
                 type: 'instanceGenerated',
-                data: { side, xml: '', error: `No ${side} schema loaded` },
+                data: jsonSide
+                  ? { side, json: '', error: `No ${side} schema loaded` }
+                  : { side, xml: '', error: `No ${side} schema loaded` },
               });
             }
             break;
           }
           case 'testMapWithInput': {
+            if (this.hasJsonIntent(message.data.map, sourceSchemaTree, targetSchemaTree) || message.data.inputJson !== undefined) {
+              const mode = getMapperMode(sourceSchemaTree, targetSchemaTree);
+              if (mode !== 'liquid' || !sourceSchemaTree || !targetSchemaTree) {
+                const error =
+                  mode === 'mixed'
+                    ? 'Mixed JSON/XML maps are not supported. Choose JSON Schemas for both sides, or XSD schemas for both sides.'
+                    : 'Load both source and target JSON Schemas before testing a Liquid map.';
+                await webviewPanel.webview.postMessage({
+                  type: 'testMapResult',
+                  requestId: message.requestId,
+                  data: { output: '', outputFormat: 'json', error },
+                });
+                break;
+              }
+              if (message.data.inputJson === undefined) {
+                await webviewPanel.webview.postMessage({
+                  type: 'testMapResult',
+                  requestId: message.requestId,
+                  data: { output: '', outputFormat: 'json', error: 'Provide JSON input for a JSON-to-JSON map.' },
+                });
+                break;
+              }
+              const result = await this.testLiquidMap(
+                message.data.map,
+                message.data.inputJson,
+                sourceSchemaTree,
+                targetSchemaTree,
+                document
+              );
+              if (result.compilation) {
+                await webviewPanel.webview.postMessage({ type: 'compileResult', requestId: message.requestId, data: result.compilation });
+              }
+              await webviewPanel.webview.postMessage({ type: 'testMapResult', requestId: message.requestId, data: result.test });
+              break;
+            }
             // BizTalk Test Map flow:
             // 1. Validate input against source schema
             // 2. Compile map to XSLT
@@ -665,6 +757,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
               this.logger.warn(`${operation}: stopped because no input XML was provided.`);
               webviewPanel.webview.postMessage({
                 type: 'testMapResult',
+                requestId: message.requestId,
                 data: { output: '', error: 'No input XML provided. Click "Generate Instance" first.' },
               });
               break;
@@ -682,6 +775,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
               this.logger.error(`${operation}: input XML parsing failed (${errorCategory(parseErr)}).`);
               webviewPanel.webview.postMessage({
                 type: 'testMapResult',
+                requestId: message.requestId,
                 data: { output: '', error: `Input validation failed: XML is not well-formed.\n${parseErr.message}` },
               });
               break;
@@ -690,16 +784,13 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             // Step 2: Compile map to XSLT
             testMessages.push('• Compiling map to XSLT...');
             this.logger.info(`${operation}: compiling map before transformation.`);
-            const compileResult = await this.compileMap(
-              this.loadCustomTransform(message.data.map as MapDocument, document),
-              sourceSchemaTree,
-              targetSchemaTree
-            );
+            const compileResult = await this.compileMap(message.data.map as MapDocument, sourceSchemaTree, targetSchemaTree, document);
             if (!compileResult.success || !compileResult.xslt) {
               this.logger.error(`${operation}: stopped because compilation did not produce XSLT.`);
               const errorMsg = compileResult.errors.map((e) => e.message).join('\n');
               webviewPanel.webview.postMessage({
                 type: 'testMapResult',
+                requestId: message.requestId,
                 data: { output: '', error: `Compilation failed:\n${errorMsg}` },
               });
               break;
@@ -761,6 +852,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 this.logger.error(`${operation}: transformation produced empty output.`);
                 webviewPanel.webview.postMessage({
                   type: 'testMapResult',
+                  requestId: message.requestId,
                   data: { output: '', error: `${testMessages.join('\n')}\n\n✗ Transform produced empty output. Check your map links.` },
                 });
                 break;
@@ -794,6 +886,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
               const resultSummary = `${testMessages.join('\n')}\n\n${'─'.repeat(50)}\n${formattedOutput}`;
               webviewPanel.webview.postMessage({
                 type: 'testMapResult',
+                requestId: message.requestId,
                 data: { output: resultSummary },
               });
               vscode.window.showInformationMessage(`Test Map succeeded. Output: ${btmName}_output.xml`);
@@ -803,6 +896,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
               );
               webviewPanel.webview.postMessage({
                 type: 'testMapResult',
+                requestId: message.requestId,
                 data: { output: '', error: `${testMessages.join('\n')}\n\n✗ XSLT transformation failed:\n${transformErr.message}` },
               });
             }
@@ -828,11 +922,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             break;
           }
           case 'exportXslt': {
-            const result = await this.compileMap(
-              this.loadCustomTransform(message.data as MapDocument, document),
-              sourceSchemaTree,
-              targetSchemaTree
-            );
+            const result = await this.compileMap(message.data as MapDocument, sourceSchemaTree, targetSchemaTree, document);
             if (result.success && result.xslt) {
               const saveUri = await vscode.window.showSaveDialog({
                 defaultUri: await getXsltOutputUri(document.uri),
@@ -852,24 +942,38 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 const xsltDoc = await vscode.workspace.openTextDocument(saveUri);
                 await vscode.window.showTextDocument(xsltDoc, vscode.ViewColumn.Beside);
               }
+            } else if (result.outputKind === 'liquid') {
+              vscode.window.showErrorMessage('This map generates Liquid, not XSLT. Use View Liquid to open the generated template.');
             } else {
               const errorMsg = result.errors.map((e) => e.message).join('\n');
               vscode.window.showErrorMessage(`Export failed - compilation errors:\n${errorMsg}`);
             }
             break;
           }
+          case 'viewGeneratedArtifact': {
+            const result = await this.compileMap(message.data, sourceSchemaTree, targetSchemaTree, document);
+            await webviewPanel.webview.postMessage({ type: 'compileResult', requestId: message.requestId, data: result });
+            if (!result.success || result.outputKind !== 'liquid' || result.liquid === undefined) {
+              vscode.window.showErrorMessage(
+                result.errors.map((error) => error.message).join('\n') || 'Choose two JSON Schemas to view Liquid.'
+              );
+              break;
+            }
+            const liquidUri = await getGeneratedOutputUri(document.uri, 'liquid');
+            await this.writeGeneratedArtifact(liquidUri, result.liquid);
+            const liquidDocument = await vscode.workspace.openTextDocument(liquidUri);
+            await vscode.window.showTextDocument(liquidDocument, vscode.ViewColumn.Beside);
+            break;
+          }
           case 'deployToLogicApps': {
-            const compileResult = await this.compileMap(
-              this.loadCustomTransform(message.data as MapDocument, document),
-              sourceSchemaTree,
-              targetSchemaTree
-            );
-            if (!compileResult.success || !compileResult.xslt) {
+            const compileResult = await this.compileMap(message.data as MapDocument, sourceSchemaTree, targetSchemaTree, document);
+            const artifact = compileResult.outputKind === 'liquid' ? compileResult.liquid : compileResult.xslt;
+            if (!compileResult.success || artifact === undefined) {
               const errorMsg = compileResult.errors.map((e) => e.message).join('\n');
               vscode.window.showErrorMessage(`Compile failed:\n${errorMsg}`);
               break;
             }
-            await this.deployToLogicApps(compileResult.xslt, document, compileResult.assemblyPaths || []);
+            await this.deployToLogicApps(artifact, document, compileResult.assemblyPaths || [], compileResult.outputKind || 'xslt');
             break;
           }
           case 'copilotPrompt': {
@@ -921,6 +1025,8 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 maxInputs: f.maxInputs,
                 hasOutput: f.hasOutput,
                 tooltip: f.tooltip,
+                liquidOnly: f.liquidOnly,
+                liquidSupport: getLiquidFunctoidSupport(f.id),
               }));
               let prompt = createMapPrompt(
                 message.data.prompt,
@@ -954,7 +1060,8 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 sourceSchemaTree,
                 targetSchemaTree,
                 availableFunctoids,
-                promptContextFiles
+                promptContextFiles,
+                currentMap
               );
               let plan: ReturnType<typeof parseMapPromptResponse> | undefined;
               let updatedMap: MapDocument | undefined;
@@ -1047,10 +1154,15 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
         const detail = error instanceof Error ? error.message : String(error);
         vscode.window.showErrorMessage(`Data Mapper ${message.type} failed: ${detail}`);
         if (message.type === 'testMapWithInput') {
-          await webviewPanel.webview.postMessage({ type: 'testMapResult', data: { output: '', error: detail } });
-        } else if (message.type === 'compile') {
+          await webviewPanel.webview.postMessage({
+            type: 'testMapResult',
+            requestId: message.requestId,
+            data: { output: '', error: detail },
+          });
+        } else if (message.type === 'compile' || message.type === 'viewGeneratedArtifact') {
           await webviewPanel.webview.postMessage({
             type: 'compileResult',
+            requestId: message.requestId,
             data: { success: false, errors: [{ message: detail }], warnings: [] },
           });
         }
@@ -1116,12 +1228,89 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
     return hydrated;
   }
 
-  private async compileMap(map: MapDocument, sourceSchema?: SchemaTree, targetSchema?: SchemaTree): Promise<CompileResult> {
+  private hasJsonIntent(map: MapDocument, sourceSchema?: SchemaTree, targetSchema?: SchemaTree): boolean {
+    const isJson = (reference: MapDocument['sourceSchema'], tree?: SchemaTree): boolean =>
+      tree?.sourceFormat === 'jsonSchema' ||
+      reference.format === 'jsonSchema' ||
+      (reference.format !== 'xsd' && reference.location?.toLowerCase().endsWith('.json'));
+    return !!(isJson(map.sourceSchema, sourceSchema) || isJson(map.targetSchema, targetSchema));
+  }
+
+  private async compileMap(
+    map: MapDocument,
+    sourceSchema?: SchemaTree,
+    targetSchema?: SchemaTree,
+    document?: vscode.TextDocument
+  ): Promise<MapCompileResult> {
     const started = Date.now();
     this.logger.info(`Compilation started: ${map.pages.length} pages; source schema=${!!sourceSchema}; target schema=${!!targetSchema}.`);
     try {
+      const mode = getMapperMode(sourceSchema, targetSchema);
+      if (mode === 'mixed') {
+        return {
+          success: false,
+          errors: [
+            { message: 'Mixed JSON/XML maps are not supported. Choose JSON Schemas for both sides, or XSD schemas for both sides.' },
+          ],
+          warnings: [],
+        };
+      }
+      if (this.hasJsonIntent(map, sourceSchema, targetSchema) && mode !== 'liquid') {
+        return {
+          success: false,
+          errors: [
+            { message: 'Load both source and target JSON Schemas before compiling a Liquid map. Check the schema paths and references.' },
+          ],
+          warnings: [],
+        };
+      }
+      if (mode === 'liquid' && sourceSchema && targetSchema) {
+        const directiveErrors = map.pages.flatMap((page) =>
+          page.links
+            .filter(
+              (link) =>
+                link.sourceLinkOption === SourceLinkOption.MixedCopy ||
+                (link.targetLinkOption !== undefined && link.targetLinkOption !== TargetLinkOption.Flattening)
+            )
+            .map((link) => ({
+              message: 'This link uses an XML-only directive. Open Link Properties and reset it to a JSON-compatible option.',
+              pageId: page.id,
+              elementId: link.id,
+            }))
+        );
+        if (directiveErrors.length) {
+          return {
+            success: false,
+            outputKind: 'liquid',
+            errors: directiveErrors,
+            warnings: [],
+            problems: directiveErrors.map((error) => ({ ...error, severity: 'error' as const })),
+          };
+        }
+        if (map.customXsltPath || map.customExtensionXmlPath || map.customXslt || map.customExtensionXml) {
+          return {
+            success: false,
+            outputKind: 'liquid',
+            errors: [{ message: 'Custom XSLT and extension objects are not supported in Liquid maps. Remove them before compiling.' }],
+            warnings: [],
+          };
+        }
+        const result = await new LiquidCompiler().compile(map, sourceSchema, targetSchema);
+        const errors = [...result.errors];
+        if (result.success && result.liquid === undefined) {
+          errors.push({ message: 'The Liquid compiler did not produce a template.' });
+        }
+        const problems = [
+          ...errors.map((error) => ({ ...error, severity: 'error' as const })),
+          ...result.warnings.map((warning) => ({ ...warning, severity: 'warning' as const })),
+        ];
+        this.logger.info(
+          `Liquid compilation ${errors.length === 0 && result.success ? 'succeeded' : 'failed'} in ${Date.now() - started}ms: ${errors.length} errors, ${result.warnings.length} warnings.`
+        );
+        return { ...result, success: result.success && errors.length === 0, errors, outputKind: 'liquid', problems };
+      }
       this.logger.info('Compilation: resolving external assembly metadata.');
-      const enrichedMap = await this.enrichExternalAssemblyMetadata(map);
+      const enrichedMap = await this.enrichExternalAssemblyMetadata(document ? this.loadCustomTransform(map, document) : map);
       this.logger.info('Compilation: sending map to compiler worker.');
       const result = await this.compilerWorker.compileMap({ map: enrichedMap, sourceSchema, targetSchema });
       const summary = `Compilation ${result.success ? 'succeeded' : 'failed'} in ${Date.now() - started}ms: ${result.errors.length} errors, ${result.warnings.length} warnings. Diagnostic details are shown in the editor.`;
@@ -1143,11 +1332,120 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
         success: false,
         errors: [
           {
-            message: `Compiler worker failed: ${error.message || String(error)}${details}`,
+            message: `${getMapperMode(sourceSchema, targetSchema) === 'liquid' ? 'Liquid compiler' : 'Compiler worker'} failed: ${error.message || String(error)}${details}`,
           },
         ],
         warnings: [],
       };
+    }
+  }
+
+  private async writeGeneratedArtifact(uri: vscode.Uri, content: string): Promise<void> {
+    const normalize = (filePath: string): string => {
+      const resolved = path.resolve(filePath);
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    };
+    const openDocument = (vscode.workspace.textDocuments ?? []).find(
+      (candidate) =>
+        candidate.uri.toString() === uri.toString() ||
+        (candidate.uri.scheme === 'file' && uri.scheme === 'file' && normalize(candidate.uri.fsPath) === normalize(uri.fsPath))
+    );
+    if (!openDocument) {
+      await vscode.workspace.fs.writeFile(uri, Buffer.from(content, 'utf8'));
+      return;
+    }
+    const edit = new vscode.WorkspaceEdit();
+    edit.set(openDocument.uri, [
+      vscode.TextEdit.replace(
+        new vscode.Range(openDocument.positionAt(0), openDocument.positionAt(openDocument.getText().length)),
+        content
+      ),
+      vscode.TextEdit.setEndOfLine(vscode.EndOfLine.LF),
+    ]);
+    if (!(await vscode.workspace.applyEdit(edit))) {
+      throw new Error('VS Code could not replace the open generated artifact.');
+    }
+    if (!(await openDocument.save())) {
+      throw new Error('VS Code could not save the open generated artifact.');
+    }
+  }
+
+  private async testLiquidMap(
+    map: MapDocument,
+    inputJson: string,
+    sourceSchema: SchemaTree,
+    targetSchema: SchemaTree,
+    document: vscode.TextDocument
+  ): Promise<{
+    compilation?: MapCompileResult;
+    test: { output: string; outputFormat: 'json'; error?: string; diagnostics?: string[] };
+  }> {
+    const fail = (error: string, diagnostics?: string[]) => ({ output: '', outputFormat: 'json' as const, error, diagnostics });
+    if (!inputJson.trim()) {
+      return { test: fail('No input JSON provided. Paste JSON or generate an instance first.') };
+    }
+    try {
+      JSON.parse(inputJson);
+    } catch (error) {
+      return { test: fail(`Input JSON is invalid: ${error instanceof Error ? error.message : String(error)}`) };
+    }
+    const compilation = await this.compileMap(map, sourceSchema, targetSchema, document);
+    if (!compilation.success || compilation.outputKind !== 'liquid' || compilation.liquid === undefined) {
+      return { compilation, test: fail(`Compilation failed:\n${compilation.errors.map((error) => error.message).join('\n')}`) };
+    }
+    try {
+      const schemasDirectory = path.join(path.dirname(document.uri.fsPath), schemasFolderName);
+      assertJsonSchemaWithinDirectory(sourceSchema.filePath, schemasDirectory);
+      assertJsonSchemaWithinDirectory(targetSchema.filePath, schemasDirectory);
+      const sourceSnapshot = this.jsonSchemaSnapshots.get(sourceSchema);
+      const targetSnapshot = this.jsonSchemaSnapshots.get(targetSchema);
+      if (!sourceSnapshot || !targetSnapshot) {
+        throw new Error('Could not access the loaded JSON Schemas. Reload both schemas before testing.');
+      }
+      for (const [filePath, content] of [
+        [sourceSchema.filePath, sourceSnapshot.content],
+        ...sourceSnapshot.imports,
+        [targetSchema.filePath, targetSnapshot.content],
+        ...targetSnapshot.imports,
+      ]) {
+        assertSafeJsonSchemaBaseIdentifiers(content, filePath);
+      }
+      const liquidUri = await getGeneratedOutputUri(document.uri, 'liquid');
+      await this.writeGeneratedArtifact(liquidUri, compilation.liquid);
+      const result = await this.compilerWorker.liquidTestMap({
+        template: compilation.liquid,
+        inputJson,
+        sourceSchema: sourceSnapshot.content,
+        sourceSchemaBaseUri: pathToFileURL(sourceSchema.filePath).href,
+        sourceSchemaDocuments: toJsonSchemaDocumentUris(sourceSnapshot.imports),
+        targetSchema: targetSnapshot.content,
+        targetSchemaBaseUri: pathToFileURL(targetSchema.filePath).href,
+        targetSchemaDocuments: toJsonSchemaDocumentUris(targetSnapshot.imports),
+      });
+      if (!result.success) {
+        return { compilation, test: fail(result.error || 'Liquid Test Map failed.', result.diagnostics) };
+      }
+      if (result.outputJson === undefined) {
+        return { compilation, test: fail('Liquid Test Map did not return JSON output.', result.diagnostics) };
+      }
+      let output: string;
+      try {
+        output = JSON.stringify(JSON.parse(result.outputJson), null, 2);
+      } catch (error) {
+        return {
+          compilation,
+          test: fail(`Liquid output is not valid JSON: ${error instanceof Error ? error.message : String(error)}`, result.diagnostics),
+        };
+      }
+      const outputUri = await getGeneratedOutputUri(document.uri, 'json', '_output');
+      await this.writeGeneratedArtifact(outputUri, `${output}\n`);
+      await vscode.window.showTextDocument(outputUri, { viewColumn: vscode.ViewColumn.Beside });
+      vscode.window.showInformationMessage(`Test Map succeeded. Output: ${path.basename(outputUri.fsPath)}`);
+      this.logger.info(`Liquid Test Map succeeded; output=${Buffer.byteLength(output)} bytes; contents omitted.`);
+      return { compilation, test: { output, outputFormat: 'json', diagnostics: result.diagnostics } };
+    } catch (error) {
+      this.logger.error(`Liquid Test Map failed (${errorCategory(error)}); details returned to the editor.`);
+      return { compilation, test: fail(error instanceof Error ? error.message : String(error)) };
     }
   }
 
@@ -1411,15 +1709,40 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
 
   private async loadSchemaTree(reference: MapDocument['sourceSchema'], documentUri: vscode.Uri): Promise<SchemaTree | undefined> {
     if (reference.location) {
-      const schemaPath = this.resolveSchemaPath(documentUri, reference.location, reference.rootName);
+      const jsonReference =
+        reference.format === 'jsonSchema' || (reference.format !== 'xsd' && path.extname(reference.location).toLowerCase() === '.json');
+      const schemaPath = jsonReference
+        ? path.resolve(path.dirname(documentUri.fsPath), reference.location.replace(/\\/g, path.sep))
+        : this.resolveSchemaPath(documentUri, reference.location, reference.rootName);
+      const schemasDirectory = path.join(path.dirname(documentUri.fsPath), schemasFolderName);
+      if (jsonReference) {
+        if (path.isAbsolute(reference.location) || /^[a-z][a-z0-9+.-]*:/i.test(reference.location) || /^[\\/]/.test(reference.location)) {
+          throw new Error("JSON Schema references must be relative paths inside the map project's Schemas folder.");
+        }
+        assertJsonSchemaWithinDirectory(schemaPath, schemasDirectory);
+      }
       const schemaContent = await this.readFile(schemaPath);
       if (!schemaContent) {
         throw new SchemaNotFoundError(reference.location);
+      }
+      const contentIsJson =
+        reference.format !== 'xsd' &&
+        path.extname(schemaPath).toLowerCase() !== '.xsd' &&
+        isJsonSchemaFile('schema.schema.json', schemaContent);
+      if (jsonReference || contentIsJson) {
+        assertJsonSchemaWithinDirectory(schemaPath, schemasDirectory);
+        const importedSchemas = collectJsonSchemaImports(schemaContent, schemaPath, schemasDirectory);
+        const tree = this.jsonSchemaParser.parse(schemaContent, schemaPath, importedSchemas, reference.rootName);
+        this.jsonSchemaSnapshots.set(tree, { content: schemaContent, imports: importedSchemas });
+        return tree;
       }
       const importedSchemas = await this.resolveSchemaDependencies(schemaContent, schemaPath);
       return this.schemaParser.parseWithImports(schemaContent, schemaPath, importedSchemas, reference.rootName);
     }
     if (reference.inlineSchemaXml) {
+      if (reference.format === 'jsonSchema') {
+        throw new Error('Inline JSON Schemas are not supported. Add the JSON Schema file to the Schemas folder.');
+      }
       const importedSchemas = await this.resolveSchemaDependencies(reference.inlineSchemaXml, documentUri.fsPath);
       return this.schemaParser.parseWithImports(reference.inlineSchemaXml, documentUri.fsPath, importedSchemas, reference.rootName);
     }
@@ -1527,10 +1850,15 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
   }
 
   /**
-   * Deploy compiled XSLT to Azure Logic Apps Standard Artifacts/Maps folder.
+   * Deploy a compiled map to Azure Logic Apps Standard Artifacts/Maps folder.
    * Uses VS Code authentication and Azure REST API + Kudu VFS API.
    */
-  private async deployToLogicApps(xslt: string, document: vscode.TextDocument, assemblyPaths: string[]): Promise<void> {
+  private async deployToLogicApps(
+    artifact: string,
+    document: vscode.TextDocument,
+    assemblyPaths: string[],
+    outputKind: 'xslt' | 'liquid' = 'xslt'
+  ): Promise<void> {
     // Get Azure session via VS Code built-in authentication
     let session: vscode.AuthenticationSession;
     try {
@@ -1597,8 +1925,8 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
     const appName = (selectedApp as any).appName as string;
     const resourceGroup = (selectedApp as any).resourceGroup as string;
 
-    // 3. Upload XSLT to Artifacts/Maps and assemblies to lib/custom/net472
-    const mapFileName = path.basename(document.uri.fsPath).replace(/\.btm$/i, '.xslt');
+    // 3. Upload the map to Artifacts/Maps and, for XSLT only, any assemblies.
+    const mapFileName = path.basename(document.uri.fsPath).replace(/\.btm$/i, `.${outputKind}`);
     const vfsBase = `${armBase}/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Web/sites/${appName}/extensions/api/vfs/site/wwwroot`;
 
     await vscode.window.withProgress(
@@ -1609,14 +1937,14 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
       },
       async (progress) => {
         try {
-          // Upload XSLT map
+          // Upload map
           progress.report({ message: `Uploading ${mapFileName}...` });
-          const mapUrl = `${vfsBase}/Artifacts/Maps/${mapFileName}?api-version=2016-08-01`;
-          await this.azurePut(token, mapUrl, xslt);
+          const mapUrl = `${vfsBase}/Artifacts/Maps/${encodeURIComponent(mapFileName)}?api-version=2016-08-01`;
+          await this.azurePut(token, mapUrl, artifact);
 
           // Upload referenced assemblies
           const uploadedAssemblies: string[] = [];
-          for (const asmPath of assemblyPaths) {
+          for (const asmPath of outputKind === 'liquid' ? [] : assemblyPaths) {
             const fs = require('fs');
             if (!fs.existsSync(asmPath)) {
               vscode.window.showWarningMessage(`Assembly not found, skipping: ${asmPath}`);
@@ -1633,6 +1961,9 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
           let msg = `✅ Deployed "${mapFileName}" to "${appName}" → Artifacts/Maps/`;
           if (uploadedAssemblies.length > 0) {
             msg += ` | Assemblies: ${uploadedAssemblies.join(', ')} → lib/custom/net472/`;
+          }
+          if (outputKind === 'liquid') {
+            msg += ' Use the Transform JSON to JSON action to run it.';
           }
           vscode.window.showInformationMessage(msg);
         } catch (e: any) {

@@ -8,10 +8,12 @@ import { getVsCodeFluentTheme, useTypographyStyles } from '../fluentTheme';
 interface MapperToolbarViewProps {
   disabled: boolean;
   status: string;
+  liquidMode: boolean;
   onCopilot(): void;
   onDeploy(): void;
   onTest(): void;
   onValidateAndCompile(): void;
+  onViewLiquid(): void;
 }
 
 const useStyles = makeStyles({
@@ -54,10 +56,12 @@ const useStyles = makeStyles({
 function MapperToolbarView({
   disabled,
   status,
+  liquidMode,
   onCopilot,
   onDeploy,
   onTest,
   onValidateAndCompile,
+  onViewLiquid,
 }: MapperToolbarViewProps): React.ReactElement {
   const styles = useStyles();
   const typographyStyles = useTypographyStyles();
@@ -78,6 +82,11 @@ function MapperToolbarView({
           <ToolbarButton id="btn-test-map" className={styles.command} icon={<Beaker20Regular />} disabled={disabled} onClick={onTest}>
             Test Map
           </ToolbarButton>
+          {liquidMode && (
+            <ToolbarButton id="btn-view-liquid" className={styles.command} disabled={disabled} onClick={onViewLiquid}>
+              View Liquid
+            </ToolbarButton>
+          )}
           <ToolbarButton
             id="btn-deploy-logicapp"
             className={styles.command}
@@ -104,10 +113,12 @@ export class MapperToolbar extends HTMLElement {
   private props: MapperToolbarViewProps = {
     disabled: true,
     status: '',
+    liquidMode: false,
     onCopilot: () => {},
     onDeploy: () => {},
     onTest: () => {},
     onValidateAndCompile: () => {},
+    onViewLiquid: () => {},
   };
 
   public configure(props: MapperToolbarViewProps): void {

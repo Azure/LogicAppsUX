@@ -13,6 +13,7 @@ import {
   MenuPopover,
   MenuTrigger,
   Option,
+  OptionGroup,
   ToggleButton,
   tokens,
 } from '@fluentui/react-components';
@@ -32,6 +33,9 @@ import {
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getVsCodeFluentTheme } from '../fluentTheme';
+import type { SchemaNode, SchemaTree } from '../../../src/model/schemaModel';
+import { parentMapperSchemaPath } from './mapperSchemaPaths';
+import { groupSchemaOptions } from './schemaOptions';
 
 export interface SchemaNodeView {
   name: string;
@@ -48,6 +52,8 @@ export interface SchemaNodeView {
   isOptional?: boolean;
   maxOccurs?: number | 'unbounded';
   annotation?: string;
+  json?: SchemaNode['json'];
+  wildcard?: SchemaNode['wildcard'];
   restrictions?: {
     baseType?: string;
     minLength?: number;
@@ -78,6 +84,7 @@ export interface SchemaNodeView {
 
 interface SchemaView {
   filePath?: string;
+  sourceFormat?: SchemaTree['sourceFormat'];
   availableRoots?: string[];
   rootElement?: SchemaNodeView;
 }
@@ -103,6 +110,7 @@ interface SchemaTreeViewProps {
   onNodeDoubleClick?(node: SchemaNodeView): void;
   onExpansionChange(): void;
   availableSchemas: string[];
+  preferJson: boolean;
   onSchemaSelect(path?: string): void;
   onRootSelect(rootName: string): void;
 }
@@ -184,6 +192,7 @@ function SchemaTreeView({
   onNodeDoubleClick,
   onExpansionChange,
   availableSchemas,
+  preferJson,
   onSchemaSelect,
   onRootSelect,
 }: SchemaTreeViewProps): React.ReactElement {
@@ -232,7 +241,7 @@ function SchemaTreeView({
     let ancestor = path;
     while (ancestor) {
       retainedPaths.add(ancestor);
-      ancestor = ancestor.substring(0, ancestor.lastIndexOf('/'));
+      ancestor = parentMapperSchemaPath(ancestor);
     }
   }
 
@@ -303,10 +312,10 @@ function SchemaTreeView({
     setExpandedPaths((current) => {
       const next = new Set(current);
       for (const path of paths) {
-        let parent = path.substring(0, path.lastIndexOf('/'));
+        let parent = parentMapperSchemaPath(path);
         while (parent) {
           next.add(parent);
-          parent = parent.substring(0, parent.lastIndexOf('/'));
+          parent = parentMapperSchemaPath(parent);
         }
       }
       return next.size === current.size ? current : next;
@@ -409,14 +418,51 @@ function SchemaTreeView({
     });
   };
 
+  const jsonPaths = new Map<string, string>();
+  const collectJsonPaths = (node: SchemaNodeView, current: string): void => {
+    jsonPaths.set(node.path, current);
+    for (const child of node.children || []) {
+      let next = node.json?.jsonType === 'array' ? `${current}[]` : current;
+      if (!child.json?.isArrayItem) {
+        const name = child.json?.propertyName ?? child.name;
+        next += /^[A-Za-z_$][\w$]*$/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`;
+      }
+      collectJsonPaths(child, next);
+    }
+  };
+  if (schema.sourceFormat === 'jsonSchema' && schema.rootElement) {
+    collectJsonPaths(schema.rootElement, 'content');
+  }
+
   const renderNode = (node: SchemaNodeView, depth: number): React.ReactNode => {
     const children = node.children || [];
     const hasChildren = children.length > 0 || (node.attributes?.length ?? 0) > 0;
     const isExpanded = expandedPaths.has(node.path);
-    const isAttribute = node.type === 'attribute' || node.name.startsWith('@');
+    const isAttribute = !node.json && (node.type === 'attribute' || node.name.startsWith('@'));
     const isRepeating = node.maxOccurs === 'unbounded' || (typeof node.maxOccurs === 'number' && node.maxOccurs > 1);
+    const isJsonWildcard = !!node.json && (node.type === 'any' || !!node.wildcard);
+    const jsonType = node.json?.jsonType;
+    const jsonIcon =
+      jsonType === 'object'
+        ? '{}'
+        : jsonType === 'array'
+          ? '[]'
+          : jsonType === 'string'
+            ? 'abc'
+            : jsonType === 'integer' || jsonType === 'number'
+              ? '#'
+              : jsonType === 'boolean'
+                ? '✓'
+                : '∅';
+    const jsonDescription = node.json
+      ? [jsonPaths.get(node.path), `type: ${node.json.jsonType}`, node.json.format && `format: ${node.json.format}`, node.annotation]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined;
 
-    const connector = (
+    const connector = isJsonWildcard ? (
+      <span title="Dynamic properties can only be copied with Mass Copy" aria-label="Dynamic properties cannot be linked directly" />
+    ) : (
       <span
         className={`node-connector${connectedPaths.has(node.path) ? ' connected' : ''}`}
         data-path={node.path}
@@ -460,7 +506,17 @@ function SchemaTreeView({
           data-path={node.path}
           data-side={side}
           tabIndex={0}
-          title="Double-click to view node properties"
+          title={
+            isJsonWildcard
+              ? 'Dynamic properties can only be copied with Mass Copy'
+              : jsonDescription || 'Double-click to view node properties'
+          }
+          aria-label={
+            node.json
+              ? `${node.name}, JSON ${node.json.jsonType}${node.json.required ? ', required' : ''}${node.json.nullable ? ', nullable' : ''}`
+              : undefined
+          }
+          style={isJsonWildcard ? { opacity: 0.6 } : undefined}
           onClick={() => onNodeSelect?.(node)}
           onKeyDown={(event) => {
             if (event.target !== event.currentTarget) {
@@ -485,13 +541,21 @@ function SchemaTreeView({
               {isExpanded ? '▼' : '▶'}
             </span>
           )}
-          <span className={`node-type-icon${isAttribute ? ' attribute-icon' : ''}`} title={isAttribute ? 'Attribute' : undefined}>
-            {isAttribute ? <Tag16Regular /> : hasChildren ? '📁' : '📄'}
+          <span
+            className={`node-type-icon${isAttribute ? ' attribute-icon' : ''}`}
+            title={node.json ? `JSON ${node.json.jsonType}` : isAttribute ? 'Attribute' : undefined}
+          >
+            {node.json ? jsonIcon : isAttribute ? <Tag16Regular /> : hasChildren ? '📁' : '📄'}
           </span>
           <span className="node-name">{node.name}</span>
-          {!node.isOptional && (
-            <span className="node-badge required" title="Required">
+          {(node.json ? node.json.required : !node.isOptional) && (
+            <span className="node-badge required" title="Required" aria-label="Required">
               *
+            </span>
+          )}
+          {node.json?.nullable && (
+            <span className="node-badge" title="Nullable" aria-label="Nullable">
+              ?
             </span>
           )}
           {node.dataType && <span className="node-data-type">{node.dataType.replace(/^(xs|xsd):/, '')}</span>}
@@ -525,7 +589,7 @@ function SchemaTreeView({
               size="small"
               icon={<ChevronRight16Regular style={{ transform: expanded ? 'rotate(90deg)' : undefined }} />}
               aria-expanded={expanded}
-              aria-label={`${expanded ? 'Collapse' : 'Expand'} ${group.length} hidden nodes under ${siblings[0]?.path.substring(0, siblings[0].path.lastIndexOf('/'))}`}
+              aria-label={`${expanded ? 'Collapse' : 'Expand'} ${group.length} hidden nodes under ${parentMapperSchemaPath(siblings[0]?.path ?? '')}`}
               onClick={() =>
                 setOpenGroups((current) => {
                   const next = new Set(current);
@@ -765,45 +829,51 @@ function SchemaTreeView({
               selectedOptions={[]}
               onOptionSelect={(_event, data) => onSchemaSelect(data.optionValue === addNewSchemaValue ? undefined : data.optionValue)}
             >
-              {availableSchemas.map((schemaName) => (
-                <Option key={schemaName} value={schemaName} className={styles.option}>
-                  {schemaName}
-                </Option>
+              {groupSchemaOptions(availableSchemas, preferJson).map((group) => (
+                <OptionGroup key={group.label} label={group.label}>
+                  {group.paths.map((schemaName) => (
+                    <Option key={schemaName} value={schemaName} className={styles.option}>
+                      {schemaName}
+                    </Option>
+                  ))}
+                </OptionGroup>
               ))}
               <Option value={addNewSchemaValue} className={styles.option}>
                 Add new schema...
               </Option>
             </Dropdown>
           </div>
-          {schema.availableRoots && schema.availableRoots.length > 1 && (
+          {(schema.sourceFormat === 'jsonSchema' || (schema.availableRoots && schema.availableRoots.length > 1)) && (
             <div className={styles.rootRow}>
               <span className={styles.rootName} title={schema.rootElement?.name}>
-                Root: {schema.rootElement?.name}
+                {schema.sourceFormat === 'jsonSchema' ? '{} JSON Schema · ' : ''}Root: {schema.rootElement?.name}
               </span>
-              <Menu
-                checkedValues={{ root: schema.rootElement ? [schema.rootElement.name] : [] }}
-                onCheckedValueChange={(_event, data) => {
-                  const selectedRoot = data.checkedItems[0];
-                  if (selectedRoot && selectedRoot !== schema.rootElement?.name) {
-                    onRootSelect(selectedRoot);
-                  }
-                }}
-              >
-                <MenuTrigger disableButtonEnhancement>
-                  <Link as="button" className={styles.rootLink} aria-label={`Change ${side} schema root`}>
-                    Change root
-                  </Link>
-                </MenuTrigger>
-                <MenuPopover>
-                  <MenuList>
-                    {schema.availableRoots.map((rootName) => (
-                      <MenuItemRadio key={rootName} name="root" value={rootName}>
-                        {rootName}
-                      </MenuItemRadio>
-                    ))}
-                  </MenuList>
-                </MenuPopover>
-              </Menu>
+              {schema.availableRoots && schema.availableRoots.length > 1 && (
+                <Menu
+                  checkedValues={{ root: schema.rootElement ? [schema.rootElement.name] : [] }}
+                  onCheckedValueChange={(_event, data) => {
+                    const selectedRoot = data.checkedItems[0];
+                    if (selectedRoot && selectedRoot !== schema.rootElement?.name) {
+                      onRootSelect(selectedRoot);
+                    }
+                  }}
+                >
+                  <MenuTrigger disableButtonEnhancement>
+                    <Link as="button" className={styles.rootLink} aria-label={`Change ${side} schema root`}>
+                      Change root
+                    </Link>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      {schema.availableRoots.map((rootName) => (
+                        <MenuItemRadio key={rootName} name="root" value={rootName}>
+                          {rootName}
+                        </MenuItemRadio>
+                      ))}
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+              )}
             </div>
           )}
         </div>
@@ -825,6 +895,7 @@ export class SchemaTreeRenderer extends HTMLElement {
   private selectedPath?: string;
   private onExpansionChange: () => void = () => {};
   private availableSchemas: string[] = [];
+  private preferJson = false;
   private onSchemaSelect: (path?: string) => void = () => {};
   private onRootSelect: (rootName: string) => void = () => {};
   private initialExpanded = new Set<string>();
@@ -849,7 +920,8 @@ export class SchemaTreeRenderer extends HTMLElement {
     onSchemaSelect: (path?: string) => void = () => {},
     connectedPaths: Set<string> = new Set(),
     onRootSelect: (rootName: string) => void = () => {},
-    onNodeSelect?: (node: SchemaNodeView) => void
+    onNodeSelect?: (node: SchemaNodeView) => void,
+    preferJson = false
   ): void {
     this.schema = schema;
     this.side = side;
@@ -860,6 +932,7 @@ export class SchemaTreeRenderer extends HTMLElement {
     this.onNodeSelect = onNodeSelect;
     this.onExpansionChange = onExpansionChange;
     this.availableSchemas = availableSchemas;
+    this.preferJson = preferJson;
     this.onSchemaSelect = onSchemaSelect;
     this.onRootSelect = onRootSelect;
     this.connectedPaths = new Set(connectedPaths);
@@ -965,11 +1038,11 @@ export class SchemaTreeRenderer extends HTMLElement {
       let visiblePath = path;
       let node = nodesByPath.get(visiblePath);
       while (!node) {
-        const separatorIndex = visiblePath.lastIndexOf('/');
-        if (separatorIndex <= 0) {
+        const parent = parentMapperSchemaPath(visiblePath);
+        if (!parent) {
           break;
         }
-        visiblePath = visiblePath.substring(0, separatorIndex);
+        visiblePath = parent;
         node = nodesByPath.get(visiblePath);
       }
 
@@ -1018,6 +1091,7 @@ export class SchemaTreeRenderer extends HTMLElement {
         onNodeDoubleClick={this.onNodeDoubleClick}
         onExpansionChange={this.onExpansionChange}
         availableSchemas={this.availableSchemas}
+        preferJson={this.preferJson}
         onSchemaSelect={this.onSchemaSelect}
         onRootSelect={this.onRootSelect}
       />

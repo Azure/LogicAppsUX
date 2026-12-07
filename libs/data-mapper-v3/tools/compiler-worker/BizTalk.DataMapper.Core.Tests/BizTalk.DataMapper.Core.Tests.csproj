@@ -13,6 +13,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <ProjectReference Include="..\BizTalk.DataMapper.Core\BizTalk.DataMapper.Core.csproj" />
+    <ProjectReference Include="..\BizTalk.DataMapper.Worker\BizTalk.DataMapper.Worker.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <Target Name="BuildFrameworkTransformHost" BeforeTargets="Build">

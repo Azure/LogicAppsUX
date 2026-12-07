@@ -1,6 +1,6 @@
 /**
  * BizTalk Data Mapper - Schema Model Types
- * Represents parsed XSD schema tree structure
+ * Represents parsed XSD and JSON Schema tree structures
  */
 
 export interface SchemaTree {
@@ -8,6 +8,10 @@ export interface SchemaTree {
   targetNamespace?: string;
   namespaces: Record<string, string>;
   filePath: string;
+  /** Absent on existing XSD trees; JSON trees expose non-linkable-property warnings in diagnostics. */
+  sourceFormat?: 'xsd' | 'jsonSchema';
+  jsonSchemaDialect?: string;
+  diagnostics?: SchemaDiagnostic[];
   /**
    * XSD elementFormDefault. Controls whether locally-declared child elements are
    * namespace-qualified. Defaults to 'unqualified' (the XSD default) when absent.
@@ -45,6 +49,44 @@ export interface SchemaNode {
   wildcard?: SchemaWildcard;
   substitutionGroup?: string;
   substitutionMembers?: SchemaSubstitutionMember[];
+  json?: JsonNodeInfo;
+}
+
+export type JsonSchemaType = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null';
+
+export interface JsonNodeInfo {
+  /** RFC 6901 pointer in the indicated schema document. */
+  pointer: string;
+  documentPath?: string;
+  propertyName: string;
+  /** Property segments relative to the root or nearest array item. */
+  accessPath: string[];
+  jsonType: JsonSchemaType;
+  nullable: boolean;
+  required: boolean;
+  isArrayItem: boolean;
+  arrayDepth?: number;
+  format?: string;
+  choiceBranch?: string;
+  /** Array shape and bounds are separate from the array property's own nullability/requiredness. */
+  itemType?: JsonSchemaType;
+  itemNullable?: boolean;
+  itemExamples?: unknown[];
+  itemDefaultValue?: unknown;
+  minItems?: number;
+  maxItems?: number;
+  additionalProperties?: boolean;
+  examples?: unknown[];
+  defaultValue?: unknown;
+  constValue?: unknown;
+  enumValues?: unknown[];
+}
+
+export interface SchemaDiagnostic {
+  severity: 'warning';
+  message: string;
+  pointer: string;
+  documentPath?: string;
 }
 
 export const SchemaNodeType = {

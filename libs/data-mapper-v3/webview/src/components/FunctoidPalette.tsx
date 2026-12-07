@@ -12,6 +12,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { getVsCodeFluentTheme } from '../fluentTheme';
 import { getFunctoidBrand, getFunctoidIcon } from './functoidCategoryIcons';
 import { getFunctoidDisplayName } from './functoidDisplayName';
+import type { FunctoidSummary, MapperMode } from '../../../src/protocol/mapEditorProtocol';
+import { isFunctoidAvailableInMode, isFunctoidVisibleInPalette } from './mapperCapabilities';
+import type { MapperSnippetDefinition, MapperSnippetId } from './mapperSnippets';
 
 const useStyles = makeStyles({
   header: {
@@ -101,27 +104,43 @@ export interface FunctoidPaletteItem {
   category?: string;
   tooltip?: string;
   description?: string;
+  liquidOnly?: boolean;
+  liquidSupport?: FunctoidSummary['liquidSupport'];
 }
 
 interface FunctoidPaletteViewProps {
   functoids: FunctoidPaletteItem[];
   collapsed: boolean;
+  mode: MapperMode;
+  snippets: readonly MapperSnippetDefinition[];
+  onInsertSnippet(id: MapperSnippetId): void;
   onSelect(functoid: FunctoidPaletteItem): void;
   onCollapsedChange(collapsed: boolean): void;
 }
 
-function FunctoidPaletteView({ functoids, collapsed, onSelect, onCollapsedChange }: FunctoidPaletteViewProps): React.ReactElement {
+function FunctoidPaletteView({
+  functoids,
+  collapsed,
+  mode,
+  snippets,
+  onInsertSnippet,
+  onSelect,
+  onCollapsedChange,
+}: FunctoidPaletteViewProps): React.ReactElement {
   const styles = useStyles();
   const [expandedCategories, setExpandedCategories] = useState(() => new Set(['String', 'Math', 'Logical']));
   const [searchTerm, setSearchTerm] = useState('');
   const groups = useMemo(() => {
     const grouped = new Map<string, FunctoidPaletteItem[]>();
     for (const functoid of functoids) {
+      if (!isFunctoidVisibleInPalette(functoid, mode)) {
+        continue;
+      }
       const category = functoid.category || 'Custom';
       grouped.set(category, [...(grouped.get(category) || []), functoid]);
     }
     return grouped;
-  }, [functoids]);
+  }, [functoids, mode]);
 
   const toggleCategory = (category: string): void => {
     setExpandedCategories((current) => {
@@ -173,6 +192,26 @@ function FunctoidPaletteView({ functoids, collapsed, onSelect, onCollapsedChange
         value={searchTerm}
         onChange={(_event, data) => setSearchTerm(data.value)}
       />
+      {mode === 'liquid' && snippets.some((snippet) => snippet.label.toLowerCase().includes(searchTerm.toLowerCase())) && (
+        <div className="palette-category">
+          <div className={styles.categoryHeader}>Snippets</div>
+          <div className={styles.categoryItems}>
+            {snippets
+              .filter((snippet) => snippet.label.toLowerCase().includes(searchTerm.toLowerCase()))
+              .map((snippet) => (
+                <Button
+                  key={snippet.id}
+                  appearance="transparent"
+                  className={`palette-item ${styles.item}`}
+                  title="Connect the source array to Iteration, and the final functoid to a target field inside the mapped array."
+                  onClick={() => onInsertSnippet(snippet.id)}
+                >
+                  {snippet.label}
+                </Button>
+              ))}
+          </div>
+        </div>
+      )}
       {Array.from(groups, ([category, items]) => {
         const filteredItems = searchTerm ? items.filter((item) => item.name.toLowerCase().includes(searchTerm.toLowerCase())) : items;
         if (filteredItems.length === 0) {
@@ -196,25 +235,29 @@ function FunctoidPaletteView({ functoids, collapsed, onSelect, onCollapsedChange
               <div className={styles.categoryItems}>
                 {filteredItems.map((item) => {
                   const FunctoidIcon = getFunctoidIcon(item.name, category);
+                  const available = isFunctoidAvailableInMode(item, mode);
+                  const unavailableReason = item.liquidSupport?.unsupportedReason || 'Not available in Liquid maps';
                   return (
-                    <Button
-                      appearance="transparent"
-                      className={`palette-item ${styles.item}`}
-                      title={item.tooltip || item.description || ''}
-                      draggable
-                      key={item.id}
-                      onClick={() => onSelect(item)}
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData('functoid', JSON.stringify(item));
-                      }}
-                    >
-                      <span className={`${styles.itemContent} palette-item-content`}>
-                        <span className={`${styles.itemIcon} item-icon`} style={{ backgroundColor: brand.color, color: brand.iconColor }}>
-                          <FunctoidIcon />
+                    <span key={item.id} title={available ? undefined : unavailableReason}>
+                      <Button
+                        appearance="transparent"
+                        className={`palette-item ${styles.item}`}
+                        title={available ? item.tooltip || item.description || '' : unavailableReason}
+                        disabled={!available}
+                        draggable={available}
+                        onClick={() => onSelect(item)}
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData('functoid', JSON.stringify(item));
+                        }}
+                      >
+                        <span className={`${styles.itemContent} palette-item-content`}>
+                          <span className={`${styles.itemIcon} item-icon`} style={{ backgroundColor: brand.color, color: brand.iconColor }}>
+                            <FunctoidIcon />
+                          </span>
+                          <span className={`${styles.itemName} item-name`}>{getFunctoidDisplayName(item.name)}</span>
                         </span>
-                        <span className={`${styles.itemName} item-name`}>{getFunctoidDisplayName(item.name)}</span>
-                      </span>
-                    </Button>
+                      </Button>
+                    </span>
                   );
                 })}
               </div>
@@ -232,10 +275,22 @@ export class FunctoidPalette extends HTMLElement {
   private onSelect: (functoid: FunctoidPaletteItem) => void = () => {};
   private renderVersion = 0;
   private collapsed = false;
+  private mode: MapperMode = 'incomplete';
+  private snippets: readonly MapperSnippetDefinition[] = [];
+  private onInsertSnippet: (id: MapperSnippetId) => void = () => {};
 
-  public configure(functoids: FunctoidPaletteItem[], onSelect: (functoid: FunctoidPaletteItem) => void): void {
+  public configure(
+    functoids: FunctoidPaletteItem[],
+    onSelect: (functoid: FunctoidPaletteItem) => void,
+    mode: MapperMode = 'incomplete',
+    snippets: readonly MapperSnippetDefinition[] = [],
+    onInsertSnippet: (id: MapperSnippetId) => void = () => {}
+  ): void {
     this.functoids = functoids;
     this.onSelect = onSelect;
+    this.mode = mode;
+    this.snippets = snippets;
+    this.onInsertSnippet = onInsertSnippet;
     this.renderVersion++;
     this.renderReact();
   }
@@ -260,6 +315,9 @@ export class FunctoidPalette extends HTMLElement {
         key={this.renderVersion}
         functoids={this.functoids}
         collapsed={this.collapsed}
+        mode={this.mode}
+        snippets={this.snippets}
+        onInsertSnippet={this.onInsertSnippet}
         onSelect={this.onSelect}
         onCollapsedChange={(collapsed) => {
           this.collapsed = collapsed;

@@ -2,12 +2,30 @@ import { describe, test, expect } from 'vitest';
 import {
   createInitialMapperViewState,
   HOST_TO_WEBVIEW_MESSAGE_TYPES,
+  getMapperMode,
   isHostToWebviewMessage,
   isWebviewToHostMessage,
   WEBVIEW_TO_HOST_MESSAGE_TYPES,
 } from '../src/protocol/mapEditorProtocol';
 
 describe('Map Editor protocol', () => {
+  test.each([
+    { type: 'compile', data: {} },
+    { type: 'viewGeneratedArtifact', data: {} },
+    { type: 'testMapWithInput', data: { inputJson: '{}', map: {} } },
+  ])('validates optional request correlation on $type', (message) => {
+    expect(isWebviewToHostMessage({ ...message, requestId: 'revision-1' })).toBe(true);
+    expect(isWebviewToHostMessage({ ...message, requestId: 1 })).toBe(false);
+  });
+
+  test.each([
+    { type: 'compileResult', data: { success: true, errors: [], warnings: [] } },
+    { type: 'testMapResult', data: { output: '' } },
+  ])('validates optional request correlation on $type', (message) => {
+    expect(isHostToWebviewMessage({ ...message, requestId: 'revision-1' })).toBe(true);
+    expect(isHostToWebviewMessage({ ...message, requestId: 1 })).toBe(false);
+  });
+
   test('freezes the webview-to-host command names', () => {
     expect(WEBVIEW_TO_HOST_MESSAGE_TYPES).toEqual([
       'ready',
@@ -21,6 +39,7 @@ describe('Map Editor protocol', () => {
       'testMapWithInput',
       'browseAssembly',
       'exportXslt',
+      'viewGeneratedArtifact',
       'deployToLogicApps',
       'copilotPrompt',
       'browseCopilotContext',
@@ -52,6 +71,8 @@ describe('Map Editor protocol', () => {
     { type: 'loadSchema', side: 'target', path: 'Customer.xsd' },
     { type: 'generateInstance', side: 'target' },
     { type: 'testMapWithInput', data: { inputXml: '<Root/>', map: {} } },
+    { type: 'testMapWithInput', data: { inputJson: '{"value":1}', map: {} } },
+    { type: 'viewGeneratedArtifact', data: {} },
     { type: 'compile', data: {} },
     { type: 'copilotPrompt', data: { prompt: 'Rename this page', activePage: 0 } },
     { type: 'browseCopilotContext' },
@@ -69,6 +90,8 @@ describe('Map Editor protocol', () => {
     { type: 'compile' },
     { type: 'copilotPrompt', data: { prompt: 1, activePage: '0' } },
     { type: 'testMapWithInput', data: { inputXml: 1, map: {} } },
+    { type: 'testMapWithInput', data: { inputJson: 1, map: {} } },
+    { type: 'testMapWithInput', data: { inputXml: '<Root/>', inputJson: '{}', map: {} } },
   ])('rejects an invalid webview command', (message) => {
     expect(isWebviewToHostMessage(message)).toBe(false);
   });
@@ -97,6 +120,10 @@ describe('Map Editor protocol', () => {
     {
       type: 'instanceGenerated',
       data: { side: 'source', xml: '<Root/>' },
+    },
+    {
+      type: 'instanceGenerated',
+      data: { side: 'source', json: '{"value":1}' },
     },
     {
       type: 'testMapResult',
@@ -287,5 +314,15 @@ describe('Map Editor protocol', () => {
       selectedFunctoid: null,
       activePage: 0,
     });
+  });
+
+  test('derives Liquid mode only when both loaded schemas are JSON', () => {
+    const json = { sourceFormat: 'jsonSchema' } as never;
+    const xsd = {} as never;
+    expect(getMapperMode(json, json)).toBe('liquid');
+    expect(getMapperMode(json, xsd)).toBe('mixed');
+    expect(getMapperMode(xsd, json)).toBe('mixed');
+    expect(getMapperMode(xsd, xsd)).toBe('xslt');
+    expect(getMapperMode(json, null)).toBe('incomplete');
   });
 });

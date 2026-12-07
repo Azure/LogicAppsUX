@@ -6,7 +6,7 @@ import { DEFAULT_MAP_OPTIONS, FunctoidCategory } from '../src/model/mapModel';
 import type { MapDocument } from '../src/model/mapModel';
 
 vi.mock('vscode', async () => {
-  const base = await vi.importActual<typeof import('vscode')>('vscode');
+  const base = await vi.importActual<typeof vscode>('vscode');
   return {
     ...base,
     lm: { selectChatModels: vi.fn() },
@@ -167,6 +167,19 @@ describe('Assistant layout host integration', () => {
         data: expect.objectContaining({ applied: false, success: true }),
       })
     );
+  });
+
+  test('sends Liquid capability information for JSON maps even before schemas load', async () => {
+    const host = await setup();
+    host.map.sourceSchema = { location: 'Schemas/source.json', format: 'jsonSchema' };
+    host.map.targetSchema = { location: 'Schemas/target.json', format: 'jsonSchema' };
+    await host.submit();
+    const prompt = host.countTokens.mock.calls[0][0];
+    const catalogText = prompt.split('Available functoids:\n')[1].split('\n\nUser-selected reference files:')[0];
+    const catalog = JSON.parse(catalogText) as Array<{ id: number; liquidOnly?: boolean; liquidSupport?: { level: string } }>;
+    expect(catalog.find((entry) => entry.id === 107)?.liquidSupport?.level).toBe('native');
+    expect(catalog.find((entry) => entry.id === 260)?.liquidSupport?.level).toBe('unsupported');
+    expect(catalog.find((entry) => entry.id === 9101)?.liquidOnly).toBe(true);
   });
 
   test('rejects graph edits when only the page summary fits', async () => {

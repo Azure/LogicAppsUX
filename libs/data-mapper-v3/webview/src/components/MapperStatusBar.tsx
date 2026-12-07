@@ -2,6 +2,7 @@ import { FluentProvider, makeStyles } from '@fluentui/react-components';
 // biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { MapperMode } from '../../../src/protocol/mapEditorProtocol';
 import { getVsCodeFluentTheme } from '../fluentTheme';
 
 export interface MapperStatusBarViewModel {
@@ -9,6 +10,9 @@ export interface MapperStatusBarViewModel {
   functoids: number;
   sourceName: string;
   targetName: string;
+  mode?: MapperMode;
+  problemCount?: number;
+  onProblems?(): void;
 }
 
 const useStyles = makeStyles({
@@ -26,7 +30,15 @@ const useStyles = makeStyles({
   sep: { opacity: 0.5 },
 });
 
-function MapperStatusBarView({ links, functoids, sourceName, targetName }: MapperStatusBarViewModel): React.ReactElement {
+function MapperStatusBarView({
+  links,
+  functoids,
+  sourceName,
+  targetName,
+  mode,
+  problemCount = 0,
+  onProblems,
+}: MapperStatusBarViewModel): React.ReactElement {
   const styles = useStyles();
   return (
     <FluentProvider theme={getVsCodeFluentTheme()} style={{ display: 'contents' }}>
@@ -40,6 +52,18 @@ function MapperStatusBarView({ links, functoids, sourceName, targetName }: Mappe
         <span className={styles.sep}>|</span>
         <span className={styles.item}>Src: {sourceName}</span>
         <span className={styles.item}>Tgt: {targetName}</span>
+        {mode === 'liquid' && <span className={styles.item}>JSON → JSON · Liquid (DotLiquid 2.0.361)</span>}
+        {mode === 'xslt' && <span className={styles.item}>XML → XML · XSLT</span>}
+        {mode === 'mixed' && (
+          <span className={styles.item} role="alert">
+            Mixed JSON/XML maps are unsupported. Choose matching schema formats.
+          </span>
+        )}
+        {onProblems && (
+          <button type="button" onClick={onProblems} aria-label={`${problemCount} map problems`}>
+            {problemCount} problems
+          </button>
+        )}
       </div>
     </FluentProvider>
   );
