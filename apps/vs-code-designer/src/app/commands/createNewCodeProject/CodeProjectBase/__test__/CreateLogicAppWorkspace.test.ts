@@ -1583,11 +1583,10 @@ describe('createLocalConfigurationFiles', () => {
       ProjectDirectoryPath: path.join('test', 'workspace', 'TestLogicApp'),
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
-      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
-    // Verify exactly 8 properties exist (5 standard + auth method + feature flag + custom-code runtime).
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(8);
+    // Verify exactly 7 properties exist (5 standard + auth method + feature flag).
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
   });
 
   it('should create local.settings.json with exact required values for codeful projects', async () => {
