@@ -121,13 +121,13 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
       }
     );
 
-    it('falls back to Net 10 for a .NET Framework custom code project', () => {
+    it('omits the runtime setting for a .NET Framework custom code project', () => {
       expect(
         generateLocalSettingsJson(projectPath, {
           projectType: ProjectType.customCode,
           customCodeTargetFramework: TargetFramework.NetFx,
         }).Values
-      ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
+      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
     });
 
     it('adds the Net 10 runtime setting to Rules Engine', () => {

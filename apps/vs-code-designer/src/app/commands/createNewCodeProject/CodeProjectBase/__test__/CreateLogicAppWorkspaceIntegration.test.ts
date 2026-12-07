@@ -583,10 +583,10 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
 
-    it('defaults LOGIC_APPS_CUSTOMCODE_DOTNETVERSION to Net 10 for a NetFx custom code workspace', async () => {
+    it('omits LOGIC_APPS_CUSTOMCODE_DOTNETVERSION for a NetFx custom code workspace', async () => {
       const localSettings = await runWorkspaceCreation('NetFxWorkspaceSetting', 'NetFxWorkspaceApp', 'net472');
 
-      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
     });
 
     it('writes the setting to the Logic App folder (authoritative path), not the workspace root or function folder', async () => {

@@ -74,6 +74,9 @@ export function generateLocalSettingsJson(projectPath?: string, config: LocalSet
 }
 
 function getCustomCodeDotNetVersion(config: LocalSettingsProjectConfig): TargetFramework | undefined {
+  if (config.customCodeTargetFramework === TargetFramework.NetFx) {
+    return undefined;
+  }
   if (
     config.projectType === ProjectType.customCode &&
     (config.customCodeTargetFramework === TargetFramework.Net8 || config.customCodeTargetFramework === TargetFramework.Net10)

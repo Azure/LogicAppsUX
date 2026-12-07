@@ -554,7 +554,7 @@ describe('projectFilesConsistency', () => {
       });
     });
 
-    it('customCode: keeps the Net 10 default for a .NET Framework sibling project', async () => {
+    it('customCode: does not add a runtime setting for a .NET Framework sibling project', async () => {
       mockFiles({ [`${projectPath}/local.settings.json`]: '{}' });
       mockedTryGetCustomCodeProjects.mockResolvedValue(['some/rules-engine-path']);
       mockedDetectCustomCodeTargetFramework.mockResolvedValue(TargetFramework.NetFx);
@@ -563,7 +563,6 @@ describe('projectFilesConsistency', () => {
         Values: {
           ...codelessBaseline,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
 
@@ -588,7 +587,6 @@ describe('projectFilesConsistency', () => {
       expect(settingsAdded).toEqual({
         ...codelessBaseline,
         [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
       });
       expect(settingsAdded).not.toHaveProperty(workflowCodefulEnabledKey);
     });
