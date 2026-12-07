@@ -26,7 +26,9 @@ const mocks = vi.hoisted(() => ({
   isManagedIdentityAuthNotificationSuppressed: vi.fn(),
   ensureProjectFiles: vi.fn(),
   ensureVSCodeFiles: vi.fn(),
+  registerFuncHostTaskEvents: vi.fn(),
   scheduleStartAllDesignTimeApis: vi.fn(),
+  setDebugActivationReady: vi.fn(),
   startDesignTimeApi: vi.fn(),
 }));
 
@@ -148,6 +150,7 @@ vi.mock('../app/utils/codeful', () => ({
 
 vi.mock('../app/utils/debug', () => ({
   logicAppDebugConfigProvider: {},
+  setDebugActivationReady: mocks.setDebugActivationReady,
 }));
 
 vi.mock('../app/utils/extension', () => ({
@@ -157,7 +160,7 @@ vi.mock('../app/utils/extension', () => ({
 }));
 
 vi.mock('../app/utils/funcCoreTools/funcHostTask', () => ({
-  registerFuncHostTaskEvents: vi.fn(),
+  registerFuncHostTaskEvents: mocks.registerFuncHostTaskEvents,
 }));
 
 vi.mock('../app/utils/managedIdentity', () => ({
@@ -308,6 +311,32 @@ describe('activate design-time startup', () => {
     resolvePrompt(undefined);
     await flushPromises();
     await Promise.all(backgroundOperations);
+  });
+
+  it('resolves debug activation readiness after Func task tracking is registered', async () => {
+    let debugActivationReady: Promise<void> | undefined;
+    mocks.setDebugActivationReady.mockImplementation((promise: Promise<void>) => {
+      debugActivationReady = promise;
+    });
+
+    await activate(createExtensionContext());
+
+    expect(mocks.registerFuncHostTaskEvents).toHaveBeenCalledOnce();
+    expect(debugActivationReady).toBeDefined();
+    await expect(debugActivationReady!).resolves.toBeUndefined();
+  });
+
+  it('rejects debug activation readiness when prerequisites fail', async () => {
+    let debugActivationReady: Promise<void> | undefined;
+    mocks.setDebugActivationReady.mockImplementation((promise: Promise<void>) => {
+      debugActivationReady = promise;
+    });
+    vi.mocked(updateGlobalSetting).mockRejectedValueOnce(new Error('dependency setup failed'));
+
+    await expect(activate(createExtensionContext())).rejects.toThrow('dependency setup failed');
+    expect(debugActivationReady).toBeDefined();
+    await expect(debugActivationReady!).rejects.toThrow('Logic Apps debug prerequisites failed to initialize.');
+    expect(mocks.registerFuncHostTaskEvents).not.toHaveBeenCalled();
   });
 
   it('skips startup project consistency checks when the setting is disabled', async () => {
