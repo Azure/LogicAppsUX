@@ -5,7 +5,7 @@ import type { FunctoidSummary } from '../src/protocol/mapEditorProtocol';
 import { SourceLinkOption, TargetLinkOption } from '../src/model/mapModel';
 import { LinkPropertiesDialog } from '../webview/src/components/LinkPropertiesDialog';
 import { MapperBottomPanel } from '../webview/src/components/MapperBottomPanel';
-import { isFunctoidAvailableInMode, isFunctoidVisibleInPalette } from '../webview/src/components/mapperCapabilities';
+import { getFunctoidUnavailableReason, isFunctoidAvailableInMode } from '../webview/src/components/mapperCapabilities';
 import { lastMapperSchemaSegment, parentMapperSchemaPath } from '../webview/src/components/mapperSchemaPaths';
 import { groupSchemaOptions } from '../webview/src/components/schemaOptions';
 
@@ -54,23 +54,29 @@ describe('JSON mapper surface', () => {
     expect(isFunctoidAvailableInMode(unsupported, 'xslt')).toBe(true);
   });
 
-  it('automatically hides incompatible functoids for each schema pairing', () => {
+  it('reports why functoids are unavailable for each schema pairing', () => {
     const liquidOnly = { id: 9101, liquidOnly: true, liquidSupport: { level: 'emulated' } } as FunctoidSummary;
     const unsupported = { id: 600, liquidSupport: { level: 'unsupported' } } as FunctoidSummary;
     const deferred = { liquidSupport: { level: 'deferred' } };
     const native = { liquidSupport: { level: 'native' } };
-    expect(isFunctoidVisibleInPalette(liquidOnly, 'xslt')).toBe(false);
-    expect(isFunctoidVisibleInPalette(liquidOnly, 'mixed')).toBe(false);
-    expect(isFunctoidVisibleInPalette(liquidOnly, 'incomplete')).toBe(true);
-    expect(isFunctoidVisibleInPalette(liquidOnly, 'liquid')).toBe(true);
-    expect(isFunctoidVisibleInPalette(unsupported, 'xslt')).toBe(true);
-    expect(isFunctoidVisibleInPalette(unsupported, 'liquid')).toBe(false);
-    expect(isFunctoidVisibleInPalette(deferred, 'liquid')).toBe(false);
-    expect(isFunctoidVisibleInPalette(deferred, 'xslt')).toBe(true);
-    expect(isFunctoidVisibleInPalette(native, 'liquid')).toBe(true);
-    expect(isFunctoidVisibleInPalette(native, 'xslt')).toBe(true);
+    expect(getFunctoidUnavailableReason(liquidOnly, 'xslt')).toBe('Available only for JSON-to-JSON Liquid maps.');
+    expect(getFunctoidUnavailableReason(liquidOnly, 'mixed')).toBe('JSON and XML schemas cannot be mixed in one map.');
+    expect(getFunctoidUnavailableReason(liquidOnly, 'incomplete')).toBe('Available only for JSON-to-JSON Liquid maps.');
+    expect(getFunctoidUnavailableReason(liquidOnly, 'liquid')).toBeUndefined();
+    expect(getFunctoidUnavailableReason(unsupported, 'xslt')).toBeUndefined();
+    expect(getFunctoidUnavailableReason(unsupported, 'liquid')).toBe('Not supported in JSON-to-JSON Liquid maps.');
+    expect(
+      getFunctoidUnavailableReason(
+        { ...unsupported, liquidSupport: { level: 'unsupported', unsupportedReason: 'Scripting is unavailable.' } },
+        'liquid'
+      )
+    ).toBe('Scripting is unavailable.');
+    expect(getFunctoidUnavailableReason(deferred, 'liquid')).toBe('Not yet supported in JSON-to-JSON Liquid maps.');
+    expect(getFunctoidUnavailableReason(deferred, 'xslt')).toBeUndefined();
+    expect(getFunctoidUnavailableReason(native, 'liquid')).toBeUndefined();
+    expect(getFunctoidUnavailableReason(native, 'xslt')).toBeUndefined();
     for (const functoid of [liquidOnly, unsupported, deferred, native, {}]) {
-      expect(isFunctoidVisibleInPalette(functoid, 'mixed')).toBe(false);
+      expect(getFunctoidUnavailableReason(functoid, 'mixed')).toBe('JSON and XML schemas cannot be mixed in one map.');
       expect(isFunctoidAvailableInMode(functoid, 'mixed')).toBe(false);
     }
   });

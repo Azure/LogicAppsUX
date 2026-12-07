@@ -13,7 +13,7 @@ import { getVsCodeFluentTheme } from '../fluentTheme';
 import { getFunctoidBrand, getFunctoidIcon } from './functoidCategoryIcons';
 import { getFunctoidDisplayName } from './functoidDisplayName';
 import type { FunctoidSummary, MapperMode } from '../../../src/protocol/mapEditorProtocol';
-import { isFunctoidAvailableInMode, isFunctoidVisibleInPalette } from './mapperCapabilities';
+import { getFunctoidUnavailableReason, isFunctoidAvailableInMode } from './mapperCapabilities';
 import type { MapperSnippetDefinition, MapperSnippetId } from './mapperSnippets';
 
 const useStyles = makeStyles({
@@ -74,6 +74,13 @@ const useStyles = makeStyles({
     textAlign: 'left',
     ':active': { cursor: 'grabbing' },
     ':hover': { backgroundColor: 'var(--vscode-list-hoverBackground, #2a2d2e)' },
+    '&:disabled': {
+      color: 'var(--vscode-disabledForeground, #858585)',
+      opacity: 0.45,
+      cursor: 'not-allowed',
+      ':active': { cursor: 'not-allowed' },
+      ':hover': { backgroundColor: 'transparent' },
+    },
   },
   itemContent: {
     display: 'flex',
@@ -133,14 +140,11 @@ function FunctoidPaletteView({
   const groups = useMemo(() => {
     const grouped = new Map<string, FunctoidPaletteItem[]>();
     for (const functoid of functoids) {
-      if (!isFunctoidVisibleInPalette(functoid, mode)) {
-        continue;
-      }
       const category = functoid.category || 'Custom';
       grouped.set(category, [...(grouped.get(category) || []), functoid]);
     }
     return grouped;
-  }, [functoids, mode]);
+  }, [functoids]);
 
   const toggleCategory = (category: string): void => {
     setExpandedCategories((current) => {
@@ -236,7 +240,7 @@ function FunctoidPaletteView({
                 {filteredItems.map((item) => {
                   const FunctoidIcon = getFunctoidIcon(item.name, category);
                   const available = isFunctoidAvailableInMode(item, mode);
-                  const unavailableReason = item.liquidSupport?.unsupportedReason || 'Not available in Liquid maps';
+                  const unavailableReason = getFunctoidUnavailableReason(item, mode);
                   return (
                     <span key={item.id} title={available ? undefined : unavailableReason}>
                       <Button

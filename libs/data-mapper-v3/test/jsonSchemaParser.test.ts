@@ -186,6 +186,25 @@ describe('JSON Schema trees', () => {
     expect(tree.rootElement.children[2].json).toMatchObject({ jsonType: 'boolean', nullable: true });
   });
 
+  test('loads 2020-12 schemas with dependentRequired and reports the static-tree limitation', () => {
+    const schema = JSON.stringify({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {
+        postOfficeBox: { type: 'string' },
+        streetAddress: { type: 'string' },
+      },
+      dependentRequired: { postOfficeBox: ['streetAddress'] },
+    });
+
+    const tree = parser.parse(schema, 'Schemas/jsonschema2.json');
+
+    expect(tree.rootElement.children.map(({ name }) => name)).toEqual(['postOfficeBox', 'streetAddress']);
+    expect(tree.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: 'warning', message: expect.stringContaining('not shown as static required fields') })
+    );
+  });
+
   test.each([
     [
       'recursive references',

@@ -45,7 +45,6 @@ const UNSUPPORTED_KEYWORDS = [
   'else',
   'dependencies',
   'dependentSchemas',
-  'dependentRequired',
   'patternProperties',
   'propertyNames',
   'unevaluatedProperties',
@@ -226,6 +225,14 @@ class JsonSchemaTreeBuilder {
       const { schema, document, pointer } = fragment;
       if (schema.items !== undefined) {
         throw this.error(fragment, 'items cannot describe an object');
+      }
+      if (schema.dependentRequired !== undefined) {
+        this.diagnostics.push({
+          severity: 'warning',
+          pointer,
+          documentPath: document.path,
+          message: 'Conditional property requirements are enforced by schema validation but are not shown as static required fields.',
+        });
       }
       const propertySchemas = schema.properties === undefined ? undefined : this.asObject(schema.properties, fragment, 'properties');
       const names = propertySchemas ? document.keys.get(propertySchemas) || Object.keys(propertySchemas) : [];

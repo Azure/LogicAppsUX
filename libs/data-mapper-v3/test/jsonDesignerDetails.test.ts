@@ -83,7 +83,7 @@ describe('JSON designer details', () => {
     await act(async () => root.unmount());
   });
 
-  it('keeps incompatible functoids hidden and refreshes the palette when schemas change', async () => {
+  it('dims and disables incompatible functoids, refreshing the palette when schemas change', async () => {
     const palette = new FunctoidPalette();
     const select = vi.fn();
     const insertSnippet = vi.fn();
@@ -107,32 +107,49 @@ describe('JSON designer details', () => {
       [...palette.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Is first iteration'))?.click()
     );
     expect(insertSnippet).toHaveBeenCalledWith('firstIteration');
-    expect(palette.textContent).not.toContain('Unsupported');
-    expect(palette.textContent).not.toContain('Deferred');
+    expect(palette.textContent).toContain('Unsupported');
+    expect(palette.textContent).toContain('Deferred');
     expect(palette.textContent).toContain('JsonOnly');
+    const unsupportedButton = [...palette.querySelectorAll<HTMLButtonElement>('.palette-item')].find((item) =>
+      item.textContent?.includes('Unsupported')
+    );
+    expect(unsupportedButton?.disabled).toBe(true);
+    expect(unsupportedButton?.parentElement?.getAttribute('title')).toBe('Scripting is unavailable.');
+    expect(
+      [...palette.querySelectorAll<HTMLButtonElement>('.palette-item')].find((item) => item.textContent?.includes('Deferred'))?.disabled
+    ).toBe(true);
     const search = palette.querySelector<HTMLInputElement>('input');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Unsupported');
       search?.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(palette.querySelectorAll('.palette-item')).toHaveLength(0);
+    expect(palette.querySelectorAll('.palette-item')).toHaveLength(1);
+    expect(palette.querySelector('.palette-item')?.textContent).toContain('Unsupported');
+    expect((palette.querySelector('.palette-item') as HTMLButtonElement | null)?.disabled).toBe(true);
     expect(palette.querySelector('input[type="checkbox"]')).toBeNull();
     await act(async () => palette.configure(functoids, select, 'xslt'));
     expect(palette.textContent).toContain('Supported');
     expect(palette.textContent).toContain('Unsupported');
     expect(palette.textContent).toContain('Deferred');
-    expect(palette.textContent).not.toContain('JsonOnly');
+    expect(palette.textContent).toContain('JsonOnly');
     expect(palette.textContent).not.toContain('Is first iteration');
+    expect(
+      [...palette.querySelectorAll<HTMLButtonElement>('.palette-item')].find((item) => item.textContent?.includes('JsonOnly'))?.disabled
+    ).toBe(true);
     await act(async () => palette.configure(functoids, select, 'mixed', mapperSnippets, insertSnippet));
-    expect(palette.querySelectorAll('.palette-item')).toHaveLength(0);
+    expect(palette.querySelectorAll('.palette-item')).toHaveLength(functoids.length);
+    expect([...palette.querySelectorAll<HTMLButtonElement>('.palette-item')].every((item) => item.disabled)).toBe(true);
     await act(async () => palette.configure(functoids, select, 'liquid'));
     const button = [...palette.querySelectorAll<HTMLButtonElement>('.palette-item')].find((item) => item.textContent === 'JsonOnly');
     expect(button?.disabled).toBe(false);
     expect(button?.draggable).toBe(true);
     await act(async () => button?.click());
     expect(select).toHaveBeenCalledWith(liquidOnly);
-    expect(palette.textContent).not.toContain('Unsupported');
-    expect(palette.textContent).not.toContain('Deferred');
+    expect(palette.textContent).toContain('Unsupported');
+    expect(palette.textContent).toContain('Deferred');
+    expect(
+      [...palette.querySelectorAll<HTMLButtonElement>('.palette-item')].find((item) => item.textContent?.includes('Unsupported'))?.disabled
+    ).toBe(true);
     expect(palette.querySelector('input[type="checkbox"]')).toBeNull();
   });
 

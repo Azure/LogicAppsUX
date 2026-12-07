@@ -3,6 +3,7 @@ import type { SchemaTree } from '../../model/schemaModel';
 import { MapIrBuilder } from '../ir/mapIrBuilder';
 import type { MapDiagnostic } from '../ir/mapIr';
 import { LiquidEmitter, type FunctoidPreview } from './liquidEmitter';
+import { formatLiquidJson } from './liquidFormatter';
 
 export interface LiquidCompileResult {
   success: boolean;
@@ -29,7 +30,7 @@ export class LiquidCompiler {
     const errors = [...ir.errors, ...emitted.errors];
     return {
       success: errors.length === 0,
-      ...(errors.length === 0 ? { liquid: emitted.liquid, functoidPreviews: emitted.functoidPreviews } : {}),
+      ...(errors.length === 0 ? { liquid: formatLiquidJson(emitted.liquid), functoidPreviews: emitted.functoidPreviews } : {}),
       errors,
       warnings: [...ir.warnings, ...emitted.warnings],
     };

@@ -775,6 +775,32 @@ export const mappingCases: MappingCase[] = [
     },
   },
   {
+    name: 'DotLiquid README product list maps product fields into JSON objects',
+    source: 'README.markdown',
+    adaptation:
+      'Maps the README product loop to JSON; its price, prettyprint, and paragraph filters are host extensions, not mapper filters.',
+    sourceSchema: source({ products: arrayOf(obj({ name: str, price: num, description: str })) }),
+    targetSchema: target({ products: arrayOf(obj({ name: str, price: num, description: str })) }),
+    input: {
+      products: [
+        { name: 'Maple', price: 4.5, description: 'Red leaves' },
+        { name: 'Pine', price: 7, description: 'Evergreen needles' },
+      ],
+    },
+    expected: {
+      products: [
+        { name: 'Maple', price: 4.5, description: 'Red leaves' },
+        { name: 'Pine', price: 7, description: 'Evergreen needles' },
+      ],
+    },
+    links: [
+      link(['products'], ['products']),
+      link(['products', 'name'], ['products', 'name']),
+      link(['products', 'price'], ['products', 'price']),
+      link(['products', 'description'], ['products', 'description']),
+    ],
+  },
+  {
     name: 'nullable object items preserve null and empty records at every loop position',
     source: 'Tags/StandardTagTests.cs::TestForWithNestedDictionary',
     adaptation: 'Extends the upstream object loop with JSON null and empty object elements.',

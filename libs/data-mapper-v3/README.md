@@ -84,11 +84,12 @@ code --install-extension biztalk-data-mapper-1.0.0.vsix
 ### JSON-to-JSON maps
 
 Select JSON Schemas on both sides to use Liquid mode; mixed JSON Schema/XSD
-maps are not supported. The palette automatically hides incompatible functoids:
-JSON-to-JSON maps show only Liquid-compatible functoids, XSD-to-XSD maps hide
-Liquid-only functoids, and mixed-schema maps show none. Existing canvas functoids
-are preserved when schemas change. The Problems panel reports unsupported mapping
-constructs. Compile writes
+maps are not supported. The palette keeps incompatible functoids visible but
+dimmed and disabled: JSON-to-JSON maps disable Liquid-incompatible functoids,
+XSD-to-XSD maps disable Liquid-only functoids, and mixed-schema maps disable all
+functoids. Hover over a disabled functoid for the reason. Existing canvas
+functoids are preserved when schemas change. The Problems panel reports
+unsupported mapping constructs. Compile writes
 `__generated/<map>.liquid` and shows a read-only Liquid preview. Test Map
 validates JSON input and output against their schemas and writes
 `__generated/<map>_output.json`. Deploy uploads the Liquid file to the Logic
