@@ -14,7 +14,7 @@
  *   `<details>` sections (Walkthrough, Testing Notes, Changed Files, Coverage & Omissions).
  * - Model prose is strictly literal text (`escapeMarkdownProse`); clickable links are emitted
  *   ONLY for pinned source citations and the trusted workflow-run offline report link.
- * - Fallback mode renders "Evidence-only fallback — no Otto analysis" with verified Git counts,
+ * - Fallback mode renders "Evidence-only fallback — automated review analysis unavailable" with verified Git counts,
  *   Changed Files, and Coverage & Omissions (no invented behavior or diagram).
  * - Hard-capped at 48 KiB (49,152 UTF-8 bytes) without cutting links, fences, or HTML tags.
  */
@@ -27,8 +27,27 @@ export const META_PREFIX = '<!-- pr-explainer-meta: ';
 export const META_SUFFIX = ' -->';
 export const RENDERER_VERSION = 2;
 export const MAX_COMMENT_BYTES = 49152;
-export const FALLBACK_BANNER = 'Evidence-only fallback — no Otto analysis';
+export const FALLBACK_BANNER = 'Evidence-only fallback — automated review analysis unavailable';
 export const NOT_ESTABLISHED_TEXT = 'Not established by the evidence.';
+
+// Map internal contract v1 fallback reason codes to neutral public-facing labels.
+// Hidden sticky metadata keeps the canonical schema enum (`contract.v1.schema.json`),
+// while visible PR comments, offline HTML, and step summaries never expose internal keywords.
+const PUBLIC_FALLBACK_REASON_MAP = Object.freeze({
+  otto_invalid: 'analysis_invalid',
+  otto_unavailable: 'analysis_unavailable',
+});
+
+/**
+ * Translate internal fallback reason codes to neutral public-facing codes for visible UI.
+ * Passes already-neutral reason codes through unchanged.
+ */
+export function formatPublicFallbackReason(reason) {
+  if (typeof reason !== 'string' || reason.length === 0) {
+    return 'analysis_unavailable';
+  }
+  return PUBLIC_FALLBACK_REASON_MAP[reason] ?? reason;
+}
 
 const ALLOWED_HOSTS = new Set(['github.com', 'msft.ghe.com']);
 const SHA40_REGEX = /^[0-9a-f]{40}$/;
@@ -926,11 +945,11 @@ export function renderStickyComment({
     const coreSections = [
       ...headerLines,
       '',
-      '## Otto PR Explainer',
+      '## PR Review Helper',
       '',
       buildSnapshotSubLine(resolvedPr, stats, null),
       '',
-      `> **${FALLBACK_BANNER}** (reason: \`${meta.reason}\`)`,
+      `> **${FALLBACK_BANNER}** (reason: \`${formatPublicFallbackReason(meta.reason)}\`)`,
     ];
 
     const optionalBlocks = [];
@@ -953,7 +972,7 @@ export function renderStickyComment({
   const coreSections = [
     ...headerLines,
     '',
-    '## Otto PR Explainer',
+    '## PR Review Helper',
     '',
     buildSnapshotSubLine(resolvedPr, stats, runUrl),
     '',

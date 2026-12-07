@@ -1,4 +1,4 @@
-name: PR Explainer
+name: PR Review Helper
 
 on:
   pull_request_target:
@@ -89,14 +89,35 @@ jobs:
           });
 
           const pr = await api.getPullRequest({ owner, repo, prNumber });
-          let actorPermission = null;
-          if (process.env.EVENT_ACTOR) {
-            actorPermission = await api.getCollaboratorPermission({
-              owner,
-              repo,
-              username: process.env.EVENT_ACTOR,
-            });
-          }
+          const permissionCache = new Map();
+          const lookupPermission = async (username) => {
+            const normalized = typeof username === 'string' ? username.trim() : '';
+            if (!normalized) {
+              return 'none';
+            }
+            const cacheKey = normalized.toLowerCase();
+            if (permissionCache.has(cacheKey)) {
+              return permissionCache.get(cacheKey);
+            }
+            let permission = 'none';
+            try {
+              permission = (await api.getCollaboratorPermission({ owner, repo, username: normalized })) ?? 'none';
+            } catch (err) {
+              if (err?.status === 404) {
+                permission = 'none';
+              } else {
+                throw err;
+              }
+            }
+            permissionCache.set(cacheKey, permission);
+            return permission;
+          };
+
+          const actorPermission = process.env.EVENT_ACTOR ? await lookupPermission(process.env.EVENT_ACTOR) : null;
+          const authorPermission = pr.user?.login ? await lookupPermission(pr.user.login) : 'none';
+          const headOwner = pr.head?.repo?.owner;
+          const headOwnerPermission =
+            headOwner?.type === 'User' && headOwner?.login ? await lookupPermission(headOwner.login) : 'none';
 
           const minimalRepo = {
             full_name: pr.base?.repo?.full_name || `${owner}/${repo}`,
@@ -107,12 +128,14 @@ jobs:
             actor: process.env.EVENT_ACTOR || null,
             actorPermission,
             authorLogin: pr.user?.login ?? null,
+            authorPermission,
             authorType: pr.user?.type ?? null,
             eventAction: process.env.EVENT_ACTION || null,
             eventBaseSha: process.env.EVENT_BASE_SHA || pr.base?.sha || null,
             eventHeadSha: process.env.EVENT_HEAD_SHA || pr.head?.sha || null,
             eventName: process.env.EVENT_NAME,
             eventRef: process.env.EVENT_REF || null,
+            headOwnerPermission,
             isDraft: Boolean(pr.draft),
             isPrivateRepo: minimalRepo.private,
             labelName: process.env.EVENT_LABEL || null,

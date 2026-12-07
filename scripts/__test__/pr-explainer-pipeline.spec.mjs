@@ -422,7 +422,7 @@ describe('PR Explainer W3 Pipeline', () => {
         requestId: fitted.countsOnlyRequestId,
       });
       expect(comment).toContain(FALLBACK_BANNER);
-      expect(comment).toContain('## Otto PR Explainer');
+      expect(comment).toContain('## PR Review Helper');
       expect(comment).toContain('40 files · +390 / \u2212117 · 1 binary');
       expect(comment).toContain('<details><summary>Changed Files (40)</summary>');
 
@@ -1190,6 +1190,303 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(check.fresh).toBe(false);
       expect(check.reason).toBe('snapshot_stale');
     });
+
+    it('allows same-repo PRs from private-membership maintainers via authorPermission and rejects read-only contributors', () => {
+      const contributorSameRepoPr = {
+        author_association: 'CONTRIBUTOR',
+        base: { ref: 'main', repo: baseRepo, sha: baseSha },
+        draft: false,
+        head: { repo: baseRepo, sha: headSha },
+        labels: [],
+        state: 'open',
+        user: { login: 'private-member', type: 'User' },
+      };
+
+      for (const perm of ['write', 'maintain', 'admin']) {
+        expect(
+          evaluateEligibility({
+            actorPermission: perm,
+            authorPermission: perm,
+            eventAction: 'opened',
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            pr: contributorSameRepoPr,
+            repo: baseRepo,
+          })
+        ).toEqual({ eligible: true, isFork: false, reason: 'same_repo_trusted_author' });
+      }
+
+      for (const perm of ['read', 'triage', 'none', null]) {
+        expect(
+          evaluateEligibility({
+            actorPermission: perm,
+            authorPermission: perm,
+            eventAction: 'opened',
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            pr: contributorSameRepoPr,
+            repo: baseRepo,
+          })
+        ).toEqual({ eligible: false, isFork: false, reason: 'untrusted_author_association' });
+      }
+    });
+
+    it('auto-allows trusted maintainer public fork PRs and rejects all negative-control fork cases', () => {
+      const maintainerForkRepo = {
+        full_name: 'maintainer-dev/LogicAppsUX',
+        id: 888,
+        owner: { login: 'maintainer-dev', type: 'User' },
+        private: false,
+      };
+      const maintainerForkPr = {
+        author_association: 'CONTRIBUTOR',
+        base: { ref: 'main', repo: baseRepo, sha: baseSha },
+        draft: false,
+        head: { repo: maintainerForkRepo, sha: headSha },
+        labels: [],
+        state: 'open',
+        user: { login: 'maintainer-dev', type: 'User' },
+      };
+
+      // Positive: opened / synchronize / reopened / ready_for_review with write/maintain/admin author + actor + personal head owner.
+      for (const [action, perm] of [
+        ['opened', 'write'],
+        ['synchronize', 'maintain'],
+        ['reopened', 'admin'],
+        ['ready_for_review', 'write'],
+      ]) {
+        expect(
+          evaluateEligibility({
+            actorPermission: perm,
+            authorPermission: perm,
+            eventAction: action,
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            headOwnerPermission: perm,
+            pr: maintainerForkPr,
+            repo: baseRepo,
+          })
+        ).toEqual({ eligible: true, isFork: true, reason: 'public_fork_trusted_maintainer' });
+      }
+
+      // Negative: any one of author / actor / headOwner lacking write+ permission -> rejected.
+      for (const overrides of [
+        { authorPermission: 'read' },
+        { actorPermission: 'read' },
+        { headOwnerPermission: 'read' },
+        { headOwnerPermission: 'none' },
+      ]) {
+        expect(
+          evaluateEligibility({
+            actorPermission: 'write',
+            authorPermission: 'write',
+            eventAction: 'opened',
+            eventBaseSha: baseSha,
+            eventHeadSha: headSha,
+            eventName: 'pull_request_target',
+            eventRef: 'refs/heads/main',
+            headOwnerPermission: 'write',
+            pr: maintainerForkPr,
+            repo: baseRepo,
+            ...overrides,
+          })
+        ).toEqual({ eligible: false, isFork: true, reason: 'fork_requires_label_event' });
+      }
+
+      // Negative: org-owned fork rejected even if headOwnerPermission were write.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          authorPermission: 'write',
+          eventAction: 'opened',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'write',
+          pr: {
+            ...maintainerForkPr,
+            head: {
+              ...maintainerForkPr.head,
+              repo: { ...maintainerForkRepo, owner: { login: 'some-org', type: 'Organization' } },
+            },
+          },
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_requires_label_event' });
+
+      // Negative: SHA mismatch on eventBaseSha or eventHeadSha -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          authorPermission: 'write',
+          eventAction: 'synchronize',
+          eventBaseSha: baseSha,
+          eventHeadSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'write',
+          pr: maintainerForkPr,
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_sha_mismatch' });
+
+      // Negative: private fork -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'admin',
+          authorPermission: 'admin',
+          eventAction: 'opened',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'admin',
+          pr: {
+            ...maintainerForkPr,
+            head: { ...maintainerForkPr.head, repo: { ...maintainerForkRepo, private: true } },
+          },
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'private_fork_unsupported' });
+
+      // Negative: workflow_dispatch on maintainer fork -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'admin',
+          authorPermission: 'admin',
+          eventName: 'workflow_dispatch',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'admin',
+          pr: maintainerForkPr,
+          repo: baseRepo,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_dispatch_disallowed' });
+
+      // Negative: unrelated labeled event (e.g. needs-pr-update) on maintainer fork -> rejected.
+      expect(
+        evaluateEligibility({
+          actorPermission: 'write',
+          authorPermission: 'write',
+          eventAction: 'labeled',
+          eventBaseSha: baseSha,
+          eventHeadSha: headSha,
+          eventName: 'pull_request_target',
+          eventRef: 'refs/heads/main',
+          headOwnerPermission: 'write',
+          labelName: 'needs-pr-update',
+          pr: maintainerForkPr,
+          repo: baseRepo,
+          runAttempt: 1,
+        })
+      ).toEqual({ eligible: false, isFork: true, reason: 'fork_wrong_label' });
+    });
+
+    it('rechecks author/actor/headOwner permissions live in recheckSnapshot, deduplicates lookups, skips timeline for maintainer forks, and handles 404 as none', async () => {
+      const maintainerForkRepo = {
+        full_name: 'lambrianmsft/LogicAppsUX',
+        id: 888,
+        owner: { login: 'lambrianmsft', type: 'User' },
+        private: false,
+      };
+      const maintainerForkPr = {
+        author_association: 'CONTRIBUTOR',
+        base: { ref: 'main', repo: baseRepo, sha: baseSha },
+        draft: false,
+        head: { repo: maintainerForkRepo, sha: headSha },
+        labels: [],
+        state: 'open',
+        user: { login: 'lambrianmsft', type: 'User' },
+      };
+      const baseEligibilityInput = {
+        actor: 'lambrianmsft',
+        actorPermission: 'write',
+        authorLogin: 'lambrianmsft',
+        authorPermission: 'write',
+        authorType: 'User',
+        eventAction: 'synchronize',
+        eventBaseSha: baseSha,
+        eventHeadSha: headSha,
+        eventName: 'pull_request_target',
+        eventRef: 'refs/heads/main',
+        headOwnerPermission: 'write',
+        repo: baseRepo,
+        runAttempt: 1,
+      };
+
+      // Deduplicated lookup (actor === author === headOwner -> 1 call) and NO timeline query needed.
+      const timelineSpy = vi.fn(async () => []);
+      const maintainerApi = {
+        getCollaboratorPermission: vi.fn(async () => 'maintain'),
+        getPullRequest: vi.fn(async () => maintainerForkPr),
+        listIssueTimelineEvents: timelineSpy,
+      };
+      const ok = await recheckSnapshot({
+        api: maintainerApi,
+        eligibilityInput: baseEligibilityInput,
+        expectedBaseSha: baseSha,
+        expectedHeadSha: headSha,
+        owner: 'Azure',
+        prNumber: 9783,
+        repo: 'LogicAppsUX',
+      });
+      expect(ok).toEqual({ fresh: true, pr: maintainerForkPr, reason: 'fresh' });
+      expect(maintainerApi.getCollaboratorPermission).toHaveBeenCalledTimes(1);
+      expect(timelineSpy).not.toHaveBeenCalled();
+
+      // Live downgrade on any of author, actor, or headOwner revokes eligibility.
+      const distinctForkPr = {
+        ...maintainerForkPr,
+        head: {
+          ...maintainerForkPr.head,
+          repo: { ...maintainerForkRepo, owner: { login: 'fork-owner', type: 'User' } },
+        },
+        user: { login: 'pr-author', type: 'User' },
+      };
+      const distinctInput = {
+        ...baseEligibilityInput,
+        actor: 'trigger-actor',
+        authorLogin: 'pr-author',
+      };
+      for (const downgradedUser of ['pr-author', 'trigger-actor', 'fork-owner']) {
+        const downgradedApi = {
+          getCollaboratorPermission: vi.fn(async ({ username }) => {
+            if (username === downgradedUser) {
+              const err = new Error('Not Found');
+              err.status = 404;
+              throw err;
+            }
+            return 'write';
+          }),
+          getPullRequest: vi.fn(async () => distinctForkPr),
+          listIssueTimelineEvents: vi.fn(async () => []),
+        };
+        const revoked = await recheckSnapshot({
+          api: downgradedApi,
+          eligibilityInput: distinctInput,
+          expectedBaseSha: baseSha,
+          expectedHeadSha: headSha,
+          owner: 'Azure',
+          prNumber: 9783,
+          repo: 'LogicAppsUX',
+        });
+        expect(revoked.fresh).toBe(false);
+        expect(revoked.reason).toBe('eligibility_revoked:fork_requires_label_event');
+      }
+
+      // createGitHubApiClient.getCollaboratorPermission treats HTTP 404 cleanly as 'none'.
+      const fetch404 = vi.fn(async () => ({ ok: false, status: 404 }));
+      const ghClient = createGitHubApiClient({ fetchImpl: fetch404, token: 'test-token' });
+      await expect(ghClient.getCollaboratorPermission({ owner: 'Azure', repo: 'LogicAppsUX', username: 'unknown-user' })).resolves.toBe(
+        'none'
+      );
+    });
   });
 
   describe('orchestrator, redaction audit, and GitHub Actions workflow security policy', () => {
@@ -1435,6 +1732,7 @@ describe('PR Explainer W3 Pipeline', () => {
 
     it('enforces all security invariants in .github/workflows/pr-explainer.yml and excludes Otto deployment files', () => {
       const yml = readFileSync(WORKFLOW_PATH, 'utf8');
+      expect(yml).toContain('name: PR Review Helper');
       expect(yml).toContain('pull_request_target:');
       expect(yml).toContain('types: [opened, synchronize, reopened, ready_for_review, labeled]');
       expect(yml).toContain('workflow_dispatch:');
@@ -1442,7 +1740,10 @@ describe('PR Explainer W3 Pipeline', () => {
       expect(yml).toContain("if: needs.preflight.outputs.eligible == 'true' && github.ref == 'refs/heads/main'");
       expect(yml).toContain('EVENT_REF: ${{ github.ref }}');
       expect(yml).toContain('authorLogin: pr.user?.login ?? null');
+      expect(yml).toContain('authorPermission,');
       expect(yml).toContain('authorType: pr.user?.type ?? null');
+      expect(yml).toContain('headOwnerPermission,');
+      expect(yml).toContain("headOwner?.type === 'User'");
       expect(yml).toContain('isDraft: Boolean(pr.draft)');
       expect(yml).toContain('permissions: {}');
       expect(yml).toContain('environment: PR-CI');
@@ -2774,7 +3075,7 @@ describe('PR Explainer W3 Pipeline', () => {
         runId: '987654321',
       });
 
-      expect(comment).toContain('## Otto PR Explainer');
+      expect(comment).toContain('## PR Review Helper');
       expect(comment).toContain(
         '<sub>Snapshot: `9999999` \u2192 `2222222` (merge-base `1111111`) · 3 files · +10 / \u22123 · 1 binary · [Offline report](https://github.com/Azure/LogicAppsUX/actions/runs/987654321)</sub>'
       );
@@ -2941,8 +3242,9 @@ describe('PR Explainer W3 Pipeline', () => {
       });
       const generateSummary = formatStepSummary(generateDiag);
       expect(generateSummary).toContain('> [!WARNING]');
-      expect(generateSummary).toContain('`OTTO_PR_EXPLAINER_URL` SAS expires in 7 days (`2026-12-08T00:00:00.000Z`)');
-      expect(generateSummary).toContain('`PR-CI` GitHub Environment');
+      expect(generateSummary).toContain('PR Review Helper callback SAS token expires in 7 days (`2026-12-08T00:00:00.000Z`)');
+      expect(generateSummary).toContain('Rotate the callback URL secret in the `PR-CI` GitHub Environment.');
+      expect(generateSummary).not.toMatch(/otto/i);
       expect(generateSummary).not.toContain('`pr-explainer` GitHub Environment');
       // Zero leakage of URL, origin, path, sig=, or raw 7-digit se string.
       expect(generateSummary).not.toContain(secretHost);
@@ -2956,7 +3258,7 @@ describe('PR Explainer W3 Pipeline', () => {
       const publishDiag = { ...generateDiag, stage: 'publish' };
       const publishSummary = formatStepSummary(publishDiag);
       expect(publishSummary).not.toContain('> [!WARNING]');
-      expect(publishSummary).not.toContain('OTTO_PR_EXPLAINER_URL');
+      expect(publishSummary).not.toMatch(/otto/i);
     });
 
     it('returns expired when se <= nowMs and formats expired warning without leaking URL', () => {
@@ -2980,8 +3282,9 @@ describe('PR Explainer W3 Pipeline', () => {
 
       const block = formatSasExpirySummaryWarning(pastWarning);
       expect(block).toContain('> [!WARNING]');
-      expect(block).toContain('`OTTO_PR_EXPLAINER_URL` SAS expired on `2026-11-28T00:00:00.000Z`');
-      expect(block).toContain('`PR-CI` GitHub Environment');
+      expect(block).toContain('PR Review Helper callback SAS token expired on `2026-11-28T00:00:00.000Z`');
+      expect(block).toContain('Rotate the callback URL secret in the `PR-CI` GitHub Environment.');
+      expect(block).not.toMatch(/otto/i);
       expect(block).not.toContain('`pr-explainer` GitHub Environment');
       expect(block).not.toContain(secretHost);
       expect(block).not.toContain(secretSig);
@@ -3080,7 +3383,8 @@ describe('PR Explainer W3 Pipeline', () => {
 
         const writtenSummary = readFileSync(summaryPath, 'utf8');
         expect((writtenSummary.match(/> \[!WARNING\]/g) ?? []).length).toBe(1);
-        expect(writtenSummary).toContain('`OTTO_PR_EXPLAINER_URL` SAS expires in 3 days');
+        expect(writtenSummary).toContain('PR Review Helper callback SAS token expires in 3 days');
+        expect(writtenSummary).not.toMatch(/otto/i);
         expect(writtenSummary).not.toContain(secretHost);
         expect(writtenSummary).not.toContain(secretSig);
       } finally {
@@ -3106,6 +3410,105 @@ describe('PR Explainer W3 Pipeline', () => {
         }
         rmSync(modeAllTemp, { force: true, recursive: true });
       }
+    });
+  });
+
+  describe('Public branding ("PR Review Helper") and zero visible internal keywords', () => {
+    function stripHiddenMetaComment(markdown) {
+      return markdown.replace(/<!--\s*pr-explainer-meta:[\s\S]*?-->/g, '');
+    }
+
+    it('renders live comment, fallback comments (otto_unavailable & otto_invalid), and offline HTML as PR Review Helper with zero visible "otto"', () => {
+      expect(FALLBACK_BANNER).toBe('Evidence-only fallback — automated review analysis unavailable');
+      expect(FALLBACK_BANNER).not.toMatch(/otto/i);
+
+      // 1. Live comment (keeps native GitHub ```mermaid rendering).
+      const verified = verifyResult(fixtures.validLiveResponse, fixtures.validLiveRequest);
+      expect(verified.ok).toBe(true);
+      const liveComment = renderStickyComment({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '987654321',
+      });
+      expect(liveComment).toContain('## PR Review Helper');
+      expect(liveComment).toContain('```mermaid');
+      expect(stripHiddenMetaComment(liveComment)).not.toMatch(/otto/i);
+
+      // 2. Fallback comments for internal reasons preserve schema metadata while mapping visible reason neutrally.
+      const stripStyleBlocks = (html) => html.replace(/<style>[\s\S]*?<\/style>/g, '');
+      // Matches standalone or prefixed internal keywords (`Otto`, `otto_unavailable`, `OTTO_PR_EXPLAINER_URL`)
+      // while avoiding false positives on CSS `margin-bottom`.
+      const internalKeywordRe = /(?:^|[^a-z])otto/i;
+
+      for (const [internalReason, expectedPublicReason] of [
+        ['otto_unavailable', 'analysis_unavailable'],
+        ['otto_invalid', 'analysis_invalid'],
+        ['unconfigured', 'unconfigured'],
+      ]) {
+        const fallbackComment = renderStickyComment({
+          mode: 'fallback',
+          reason: internalReason,
+          request: fixtures.validLiveRequest,
+        });
+        expect(fallbackComment).toContain('## PR Review Helper');
+        expect(fallbackComment).toContain(`> **${FALLBACK_BANNER}** (reason: \`${expectedPublicReason}\`)`);
+        // Hidden metadata preserves canonical schema enum compatibility.
+        expect(parseStickyMetadata(fallbackComment)?.reason).toBe(internalReason);
+        // Visible comment body contains zero "otto".
+        expect(stripHiddenMetaComment(fallbackComment)).not.toMatch(/otto/i);
+
+        // 3. Offline HTML (fallback) renders PR Review Helper and maps internal reasons neutrally.
+        const fallbackHtml = renderExplainerHtml({
+          mode: 'fallback',
+          reason: internalReason,
+          request: fixtures.validLiveRequest,
+        });
+        expect(fallbackHtml).toContain('<title>PR Review Helper — PR #');
+        expect(fallbackHtml).toContain('<h1>PR Review Helper</h1>');
+        expect(fallbackHtml).toContain(`(reason: <code>${expectedPublicReason}</code>)`);
+        expect(stripStyleBlocks(fallbackHtml)).not.toMatch(/otto/i);
+        expect(fallbackHtml).not.toMatch(internalKeywordRe);
+      }
+
+      // 4. Offline HTML (live + ultra-compact cap fallback) renders PR Review Helper with zero "otto".
+      const liveHtml = renderExplainerHtml({
+        mode: 'live',
+        request: fixtures.validLiveRequest,
+        result: verified.result,
+        runId: '987654321',
+      });
+      expect(liveHtml).toContain('<title>PR Review Helper — PR #');
+      expect(liveHtml).toContain('<h1>PR Review Helper</h1>');
+      expect(stripStyleBlocks(liveHtml)).not.toMatch(/otto/i);
+      expect(liveHtml).not.toMatch(internalKeywordRe);
+
+      const compactHtml = renderExplainerHtml({
+        maxBytes: 260,
+        mode: 'fallback',
+        reason: 'otto_unavailable',
+        request: fixtures.validLiveRequest,
+      });
+      expect(compactHtml).toContain('<title>PR Review Helper</title>');
+      expect(compactHtml).not.toMatch(/otto/i);
+
+      // 5. GitHub Step Summary with fallbackReason: 'otto_unavailable' and SAS warning contains zero "otto".
+      const summary = formatStepSummary(
+        buildDiagnostics({
+          fallbackReason: 'otto_unavailable',
+          mode: 'fallback',
+          outcome: 'generated_fallback',
+          sasExpiryWarning: {
+            daysRemaining: 2,
+            expiresAt: '2026-12-03T00:00:00.000Z',
+            status: 'expiring_soon',
+          },
+          stage: 'generate',
+        })
+      );
+      expect(summary).toContain('### PR Review Helper Diagnostics');
+      expect(summary).toContain('| Fallback reason | `analysis_unavailable` |');
+      expect(summary).not.toMatch(/otto/i);
     });
   });
 
