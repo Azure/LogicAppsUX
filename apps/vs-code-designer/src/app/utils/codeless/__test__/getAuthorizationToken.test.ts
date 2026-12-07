@@ -84,7 +84,7 @@ describe('getAuthorizationToken', () => {
     });
 
     await getAuthorizationToken('specific-tenant-id');
-    expect(getSessionFromVSCode).toHaveBeenCalledWith(undefined, 'specific-tenant-id', expect.any(Object));
+    expect(getSessionFromVSCode).toHaveBeenCalledWith(undefined, 'specific-tenant-id', { createIfNone: true });
   });
 
   it('should preserve silentAuth by passing silent options to VS Code session acquisition', async () => {
@@ -112,7 +112,7 @@ describe('getAuthorizationToken', () => {
       scopes: [],
     });
     ext.subscriptionProvider = {
-      isSignedIn: vi.fn().mockResolvedValue(true),
+      isSignedIn: vi.fn().mockResolvedValue(false),
       signIn: vi.fn().mockResolvedValue(true),
       getSubscriptions: vi.fn().mockResolvedValue([
         {
@@ -125,6 +125,7 @@ describe('getAuthorizationToken', () => {
     const token = await getAuthorizationToken('tenant-id');
 
     expect(token).toBe('Bearer provider-token');
+    expect(ext.subscriptionProvider.signIn).toHaveBeenCalledWith('tenant-id');
     expect(ext.subscriptionProvider.getSubscriptions).toHaveBeenCalledWith({ tenantId: 'tenant-id' });
     expect(getSession).toHaveBeenCalled();
     expect(getSessionFromVSCode).not.toHaveBeenCalled();
@@ -190,6 +191,59 @@ describe('getAuthorizationToken', () => {
     expect(await getAuthData('tenant-1')).toBe(next);
     expect(first.accessToken).toBe('first-native-token');
     expect(getSessionFromVSCode).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the first provider subscription when no tenant is requested', async () => {
+    process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
+    process.env.FC_SERVICE_CONNECTION_TENANT_ID = 'tenant-id';
+    process.env.FC_SERVICE_CONNECTION_CLIENT_ID = 'client-id';
+    const getSession = vi.fn().mockResolvedValue({
+      accessToken: 'provider-token',
+      id: 'provider-session',
+      account: { id: 'client-id.tenant-id', label: 'ADO' },
+      scopes: [],
+    });
+    ext.subscriptionProvider = {
+      isSignedIn: vi.fn().mockResolvedValue(true),
+      signIn: vi.fn(),
+      getSubscriptions: vi.fn().mockResolvedValue([{ tenantId: 'tenant-id', authentication: { getSession } }]),
+    } as any;
+
+    expect(await getAuthData()).toEqual(expect.objectContaining({ accessToken: 'provider-token' }));
+    expect(ext.subscriptionProvider.getSubscriptions).toHaveBeenCalledWith(false);
+    expect(ext.subscriptionProvider.signIn).not.toHaveBeenCalled();
+  });
+
+  it('falls back to native auth when the provider has no matching subscription without fabricating a raw-token session', async () => {
+    process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
+    process.env.FC_SERVICE_CONNECTION_TENANT_ID = 'tenant-id';
+    process.env.FC_SERVICE_CONNECTION_CLIENT_ID = 'client-id';
+    vi.stubEnv('LA_E2E_CLI_AZURE_ACCESS_TOKEN', 'synthetic-raw-token');
+    mocks.getSessionFromVSCode.mockResolvedValue(undefined);
+    ext.subscriptionProvider = {
+      isSignedIn: vi.fn().mockResolvedValue(true),
+      signIn: vi.fn(),
+      getSubscriptions: vi.fn().mockResolvedValue([]),
+    } as any;
+
+    expect(await getAuthData('tenant-id')).toBeUndefined();
+    expect(getSessionFromVSCode).toHaveBeenCalledExactlyOnceWith(undefined, 'tenant-id', { createIfNone: true });
+  });
+
+  it('propagates provider failures without native or raw-token fallback', async () => {
+    process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
+    process.env.FC_SERVICE_CONNECTION_TENANT_ID = 'tenant-id';
+    process.env.FC_SERVICE_CONNECTION_CLIENT_ID = 'client-id';
+    vi.stubEnv('LA_E2E_CLI_AZURE_ACCESS_TOKEN', 'synthetic-raw-token');
+    const failure = new Error('provider failed');
+    ext.subscriptionProvider = {
+      isSignedIn: vi.fn().mockResolvedValue(true),
+      signIn: vi.fn(),
+      getSubscriptions: vi.fn().mockRejectedValue(failure),
+    } as any;
+
+    await expect(getAuthData('tenant-id')).rejects.toBe(failure);
+    expect(getSessionFromVSCode).not.toHaveBeenCalled();
   });
 });
 

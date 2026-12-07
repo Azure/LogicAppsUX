@@ -46,6 +46,7 @@ vi.mock('@microsoft/logic-apps-shared', () => ({
   },
   getRecordEntry: (record: Record<string, string>, key: string) => record[key],
   isArmResourceId: (id: string) => id.startsWith('/subscriptions/'),
+  isServiceProviderOperation: (connectorType: string) => connectorType.toLowerCase() === 'serviceprovider',
 }));
 
 vi.mock('@microsoft/logic-apps-designer', () => ({
@@ -96,7 +97,7 @@ vi.mock('@microsoft/logic-apps-designer', () => ({
   useThemeObserver: vi.fn(),
 }));
 
-function createStore({ connectorType = 'serviceProvider', azureConnectorsEnabled = true } = {}) {
+function createStore({ connectorName = 'filesystem', connectorType = 'serviceProvider', azureConnectorsEnabled = true } = {}) {
   const store = configureStore({
     reducer: {
       designer: designerSlice.reducer,
@@ -112,7 +113,7 @@ function createStore({ connectorType = 'serviceProvider', azureConnectorsEnabled
       connectionData: { managedApiConnections: {} },
       connector: {
         currentConnectionId: 'current',
-        name: 'filesystem',
+        name: connectorName,
         type: connectorType,
       },
       hostVersion: '4.0',
@@ -236,6 +237,7 @@ describe('ConnectionView', () => {
   });
 
   it.each([
+    'ApiManagement',
     'ApiConnection',
     'ApiConnectionNotification',
     'ApiConnectionWebhook',
@@ -258,6 +260,13 @@ describe('ConnectionView', () => {
 
   it('continues to load local connectors when Azure connector setup was skipped', () => {
     renderConnectionView({ connectorType: 'serviceProvider', azureConnectorsEnabled: false });
+
+    expect(screen.getByTestId('designer-provider')).toBeInTheDocument();
+    expect(mocks.getDesignerServices).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues to load the agent connection provider when Azure connector setup was skipped', () => {
+    renderConnectionView({ connectorName: 'agent', connectorType: 'AgentConnection', azureConnectorsEnabled: false });
 
     expect(screen.getByTestId('designer-provider')).toBeInTheDocument();
     expect(mocks.getDesignerServices).toHaveBeenCalledTimes(1);

@@ -203,28 +203,7 @@ export default class ConnectionPanel extends DesignerPanel {
   private async handleWebviewMsg(message: any) {
     switch (message.command) {
       case ExtensionCommand.initialize: {
-        const resolvedCurrentConnectionId = resolveCurrentConnectionId(this.panelMetadata?.connectionsData, this.currentConnectionId);
-
-        this.panel?.webview.postMessage({
-          command: ExtensionCommand.initialize_frame,
-          data: {
-            project: ProjectName.connectionView,
-            route: RouteName.connectionView,
-            panelMetadata: this.panelMetadata,
-            connectionData: this.connectionData,
-            baseUrl: this.baseUrl,
-            apiHubServiceDetails: this.apiHubServiceDetails,
-            apiVersion: this.apiVersion,
-            oauthRedirectUrl: this.oauthRedirectUrl,
-            hostVersion: ext.extensionVersion,
-            workflowRuntimeBaseUrl: this.workflowRuntimeBaseUrl,
-            connector: {
-              name: this.connectorName,
-              type: this.connectorType,
-              currentConnectionId: resolvedCurrentConnectionId,
-            },
-          },
-        });
+        await this.sendInitializationMessage();
         break;
       }
       case ExtensionCommand.close_panel: {
@@ -241,7 +220,7 @@ export default class ConnectionPanel extends DesignerPanel {
           }
 
           this.panelMetadata = panelMetadata;
-          this.panel.webview.html = await this.getWebviewContent({
+          await this.getWebviewContent({
             connectionsData: panelMetadata.connectionsData,
             parametersData: panelMetadata.parametersData || {},
             localSettings: panelMetadata.localSettings,
@@ -249,6 +228,7 @@ export default class ConnectionPanel extends DesignerPanel {
             azureDetails: panelMetadata.azureDetails,
             workflowDetails: panelMetadata.workflowDetails,
           });
+          await this.sendInitializationMessage();
         });
         break;
       }
@@ -287,6 +267,34 @@ export default class ConnectionPanel extends DesignerPanel {
       default:
         break;
     }
+  }
+
+  private async sendInitializationMessage(): Promise<void> {
+    if (!this.panel) {
+      return;
+    }
+
+    const resolvedCurrentConnectionId = resolveCurrentConnectionId(this.panelMetadata?.connectionsData, this.currentConnectionId);
+    await this.panel.webview.postMessage({
+      command: ExtensionCommand.initialize_frame,
+      data: {
+        project: ProjectName.connectionView,
+        route: RouteName.connectionView,
+        panelMetadata: this.panelMetadata,
+        connectionData: this.connectionData,
+        baseUrl: this.baseUrl,
+        apiHubServiceDetails: this.apiHubServiceDetails,
+        apiVersion: this.apiVersion,
+        oauthRedirectUrl: this.oauthRedirectUrl,
+        hostVersion: ext.extensionVersion,
+        workflowRuntimeBaseUrl: this.workflowRuntimeBaseUrl,
+        connector: {
+          name: this.connectorName,
+          type: this.connectorType,
+          currentConnectionId: resolvedCurrentConnectionId,
+        },
+      },
+    });
   }
 
   private async saveConnection(

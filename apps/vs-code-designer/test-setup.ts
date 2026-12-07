@@ -13,6 +13,8 @@ vi.mock('@microsoft/vscode-azext-azureutils', () => ({
 
 vi.mock('@microsoft/vscode-azext-azureauth', () => ({
   getSessionFromVSCode: vi.fn(() => Promise.resolve({})), // example of a mocked function
+  getConfiguredAzureEnv: vi.fn(),
+  AzureDevOpsSubscriptionProvider: class AzureDevOpsSubscriptionProvider {},
   VSCodeAzureSubscriptionProvider: class VSCodeAzureSubscriptionProvider {},
 }));
 

@@ -59,7 +59,6 @@ export const TokenPickerButton = ({
   const [editor] = useLexicalComposerContext();
   const [anchorKey, setAnchorKey] = useState<NodeKey | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const panel = document.getElementsByClassName('ms-Panel-scrollableContent')[0];
 
   const updateAnchorPoint = useCallback(() => {
     editor.getEditorState().read(() => {
@@ -114,13 +113,14 @@ export const TokenPickerButton = ({
 
   useEffect(() => {
     window.addEventListener('resize', updatePosition);
-    panel?.addEventListener('scroll', updatePosition);
+    // Capture scrolls from any container (e.g. a horizontally scrolling query builder), since the button is position: fixed.
+    window.addEventListener('scroll', updatePosition, true);
 
     return () => {
       window.removeEventListener('resize', updatePosition);
-      panel?.removeEventListener('scroll', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [editor, updatePosition, panel]);
+  }, [updatePosition]);
 
   useLayoutEffect(() => {
     updatePosition();

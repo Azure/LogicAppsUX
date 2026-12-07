@@ -1494,10 +1494,10 @@ export function deepVerifyWorkspace(
     console.log('[deepVerify] local.settings.json exists ✔');
     const settings = JSON.parse(fs.readFileSync(localSettingsPath, 'utf-8'));
     const customCodeVersion = settings.Values?.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION;
-    if (appType === 'standard' && customCodeVersion !== 'net10.0') {
-      throw new Error(`New regular Logic App must default LOGIC_APPS_CUSTOMCODE_DOTNETVERSION to net10.0, got ${customCodeVersion}`);
+    if ((appType === 'standard' || appType === 'codeful') && customCodeVersion !== 'net10.0') {
+      throw new Error(`New ${appType} Logic App must default LOGIC_APPS_CUSTOMCODE_DOTNETVERSION to net10.0, got ${customCodeVersion}`);
     }
-    if ((appType === 'rulesEngine' || appType === 'codeful') && customCodeVersion !== undefined) {
+    if (appType === 'rulesEngine' && customCodeVersion !== undefined) {
       throw new Error(`${appType} must not receive LOGIC_APPS_CUSTOMCODE_DOTNETVERSION, got ${customCodeVersion}`);
     }
   } else if (appType === 'codeful' || appType === 'standard') {

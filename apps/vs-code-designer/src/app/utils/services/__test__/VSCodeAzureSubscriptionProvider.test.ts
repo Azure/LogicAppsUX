@@ -42,7 +42,7 @@ const federatedEnvKeys = [
 
 describe('createAzureSubscriptionProvider', () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
+    vi.clearAllMocks();
     resetAzureSubscriptionProviderForTests();
     mocks.azureDevOpsSignIn.mockResolvedValue(true);
 
@@ -72,8 +72,10 @@ describe('createAzureSubscriptionProvider', () => {
     process.env.FC_SERVICE_CONNECTION_CLIENT_ID = 'client-id';
 
     const instance = await createAzureSubscriptionProvider();
+    const secondInstance = await createAzureSubscriptionProvider();
 
     expect(instance).toBeInstanceOf(AzureDevOpsSubscriptionProvider);
+    expect(secondInstance).toBe(instance);
     expect(mocks.azureDevOpsConstructor).toHaveBeenCalledWith({
       serviceConnectionId: 'service-connection-id',
       domain: 'tenant-id',
@@ -82,7 +84,7 @@ describe('createAzureSubscriptionProvider', () => {
     expect(mocks.azureDevOpsSignIn).toHaveBeenCalledTimes(1);
   });
 
-  it('supports the legacy AzCode aliases used by AzureTools examples', () => {
+  it('supports the legacy AzCode aliases used by Azure Tools', () => {
     process.env.AzCode_UseAzureFederatedCredentials = 'true';
     process.env.AzCode_ServiceConnectionID = 'legacy-service-connection-id';
     process.env.AzCode_ServiceConnectionDomain = 'legacy-tenant-id';
@@ -95,10 +97,42 @@ describe('createAzureSubscriptionProvider', () => {
     });
   });
 
+  it.each(['false', '0'])('does not select legacy federated credentials when the legacy flag is %s', (value) => {
+    process.env.AzCode_UseAzureFederatedCredentials = value;
+    process.env.AzCode_ServiceConnectionID = 'legacy-service-connection-id';
+    process.env.AzCode_ServiceConnectionDomain = 'legacy-tenant-id';
+    process.env.AzCode_ServiceConnectionClientID = 'legacy-client-id';
+
+    expect(getAzureDevOpsFederatedCredentialConfig()).toBeUndefined();
+  });
+
+  it('does not combine partial FC metadata with a complete legacy configuration', () => {
+    process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
+    process.env.AzCode_UseAzureFederatedCredentials = 'true';
+    process.env.AzCode_ServiceConnectionID = 'legacy-service-connection-id';
+    process.env.AzCode_ServiceConnectionDomain = 'legacy-tenant-id';
+    process.env.AzCode_ServiceConnectionClientID = 'legacy-client-id';
+
+    expect(() => getAzureDevOpsFederatedCredentialConfig()).toThrow('FC_SERVICE_CONNECTION_TENANT_ID: missing');
+  });
+
   it('throws when federated credential usage is signaled but required values are missing', () => {
     process.env.FC_SERVICE_CONNECTION_NAME = 'logicapps-e2e';
     process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
 
     expect(() => getAzureDevOpsFederatedCredentialConfig()).toThrow('federated service connection is not fully configured');
+  });
+
+  it('does not cache a provider whose sign-in fails', async () => {
+    process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
+    process.env.FC_SERVICE_CONNECTION_TENANT_ID = 'tenant-id';
+    process.env.FC_SERVICE_CONNECTION_CLIENT_ID = 'client-id';
+    mocks.azureDevOpsSignIn.mockRejectedValueOnce(new Error('sign-in failed')).mockResolvedValueOnce(true);
+
+    await expect(createAzureSubscriptionProvider()).rejects.toThrow('sign-in failed');
+    await expect(createAzureSubscriptionProvider()).resolves.toBeInstanceOf(AzureDevOpsSubscriptionProvider);
+
+    expect(mocks.azureDevOpsConstructor).toHaveBeenCalledTimes(2);
+    expect(mocks.azureDevOpsSignIn).toHaveBeenCalledTimes(2);
   });
 });

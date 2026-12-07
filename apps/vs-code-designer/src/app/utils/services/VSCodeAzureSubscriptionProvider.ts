@@ -22,42 +22,62 @@ export type AzureDevOpsFederatedCredentialConfig = AzureDevOpsSubscriptionProvid
 
 const hasValue = (value: string | undefined): value is string => !!value;
 
-const shouldUseAzureDevOpsFederatedCredentials = (env: NodeJS.ProcessEnv): boolean => {
-  return (
-    hasValue(env.FC_SERVICE_CONNECTION_NAME) ||
-    !/^(false|0)?$/i.test(env.AzCode_UseAzureFederatedCredentials ?? '') ||
-    hasValue(env.FC_SERVICE_CONNECTION_ID) ||
-    hasValue(env.FC_SERVICE_CONNECTION_TENANT_ID) ||
-    hasValue(env.FC_SERVICE_CONNECTION_CLIENT_ID) ||
-    hasValue(env.AzCode_ServiceConnectionID) ||
-    hasValue(env.AzCode_ServiceConnectionDomain) ||
-    hasValue(env.AzCode_ServiceConnectionClientID)
-  );
-};
+const isExplicitlyDisabled = (value: string | undefined): boolean => /^(false|0)$/i.test(value ?? '');
 
-export const getAzureDevOpsFederatedCredentialConfig = (
-  env: NodeJS.ProcessEnv = process.env
-): AzureDevOpsFederatedCredentialConfig | undefined => {
-  if (!shouldUseAzureDevOpsFederatedCredentials(env)) {
-    return undefined;
-  }
-
-  const serviceConnectionId = env.FC_SERVICE_CONNECTION_ID ?? env.AzCode_ServiceConnectionID;
-  const domain = env.FC_SERVICE_CONNECTION_TENANT_ID ?? env.AzCode_ServiceConnectionDomain;
-  const clientId = env.FC_SERVICE_CONNECTION_CLIENT_ID ?? env.AzCode_ServiceConnectionClientID;
-
+const getValidatedConfig = (
+  serviceConnectionId: string | undefined,
+  domain: string | undefined,
+  clientId: string | undefined,
+  variableNames: [string, string, string]
+): AzureDevOpsFederatedCredentialConfig => {
   if (!serviceConnectionId || !domain || !clientId) {
     throw new Error(
       [
         'Using Azure DevOps federated credentials, but the federated service connection is not fully configured.',
-        `FC_SERVICE_CONNECTION_ID/AzCode_ServiceConnectionID: ${serviceConnectionId ? 'set' : 'missing'}`,
-        `FC_SERVICE_CONNECTION_TENANT_ID/AzCode_ServiceConnectionDomain: ${domain ? 'set' : 'missing'}`,
-        `FC_SERVICE_CONNECTION_CLIENT_ID/AzCode_ServiceConnectionClientID: ${clientId ? 'set' : 'missing'}`,
+        `${variableNames[0]}: ${serviceConnectionId ? 'set' : 'missing'}`,
+        `${variableNames[1]}: ${domain ? 'set' : 'missing'}`,
+        `${variableNames[2]}: ${clientId ? 'set' : 'missing'}`,
       ].join('\n')
     );
   }
 
   return { serviceConnectionId, domain, clientId };
+};
+
+export const getAzureDevOpsFederatedCredentialConfig = (
+  env: NodeJS.ProcessEnv = process.env
+): AzureDevOpsFederatedCredentialConfig | undefined => {
+  const hasFederatedConfig =
+    hasValue(env.FC_SERVICE_CONNECTION_NAME) ||
+    hasValue(env.FC_SERVICE_CONNECTION_ID) ||
+    hasValue(env.FC_SERVICE_CONNECTION_TENANT_ID) ||
+    hasValue(env.FC_SERVICE_CONNECTION_CLIENT_ID);
+  if (hasFederatedConfig) {
+    return getValidatedConfig(env.FC_SERVICE_CONNECTION_ID, env.FC_SERVICE_CONNECTION_TENANT_ID, env.FC_SERVICE_CONNECTION_CLIENT_ID, [
+      'FC_SERVICE_CONNECTION_ID',
+      'FC_SERVICE_CONNECTION_TENANT_ID',
+      'FC_SERVICE_CONNECTION_CLIENT_ID',
+    ]);
+  }
+
+  if (isExplicitlyDisabled(env.AzCode_UseAzureFederatedCredentials)) {
+    return undefined;
+  }
+
+  const hasLegacyConfig =
+    hasValue(env.AzCode_UseAzureFederatedCredentials) ||
+    hasValue(env.AzCode_ServiceConnectionID) ||
+    hasValue(env.AzCode_ServiceConnectionDomain) ||
+    hasValue(env.AzCode_ServiceConnectionClientID);
+  if (hasLegacyConfig) {
+    return getValidatedConfig(env.AzCode_ServiceConnectionID, env.AzCode_ServiceConnectionDomain, env.AzCode_ServiceConnectionClientID, [
+      'AzCode_ServiceConnectionID',
+      'AzCode_ServiceConnectionDomain',
+      'AzCode_ServiceConnectionClientID',
+    ]);
+  }
+
+  return undefined;
 };
 
 export const isAzureDevOpsFederatedCredentialsConfigured = (): boolean => {
@@ -72,8 +92,9 @@ export const createAzureSubscriptionProvider = async (): Promise<AzureSubscripti
   }
 
   if (!azureDevOpsSubscriptionProvider) {
-    azureDevOpsSubscriptionProvider = new AzureDevOpsSubscriptionProvider(azureDevOpsConfig);
-    await azureDevOpsSubscriptionProvider.signIn();
+    const provider = new AzureDevOpsSubscriptionProvider(azureDevOpsConfig);
+    await provider.signIn();
+    azureDevOpsSubscriptionProvider = provider;
   }
 
   return azureDevOpsSubscriptionProvider;

@@ -1259,14 +1259,15 @@ ordered checkpoints or acceptance gates**. Existing invocation/source-bound
 native logs retain them. Five-minute product caching may reuse the warmup
 result; the later receipt does not claim another uncached authentication call.
 
-For the installed SDK's tenant-only session, the expected hypothesis is:
+For the current installed SDK and connector caller, the expected hypothesis is:
 
 | Boolean | Expected if that real provider/caller boundary is reached |
 | --- | --- |
 | `providerSessionCorrelated`, `inputTenantMatchesFixture` | `true` |
-| `sessionAccountIsTenantOnly`, `returnedClientIsFixtureTenant` | `true` |
+| `sessionAccountIsTenantOnly` | `true` |
 | `sessionAccountHasCompositeShape` | `false` |
-| `returnedTenantPresent`, `returnedTenantMatchesFixture` | `false` |
+| `returnedTenantPresent`, `returnedTenantMatchesFixture` | `true` |
+| `returnedClientIsFixtureTenant` | `false` |
 | `observed`, `connectorsEnabled`, `consistent`, `nonPausing` | `true` |
 
 These are observations, not assertions that require the suspected mismatch.
@@ -1336,9 +1337,11 @@ The removal candidate deletes only `getE2eCliAuthSession` and the silent-path
 fallback expression. E3 provider/session integration, SDK/dependencies, native
 silent/interactive options, tenant selection, error propagation, periodic
 refresh calls and independent fixture/API token minting/forwarding remain.
-The known tenant-only account parsing is characterized without a speculative
-identity or product-auth fix. No new credentials, permissions or resources are
-required by this change.
+The historical tenant-only account parsing remains source-bound evidence for
+the original run. The focused WIF product fix now preserves the selected tenant
+and configured client ID; this E2E infrastructure change only updates its
+observer to the current product boundary. No new credentials, permissions or
+resources are required by this change.
 
 Before removal, the local complete tree was proved equal to parent baseline
 `b3226e3f2fbe1f1dfb8a3beacd89ec6eb85559b0`, tree

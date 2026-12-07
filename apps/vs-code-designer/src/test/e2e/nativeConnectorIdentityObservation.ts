@@ -87,7 +87,11 @@ export function connectorIdentityProbes(source: string, key: string): Probe[] {
   const receiver = `globalThis[${JSON.stringify(key)}]`;
   return [
     { block: auth, marker: 'if (providerAuthData)', call: `${receiver}.provider(providerAuthData)` },
-    { block: details, marker: 'if (authData?.account?.id)', call: `${receiver}.input(projectPath, ${tenant}, authData)` },
+    {
+      block: details,
+      marker: 'if (federatedConfig)',
+      call: `${receiver}.input(projectPath, ${tenant}, authData)`,
+    },
     { block: details, marker: 'return details;', call: `${receiver}.output(projectPath, details)` },
   ].map(({ block, marker, call }) => {
     const offset = block.offset + uniqueOffset(block.text, marker);

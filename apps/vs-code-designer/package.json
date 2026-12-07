@@ -72,6 +72,7 @@
     "vscode:designer:pack:step2": "cd ./dist && vsce package",
     "lint": "eslint . --report-unused-disable-directives --max-warnings 0",
     "test:extension-unit": "vitest run --retry=3",
+    "test:azure-auth-installed-sdk": "node --test --test-concurrency=1 scripts/azure-auth-installed-sdk.contract.test.cjs",
     "test:e2e-cli": "node scripts/run-e2e-cli.js",
     "test:e2e-cli:smoke": "pnpm run test:e2e-cli --label unitTests",
     "test:e2e-cli:create-workspace": "pnpm run test:e2e-cli --label createWorkspace",

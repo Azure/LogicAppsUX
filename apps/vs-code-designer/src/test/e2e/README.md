@@ -64,6 +64,8 @@ or replace the existing MSN checkpoints, assertions or lifecycle evidence.
 A mismatch with a successful managed-connector run does not establish an
 end-user defect. See the [E4 audit](../../../../../docs/testing/vscode-product-change-audit.md#bounded-native-identity-observation-preparation)
 for the caller, expected hypothesis, privacy boundary and native-admission limits.
+The current connector flow preserves the selected tenant and WIF client ID;
+historical tenant-only receipts remain evidence for their original source only.
 The offline control is `node out/test/e2e/nativeConnectorIdentityObservation.unit.js`
 after building the extension and strict CLI compilation; the complete CLI gate
 includes it automatically.
@@ -1489,8 +1491,8 @@ The registered offline control
 real connector caller with synthetic external responses and denied network
 access. It covers session precedence, tenant selection, sign-out/reacquisition,
 new token acquisition and error propagation. It is not live OIDC/RBAC or native
-E4-removal acceptance; the known tenant-only account parsing is characterized,
-not repaired.
+E4-removal acceptance; it verifies the current selected-tenant and WIF-client
+contract without exposing identity values.
 
 ### Run NuGet conversion debug/run lifecycle
 ```powershell

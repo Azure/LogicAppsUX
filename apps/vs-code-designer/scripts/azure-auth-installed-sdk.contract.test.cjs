@@ -19,7 +19,6 @@ const subscription = '33333333-3333-4333-8333-333333333333';
 const providerToken = 'SYNTHETIC_PROVIDER_CONTRACT_ONLY';
 const rawToken = 'SYNTHETIC_RAW_CONTRACT_ONLY';
 
-// Compile whole, unmodified product modules; replace only explicitly listed dependencies.
 function loadProduct(relative, dependencies) {
   const filename = path.join(app, relative);
   const instance = new Module(filename);
@@ -50,7 +49,6 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
   let listCalls = 0;
 
   try {
-    // Do not read inherited auth values, profiles, or caches. SDK loading happens only below.
     process.env = {};
     const denyNetwork = () => {
       networkAttempts++;
@@ -70,7 +68,6 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
     ]) {
       t.mock.method(object, method, denyNetwork);
     }
-    // The SDK emits static sign-in messages; do not emit sessions or auth payloads.
     t.mock.method(console, 'log', () => {});
 
     const vscode = {
@@ -95,10 +92,14 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
     } finally {
       Module._load = originalLoad;
     }
+    assert.equal(typeof sdk.AzureDevOpsSubscriptionProvider, 'function');
+    assert.equal(typeof sdk.VSCodeAzureSubscriptionProvider, 'function');
+    assert.equal(typeof sdk.getSessionFromVSCode, 'function');
+    assert.equal(typeof sdk.getConfiguredAzureEnv, 'function');
+
     const sdkRequire = Module.createRequire(appRequire.resolve('@microsoft/vscode-azext-azureauth'));
     const { ClientAssertionCredential } = sdkRequire('@azure/identity');
     const { SubscriptionClient } = sdkRequire('@azure/arm-resources-subscriptions');
-    // Keep the real credential constructor but never invoke its assertion callback or auth implementation.
     t.mock.method(ClientAssertionCredential.prototype, 'getToken', async function (scopes) {
       assert.ok(this instanceof ClientAssertionCredential);
       assert.equal(this.tenantId, tenant);
@@ -109,7 +110,6 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
       }
       return { token: tokenValue, expiresOnTimestamp: Date.now() + 3600000 };
     });
-    // Keep the real client and subscription paging; terminate before ARM transport/auth.
     t.mock.method(SubscriptionClient.prototype, 'sendOperationRequest', async function (_args, spec) {
       assert.ok(this instanceof SubscriptionClient);
       assert.equal(spec.path, '/subscriptions');
@@ -201,7 +201,7 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
       assert.deepEqual(nativeCalls, []);
     });
 
-    await t.test('real connector caller retains the known tenant-only account parsing mismatch', async () => {
+    await t.test('connector details preserve the selected tenant and use the WIF client ID', async () => {
       reset();
       await createProvider();
       const constants = {
@@ -229,21 +229,23 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
           }),
         },
         '../../utils/codeless/getAuthorizationToken': auth,
+        '../../utils/services/VSCodeAzureSubscriptionProvider': service,
         '@microsoft/vscode-azext-utils': {},
       });
+
       const details = await connector.getAzureConnectorDetailsForLocalProject(
         { telemetry: { properties: {} } },
         'synthetic-installed-sdk-project'
       );
+
       assert.deepEqual(details, {
         enabled: true,
         accessToken: `Bearer ${providerToken}`,
         subscriptionId: subscription,
         resourceGroupName: 'synthetic-resource-group',
         location: 'westus',
-        // Characterization only, NOT desired semantics or an auth defect fix.
-        tenantId: undefined,
-        clientId: tenant,
+        tenantId: tenant,
+        clientId: client,
         workflowManagementBaseUrl: 'https://management.azure.com/',
       });
       assert.equal(tokenCalls, 1);
@@ -310,7 +312,6 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
     Module._load = originalLoad;
     t.mock.restoreAll();
     process.env = originalEnv;
-    // Also fail if code swallowed a denied network attempt.
     assert.equal(networkAttempts, 0, 'No network attempt is allowed, even if its error was caught');
   }
 });

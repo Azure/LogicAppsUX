@@ -78,12 +78,12 @@ jobs:
       build-artifact: extension-build-${{ github.sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Cache turbo build setup
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .turbo
           # Content-based key: hits across pushes that don't change source.
@@ -93,7 +93,7 @@ jobs:
             ${{ runner.os }}-turbo-
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24.x
           package-manager-cache: false
@@ -114,7 +114,7 @@ jobs:
           done
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.x'
 
@@ -124,7 +124,7 @@ jobs:
       # and pnpm reuses store entries while falling back to the network for
       # anything missing (no --offline strictness).
       - name: Cache pnpm store
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.local/share/pnpm/store
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
@@ -132,7 +132,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
@@ -163,7 +163,7 @@ jobs:
             $(find apps/vs-code-designer/node_modules/.cache -maxdepth 0 -type d 2>/dev/null)
 
       - name: Upload extension build artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: extension-build-${{ github.sha }}
           path: extension-build.tar.gz
@@ -184,12 +184,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -206,7 +206,7 @@ jobs:
           done
 
       - name: Setup .NET SDKs
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
             8.0.x
@@ -216,7 +216,7 @@ jobs:
         run: echo "CUSTOMCODE_DOTNET_BINARY_PATH=$(command -v dotnet)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm store
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.local/share/pnpm/store
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
@@ -224,14 +224,14 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -245,7 +245,7 @@ jobs:
           sudo apt-get install -y xvfb libgbm-dev libgtk-3-0 libnss3 libasound2t64 libxss1 libatk-bridge2.0-0 libatk1.0-0
 
       - name: Cache Logic Apps runtime dependencies
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -318,7 +318,7 @@ jobs:
             Microsoft.Azure.Functions.ExtensionBundle.Workflows
 
       - name: Upload workspace fixtures artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-fixtures-${{ github.sha }}
           path: workspace-fixtures.tar.gz
@@ -326,7 +326,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Logic Apps extension bundle artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: logic-apps-extension-bundle-${{ github.sha }}
           path: logic-apps-extension-bundle.tar.gz
@@ -334,7 +334,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload fixture screenshots on failure
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: failure()
         with:
           name: vscode-e2e-screenshots-setup-fixtures
@@ -427,12 +427,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -456,7 +456,7 @@ jobs:
 
       - name: Setup .NET SDKs
         if: matrix.shard == 'workspace-creation'
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
             8.0.x
@@ -467,7 +467,7 @@ jobs:
         run: echo "CUSTOMCODE_DOTNET_BINARY_PATH=$(command -v dotnet)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm store
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.local/share/pnpm/store
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
@@ -475,14 +475,14 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -493,7 +493,7 @@ jobs:
       # Scenarios that self-create their workspaces set use_workspace_fixtures=false.
       - name: Download workspace fixtures artifact
         if: matrix.use_workspace_fixtures == true
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-fixtures-${{ github.sha }}
           path: .
@@ -512,7 +512,7 @@ jobs:
 
       - name: Download Logic Apps extension bundle artifact
         if: matrix.use_bundle_artifact == true
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: logic-apps-extension-bundle-${{ github.sha }}
           path: .
@@ -530,7 +530,7 @@ jobs:
           sudo apt-get install -y xvfb libgbm-dev libgtk-3-0 libnss3 libasound2t64 libxss1 libatk-bridge2.0-0 libatk1.0-0
 
       - name: Cache Logic Apps runtime dependencies
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -573,7 +573,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-${{ matrix.shard }}
@@ -621,12 +621,12 @@ jobs:
             scenario: p40-nonlogicapp
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -638,14 +638,14 @@ jobs:
           echo "npx:  $(command -v npx)"
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -668,7 +668,7 @@ jobs:
       # la-runtime-deps steps — actions/cache derives the cache entry *version* from
       # the path set, so editing it silently invalidates the existing entries.
       - name: Restore Logic Apps runtime dependencies
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           # %USERPROFILE%\.azurelogicapps on Windows; ~ resolves correctly under
           # the job's bash shell.
@@ -695,7 +695,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-windows-${{ matrix.shard }}
@@ -735,18 +735,18 @@ jobs:
           - label: createWorkspaceCodeful
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
 
       - name: Cache pnpm store
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.local/share/pnpm/store
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
@@ -754,14 +754,14 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -812,7 +812,7 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload CLI structured results (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-cli-test-results-${{ matrix.label }}
@@ -824,7 +824,7 @@ jobs:
           retention-days: 30
 
       - name: Upload CLI screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-cli-screenshots-${{ matrix.label }}
@@ -833,7 +833,7 @@ jobs:
           retention-days: 30
 
       - name: Upload CLI generated workspace snapshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-cli-generated-workspaces-${{ matrix.label }}
@@ -843,7 +843,7 @@ jobs:
           retention-days: 30
 
       - name: Upload CLI test log (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-cli-log-${{ matrix.label }}
@@ -858,10 +858,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Download structured CLI results
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         continue-on-error: true
         with:
           pattern: vscode-e2e-cli-test-results-createWorkspace*
@@ -877,7 +877,7 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload aggregate CLI result dashboard
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-cli-test-results-summary
@@ -955,12 +955,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -977,19 +977,19 @@ jobs:
           done
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.x'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -1004,7 +1004,7 @@ jobs:
 
       - name: Restore Logic Apps runtime dependencies
         id: la-deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -1064,13 +1064,13 @@ jobs:
 
       - name: Save Logic Apps runtime dependencies
         if: always() && steps.la-deps-cache.outputs.cache-hit != 'true' && steps.deps-check.outputs.ok == 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-codeful-ubuntu-latest
@@ -1127,12 +1127,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -1149,19 +1149,19 @@ jobs:
           done
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.x'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -1190,7 +1190,7 @@ jobs:
 
       - name: Restore Logic Apps runtime dependencies
         id: la-deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -1216,7 +1216,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-azurite-${{ matrix.kind }}
@@ -1248,12 +1248,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -1272,19 +1272,19 @@ jobs:
       # The net10 leg creates a custom-code project. The net8 leg only verifies
       # that the option is hidden from the real wizard.
       - name: Setup .NET SDK 10
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: 10.0.x
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -1299,7 +1299,7 @@ jobs:
 
       - name: Restore Logic Apps runtime dependencies
         id: la-deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -1336,7 +1336,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-customcode-dotnet-${{ matrix.version }}
@@ -1401,18 +1401,18 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
 
       - name: Setup .NET SDKs
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
             8.0.x
@@ -1428,14 +1428,14 @@ jobs:
           "CUSTOMCODE_DOTNET_BINARY_PATH=$dotnetPath" >> $env:GITHUB_ENV
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -1448,7 +1448,7 @@ jobs:
       # the cache empty forever. `if: always()` persists whatever was downloaded.
       - name: Restore Logic Apps runtime dependencies
         id: la-deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -1517,13 +1517,13 @@ jobs:
 
       - name: Save Logic Apps runtime dependencies
         if: always() && steps.la-deps-cache.outputs.cache-hit != 'true' && steps.deps-check.outputs.ok == 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
 
       - name: Upload bootstrap screenshots on failure
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: failure()
         with:
           name: vscode-e2e-screenshots-setup-runtime-deps-windows
@@ -1564,12 +1564,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -1580,19 +1580,19 @@ jobs:
           echo "npm:  $(command -v npm)  $(npm --version)"
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.x'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -1602,7 +1602,7 @@ jobs:
 
       - name: Restore Logic Apps runtime dependencies
         id: la-deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -1662,13 +1662,13 @@ jobs:
 
       - name: Save Logic Apps runtime dependencies
         if: always() && steps.la-deps-cache.outputs.cache-hit != 'true' && steps.deps-check.outputs.ok == 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-codeful-windows-latest
@@ -1719,12 +1719,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -1735,19 +1735,19 @@ jobs:
           echo "npm:  $(command -v npm)  $(npm --version)"
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.x'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -1773,7 +1773,7 @@ jobs:
 
       - name: Restore Logic Apps runtime dependencies
         id: la-deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -1807,7 +1807,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-azurite-windows-${{ matrix.kind }}
@@ -1893,12 +1893,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22.x
           package-manager-cache: false
@@ -1912,7 +1912,7 @@ jobs:
       # which run dotnet. setup-runtime-deps-windows installs the SDK for the same
       # reason before running the same scenario.
       - name: Setup .NET SDKs
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
             8.0.x
@@ -1928,14 +1928,14 @@ jobs:
           "CUSTOMCODE_DOTNET_BINARY_PATH=$dotnetPath" >> $env:GITHUB_ENV
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -1960,7 +1960,7 @@ jobs:
       # the path set, so editing it silently invalidates the existing entries.
       - name: Restore Logic Apps runtime dependencies
         id: la-deps-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.azurelogicapps/dependencies
           key: la-runtime-deps-${{ runner.os }}-v1
@@ -2079,7 +2079,7 @@ jobs:
       # <TEMP>/test-resources/screenshots/funcRepair-explicit/, which is inside the
       # first path below because TEMP is pinned to runner.temp above.
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-funcselfheal-windows
@@ -2117,12 +2117,12 @@ jobs:
             vscode-version: 1.123.0
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ matrix.node-version }}
           package-manager-cache: false
@@ -2141,7 +2141,7 @@ jobs:
           env -i /usr/bin/node --version
 
       - name: Cache pnpm store
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.local/share/pnpm/store
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
@@ -2149,14 +2149,14 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download extension build artifact
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: extension-build-${{ github.sha }}
           path: .
@@ -2187,7 +2187,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
 
       - name: Upload test screenshots (always)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: vscode-e2e-screenshots-compat-${{ matrix.label }}

@@ -18,6 +18,7 @@ const client = 'synthetic-private-client-canary';
 const token = 'synthetic-private-token-canary';
 const fixture = {
   tenant,
+  client,
   project: path.resolve('synthetic-project'),
   session: { account: { id: tenant }, accessToken: token },
   providerAvailable: true,
@@ -33,11 +34,20 @@ async function getAuthData(tenantId2) {
   return globalThis.${fixtureKey}.session;
 }
 async function getAuthorizationToken() {}
+function getAzureDevOpsFederatedCredentialConfig() {
+  return globalThis.${fixtureKey}.providerAvailable
+    ? { domain: globalThis.${fixtureKey}.tenant, clientId: globalThis.${fixtureKey}.client }
+    : undefined;
+}
 async function getAzureConnectorDetailsForLocalProject(context4, projectPath) {
   let tenantId2 = globalThis.${fixtureKey}.tenant;
   let clientId;
   const authData = await getAuthData(tenantId2);
-  if (authData?.account?.id) {
+  const federatedConfig = getAzureDevOpsFederatedCredentialConfig();
+  if (federatedConfig) {
+    tenantId2 ??= federatedConfig.domain;
+    clientId = federatedConfig.clientId;
+  } else if (authData?.account?.id) {
     const [parsedClientId, parsedTenantId] = authData.account.id.split(".");
     tenantId2 = parsedTenantId;
     clientId = parsedClientId;
@@ -119,7 +129,7 @@ async function testSyntheticExecutionAndPrivacy(): Promise<void> {
       await invoke(path.resolve('foreign-project'));
       assert.throws(() => observer.snapshot(), /evidence is unavailable/, 'Another project cannot supply evidence');
       const actual = await invoke();
-      assert.deepStrictEqual(actual, { enabled: true, tenantId: undefined, clientId: tenant, accessToken: token });
+      assert.deepStrictEqual(actual, { enabled: true, tenantId: tenant, clientId: client, accessToken: token });
       assert.strictEqual(fixture.calls, 2, 'Conditional probes must not invoke product functions themselves');
       const receipt = observer.snapshot();
       assert.deepStrictEqual(receipt, {
@@ -128,9 +138,9 @@ async function testSyntheticExecutionAndPrivacy(): Promise<void> {
         inputTenantMatchesFixture: true,
         sessionAccountIsTenantOnly: true,
         sessionAccountHasCompositeShape: false,
-        returnedTenantPresent: false,
-        returnedTenantMatchesFixture: false,
-        returnedClientIsFixtureTenant: true,
+        returnedTenantPresent: true,
+        returnedTenantMatchesFixture: true,
+        returnedClientIsFixtureTenant: false,
         connectorsEnabled: true,
         consistent: true,
         nonPausing: true,
@@ -161,7 +171,7 @@ async function testSyntheticExecutionAndPrivacy(): Promise<void> {
 }
 
 async function testMissingOrAmbiguousSourceIsRejected(): Promise<void> {
-  assert.throws(() => connectorIdentityProbes(source.replace('if (providerAuthData)', 'if (true)'), 'safe'), /anchor/);
+  assert.throws(() => connectorIdentityProbes(source.replace('if (federatedConfig)', 'if (changedFederatedConfig)'), 'safe'), /anchor/);
   assert.throws(() => connectorIdentityProbes(`${source}\n${source}`, 'safe'), /ambiguous/);
   await withSyntheticBundle(async (bundlePath) => {
     fs.appendFileSync(bundlePath, '\n// changed after load');
@@ -223,7 +233,7 @@ async function testConditionFailureCannotReuseStaleEvidence(): Promise<void> {
         reads = 0;
         const actual = await invoke();
         assert.deepStrictEqual(actual, baseline);
-        assert.strictEqual(actual.clientId, tenant, 'An observer condition error must not change the product result');
+        assert.strictEqual(actual.clientId, client, 'An observer condition error must not change the product result');
         assert.strictEqual(reads, productReads, 'Inspection must not add accessor/proxy reads beyond the same product-only call');
         assert.throws(
           () => observer.snapshot(),
