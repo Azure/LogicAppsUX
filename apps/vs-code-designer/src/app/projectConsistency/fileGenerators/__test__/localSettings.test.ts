@@ -130,13 +130,13 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
       ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
     });
 
-    it('adds the Net 10 runtime setting to Rules Engine', () => {
+    it('omits the runtime setting for Rules Engine regardless of a supplied target', () => {
       expect(
         generateLocalSettingsJson(projectPath, {
           projectType: ProjectType.rulesEngine,
           customCodeTargetFramework: TargetFramework.Net10,
         }).Values
-      ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
+      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
     });
 
     it('customCode: adds the multi-language worker feature flag', () => {
@@ -156,7 +156,6 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
         Values: {
           ...baseRootValues,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
     });

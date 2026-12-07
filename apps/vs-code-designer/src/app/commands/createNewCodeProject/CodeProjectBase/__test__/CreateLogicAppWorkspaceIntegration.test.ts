@@ -394,8 +394,8 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       [ProjectType.logicApp, undefined, 'Stateful', 'net10.0'],
       [ProjectType.logicApp, 'net8', 'Stateless', 'net10.0'],
       [ProjectType.logicApp, 'net10.0', 'Stateful', 'net10.0'],
-      [ProjectType.rulesEngine, 'net10.0', 'Stateful', 'net10.0'],
-      [ProjectType.rulesEngine, undefined, 'Stateful', 'net10.0'],
+      [ProjectType.rulesEngine, 'net10.0', 'Stateful', undefined],
+      [ProjectType.rulesEngine, undefined, 'Stateful', undefined],
       [ProjectType.codeful, 'net10.0', WorkflowType.statefulCodeful, 'net10.0'],
       [ProjectType.codeful, undefined, WorkflowType.statefulCodeful, 'net10.0'],
     ])('scaffolds type=%s framework=%s workflow=%s with version=%s', async (logicAppType, targetFramework, workflowType, version) => {

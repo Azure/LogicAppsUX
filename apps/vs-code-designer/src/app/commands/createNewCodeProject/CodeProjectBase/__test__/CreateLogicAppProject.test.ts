@@ -51,7 +51,7 @@ vi.mock('../CreateLogicAppWorkspace');
 vi.mock('../CreateLogicAppVSCodeContents');
 
 function getCustomCodeVersion(projectContext: IWebviewProjectContext): TargetFramework | undefined {
-  if (projectContext.targetFramework === TargetFramework.NetFx) {
+  if (projectContext.logicAppType === ProjectType.rulesEngine || projectContext.targetFramework === TargetFramework.NetFx) {
     return undefined;
   }
   if (
@@ -970,8 +970,8 @@ local.settings.json`
       [ProjectType.logicApp, undefined, 'net10.0'],
       [ProjectType.logicApp, 'net8', 'net10.0'],
       [ProjectType.logicApp, 'net10.0', 'net10.0'],
-      [ProjectType.rulesEngine, 'net10.0', 'net10.0'],
-      [ProjectType.rulesEngine, undefined, 'net10.0'],
+      [ProjectType.rulesEngine, 'net10.0', undefined],
+      [ProjectType.rulesEngine, undefined, undefined],
       [ProjectType.codeful, 'net10.0', 'net10.0'],
       [ProjectType.codeful, undefined, 'net10.0'],
     ])('adds project type=%s framework=%s with custom-code version=%s', async (logicAppType, targetFramework, version) => {
@@ -1684,9 +1684,9 @@ local.settings.json`
       expect(csContent).toContain('namespace Rules.Namespace');
       expect(csContent).toContain('class RulesFunction');
 
-      // All Logic App project types receive the Net 10 default.
+      // Rules Engine uses the .NET Framework worker and does not use this runtime setting.
       const localSettings = await fse.readJson(path.join(logicAppFolderPath, 'local.settings.json'));
-      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
     });
 
     it('should create ContosoPurchase.cs file for rules engine', async () => {
