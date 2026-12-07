@@ -59,9 +59,9 @@ export function generateLocalSettingsJson(projectPath?: string, config: LocalSet
   if (projectType === ProjectType.codeful) {
     values[workflowCodefulEnabledKey] = 'true';
   }
-  const customCodeDotNetVersion = getCustomCodeDotNetVersion(config);
-  if (customCodeDotNetVersion) {
-    values[customCodeDotNetVersionSettingKey] = customCodeDotNetVersion;
+  const targetFrameworkSetting = getTargetFrameworkSetting(config);
+  if (targetFrameworkSetting) {
+    values[customCodeDotNetVersionSettingKey] = targetFrameworkSetting;
   }
   for (const settingName of config.referencedAppSettings ?? []) {
     values[settingName] ??= '';
@@ -73,7 +73,7 @@ export function generateLocalSettingsJson(projectPath?: string, config: LocalSet
   };
 }
 
-function getCustomCodeDotNetVersion(config: LocalSettingsProjectConfig): TargetFramework | undefined {
+function getTargetFrameworkSetting(config: LocalSettingsProjectConfig): TargetFramework | undefined {
   if (config.projectType === ProjectType.rulesEngine || config.customCodeTargetFramework === TargetFramework.NetFx) {
     return undefined;
   }
