@@ -17,8 +17,9 @@ import { createLogicAppVsCodeContents } from '../CreateLogicAppVSCodeContents';
 import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext, IProjectWizardContext } from '@microsoft/vscode-extension-logic-apps';
-import { hostFileName } from '../../../../../constants';
+import { customCodeDotNetVersionSettingKey, hostFileName } from '../../../../../constants';
 import * as assetUtils from '../../../../utils/assets';
+import { generateLocalSettingsJson } from '../../../../projectConsistency/fileGenerators';
 
 // Use real disk operations; resolve codeful templates from source rather than beside the compiled bundle.
 vi.mock('fs-extra', async (importOriginal) => {
@@ -49,19 +50,6 @@ vi.mock('../../../../utils/codeless/artifacts');
 vi.mock('../CreateFunctionAppFiles');
 vi.mock('../CreateLogicAppWorkspace');
 vi.mock('../CreateLogicAppVSCodeContents');
-
-function getCustomCodeVersion(projectContext: IWebviewProjectContext): TargetFramework | undefined {
-  if (projectContext.logicAppType === ProjectType.rulesEngine || projectContext.targetFramework === TargetFramework.NetFx) {
-    return undefined;
-  }
-  if (
-    projectContext.logicAppType === ProjectType.customCode &&
-    (projectContext.targetFramework === TargetFramework.Net8 || projectContext.targetFramework === TargetFramework.Net10)
-  ) {
-    return projectContext.targetFramework;
-  }
-  return TargetFramework.Net10;
-}
 
 describe('createLogicAppProject', () => {
   let tempDir: string;
@@ -133,7 +121,10 @@ describe('createLogicAppProject', () => {
       await fse.ensureDir(appPath);
       const settingsPath = path.join(appPath, 'local.settings.json');
       const existing = (await fse.pathExists(settingsPath)) ? await fse.readJson(settingsPath) : { IsEncrypted: false, Values: {} };
-      const customCodeVersion = getCustomCodeVersion(projectContext);
+      const customCodeVersion = generateLocalSettingsJson(appPath, {
+        projectType: projectContext.logicAppType,
+        customCodeTargetFramework: projectContext.targetFramework,
+      }).Values?.[customCodeDotNetVersionSettingKey];
       await fse.writeJson(settingsPath, {
         IsEncrypted: false,
         Values: {
@@ -893,7 +884,10 @@ describe('createLogicAppProject - Integration Tests', () => {
 
     // Mock createLocalConfigurationFiles with a custom implementation that creates files without templates
     vi.mocked(createLocalConfigurationFiles).mockImplementation(async (ctx, logicAppPath) => {
-      const customCodeVersion = getCustomCodeVersion(ctx);
+      const customCodeVersion = generateLocalSettingsJson(logicAppPath, {
+        projectType: ctx.logicAppType,
+        customCodeTargetFramework: ctx.targetFramework,
+      }).Values?.[customCodeDotNetVersionSettingKey];
       await fse.writeJson(path.join(logicAppPath, hostFileName), {
         version: '2.0',
         extensionBundle: {
