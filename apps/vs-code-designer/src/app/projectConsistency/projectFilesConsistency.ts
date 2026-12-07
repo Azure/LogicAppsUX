@@ -147,7 +147,7 @@ export async function ensureHostFile(
 export async function ensureLocalSettingsFile(
   context: IActionContext,
   projectPath: string,
-  logicAppType?: ProjectType
+  projectType?: ProjectType
 ): Promise<{ changed: boolean; addedSettings: string[]; changedArtifacts: string[] }> {
   const localSettingsPath = path.join(projectPath, localSettingsFileName);
   const fileExisted = await fse.pathExists(localSettingsPath);
@@ -156,7 +156,7 @@ export async function ensureLocalSettingsFile(
   const baselineValues =
     generateLocalSettingsJson(projectPath, {
       ...detectedConfig,
-      projectType: logicAppType ?? detectedConfig.projectType,
+      projectType: projectType ?? detectedConfig.projectType,
     }).Values ?? {};
 
   const currentSettings: ILocalSettingsJson = await getLocalSettingsJson(context, projectPath);
