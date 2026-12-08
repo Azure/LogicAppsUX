@@ -12,7 +12,7 @@ import { ExtensionCommand, ProjectName, RouteName } from '@microsoft/vscode-exte
 import { DesignerPanel } from '../../designer/panels/designerPanel';
 import { startDesignTimeApi } from '../../../../utils/codeless/startDesignTimeApi';
 import {
-  addConnectionData,
+  addConnection,
   getConnectionsAndSettingsToUpdate,
   getConnectionsFromFile,
   getLogicAppProjectRoot,
@@ -21,15 +21,16 @@ import {
 } from '../../../../utils/codeless/connection';
 import { getAuthorizationToken } from '../../../../utils/codeless/getAuthorizationToken';
 import path from 'path';
-import { localSettingsFileName, managementApiPrefix, workflowAppApiVersion } from '../../../../../constants';
+import { managementApiPrefix, workflowAppApiVersion } from '../../../../../constants';
 import type { WebviewPanel } from 'vscode';
 import { env, Uri, ViewColumn, window } from 'vscode';
 import { getLocalSettingsJson } from '../../../../utils/appSettings/localSettings';
 import { getArtifactsInLocalProject } from '../../../../utils/codeless/artifacts';
 import * as vscode from 'vscode';
 import type { Connection } from '@microsoft/logic-apps-shared';
-import { getBundleVersionNumber } from '../../../../utils/bundleFeed';
+import { getDesignTimeBundleVersion } from '../../../../utils/bundleFeed';
 import { saveWorkflowParameter } from '../../../../utils/codeless/parameter';
+import { enableAzureConnectors } from '../../../azureConnectors/enableAzureConnectors';
 
 export default class ConnectionPanel extends DesignerPanel {
   private readonly workflowFilePath: string;
@@ -50,7 +51,7 @@ export default class ConnectionPanel extends DesignerPanel {
     currentConnectionId: string
   ) {
     const panelName: string = `Connection view - ${connectorName} - ${methodName}`;
-    const panelGroupKey = ext.webViewKey.languageServer;
+    const panelGroupKey = ext.webViewKey.connectionView;
     super(context, '', panelName, workflowAppApiVersion, panelGroupKey, false, true, false, '');
     this.workflowFilePath = filePath;
     this.range = range;
@@ -71,6 +72,7 @@ export default class ConnectionPanel extends DesignerPanel {
       return;
     }
 
+    // TODO(aeldridge): this.projectPath should not be nullable, set in ctor (here and designer panels)
     this.projectPath = await getLogicAppProjectRoot(this.context, this.workflowFilePath);
 
     if (!this.projectPath) {
@@ -92,8 +94,13 @@ export default class ConnectionPanel extends DesignerPanel {
     // Show loading state in webview
     this.panel.webview.html = this.getLoadingHtml();
 
-    // Start design time API and load metadata in parallel
-    const [_, panelMetadata] = await Promise.all([startDesignTimeApi(this.projectPath), this.getConnectionPanelMetadata()]);
+    const startDesignTimePromise = callWithTelemetryAndErrorHandling(
+      'ConnectionPanel.create.startDesignTimeApi',
+      async (actionContext: IActionContext) => {
+        await startDesignTimeApi(actionContext, this.projectPath!);
+      }
+    );
+    const [_, panelMetadata] = await Promise.all([startDesignTimePromise, this.getConnectionPanelMetadata(startDesignTimePromise)]);
 
     if (!ext.designTimeInstances.has(this.projectPath)) {
       throw new Error(localize('designTimeNotRunning', `Design time is not running for project ${this.projectPath}.`));
@@ -157,11 +164,11 @@ export default class ConnectionPanel extends DesignerPanel {
     <html>
     <head>
         <style>
-            body { 
-                display: flex; 
-                justify-content: center; 
-                align-items: center; 
-                height: 100vh; 
+            body {
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                height: 100vh;
                 margin: 0;
                 font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
                 color: var(--vscode-foreground);
@@ -196,32 +203,33 @@ export default class ConnectionPanel extends DesignerPanel {
   private async handleWebviewMsg(message: any) {
     switch (message.command) {
       case ExtensionCommand.initialize: {
-        const resolvedCurrentConnectionId = resolveCurrentConnectionId(this.panelMetadata?.connectionsData, this.currentConnectionId);
-
-        this.panel?.webview.postMessage({
-          command: ExtensionCommand.initialize_frame,
-          data: {
-            project: ProjectName.languageServer,
-            route: RouteName.connectionView,
-            panelMetadata: this.panelMetadata,
-            connectionData: this.connectionData,
-            baseUrl: this.baseUrl,
-            apiHubServiceDetails: this.apiHubServiceDetails,
-            apiVersion: this.apiVersion,
-            oauthRedirectUrl: this.oauthRedirectUrl,
-            hostVersion: ext.extensionVersion,
-            workflowRuntimeBaseUrl: this.workflowRuntimeBaseUrl,
-            connector: {
-              name: this.connectorName,
-              type: this.connectorType,
-              currentConnectionId: resolvedCurrentConnectionId,
-            },
-          },
-        });
+        await this.sendInitializationMessage();
         break;
       }
       case ExtensionCommand.close_panel: {
         this.panel?.dispose();
+        break;
+      }
+      case ExtensionCommand.configureAzureConnectors: {
+        await callWithTelemetryAndErrorHandling('ConnectionPanel.configureAzureConnectors', async (actionContext: IActionContext) => {
+          await enableAzureConnectors(actionContext, Uri.file(this.workflowFilePath));
+
+          const panelMetadata = await this.getConnectionPanelMetadata();
+          if (!panelMetadata.azureDetails.enabled || !this.panel) {
+            return;
+          }
+
+          this.panelMetadata = panelMetadata;
+          await this.getWebviewContent({
+            connectionsData: panelMetadata.connectionsData,
+            parametersData: panelMetadata.parametersData || {},
+            localSettings: panelMetadata.localSettings,
+            artifacts: panelMetadata.artifacts,
+            azureDetails: panelMetadata.azureDetails,
+            workflowDetails: panelMetadata.workflowDetails,
+          });
+          await this.sendInitializationMessage();
+        });
         break;
       }
       case ExtensionCommand.insert_connection: {
@@ -230,7 +238,7 @@ export default class ConnectionPanel extends DesignerPanel {
 
           // For local connections, the React side captures the connection data from the writeConnection callback and includes it here.
           if (connectionAndSetting) {
-            await addConnectionData(activateContext, this.workflowFilePath, connectionAndSetting);
+            await addConnection(activateContext, this.workflowFilePath, connectionAndSetting);
           }
 
           await this.saveConnection(
@@ -259,6 +267,34 @@ export default class ConnectionPanel extends DesignerPanel {
       default:
         break;
     }
+  }
+
+  private async sendInitializationMessage(): Promise<void> {
+    if (!this.panel) {
+      return;
+    }
+
+    const resolvedCurrentConnectionId = resolveCurrentConnectionId(this.panelMetadata?.connectionsData, this.currentConnectionId);
+    await this.panel.webview.postMessage({
+      command: ExtensionCommand.initialize_frame,
+      data: {
+        project: ProjectName.connectionView,
+        route: RouteName.connectionView,
+        panelMetadata: this.panelMetadata,
+        connectionData: this.connectionData,
+        baseUrl: this.baseUrl,
+        apiHubServiceDetails: this.apiHubServiceDetails,
+        apiVersion: this.apiVersion,
+        oauthRedirectUrl: this.oauthRedirectUrl,
+        hostVersion: ext.extensionVersion,
+        workflowRuntimeBaseUrl: this.workflowRuntimeBaseUrl,
+        connector: {
+          name: this.connectorName,
+          type: this.connectorType,
+          currentConnectionId: resolvedCurrentConnectionId,
+        },
+      },
+    });
   }
 
   private async saveConnection(
@@ -318,7 +354,7 @@ export default class ConnectionPanel extends DesignerPanel {
     });
   }
 
-  private async getConnectionPanelMetadata(): Promise<ConnectionPanelMetadata> {
+  private async getConnectionPanelMetadata(designTimeReady: Promise<unknown> = Promise.resolve()): Promise<ConnectionPanelMetadata> {
     const projectPath: string | undefined = await getLogicAppProjectRoot(this.context, this.workflowFilePath);
 
     if (!projectPath) {
@@ -329,11 +365,11 @@ export default class ConnectionPanel extends DesignerPanel {
       getConnectionsFromFile(this.context, this.workflowFilePath),
       getParametersFromFile(this.context, this.workflowFilePath),
       getArtifactsInLocalProject(projectPath),
-      getBundleVersionNumber(),
+      designTimeReady.then(() => getDesignTimeBundleVersion(projectPath)),
       getAzureConnectorDetailsForLocalProject(this.context, projectPath),
     ]);
 
-    const localSettings = (await getLocalSettingsJson(this.context, path.join(projectPath, localSettingsFileName))).Values!;
+    const localSettings = (await getLocalSettingsJson(this.context, projectPath)).Values!;
 
     return {
       panelId: this.panelName,

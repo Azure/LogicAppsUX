@@ -1,22 +1,21 @@
 import {
   artifactsDirectory,
   assetsFolderName,
-  autoRuntimeDependenciesPathSettingKey,
-  defaultVersionRange,
   devContainerFolderName,
-  extensionBundleId,
-  extensionCommand,
+  builtinOperationSdksFolderName,
   funcIgnoreFileName,
   gitignoreFileName,
   hostFileName,
+  jarFolderName,
   libDirectory,
   localSettingsFileName,
-  lspDirectory,
   rulesDirectory,
   schemasDirectory,
   testsDirectoryName,
+  vscodeCommand,
   vscodeFolderName,
   workflowFileName,
+  CodefulSdkVersion,
 } from '../../../../constants';
 import { localize } from '../../../../localize';
 import { ext } from '../../../../extensionVariables';
@@ -30,15 +29,15 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { gitInit, isGitInstalled, isInsideRepo } from '../../../utils/git';
 import { writeFormattedJson } from '../../../utils/fs';
+import { generateHostJson, generateLocalSettingsJson } from '../../../projectConsistency/fileGenerators';
 import { getCodelessWorkflowTemplate } from '../../../utils/codeless/templates';
 import { CreateFunctionAppFiles } from './CreateFunctionAppFiles';
-import type { IFunctionWizardContext, IHostJsonV2, IWebviewProjectContext, StandardApp } from '@microsoft/vscode-extension-logic-apps';
-import { ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
-import { getLocalSettingsSchema } from '../../../utils/appSettings/localSettings';
+import type { IFunctionWizardContext, IWebviewProjectContext, StandardApp } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import { createDevContainerContents, createLogicAppVsCodeContents } from './CreateLogicAppVSCodeContents';
 import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '../../../utils/cloudToLocalUtils';
-import { isLogicAppProject } from '../../../utils/verifyIsProject';
-import { getGlobalSetting } from '../../../utils/vsCodeConfig/settings';
+import { getLocalSettingsProjectConfig } from '../../../utils/appSettings/localSettings';
+import { ensureLocalSettingsFile } from '../../../projectConsistency/projectFilesConsistency';
 
 export async function createRulesFiles(context: IFunctionWizardContext): Promise<void> {
   if (context.projectType === ProjectType.rulesEngine) {
@@ -58,27 +57,8 @@ export async function createRulesFiles(context: IFunctionWizardContext): Promise
 }
 
 export async function createLibFolder(context: IFunctionWizardContext): Promise<void> {
-  fse.mkdirSync(path.join(context.projectPath, libDirectory, 'builtinOperationSdks', 'JAR'), { recursive: true });
-  fse.mkdirSync(path.join(context.projectPath, libDirectory, 'builtinOperationSdks', 'net472'), { recursive: true });
-}
-
-export async function getHostContent(): Promise<IHostJsonV2> {
-  const hostJson: IHostJsonV2 = {
-    version: '2.0',
-    logging: {
-      applicationInsights: {
-        samplingSettings: {
-          isEnabled: true,
-          excludedTypes: 'Request',
-        },
-      },
-    },
-    extensionBundle: {
-      id: extensionBundleId,
-      version: defaultVersionRange,
-    },
-  };
-  return hostJson;
+  fse.mkdirSync(path.join(context.projectPath, libDirectory, builtinOperationSdksFolderName, jarFolderName), { recursive: true });
+  fse.mkdirSync(path.join(context.projectPath, libDirectory, builtinOperationSdksFolderName, 'net472'), { recursive: true });
 }
 
 export async function createLogicAppAndWorkflow(
@@ -124,11 +104,14 @@ const getCodefulWorkflowTemplateFileName = (workflowType: WorkflowType): string 
   switch (workflowType) {
     case WorkflowType.statefulCodeful:
       return 'StatefulCodefulWorkflow';
+    case WorkflowType.statelessCodeful:
+      return 'StatelessCodefulWorkflow';
     case WorkflowType.agenticCodeful:
       return 'AgenticCodefulWorkflow';
     case WorkflowType.agentCodeful:
-    default:
       return 'AgentCodefulWorkflow';
+    default:
+      throw new Error(`Unsupported codeful workflow type: ${workflowType}`);
   }
 };
 
@@ -139,8 +122,6 @@ export const createCodefulWorkflowFile = async (
   workflowType: WorkflowType
 ) => {
   const workflowTemplateFileName = getCodefulWorkflowTemplateFileName(workflowType);
-  const targetDirectory = getGlobalSetting<string>(autoRuntimeDependenciesPathSettingKey);
-  const lspDirectoryPath = path.join(targetDirectory, lspDirectory);
 
   // Create the workflow-specific .cs file
   const capitalizedWorkflowName = (workflowName.charAt(0).toUpperCase() + workflowName.slice(1)).replace(/-/g, '_');
@@ -162,22 +143,17 @@ export const createCodefulWorkflowFile = async (
     // Create new Program.cs
     const templateProgramPath = path.join(__dirname, assetsFolderName, 'CodefulProjectTemplate', 'ProgramFile');
     const templateProgramContent = await fse.readFile(templateProgramPath, 'utf-8');
-    const programContent = templateProgramContent
-      .replace(/<%= logicAppNamespace %>/g, `${logicAppName}`)
-      .replace(/<%= workflowBuilders %>/g, '');
+    const programContent = templateProgramContent.replace(/<%= logicAppNamespace %>/g, `${logicAppName}`);
     await fse.writeFile(programFilePath, programContent);
 
     // Create the .csproj file (only for first workflow)
     const templateProjPath = path.join(__dirname, assetsFolderName, 'CodefulProjectTemplate', 'CodefulProj');
-    const templateProjContent = await fse.readFile(templateProjPath, 'utf-8');
+    const templateProjContent = (await fse.readFile(templateProjPath, 'utf-8')).replace(
+      /<%= codefulSdkPackageVersion %>/g,
+      CodefulSdkVersion.WorkflowsSDK
+    );
     const csprojFilePath = path.join(logicAppFolderPath, `${logicAppName}.csproj`);
     await fse.writeFile(csprojFilePath, templateProjContent);
-
-    // Create nuget.config file (only for first workflow)
-    const templateNugetPath = path.join(__dirname, assetsFolderName, 'CodefulProjectTemplate', 'nuget');
-    const templateNugetContent = (await fse.readFile(templateNugetPath, 'utf-8')).replace(/<%= lspDirectory %>/g, `"${lspDirectoryPath}"`);
-    const nugetFilePath = path.join(logicAppFolderPath, 'nuget.config');
-    await fse.writeFile(nugetFilePath, templateNugetContent);
   }
 };
 
@@ -185,7 +161,7 @@ export async function createLocalConfigurationFiles(
   webviewProjectContext: IWebviewProjectContext,
   logicAppFolderPath: string
 ): Promise<void> {
-  const { logicAppType } = webviewProjectContext;
+  const { logicAppType, targetFramework } = webviewProjectContext;
   const funcignore: string[] = [
     '__blobstorage__',
     '__queuestorage__',
@@ -193,19 +169,26 @@ export async function createLocalConfigurationFiles(
     '.git*',
     vscodeFolderName,
     localSettingsFileName,
-    'test',
     '.debug',
-    'workflow-designtime/',
+    'workflow-designtime',
   ];
-  const localSettingsJson = getLocalSettingsSchema(false, logicAppFolderPath, logicAppType);
+  const detectedConfig = await getLocalSettingsProjectConfig(logicAppFolderPath);
+  const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, {
+    ...detectedConfig,
+    customCodeTargetFramework: targetFramework ?? detectedConfig.customCodeTargetFramework,
+    projectType: logicAppType,
+  });
 
   if (logicAppType !== ProjectType.logicApp) {
     funcignore.push('global.json');
   }
 
+  if (logicAppType === ProjectType.codeful) {
+    funcignore.push('.nuget', 'obj', 'bin');
+  }
+
   const hostJsonPath: string = path.join(logicAppFolderPath, hostFileName);
-  const hostJson: IHostJsonV2 = await getHostContent();
-  await writeFormattedJson(hostJsonPath, hostJson);
+  await writeFormattedJson(hostJsonPath, generateHostJson());
 
   const localSettingsJsonPath: string = path.join(logicAppFolderPath, localSettingsFileName);
   await writeFormattedJson(localSettingsJsonPath, localSettingsJson);
@@ -219,12 +202,12 @@ export async function createLocalConfigurationFiles(
   await fse.writeFile(funcIgnorePath, funcignore.sort().join(os.EOL));
 }
 
-export async function createWorkspaceStructure(webviewProjectContext: IWebviewProjectContext): Promise<void> {
+export async function createWorkspaceFiles(webviewProjectContext: IWebviewProjectContext): Promise<void> {
   const { workspaceProjectPath, workspaceName, logicAppName, functionFolderName, logicAppType } = webviewProjectContext;
 
   // Validate that workspaceProjectPath exists and has required properties
   if (!workspaceProjectPath || !workspaceProjectPath.fsPath) {
-    const errorMessage = `[CreateWorkspaceStructure] Invalid workspaceProjectPath: ${JSON.stringify(
+    const errorMessage = `[CreateWorkspaceFiles] Invalid workspaceProjectPath: ${JSON.stringify(
       {
         hasWorkspaceProjectPath: !!workspaceProjectPath,
         workspaceProjectPathType: typeof workspaceProjectPath,
@@ -296,6 +279,9 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
   addLocalFuncTelemetry(context);
 
   const webviewProjectContext: IWebviewProjectContext = options;
+  if (webviewProjectContext.logicAppType === ProjectType.codeful) {
+    webviewProjectContext.targetFramework = TargetFramework.Net10;
+  }
 
   // Add telemetry properties for debugging
   context.telemetry.properties.fromPackage = String(fromPackage);
@@ -322,7 +308,7 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
     );
   }
 
-  await createWorkspaceStructure(webviewProjectContext);
+  await createWorkspaceFiles(webviewProjectContext);
 
   // Create the workspace folder
   const workspaceFolder = path.join(webviewProjectContext.workspaceProjectPath.fsPath, webviewProjectContext.workspaceName);
@@ -337,7 +323,7 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
   mySubContext.functionFolderName = options.functionFolderName;
   mySubContext.functionAppName = options.functionName;
   mySubContext.functionAppNamespace = options.functionNamespace;
-  mySubContext.targetFramework = options.targetFramework;
+  mySubContext.targetFramework = webviewProjectContext.targetFramework;
   mySubContext.workspacePath = workspaceFolder;
 
   if (fromPackage) {
@@ -368,81 +354,16 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
 
   if (fromPackage) {
     await logicAppPackageProcessing(mySubContext);
+    await ensureLocalSettingsFile(context, logicAppFolderPath, webviewProjectContext.logicAppType);
     ext.outputChannel.appendLog(localize('finishedExtractingPackage', 'Finished extracting package into a logic app workspace.'));
   } else {
     if (webviewProjectContext.logicAppType === ProjectType.customCode || webviewProjectContext.logicAppType === ProjectType.rulesEngine) {
       const createFunctionAppFilesStep = new CreateFunctionAppFiles();
       await createFunctionAppFilesStep.setup(mySubContext);
     }
+
     ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));
   }
 
-  await vscode.commands.executeCommand(extensionCommand.vscodeOpenFolder, vscode.Uri.file(workspaceFilePath), true /* forceNewWindow */);
-}
-
-export async function createLogicAppProject(context: IActionContext, options: any, workspaceRootFolder: any): Promise<void> {
-  addLocalFuncTelemetry(context);
-
-  const webviewProjectContext: IWebviewProjectContext = options;
-  // Create the workspace folder
-  const workspaceFolder = workspaceRootFolder;
-  // Path to the logic app folder
-  const logicAppFolderPath = path.join(workspaceFolder, webviewProjectContext.logicAppName);
-
-  // Check if the logic app directory already exists
-  const logicAppExists = await fse.pathExists(logicAppFolderPath);
-  let doesLogicAppExist = false;
-  if (logicAppExists) {
-    // Check if it's actually a Logic App project
-    doesLogicAppExist = await isLogicAppProject(logicAppFolderPath);
-  }
-
-  // Check if we're in a workspace and get the workspace folder
-  if (vscode.workspace.workspaceFile) {
-    // Get the directory containing the .code-workspace file
-    const workspaceFilePath = vscode.workspace.workspaceFile.fsPath;
-    webviewProjectContext.workspaceFilePath = workspaceFilePath;
-    webviewProjectContext.shouldCreateLogicAppProject = !doesLogicAppExist;
-    // need to get logic app in projects
-    await updateWorkspaceFile(webviewProjectContext);
-  } else {
-    // Fall back to the newly created workspace folder if not in a workspace
-    vscode.window.showErrorMessage(
-      localize('notInWorkspace', 'Please open an existing logic app workspace before trying to add a new logic app project.')
-    );
-    return;
-  }
-
-  const mySubContext: IFunctionWizardContext = context as IFunctionWizardContext;
-  mySubContext.logicAppName = options.logicAppName;
-  mySubContext.projectPath = logicAppFolderPath;
-  mySubContext.projectType = webviewProjectContext.logicAppType;
-  mySubContext.functionFolderName = options.functionFolderName;
-  mySubContext.functionAppName = options.functionName;
-  mySubContext.functionAppNamespace = options.functionNamespace;
-  mySubContext.targetFramework = options.targetFramework;
-  mySubContext.workspacePath = workspaceFolder;
-
-  if (!doesLogicAppExist) {
-    await createLogicAppAndWorkflow(webviewProjectContext, logicAppFolderPath, context);
-
-    // .vscode folder
-    await createLogicAppVsCodeContents(webviewProjectContext, logicAppFolderPath);
-
-    await createLocalConfigurationFiles(webviewProjectContext, logicAppFolderPath);
-
-    if ((await isGitInstalled(workspaceFolder)) && !(await isInsideRepo(workspaceFolder))) {
-      await gitInit(workspaceFolder);
-    }
-
-    await createArtifactsFolder(mySubContext);
-    await createRulesFiles(mySubContext);
-    await createLibFolder(mySubContext);
-  }
-
-  if (webviewProjectContext.logicAppType !== ProjectType.logicApp) {
-    const createFunctionAppFilesStep = new CreateFunctionAppFiles();
-    await createFunctionAppFilesStep.setup(mySubContext);
-  }
-  ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));
+  await vscode.commands.executeCommand(vscodeCommand.openFolder, vscode.Uri.file(workspaceFilePath), true /* forceNewWindow */);
 }

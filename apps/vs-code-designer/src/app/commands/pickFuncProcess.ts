@@ -2,40 +2,43 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import {
-  autoStartAzuriteSetting,
-  verifyConnectionKeysSetting,
-  defaultFuncPort,
-  hostStartTaskName,
-  pickProcessTimeoutSetting,
-} from '../../constants';
+import { debugSymbolDll, defaultFuncPort, func, hostStartCommand, hostStartTaskName, pickProcessTimeoutSetting } from '../../constants';
+import * as path from 'path';
 import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
 import { getMatchingWorkspaceFolder, preDebugValidate } from '../debug/validatePreDebug';
 import { refreshConnectionKeys } from '../utils/appSettings/connectionKeys';
 import { activateAzurite } from '../utils/azurite/activateAzurite';
-import { getFuncPortFromTaskOrProject, isFuncHostTask, runningFuncTaskMap } from '../utils/funcCoreTools/funcHostTask';
+import {
+  getFuncPortFromTaskOrProject,
+  getRunningFuncTaskForWorkspace,
+  isFuncHostTask,
+  scopeMatchesWorkspace,
+  stopFuncTaskForWorkspace,
+} from '../utils/funcCoreTools/funcHostTask';
 import type { IRunningFuncTask } from '../utils/funcCoreTools/funcHostTask';
 import { isTimeoutError } from '../utils/requestUtils';
 import { executeIfNotActive } from '../utils/taskUtils';
-import { runWithDurationTelemetry } from '../utils/telemetry';
 import { tryGetLogicAppProjectRoot } from '../utils/verifyIsProject';
 import { getWorkspaceSetting } from '../utils/vsCodeConfig/settings';
 import { getChildProcesses } from '../utils/findChildProcess/findChildProcess';
 import { HTTP_METHODS } from '@microsoft/logic-apps-shared';
 import type { AzExtRequestPrepareOptions } from '@microsoft/vscode-azext-azureutils';
 import { sendRequestWithTimeout } from '@microsoft/vscode-azext-azureutils';
-import { UserCancelledError, callWithTelemetryAndErrorHandling } from '@microsoft/vscode-azext-utils';
-import type { IActionContext } from '@microsoft/vscode-azext-utils';
+import { UserCancelledError } from '@microsoft/vscode-azext-utils';
+import { callWithTelemetryAndErrorHandling, type IActionContext } from '@microsoft/vscode-azext-utils';
 import { Platform, ProjectLanguage } from '@microsoft/vscode-extension-logic-apps';
 import unixPsTree from 'ps-tree';
 import * as vscode from 'vscode';
 import parser from 'yargs-parser';
 import { tryBuildCustomCodeFunctionsProject } from './buildCustomCodeFunctionsProject';
 import { publishCodefulProject } from './publishCodefulProject';
+
+const funcTaskStartupTimeoutSeconds = 10 * 60;
 import { getProjFiles } from '../utils/dotnet/dotnet';
 import { hasCodefulWorkflowSetting } from '../utils/codeful';
 import { delay } from '../utils/delay';
+import { getExperimentalBundleRuntime } from '../utils/bundleFeed';
 
 type OSAgnosticProcess = { command: string | undefined; pid: number | string };
 type ActualUnixPS = unixPsTree.PS & { COMM?: string };
@@ -78,18 +81,29 @@ export async function pickFuncProcessInternal(
   workspaceFolder: vscode.WorkspaceFolder,
   projectPath: string
 ): Promise<string | undefined> {
-  await callWithTelemetryAndErrorHandling(autoStartAzuriteSetting, async (actionContext: IActionContext) => {
-    await runWithDurationTelemetry(actionContext, autoStartAzuriteSetting, async () => {
-      await activateAzurite(context, projectPath);
-    });
+  context.telemetry.properties.lastStep = 'activateAzurite';
+  const isAzuriteStarted = await callWithTelemetryAndErrorHandling(
+    'pickFuncProcess.startAzurite',
+    async (actionContext: IActionContext) => {
+      actionContext.errorHandling.rethrow = true;
+      actionContext.errorHandling.suppressDisplay = true;
+      await activateAzurite(actionContext, projectPath);
+      return true;
+    }
+  );
+
+  if (!isAzuriteStarted) {
+    throw new Error(localize('azuriteStartFailed', 'Failed to start Azurite.'));
+  }
+
+  context.telemetry.properties.lastStep = 'refreshConnectionKeys';
+  await callWithTelemetryAndErrorHandling('pickFuncProcess.refreshConnectionKeys', async (actionContext: IActionContext) => {
+    actionContext.errorHandling.rethrow = true;
+    actionContext.errorHandling.suppressDisplay = true;
+    await refreshConnectionKeys(actionContext, projectPath);
   });
 
-  await callWithTelemetryAndErrorHandling(verifyConnectionKeysSetting, async (actionContext: IActionContext) => {
-    await runWithDurationTelemetry(actionContext, verifyConnectionKeysSetting, async () => {
-      await refreshConnectionKeys(context, projectPath);
-    });
-  });
-
+  context.telemetry.properties.lastStep = 'preDebugValidate';
   context.telemetry.properties.debugType = debugConfig.type;
   const shouldContinue: boolean = await preDebugValidate(context, projectPath);
   if (!shouldContinue) {
@@ -98,8 +112,10 @@ export async function pickFuncProcessInternal(
 
   // Stop any previous func process BEFORE building to avoid file lock errors
   // (e.g. GenerateFunctionMetadata failing on obj/Debug/net8/WorkerExtensions)
-  await waitForPrevFuncTaskToStop(workspaceFolder);
+  context.telemetry.properties.lastStep = 'stopPreviousFuncTask';
+  await stopFuncTaskForWorkspace(workspaceFolder);
 
+  context.telemetry.properties.lastStep = 'buildProject';
   if (await hasCodefulWorkflowSetting(projectPath)) {
     // For codeful projects, the `func: host start` task chains a Debug `build` via dependsOn,
     // and the modern codeful template hooks `CopyToCodefulFolder`/`ReplaceLanguageNetCore` to
@@ -107,37 +123,90 @@ export async function pickFuncProcessInternal(
     // duplicate the clean+build cycle and its output would be overwritten by the subsequent
     // Debug build. Skip it when the .csproj confirms the build hooks are present. Deploy paths
     // (deploy.ts) keep the unconditional publish so `bin/Release/<tfm>/publish/` is produced.
-    await publishCodefulProject(context, workspaceFolder.uri, { skipIfBuildPopulatesCodeful: true });
+    await callWithTelemetryAndErrorHandling('pickFuncProcess.publishCodefulProject', async (actionContext: IActionContext) => {
+      actionContext.errorHandling.rethrow = true;
+      actionContext.errorHandling.suppressDisplay = true;
+      await publishCodefulProject(actionContext, workspaceFolder.uri, { skipIfBuildPopulatesCodeful: true });
+    });
   } else {
-    await tryBuildCustomCodeFunctionsProject(context, workspaceFolder.uri);
+    await callWithTelemetryAndErrorHandling('pickFuncProcess.buildCustomCodeFunctionsProject', async (actionContext: IActionContext) => {
+      actionContext.errorHandling.rethrow = true;
+      actionContext.errorHandling.suppressDisplay = true;
+      await tryBuildCustomCodeFunctionsProject(actionContext, workspaceFolder.uri);
+    });
   }
 
-  const projectFiles = await getProjFiles(context, ProjectLanguage.CSharp, projectPath);
+  context.telemetry.properties.lastStep = 'startFuncTask';
+  const projectFiles = await getProjFiles(ProjectLanguage.CSharp, projectPath);
   const isBundleProject: boolean = projectFiles.length > 0 ? false : true;
 
   const preLaunchTaskName: string | undefined = debugConfig.preLaunchTask;
   const tasks: vscode.Task[] = await vscode.tasks.fetchTasks();
   const funcTask: vscode.Task | undefined = tasks.find((task) => {
-    return task.scope === workspaceFolder && (preLaunchTaskName ? task.name === preLaunchTaskName : isFuncHostTask(task));
+    return (
+      scopeMatchesWorkspace(task.scope, workspaceFolder) && (preLaunchTaskName ? task.name === preLaunchTaskName : isFuncHostTask(task))
+    );
   });
 
   const debugTask: vscode.Task | undefined = tasks.find((task) => {
-    return task.scope === workspaceFolder && task.name === 'generateDebugSymbols';
+    return scopeMatchesWorkspace(task.scope, workspaceFolder) && task.name === 'generateDebugSymbols';
   });
 
   if (!funcTask) {
     throw new Error(localize('noFuncTask', 'Failed to find "{0}" task.', preLaunchTaskName || hostStartTaskName));
   }
 
-  ext.workflowRuntimePort = getFunctionRuntimePort(funcTask);
+  const experimentalBundle = isBundleProject ? await getExperimentalBundleRuntime(context, projectPath) : undefined;
+  let hostTask = funcTask;
+  let symbolTask = debugTask;
+  if (experimentalBundle) {
+    const execution = funcTask.execution;
+    if (!(execution instanceof vscode.ShellExecution) && !(execution instanceof vscode.ProcessExecution)) {
+      throw new Error('Experimental bundles require a shell or process Functions host task. Reinitialize this project for VS Code.');
+    }
+    const options = {
+      ...execution.options,
+      env: { ...execution.options?.env, ...experimentalBundle.env },
+    };
+    const boundExecution =
+      execution instanceof vscode.ProcessExecution
+        ? new vscode.ProcessExecution(execution.process, [...execution.args], options)
+        : execution.commandLine !== undefined
+          ? new vscode.ShellExecution(execution.commandLine, options)
+          : new vscode.ShellExecution(execution.command, [...execution.args], options);
+    hostTask = createExperimentalTask(funcTask, workspaceFolder, boundExecution);
+    const debugExecution = debugTask?.execution;
+    if (
+      !debugConfig.noDebug &&
+      debugTask &&
+      debugExecution instanceof vscode.ProcessExecution &&
+      debugExecution.args.includes('${input:getDebugSymbolDll}')
+    ) {
+      symbolTask = createExperimentalTask(
+        debugTask,
+        workspaceFolder,
+        new vscode.ProcessExecution(
+          debugExecution.process,
+          debugExecution.args.map((arg) =>
+            arg === '${input:getDebugSymbolDll}' ? path.join(experimentalBundle.directory, 'bin', debugSymbolDll) : arg
+          ),
+          debugExecution.options
+        )
+      );
+    }
+  }
+  const workflowRuntimePort = getFunctionRuntimePort(funcTask);
+  ext.workflowRuntimePort = workflowRuntimePort;
 
   getPickProcessTimeout(context);
 
-  if (debugTask && !debugConfig['noDebug'] && (isBundleProject || !debugConfig.isCodeless)) {
-    await startDebugTask(debugTask, workspaceFolder);
+  if (symbolTask && !debugConfig['noDebug'] && (isBundleProject || !debugConfig.isCodeless)) {
+    await startDebugTask(symbolTask, workspaceFolder);
   }
 
-  const taskInfo = await startFuncTask(context, workspaceFolder, funcTask);
+  const taskInfo = await startFuncTask(context, workspaceFolder, hostTask);
+  taskInfo.projectPath = projectPath;
+  taskInfo.port = workflowRuntimePort;
   const preferHostChildProcess = process.platform === Platform.windows && !debugConfig.customCodeRuntime;
   ext.outputChannel.appendLog(
     localize(
@@ -154,26 +223,49 @@ export async function pickFuncProcessInternal(
   return await pickWorkflowDebugProcess(taskInfo, preferHostChildProcess);
 }
 
-/**
- * Waits for functions tasks to stop.
- * @param {vscode.WorkspaceFolder} workspaceFolder - Workspace path.
- */
-async function waitForPrevFuncTaskToStop(workspaceFolder: vscode.WorkspaceFolder): Promise<void> {
-  const timeoutInSeconds = 30;
-  const maxTime: number = Date.now() + timeoutInSeconds * 1000;
-  while (Date.now() < maxTime) {
-    if (!runningFuncTaskMap.has(workspaceFolder)) {
-      return;
-    }
-    await delay(1000);
+function createExperimentalTask(
+  original: vscode.Task,
+  workspaceFolder: vscode.WorkspaceFolder,
+  execution: vscode.ShellExecution | vscode.ProcessExecution
+): vscode.Task {
+  // Fetched Task handles ignore nested execution edits. Assigning execution instead
+  // clears both the saved handle and its scope. New tasks need an explicit scope.
+  // The public Task API does not expose/serialize dependsOn, so never drop a graph.
+  const configurations = vscode.workspace.getConfiguration('tasks', workspaceFolder.uri).get<Record<string, unknown>[]>('tasks') ?? [];
+  const matches = configurations.filter((configuration) => configuration.label === original.name);
+  const configuration = matches.length === 1 ? matches[0] : undefined;
+  const platformKey = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
+  const platformConfiguration = configuration?.[platformKey] as Record<string, unknown> | undefined;
+  const effective = { ...configuration, ...platformConfiguration };
+  const generatedFunctionsHost =
+    original.name === hostStartTaskName &&
+    effective.type === func &&
+    effective.command === hostStartCommand &&
+    effective.args === undefined;
+  if (!configuration || (!['shell', 'process'].includes(String(effective.type)) && !generatedFunctionsHost)) {
+    throw new Error(
+      `Experimental bundles require "${original.name}" to be an explicit workspace shell or process task, or the extension-generated Functions host task. Reinitialize this project for VS Code or disable experimental bundles.`
+    );
   }
-  throw new Error(
-    localize(
-      'failedToFindFuncHost',
-      'Failed to stop previous running Functions host within "{0}" seconds. Make sure the task has stopped before you debug again.',
-      timeoutInSeconds
-    )
+  if (effective.dependsOn !== undefined && !(Array.isArray(effective.dependsOn) && effective.dependsOn.length === 0)) {
+    throw new Error(
+      `Experimental bundles cannot override task "${original.name}" with dependsOn without losing its prerequisites through the VS Code Task API. Disable experimental bundles to run this configured dependency graph.`
+    );
+  }
+  const task = new vscode.Task(
+    generatedFunctionsHost ? { type: execution instanceof vscode.ProcessExecution ? 'process' : 'shell' } : { ...original.definition },
+    workspaceFolder,
+    original.name,
+    original.source,
+    execution,
+    original.problemMatchers
   );
+  task.isBackground = original.isBackground;
+  task.group = original.group;
+  task.presentationOptions = { ...original.presentationOptions };
+  task.runOptions = { ...original.runOptions };
+  task.detail = original.detail;
+  return task;
 }
 
 /**
@@ -222,11 +314,9 @@ function getPickProcessTimeout(context: IActionContext): number {
  * @param {vscode.WorkspaceFolder} workspaceFolder - Workspace path.
  */
 async function startDebugTask(debugTask: vscode.Task, workspaceFolder: vscode.WorkspaceFolder): Promise<void> {
-  await vscode.tasks.executeTask(debugTask);
-
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     const disposable: vscode.Disposable = vscode.tasks.onDidEndTaskProcess((e) => {
-      if (e.execution.task.scope === workspaceFolder && e.execution.task === debugTask) {
+      if (scopeMatchesWorkspace(e.execution.task.scope, workspaceFolder) && e.execution.task.name === debugTask.name) {
         if (e.exitCode !== 0) {
           vscode.window.showWarningMessage(
             localize('azureLogicAppsStandard.debugSymbols', 'Unable to debug the workflow app. Debug symbols could not be generated.')
@@ -235,6 +325,10 @@ async function startDebugTask(debugTask: vscode.Task, workspaceFolder: vscode.Wo
         disposable.dispose();
         resolve();
       }
+    });
+    vscode.tasks.executeTask(debugTask).then(undefined, (error) => {
+      disposable.dispose();
+      reject(error);
     });
   });
 }
@@ -255,7 +349,7 @@ async function startFuncTask(
 
   let taskError: Error | undefined;
   const errorListener: vscode.Disposable = vscode.tasks.onDidEndTaskProcess((e: vscode.TaskProcessEndEvent) => {
-    if (e.execution.task.scope === workspaceFolder && e.exitCode !== 0) {
+    if (scopeMatchesWorkspace(e.execution.task.scope, workspaceFolder) && e.exitCode !== 0) {
       context.errorHandling.suppressReportIssue = true;
       // Throw if _any_ task fails, not just funcTask (since funcTask often depends on build/clean tasks)
       taskError = new Error(
@@ -272,45 +366,63 @@ async function startFuncTask(
 
   try {
     // The "IfNotActive" part helps when the user starts, stops and restarts debugging quickly in succession. We want to use the already-active task to avoid two func tasks causing a port conflict error
-    // The most common case we hit this is if the "clean" or "build" task is running when we get here. It's unlikely the "func host start" task is active, since we would've stopped it in `waitForPrevFuncTaskToStop` above
+    // The most common case we hit this is if the "clean" or "build" task is running when we get here. It's unlikely the "func host start" task is active, since we already stopped any previous workspace-scoped func task above.
     await executeIfNotActive(funcTask);
 
     const intervalMs = 500;
     const funcPort: string = await getFuncPortFromTaskOrProject(context, funcTask, workspaceFolder);
     let statusRequestTimeout: number = intervalMs;
+    const taskStartMaxTime: number = Date.now() + Math.max(pickProcessTimeout, funcTaskStartupTimeoutSeconds) * 1000;
+    let taskInfo: IRunningFuncTask | undefined = getRunningFuncTaskForWorkspace(workspaceFolder);
+    while (!taskInfo && Date.now() < taskStartMaxTime) {
+      if (taskError !== undefined) {
+        throw taskError;
+      }
+      await delay(intervalMs);
+      taskInfo = getRunningFuncTaskForWorkspace(workspaceFolder);
+    }
+
+    if (!taskInfo) {
+      throw new Error(
+        localize(
+          'failedToStartFuncHostTask',
+          'Failed to start the Functions host task within "{0}" seconds. View task output for build or restore details.',
+          Math.max(pickProcessTimeout, funcTaskStartupTimeoutSeconds)
+        )
+      );
+    }
+
     const maxTime: number = Date.now() + pickProcessTimeout * 1000;
     while (Date.now() < maxTime) {
       if (taskError !== undefined) {
         throw taskError;
       }
 
-      const taskInfo: IRunningFuncTask | undefined = runningFuncTaskMap.get(workspaceFolder);
-      if (taskInfo) {
-        for (const scheme of ['http', 'https']) {
-          const statusRequest: AzExtRequestPrepareOptions = {
-            url: `${scheme}://localhost:${funcPort}/admin/host/status`,
-            method: HTTP_METHODS.GET,
-          };
-          if (scheme === 'https') {
-            statusRequest.rejectUnauthorized = false;
-          }
+      taskInfo = getRunningFuncTaskForWorkspace(workspaceFolder) ?? taskInfo;
+      for (const scheme of ['http', 'https']) {
+        const statusRequest: AzExtRequestPrepareOptions = {
+          url: `${scheme}://localhost:${funcPort}/admin/host/status`,
+          method: HTTP_METHODS.GET,
+        };
+        if (scheme === 'https') {
+          statusRequest.rejectUnauthorized = false;
+        }
 
-          try {
-            // wait for status url to indicate functions host is running
-            const response = await sendRequestWithTimeout(context, statusRequest, statusRequestTimeout, undefined);
-            if (response.parsedBody.state.toLowerCase() === 'running') {
-              funcTaskReadyEmitter.fire(workspaceFolder);
-              taskInfo.childProcessId = await getWorkflowDebugProcessCandidates(taskInfo);
-              return taskInfo;
-            }
-          } catch (error) {
-            if (isTimeoutError(error)) {
-              // Timeout likely means localhost isn't ready yet, but we'll increase the timeout each time it fails just in case it's a slow computer that can't handle a request that fast
-              statusRequestTimeout *= 2;
-              context.telemetry.measurements.maxStatusTimeout = statusRequestTimeout;
-            } else {
-              // ignore
-            }
+        try {
+          // wait for status url to indicate functions host is running
+          const response = await sendRequestWithTimeout(context, statusRequest, statusRequestTimeout, undefined);
+          if (response.parsedBody.state.toLowerCase() === 'running') {
+            funcTaskReadyEmitter.fire(workspaceFolder);
+            taskInfo.childProcessId = await getWorkflowDebugProcessCandidates(taskInfo);
+            return taskInfo;
+          }
+        } catch (error) {
+          if (isTimeoutError(error)) {
+            // Timeout likely means localhost isn't ready yet, but we'll increase the timeout each time it fails just in case it's a slow computer that can't handle a request that fast
+            statusRequestTimeout *= 2;
+            context.telemetry.measurements.maxStatusTimeout = statusRequestTimeout;
+          } else {
+            // ignore
           }
         }
       }

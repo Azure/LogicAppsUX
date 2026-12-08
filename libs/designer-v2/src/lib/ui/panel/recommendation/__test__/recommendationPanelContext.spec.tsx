@@ -2,13 +2,14 @@
  * @vitest-environment jsdom
  */
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { IntlProvider } from 'react-intl';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RecommendationPanelContext } from '../recommendationPanelContext';
 import { SELECTION_STATES } from '../../../../core/state/panel/panelTypes';
+import { requestOperation, responseOperation } from '@microsoft/logic-apps-shared';
 
 // Mock the selectors
 vi.mock('../../../../core/state/panel/panelSelectors', () => ({
@@ -31,6 +32,11 @@ vi.mock('../../../../core/state/panel/panelSelectors', () => ({
 
 vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useHostOptions: vi.fn(() => ({ displayRuntimeInfo: true })),
+  useSharedNodeUi: vi.fn(() => false),
+}));
+
+vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
+  useIsWithinAgenticLoop: vi.fn(() => false),
 }));
 
 vi.mock('../../../../core/state/panel/panelSlice', () => ({
@@ -47,9 +53,10 @@ vi.mock('../../../../core/actions/bjsworkflow/add', () => ({
 }));
 
 vi.mock('../../../../core/queries/browse', () => ({
-  useAllConnectors: vi.fn(() => ({ data: [], isLoading: false })),
+  useAllConnectors: vi.fn(() => ({ data: [{ id: 'connectionProviders/request', properties: { displayName: 'Request' } }] })),
   useAllOperations: vi.fn(() => ({ data: [], isLoading: false })),
   useMcpServersQuery: vi.fn(() => ({ data: { data: [] }, isLoading: false })),
+  useOperationsByConnector: vi.fn(() => ({ data: [requestOperation, responseOperation], isLoading: false })),
 }));
 
 vi.mock('../hooks', () => ({
@@ -61,7 +68,11 @@ vi.mock('../searchView', () => ({
 }));
 
 vi.mock('../browse/browseView', () => ({
-  BrowseView: vi.fn(({ isTrigger }) => <div data-testid="browse-view">Browse View - Trigger: {String(isTrigger)}</div>),
+  BrowseView: vi.fn(({ isTrigger, searchTerm }) => (
+    <div data-testid="browse-view">
+      Browse View - Trigger: {String(isTrigger)} - Search: {searchTerm}
+    </div>
+  )),
 }));
 
 vi.mock('../browse/mcpToolWizard', () => ({
@@ -76,8 +87,14 @@ vi.mock('../customSwaggerSelection', () => ({
   CustomSwaggerSelection: vi.fn(() => <div data-testid="custom-swagger-selection">Custom Swagger Selection</div>),
 }));
 
-vi.mock('../details/connectorDetailsView', () => ({
-  ConnectorDetailsView: vi.fn(() => <div data-testid="connector-details-view">Connector Details View</div>),
+vi.mock('../details/operationsAccordion', () => ({
+  OperationsAccordion: ({ triggers, actions }: import('../details/operationsAccordion').OperationsAccordionProps) => (
+    <div>
+      {[...triggers, ...actions].map(({ id, title }) => (
+        <button key={id}>{title}</button>
+      ))}
+    </div>
+  ),
 }));
 
 vi.mock('@microsoft/designer-ui', async (importOriginal) => {
@@ -90,21 +107,25 @@ vi.mock('@microsoft/designer-ui', async (importOriginal) => {
       </div>
     )),
     XLargeText: vi.fn(({ text }) => <h2 data-testid="panel-heading">{text}</h2>),
+    FavoriteButton: () => null,
   };
 });
+
+const { mockGetActiveSearchOperations } = vi.hoisted(() => ({
+  mockGetActiveSearchOperations: vi.fn(() => Promise.resolve([])),
+}));
 
 vi.mock('@microsoft/logic-apps-shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@microsoft/logic-apps-shared')>();
   return {
     ...actual,
     SearchService: vi.fn(() => ({
-      getActiveSearchOperations: vi.fn(() => Promise.resolve([])),
+      getActiveSearchOperations: mockGetActiveSearchOperations,
     })),
     FavoriteContext: {
       Provider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
     },
     equals: vi.fn((a, b) => a?.toLowerCase() === b?.toLowerCase()),
-    requestOperation: { id: 'request', type: 'Request' },
   };
 });
 
@@ -117,7 +138,7 @@ import {
   useDiscoveryPanelSearchTerm,
   useMcpToolWizard,
 } from '../../../../core/state/panel/panelSelectors';
-import { selectOperationGroupId, selectBrowseCategory } from '../../../../core/state/panel/panelSlice';
+import { selectOperationGroupId, selectBrowseCategory, setDiscoverySearchTerm } from '../../../../core/state/panel/panelSlice';
 import { useAllOperations } from '../../../../core/queries/browse';
 
 const mockUseDiscoveryPanelIsAddingTrigger = vi.mocked(useDiscoveryPanelIsAddingTrigger);
@@ -129,6 +150,7 @@ const mockUseDiscoveryPanelSearchTerm = vi.mocked(useDiscoveryPanelSearchTerm);
 const mockUseMcpToolWizard = vi.mocked(useMcpToolWizard);
 const mockSelectOperationGroupId = vi.mocked(selectOperationGroupId);
 const mockSelectBrowseCategory = vi.mocked(selectBrowseCategory);
+const mockSetDiscoverySearchTerm = vi.mocked(setDiscoverySearchTerm);
 const mockUseAllOperations = vi.mocked(useAllOperations);
 
 const createTestStore = () =>
@@ -175,7 +197,9 @@ describe('RecommendationPanelContext', () => {
     mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue(null);
     mockUseDiscoveryPanelSelectionState.mockReturnValue(SELECTION_STATES.SEARCH);
     mockUseMcpToolWizard.mockReturnValue(null);
+    mockUseDiscoveryPanelSearchTerm.mockReturnValue('');
     mockUseAllOperations.mockReturnValue({ data: [], isLoading: false } as any);
+    mockGetActiveSearchOperations.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -301,6 +325,25 @@ describe('RecommendationPanelContext', () => {
       expect(screen.getByTestId('search-view').textContent).toContain('Search: http');
     });
 
+    test.each([
+      { isTrigger: true, searchTerm: 'request', showActions: false },
+      { isTrigger: true, searchTerm: '', showActions: true },
+      { isTrigger: false, searchTerm: 'request', showActions: true },
+    ])(
+      'shows connector actions only outside trigger search (trigger=$isTrigger, search="$searchTerm")',
+      ({ isTrigger, searchTerm, showActions }) => {
+        mockUseDiscoveryPanelIsAddingTrigger.mockReturnValue(isTrigger);
+        mockUseDiscoveryPanelSearchTerm.mockReturnValue(searchTerm);
+        mockUseDiscoveryPanelSelectedOperationGroupId.mockReturnValue('connectionProviders/request');
+        mockUseDiscoveryPanelSelectionState.mockReturnValue(SELECTION_STATES.DETAILS);
+
+        render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+
+        expect(screen.getByRole('button', { name: 'When an HTTP request is received' })).toBeDefined();
+        expect(screen.queryByRole('button', { name: 'Response' }) !== null).toBe(showActions);
+      }
+    );
+
     test('should render McpToolWizard when MCP wizard state is set', () => {
       mockUseMcpToolWizard.mockReturnValue({
         operation: {
@@ -336,15 +379,6 @@ describe('RecommendationPanelContext', () => {
       render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
 
       expect(screen.queryByTestId('search-header')).toBeNull();
-    });
-
-    test('should render ConnectorDetailsView when in DETAILS state with connector selected', () => {
-      mockUseDiscoveryPanelSelectionState.mockReturnValue(SELECTION_STATES.DETAILS);
-      mockUseDiscoveryPanelSelectedOperationGroupId.mockReturnValue('connector-123');
-
-      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
-
-      expect(screen.getByTestId('connector-details-view')).toBeDefined();
     });
 
     test('should render AzureResourceSelection when in AZURE_RESOURCE state', () => {
@@ -419,6 +453,82 @@ describe('RecommendationPanelContext', () => {
       const icon = screen.getByRole('presentation');
       expect(icon).toBeDefined();
       expect(icon.getAttribute('src')).toBe('https://example.com/icon.svg');
+    });
+  });
+
+  describe('MCP servers browse search', () => {
+    const mcpCategory = { key: 'mcpServers', title: 'MCP servers' };
+
+    test('should keep rendering BrowseView instead of SearchView while browsing MCP servers', () => {
+      mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue(mcpCategory);
+      mockUseDiscoveryPanelSearchTerm.mockReturnValue('github');
+
+      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+
+      expect(screen.queryByTestId('search-view')).toBeNull();
+      expect(screen.getByTestId('browse-view')).toBeDefined();
+    });
+
+    test('should pass the search term down to BrowseView', () => {
+      mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue(mcpCategory);
+      mockUseDiscoveryPanelSearchTerm.mockReturnValue('github');
+
+      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+
+      expect(screen.getByTestId('browse-view').textContent).toContain('Search: github');
+    });
+
+    test('should still render SearchView for other categories', () => {
+      mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue({ key: 'favorites', title: 'Favorites' });
+      mockUseDiscoveryPanelSearchTerm.mockReturnValue('github');
+
+      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+
+      expect(screen.getByTestId('search-view')).toBeDefined();
+    });
+
+    test('should clear the search term when navigating back out of the MCP servers category', () => {
+      mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue(mcpCategory);
+      mockUseDiscoveryPanelSearchTerm.mockReturnValue('github');
+
+      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+      fireEvent.click(screen.getByRole('button', { name: /return to search/i }));
+
+      expect(mockSelectBrowseCategory).toHaveBeenCalledWith(undefined);
+      expect(mockSetDiscoverySearchTerm).toHaveBeenCalledWith('');
+    });
+
+    test('should not clear the search term when navigating back out of other categories', () => {
+      mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue({ key: 'favorites', title: 'Favorites' });
+      mockUseDiscoveryPanelSearchTerm.mockReturnValue('github');
+
+      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+      fireEvent.click(screen.getByRole('button', { name: /return to search/i }));
+
+      expect(mockSetDiscoverySearchTerm).not.toHaveBeenCalled();
+    });
+
+    test('should not run a global active operation search for a scoped MCP search term', async () => {
+      // The active search only runs while the full operation list is still preloading.
+      mockUseAllOperations.mockReturnValue({ data: [], isLoading: true } as any);
+      mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue(mcpCategory);
+      mockUseDiscoveryPanelSearchTerm.mockReturnValue('github');
+
+      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      expect(mockGetActiveSearchOperations).not.toHaveBeenCalled();
+    });
+
+    test('should run a global active operation search for other categories', async () => {
+      mockUseAllOperations.mockReturnValue({ data: [], isLoading: true } as any);
+      mockUseDiscoveryPanelSelectedBrowseCategory.mockReturnValue({ key: 'favorites', title: 'Favorites' });
+      mockUseDiscoveryPanelSearchTerm.mockReturnValue('github');
+
+      render(<RecommendationPanelContext {...defaultProps} />, { wrapper: createWrapper() });
+
+      await waitFor(() => expect(mockGetActiveSearchOperations).toHaveBeenCalledWith('github'));
     });
   });
 });

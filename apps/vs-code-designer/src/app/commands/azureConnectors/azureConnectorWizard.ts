@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { ResourceGroupListStep } from '@microsoft/vscode-azext-azureutils';
-import { AzureWizard, AzureWizardExecuteStep, AzureWizardPromptStep, parseError } from '@microsoft/vscode-azext-utils';
+import { AzureWizard, AzureWizardExecuteStep, AzureWizardPromptStep } from '@microsoft/vscode-azext-utils';
 import type { IActionContext, IAzureQuickPickItem, IWizardOptions } from '@microsoft/vscode-azext-utils';
 import type { IProjectWizardContext } from '@microsoft/vscode-extension-logic-apps';
 import * as path from 'path';
@@ -25,7 +25,7 @@ export interface IAzureConnectorsContext extends IActionContext, IProjectWizardC
   credentials: any;
   subscriptionId: any;
   resourceGroup: any;
-  enabled: boolean;
+  enabled?: boolean;
   tenantId: any;
   environment: any;
   MSIenabled?: boolean;
@@ -56,13 +56,7 @@ class GetSubscriptionDetailsStep extends AzureWizardPromptStep<IAzureConnectorsC
       { label: localize('useConnectorsFromAzure', 'Use connectors from Azure'), data: 'yes' },
       { label: localize('skipConnectorsFromAzure', 'Skip for now'), data: 'no' },
     ];
-    const selectedAction = await context.ui.showQuickPick(picks, { placeHolder }).catch((error) => {
-      if (parseError(error).isUserCancelledError) {
-        return { data: 'no' };
-      }
-
-      throw error;
-    });
+    const selectedAction = await context.ui.showQuickPick(picks, { placeHolder });
 
     context.enabled = selectedAction.data === 'yes';
   }
@@ -114,7 +108,7 @@ class SaveAzureContext extends AzureWizardExecuteStep<IAzureConnectorsContext> {
 
     ext?.languageClient?.sendNotification('custom/updateApiConfig', {
       subscriptionId: subscriptionId,
-      resourceGroup: resourceGroup,
+      resourceGroup: resourceGroup?.name || '',
     });
 
     await addOrUpdateLocalAppSettings(context, this._projectPath, valuesToUpdateInSettings);

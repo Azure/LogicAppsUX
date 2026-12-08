@@ -5,6 +5,7 @@ import type { TitleChangeHandler } from './panelheadertitle';
 import { PanelHeaderTitle } from './panelheadertitle';
 import {
   Button,
+  makeStyles,
   Menu,
   MenuList,
   MenuPopover,
@@ -31,7 +32,7 @@ import {
 } from '@fluentui/react-icons';
 import { Icon } from '@fluentui/react/lib/Icon';
 import { isNullOrUndefined } from '@microsoft/logic-apps-shared';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 export const handleOnEscapeDown = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
@@ -41,6 +42,7 @@ export const handleOnEscapeDown = (e: React.KeyboardEvent<HTMLInputElement | HTM
 };
 
 export interface PanelHeaderProps {
+  enableNodeNavigation?: boolean;
   nodeData: PanelNodeData;
   headerItems: JSX.Element[];
   headerLocation: PanelLocation;
@@ -70,8 +72,15 @@ const OverflowIcon = bundleIcon(MoreVertical24Filled, MoreVertical24Regular);
 const ResubmitIcon = bundleIcon(ReplayFilled, ReplayRegular);
 const ChevronRightIcon = bundleIcon(ChevronRightFilled, ChevronRightRegular);
 
+const useStyles = makeStyles({
+  operationIcon: {
+    marginRight: '4px',
+    flexShrink: 0,
+  },
+});
+
 const CloseButton = (props: PanelHeaderProps & { nodeId: string }): JSX.Element => {
-  const { nodeId, onClose } = props;
+  const { nodeId, onClose, enableNodeNavigation = false } = props;
 
   const intl = useIntl();
 
@@ -84,13 +93,20 @@ const CloseButton = (props: PanelHeaderProps & { nodeId: string }): JSX.Element 
   });
   const buttonText = panelCloseTitle;
 
-  useEffect(() => {
-    if (!nodeId) {
+  // Default panel focus must precede an explicit canvas focus request.
+  useLayoutEffect(() => {
+    if (!nodeId || !enableNodeNavigation) {
       return;
     }
 
     menuButtonRef.current?.focus();
-  }, [nodeId]);
+  }, [nodeId, enableNodeNavigation]);
+
+  useEffect(() => {
+    if (nodeId && !enableNodeNavigation) {
+      menuButtonRef.current?.focus();
+    }
+  }, [nodeId, enableNodeNavigation]);
 
   const restoreFocusSourceAttribute = useRestoreFocusSource();
 
@@ -142,6 +158,7 @@ const OverflowButton = (props: PanelHeaderProps): JSX.Element => {
 };
 
 export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
+  const styles = useStyles();
   const {
     nodeData,
     suppressDefaultNodeSelectFunctionality,
@@ -162,7 +179,7 @@ export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
     customIcon,
   } = props;
 
-  const { comment, displayName: title, iconUri: cardIcon, isError, isLoading, nodeId } = nodeData;
+  const { comment, displayName: title, iconUri: cardIcon, isError, isLoading, nodeId, operationIcon } = nodeData;
 
   const intl = useIntl();
   const [isTriggerInfoDismissed, setIsTriggerInfoDismissed] = useState(false);
@@ -224,7 +241,8 @@ export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
     <>
       <div className="msla-panel-header" id={title}>
         <div className={'msla-panel-card-header'}>
-          {customIcon ?? iconComponent}
+          {customIcon ??
+            (!isLoading && !isError && operationIcon ? <span className={styles.operationIcon}>{operationIcon}</span> : iconComponent)}
           <div className={'msla-panel-card-title-container'}>
             <PanelHeaderTitle
               key={nodeId}

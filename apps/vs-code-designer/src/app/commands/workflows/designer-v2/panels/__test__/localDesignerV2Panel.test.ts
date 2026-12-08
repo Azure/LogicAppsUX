@@ -48,7 +48,7 @@ vi.mock('../../../../../utils/codeless/connection', () => ({
   getCustomCodeFromFiles: vi.fn().mockResolvedValue({}),
   getLogicAppProjectRoot: vi.fn().mockResolvedValue('/test/project'),
   getParametersFromFile: vi.fn().mockResolvedValue({}),
-  addConnectionData: vi.fn(),
+  addConnection: vi.fn(),
   getConnectionsAndSettingsToUpdate: vi.fn(),
   saveConnectionReferences: vi.fn(),
   getCustomCodeToUpdate: vi.fn(),
@@ -64,7 +64,7 @@ vi.mock('../../../../../utils/requestUtils', () => ({
 }));
 
 vi.mock('../../../../dataMapper/dataMapper', () => ({
-  createNewDataMapCmd: vi.fn(),
+  createDataMap: vi.fn(),
 }));
 
 vi.mock('../../../../../utils/codeless/parameter', () => ({
@@ -76,7 +76,7 @@ vi.mock('../../../../../utils/codeless/artifacts', () => ({
 }));
 
 vi.mock('../../../../../utils/bundleFeed', () => ({
-  getBundleVersionNumber: vi.fn().mockResolvedValue('1.0.0'),
+  getDesignTimeBundleVersion: vi.fn().mockResolvedValue('1.0.0'),
 }));
 
 vi.mock('../../../../../utils/appSettings/localSettings', () => ({
@@ -108,7 +108,7 @@ import { sendRequest } from '../../../../../utils/requestUtils';
 import { startDesignTimeApi } from '../../../../../utils/codeless/startDesignTimeApi';
 import { getLogicAppProjectRoot } from '../../../../../utils/codeless/connection';
 import { getWebViewHTML } from '../../../../../utils/codeless/getWebViewHTML';
-import { getBundleVersionNumber } from '../../../../../utils/bundleFeed';
+import { getDesignTimeBundleVersion } from '../../../../../utils/bundleFeed';
 import { getLocalSettingsJson } from '../../../../../utils/appSettings/localSettings';
 import { getArtifactsInLocalProject } from '../../../../../utils/codeless/artifacts';
 import { getAzureConnectorDetailsForLocalProject } from '../../../../azureConnectors/azureConnectorDetails';
@@ -134,7 +134,7 @@ describe('LocalDesignerV2Panel', () => {
     vi.mocked(getAzureConnectorDetailsForLocalProject).mockResolvedValue({ accessToken: 'token', enabled: false } as any);
     vi.mocked(getManualWorkflowsInLocalProject).mockResolvedValue({} as any);
     vi.mocked(getArtifactsInLocalProject).mockResolvedValue({ maps: {}, schemas: [] } as any);
-    vi.mocked(getBundleVersionNumber).mockResolvedValue('1.0.0');
+    vi.mocked(getDesignTimeBundleVersion).mockResolvedValue('1.0.0');
     vi.mocked(getWebViewHTML).mockResolvedValue('<html></html>');
     vi.mocked(startDesignTimeApi).mockResolvedValue(undefined);
     vi.mocked(axios.get).mockResolvedValue({ data: { properties: { manifest: {} } } });
@@ -200,7 +200,7 @@ describe('LocalDesignerV2Panel', () => {
       const instance = new LocalDesignerV2Panel(mockContext, mockUri);
       await instance.create();
 
-      expect(startDesignTimeApi).toHaveBeenCalledWith('/test/project');
+      expect(startDesignTimeApi).toHaveBeenCalledWith(expect.any(Object), '/test/project');
       expect((instance as any).panel.webview.html).toBe('<html></html>');
     });
 
@@ -281,7 +281,7 @@ describe('LocalDesignerV2Panel', () => {
         definition: { actions: {} },
       });
 
-      expect(createUnitTestFromRun).toHaveBeenCalledWith(expect.anything(), 'test-run-id', { actions: {} });
+      expect(createUnitTestFromRun).toHaveBeenCalledWith(expect.any(Object), expect.anything(), 'test-run-id', { actions: {} });
     });
 
     it('clears previous interval on repeated initialize', async () => {

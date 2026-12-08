@@ -1,203 +1,263 @@
-import { describe, it, expect } from 'vitest';
-import { ProjectType, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
-import { getLocalSettingsSchema } from '../localSettings';
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Use the real fs-extra implementation so we can verify actual local.settings.json writes on disk,
+// overriding the lightweight fs-extra mock installed by the global test-setup.ts.
+vi.unmock('fs-extra');
+
+const encryptionMockState = vi.hoisted(() => ({ decryptCallCount: 0, encryptCallCount: 0 }));
+vi.mock('../../../commands/appSettings/decryptLocalSettings', () => ({
+  decryptLocalSettings: vi.fn(async (uri) => {
+    const fse = await import('fs-extra');
+    const settings = await fse.readJson(uri.fsPath);
+    encryptionMockState.decryptCallCount += 1;
+    settings.IsEncrypted = false;
+    await fse.writeJson(uri.fsPath, settings);
+  }),
+}));
+vi.mock('../../../commands/appSettings/encryptLocalSettings', () => ({
+  encryptLocalSettings: vi.fn(async (uri) => {
+    const fse = await import('fs-extra');
+    const settings = await fse.readJson(uri.fsPath);
+    encryptionMockState.encryptCallCount += 1;
+    settings.IsEncrypted = true;
+    await fse.writeJson(uri.fsPath, settings);
+  }),
+}));
+
+import * as fse from 'fs-extra';
+import * as path from 'path';
+import { DialogResponses } from '@microsoft/vscode-azext-utils';
+import { MismatchBehavior, ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
 import {
-  ProjectDirectoryPathKey,
-  appKindSetting,
-  azureStorageTypeSetting,
-  azureWebJobsFeatureFlagsKey,
-  azureWebJobsSecretStorageTypeKey,
-  azureWebJobsStorageKey,
-  functionsInprocNet8Enabled,
-  functionsInprocNet8EnabledTrue,
-  localEmulatorConnectionString,
-  logicAppKind,
-  multiLanguageWorkerSetting,
-  workerRuntimeKey,
-  workflowCodefulEnabledKey,
-} from '../../../../constants';
+  addCustomCodeDotNetVersionSetting,
+  getAzureWebJobsStorage,
+  getLocalSettingsJson,
+  removeAppKindFromLocalSettings,
+  setLocalAppSetting,
+} from '../localSettings';
 
-describe('utils/appSettings', () => {
-  // getLocalSettingsSchema is the single source of truth for both local.settings.json files this
-  // extension generates: the project-root (runtime) file (isDesignTime=false) and the
-  // workflow-designtime/ folder file (isDesignTime=true). It is shared by fresh project creation
-  // (CreateLogicAppWorkspace.createLocalConfigurationFiles), the design-time API startup, and
-  // regeneration of source-controlled clones (validateProjectArtifacts), so these characterization
-  // tests lock the exact content and key order per (isDesignTime x ProjectType) so those paths
-  // cannot drift apart.
-  describe('getLocalSettingsSchema', () => {
-    const projectPath = 'path/to/project';
+describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
+  let tempDir: string;
+  let projectPath: string;
+  let mockContext: any;
 
-    it('Should have IsEncrypted property and Values property have basic schema', () => {
-      const settings = getLocalSettingsSchema(true);
-      expect(settings).toHaveProperty('IsEncrypted', false);
-      expect(settings).toHaveProperty('Values');
-      expect(settings['Values']).toHaveProperty(appKindSetting);
-      expect(settings['Values']).toHaveProperty(workerRuntimeKey);
+  beforeEach(async () => {
+    encryptionMockState.decryptCallCount = 0;
+    encryptionMockState.encryptCallCount = 0;
+    const tmpBase = process.env.TEMP || process.env.TMP || process.cwd();
+    tempDir = await fse.mkdtemp(path.join(tmpBase, 'logic-apps-localsettings-test-'));
+    projectPath = path.join(tempDir, 'TestLogicApp');
+    await fse.ensureDir(projectPath);
+    mockContext = {
+      telemetry: { properties: {} },
+      errorHandling: {},
+      ui: { showWarningMessage: vi.fn() },
+    } as any;
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await fse.remove(tempDir);
+  });
+
+  const writeExistingLocalSettings = async (values: Record<string, string>, isEncrypted = false) => {
+    await fse.writeJson(path.join(projectPath, 'local.settings.json'), {
+      IsEncrypted: isEncrypted,
+      Values: values,
+    });
+  };
+
+  const readLocalSettings = async () => fse.readJson(path.join(projectPath, 'local.settings.json'));
+
+  describe('positive cases', () => {
+    it('writes LOGIC_APPS_CUSTOMCODE_DOTNETVERSION="net8" for customCode + Net8', async () => {
+      await writeExistingLocalSettings({ AzureWebJobsStorage: 'UseDevelopmentStorage=true' });
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, TargetFramework.Net8);
+
+      const localSettings = await readLocalSettings();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net8');
     });
 
-    it('Should not have ProjectDirectoryPath when project path param is not sent', () => {
-      const settings = getLocalSettingsSchema(true);
-      expect(settings).not.toHaveProperty(ProjectDirectoryPathKey);
+    it('writes LOGIC_APPS_CUSTOMCODE_DOTNETVERSION="net10.0" for customCode + Net10', async () => {
+      await writeExistingLocalSettings({ AzureWebJobsStorage: 'UseDevelopmentStorage=true' });
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, TargetFramework.Net10);
+
+      const localSettings = await readLocalSettings();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
 
-    it('Should have the AzureWebJobsSecretStorageType when is design time localsettings and have ProjectDirectoryPath property when sent', () => {
-      const settings = getLocalSettingsSchema(true, projectPath);
-      expect(settings['Values']).toHaveProperty(azureWebJobsSecretStorageTypeKey, azureStorageTypeSetting);
-      expect(settings['Values']).toHaveProperty(ProjectDirectoryPathKey, projectPath);
+    it('preserves unrelated existing app settings (merge behavior via addOrUpdateLocalAppSettings)', async () => {
+      await writeExistingLocalSettings({
+        AzureWebJobsStorage: 'UseDevelopmentStorage=true',
+        FUNCTIONS_WORKER_RUNTIME: 'node',
+        MyCustomSetting: 'someValue',
+      });
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, TargetFramework.Net8);
+
+      const localSettings = await readLocalSettings();
+      expect(localSettings.Values.AzureWebJobsStorage).toBe('UseDevelopmentStorage=true');
+      expect(localSettings.Values.FUNCTIONS_WORKER_RUNTIME).toBe('node');
+      expect(localSettings.Values.MyCustomSetting).toBe('someValue');
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net8');
     });
 
-    it('Should run the design time host in-process .NET 8 (dotnet worker runtime + inproc flag)', () => {
-      const settings = getLocalSettingsSchema(true, projectPath);
-      expect(settings['Values']).toHaveProperty(workerRuntimeKey, WorkerRuntime.Dotnet);
-      expect(settings['Values']).toHaveProperty(functionsInprocNet8Enabled, functionsInprocNet8EnabledTrue);
+    it('overwrites a stale LOGIC_APPS_CUSTOMCODE_DOTNETVERSION value when the target framework changes', async () => {
+      await writeExistingLocalSettings({ LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net8' });
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, TargetFramework.Net10);
+
+      const localSettings = await readLocalSettings();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
 
-    it('Should have the AzureWebJobsStorage when is not design time localsettings and have ProjectDirectoryPath property when sent', () => {
-      const settings = getLocalSettingsSchema(false, projectPath);
-      expect(settings['Values']).toHaveProperty(azureWebJobsStorageKey, localEmulatorConnectionString);
-      expect(settings['Values']).toHaveProperty(ProjectDirectoryPathKey, projectPath);
+    it('writes to the authoritative projectPath and not any derived path', async () => {
+      await writeExistingLocalSettings({});
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, TargetFramework.Net8);
+
+      // The setting must land in <projectPath>/local.settings.json exactly.
+      expect(await fse.pathExists(path.join(projectPath, 'local.settings.json'))).toBe(true);
+      // No local.settings.json should have been created in a sibling/derived "Functions" folder.
+      expect(await fse.pathExists(path.join(tempDir, 'Functions', 'local.settings.json'))).toBe(false);
+      expect(await fse.pathExists(path.join(tempDir, 'local.settings.json'))).toBe(false);
     });
 
-    // Characterization tests: lock the exact content of every local.settings.json this
-    // extension generates, for every logic-app content axis. The content varies by
-    // (isDesignTime x ProjectType).
-    //
-    // Expected values are expressed via the shared constants (the same named keys/values the rest of
-    // the codebase uses) rather than magic strings. The assertions still reconstruct the full
-    // expected object explicitly and deep-equal it, so a structural regression (a setting added,
-    // dropped, or moved to the wrong branch) is caught.
-    describe('expected root content by logic app type', () => {
-      const baseRootValues = {
-        [azureWebJobsStorageKey]: localEmulatorConnectionString,
-        [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
-        [workerRuntimeKey]: WorkerRuntime.Dotnet,
-        [appKindSetting]: logicAppKind,
-        [ProjectDirectoryPathKey]: projectPath,
-      };
+    it('re-encrypts an existing encrypted local.settings.json after merging the custom-code version', async () => {
+      await writeExistingLocalSettings({ ExistingSecret: 'encrypted-value' }, true);
 
-      it('logicApp: 5 base keys, no feature or codeful flags', () => {
-        expect(getLocalSettingsSchema(false, projectPath, ProjectType.logicApp)).toEqual({
-          IsEncrypted: false,
-          Values: { ...baseRootValues },
-        });
-      });
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, TargetFramework.Net10);
 
-      it('customCode: adds the multi-language worker feature flag', () => {
-        expect(getLocalSettingsSchema(false, projectPath, ProjectType.customCode)).toEqual({
-          IsEncrypted: false,
-          Values: {
-            ...baseRootValues,
-            [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-          },
-        });
-      });
+      const localSettings = await readLocalSettings();
+      expect(localSettings.IsEncrypted).toBe(true);
+      expect(localSettings.Values.ExistingSecret).toBe('encrypted-value');
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+      expect(encryptionMockState.decryptCallCount).toBe(1);
+      expect(encryptionMockState.encryptCallCount).toBe(1);
+    });
+  });
 
-      it('rulesEngine: adds the multi-language worker feature flag', () => {
-        expect(getLocalSettingsSchema(false, projectPath, ProjectType.rulesEngine)).toEqual({
-          IsEncrypted: false,
-          Values: {
-            ...baseRootValues,
-            [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-          },
-        });
-      });
+  describe('negative cases (no-op, must not modify local.settings.json)', () => {
+    it.each([
+      [ProjectType.rulesEngine, TargetFramework.Net10],
+      [ProjectType.rulesEngine, undefined],
+      [ProjectType.logicApp, TargetFramework.Net10],
+      [ProjectType.codeful, TargetFramework.Net10],
+      [ProjectType.customCode, TargetFramework.NetFx],
+      [ProjectType.customCode, undefined],
+      [undefined, TargetFramework.Net10],
+    ])('does not alter excluded project type=%s framework=%s', async (projectType, targetFramework) => {
+      await writeExistingLocalSettings({ Existing: 'keep-me' }, true);
+      const settingsPath = path.join(projectPath, 'local.settings.json');
+      const before = await fse.readFile(settingsPath, 'utf8');
 
-      it('codeful: adds the feature flag and WORKFLOW_CODEFUL_ENABLED (and no extension bundle id)', () => {
-        const settings = getLocalSettingsSchema(false, projectPath, ProjectType.codeful);
-        expect(settings).toEqual({
-          IsEncrypted: false,
-          Values: {
-            ...baseRootValues,
-            [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
-            [workflowCodefulEnabledKey]: 'true',
-          },
-        });
-        expect(settings.Values).not.toHaveProperty('AzureFunctionsJobHost__extensionBundle__id');
-      });
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, projectType, targetFramework);
 
-      it('omits ProjectDirectoryPath when no project path is supplied (root, codeless)', () => {
-        expect(getLocalSettingsSchema(false)).toEqual({
-          IsEncrypted: false,
-          Values: {
-            [azureWebJobsStorageKey]: localEmulatorConnectionString,
-            [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
-            [workerRuntimeKey]: WorkerRuntime.Dotnet,
-            [appKindSetting]: logicAppKind,
-          },
-        });
-      });
+      expect(await fse.readFile(settingsPath, 'utf8')).toBe(before);
+      expect(encryptionMockState.decryptCallCount).toBe(0);
+      expect(encryptionMockState.encryptCallCount).toBe(0);
     });
 
-    describe('expected design-time content by logic app type', () => {
-      it('design-time local.settings.json (codeless / Standard in-process .NET 8)', () => {
-        expect(getLocalSettingsSchema(true, projectPath, ProjectType.logicApp)).toEqual({
-          IsEncrypted: false,
-          Values: {
-            [appKindSetting]: logicAppKind,
-            [ProjectDirectoryPathKey]: projectPath,
-            [workerRuntimeKey]: WorkerRuntime.Dotnet,
-            [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
-            [azureWebJobsSecretStorageTypeKey]: azureStorageTypeSetting,
-          },
-        });
-      });
+    it('does not add the setting for customCode + NetFx (net472)', async () => {
+      await writeExistingLocalSettings({});
 
-      it('design-time local.settings.json (codeful / .NET8) adds WORKFLOW_CODEFUL_ENABLED but no feature flag', () => {
-        expect(getLocalSettingsSchema(true, projectPath, ProjectType.codeful)).toEqual({
-          IsEncrypted: false,
-          Values: {
-            [appKindSetting]: logicAppKind,
-            [ProjectDirectoryPathKey]: projectPath,
-            [workerRuntimeKey]: WorkerRuntime.Dotnet,
-            [functionsInprocNet8Enabled]: functionsInprocNet8EnabledTrue,
-            [azureWebJobsSecretStorageTypeKey]: azureStorageTypeSetting,
-            [workflowCodefulEnabledKey]: 'true',
-          },
-        });
-      });
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, TargetFramework.NetFx);
 
-      it('design-time local.settings.json (Node-worker fallback) uses the Node runtime without the in-process .NET 8 flag', () => {
-        expect(getLocalSettingsSchema(true, projectPath, ProjectType.logicApp, true)).toEqual({
-          IsEncrypted: false,
-          Values: {
-            [appKindSetting]: logicAppKind,
-            [ProjectDirectoryPathKey]: projectPath,
-            [workerRuntimeKey]: WorkerRuntime.Node,
-            [azureWebJobsSecretStorageTypeKey]: azureStorageTypeSetting,
-          },
-        });
+      const localSettings = await readLocalSettings();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+    });
+
+    it('does not add the setting when targetFramework is undefined', async () => {
+      await writeExistingLocalSettings({});
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.customCode, undefined);
+
+      const localSettings = await readLocalSettings();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+    });
+
+    it('does not add the setting when projectType is undefined', async () => {
+      await writeExistingLocalSettings({});
+
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, undefined, TargetFramework.Net8);
+
+      const localSettings = await readLocalSettings();
+      expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
+    });
+
+    it('does not create a local.settings.json file at all when it did not previously exist and inputs are a no-op', async () => {
+      // No pre-existing local.settings.json for this case.
+      await addCustomCodeDotNetVersionSetting(mockContext, projectPath, ProjectType.rulesEngine, TargetFramework.Net8);
+
+      expect(await fse.pathExists(path.join(projectPath, 'local.settings.json'))).toBe(false);
+    });
+  });
+
+  describe('shared local settings utilities', () => {
+    it('reads and restores an encrypted settings file', async () => {
+      await writeExistingLocalSettings({ Existing: 'value' }, true);
+
+      const settings = await getLocalSettingsJson(mockContext, projectPath);
+
+      expect(settings.Values).toEqual({ Existing: 'value' });
+      expect(encryptionMockState.decryptCallCount).toBe(1);
+      expect(encryptionMockState.encryptCallCount).toBe(1);
+      expect((await readLocalSettings()).IsEncrypted).toBe(true);
+    });
+
+    it('sets a new local app setting', async () => {
+      await writeExistingLocalSettings({ Existing: 'keep-me' });
+
+      await setLocalAppSetting(mockContext, projectPath, 'NewSetting', 'new-value');
+
+      expect((await readLocalSettings()).Values).toEqual({
+        Existing: 'keep-me',
+        NewSetting: 'new-value',
       });
     });
 
-    // Key ORDER regression: toEqual ignores property order, but writeFormattedJson serializes in
-    // insertion order, so the on-disk key order matters. The regenerated root local.settings.json
-    // must be key-for-key identical to a freshly created project (CreateLogicAppWorkspace), so these
-    // pin the exact order rather than just the set of keys.
-    describe('root key order matches the creation path', () => {
-      it('orders keys like CreateLogicAppWorkspace (codeless)', () => {
-        const keys = Object.keys(getLocalSettingsSchema(false, projectPath, ProjectType.logicApp).Values);
-        expect(keys).toEqual([
-          azureWebJobsStorageKey,
-          functionsInprocNet8Enabled,
-          workerRuntimeKey,
-          appKindSetting,
-          ProjectDirectoryPathKey,
-        ]);
-      });
+    it('preserves an existing setting when mismatch behavior is DontChange', async () => {
+      await writeExistingLocalSettings({ Existing: 'original' });
 
-      it('orders keys deterministically for codeful (base keys, then feature flag, then codeful flag)', () => {
-        const keys = Object.keys(getLocalSettingsSchema(false, projectPath, ProjectType.codeful).Values);
-        expect(keys).toEqual([
-          azureWebJobsStorageKey,
-          functionsInprocNet8Enabled,
-          workerRuntimeKey,
-          appKindSetting,
-          ProjectDirectoryPathKey,
-          azureWebJobsFeatureFlagsKey,
-          workflowCodefulEnabledKey,
-        ]);
-      });
+      await setLocalAppSetting(mockContext, projectPath, 'Existing', 'replacement', MismatchBehavior.DontChange);
+
+      expect((await readLocalSettings()).Values.Existing).toBe('original');
+    });
+
+    it('prompts before replacing an existing setting', async () => {
+      await writeExistingLocalSettings({ Existing: 'original' });
+      vi.mocked(mockContext.ui.showWarningMessage).mockResolvedValue(DialogResponses.yes);
+
+      await setLocalAppSetting(mockContext, projectPath, 'Existing', 'replacement');
+
+      expect(mockContext.ui.showWarningMessage).toHaveBeenCalled();
+      expect((await readLocalSettings()).Values.Existing).toBe('replacement');
+    });
+
+    it('returns AzureWebJobsStorage from the environment before reading the file', async () => {
+      vi.stubEnv('AzureWebJobsStorage', 'environment-storage');
+
+      expect(await getAzureWebJobsStorage(mockContext, projectPath)).toBe('environment-storage');
+    });
+
+    it('returns AzureWebJobsStorage from local.settings.json', async () => {
+      await writeExistingLocalSettings({ AzureWebJobsStorage: 'file-storage' });
+
+      expect(await getAzureWebJobsStorage(mockContext, projectPath)).toBe('file-storage');
+    });
+
+    it('removes APP_KIND while preserving other settings', async () => {
+      await writeExistingLocalSettings({ APP_KIND: 'workflowapp', Existing: 'keep-me' });
+
+      await removeAppKindFromLocalSettings(projectPath, mockContext);
+
+      expect((await readLocalSettings()).Values).toEqual({ Existing: 'keep-me' });
     });
   });
 });

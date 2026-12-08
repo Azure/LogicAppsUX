@@ -1,7 +1,13 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useScopeFailedRepetitions, useAgentActionsRepetition, parseFailedRepetitions } from '../runs';
+import {
+  useScopeFailedRepetitions,
+  useAgentActionsRepetition,
+  useConditionOutputs,
+  parseFailedRepetitions,
+  runsQueriesKeys,
+} from '../runs';
 import { RunService, InitRunService } from '@microsoft/logic-apps-shared';
 import constants from '../../../common/constants';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
@@ -35,6 +41,7 @@ describe('runs queries', () => {
       getMoreScopeRepetitions: vi.fn(),
       getAgentActionsRepetition: vi.fn(),
       getMoreAgentActionsRepetition: vi.fn(),
+      getActionLinks: vi.fn(),
     };
 
     vi.mocked(RunService).mockReturnValue(mockRunService);
@@ -47,6 +54,49 @@ describe('runs queries', () => {
 
   const createWrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient }, children);
+
+  test('loads only linked condition outputs and keeps different repetitions isolated', async () => {
+    const outputsLink = { uri: 'fixture-condition-outputs', contentSize: 32 };
+    const runData = { outputsLink, correlation: null, startTime: 'start', endTime: 'end' };
+    mockRunService.getActionLinks.mockResolvedValueOnce({ outputs: { expressionResult: true } });
+    const { result, rerender } = renderHook(({ repetition }) => useConditionOutputs('Condition', 'run', repetition, runData, true), {
+      initialProps: { repetition: '000000' },
+      wrapper: createWrapper,
+    });
+    await waitFor(() => expect(result.current).toEqual({ expressionResult: true }));
+    expect(mockRunService.getActionLinks).toHaveBeenCalledWith({ outputsLink }, 'Condition');
+
+    mockRunService.getActionLinks.mockResolvedValueOnce({ outputs: { expressionResult: false } });
+    rerender({ repetition: '000001' });
+    expect(result.current).toBeUndefined();
+    await waitFor(() => expect(result.current).toEqual({ expressionResult: false }));
+  });
+
+  test('refetches and clears stale condition outputs when loopPayloadRevision changes with identical tracking metadata', async () => {
+    const baseRun = { correlation: { actionTrackingId: 'same-id' }, startTime: 'start', endTime: 'end' };
+    mockRunService.getActionLinks.mockResolvedValueOnce({ outputs: { expressionResult: true } });
+    const { result, rerender } = renderHook(
+      ({ uri, rev }) => useConditionOutputs('Condition', 'run', '000000', { ...baseRun, outputsLink: { uri, contentSize: 16 } }, true, rev),
+      { initialProps: { uri: 'link-v1', rev: 'rev-1' }, wrapper: createWrapper }
+    );
+    await waitFor(() => expect(result.current).toEqual({ expressionResult: true }));
+
+    mockRunService.getActionLinks.mockResolvedValueOnce({ outputs: { expressionResult: false } });
+    rerender({ uri: 'link-v2', rev: 'rev-2' });
+    expect(result.current).toBeUndefined();
+    await waitFor(() => expect(result.current).toEqual({ expressionResult: false }));
+  });
+
+  test('does not request secured condition outputs', () => {
+    const outputsLink = { uri: 'fixture-condition-outputs', contentSize: 32, secureData: { properties: ['outputs'] } };
+    const { result } = renderHook(
+      () =>
+        useConditionOutputs('Condition', 'run', undefined, { outputsLink, correlation: null, startTime: 'start', endTime: 'end' }, true),
+      { wrapper: createWrapper }
+    );
+    expect(result.current).toBeUndefined();
+    expect(mockRunService.getActionLinks).not.toHaveBeenCalled();
+  });
 
   describe('useScopeFailedRepetitions', () => {
     const mockFailedRepetitions: LogicAppsV2.RunRepetition[] = [
@@ -121,6 +171,50 @@ describe('runs queries', () => {
       expect(result.current.data).toEqual([0, 2]);
     });
 
+    test('selects failures for the current parent iteration without refetching or changing the legacy result', async () => {
+      const failure = (parentIndex: number | undefined, childIndex: number) => ({
+        ...mockFailedRepetitions[0],
+        properties: {
+          ...mockFailedRepetitions[0].properties,
+          repetitionIndexes: [
+            ...(parentIndex === undefined ? [] : [{ scopeName: 'parent', itemIndex: parentIndex }]),
+            { scopeName: 'testScope', itemIndex: childIndex },
+          ],
+        },
+      });
+      mockRunService.getScopeRepetitions.mockResolvedValue({
+        value: [failure(0, 1), failure(1, 3), failure(undefined, 4)],
+      });
+
+      const { result, rerender } = renderHook(
+        ({ parentIndex }) => ({
+          shared: useScopeFailedRepetitions(constants.NODE.TYPE.FOREACH, 'testScope', 'runId123', { parent: parentIndex }),
+          legacy: useScopeFailedRepetitions(constants.NODE.TYPE.FOREACH, 'testScope', 'runId123'),
+        }),
+        { initialProps: { parentIndex: 0 }, wrapper: createWrapper }
+      );
+
+      await waitFor(() => expect(result.current.shared.data).toEqual([1]));
+      expect(result.current.legacy.data).toEqual([1, 3, 4]);
+      rerender({ parentIndex: 1 });
+      expect(result.current.shared.data).toEqual([3]);
+      expect(result.current.legacy.data).toEqual([1, 3, 4]);
+      expect(mockRunService.getScopeRepetitions).toHaveBeenCalledTimes(1);
+    });
+
+    test('does not interpret previously cached flattened indices as coordinates', async () => {
+      queryClient.setQueryData([runsQueriesKeys.useScopeFailedRepetitions, { nodeId: 'testScope', runId: 'runId123' }], [99]);
+      mockRunService.getScopeRepetitions.mockResolvedValue({ value: mockFailedRepetitions });
+
+      const { result } = renderHook(() => useScopeFailedRepetitions(constants.NODE.TYPE.FOREACH, 'testScope', 'runId123'), {
+        wrapper: createWrapper,
+      });
+
+      expect(result.current.data).toBeUndefined();
+      await waitFor(() => expect(result.current.data).toEqual([0, 2]));
+      expect(mockRunService.getScopeRepetitions).toHaveBeenCalledTimes(1);
+    });
+
     test('should handle errors and return empty array', async () => {
       mockRunService.getScopeRepetitions.mockRejectedValue(new Error('API Error'));
 
@@ -139,6 +233,12 @@ describe('runs queries', () => {
       renderHook(() => useScopeFailedRepetitions('Action', 'testScope', 'runId123'), { wrapper: createWrapper });
 
       // Query should be disabled and not make service calls
+      expect(mockRunService.getScopeRepetitions).not.toHaveBeenCalled();
+    });
+
+    test('should be disabled when runId is undefined', () => {
+      renderHook(() => useScopeFailedRepetitions(constants.NODE.TYPE.FOREACH, 'testScope', undefined), { wrapper: createWrapper });
+
       expect(mockRunService.getScopeRepetitions).not.toHaveBeenCalled();
     });
   });
@@ -310,6 +410,29 @@ describe('runs queries', () => {
 
       const result = parseFailedRepetitions(mockRepetitions, 'testScope');
       expect(result).toEqual([0, 1, 2]);
+    });
+
+    test('requires every selected parent coordinate before returning a nested failure', () => {
+      const repetition = (indexes: { scopeName: string; itemIndex: number }[]) => ({
+        id: 'rep',
+        properties: {
+          repetitionIndexes: indexes,
+          status: 'Failed',
+          startTime: '2023-01-01T00:00:00Z',
+          endTime: '2023-01-01T00:01:00Z',
+        },
+      });
+      const inner = (itemIndex: number) => ({ scopeName: 'inner', itemIndex });
+      const outer = (itemIndex: number) => ({ scopeName: 'outer', itemIndex });
+      const middle = (itemIndex: number) => ({ scopeName: 'middle', itemIndex });
+      const failures = [
+        repetition([outer(0), middle(1), inner(4)]),
+        repetition([outer(1), middle(1), inner(2)]),
+        repetition([outer(0), middle(2), inner(3)]),
+        repetition([outer(0), inner(0)]),
+      ];
+
+      expect(parseFailedRepetitions(failures, 'inner', { outer: 0, middle: 1 })).toEqual([4]);
     });
 
     test('should handle missing repetitionIndexes', () => {

@@ -7,11 +7,33 @@ import { useState, useCallback, useEffect } from 'react';
 import { useCreateWorkspaceStyles } from '../createWorkspaceStyles';
 import type { RootState } from '../../../state/store';
 import type { CreateWorkspaceState } from '../../../state/createWorkspaceSlice';
-import { setLogicAppType, setLogicAppName, setTargetFramework } from '../../../state/createWorkspaceSlice';
+import { setLogicAppType, setLogicAppName, setTargetFramework, setWorkflowType } from '../../../state/createWorkspaceSlice';
 import { useIntlMessages, workspaceMessages } from '../../../intl';
 import { useSelector, useDispatch } from 'react-redux';
-import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import { nameValidation } from '../utils/validation';
+
+const codelessToCodefulWorkflowType: Readonly<Record<string, WorkflowType>> = {
+  [WorkflowType.stateful]: WorkflowType.statefulCodeful,
+  [WorkflowType.stateless]: WorkflowType.statelessCodeful,
+  [WorkflowType.agentic]: WorkflowType.agenticCodeful,
+  [WorkflowType.agent]: WorkflowType.agentCodeful,
+};
+
+const codefulToCodelessWorkflowType: Readonly<Record<string, WorkflowType>> = {
+  [WorkflowType.statefulCodeful]: WorkflowType.stateful,
+  [WorkflowType.statelessCodeful]: WorkflowType.stateless,
+  [WorkflowType.agenticCodeful]: WorkflowType.agentic,
+  [WorkflowType.agentCodeful]: WorkflowType.agent,
+};
+
+export function translateWorkflowType(workflowType: string, projectType: string): string {
+  const workflowTypeTranslations = projectType === ProjectType.codeful ? codelessToCodefulWorkflowType : codefulToCodelessWorkflowType;
+
+  return Object.prototype.hasOwnProperty.call(workflowTypeTranslations, workflowType)
+    ? workflowTypeTranslations[workflowType]
+    : workflowType;
+}
 
 export const LogicAppTypeStep: React.FC = () => {
   const dispatch = useDispatch();
@@ -29,15 +51,21 @@ export const LogicAppTypeStep: React.FC = () => {
     existingFolders,
     flowType,
     separator,
+    isAddCustomCodeFlow,
+    workflowType,
   } = createWorkspaceState;
 
-  const shouldShowLogicAppSection = flowType === 'createWorkspace' || flowType === 'createLogicApp';
+  const shouldShowLogicAppSection = !isAddCustomCodeFlow && (flowType === 'createWorkspace' || flowType === 'createLogicApp');
 
   // Validation state
   const [logicAppNameError, setLogicAppNameError] = useState<string | undefined>(undefined);
 
   const handleLogicAppTypeChange = (_event: React.FormEvent<HTMLDivElement>, data: { value: string }) => {
     dispatch(setLogicAppType(data.value));
+    const translatedWorkflowType = translateWorkflowType(workflowType, data.value);
+    if (translatedWorkflowType !== workflowType) {
+      dispatch(setWorkflowType(translatedWorkflowType));
+    }
     if (data.value === 'rulesEngine') {
       dispatch(setTargetFramework('net472'));
     }
@@ -139,6 +167,7 @@ export const LogicAppTypeStep: React.FC = () => {
               placeholder={intlText.ENTER_LOGIC_APP_NAME}
               className={styles.inputControl}
               freeform
+              disabled={isAddCustomCodeFlow}
             >
               {logicAppsWithoutCustomCode.map((app: { label: string }) => (
                 <Option key={app.label} value={app.label}>
@@ -152,6 +181,7 @@ export const LogicAppTypeStep: React.FC = () => {
               onChange={handleLogicAppNameChange}
               placeholder={intlText.ENTER_LOGIC_APP_NAME}
               className={styles.inputControl}
+              disabled={isAddCustomCodeFlow}
             />
           )}
           {logicAppName && workspaceName && workspaceProjectPath.fsPath && (

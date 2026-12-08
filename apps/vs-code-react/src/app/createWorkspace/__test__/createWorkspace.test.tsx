@@ -4,7 +4,7 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { Provider } from 'react-redux';
 import { configureStore, type AnyAction } from '@reduxjs/toolkit';
 import { createWorkspaceSlice, type CreateWorkspaceState } from '../../../state/createWorkspaceSlice';
-import { ExtensionCommand, ProjectType } from '@microsoft/vscode-extension-logic-apps';
+import { ExtensionCommand, ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
 
 const { mockPostMessage } = vi.hoisted(() => {
   return { mockPostMessage: vi.fn() };
@@ -78,6 +78,9 @@ const createDefaultState = (overrides: Partial<CreateWorkspaceState> = {}): Crea
     platform: null,
     isDevContainerProject: false,
     availableProjects: [],
+    isAddCustomCodeFlow: false,
+    workspaceRootFolder: '',
+    currentFolderPath: '',
     ...overrides,
   };
 };
@@ -136,8 +139,8 @@ describe('CreateWorkspace', () => {
       expect(screen.getByTestId('package-setup-step')).toBeInTheDocument();
     });
 
-    it('should render WorkspaceNameStep for convertToWorkspace flow at step 0', () => {
-      const store = createTestStore({ flowType: 'convertToWorkspace', currentStep: 0 });
+    it('should render WorkspaceNameStep for ensureWorkspace flow at step 0', () => {
+      const store = createTestStore({ flowType: 'ensureWorkspace', currentStep: 0 });
       render(
         <Provider store={store}>
           <CreateWorkspaceStructure />
@@ -323,10 +326,10 @@ describe('CreateWorkspace', () => {
       expect(nextButton).not.toBeDisabled();
     });
 
-    it('should enable Next for convertToWorkspace with just workspace path and name', () => {
+    it('should enable Next for ensureWorkspace with just workspace path and name', () => {
       renderWithStore(
         {
-          flowType: 'convertToWorkspace',
+          flowType: 'ensureWorkspace',
           workspaceProjectPath: { fsPath: '/valid/path', path: '/valid/path' },
           pathValidationResults: { '/valid/path': true },
           workspaceName: 'valid-name',
@@ -405,10 +408,44 @@ describe('CreateWorkspace', () => {
       });
     });
 
-    it('should send createWorkspaceStructure command and enter loading state for convertToWorkspace flow', async () => {
+    it.each([
+      ['createWorkspace', ExtensionCommand.createWorkspace],
+      ['createLogicApp', ExtensionCommand.createLogicApp],
+    ])('should use .NET 10 for codeful projects in the %s flow', async (flowType, command) => {
+      renderWithStore(
+        {
+          flowType,
+          currentStep: 1,
+          workspaceProjectPath: { fsPath: '/valid/path', path: '/valid/path' },
+          pathValidationResults: { '/valid/path': true },
+          workspaceName: 'my-ws',
+          logicAppType: ProjectType.codeful,
+          logicAppName: 'my-codeful-app',
+          workflowType: 'Stateful-Codeful',
+          workflowName: 'my-codeful-wf',
+          targetFramework: '',
+        },
+        flowType === 'createLogicApp' ? <CreateLogicApp /> : <CreateWorkspace />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /create/i }));
+
+      await waitFor(() => {
+        expect(mockPostMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            command,
+            data: expect.objectContaining({
+              targetFramework: TargetFramework.Net10,
+            }),
+          })
+        );
+      });
+    });
+
+    it('should send createWorkspaceStructure command and enter loading state for ensureWorkspace flow', async () => {
       const { store } = renderWithStore(
         {
-          flowType: 'convertToWorkspace',
+          flowType: 'ensureWorkspace',
           currentStep: 1,
           workspaceProjectPath: { fsPath: '/valid/path', path: '/valid/path' },
           pathValidationResults: { '/valid/path': true },
@@ -442,7 +479,7 @@ describe('CreateWorkspace', () => {
     it('should not post a duplicate create message while loading', async () => {
       const { store } = renderWithStore(
         {
-          flowType: 'convertToWorkspace',
+          flowType: 'ensureWorkspace',
           currentStep: 1,
           workspaceProjectPath: { fsPath: '/valid/path', path: '/valid/path' },
           pathValidationResults: { '/valid/path': true },
@@ -623,7 +660,7 @@ describe('Flow type wrapper components', () => {
     expect(state.flowType).toBe('createWorkspaceFromPackage');
   });
 
-  it('CreateWorkspaceStructure sets flowType to convertToWorkspace', () => {
+  it('CreateWorkspaceStructure sets flowType to ensureWorkspace', () => {
     const store = configureStore({
       reducer: { createWorkspace: createWorkspaceSlice.reducer },
     });
@@ -635,7 +672,7 @@ describe('Flow type wrapper components', () => {
     );
 
     const state = store.getState().createWorkspace;
-    expect(state.flowType).toBe('convertToWorkspace');
+    expect(state.flowType).toBe('ensureWorkspace');
   });
 
   it('CreateLogicApp sets flowType to createLogicApp', () => {

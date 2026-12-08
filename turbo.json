@@ -15,16 +15,37 @@
       "dependsOn": ["^build:lib"],
       "outputs": ["build/**"]
     },
+    "standalone#build:ephemeral": {
+      "dependsOn": ["^build:lib"],
+      "outputs": ["dist/**"],
+      "cache": false
+    },
     "build:lib": {
       "outputs": ["build/**", "dist/**"]
     },
+    "@microsoft/logic-apps-designer-v2#build:lib": {
+      "dependsOn": ["@microsoft/designer-ui-v2#build:lib", "@microsoft/logic-apps-graph-layout#build:lib"],
+      "outputs": ["build/**", "dist/**"]
+    },
+    "@microsoft/logic-apps-designer-v2#test:lib": {
+      "dependsOn": ["@microsoft/designer-ui-v2#build:lib", "@microsoft/logic-apps-graph-layout#build:lib"],
+      "outputs": ["coverage/**"]
+    },
+    "@microsoft/designer-ui-v2#test:lib": {
+      "dependsOn": ["build:lib"],
+      "outputs": ["coverage/**"]
+    },
     "vscode-designer#build:extension": {
       "cache": false,
+      "env": ["NPM_CONFIG_USERCONFIG"],
       "dependsOn": ["build"]
     },
     "vscode-react#build:extension": {
       "cache": false,
       "dependsOn": ["vscode-designer#build:extension"]
+    },
+    "biztalk-data-mapper#build:extension": {
+      "outputs": ["out/**"]
     },
     "dev": {
       "cache": false,
@@ -48,6 +69,7 @@
     },
     "vscode:designer:pack": {
       "cache": false,
+      "env": ["NPM_CONFIG_USERCONFIG"],
       "dependsOn": ["vscode-react#build:extension"]
     },
     "vscode:designer:e2e:ui": {

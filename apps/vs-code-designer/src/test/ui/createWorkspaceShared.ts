@@ -222,7 +222,7 @@ export function createTempDir(): string {
   return tmpBase;
 }
 
-async function typeQuickInputQuery(driver: WebDriver, query: string): Promise<void> {
+export async function typeQuickInputQuery(driver: WebDriver, query: string): Promise<void> {
   const inputEl = await driver.wait(
     until.elementLocated(By.css('.quick-input-widget:not(.hidden) .quick-input-box input')),
     30_000,
@@ -1421,8 +1421,8 @@ export function deepVerifyWorkspace(
   }
   if (fs.existsSync(localSettingsPath)) {
     console.log('[deepVerify] local.settings.json exists ✔');
-  } else if (appType === 'codeful') {
-    throw new Error(`Codeful workspace missing required local.settings.json: ${localSettingsPath}`);
+  } else if (appType === 'codeful' || appType === 'standard') {
+    throw new Error(`${appType} workspace missing required local.settings.json: ${localSettingsPath}`);
   } else {
     console.log('[deepVerify] Warning: local.settings.json not found');
   }
@@ -1570,7 +1570,7 @@ export async function fillCustomCodeFields(
     functionName: string;
   }
 ): Promise<void> {
-  const { dotNetVersion = '.NET 8', folderName, namespace, functionName } = opts;
+  const { dotNetVersion = '.NET 10', folderName, namespace, functionName } = opts;
 
   // Log the page text to help debug field visibility
   const bodyText = await driver.findElement(By.css('body')).getText();

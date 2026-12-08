@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, type Mock } from 'vitest';
-import { WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import * as CreateLogicAppWorkspaceModule from '../CreateLogicAppWorkspace';
 import * as vscode from 'vscode';
 import * as fse from 'fs-extra';
@@ -16,6 +16,8 @@ import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-apps';
 import { ext } from '../../../../../extensionVariables';
+import * as localSettingsModule from '../../../../utils/appSettings/localSettings';
+import * as projectFilesConsistencyModule from '../../../../projectConsistency/projectFilesConsistency';
 
 vi.mock('vscode', () => ({
   window: {
@@ -90,6 +92,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
 
       expect(templateContent).toContain('WorkflowActions.Managed.Msnweather("msnweather").CurrentWeather');
       expect(templateContent).toContain('location: () => "98058"');
+      expect(templateContent).toContain('units: () => UnitsInput.Imperial');
       expect(templateContent).toContain('public class <%= flowNameClass %> : IWorkflowProvider');
       expect(templateContent).toContain('WorkflowActions.BuiltIn.Response(responseBody: () => $"{getCurrentWeatherAction.Body}")');
       expect(templateContent).toContain('WorkflowFactory.CreateStatefulWorkflow(<%= flowName %>, workflow)');
@@ -97,6 +100,22 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(templateContent).not.toContain('WorkflowBuilderFactory');
       expect(templateContent).not.toContain('AddWorkflow()');
       expect(templateContent).not.toContain('builder.TriggerOutput.Body');
+    });
+  });
+
+  describe('StatelessCodefulWorkflow template content', () => {
+    it('should use the provider-based stateless SDK template', () => {
+      const templateContent = actualFs.readFileSync(
+        new URL('../../../../../assets/CodefulProjectTemplate/StatelessCodefulWorkflow', import.meta.url),
+        'utf-8'
+      );
+
+      expect(templateContent).toContain('public class <%= flowNameClass %> : IWorkflowProvider');
+      expect(templateContent).toContain('WorkflowTriggers.BuiltIn.CreateHttpTrigger()');
+      expect(templateContent).toContain('WorkflowActions.BuiltIn.Compose(inputs: () => "hello")');
+      expect(templateContent).toContain('WorkflowFactory.CreateStatelessWorkflow(<%= flowName %>, workflow)');
+      expect(templateContent).not.toContain('WorkflowBuilderFactory');
+      expect(templateContent).not.toContain('AddWorkflow()');
     });
   });
 
@@ -112,6 +131,13 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(templateContent).toContain('WorkflowActions.BuiltIn.Agent(');
       expect(templateContent).toContain('WorkflowFactory.CreateAgentWorkflow(<%= flowName %>, workflow)');
       expect(templateContent).toContain('WorkflowActions.Managed.Office365("outlook").SendEmail');
+      expect(templateContent).toContain('using Microsoft.Azure.Workflows.Sdk.Connectors.Office365;');
+      expect(templateContent).toContain('units: () => UnitsInput.Imperial');
+      expect(templateContent).toContain('emailMessage: () => new SendEmailEmailMessageInput(');
+      expect(templateContent).not.toContain('emailMessageto');
+      expect(templateContent).not.toContain('AgentBuilder');
+      expect(templateContent).not.toContain('.Builder');
+      expect(templateContent).not.toContain('CreateAgentTrigger');
       expect(templateContent).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
       expect(templateContent).not.toContain('AddWorkflow()');
     });
@@ -130,19 +156,15 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(templateContent).toContain('WorkflowFactory.CreateStatefulWorkflow(<%= flowName %>, workflow)');
       expect(templateContent).toContain('MessageRole.User');
       expect(templateContent).toContain('WorkflowActions.Managed.Office365("outlook").SendEmail');
+      expect(templateContent).toContain('using Microsoft.Azure.Workflows.Sdk.Connectors.Office365;');
+      expect(templateContent).toContain('units: () => UnitsInput.Imperial');
+      expect(templateContent).toContain('emailMessage: () => new SendEmailEmailMessageInput(');
+      expect(templateContent).not.toContain('emailMessageto');
+      expect(templateContent).not.toContain('AgentBuilder');
+      expect(templateContent).not.toContain('.Builder');
+      expect(templateContent).not.toContain('CreateAgentTrigger');
+      expect(templateContent).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
       expect(templateContent).not.toContain('AddWorkflow()');
-    });
-  });
-
-  describe('nuget template content', () => {
-    it('should use a project-local package cache for the codeful SDK package', () => {
-      const templateContent = actualFs.readFileSync(
-        new URL('../../../../../assets/CodefulProjectTemplate/nuget', import.meta.url),
-        'utf-8'
-      );
-
-      expect(templateContent).toContain('<add key="globalPackagesFolder" value=".nuget\\packages" />');
-      expect(templateContent).toContain('<add key="current" value=<%= lspDirectory %> />');
     });
   });
 
@@ -180,7 +202,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         if (filePath.includes('ProgramFile')) {
           return Promise.resolve(programTemplate);
         }
-        if (filePath.includes('CodefulProj') || filePath.includes('nuget')) {
+        if (filePath.includes('CodefulProj')) {
           return Promise.resolve('mock content');
         }
         return Promise.reject(new Error('Unexpected file read'));
@@ -198,7 +220,12 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(vi.mocked(fse.readFile)).toHaveBeenCalledWith(expect.stringContaining('AgentCodefulWorkflow'), 'utf-8');
       const workflowWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes(`${testWorkflowName}.cs`));
       expect(workflowWriteCall?.[1]).toContain(`public class ${testWorkflowName} : IWorkflowProvider`);
+      expect(workflowWriteCall?.[1]).toContain('WorkflowActions.BuiltIn.Agent(');
       expect(workflowWriteCall?.[1]).toContain(`WorkflowFactory.CreateAgentWorkflow("${testWorkflowName}", workflow)`);
+      expect(workflowWriteCall?.[1]).not.toContain('AgentBuilder');
+      expect(workflowWriteCall?.[1]).not.toContain('.Builder');
+      expect(workflowWriteCall?.[1]).not.toContain('CreateAgentTrigger');
+      expect(workflowWriteCall?.[1]).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
 
       const programWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes('Program.cs'));
       expect(programWriteCall?.[1]).toContain(`namespace ${testProjectName}`);
@@ -222,7 +249,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         if (filePath.includes('ProgramFile')) {
           return Promise.resolve(programTemplate);
         }
-        if (filePath.includes('CodefulProj') || filePath.includes('nuget')) {
+        if (filePath.includes('CodefulProj')) {
           return Promise.resolve('mock content');
         }
         return Promise.reject(new Error('Unexpected file read'));
@@ -240,7 +267,12 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(vi.mocked(fse.readFile)).toHaveBeenCalledWith(expect.stringContaining('AgenticCodefulWorkflow'), 'utf-8');
       const workflowWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes(`${testWorkflowName}.cs`));
       expect(workflowWriteCall?.[1]).toContain(`public class ${testWorkflowName} : IWorkflowProvider`);
+      expect(workflowWriteCall?.[1]).toContain('WorkflowActions.BuiltIn.Agent(');
       expect(workflowWriteCall?.[1]).toContain(`WorkflowFactory.CreateStatefulWorkflow("${testWorkflowName}", workflow)`);
+      expect(workflowWriteCall?.[1]).not.toContain('AgentBuilder');
+      expect(workflowWriteCall?.[1]).not.toContain('.Builder');
+      expect(workflowWriteCall?.[1]).not.toContain('CreateAgentTrigger');
+      expect(workflowWriteCall?.[1]).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
 
       const programWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes('Program.cs'));
       expect(programWriteCall?.[1]).not.toContain(`${testWorkflowName}.AddWorkflow()`);
@@ -248,7 +280,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
 
     it('should create stateful provider workflow without adding a Program.cs AddWorkflow call', async () => {
       const statefulTemplate = 'namespace <%= logicAppNamespace %>\npublic static class <%= flowNameClass %> { stateful content }';
-      const programTemplate = 'namespace <%= logicAppNamespace %>\nclass Program { <%= workflowBuilders %> }';
+      const programTemplate = 'namespace <%= logicAppNamespace %>\nclass Program { }';
 
       vi.mocked(fse.readFile).mockImplementation((filePath: string) => {
         if (filePath.includes('StatefulCodefulWorkflow')) {
@@ -257,7 +289,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         if (filePath.includes('ProgramFile')) {
           return Promise.resolve(programTemplate);
         }
-        if (filePath.includes('CodefulProj') || filePath.includes('nuget')) {
+        if (filePath.includes('CodefulProj')) {
           return Promise.resolve('mock content');
         }
         return Promise.reject(new Error('Unexpected file read'));
@@ -275,6 +307,44 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(vi.mocked(fse.readFile)).toHaveBeenCalledWith(expect.stringContaining('StatefulCodefulWorkflow'), 'utf-8');
       const programWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes('Program.cs'));
       expect(programWriteCall?.[1]).not.toContain(`${testWorkflowName}.AddWorkflow()`);
+    });
+
+    it('should create a stateless provider workflow from the StatelessCodeful template', async () => {
+      const statelessTemplate = actualFs.readFileSync(
+        new URL('../../../../../assets/CodefulProjectTemplate/StatelessCodefulWorkflow', import.meta.url),
+        'utf-8'
+      );
+      const programTemplate = actualFs.readFileSync(
+        new URL('../../../../../assets/CodefulProjectTemplate/ProgramFile', import.meta.url),
+        'utf-8'
+      );
+
+      vi.mocked(fse.readFile).mockImplementation((filePath: string) => {
+        if (filePath.includes('StatelessCodefulWorkflow')) {
+          return Promise.resolve(statelessTemplate);
+        }
+        if (filePath.includes('ProgramFile')) {
+          return Promise.resolve(programTemplate);
+        }
+        if (filePath.includes('CodefulProj')) {
+          return Promise.resolve('mock content');
+        }
+        return Promise.reject(new Error('Unexpected file read'));
+      });
+      vi.mocked(fse.pathExists).mockResolvedValue(false);
+      vi.mocked(fse.writeFile).mockResolvedValue(undefined);
+
+      await CreateLogicAppWorkspaceModule.createCodefulWorkflowFile(
+        testProjectPath,
+        testProjectName,
+        testWorkflowName,
+        WorkflowType.statelessCodeful
+      );
+
+      expect(vi.mocked(fse.readFile)).toHaveBeenCalledWith(expect.stringContaining('StatelessCodefulWorkflow'), 'utf-8');
+      const workflowWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes(`${testWorkflowName}.cs`));
+      expect(workflowWriteCall?.[1]).toContain(`public class ${testWorkflowName} : IWorkflowProvider`);
+      expect(workflowWriteCall?.[1]).toContain(`WorkflowFactory.CreateStatelessWorkflow("${testWorkflowName}", workflow)`);
     });
 
     it('should not update Program.cs when adding provider-based agents to an existing project', async () => {
@@ -313,7 +383,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
 
     it('should create workflow file with workflow name (not Program.cs) for first workflow', async () => {
       const agentCodefulTemplate = 'namespace <%= logicAppNamespace %>\npublic static class <%= flowNameClass %> { }';
-      const programTemplate = 'namespace <%= logicAppNamespace %>\nclass Program { <%= workflowBuilders %> }';
+      const programTemplate = 'namespace <%= logicAppNamespace %>\nclass Program { }';
 
       vi.mocked(fse.readFile).mockImplementation((filePath: string) => {
         if (filePath.includes('AgentCodefulWorkflow')) {
@@ -322,7 +392,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         if (filePath.includes('ProgramFile')) {
           return Promise.resolve(programTemplate);
         }
-        if (filePath.includes('CodefulProj') || filePath.includes('nuget')) {
+        if (filePath.includes('CodefulProj')) {
           return Promise.resolve('mock content');
         }
         return Promise.reject(new Error('Unexpected file read'));
@@ -338,8 +408,8 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       if (createAgentCodefulWorkflowFile) {
         await createAgentCodefulWorkflowFile(testProjectPath, testProjectName, testWorkflowName, WorkflowType.agentCodeful);
 
-        // Verify all 4 files were created for first workflow
-        expect(vi.mocked(fse.writeFile)).toHaveBeenCalledTimes(4);
+        // Verify all 3 files were created for first workflow
+        expect(vi.mocked(fse.writeFile)).toHaveBeenCalledTimes(3);
 
         const writtenFiles = vi.mocked(fse.writeFile).mock.calls.map((call: any) => call[0]);
 
@@ -351,9 +421,6 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
 
         // Verify .csproj was created
         expect(writtenFiles).toEqual(expect.arrayContaining([expect.stringContaining(`${testProjectName}.csproj`)]));
-
-        // Verify nuget.config was created
-        expect(writtenFiles).toEqual(expect.arrayContaining([expect.stringContaining('nuget.config')]));
 
         // Verify workflow file has correct namespace
         const workflowWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes(`${testWorkflowName}.cs`));
@@ -384,7 +451,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         if (filePath.includes('Program.cs')) {
           return Promise.resolve(existingProgramContent);
         }
-        if (filePath.includes('CodefulProj') || filePath.includes('nuget')) {
+        if (filePath.includes('CodefulProj')) {
           return Promise.resolve('mock content');
         }
         return Promise.reject(new Error('Unexpected file read'));
@@ -412,7 +479,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       }
     });
 
-    it('should NOT create .csproj or nuget.config when adding second workflow', async () => {
+    it('should NOT create .csproj when adding second workflow', async () => {
       const agentCodefulTemplate = 'public static class <%= flowNameClass %> { }';
       const existingProgramContent = `class Program {
         // Build all workflows
@@ -446,15 +513,14 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         expect(writtenFiles).toEqual(expect.arrayContaining([expect.stringContaining('SecondWorkflow.cs')]));
         expect(writtenFiles).toEqual(expect.arrayContaining([expect.stringContaining('Program.cs')]));
 
-        // Verify .csproj and nuget.config were NOT written
+        // Verify .csproj was NOT written
         expect(writtenFiles).not.toEqual(expect.arrayContaining([expect.stringContaining('.csproj')]));
-        expect(writtenFiles).not.toEqual(expect.arrayContaining([expect.stringContaining('nuget.config')]));
       }
     });
 
     it('should create StatefulCodeful workflow file correctly with namespace', async () => {
       const statefulTemplate = 'namespace <%= logicAppNamespace %>\npublic static class <%= flowNameClass %> { stateful content }';
-      const programTemplate = 'namespace <%= logicAppNamespace %>\nclass Program { <%= workflowBuilders %> }';
+      const programTemplate = 'namespace <%= logicAppNamespace %>\nclass Program { }';
 
       vi.mocked(fse.readFile).mockImplementation((filePath: string) => {
         if (filePath.includes('StatefulCodefulWorkflow')) {
@@ -463,7 +529,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         if (filePath.includes('ProgramFile')) {
           return Promise.resolve(programTemplate);
         }
-        if (filePath.includes('CodefulProj') || filePath.includes('nuget')) {
+        if (filePath.includes('CodefulProj')) {
           return Promise.resolve('mock content');
         }
         return Promise.reject(new Error('Unexpected file read'));
@@ -493,11 +559,10 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       }
     });
 
-    it('should create .csproj and nuget.config files', async () => {
+    it('should create the .csproj file', async () => {
       const agentCodefulTemplate = 'public static class <%= flowName %> { }';
-      const programTemplate = 'class Program { <%= workflowBuilders %> }';
+      const programTemplate = 'class Program { }';
       const projTemplate = '<Project>test proj</Project>';
-      const nugetTemplate = '<configuration><%= lspDirectory %></configuration>';
 
       vi.mocked(fse.readFile).mockImplementation((filePath: string) => {
         if (filePath.includes('AgentCodefulWorkflow')) {
@@ -508,9 +573,6 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         }
         if (filePath.includes('CodefulProj')) {
           return Promise.resolve(projTemplate);
-        }
-        if (filePath.includes('nuget')) {
-          return Promise.resolve(nugetTemplate);
         }
         return Promise.reject(new Error('Unexpected file read'));
       });
@@ -528,11 +590,6 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
           expect.stringContaining(`${testProjectName}.csproj`),
           expect.stringContaining('test proj')
         );
-
-        // Verify nuget.config was created
-        const nugetCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes('nuget.config'));
-        expect(nugetCall).toBeDefined();
-        expect(nugetCall[0]).toContain('nuget.config');
       }
     });
   });
@@ -653,46 +710,6 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
   });
 });
 
-describe('getHostContent', () => {
-  it('should return host.json with correct structure', async () => {
-    const hostJson = await CreateLogicAppWorkspaceModule.getHostContent();
-
-    expect(hostJson).toEqual({
-      version: '2.0',
-      logging: {
-        applicationInsights: {
-          samplingSettings: {
-            isEnabled: true,
-            excludedTypes: 'Request',
-          },
-        },
-      },
-      extensionBundle: {
-        id: expect.stringContaining('Microsoft.Azure.Functions.ExtensionBundle.Workflows'),
-        version: expect.any(String),
-      },
-    });
-  });
-
-  it('should return host.json with version 2.0', async () => {
-    const hostJson = await CreateLogicAppWorkspaceModule.getHostContent();
-    expect(hostJson.version).toBe('2.0');
-  });
-
-  it('should include application insights logging configuration', async () => {
-    const hostJson = await CreateLogicAppWorkspaceModule.getHostContent();
-    expect(hostJson.logging.applicationInsights.samplingSettings.isEnabled).toBe(true);
-    expect(hostJson.logging.applicationInsights.samplingSettings.excludedTypes).toBe('Request');
-  });
-
-  it('should include extension bundle configuration', async () => {
-    const hostJson = await CreateLogicAppWorkspaceModule.getHostContent();
-    expect(hostJson.extensionBundle).toBeDefined();
-    expect(hostJson.extensionBundle.id).toContain('Workflows');
-    expect(hostJson.extensionBundle.version).toBeTruthy();
-  });
-});
-
 describe('createLogicAppWorkspace', () => {
   const mockContext: IActionContext = {
     telemetry: { properties: {}, measurements: {} },
@@ -748,7 +765,7 @@ describe('createLogicAppWorkspace', () => {
     functionFolderName: 'RulesFunctions',
     functionName: 'RulesFunction',
     functionNamespace: 'RulesNamespace',
-    targetFramework: 'net6.0',
+    targetFramework: TargetFramework.NetFx,
     packagePath: { fsPath: actualPath.join('test', 'package-rules.zip') } as vscode.Uri,
   } as any;
 
@@ -791,6 +808,13 @@ describe('createLogicAppWorkspace', () => {
     vi.spyOn(artifactsModule, 'createArtifactsFolder').mockResolvedValue(undefined);
     vi.spyOn(cloudToLocalUtilsModule, 'unzipLogicAppPackageIntoWorkspace').mockResolvedValue(undefined);
     vi.spyOn(cloudToLocalUtilsModule, 'logicAppPackageProcessing').mockResolvedValue(undefined);
+    vi.spyOn(localSettingsModule, 'addCustomCodeDotNetVersionSetting').mockResolvedValue(undefined);
+    vi.spyOn(localSettingsModule, 'getLocalSettingsProjectConfig').mockResolvedValue({});
+    vi.spyOn(projectFilesConsistencyModule, 'ensureLocalSettingsFile').mockResolvedValue({
+      addedSettings: [],
+      changed: false,
+      changedArtifacts: [],
+    });
   });
 
   afterEach(() => {
@@ -801,6 +825,26 @@ describe('createLogicAppWorkspace', () => {
     await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, mockOptionsLogicApp, false);
 
     expect(funcVersionModule.addLocalFuncTelemetry).toHaveBeenCalledWith(mockContext);
+  });
+
+  it('initializes the regular project setting without a framework selection at the authoritative app path', async () => {
+    await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, { ...mockOptionsLogicApp, targetFramework: undefined }, false);
+
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+    expect(localSettingsModule.addCustomCodeDotNetVersionSetting).not.toHaveBeenCalled();
+  });
+
+  it('initializes the Net 10 default when importing a package', async () => {
+    await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, mockOptionsLogicApp, true);
+
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
+    expect(localSettingsModule.addCustomCodeDotNetVersionSetting).not.toHaveBeenCalled();
   });
 
   it('should create workspace structure with logic app and workflow', async () => {
@@ -816,7 +860,7 @@ describe('createLogicAppWorkspace', () => {
   });
 
   it('should create workspace file with correct structure for standard logic app', async () => {
-    await CreateLogicAppWorkspaceModule.createWorkspaceStructure(mockOptionsLogicApp);
+    await CreateLogicAppWorkspaceModule.createWorkspaceFiles(mockOptionsLogicApp);
 
     const writeCall = vi.mocked(fse.writeJson).mock.calls[0];
     const workspaceData = writeCall[1];
@@ -843,7 +887,7 @@ describe('createLogicAppWorkspace', () => {
   it('should include function folder for custom code projects', async () => {
     const customCodeWorkspaceFilePath = path.join('test', 'workspace', 'TestWorkspaceCustomCode', 'TestWorkspaceCustomCode.code-workspace');
 
-    await CreateLogicAppWorkspaceModule.createWorkspaceStructure(mockOptionsCustomCode);
+    await CreateLogicAppWorkspaceModule.createWorkspaceFiles(mockOptionsCustomCode);
 
     const writeCall = vi.mocked(fse.writeJson).mock.calls[0];
     const workspaceData = writeCall[1];
@@ -874,7 +918,7 @@ describe('createLogicAppWorkspace', () => {
   it('should include function folder for rules engine projects', async () => {
     const rulesEngineWorkspaceFilePath = path.join('test', 'workspace', 'TestWorkspaceRules', 'TestWorkspaceRules.code-workspace');
 
-    await CreateLogicAppWorkspaceModule.createWorkspaceStructure(mockOptionsRulesEngine);
+    await CreateLogicAppWorkspaceModule.createWorkspaceFiles(mockOptionsRulesEngine);
 
     const writeCall = vi.mocked(fse.writeJson).mock.calls[0];
     const workspaceData = writeCall[1];
@@ -1009,9 +1053,24 @@ describe('createLogicAppWorkspace', () => {
   });
 
   it('should process logic app package when fromPackage is true', async () => {
+    const events: string[] = [];
+    vi.mocked(cloudToLocalUtilsModule.logicAppPackageProcessing).mockImplementation(async () => {
+      events.push('merge-package-settings');
+    });
+    vi.mocked(projectFilesConsistencyModule.ensureLocalSettingsFile).mockImplementation(async () => {
+      events.push('repair-canonical-settings');
+      return { addedSettings: [], changed: true, changedArtifacts: ['local.settings.json'] };
+    });
+
     await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, mockOptionsLogicApp, true);
 
     expect(cloudToLocalUtilsModule.logicAppPackageProcessing).toHaveBeenCalled();
+    expect(projectFilesConsistencyModule.ensureLocalSettingsFile).toHaveBeenCalledWith(
+      mockContext,
+      logicAppFolderPath,
+      ProjectType.logicApp
+    );
+    expect(events).toEqual(['merge-package-settings', 'repair-canonical-settings']);
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(expect.stringContaining('Finished extracting package'));
   });
 
@@ -1235,10 +1294,7 @@ describe('updateWorkspaceFile', () => {
   });
 });
 
-describe('createWorkspaceStructure - Testing Actual Implementation', () => {
-  // This suite tests the ACTUAL createWorkspaceStructure function
-  // Only file system operations are mocked, business logic is real
-
+describe('createWorkspaceFiles - Testing Actual Implementation', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(path.join).mockImplementation((...args: string[]) => actualPath.join(...args));
@@ -1255,7 +1311,7 @@ describe('createWorkspaceStructure - Testing Actual Implementation', () => {
       logicAppType: ProjectType.logicApp,
     } as any;
 
-    await CreateLogicAppWorkspaceModule.createWorkspaceStructure(mockOptions);
+    await CreateLogicAppWorkspaceModule.createWorkspaceFiles(mockOptions);
 
     // Verify workspace folder creation - normalize path for cross-platform compatibility
     expect(fse.ensureDir).toHaveBeenCalledWith(actualPath.join('test', 'workspace', 'MyWorkspace'));
@@ -1277,7 +1333,7 @@ describe('createWorkspaceStructure - Testing Actual Implementation', () => {
       functionFolderName: 'MyFunctions',
     } as any;
 
-    await CreateLogicAppWorkspaceModule.createWorkspaceStructure(mockOptions);
+    await CreateLogicAppWorkspaceModule.createWorkspaceFiles(mockOptions);
 
     const writeCall = vi.mocked(fse.writeJson).mock.calls[0];
     expect(writeCall[1].folders).toHaveLength(2);
@@ -1308,6 +1364,7 @@ describe('createLocalConfigurationFiles', () => {
     logicAppName: 'TestLogicApp',
     logicAppType: ProjectType.rulesEngine,
     workflowName: 'TestWorkflow',
+    targetFramework: TargetFramework.NetFx,
   } as any;
 
   const mockContextCodeful: IWebviewProjectContext = {
@@ -1325,6 +1382,7 @@ describe('createLocalConfigurationFiles', () => {
     vi.mocked(path.resolve).mockImplementation((...args: string[]) => actualPath.resolve(...args));
     vi.mocked(fse.writeFile).mockResolvedValue(undefined);
     vi.mocked(fse.copyFile).mockResolvedValue(undefined);
+    vi.spyOn(localSettingsModule, 'getLocalSettingsProjectConfig').mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -1355,6 +1413,19 @@ describe('createLocalConfigurationFiles', () => {
     );
   });
 
+  it('should include referenced app setting placeholders from the canonical generator', async () => {
+    vi.mocked(localSettingsModule.getLocalSettingsProjectConfig).mockResolvedValue({
+      referencedAppSettings: ['REFERENCED_SETTING'],
+    });
+
+    await CreateLogicAppWorkspaceModule.createLocalConfigurationFiles(mockContext, logicAppFolderPath);
+
+    const localSettingsCall = vi
+      .mocked(fsUtils.writeFormattedJson)
+      .mock.calls.find((call) => call[0].toString().includes('local.settings.json'));
+    expect((localSettingsCall?.[1] as any).Values.REFERENCED_SETTING).toBe('');
+  });
+
   it('should create .gitignore file by copying from template', async () => {
     await CreateLogicAppWorkspaceModule.createLocalConfigurationFiles(mockContext, logicAppFolderPath);
 
@@ -1374,9 +1445,8 @@ describe('createLocalConfigurationFiles', () => {
     expect(funcIgnoreContent).toContain('.git*');
     expect(funcIgnoreContent).toContain('.vscode');
     expect(funcIgnoreContent).toContain('local.settings.json');
-    expect(funcIgnoreContent).toContain('test');
     expect(funcIgnoreContent).toContain('.debug');
-    expect(funcIgnoreContent).toContain('workflow-designtime/');
+    expect(funcIgnoreContent).toContain('workflow-designtime');
   });
 
   it('should NOT include global.json in .funcignore for standard logic app projects', async () => {
@@ -1418,10 +1488,11 @@ describe('createLocalConfigurationFiles', () => {
       APP_KIND: 'workflowapp',
       ProjectDirectoryPath: path.join('test', 'workspace', 'TestLogicApp'),
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
     // Verify no other properties exist
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(6);
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
   });
 
   it('should include global.json in .funcignore for custom code projects', async () => {
@@ -1465,10 +1536,11 @@ describe('createLocalConfigurationFiles', () => {
       ProjectDirectoryPath: path.join('test', 'workspace', 'TestLogicApp'),
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
-    // Verify exactly 7 properties exist (5 standard + auth method + 1 feature flag)
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
+    // Verify exactly 8 properties exist (5 standard + auth method + feature flag + custom-code runtime).
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(8);
   });
 
   it('should include global.json in .funcignore for rules engine projects', async () => {
@@ -1514,7 +1586,7 @@ describe('createLocalConfigurationFiles', () => {
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
     });
 
-    // Verify exactly 7 properties exist (5 standard + auth method + 1 feature flag)
+    // Verify exactly 7 properties exist (5 standard + auth method + feature flag).
     expect(Object.keys(localSettingsData.Values)).toHaveLength(7);
   });
 
@@ -1538,10 +1610,36 @@ describe('createLocalConfigurationFiles', () => {
       WORKFLOWS_AUTHENTICATION_METHOD: 'managedServiceIdentity',
       AzureWebJobsFeatureFlags: 'EnableMultiLanguageWorker',
       WORKFLOW_CODEFUL_ENABLED: 'true',
+      LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: 'net10.0',
     });
 
-    // Verify exactly 8 properties exist (5 standard + auth method + feature flag + codeful-enabled).
-    expect(Object.keys(localSettingsData.Values)).toHaveLength(8);
+    // Verify exactly 9 properties exist (5 standard + auth method + feature flag + codeful-enabled + custom-code runtime).
+    expect(Object.keys(localSettingsData.Values)).toHaveLength(9);
+  });
+
+  it('should include codeful-specific build artifact patterns in .funcignore for codeful projects', async () => {
+    await CreateLogicAppWorkspaceModule.createLocalConfigurationFiles(mockContextCodeful, logicAppFolderPath);
+
+    const funcIgnoreCall = vi.mocked(fse.writeFile).mock.calls.find((call) => call[0].toString().includes('.funcignore'));
+    expect(funcIgnoreCall).toBeDefined();
+    const funcIgnoreContent = funcIgnoreCall![1] as string;
+
+    expect(funcIgnoreContent).toContain('.nuget');
+    expect(funcIgnoreContent).toContain('obj');
+    expect(funcIgnoreContent).toContain('bin');
+  });
+
+  it('should NOT include codeful-specific build artifact patterns in .funcignore for standard logic app', async () => {
+    await CreateLogicAppWorkspaceModule.createLocalConfigurationFiles(mockContext, logicAppFolderPath);
+
+    const funcIgnoreCall = vi.mocked(fse.writeFile).mock.calls.find((call) => call[0].toString().includes('.funcignore'));
+    expect(funcIgnoreCall).toBeDefined();
+    const funcIgnoreContent = funcIgnoreCall![1] as string;
+    const lines = funcIgnoreContent.split(/\r?\n/);
+
+    expect(funcIgnoreContent).not.toContain('.nuget');
+    expect(lines).not.toContain('obj');
+    expect(lines).not.toContain('bin');
   });
 
   it('should include extension bundle configuration in host.json', async () => {

@@ -36,7 +36,7 @@ export interface CreateWorkspaceState {
   workspaceFileJson: any;
   logicAppsWithoutCustomCode: any | undefined;
   existingFolders: string[];
-  flowType: 'createWorkspace' | 'createWorkspaceFromPackage' | 'createLogicApp' | 'convertToWorkspace' | 'createWorkflow';
+  flowType: 'createWorkspace' | 'createWorkspaceFromPackage' | 'createLogicApp' | 'ensureWorkspace' | 'createWorkflow';
   pathValidationResults: Record<string, boolean>;
   packageValidationResults: Record<string, boolean>;
   workspaceExistenceResults: Record<string, boolean>;
@@ -46,6 +46,9 @@ export interface CreateWorkspaceState {
   platform: Platform | null;
   isDevContainerProject: boolean;
   availableProjects: AvailableProject[];
+  isAddCustomCodeFlow: boolean;
+  workspaceRootFolder: string;
+  currentFolderPath: string;
 }
 
 const initialState: CreateWorkspaceState = {
@@ -84,6 +87,9 @@ const initialState: CreateWorkspaceState = {
   platform: null,
   isDevContainerProject: false,
   availableProjects: [],
+  isAddCustomCodeFlow: false,
+  workspaceRootFolder: '',
+  currentFolderPath: '',
 };
 
 export const createWorkspaceSlice = createSlice<CreateWorkspaceState, SliceCaseReducers<CreateWorkspaceState>, 'createWorkspace'>({
@@ -91,10 +97,23 @@ export const createWorkspaceSlice = createSlice<CreateWorkspaceState, SliceCaseR
   initialState,
   reducers: {
     initializeProject: (state, action: PayloadAction<any>) => {
-      const { workspaceFileJson, logicAppsWithoutCustomCode, existingFolders, platform, separator } = action.payload;
+      const {
+        workspaceFileJson,
+        logicAppsWithoutCustomCode,
+        existingFolders,
+        platform,
+        separator,
+        workspaceRootFolder,
+        isAddCustomCodeFlow,
+        preselectedLogicAppName,
+        preselectedLogicAppType,
+      } = action.payload;
       state.workspaceFileJson = workspaceFileJson;
       state.logicAppsWithoutCustomCode = logicAppsWithoutCustomCode;
       state.existingFolders = existingFolders || [];
+      if (workspaceRootFolder) {
+        state.workspaceRootFolder = workspaceRootFolder;
+      }
       // platform and separator are host-environment values sent by the extension host in the
       // initialize_frame payload. The createProject (createLogicApp) webview flow only dispatches
       // initializeProject, so they must be captured here for platform-gated options (e.g. the
@@ -105,14 +124,23 @@ export const createWorkspaceSlice = createSlice<CreateWorkspaceState, SliceCaseR
       if (separator !== undefined) {
         state.separator = separator;
       }
+      // Support "Add .NET custom code" flow with pre-selected type and name
+      if (isAddCustomCodeFlow) {
+        state.isAddCustomCodeFlow = true;
+        state.logicAppType = preselectedLogicAppType || '';
+        state.logicAppName = preselectedLogicAppName || '';
+      }
     },
     initializeWorkspace: (state, action: PayloadAction<any>) => {
-      const { separator, platform, logicAppType, logicAppName, availableProjects } = action.payload;
+      const { separator, platform, logicAppType, logicAppName, availableProjects, currentFolderPath } = action.payload;
       state.separator = separator;
       state.platform = platform;
       state.logicAppType = logicAppType || '';
       state.logicAppName = logicAppName || '';
       state.availableProjects = availableProjects || [];
+      if (currentFolderPath) {
+        state.currentFolderPath = currentFolderPath;
+      }
     },
     setCurrentStep: (state, action: PayloadAction<number>) => {
       state.currentStep = action.payload;
@@ -179,7 +207,7 @@ export const createWorkspaceSlice = createSlice<CreateWorkspaceState, SliceCaseR
     },
     setFlowType: (
       state,
-      action: PayloadAction<'createWorkspace' | 'createWorkspaceFromPackage' | 'createLogicApp' | 'convertToWorkspace'>
+      action: PayloadAction<'createWorkspace' | 'createWorkspaceFromPackage' | 'createLogicApp' | 'ensureWorkspace'>
     ) => {
       state.flowType = action.payload;
     },
@@ -225,6 +253,7 @@ export const createWorkspaceSlice = createSlice<CreateWorkspaceState, SliceCaseR
       const preserved: Partial<CreateWorkspaceState> = {
         platform: state.platform,
         separator: state.separator,
+        currentFolderPath: state.currentFolderPath,
         ...(preserveLogicAppData
           ? {
               logicAppType: state.logicAppType,

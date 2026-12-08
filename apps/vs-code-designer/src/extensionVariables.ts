@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import type { VSCodeAzureSubscriptionProvider } from '@microsoft/vscode-azext-azureauth';
+import type { AzureSubscriptionProvider } from '@microsoft/vscode-azext-azureauth';
 import type DataMapperPanel from './app/commands/dataMapper/DataMapperPanel';
 import type { AzureAccountTreeItemWithProjects } from './app/tree/AzureAccountTreeItemWithProjects';
 import { dotnet, func, managementApiPrefix, node, npm } from './constants';
@@ -19,17 +19,17 @@ import type { LanguageClient } from 'vscode-languageclient/node';
  * Namespace for common variables used throughout the extension. They must be initialized in the activate() method of extension.ts
  */
 
-type DataMapperPanelDictionary = { [key: string]: DataMapperPanel }; // key == dataMapName
+type DataMapperPanelDictionary = { [key: string]: DataMapperPanel }; // key == projectPath::dataMapName
 type LogicAppMap = Map<string, Site>;
 type SubscriptionMap = Map<string, LogicAppMap>;
-type FuncInstance = {
+export type FuncInstance = {
   process?: cp.ChildProcess;
   childFuncPid?: string;
   port?: number;
   isStarting?: boolean;
   startupError?: string;
   startupPromise?: Promise<void>;
-  validationRetryCount?: number;
+  experimentalBundleSource?: string;
 };
 
 // biome-ignore lint/style/noNamespace:
@@ -39,7 +39,6 @@ export namespace ext {
   export const runtimeInstances: Map<string, FuncInstance> = new Map();
   export let workflowDotNetProcess: cp.ChildProcess | undefined;
   export let workflowNodeProcess: cp.ChildProcess | undefined;
-  export let defaultLogicAppPath: string;
   export let outputChannel: IAzExtOutputChannel;
   // TODO(aeldridge): Multiple runtime processes are supported with runningFuncTaskMap, but only a single runtime port is tracked.
   // This will cause issues if multiple runtime processes are started on different ports. Currently we use the default port (7071)
@@ -54,7 +53,7 @@ export namespace ext {
   export let latestBundleVersion: string;
 
   // Services
-  export let subscriptionProvider: VSCodeAzureSubscriptionProvider;
+  export let subscriptionProvider: AzureSubscriptionProvider;
 
   // Tree item view
   export let azureAccountTreeItem: AzureAccountTreeItemWithProjects;
@@ -89,7 +88,7 @@ export namespace ext {
     monitoring: 'monitoring',
     export: 'export',
     overview: 'overview',
-    languageServer: 'languageServer',
+    connectionView: 'connectionView',
     createWorkspace: 'createWorkspace',
     createWorkspaceFromPackage: 'createWorkspaceFromPackage',
     createLogicApp: 'createLogicApp',
@@ -111,7 +110,7 @@ export namespace ext {
     [webViewKey.createLogicApp]: {},
     [webViewKey.createWorkflow]: {},
     [webViewKey.overview]: {},
-    [webViewKey.languageServer]: {},
+    [webViewKey.connectionView]: {},
   };
 
   export const showError = (errMsg: string, options?: MessageOptions) => {

@@ -1,6 +1,7 @@
 import { MockHttpClient } from '../../../../../__test__/mock-http-client';
 import { CreateConnection, parseParameterValues, type CreateConnectionProps } from '../createConnection';
 import { UniversalConnectionParameter } from '../formInputs/universalConnectionParameter';
+import { LegacyMultiAuthOptions } from '../formInputs/legacyMultiAuth';
 import {
   InitConnectionParameterEditorService,
   type IConnectionParameterEditorService,
@@ -453,6 +454,48 @@ describe('ui/createConnection', () => {
     });
   });
 
+  describe('legacy service principal validation', () => {
+    const armLikeConnector: Connector = {
+      ...baseConnector,
+      properties: {
+        ...baseConnector.properties,
+        connectionParameters: mockOauthWithTenantParameters,
+      },
+    };
+
+    const renderServicePrincipalForm = () => {
+      renderer.render(<CreateConnection connector={armLikeConnector} checkOAuthCallback={vi.fn()} createConnectionCallback={vi.fn()} />);
+      const legacyMultiAuth = findLegacyMultiAuth(findConnectionCreateDiv(renderer.getRenderOutput())) as ReactElement;
+      legacyMultiAuth.props.onChange(undefined, { key: LegacyMultiAuthOptions.servicePrincipal });
+    };
+
+    const getParameter = (key: string) =>
+      findParameterComponents(findConnectionCreateDiv(renderer.getRenderOutput()), UniversalConnectionParameter).find(
+        (parameter) => parameter.props.parameterKey === key
+      ) as ReactElement;
+
+    const isCreateDisabled = () => findCreateButton(renderer.getRenderOutput()).props.disabled;
+
+    it('marks client ID, client secret and tenant as required even though the connector marks them optional', () => {
+      renderServicePrincipalForm();
+      for (const key of ['token:clientId', 'token:clientSecret', 'token:TenantId']) {
+        expect(getParameter(key).props.parameter.uiDefinition.constraints.required).toBe('true');
+      }
+    });
+
+    it('keeps Create disabled until client ID, client secret and tenant are filled in', () => {
+      renderServicePrincipalForm();
+      expect(isCreateDisabled()).toBe(true);
+
+      getParameter('token:clientId').props.setValue('client-id');
+      getParameter('token:TenantId').props.setValue('tenant-id');
+      expect(isCreateDisabled()).toBe(true);
+
+      getParameter('token:clientSecret').props.setValue('client-secret');
+      expect(isCreateDisabled()).toBe(false);
+    });
+  });
+
   describe('create connection callback arguments', () => {
     it('should match expected arguments for OAuth auth', () => {
       const props: CreateConnectionProps = {
@@ -518,6 +561,95 @@ describe('ui/createConnection', () => {
     });
   });
 
+  describe('multi-auth managed identity picker', () => {
+    const oauthOnlyParameterSets: ConnectionParameterSets = {
+      uiDefinition: { displayName: 'Authentication type', description: 'Authentication type' },
+      values: [
+        {
+          name: 'certOauth',
+          uiDefinition: { displayName: 'OAuth', description: 'OAuth' },
+          parameters: {
+            token: {
+              type: 'oauthSetting',
+              uiDefinition: { displayName: 'Token', description: 'Token', tooltip: 'Token', constraints: { required: 'true' } },
+            },
+          },
+        },
+      ],
+    } as any;
+
+    const managedIdentityParameterSets: ConnectionParameterSets = {
+      uiDefinition: { displayName: 'Authentication type', description: 'Authentication type' },
+      values: [
+        {
+          name: 'oauthMI',
+          uiDefinition: { displayName: 'Managed identity', description: 'Managed identity' },
+          parameters: {
+            'token:managedIdentity': {
+              type: 'managedIdentity',
+              uiDefinition: {
+                displayName: 'Managed identity',
+                description: 'Managed identity',
+                tooltip: 'Managed identity',
+                constraints: { required: 'true' },
+              },
+            },
+          },
+        },
+      ],
+    } as any;
+
+    it('should not render the managed identity picker for an OAuth-only parameter set', () => {
+      const props: CreateConnectionProps = {
+        connector: baseConnector,
+        connectionParameterSets: oauthOnlyParameterSets,
+        enableManagedIdentityPicker: true,
+        checkOAuthCallback: vi.fn(),
+      };
+
+      renderer.render(<CreateConnection {...props} />);
+      const createConnection = findConnectionCreateDiv(renderer.getRenderOutput());
+
+      expect(findMultiAuthManagedIdentityPicker(createConnection)).toBeUndefined();
+    });
+
+    it('should render the managed identity picker when the selected parameter set declares a managed identity parameter', () => {
+      const props: CreateConnectionProps = {
+        connector: baseConnector,
+        connectionParameterSets: managedIdentityParameterSets,
+        enableManagedIdentityPicker: true,
+        checkOAuthCallback: vi.fn(),
+      };
+
+      renderer.render(<CreateConnection {...props} />);
+      const createConnection = findConnectionCreateDiv(renderer.getRenderOutput());
+
+      expect(findMultiAuthManagedIdentityPicker(createConnection)).toBeDefined();
+    });
+
+    it('should not render the managed identity picker when the caller has not opted in', () => {
+      const props: CreateConnectionProps = {
+        connector: baseConnector,
+        connectionParameterSets: managedIdentityParameterSets,
+        checkOAuthCallback: vi.fn(),
+      };
+
+      renderer.render(<CreateConnection {...props} />);
+      const createConnection = findConnectionCreateDiv(renderer.getRenderOutput());
+
+      expect(findMultiAuthManagedIdentityPicker(createConnection)).toBeUndefined();
+    });
+  });
+
+  function findCreateButton(createConnection: ReactElement) {
+    const actionsContainer = React.Children.toArray(createConnection.props.children).find(
+      (child) => (child as ReactElement)?.props?.className === 'msla-edit-connection-actions-container'
+    ) as ReactElement;
+    return React.Children.toArray(actionsContainer.props.children).find(
+      (child) => (child as ReactElement)?.props?.['data-automation-id'] === 'create-connection-button'
+    ) as ReactElement;
+  }
+
   function findConnectionCreateDiv(createConnection: ReactElement) {
     return React.Children.toArray(createConnection.props.children).find(
       (child) => (child as ReactElement)?.props.className === 'msla-create-connection-container'
@@ -571,6 +703,15 @@ describe('ui/createConnection', () => {
 
   function findMultiAuthInput(createConnection: ReactElement) {
     return findInput(createConnection, 'connection-multi-auth-input');
+  }
+
+  function findMultiAuthManagedIdentityPicker(createConnection: ReactElement) {
+    const connectionsParamContainer = findConnectionsParamContainer(createConnection);
+    return React.Children.toArray(connectionsParamContainer.props.children).find((paramRow) =>
+      React.Children.toArray((paramRow as ReactElement)?.props?.children ?? []).some(
+        (child) => (child as ReactElement)?.props?.id === 'multi-auth-managed-identity-select'
+      )
+    ) as ReactElement | undefined;
   }
 
   function findInput(createConnection: ReactElement, inputDataTestId: string) {

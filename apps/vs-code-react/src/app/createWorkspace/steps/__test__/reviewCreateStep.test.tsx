@@ -49,6 +49,9 @@ const createTestStore = (overrides: Partial<CreateWorkspaceState> = {}) => {
     platform: null,
     isDevContainerProject: false,
     availableProjects: [],
+    isAddCustomCodeFlow: false,
+    workspaceRootFolder: '',
+    currentFolderPath: '',
     ...overrides,
   };
 
@@ -109,6 +112,18 @@ describe('ReviewCreateStep', () => {
       expect(screen.getByText('Autonomous agents (Preview)')).toBeInTheDocument();
     });
 
+    it('should display stateless codeful workflow details', () => {
+      renderWithStore({
+        flowType: 'createWorkspace',
+        logicAppType: ProjectType.codeful,
+        workflowName: 'stateless-workflow',
+        workflowType: 'Stateless-Codeful',
+      });
+
+      expect(screen.getByText('stateless-workflow')).toBeInTheDocument();
+      expect(screen.getByText('Stateless')).toBeInTheDocument();
+    });
+
     it('should render workspace file and folder paths', () => {
       renderWithStore({
         flowType: 'createWorkspace',
@@ -136,15 +151,15 @@ describe('ReviewCreateStep', () => {
     });
   });
 
-  describe('convertToWorkspace flow', () => {
+  describe('ensureWorkspace flow', () => {
     it('should render workspace section', () => {
-      renderWithStore({ flowType: 'convertToWorkspace' });
+      renderWithStore({ flowType: 'ensureWorkspace' });
       expect(screen.getByText('my-workspace')).toBeInTheDocument();
     });
 
     it('should not render workflow section', () => {
       renderWithStore({
-        flowType: 'convertToWorkspace',
+        flowType: 'ensureWorkspace',
         workflowName: 'test-workflow',
       });
       // The workflow section heading should not be rendered

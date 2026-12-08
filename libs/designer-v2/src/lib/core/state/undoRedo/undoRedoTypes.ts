@@ -9,7 +9,6 @@ import {
   addSwitchCase,
   moveNode,
   pasteNode,
-  pasteScopeNode,
   removeRunAfter,
   replaceId,
   updateRunAfter,
@@ -20,6 +19,9 @@ export interface StateHistory {
   future: StateHistoryItem[];
   // Toggle whenever undo/redo is clicked. This is needed to re-render parameter panel on undo/redo
   undoRedoClickToggle: number;
+  // Counts in-flight multi-step mutations (e.g. Shared Duplicate) that own a single undo checkpoint,
+  // blocking Undo/Redo and overlapping batches until the transaction settles.
+  activeHistoryTransactions?: number;
   // On undo/redo, we don't want to lose track of what the edited panel was for past/future state when we change the current state
   currentEditedPanelTab?: string;
   currentEditedPanelNode?: string;
@@ -60,7 +62,6 @@ export const undoableWorkflowActionTypes = [
   addAgentTool,
   addForeachToNode.pending,
   pasteNode,
-  pasteScopeNode,
   updateRunAfter,
   removeRunAfter,
   addRunAfter,
@@ -82,4 +83,8 @@ export const undoablePanelActionTypes = [
    */
 ].map((action) => action.type);
 
-export const undoableActionTypes = undoableWorkflowActionTypes.concat(undoablePanelActionTypes);
+export const undoableActionTypes = undoableWorkflowActionTypes.concat(undoablePanelActionTypes, [
+  'updateNodeConnectionExpression/pending',
+  'updateNodeConnection/pending',
+  'pasteScopeOperation/pending',
+]);

@@ -13,7 +13,7 @@ import { DropdownEditor } from '../../dropdown';
 import constants from '../../constants';
 import { CopyInputControlWithAgent } from '../../copyinputcontrol/CopyInputControlWithAgent';
 import { DictionaryEditor } from '../../dictionary';
-import type { ValueSegment } from '../../editor';
+import type { AgentUrlMetadata, ValueSegment } from '../../editor';
 import type {
   CallbackHandler,
   CastHandler,
@@ -31,6 +31,7 @@ import { FloatingActionMenuInputs } from '../../floatingactionmenu/floatingactio
 import { FloatingActionMenuOutputs } from '../../floatingactionmenu/floatingactionmenuoutputs';
 import { HTMLEditor } from '../../html';
 import { Label } from '../../label';
+import { InfoDot } from '../../infoDot';
 import type { PickerCallbackHandlers } from '../../picker/filepickerEditor';
 import { FilePickerEditor } from '../../picker/filepickerEditor';
 import { QueryBuilderEditor } from '../../querybuilder';
@@ -67,8 +68,12 @@ export interface SettingTokenFieldProps extends SettingProps {
   editor?: string;
   editorOptions?: any;
   editorViewModel?: any;
+  // Trusted Agent-preview navigation data, populated exclusively at runtime from
+  // WorkflowService().getAgentUrl(). Never sourced from schema-provided editorOptions.
+  agentUrlMetadata?: AgentUrlMetadata;
   defaultValue?: string;
   placeholder?: string;
+  helpText?: string;
   label: string;
   readOnly?: boolean;
   tokenEditor: true;
@@ -123,7 +128,10 @@ export const SettingTokenField = ({ ...props }: SettingTokenFieldProps) => {
     <>
       {!hideLabel && (
         <div className="msla-input-parameter-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <Label id={labelId} isRequiredField={props.required} text={props.label} />
+          <div className={styles.labelWithHelp}>
+            <Label id={labelId} isRequiredField={props.required} text={props.label} />
+            {props.helpText ? <InfoDot title={props.label} description={props.helpText} /> : null}
+          </div>
           {props.subMenu && cloneElement(props.subMenu, { setShowSubComponent })}
         </div>
       )}
@@ -180,6 +188,7 @@ export const TokenField = ({
   editor,
   editorOptions,
   editorViewModel,
+  agentUrlMetadata,
   placeholder,
   readOnly,
   value,
@@ -340,8 +349,8 @@ export const TokenField = ({
           placeholder={placeholder}
           text={value[0].value}
           showAgentViewer={editorOptions?.showAgentViewer}
-          queryParams={editorOptions?.queryParams}
-          chatUrl={editorOptions?.chatUrl}
+          queryParams={agentUrlMetadata?.queryParams}
+          chatUrl={agentUrlMetadata?.chatUrl}
         />
       );
 

@@ -1,4 +1,5 @@
 import { openPanel, useNodesInitialized, onUndoClick, onRedoClick, useCanUndo, useCanRedo } from '../core';
+import { useIsUnsupportedMultipleTriggers } from '../core/BJSWorkflowProvider';
 import { usePreloadOperationsQuery, usePreloadConnectorsQuery } from '../core/queries/browse';
 import {
   useMonitoringView,
@@ -6,21 +7,24 @@ import {
   useHostOptions,
   useIsVSCode,
   useIsDarkMode,
+  useSharedNodeUi,
 } from '../core/state/designerOptions/designerOptionsSelectors';
 import { useOperationPanelSelectedNodeId, useOperationPanelSelectedNodeIds } from '../core/state/panel/panelSelectors';
 import { setNodeSelection } from '../core/state/panel/panelSlice';
 import { setShowDeleteModalNodeId, setShowMultiSelectDeleteModal } from '../core/state/designerView/designerViewSlice';
-import { useAllSelectableNodeIds } from '../core/state/workflow/workflowSelectors';
+import { useAllSelectableNodeIds, useRunInstance } from '../core/state/workflow/workflowSelectors';
 import { copyOperation, copyOperations, cutOperations, duplicateOperations } from '../core/actions/bjsworkflow/copypaste';
 import type { AppDispatch, RootState } from '../core/store';
 import Controls from './Controls';
 import Minimap from './Minimap';
 import DeleteModal from './common/DeleteModal/DeleteModal';
 import { MultiSelectDeleteModal } from './common/DeleteModal/MultiSelectDeleteModal';
+import { DesignerDialog } from './DesignerDialog';
 import { PanelRoot } from './panel/panelRoot';
 import { css, setLayerHostSelector } from '@fluentui/react';
-import { mergeClasses, PanelLocation } from '@microsoft/designer-ui';
+import { mergeClasses, PanelLocation, MultiTriggerUnsupportedMessage } from '@microsoft/designer-ui';
 import type { CustomPanelLocation } from '@microsoft/designer-ui';
+import { HostService } from '@microsoft/logic-apps-shared';
 import { useEffect, useMemo, useRef } from 'react';
 import KeyboardBackendFactory, { isKeyboardDragTrigger } from 'react-dnd-accessible-backend';
 import { HTML5Backend } from 'react-dnd-html5-backend';
@@ -41,6 +45,8 @@ import { RunHistoryPanel } from './panel';
 import { useDesignerStyles } from './Designer.styles';
 import { RunDisplay } from './RunDisplay';
 import { KindChangeDialog } from './common/KindChangeDialog/KindChangeDialog';
+import { WorkflowExtractionDialog } from './panel/multiSelectPanel/workflowExtraction';
+import { designerUiTokens } from '@microsoft/designer-ui-v2';
 
 export interface DesignerProps {
   backgroundProps?: BackgroundProps;
@@ -59,10 +65,15 @@ export const Designer = (props: DesignerProps) => {
   const { backgroundProps, panelLocation = PanelLocation.Right, customPanelLocations } = props;
 
   const isVSCode = useIsVSCode();
-  const isReadOnly = useReadOnly();
+  const readOnly = useReadOnly();
+  const isMonitoringView = useMonitoringView();
+  const extractionOpen = useSelector((state: RootState) => !!state.designerView.workflowExtractionDialogOpen);
+  const isReadOnly = readOnly || extractionOpen;
+  const canEdit = !isReadOnly && !isMonitoringView;
   const dispatch = useDispatch<AppDispatch>();
 
   const isDarkMode = useIsDarkMode();
+  const sharedOption = useSharedNodeUi();
 
   const styles = useDesignerStyles();
 
@@ -85,7 +96,7 @@ export const Designer = (props: DesignerProps) => {
       event.preventDefault();
       dispatch(openPanel({ panelMode: 'NodeSearch' }));
     },
-    { enabled: !isVSCode }
+    { enabled: !isVSCode && !extractionOpen }
   );
 
   useHotkeys(
@@ -94,7 +105,7 @@ export const Designer = (props: DesignerProps) => {
       event.preventDefault();
       dispatch(openPanel({ panelMode: 'NodeSearch' }));
     },
-    { enabled: isVSCode }
+    { enabled: isVSCode && !extractionOpen }
   );
 
   const canUndo = useCanUndo();
@@ -106,7 +117,7 @@ export const Designer = (props: DesignerProps) => {
       event.preventDefault();
       dispatch(onUndoClick());
     },
-    { enabled: !isReadOnly && canUndo }
+    { enabled: canEdit && canUndo }
   );
 
   useHotkeys(
@@ -115,7 +126,7 @@ export const Designer = (props: DesignerProps) => {
       event.preventDefault();
       dispatch(onRedoClick());
     },
-    { enabled: !isReadOnly && canRedo }
+    { enabled: canEdit && canRedo }
   );
 
   const selectedNodeId = useOperationPanelSelectedNodeId();
@@ -134,7 +145,7 @@ export const Designer = (props: DesignerProps) => {
         dispatch(setShowDeleteModalNodeId(selectedNodeId));
       }
     },
-    { enabled: !isReadOnly }
+    { enabled: canEdit }
   );
 
   // Ctrl/Cmd+D: duplicate the selected node(s) directly below themselves.
@@ -147,7 +158,7 @@ export const Designer = (props: DesignerProps) => {
         dispatch(duplicateOperations({ nodeIds: idsToDuplicate }));
       }
     },
-    { enabled: !isReadOnly }
+    { enabled: canEdit }
   );
 
   // Ctrl/Cmd+C: copy selected node(s) to clipboard.
@@ -175,7 +186,7 @@ export const Designer = (props: DesignerProps) => {
         dispatch(cutOperations({ nodeIds: [selectedNodeId] }));
       }
     },
-    { enabled: !isReadOnly }
+    { enabled: canEdit }
   );
 
   // Ctrl/Cmd+A: select all actions on the canvas.
@@ -189,8 +200,6 @@ export const Designer = (props: DesignerProps) => {
     },
     { enabled: !isReadOnly }
   );
-
-  const isMonitoringView = useMonitoringView();
 
   const DND_OPTIONS: any = {
     backends: [
@@ -227,6 +236,19 @@ export const Designer = (props: DesignerProps) => {
   // This delayes the query until the workflowKind is available
   useQuery({ queryKey: ['workflowKind'], initialData: undefined, enabled: !!workflowKind, queryFn: () => workflowKind });
 
+  // Consumption workflows have no workflowKind; Standard sets it to stateful/stateless/agentic/agent.
+  const isStandard = !!workflowKind;
+  const hasUnsupportedMultipleTriggers = useIsUnsupportedMultipleTriggers();
+  const runInstance = useRunInstance();
+
+  // Neither Consumption nor Standard support designer/monitoring rendering of workflows with more
+  // than one trigger, so no graph/designer state was initialized for this workflow (see
+  // BJSWorkflowProvider's pre-check, which makes BJSDeserializer's RENDER_MULTIPLE_TRIGGERS throw
+  // unreachable in the normal flow). Only the canvas/graph region is replaced with a centered
+  // message here -- the surrounding shell (run-history panel, side panels, and other host-facing
+  // controls) still renders and functions normally.
+  const canShowRunDetails = !isStandard && isMonitoringView && !!runInstance?.id;
+
   return (
     <DndProvider options={DND_OPTIONS}>
       {preloadSearch ? <SearchPreloader /> : null}
@@ -237,29 +259,41 @@ export const Designer = (props: DesignerProps) => {
         <ReactFlowProvider>
           <RunHistoryPanel />
           <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'row', position: 'relative' }} ref={canvasRef}>
-            <DesignerReactFlow canvasRef={canvasRef}>
-              {backgroundProps ? (
-                <Background {...backgroundProps} />
-              ) : (
-                <Background
-                  bgColor={isReadOnly ? '#80808010' : undefined}
-                  color={isReadOnly ? '#00000000' : '#80808080'}
-                  size={2}
-                  // gap={[19.9, 20.3333]} // I don't know why, but it renders not exact by default
-                  gap={[20, 20]}
-                  offset={[10, 10]}
-                />
-              )}
-              <DeleteModal />
-              <MultiSelectDeleteModal />
-              <DesignerContextualMenu />
-              <EdgeContextualMenu />
-              <RunDisplay />
-              <div className={css('msla-designer-tools', panelLocation === PanelLocation.Left && 'left-panel')}>
-                <Controls />
-                <Minimap />
-              </div>
-            </DesignerReactFlow>
+            {hasUnsupportedMultipleTriggers ? (
+              <MultiTriggerUnsupportedMessage
+                isStandard={isStandard}
+                onRunDetailsClick={canShowRunDetails ? () => HostService().openRunDetails?.(runInstance!.id) : undefined}
+              />
+            ) : (
+              <DesignerReactFlow canvasRef={canvasRef}>
+                {backgroundProps ? (
+                  <Background {...backgroundProps} />
+                ) : sharedOption ? (
+                  // The shared canvas role resolves inside DesignerUiScope and falls back to Background1 outside it,
+                  // so hosts that do not mount the scope keep the previous flag-on color.
+                  <Background bgColor={designerUiTokens.canvasBackground} />
+                ) : (
+                  <Background
+                    bgColor={isReadOnly ? '#80808010' : undefined}
+                    color={isReadOnly ? '#00000000' : '#80808080'}
+                    size={2}
+                    // gap={[19.9, 20.3333]} // I don't know why, but it renders not exact by default
+                    gap={[20, 20]}
+                    offset={[10, 10]}
+                  />
+                )}
+                <DeleteModal />
+                <MultiSelectDeleteModal />
+                <DesignerDialog containerRef={designerContainerRef} />
+                <DesignerContextualMenu />
+                <EdgeContextualMenu />
+                <RunDisplay />
+                <div className={css('msla-designer-tools', panelLocation === PanelLocation.Left && 'left-panel')}>
+                  <Controls canvasRef={canvasRef} />
+                  <Minimap />
+                </div>
+              </DesignerReactFlow>
+            )}
           </div>
           <PanelRoot
             panelContainerRef={designerContainerRef}
@@ -272,6 +306,7 @@ export const Designer = (props: DesignerProps) => {
           <CanvasSizeMonitor canvasRef={canvasRef} />
           <DragPanMonitor canvasRef={canvasRef} />
           <KindChangeDialog />
+          <WorkflowExtractionDialog />
         </ReactFlowProvider>
         <div id={'msla-layer-host'} className={styles.layerHost} />
       </div>

@@ -60,7 +60,7 @@ vi.mock('../../../../../utils/codeless/artifacts', () => ({
 }));
 
 vi.mock('../../../../../utils/bundleFeed', () => ({
-  getBundleVersionNumber: vi.fn().mockResolvedValue('1.0.0'),
+  getDesignTimeBundleVersion: vi.fn().mockResolvedValue('1.0.0'),
 }));
 
 vi.mock('../../../unitTest/createUnitTestFromRun', () => ({
@@ -73,7 +73,7 @@ vi.mock('../../../../../utils/codeless/getAuthorizationToken', () => ({
 
 import { promises } from 'fs';
 import LocalMonitoringPanel from '../localMonitoringPanel';
-import { getBundleVersionNumber } from '../../../../../utils/bundleFeed';
+import { getDesignTimeBundleVersion } from '../../../../../utils/bundleFeed';
 import { getLocalSettingsJson } from '../../../../../utils/appSettings/localSettings';
 import { getArtifactsInLocalProject } from '../../../../../utils/codeless/artifacts';
 import { getWebViewHTML } from '../../../../../utils/codeless/getWebViewHTML';
@@ -105,7 +105,7 @@ describe('LocalMonitoringPanel', () => {
     vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: {} } as any);
     vi.mocked(getAzureConnectorDetailsForLocalProject).mockResolvedValue({ accessToken: 'token', enabled: false } as any);
     vi.mocked(getArtifactsInLocalProject).mockResolvedValue({ maps: {}, schemas: [] } as any);
-    vi.mocked(getBundleVersionNumber).mockResolvedValue('1.0.0');
+    vi.mocked(getDesignTimeBundleVersion).mockResolvedValue('1.0.0');
     vi.mocked(getWebViewHTML).mockResolvedValue('<html></html>');
     vi.mocked(workspace.getConfiguration).mockReturnValue({ get: vi.fn(() => 1) } as any);
   });
@@ -150,7 +150,7 @@ describe('LocalMonitoringPanel', () => {
 
       const metadata = await (instance as any).getDesignerPanelMetadata();
 
-      expect(getBundleVersionNumber).toHaveBeenCalledWith('/test/project');
+      expect(getDesignTimeBundleVersion).toHaveBeenCalledWith('/test/project');
       expect(metadata.workflowName).toBe('test-workflow');
       expect(metadata.extensionBundleVersion).toBe('1.0.0');
       expect(metadata.workflowDetails).toEqual({});
@@ -195,6 +195,7 @@ describe('LocalMonitoringPanel', () => {
 
     it('handles monitoring webview commands', async () => {
       const instance = createMessageHarness();
+      vi.mocked(workspace.getConfiguration).mockReturnValue({ get: vi.fn(() => 2) } as any);
 
       await (instance as any).handleWebviewMsg({ command: ExtensionCommand.initialize });
       await (instance as any).handleWebviewMsg({
@@ -227,10 +228,18 @@ describe('LocalMonitoringPanel', () => {
         })
       );
       expect(ext.telemetryReporter.sendTelemetryEvent).toHaveBeenCalledWith('monitoringArea', { area: 'monitoringArea' });
-      expect(createUnitTestFromRun).toHaveBeenCalledWith(expect.objectContaining({ fsPath: mockWorkflowFilePath }), 'run-123', {});
+      expect(createUnitTestFromRun).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({ fsPath: mockWorkflowFilePath }),
+        'run-123',
+        {}
+      );
       expect(openUrl).toHaveBeenCalledWith('https://github.com/Azure/LogicAppsUX/issues/new?template=bug_report.yml');
       expect((instance as any).panel.webview.postMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ command: ExtensionCommand.getDesignerVersion })
+        expect.objectContaining({
+          command: ExtensionCommand.getDesignerVersion,
+          data: 1,
+        })
       );
     });
 

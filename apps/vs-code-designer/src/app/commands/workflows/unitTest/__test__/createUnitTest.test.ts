@@ -10,7 +10,7 @@ import * as projectRootUtils from '../../../../utils/verifyIsProject';
 import * as unitTestUtils from '../../../../utils/unitTest/unitTest';
 import * as azextUtils from '@microsoft/vscode-azext-utils';
 import { ext } from '../../../../../extensionVariables';
-import * as ConvertWorkspace from '../../../convertToWorkspace';
+import * as EnsureWorkspace from '../../../ensureWorkspace';
 import * as syncCloudSettings from '../../../syncCloudSettings';
 import { IActionContext } from '@microsoft/vscode-azext-utils';
 import { testMockOutputsDirectory, testsDirectoryName } from '../../../../../constants';
@@ -68,7 +68,8 @@ describe('createUnitTest', () => {
 
   beforeEach(() => {
     dummyContext = {
-      telemetry: { properties: {} },
+      telemetry: { properties: {}, measurements: {} },
+      errorHandling: { rethrow: false, suppressDisplay: false },
     } as IActionContext;
 
     vi.spyOn(workspaceUtils, 'getWorkspacePath').mockResolvedValue(dummyWorkspaceFolder.uri.fsPath);
@@ -85,15 +86,18 @@ describe('createUnitTest', () => {
     vi.spyOn(fs, 'ensureDir').mockResolvedValue();
 
     vi.spyOn(workspaceUtils, 'isMultiRootWorkspace').mockReturnValue(true);
-    vi.spyOn(ConvertWorkspace, 'convertToWorkspace').mockResolvedValue(true);
+    vi.spyOn(EnsureWorkspace, 'ensureWorkspace').mockResolvedValue(true);
 
     vi.spyOn(azextUtils, 'callWithTelemetryAndErrorHandling').mockImplementation(async (eventName, callback) => {
-      // Directly call the callback passed in to simulate success
-      await callback(dummyContext);
+      // Directly call the callback passed in and return its result
+      return await callback(dummyContext);
     });
 
     vi.spyOn(unitTestUtils, 'createTestCsFile').mockResolvedValue();
+    vi.spyOn(unitTestUtils, 'createTestSettingsConfigFile').mockResolvedValue();
+    vi.spyOn(unitTestUtils, 'createTestExecutorFile').mockResolvedValue();
     vi.spyOn(unitTestUtils, 'ensureCsproj').mockResolvedValue();
+    vi.spyOn(unitTestUtils, 'updateCsprojFile').mockResolvedValue(true);
     vi.spyOn(workspaceUtils, 'ensureDirectoryInWorkspace').mockResolvedValue();
     vi.spyOn(ext.outputChannel, 'appendLog').mockImplementation(() => {});
 
@@ -107,23 +111,22 @@ describe('createUnitTest', () => {
   });
 
   test('should successfully create a unit test', async () => {
-    await createUnitTest(dummyNode, dummyUnitTestDefinition);
+    await createUnitTest(dummyContext, dummyNode, dummyUnitTestDefinition);
 
-    expect(dummyContext.telemetry.properties.unitTestSaveStatus).toBe('Success');
     expect(unitTestUtils.promptForUnitTestName).toHaveBeenCalledTimes(1);
     expect(fs.ensureDir).toHaveBeenCalled();
 
     expect(updateSolutionWithProjectSpy).toHaveBeenCalledOnce();
     expect(updateSolutionWithProjectSpy).not.toThrowError();
-    expect(dummyContext.telemetry.properties.result).toBe('Succeeded');
     expect(dummyContext.telemetry.properties.lastStep).toBe('syncCloudSettings');
+    expect(dummyContext.telemetry.properties.unitTestGenerationStatus).toBe('Success');
   });
 
   test('should not continue if not a valid workspace', async () => {
     vi.spyOn(workspaceUtils, 'isMultiRootWorkspace').mockReturnValue(false);
-    vi.spyOn(ConvertWorkspace, 'convertToWorkspace').mockResolvedValue(false);
+    vi.spyOn(EnsureWorkspace, 'ensureWorkspace').mockResolvedValue(false);
 
-    await createUnitTest(dummyNode, dummyUnitTestDefinition);
+    await createUnitTest(dummyContext, dummyNode, dummyUnitTestDefinition);
 
     expect(unitTestUtils.promptForUnitTestName).toHaveBeenCalledTimes(0);
     expect(dummyContext.telemetry.properties.multiRootWorkspaceValid).toBe('false');
@@ -131,14 +134,11 @@ describe('createUnitTest', () => {
     expect(dummyContext.telemetry.properties.result).toBe('Canceled');
   });
 
-  test('should log an error and call handleError when an exception occurs', async () => {
+  test('should throw when an exception occurs', async () => {
     const testError = new Error('Test error');
     vi.spyOn(unitTestUtils, 'parseUnitTestOutputs').mockRejectedValueOnce(testError);
 
-    await createUnitTest(dummyNode, dummyUnitTestDefinition);
-
+    await expect(createUnitTest(dummyContext, dummyNode, dummyUnitTestDefinition)).rejects.toThrow('Test error');
     expect(updateSolutionWithProjectSpy).not.toHaveBeenCalled();
-    expect(dummyContext.telemetry.properties.result).toBe('Failed');
-    expect(dummyContext.telemetry.properties.errorMessage).toBeDefined();
   });
 });

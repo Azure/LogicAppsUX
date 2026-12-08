@@ -52,4 +52,10 @@ describe('lib/overview/overviewproperties', () => {
     const tree = renderer.create(<OverviewProperties {...minimal} callbackInfo={callbackInfo} definition={requestDefinition} />).toJSON();
     expect(tree).toMatchSnapshot();
   });
+
+  it('renders the callback URL from explicit support metadata without a workflow definition', () => {
+    const tree = renderer.create(<OverviewProperties {...minimal} isCallbackUrlSupported />).toJSON();
+
+    expect(JSON.stringify(tree)).toContain('callbackInfo.value');
+  });
 });

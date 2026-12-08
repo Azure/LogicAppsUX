@@ -2,13 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import {
-  assetsFolderName,
-  localSettingsFileName,
-  logicAppsStandardExtensionId,
-  managementApiPrefix,
-  workflowAppApiVersion,
-} from '../../../../../constants';
+import { assetsFolderName, logicAppsStandardExtensionId, managementApiPrefix, workflowAppApiVersion } from '../../../../../constants';
 import { ext } from '../../../../../extensionVariables';
 import { localize } from '../../../../../localize';
 import { getLocalSettingsJson } from '../../../../utils/appSettings/localSettings';
@@ -21,7 +15,7 @@ import {
 } from '../../../../utils/codeless/common';
 import { getAzureConnectorDetailsForLocalProject } from '../../../azureConnectors/azureConnectorDetails';
 import {
-  addConnectionData,
+  addConnection,
   getConnectionsAndSettingsToUpdate,
   getConnectionsFromFile,
   getCustomCodeFromFiles,
@@ -35,7 +29,7 @@ import { getAuthorizationToken } from '../../../../utils/codeless/getAuthorizati
 import { saveWorkflowParameter } from '../../../../utils/codeless/parameter';
 import { startDesignTimeApi } from '../../../../utils/codeless/startDesignTimeApi';
 import { sendRequest } from '../../../../utils/requestUtils';
-import { createNewDataMapCmd } from '../../../dataMapper/dataMapper';
+import { createDataMap } from '../../../dataMapper/dataMapper';
 import { DesignerV2Panel } from './designerV2Panel';
 import { getMigrationOptions, migrateWorkflow } from '../../designer/utils/migration';
 import { createFileSystemConnection } from '../../designer/utils/fileSystemConnection';
@@ -49,14 +43,13 @@ import type {
   Parameter,
 } from '@microsoft/vscode-extension-logic-apps';
 import { ExtensionCommand, ProjectName } from '@microsoft/vscode-extension-logic-apps';
-import { writeFileSync, readFileSync } from 'fs';
-import { promises as fsPromises } from 'fs';
+import { writeFileSync, readFileSync, promises as fsPromises } from 'fs';
 import * as path from 'path';
 import { env, ProgressLocation, Uri, ViewColumn, window, workspace } from 'vscode';
 import type { WebviewPanel, ProgressOptions } from 'vscode';
 import { createUnitTest } from '../../unitTest/createUnitTest';
 import { createUnitTestFromRun } from '../../unitTest/createUnitTestFromRun';
-import { getBundleVersionNumber } from '../../../../utils/bundleFeed';
+import { getDesignTimeBundleVersion } from '../../../../utils/bundleFeed';
 
 export default class LocalDesignerV2Panel extends DesignerV2Panel {
   private readonly workflowFilePath: string;
@@ -97,7 +90,9 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
       throw new Error(localize('projectPathUndefined', 'Unable to determine project root folder.'));
     }
 
-    await startDesignTimeApi(this.projectPath);
+    await callWithTelemetryAndErrorHandling('LocalDesignerV2Panel.create.startDesignTimeApi', async (actionContext: IActionContext) => {
+      await startDesignTimeApi(actionContext, this.projectPath!);
+    });
 
     const designTimeInstance = ext.designTimeInstances.get(this.projectPath);
     if (!designTimeInstance) {
@@ -240,13 +235,13 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
 
       // Designer commands
       case ExtensionCommand.save: {
-        await callWithTelemetryAndErrorHandling('SaveWorkflowFromDesigner', async (activateContext: IActionContext) => {
+        await callWithTelemetryAndErrorHandling('LocalDesignerV2Panel.saveWorkflow', async (actionContext: IActionContext) => {
           if (!this.panelMetadata) {
             window.showErrorMessage('Failed to save workflow. Panel metadata is not available.');
             return;
           }
           await this.saveWorkflow(
-            activateContext,
+            actionContext,
             this.workflowFilePath,
             this.panelMetadata.workflowContent,
             msg,
@@ -259,13 +254,22 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
       }
 
       case ExtensionCommand.createUnitTest: {
-        await createUnitTest(Uri.file(this.workflowFilePath), msg.definition);
+        await callWithTelemetryAndErrorHandling('LocalDesignerV2Panel.createUnitTest', async (actionContext: IActionContext) => {
+          await createUnitTest(actionContext, Uri.file(this.workflowFilePath), msg.definition);
+        });
+        break;
+      }
+
+      case ExtensionCommand.createUnitTestFromRun: {
+        await callWithTelemetryAndErrorHandling('LocalDesignerV2Panel.createUnitTestFromRun', async (actionContext: IActionContext) => {
+          await createUnitTestFromRun(actionContext, Uri.file(this.workflowFilePath), msg.runId, msg.definition);
+        });
         break;
       }
 
       case ExtensionCommand.addConnection: {
-        await callWithTelemetryAndErrorHandling('AddConnectionFromDesigner', async (activateContext: IActionContext) => {
-          await addConnectionData(activateContext, this.workflowFilePath, msg.connectionAndSetting);
+        await callWithTelemetryAndErrorHandling('LocalDesignerV2Panel.addConnection', async (actionContext: IActionContext) => {
+          await addConnection(actionContext, this.workflowFilePath, msg.connectionAndSetting);
         });
         break;
       }
@@ -292,7 +296,7 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
 
       case ExtensionCommand.openRelativeLink: {
         if (msg.content === '/dataMapper') {
-          createNewDataMapCmd(this.context);
+          createDataMap(this.context);
         }
         break;
       }
@@ -305,11 +309,6 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
 
       case ExtensionCommand.resubmitRun: {
         await this.resubmitRun(msg.runId);
-        break;
-      }
-
-      case ExtensionCommand.createUnitTestFromRun: {
-        await createUnitTestFromRun(Uri.file(this.workflowFilePath), msg.runId, msg.definition);
         break;
       }
 
@@ -388,7 +387,7 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
   ): Promise<void> {
     const options: ProgressOptions = {
       location: ProgressLocation.Notification,
-      title: localize('azureFunctions.savingWorkflow', 'Saving Workflow...'),
+      title: localize('savingWorkflow', 'Saving Workflow...'),
     };
 
     await window.withProgress(options, async () => {
@@ -415,7 +414,7 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
 
         if (customCodeData) {
           const customCodeToUpdate = await getCustomCodeToUpdate(this.context, filePath, customCodeData);
-          await saveCustomCodeStandard(filePath, customCodeToUpdate);
+          await saveCustomCodeStandard(this.context, filePath, customCodeToUpdate);
         }
 
         if (parametersFromDefinition) {
@@ -459,11 +458,11 @@ export default class LocalDesignerV2Panel extends DesignerV2Panel {
         getCustomCodeFromFiles(this.workflowFilePath),
         getManualWorkflowsInLocalProject(projectPath, this.workflowName),
         getArtifactsInLocalProject(projectPath),
-        getBundleVersionNumber(projectPath),
+        getDesignTimeBundleVersion(projectPath),
         getAzureConnectorDetailsForLocalProject(this.context, projectPath),
       ]);
 
-    const localSettings = (await getLocalSettingsJson(this.context, path.join(projectPath, localSettingsFileName))).Values!;
+    const localSettings = (await getLocalSettingsJson(this.context, projectPath)).Values!;
 
     return {
       panelId: this.panelName,

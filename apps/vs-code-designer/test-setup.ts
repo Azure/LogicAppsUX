@@ -13,6 +13,8 @@ vi.mock('@microsoft/vscode-azext-azureutils', () => ({
 
 vi.mock('@microsoft/vscode-azext-azureauth', () => ({
   getSessionFromVSCode: vi.fn(() => Promise.resolve({})), // example of a mocked function
+  getConfiguredAzureEnv: vi.fn(),
+  AzureDevOpsSubscriptionProvider: class AzureDevOpsSubscriptionProvider {},
   VSCodeAzureSubscriptionProvider: class VSCodeAzureSubscriptionProvider {},
 }));
 
@@ -122,6 +124,19 @@ vi.mock('vscode-languageclient/node', () => ({
 }));
 
 vi.mock('vscode', () => ({
+  ShellExecution: class {
+    constructor(
+      public commandLine: string,
+      public options?: { env?: Record<string, string> }
+    ) {}
+  },
+  ProcessExecution: class {
+    constructor(
+      public process: string,
+      public args: string[] = [],
+      public options?: { env?: Record<string, string> }
+    ) {}
+  },
   window: {
     showInformationMessage: vi.fn(),
     showErrorMessage: vi.fn(),
@@ -142,7 +157,12 @@ vi.mock('vscode', () => ({
       readFile: vi.fn(),
       readDirectory: vi.fn(),
     },
-    getConfiguration: vi.fn(),
+    getConfiguration: vi.fn().mockReturnValue({
+      get: vi.fn(),
+      has: vi.fn().mockReturnValue(false),
+      inspect: vi.fn(),
+      update: vi.fn(),
+    }),
   },
   Uri: {
     file: (p: string) => ({ fsPath: p, toString: () => p }),

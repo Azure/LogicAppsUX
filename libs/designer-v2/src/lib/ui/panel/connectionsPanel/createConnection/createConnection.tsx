@@ -364,10 +364,10 @@ export const CreateConnection = (props: CreateConnectionProps) => {
     [isMultiAuth, multiAuthParams, singleAuthParams]
   );
 
-  const parameters: Record<string, ConnectionParameterSetParameter | ConnectionParameter> = useMemo(
-    () => filterRecord<any>(unfilteredParameters, (key, value) => isParamVisible(key, value)),
-    [isParamVisible, unfilteredParameters]
-  );
+  const parameters: Record<string, ConnectionParameterSetParameter | ConnectionParameter> = useMemo(() => {
+    const visibleParameters = filterRecord<any>(unfilteredParameters, (key, value) => isParamVisible(key, value));
+    return legacyServicePrincipalSelected ? markServicePrincipalParametersRequired(visibleParameters) : visibleParameters;
+  }, [isParamVisible, legacyServicePrincipalSelected, unfilteredParameters]);
 
   // Parameters record, under a layer of singular capability, if it has none or more than one it's under "general"
   const parametersByCapability = useMemo(() => {
@@ -407,14 +407,19 @@ export const CreateConnection = (props: CreateConnectionProps) => {
     return output ?? {};
   }, [enabledCapabilities, parametersByCapability]);
 
-  // Show MI picker only when explicitly enabled by the caller (e.g. MCP wizard) AND
-  // there are no visible parameters (form would be empty without it).
+  // This dropdown stands in for `managedIdentity` typed parameters, which `isParamVisible` hides.
+  // It is opt-in per caller (e.g. the MCP wizard) and only rendered when the selected parameter set
+  // actually declares such a parameter - an OAuth-only set also filters down to nothing visible, but
+  // it is served by the sign-in flow rather than by an identity picker.
   const isMultiAuthManagedIdentitySet = useMemo(() => {
     if (!props.enableManagedIdentityPicker || !isMultiAuth) {
       return false;
     }
-    return Object.keys(capabilityEnabledParameters ?? {}).length === 0;
-  }, [props.enableManagedIdentityPicker, isMultiAuth, capabilityEnabledParameters]);
+    if (Object.keys(capabilityEnabledParameters ?? {}).length > 0) {
+      return false;
+    }
+    return Object.values(multiAuthParams).some((parameter) => parameter?.type === ConnectionParameterTypes.managedIdentity);
+  }, [props.enableManagedIdentityPicker, isMultiAuth, capabilityEnabledParameters, multiAuthParams]);
 
   // Don't show name for simple connections
   const showNameInput = useMemo(() => {
@@ -1049,6 +1054,24 @@ const isServicePrincipalParameterVisible = (key: string, parameter: any): boolea
     return false;
   }
   return true;
+};
+
+// Connectors such as ARM mark the legacy service principal parameters as optional, but client credentials need all of them.
+// The grant type is excluded because it is set on submit.
+const isRequiredServicePrincipalParameter = (key: string): boolean =>
+  isServicePrinicipalConnectionParameter(key) && !equals(key, SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE);
+
+const markServicePrincipalParametersRequired = (
+  parameters: Record<string, ConnectionParameterSetParameter | ConnectionParameter>
+): Record<string, ConnectionParameterSetParameter | ConnectionParameter> => {
+  const output = { ...parameters };
+  for (const [key, parameter] of Object.entries(parameters)) {
+    if (isRequiredServicePrincipalParameter(key)) {
+      const constraints = { ...parameter.uiDefinition?.constraints, required: 'true' as const };
+      output[key] = { ...parameter, uiDefinition: { ...parameter.uiDefinition, constraints } };
+    }
+  }
+  return output;
 };
 
 export function parseParameterValues(

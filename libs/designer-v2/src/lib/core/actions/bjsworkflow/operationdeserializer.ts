@@ -1,6 +1,7 @@
 import { isCustomCodeParameter } from '@microsoft/designer-ui';
 import type { CustomCodeFileNameMapping } from '../../..';
 import Constants from '../../../common/constants';
+import { getServiceProviderConnectionMapping } from '../../utils/connectors/connectionExpression';
 import type { ConnectionReference, ConnectionReferences, WorkflowParameter } from '../../../common/models/workflow';
 import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import type { WorkflowNode } from '../../parsers/models/workflowNode';
@@ -9,6 +10,7 @@ import { getConnectorWithSwagger } from '../../queries/connections';
 import { getOperationInfo, getOperationManifest } from '../../queries/operation';
 import type {
   DependencyInfo,
+  ErrorInfo,
   NodeData,
   NodeDependencies,
   NodeInputs,
@@ -80,6 +82,10 @@ import {
   removeConnectionPrefix,
   getBrandColorFromConnector,
   getIconUriFromConnector,
+  isNullOrUndefined,
+  ConnectionService,
+  AssertionException,
+  AssertionErrorCode,
 } from '@microsoft/logic-apps-shared';
 import type { InputParameter, OutputParameter, LogicAppsV2, OperationManifest } from '@microsoft/logic-apps-shared';
 import type { Dispatch } from '@reduxjs/toolkit';
@@ -114,6 +120,11 @@ export interface PasteScopeAdditionalParams extends PasteScopeParams {
   rootTriggerId: string;
 }
 
+const INVALID_CONNECTION_REFERENCE_VALIDATION_SOURCE = 'invalidConnectionReferenceValidation';
+
+const isValidatorOwnedConnectionError = (errorInfo: ErrorInfo | undefined): boolean =>
+  errorInfo?.error?.source === INVALID_CONNECTION_REFERENCE_VALIDATION_SOURCE;
+
 export const initializeOperationMetadata = async (
   deserializedWorkflow: DeserializedWorkflow,
   references: ConnectionReferences,
@@ -136,6 +147,15 @@ export const initializeOperationMetadata = async (
     if (operationId === Constants.NODE.TYPE.PLACEHOLDER_TRIGGER) {
       continue;
     }
+
+    // Guard against an undefined operation in the deserialized workflow data. Accessing
+    // operation.type below on an undefined value throws "Cannot read properties of undefined
+    // (reading 'type')" during load, which the portal error boundary surfaces as the generic
+    // "renderComponentIntoRoot" error and blanks the entire Designer/Run History/Code view.
+    if (isNullOrUndefined(operation)) {
+      continue;
+    }
+
     const isTrigger = isTriggerNode(operationId, nodesMetadata);
 
     if (isTrigger) {
@@ -419,6 +439,15 @@ export const initializeOperationDetailsForManifest = async (
       operation
     );
 
+    const serviceProviderInputs = (operation as LogicAppsV2.ServiceProvider).inputs;
+    if (
+      operation.type.toLowerCase() === 'serviceprovider' &&
+      typeof serviceProviderInputs?.serviceProviderConfiguration?.connectionName === 'string' &&
+      typeof getServiceProviderConnectionMapping(serviceProviderInputs.serviceProviderConfiguration.connectionName) === 'object'
+    ) {
+      nodeInputs.preservedConnectionInputs = serviceProviderInputs;
+    }
+
     if (isTrigger) {
       await updateCallbackUrlInInputs(nodeId, nodeOperationInfo, nodeInputs);
       await updateAgentUrlInInputs(nodeOperationInfo, nodeInputs);
@@ -538,7 +567,7 @@ const processChildGraphAndItsInputs = (
   return nodesData;
 };
 
-const updateTokenMetadataInParameters = (
+export const updateTokenMetadataInParameters = (
   nodes: NodeDataWithOperationMetadata[],
   operations: Operations,
   workflowParameters: Record<string, WorkflowParameter>,
@@ -677,7 +706,7 @@ export const initializeOutputTokensForOperations = (
   return result;
 };
 
-const initializeVariables = (
+export const initializeVariables = (
   operations: Operations,
   allNodesData: NodeDataWithOperationMetadata[]
 ): Record<string, VariableDeclaration[]> => {
@@ -702,7 +731,7 @@ const initializeVariables = (
   return declarations;
 };
 
-const initializeRepetitionInfos = async (
+export const initializeRepetitionInfos = async (
   triggerNodeId: string,
   allOperations: Operations,
   nodesData: NodeDataWithOperationMetadata[],
@@ -808,27 +837,68 @@ const updateDynamicDataForValidConnection = async (
   operation: LogicAppsV2.ActionDefinition | LogicAppsV2.TriggerDefinition,
   isFreshCreatedAgent: boolean
 ): Promise<void> => {
+  const getRegisteredConnectionService = () => {
+    try {
+      return ConnectionService();
+    } catch (error) {
+      if (error instanceof AssertionException && error.code === AssertionErrorCode.SERVICE_NOT_INITIALIZED) {
+        return undefined;
+      }
+      throw error;
+    }
+  };
+  const mapping = getState().connections.connectionsMapping[nodeId];
+  const connectionServiceAtValidationStart = getRegisteredConnectionService();
+  const isCurrentConnection = () => {
+    const { connections } = getState();
+    return (
+      connections.connectionsMapping[nodeId] === mapping &&
+      getConnectionReference(connections, nodeId) === reference &&
+      getRegisteredConnectionService() === connectionServiceAtValidationStart
+    );
+  };
+  if (mapping && typeof mapping !== 'string') {
+    // Runtime selection does not require a design-time connection. Keep raw inputs intact.
+    if (!reference) {
+      return;
+    }
+  }
   const isValidConnection = await isConnectionReferenceValid(operationInfo, reference);
+  const currentConnectionError = getRecordEntry(getState().operations.errors, nodeId)?.[ErrorLevel.Connection];
+  // Mapping changes can keep the same design-time reference; all three identities own the pending outcome.
+  if (!isCurrentConnection()) {
+    return;
+  }
 
   if (isValidConnection) {
+    // Resource validity does not resolve independently owned identity or connection-setup errors.
+    if (!currentConnectionError || isValidatorOwnedConnectionError(currentConnectionError)) {
+      dispatch(updateErrorDetails({ id: nodeId, clearLevels: [ErrorLevel.Connection] }));
+    }
     const {
       tokens: { variables },
       workflowParameters: { definitions },
     } = getState() as RootState;
+    // Schema/value loading also awaits remote results; stale owners must not write dynamic metadata.
+    const dispatchForCurrentConnection: Dispatch = (action) => (isCurrentConnection() ? dispatch(action) : action);
     await updateDynamicDataInNode(
       nodeId,
       isTrigger,
       operationInfo,
       reference,
       dependencies,
-      dispatch,
+      dispatchForCurrentConnection,
       getState,
       variables,
       definitions,
       true /* updateTokenMetadata */,
       operation
     );
-  } else if (!isFreshCreatedAgent) {
+  } else if (!isFreshCreatedAgent && (!mapping || typeof mapping === 'string')) {
+    if (currentConnectionError && !isValidatorOwnedConnectionError(currentConnectionError)) {
+      return;
+    }
+
     LoggerService().log({
       level: LogEntryLevel.Warning,
       area: 'OperationDeserializer:UpdateDynamicData',
@@ -841,6 +911,7 @@ const updateDynamicDataForValidConnection = async (
         id: nodeId,
         errorInfo: {
           level: ErrorLevel.Connection,
+          error: { source: INVALID_CONNECTION_REFERENCE_VALIDATION_SOURCE },
           message: intl.formatMessage({
             defaultMessage: 'Invalid connection. To load complete details, complete or update the connection.',
             id: '4bT5AR',

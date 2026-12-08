@@ -70,13 +70,14 @@ describe('createAzureWizard', () => {
     } as any;
   });
 
-  it('defaults cancelled connector selection to disabled', async () => {
-    vi.mocked(context.ui.showQuickPick).mockRejectedValue({ isUserCancelledError: true });
+  it('does not convert cancelled connector selection into an explicit skip', async () => {
+    const cancellation = { isUserCancelledError: true };
+    vi.mocked(context.ui.showQuickPick).mockRejectedValue(cancellation);
     const wizard = createAzureWizard(context, projectPath) as any;
 
-    await wizard.options.promptSteps[0].prompt(context);
+    await expect(wizard.options.promptSteps[0].prompt(context)).rejects.toBe(cancellation);
 
-    expect(context.enabled).toBe(false);
+    expect(context.enabled).toBeUndefined();
   });
 
   it('surfaces non-cancel connector selection failures', async () => {
@@ -140,7 +141,7 @@ describe('createAzureWizard', () => {
     });
     expect(ext.languageClient.sendNotification).toHaveBeenCalledWith('custom/updateApiConfig', {
       subscriptionId: 'subscription-id',
-      resourceGroup: { name: 'rg', location: 'westus' },
+      resourceGroup: 'rg',
     });
   });
 

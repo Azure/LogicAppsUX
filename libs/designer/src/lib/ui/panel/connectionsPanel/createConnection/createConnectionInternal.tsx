@@ -19,7 +19,16 @@ import type {
   OperationManifest,
   ConnectionParameterSets,
 } from '@microsoft/logic-apps-shared';
-import { ConnectionService, LogEntryLevel, LoggerService, WorkflowService, getIconUriFromConnector } from '@microsoft/logic-apps-shared';
+import {
+  ConnectionService,
+  LogEntryLevel,
+  LoggerService,
+  SERVICE_PRINCIPLE_CONSTANTS,
+  WorkflowService,
+  equals,
+  getConnectionErrors,
+  getIconUriFromConnector,
+} from '@microsoft/logic-apps-shared';
 import { useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch } from 'react-redux';
@@ -245,7 +254,27 @@ export const CreateConnectionInternal = (props: {
             .catch((errorMessage) => (err = errorMessage));
         }
 
-        if (connection) {
+        // Service principal credentials are only validated by the backend when the connection is created; an invalid
+        // client secret still returns a connection, but with an error status, so surface it instead of using the connection.
+        const servicePrincipalError = getServicePrincipalConnectionError(connection, outputParameterValues);
+        if (servicePrincipalError) {
+          setErrorMessage(
+            intl.formatMessage(
+              {
+                id: 'y8JeCD',
+                defaultMessage: 'Failed to create connection: {errorMessage}',
+                description: 'Error message when connection creation fails',
+              },
+              { errorMessage: servicePrincipalError }
+            )
+          );
+          LoggerService().log({
+            level: LogEntryLevel.Warning,
+            area: 'create connection tab',
+            message: 'Created service principal connection has an error status',
+            args: [`connectorId:${connector.id}`],
+          });
+        } else if (connection) {
           updateNewConnectionInCache(connection);
 
           // For multi-auth ManagedServiceIdentity parameter sets (e.g., managed MCP connectors),
@@ -288,6 +317,7 @@ export const CreateConnectionInternal = (props: {
       connectionName,
       connector,
       existingReferences,
+      intl,
       selectedSubResource,
       updateNewConnectionInCache,
       updateOperationParameterValues,
@@ -360,6 +390,18 @@ export const CreateConnectionInternal = (props: {
     />
   );
 };
+
+function getServicePrincipalConnectionError(connection: Connection | undefined, parameterValues: Record<string, any>): string | undefined {
+  const grantType = parameterValues[SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE];
+  if (!connection || !equals(grantType, SERVICE_PRINCIPLE_CONSTANTS.GRANT_TYPE_VALUES.CLIENT_CREDENTIALS)) {
+    return undefined;
+  }
+  const errorStatus = getConnectionErrors(connection)[0];
+  if (!errorStatus) {
+    return undefined;
+  }
+  return errorStatus.error?.message || errorStatus.error?.code || errorStatus.status;
+}
 
 export function getConnectionParameterSetValues(
   selectedParameterSetName: string,

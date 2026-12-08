@@ -26,10 +26,15 @@ import {
   InitExperimentationServiceService,
   InitCognitiveServiceService,
   InitCopilotWorkflowEditorService,
+  InitResourceService,
+  ConnectionService,
+  AssertionException,
+  AssertionErrorCode,
 } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
 import CONSTANTS from '../../../common/constants';
+import { clearConnectionCaches } from '../../queries/connections';
 
 export const initialDesignerOptionsState: DesignerOptionsState = {
   readOnly: false,
@@ -40,6 +45,7 @@ export const initialDesignerOptionsState: DesignerOptionsState = {
   servicesInitialized: false,
   designerOptionsInitialized: false,
   useLegacyWorkflowParameters: false,
+  useSharedNodeUi: false,
   isXrmConnectionReferenceMode: false,
   panelTabHideKeys: [],
   isFirstDesignerV2Load: false,
@@ -51,6 +57,17 @@ export const initialDesignerOptionsState: DesignerOptionsState = {
     hideContentTransferSettings: false,
     collapseGraphsByDefault: false,
   },
+};
+
+const getRegisteredConnectionService = () => {
+  try {
+    return ConnectionService();
+  } catch (error) {
+    if (error instanceof AssertionException && error.code === AssertionErrorCode.SERVICE_NOT_INITIALIZED) {
+      return undefined;
+    }
+    throw error;
+  }
 };
 
 export const initializeServices = createAsyncThunk(
@@ -80,7 +97,15 @@ export const initializeServices = createAsyncThunk(
     experimentationService,
     cognitiveServiceService,
     copilotWorkflowEditorService,
+    resourceService,
   }: ServiceOptions) => {
+    const activeRegisteredConnectionService = getRegisteredConnectionService();
+    const shouldRefreshConnectionCaches = !!activeRegisteredConnectionService && activeRegisteredConnectionService !== connectionService;
+    if (shouldRefreshConnectionCaches) {
+      // Cached connections belong to the service snapshot that produced them.
+      clearConnectionCaches();
+    }
+
     const loggerServices: ILoggerService[] = [];
     if (loggerService) {
       loggerServices.push(loggerService);
@@ -148,6 +173,10 @@ export const initializeServices = createAsyncThunk(
       InitCopilotWorkflowEditorService(copilotWorkflowEditorService);
     }
 
+    if (resourceService) {
+      InitResourceService(resourceService);
+    }
+
     // Experimentation service is being used to A/B test features in the designer so in case client does not want to use the A/B test feature,
     // we are always defaulting to the false implementation of the experimentation service.
     InitExperimentationServiceService(experimentationService);
@@ -168,6 +197,7 @@ export const designerOptionsSlice = createSlice({
       state.isDraft = action.payload.isDraft;
       state.isDarkMode = action.payload.isDarkMode;
       state.useLegacyWorkflowParameters = action.payload.useLegacyWorkflowParameters;
+      state.useSharedNodeUi = action.payload.useSharedNodeUi ?? false;
       state.isXrmConnectionReferenceMode = action.payload.isXrmConnectionReferenceMode;
       state.suppressDefaultNodeSelectFunctionality = action.payload.suppressDefaultNodeSelectFunctionality;
       state.nodeSelectAdditionalCallback = action.payload.nodeSelectAdditionalCallback;

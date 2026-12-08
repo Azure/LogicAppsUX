@@ -1,6 +1,16 @@
-import type { ConnectionReference, ReferenceKey } from '../../../common/models/workflow';
+import { isExpressionConnectionMapping, type ConnectionMapping } from '../../../common/models/workflow';
+import {
+  getServiceProviderConnectionMapping,
+  remapConnectionExpression,
+  remapConnectionExpressionValue,
+} from '../../utils/connectors/connectionExpression';
 import { getTriggerNodeId, setFocusNode, type RootState } from '../..';
-import { initCopiedConnectionMap, initScopeCopiedConnections } from '../../state/connection/connectionSlice';
+import {
+  initCopiedConnectionMap,
+  initScopeCopiedConnections,
+  setNodeConnectionMapping,
+  type CopiedConnectionData,
+} from '../../state/connection/connectionSlice';
 import type { NodeData, NodeOperation } from '../../state/operation/operationMetadataSlice';
 import { initializeNodes, initializeOperationInfo } from '../../state/operation/operationMetadataSlice';
 import type { RelationshipIds } from '../../state/panel/panelTypes';
@@ -16,7 +26,6 @@ import {
   type LogicAppsV2,
 } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
-import { batch } from 'react-redux';
 import { getNodeOperationData } from '../../state/operation/operationSelector';
 import { serializeOperation } from './serializer';
 import { buildGraphFromActions, getAllActionNames } from '../../parsers/BJSWorkflow/BJSDeserializer';
@@ -32,88 +41,30 @@ import { getConnectionReferenceForNodeId } from '../../state/connection/connecti
 import { getStaticResultForNodeId } from '../../state/staticresultschema/staitcresultsSelector';
 import { initScopeCopiedStaticResultProperties } from '../../state/staticresultschema/staticresultsSlice';
 import { storeStateToUndoRedoHistory } from './undoRedo';
+import { beginHistoryTransaction, endHistoryTransaction } from '../../state/undoRedo/undoRedoSlice';
+import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
+import { withHistoryTransaction } from '../../utils/middleware';
 
 type CopyOperationPayload = {
   nodeId: string;
 };
 
 export const copyOperation = createAsyncThunk('copyOperation', async (payload: CopyOperationPayload, { getState }) => {
-  batch(() => {
-    const { nodeId } = payload;
-    if (!nodeId) {
-      throw new Error('Node does not exist'); // Just an optional catch, should never happen
-    }
-    const state = getState() as RootState;
-    const newNodeId = createIdCopy(nodeId);
-
-    const nodeData = getNodeOperationData(state.operations, nodeId);
-    const nodeOperationInfo = getRecordEntry(state.operations.operationInfo, nodeId);
-    const nodeComment = getRecordEntry(state.workflow.operations, nodeId)?.description;
-    const nodeConnectionData = getRecordEntry(state.connections.connectionsMapping, nodeId);
-    const nodeTokenData = getRecordEntry(state.tokens.outputTokens, nodeId);
-
-    const clipboardItem = JSON.stringify({
-      nodeId: newNodeId,
-      nodeData,
-      nodeTokenData,
-      nodeOperationInfo,
-      nodeConnectionData,
-      nodeComment,
-      isScopeNode: false,
-      mslaNode: true,
-    });
-    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-      navigator.clipboard.writeText(clipboardItem);
-    } else {
-      localStorage.setItem(LOCAL_STORAGE_KEYS.CLIPBOARD, clipboardItem);
-    }
-  });
+  const { nodeId } = payload;
+  if (!nodeId) {
+    throw new Error('Node does not exist');
+  }
+  const entry = buildActionClipboardEntry(getState() as RootState, nodeId);
+  writeClipboardItem(JSON.stringify({ ...entry, mslaNode: true }));
 });
 
 export const copyScopeOperation = createAsyncThunk('copyScopeOperation', async (payload: CopyOperationPayload, { getState }) => {
-  batch(async () => {
-    let { nodeId: scopeNodeId } = payload;
-    if (!scopeNodeId) {
-      throw new Error('Scope Node does not exist');
-    }
-    const state = getState() as RootState;
-    scopeNodeId = removeIdTag(scopeNodeId);
-    const newNodeId = createIdCopy(scopeNodeId);
-
-    const serializedOperation = await serializeOperation(state, scopeNodeId, {
-      skipValidation: true,
-      ignoreNonCriticalErrors: true,
-    });
-
-    const allActionNames = getAllActionNames({ [scopeNodeId]: serializedOperation as ActionDefinition });
-    const allConnectionData: Record<string, { connectionReference: ConnectionReference; referenceKey: string }> = {};
-    const staticResults: Record<string, any> = {};
-
-    allActionNames.forEach((actionName) => {
-      const connectionReference = getConnectionReferenceForNodeId(state.connections, actionName);
-      if (connectionReference) {
-        allConnectionData[actionName] = connectionReference;
-      }
-
-      const staticResult = getStaticResultForNodeId(state.staticResults, actionName);
-      if (staticResult) {
-        staticResults[actionName] = staticResult;
-      }
-    });
-    const clipboardItem = JSON.stringify({
-      nodeId: newNodeId,
-      serializedOperation,
-      allConnectionData,
-      staticResults,
-      isScopeNode: true,
-      mslaNode: true,
-    });
-    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-      navigator.clipboard.writeText(clipboardItem);
-    } else {
-      localStorage.setItem(LOCAL_STORAGE_KEYS.CLIPBOARD, clipboardItem);
-    }
-  });
+  const { nodeId } = payload;
+  if (!nodeId) {
+    throw new Error('Scope Node does not exist');
+  }
+  const entry = await buildScopeClipboardEntry(getState() as RootState, nodeId);
+  writeClipboardItem(JSON.stringify({ ...entry, mslaNode: true }));
 });
 
 type CopyOperationsPayload = {
@@ -125,7 +76,18 @@ const buildActionClipboardEntry = (state: RootState, nodeId: string) => {
   const nodeData = getNodeOperationData(state.operations, nodeId);
   const nodeOperationInfo = getRecordEntry(state.operations.operationInfo, nodeId);
   const nodeComment = getRecordEntry(state.workflow.operations, nodeId)?.description;
-  const nodeConnectionData = getRecordEntry(state.connections.connectionsMapping, nodeId);
+  const mapping = getRecordEntry(state.connections.connectionsMapping, nodeId);
+  const nodeConnectionData = isExpressionConnectionMapping(mapping)
+    ? { ...mapping, expression: remapConnectionExpression(mapping.expression, state.workflow.idReplacements) }
+    : mapping;
+  if (isExpressionConnectionMapping(mapping) && nodeData.nodeInputs) {
+    nodeData.nodeInputs = {
+      ...nodeData.nodeInputs,
+      preservedConnectionInputs:
+        nodeData.nodeInputs.preservedConnectionInputs ??
+        (getRecordEntry(state.workflow.operations, nodeId) as LogicAppsV2.ServiceProvider)?.inputs,
+    };
+  }
   const nodeTokenData = getRecordEntry(state.tokens.outputTokens, nodeId);
 
   return {
@@ -149,13 +111,23 @@ const buildScopeClipboardEntry = async (state: RootState, scopeNodeId: string) =
   });
 
   const allActionNames = getAllActionNames({ [normalizedScopeId]: serializedOperation as ActionDefinition });
-  const allConnectionData: Record<string, { connectionReference: ConnectionReference; referenceKey: string }> = {};
+  const allConnectionData: Record<string, CopiedConnectionData> = {};
   const staticResults: Record<string, any> = {};
 
   allActionNames.forEach((actionName) => {
-    const connectionReference = getConnectionReferenceForNodeId(state.connections, actionName);
+    const originalId =
+      Object.keys(state.workflow.idReplacements).find((id) => state.workflow.idReplacements[id] === actionName) ?? actionName;
+    const connectionReference = getConnectionReferenceForNodeId(state.connections, originalId);
     if (connectionReference) {
-      allConnectionData[actionName] = connectionReference;
+      allConnectionData[actionName] = connectionReference.mapping
+        ? {
+            ...connectionReference,
+            mapping: {
+              ...connectionReference.mapping,
+              expression: remapConnectionExpression(connectionReference.mapping.expression, state.workflow.idReplacements),
+            },
+          }
+        : connectionReference;
     }
 
     const staticResult = getStaticResultForNodeId(state.staticResults, actionName);
@@ -239,9 +211,9 @@ export const copyOperations = createAsyncThunk('copyOperations', async (payload:
 });
 
 // Cut = copy to clipboard then delete. Re-uses copyOperations logic, then dispatches deleteOperations.
-export const cutOperations = createAsyncThunk('cutOperations', async (payload: CopyOperationsPayload, { dispatch }) => {
+export const cutOperations = createAsyncThunk('cutOperations', async (payload: CopyOperationsPayload, { dispatch, getState }) => {
   const { nodeIds } = payload;
-  if (!nodeIds || nodeIds.length === 0) {
+  if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked((getState() as RootState).designerOptions)) {
     return;
   }
 
@@ -250,6 +222,10 @@ export const cutOperations = createAsyncThunk('cutOperations', async (payload: C
 
   // Then delete — import is inline to avoid circular dependency
   const { deleteOperations } = await import('./delete');
+  // The host can enter monitoring while the selection is being serialized for Copy.
+  if (isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+    return;
+  }
   dispatch(storeStateToUndoRedoHistory({ type: cutOperations.pending } as any));
   await dispatch(deleteOperations({ nodeIds }));
 });
@@ -260,10 +236,15 @@ interface PasteOperationPayload {
   nodeData: NodeData;
   nodeTokenData: NodeTokens;
   operationInfo: NodeOperation;
-  connectionData?: ReferenceKey;
+  connectionData?: ConnectionMapping[string];
   comment?: string;
   isParallelBranch?: boolean;
+  skipUndoSnapshot?: boolean;
 }
+
+// Tracks standalone (non-transaction) paste operations awaiting async metadata so Shared Duplicate
+// does not start a history transaction mid-paste and drop the earlier paste's follow-up dispatches.
+let activeStandalonePastes = 0;
 
 export const pasteOperation = createAsyncThunk('pasteOperation', async (payload: PasteOperationPayload, { dispatch, getState }) => {
   const { nodeId: actionId, relationshipIds, nodeData, nodeTokenData, operationInfo, connectionData, comment, isParallelBranch } = payload;
@@ -271,66 +252,81 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
     throw new Error('Operation does not exist');
   }
 
-  const nodeId = getNonDuplicateNodeId((getState() as RootState).workflow.nodesMetadata, actionId);
-
-  dispatch(setIsPanelLoading(true));
-
-  // update workflow
-  dispatch(
-    pasteNode({
-      nodeId: nodeId,
-      relationshipIds: relationshipIds,
-      operation: operationInfo,
-      isParallelBranch,
-    })
-  );
-
-  dispatch(setFocusNode(nodeId));
-  dispatch(initializeOperationInfo({ id: nodeId, ...operationInfo }));
-  await initializeOperationDetails(nodeId, operationInfo, getState as () => RootState, dispatch);
-
-  // replace new nodeId if there exists a copy of the copied node
-  dispatch(initializeNodes({ nodes: [{ ...nodeData, id: nodeId }] }));
-
-  const updatedTokens = nodeTokenData.tokens.map((token) => {
-    // Modify the actionName to a unique value
-    return {
-      ...token,
-      outputInfo: {
-        ...token.outputInfo,
-        actionName: nodeId,
-      },
-    };
-  });
-
-  dispatch(
-    addDynamicTokens({
-      nodeId,
-      tokens: updatedTokens,
-    })
-  );
-
-  if (connectionData) {
-    dispatch(initCopiedConnectionMap({ connectionReferences: { [nodeId]: connectionData } }));
-  }
-  if (comment) {
-    dispatch(setNodeDescription({ nodeId, description: comment }));
+  const isStandalonePaste = !payload.skipUndoSnapshot;
+  if (isStandalonePaste) {
+    activeStandalonePastes += 1;
   }
 
-  updateAllUpstreamNodes(getState() as RootState, dispatch);
-  dispatch(setIsPanelLoading(false));
+  try {
+    const nodeId = getNonDuplicateNodeId((getState() as RootState).workflow.nodesMetadata, actionId);
 
-  return nodeId;
+    dispatch(setIsPanelLoading(true));
+
+    // update workflow
+    dispatch(
+      pasteNode({
+        nodeId: nodeId,
+        relationshipIds: relationshipIds,
+        operation: operationInfo,
+        isParallelBranch,
+        ...(payload.skipUndoSnapshot && { skipUndoSnapshot: true }),
+      })
+    );
+
+    dispatch(setFocusNode(nodeId));
+    dispatch(initializeOperationInfo({ id: nodeId, ...operationInfo }));
+    if (!isExpressionConnectionMapping(connectionData)) {
+      await initializeOperationDetails(nodeId, operationInfo, getState as () => RootState, dispatch);
+    }
+
+    // replace new nodeId if there exists a copy of the copied node
+    dispatch(initializeNodes({ nodes: [{ ...nodeData, id: nodeId }] }));
+
+    const updatedTokens = (nodeTokenData?.tokens ?? []).map((token) => {
+      // Modify the actionName to a unique value
+      return {
+        ...token,
+        outputInfo: {
+          ...token.outputInfo,
+          actionName: nodeId,
+        },
+      };
+    });
+
+    dispatch(
+      addDynamicTokens({
+        nodeId,
+        tokens: updatedTokens,
+      })
+    );
+
+    if (connectionData) {
+      dispatch(initCopiedConnectionMap({ connectionReferences: { [nodeId]: connectionData } }));
+    }
+    if (comment) {
+      dispatch(setNodeDescription({ nodeId, description: comment }));
+    }
+
+    updateAllUpstreamNodes(getState() as RootState, dispatch);
+    dispatch(setIsPanelLoading(false));
+
+    return nodeId;
+  } finally {
+    if (isStandalonePaste) {
+      activeStandalonePastes = Math.max(0, activeStandalonePastes - 1);
+    }
+  }
 });
 
 interface PasteScopeOperationPayload {
   relationshipIds: RelationshipIds;
   nodeId: string;
   serializedValue: LogicAppsV2.OperationDefinition | null;
-  allConnectionData: Record<string, { connectionReference: ConnectionReference; referenceKey: string }>;
+  allConnectionData: Record<string, CopiedConnectionData>;
   staticResults: Record<string, any>;
   upstreamNodeIds: string[];
   isParallelBranch?: boolean;
+  skipUndoSnapshot?: boolean;
 }
 
 export const pasteScopeOperation = createAsyncThunk(
@@ -348,86 +344,132 @@ export const pasteScopeOperation = createAsyncThunk(
     if (!actionId || !relationshipIds || !serializedValue) {
       throw new Error('Operation does not exist');
     }
-    const { graphId, parentId } = relationshipIds;
-    const state = getState() as RootState;
-    const idReplacements = state.workflow.idReplacements;
-    const existingNodesMetadata = replaceIdsOfExistingNodes(state.workflow.nodesMetadata, idReplacements);
-    const nodeId = getNonDuplicateNodeId(existingNodesMetadata, actionId);
-
-    const workflowActions = { [nodeId]: { ...serializedValue } as ActionDefinition };
-    const allActionNames = getAllActionNames(workflowActions, [], true);
-
-    const pasteParams = buildScopeParams(existingNodesMetadata, allActionNames);
-    const [nodes, _edges, actions, actionNodesMetadata] = buildGraphFromActions(
-      workflowActions,
-      graphId,
-      parentId,
-      Object.keys(existingNodesMetadata),
-      true /* shouldAppendAddCase */,
-      pasteParams
-    );
-    // parentNodeId must reference a nodesMetadata key (the containing graph/scope) so the
-    // parent-chain walk in getUpstreamNodeIds can climb to ancestor scopes. `parentId` from
-    // relationshipIds is an edge-placement node (e.g. a `<scope>-#subgraph` card) and is not a
-    // valid metadata key, so use `graphId` (the containing graph) instead, matching how
-    // pasteScopeInWorkflow finalizes this node's metadata.
-    const scopeParentNodeId = graphId && graphId !== 'root' ? graphId : undefined;
-    actionNodesMetadata[nodeId] = { ...actionNodesMetadata[actionId], isRoot: false, parentNodeId: scopeParentNodeId, graphId };
-    if (Object.keys(allConnectionData).length > 0) {
-      dispatch(initScopeCopiedConnections(replaceIdsOfExistingNodes(allConnectionData, pasteParams.renamedNodes)));
+    const isStandalonePaste = !payload.skipUndoSnapshot;
+    if (isStandalonePaste) {
+      activeStandalonePastes += 1;
     }
-    if (Object.keys(staticResults).length > 0) {
-      dispatch(initScopeCopiedStaticResultProperties(replaceIdsOfExistingNodes(staticResults, pasteParams.renamedNodes)));
-    }
-    dispatch(
-      pasteScopeNode({
-        relationshipIds,
-        scopeNode: nodes[0],
-        operations: actions,
-        nodesMetadata: actionNodesMetadata,
-        allActions: allActionNames,
-        isParallelBranch,
-      })
-    );
+    try {
+      const { graphId, parentId } = relationshipIds;
+      const state = getState() as RootState;
+      const idReplacements = state.workflow.idReplacements;
+      const existingNodesMetadata = replaceIdsOfExistingNodes(state.workflow.nodesMetadata, idReplacements);
+      const nodeId = getNonDuplicateNodeId(existingNodesMetadata, actionId);
 
-    dispatch(setIsPanelLoading(true));
+      const workflowActions = { [nodeId]: { ...serializedValue } as ActionDefinition };
+      const allActionNames = getAllActionNames(workflowActions, [], true);
 
-    dispatch(setFocusNode(nodeId));
-
-    const connectionReference = (getState() as RootState).connections.connectionReferences;
-    const workflowParameters = state.workflowParameters.definitions;
-    const workflowKind = state.workflow.workflowKind;
-    const operations = state.workflow.operations;
-    const nodeMap: Record<string, string> = {};
-    for (const id of Object.keys(operations)) {
-      nodeMap[id] = id;
-    }
-    const extendedIds = extendUpstreamNodeIdsForScopePaste(upstreamNodeIds, graphId, parentId, state, nodeMap);
-    const upstreamOutputTokens = replaceIdsOfExistingNodes(filterRecordByArray(state.tokens.outputTokens, extendedIds), idReplacements);
-    const triggerId = getTriggerNodeId(state.workflow);
-
-    await Promise.all([
-      initializeOperationMetadata(
-        {
-          graph: nodes[0],
-          actionData: actions,
+      const pasteParams = buildScopeParams(existingNodesMetadata, allActionNames);
+      const [nodes, _edges, actions, actionNodesMetadata] = buildGraphFromActions(
+        workflowActions,
+        graphId,
+        parentId,
+        Object.keys(existingNodesMetadata),
+        true /* shouldAppendAddCase */,
+        pasteParams
+      );
+      // parentNodeId must reference a nodesMetadata key (the containing graph/scope) so the
+      // parent-chain walk in getUpstreamNodeIds can climb to ancestor scopes. `parentId` from
+      // relationshipIds is an edge-placement node (e.g. a `<scope>-#subgraph` card) and is not a
+      // valid metadata key, so use `graphId` (the containing graph) instead, matching how
+      // pasteScopeInWorkflow finalizes this node's metadata.
+      const scopeParentNodeId = graphId && graphId !== 'root' ? graphId : undefined;
+      actionNodesMetadata[nodeId] = { ...actionNodesMetadata[actionId], isRoot: false, parentNodeId: scopeParentNodeId, graphId };
+      if (Object.keys(allConnectionData).length > 0) {
+        const copiedConnections = replaceIdsOfExistingNodes(allConnectionData, pasteParams.renamedNodes);
+        for (const [id, data] of Object.entries(copiedConnections)) {
+          if (data.mapping) {
+            const action = actions[id];
+            const inputs = (action as LogicAppsV2.ServiceProvider)?.inputs;
+            if (inputs) {
+              actions[id] = { ...action, inputs: remapConnectionExpressionValue(inputs, pasteParams.renamedNodes) };
+            }
+            copiedConnections[id] = {
+              ...data,
+              mapping: { ...data.mapping, expression: remapConnectionExpression(data.mapping.expression, pasteParams.renamedNodes) },
+            };
+          }
+        }
+        dispatch(initScopeCopiedConnections(copiedConnections));
+      }
+      for (const [id, action] of Object.entries(actions)) {
+        const connectionName = (action as LogicAppsV2.ServiceProvider).inputs?.serviceProviderConfiguration?.connectionName;
+        if (
+          action.type.toLowerCase() === 'serviceprovider' &&
+          typeof connectionName === 'string' &&
+          !(getState() as RootState).connections.connectionsMapping[id]
+        ) {
+          const mapping = getServiceProviderConnectionMapping(connectionName);
+          if (isExpressionConnectionMapping(mapping)) {
+            dispatch(
+              setNodeConnectionMapping({
+                nodeId: id,
+                mapping: { ...mapping, expression: remapConnectionExpression(mapping.expression, pasteParams.renamedNodes) },
+              })
+            );
+            actions[id] = {
+              ...action,
+              inputs: remapConnectionExpressionValue((action as LogicAppsV2.ServiceProvider).inputs, pasteParams.renamedNodes),
+            };
+          }
+        }
+      }
+      if (Object.keys(staticResults).length > 0) {
+        dispatch(initScopeCopiedStaticResultProperties(replaceIdsOfExistingNodes(staticResults, pasteParams.renamedNodes)));
+      }
+      dispatch(
+        pasteScopeNode({
+          relationshipIds,
+          scopeNode: nodes[0],
+          operations: actions,
           nodesMetadata: actionNodesMetadata,
-          staticResults: staticResults,
-        },
-        connectionReference,
-        workflowParameters,
-        {},
-        workflowKind,
-        dispatch,
-        { ...pasteParams, existingOutputTokens: upstreamOutputTokens, rootTriggerId: triggerId }
-      ),
-    ]);
-    await initializeDynamicDataInNodes(getState as () => RootState, dispatch, pasteParams.pasteActionNames);
+          allActions: allActionNames,
+          isParallelBranch,
+        })
+      );
 
-    updateAllUpstreamNodes(getState() as RootState, dispatch);
-    dispatch(setIsPanelLoading(false));
+      dispatch(setIsPanelLoading(true));
 
-    return nodeId;
+      dispatch(setFocusNode(nodeId));
+
+      const connectionReference = (getState() as RootState).connections.connectionReferences;
+      const workflowParameters = state.workflowParameters.definitions;
+      const workflowKind = state.workflow.workflowKind;
+      const operations = state.workflow.operations;
+      const nodeMap: Record<string, string> = {};
+      for (const id of Object.keys(operations)) {
+        nodeMap[id] = id;
+      }
+      const extendedIds = extendUpstreamNodeIdsForScopePaste(upstreamNodeIds, graphId, parentId, state, nodeMap);
+      const upstreamOutputTokens = replaceIdsOfExistingNodes(filterRecordByArray(state.tokens.outputTokens, extendedIds), idReplacements);
+      const triggerId = getTriggerNodeId(state.workflow);
+
+      await Promise.all([
+        initializeOperationMetadata(
+          {
+            graph: nodes[0],
+            actionData: actions,
+            nodesMetadata: actionNodesMetadata,
+            staticResults: staticResults,
+          },
+          connectionReference,
+          workflowParameters,
+          {},
+          workflowKind,
+          dispatch,
+          { ...pasteParams, existingOutputTokens: upstreamOutputTokens, rootTriggerId: triggerId }
+        ),
+      ]);
+      await initializeDynamicDataInNodes(getState as () => RootState, dispatch, pasteParams.pasteActionNames);
+
+      updateAllUpstreamNodes(getState() as RootState, dispatch);
+      dispatch(setIsPanelLoading(false));
+
+      return nodeId;
+    } finally {
+      if (isStandalonePaste) {
+        activeStandalonePastes = Math.max(0, activeStandalonePastes - 1);
+      }
+    }
   }
 );
 
@@ -526,52 +568,98 @@ type DuplicateOperationsPayload = {
 // copy/paste building blocks but keeps everything in-memory so the user's clipboard is untouched.
 export const duplicateOperations = createAsyncThunk(
   'duplicateOperations',
-  async (payload: DuplicateOperationsPayload, { dispatch, getState }) => {
+  async (payload: DuplicateOperationsPayload, { dispatch, getState, requestId }) => {
     const { nodeIds } = payload;
-    if (!nodeIds || nodeIds.length === 0) {
+    const initialState = getState() as RootState;
+    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions)) {
       return;
     }
 
-    dispatch(storeStateToUndoRedoHistory({ type: duplicateOperations.pending } as any));
+    const useSharedHistoryTransaction = !!initialState.designerOptions.useSharedNodeUi;
+    if (useSharedHistoryTransaction && (initialState.undoRedo.activeHistoryTransactions || activeStandalonePastes > 0)) {
+      // Do not interleave overlapping multi-step duplicate batches or drop an in-flight standalone paste's async writes.
+      return;
+    }
 
-    for (const nodeId of nodeIds) {
-      // Re-read state each iteration because prior pastes mutate the workflow graph.
-      const state = getState() as RootState;
-      const graphId = getRecordEntry(state.workflow.nodesMetadata, nodeId)?.graphId;
-      if (!graphId) {
-        continue;
+    // Tag all dispatches owned by this transaction so historyTransactionGuardMiddleware permits its
+    // nested async paste/metadata actions while blocking unrelated mutations until it settles.
+    const txDispatch = (
+      useSharedHistoryTransaction ? (action: unknown) => dispatch(withHistoryTransaction(action, requestId) as any) : dispatch
+    ) as typeof dispatch;
+
+    let snapshotRecorded = false;
+    const ensureDuplicateSnapshot = () => {
+      if (snapshotRecorded) {
+        return;
       }
+      snapshotRecorded = true;
+      txDispatch(storeStateToUndoRedoHistory({ type: duplicateOperations.pending } as any));
+    };
 
-      // parentId set with no childId inserts the duplicate right below the source node.
-      const relationshipIds = { graphId, parentId: nodeId, childId: undefined };
-      const operationInfo = getRecordEntry(state.operations.operationInfo, nodeId);
+    if (useSharedHistoryTransaction) {
+      txDispatch(beginHistoryTransaction());
+    } else {
+      ensureDuplicateSnapshot();
+    }
 
-      if (isScopeOperation(operationInfo?.type ?? '')) {
-        const entry = await buildScopeClipboardEntry(state, nodeId);
-        const upstreamNodeIds = getRecordEntry(state.tokens.outputTokens, removeIdTag(nodeId))?.upstreamNodeIds ?? [];
-        await dispatch(
-          pasteScopeOperation({
-            relationshipIds,
-            nodeId: entry.nodeId,
-            serializedValue: entry.serializedOperation,
-            allConnectionData: entry.allConnectionData,
-            staticResults: entry.staticResults,
-            upstreamNodeIds,
-          })
-        );
-      } else {
-        const entry = JSON.parse(JSON.stringify(buildActionClipboardEntry(state, nodeId)));
-        await dispatch(
-          pasteOperation({
-            relationshipIds,
-            nodeId: entry.nodeId,
-            nodeData: entry.nodeData,
-            nodeTokenData: entry.nodeTokenData,
-            operationInfo: entry.nodeOperationInfo,
-            connectionData: entry.nodeConnectionData,
-            comment: entry.nodeComment,
-          })
-        );
+    try {
+      for (const nodeId of nodeIds) {
+        // Re-read state each iteration because prior pastes mutate the workflow graph.
+        const state = getState() as RootState;
+        if (isWorkflowEditLocked(state.designerOptions)) {
+          return;
+        }
+        const graphId = getRecordEntry(state.workflow.nodesMetadata, nodeId)?.graphId;
+        if (!graphId) {
+          continue;
+        }
+
+        // parentId set with no childId inserts the duplicate right below the source node.
+        const relationshipIds = { graphId, parentId: nodeId, childId: undefined };
+        const operationInfo = getRecordEntry(state.operations.operationInfo, nodeId);
+        // The outer Duplicate owns one checkpoint for all of its internal pastes.
+        const undoOptions = useSharedHistoryTransaction ? { skipUndoSnapshot: true } : undefined;
+
+        if (isScopeOperation(operationInfo?.type ?? '')) {
+          const entry = await buildScopeClipboardEntry(state, nodeId);
+          if (isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+            return;
+          }
+          const upstreamNodeIds = getRecordEntry(state.tokens.outputTokens, removeIdTag(nodeId))?.upstreamNodeIds ?? [];
+          // Record the single transaction checkpoint lazily right before the first real mutation
+          // so an aborted or empty duplicate never pushes a no-op entry or clears Redo history.
+          ensureDuplicateSnapshot();
+          await txDispatch(
+            pasteScopeOperation({
+              relationshipIds,
+              nodeId: entry.nodeId,
+              serializedValue: entry.serializedOperation,
+              allConnectionData: entry.allConnectionData,
+              staticResults: entry.staticResults,
+              upstreamNodeIds,
+              ...undoOptions,
+            })
+          );
+        } else {
+          const entry = JSON.parse(JSON.stringify(buildActionClipboardEntry(state, nodeId)));
+          ensureDuplicateSnapshot();
+          await txDispatch(
+            pasteOperation({
+              relationshipIds,
+              nodeId: entry.nodeId,
+              nodeData: entry.nodeData,
+              nodeTokenData: entry.nodeTokenData,
+              operationInfo: entry.nodeOperationInfo,
+              connectionData: entry.nodeConnectionData,
+              comment: entry.nodeComment,
+              ...undoOptions,
+            })
+          );
+        }
+      }
+    } finally {
+      if (useSharedHistoryTransaction) {
+        txDispatch(endHistoryTransaction());
       }
     }
   }

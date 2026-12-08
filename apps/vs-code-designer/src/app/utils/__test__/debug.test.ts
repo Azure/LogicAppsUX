@@ -1,20 +1,85 @@
-import { getCustomCodeRuntime, getDebugConfiguration, usesPublishFolderProperty } from '../debug';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { extensionCommand } from '../../../constants';
-import { FuncVersion, ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
+import { logicAppDebugConfigProvider, setDebugActivationReady, usesPublishFolderProperty } from '../debug';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
+import { ext } from '../../../extensionVariables';
+import * as vscode from 'vscode';
+
+const debugActivationTimeoutMs = 30_000;
 
 describe('debug', () => {
-  describe('getCustomCodeRuntime', () => {
-    it('should return coreclr for .NET 8', () => {
-      expect(getCustomCodeRuntime(TargetFramework.Net8)).toBe('coreclr');
+  afterEach(() => {
+    vi.useRealTimers();
+    setDebugActivationReady(Promise.resolve());
+    vi.restoreAllMocks();
+  });
+
+  describe('logicAppDebugConfigProvider', () => {
+    const workspaceFolder = { name: 'workspace', uri: { fsPath: 'D:\\workspace' } } as vscode.WorkspaceFolder;
+    const debugConfig = { name: 'Run logic app', type: 'logicapp', request: 'launch' };
+
+    it('waits for debug activation before executing the debug command', async () => {
+      let resolveActivation!: () => void;
+      setDebugActivationReady(
+        new Promise<void>((resolve) => {
+          resolveActivation = resolve;
+        })
+      );
+      (ext as any).outputChannel = { appendLog: vi.fn() };
+      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(true);
+
+      const resolvePromise = logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any);
+      await Promise.resolve();
+
+      expect(executeCommand).not.toHaveBeenCalled();
+
+      resolveActivation();
+      await resolvePromise;
+
+      expect(executeCommand).toHaveBeenCalledOnce();
     });
 
-    it('should return coreclr for .NET 10', () => {
-      expect(getCustomCodeRuntime(TargetFramework.Net10)).toBe('coreclr');
+    it('does not execute the debug command when activation fails', async () => {
+      const activationError = new Error('activation failed');
+      const activationReady = Promise.reject(activationError);
+      activationReady.catch(() => undefined);
+      setDebugActivationReady(activationReady);
+      (ext as any).outputChannel = { appendLog: vi.fn() };
+      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
+
+      await expect(
+        logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any)
+      ).rejects.toThrow('activation failed');
+
+      expect(executeCommand).not.toHaveBeenCalled();
     });
 
-    it('should return clr for .NET Framework', () => {
-      expect(getCustomCodeRuntime(TargetFramework.NetFx)).toBe('clr');
+    it('fails when delegated logic app debugging does not start', async () => {
+      setDebugActivationReady(Promise.resolve());
+      (ext as any).outputChannel = { appendLog: vi.fn() };
+      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(false);
+
+      await expect(
+        logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any)
+      ).rejects.toThrow('Failed to start logic app debug configuration "Run logic app".');
+
+      expect(executeCommand).toHaveBeenCalledOnce();
+    });
+
+    it('fails when debug activation does not finish before the configured timeout', async () => {
+      vi.useFakeTimers();
+      setDebugActivationReady(new Promise<void>(() => {}));
+      (ext as any).outputChannel = { appendLog: vi.fn() };
+      const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
+
+      const resolvePromise = logicAppDebugConfigProvider.resolveDebugConfiguration?.(workspaceFolder, { ...debugConfig }, undefined as any);
+      const rejection = expect(resolvePromise).rejects.toThrow(
+        `Logic Apps debug prerequisites did not finish within ${debugActivationTimeoutMs / 1000} seconds.`
+      );
+
+      await vi.advanceTimersByTimeAsync(debugActivationTimeoutMs);
+      await rejection;
+
+      expect(executeCommand).not.toHaveBeenCalled();
     });
   });
 
@@ -37,190 +102,6 @@ describe('debug', () => {
 
     it('should return false for standard logic app projects', () => {
       expect(usesPublishFolderProperty(ProjectType.logicApp, TargetFramework.Net8)).toBe(false);
-    });
-  });
-
-  describe('getDebugConfiguration', () => {
-    beforeEach(() => {
-      vi.clearAllMocks();
-    });
-
-    describe('with custom code target framework (default isCodeless=true)', () => {
-      it('should return launch configuration for .NET 8 custom code with v4 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v4, 'TestLogicApp', TargetFramework.Net8);
-        expect(result).toEqual({
-          name: 'Run/Debug logic app with local function TestLogicApp',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'coreclr',
-          customCodeRuntime: 'coreclr',
-          isCodeless: true,
-        });
-      });
-
-      it('should return launch configuration for .NET 10 custom code with v4 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v4, 'TestLogicApp', TargetFramework.Net10);
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app with local function TestLogicApp',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'coreclr',
-          customCodeRuntime: 'coreclr',
-          isCodeless: true,
-        });
-      });
-
-      it('should return launch configuration for .NET Framework custom code with v1 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v1, 'TestLogicApp', TargetFramework.NetFx);
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app with local function TestLogicApp',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'clr',
-          customCodeRuntime: 'clr',
-          isCodeless: true,
-        });
-      });
-
-      it('should return launch configuration for .NET Framework custom code with v3 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v3, 'TestLogicApp', TargetFramework.NetFx);
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app with local function TestLogicApp',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'coreclr',
-          customCodeRuntime: 'clr',
-          isCodeless: true,
-        });
-      });
-
-      it('should return launch configuration for .NET 8 custom code with v2 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v2, 'MyApp', TargetFramework.Net8);
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app with local function MyApp',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'coreclr',
-          customCodeRuntime: 'coreclr',
-          isCodeless: true,
-        });
-      });
-    });
-
-    describe('with codeful project (isCodeless=false)', () => {
-      it('should return launch configuration without customCodeRuntime for .NET 8 codeful with v4 runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v4, 'CodefulApp', TargetFramework.Net8, false);
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app CodefulApp',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'coreclr',
-          isCodeless: false,
-        });
-        expect(result).not.toHaveProperty('customCodeRuntime');
-      });
-
-      it('should return launch configuration without customCodeRuntime for .NET Framework codeful with v1 runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v1, 'CodefulApp', TargetFramework.NetFx, false);
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app CodefulApp',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'clr',
-          isCodeless: false,
-        });
-        expect(result).not.toHaveProperty('customCodeRuntime');
-      });
-    });
-
-    describe('without custom code target framework', () => {
-      it('should return attach configuration for v1 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v1, 'TestLogicApp');
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app TestLogicApp',
-          type: 'clr',
-          request: 'attach',
-          processId: `\${command:${extensionCommand.pickProcess}}`,
-        });
-      });
-
-      it('should return attach configuration for v2 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v2, 'TestLogicApp');
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app TestLogicApp',
-          type: 'coreclr',
-          request: 'attach',
-          processId: `\${command:${extensionCommand.pickProcess}}`,
-        });
-      });
-
-      it('should return attach configuration for v3 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v3, 'TestLogicApp');
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app TestLogicApp',
-          type: 'coreclr',
-          request: 'attach',
-          processId: `\${command:${extensionCommand.pickProcess}}`,
-        });
-      });
-
-      it('should return attach configuration for v4 function runtime', () => {
-        const result = getDebugConfiguration(FuncVersion.v4, 'MyLogicApp');
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app MyLogicApp',
-          type: 'coreclr',
-          request: 'attach',
-          processId: `\${command:${extensionCommand.pickProcess}}`,
-        });
-      });
-    });
-
-    describe('edge cases', () => {
-      it('should handle empty logic app name with custom code', () => {
-        const result = getDebugConfiguration(FuncVersion.v4, '', TargetFramework.Net8);
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app with local function ',
-          type: 'logicapp',
-          request: 'launch',
-          funcRuntime: 'coreclr',
-          customCodeRuntime: 'coreclr',
-          isCodeless: true,
-        });
-      });
-
-      it('should handle empty logic app name without custom code', () => {
-        const result = getDebugConfiguration(FuncVersion.v3, '');
-
-        expect(result).toEqual({
-          name: 'Run/Debug logic app ',
-          type: 'coreclr',
-          request: 'attach',
-          processId: `\${command:${extensionCommand.pickProcess}}`,
-        });
-      });
-
-      it('should handle special characters in logic app name', () => {
-        const logicAppName = 'Test-App_With.Special@Characters';
-        const result = getDebugConfiguration(FuncVersion.v4, logicAppName);
-
-        expect(result).toEqual({
-          name: `Run/Debug logic app ${logicAppName}`,
-          type: 'coreclr',
-          request: 'attach',
-          processId: `\${command:${extensionCommand.pickProcess}}`,
-        });
-      });
     });
   });
 });

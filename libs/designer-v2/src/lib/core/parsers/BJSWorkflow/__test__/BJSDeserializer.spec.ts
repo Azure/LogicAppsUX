@@ -33,4 +33,67 @@ describe('core/parsers/BJSWorkflow/BJSDeserializer', () => {
     const test = Deserialize(agentMcpWorkflowDefinitionInput, null);
     expect(test).toEqual(expectedAgentMcpWorkflowDefinitionOutput);
   });
+
+  it('sizes an Until header as a small subgraph card', () => {
+    const result = Deserialize(
+      {
+        ...simpleWorkflowDefinitionInput,
+        actions: {
+          WaitUntil: {
+            type: 'Until',
+            expression: '@equals(1,1)',
+            limit: { count: 5, timeout: 'PT1H' },
+            actions: {},
+            runAfter: {},
+          },
+        },
+      },
+      null
+    );
+    const until = result.graph.children?.find((child) => child.id === 'WaitUntil');
+    expect(until?.children?.find((child) => child.id === 'WaitUntil-#subgraph')).toMatchObject({ width: 120, height: 32 });
+  });
+
+  it('should not throw when a run instance is provided and an action is missing its type', () => {
+    // Regression: an action whose deserialized shape lacks `type` previously caused
+    // `allActions[key]?.type.toLowerCase()` to throw "Cannot read properties of undefined",
+    // which the portal error boundary surfaces as the generic "renderComponentIntoRoot" error
+    // and blanks the Run History / Designer / Code view.
+    const definitionWithTypelessAction: any = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+      triggers: {
+        manual: {
+          type: 'Request',
+          kind: 'Http',
+          inputs: {},
+        },
+      },
+      actions: {
+        Broken_Action: {
+          inputs: {},
+          runAfter: {},
+        },
+      },
+    };
+    const runInstance: any = {
+      id: '/workflows/test/runs/run1',
+      name: 'run1',
+      type: 'workflows/runs',
+      properties: {
+        status: 'Succeeded',
+        startTime: '2024-01-01T00:00:00Z',
+        endTime: '2024-01-01T00:00:01Z',
+        trigger: { name: 'manual', status: 'Succeeded', startTime: '2024-01-01T00:00:00Z', endTime: '2024-01-01T00:00:00Z' },
+        actions: {
+          Broken_Action: { status: 'Succeeded', startTime: '2024-01-01T00:00:00Z', endTime: '2024-01-01T00:00:01Z' },
+        },
+      },
+    };
+
+    expect(() => Deserialize(definitionWithTypelessAction, runInstance)).not.toThrow();
+    const result = Deserialize(definitionWithTypelessAction, runInstance);
+    expect(result.actionData['Broken_Action']).toBeDefined();
+    expect(result.nodesMetadata['Broken_Action']).toBeDefined();
+  });
 });

@@ -21,6 +21,7 @@ import { PinMenuItem } from '../../menuItems/pinMenuItem';
 import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
 import { useRawInputsOutputs } from './useRawInputsOutputs';
 import { usePanelNodeData } from './usePanelNodeData';
+import { PanelLoopRunData } from './PanelLoopRunData';
 import type { CommonPanelProps, PageActionTelemetryData } from '@microsoft/designer-ui';
 import { PanelContainer, PanelScope } from '@microsoft/designer-ui';
 import { equals, getRecordEntry, HostService, isNullOrUndefined, SUBGRAPH_TYPES, WorkflowService } from '@microsoft/logic-apps-shared';
@@ -55,7 +56,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
       nodesMetadata: state.workflow.nodesMetadata,
       idReplacements: state.workflow.idReplacements,
       operationInfo,
-      showTriggerInfo: isTrigger && operationInfo.type === constants.SERIALIZED_TYPE.REQUEST && !isA2AWorkflow,
+      showTriggerInfo: isTrigger && operationInfo?.type === constants.SERIALIZED_TYPE.REQUEST && !isA2AWorkflow,
     };
   });
 
@@ -218,12 +219,14 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
     <PanelContainer
       key={undoRedoClickToggle}
       {...commonPanelProps}
+      enableNodeNavigation
       panelScope={PanelScope.CardLevel}
       suppressDefaultNodeSelectFunctionality={suppressDefaultNodeSelectFunctionality}
       node={selectedNodeData}
       nodeHeaderItems={getHeaderMenuItems(selectedNode)}
       alternateSelectedNode={alternateSelectedNodeData}
       alternateSelectedNodePersistence={alternateSelectedNodePersistence}
+      renderNodeObserver={(nodeId) => <PanelLoopRunData key={nodeId} nodeId={nodeId} />}
       alternateSelectedNodeHeaderItems={getHeaderMenuItems(alternateSelectedNodeId)}
       readOnlyMode={readOnly}
       canResubmit={(runData?.canResubmit ?? false) && runMode !== 'Draft'}

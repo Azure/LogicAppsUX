@@ -5,64 +5,60 @@
 import { nodeJsDependencyName } from '../../../constants';
 import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
-import { binariesExist, getLatestNodeJsVersion, verifyDependencyIntegrity } from '../../utils/binaries';
+import { binariesExist, getLatestNodeJsVersion } from '../../utils/binaries';
 import { shouldCheckForDependencyUpdates } from '../../state/dependencies';
 import { getLocalNodeJsVersion, getNodeJsCommand, setNodeJsCommand } from '../../utils/nodeJs/nodeJsVersion';
-import { getWorkspaceSetting, updateGlobalSetting } from '../../utils/vsCodeConfig/settings';
+import { isNodeJsWarningSuppressed, suppressNodeJsWarning } from '../../state/notifications';
 import { installNodeJs } from './installNodeJs';
-import { callWithTelemetryAndErrorHandling, DialogResponses, openUrl } from '@microsoft/vscode-azext-utils';
+import { DialogResponses, openUrl } from '@microsoft/vscode-azext-utils';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as semver from 'semver';
 import { ProgressLocation, window, type MessageItem } from 'vscode';
 
-export async function validateNodeJsIsLatest(majorVersion?: string): Promise<void> {
-  await callWithTelemetryAndErrorHandling('azureLogicAppsStandard.validateNodeJsIsLatest', async (context: IActionContext) => {
-    context.errorHandling.suppressDisplay = true;
-    context.telemetry.properties.isActivationEvent = 'true';
-    const showNodeJsWarningKey = 'showNodeJsWarning';
-    const showNodeJsWarning = !!getWorkspaceSetting<boolean>(showNodeJsWarningKey);
-    await setNodeJsCommand();
-    const binaries = await binariesExist(nodeJsDependencyName);
-    context.telemetry.properties.binariesExist = `${binaries}`;
-    // Deep-verify the installed files against the on-disk integrity manifest so a corrupt/incomplete
-    // install (e.g. a removed file) forces a wipe + reinstall instead of silently failing at runtime.
-    const integrityValid = binaries ? await verifyDependencyIntegrity(context, nodeJsDependencyName) : false;
-    context.telemetry.properties.integrityValid = `${integrityValid}`;
+export async function validateNodeJsIsLatest(context: IActionContext, majorVersion?: string): Promise<void> {
+  context.errorHandling.suppressDisplay = true;
+  context.telemetry.properties.isActivationEvent = 'true';
+  const showNodeJsWarning = !isNodeJsWarningSuppressed();
+  await setNodeJsCommand();
+  const binaries = await binariesExist(nodeJsDependencyName);
+  context.telemetry.properties.binariesExist = `${binaries}`;
 
-    if (!binaries || !integrityValid) {
-      await installNodeJs(context, majorVersion);
-      context.telemetry.properties.binaryCommand = `${getNodeJsCommand()}`;
-    } else if (showNodeJsWarning) {
-      context.telemetry.properties.binaryCommand = `${getNodeJsCommand()}`;
-      const localVersion: string | null = await getLocalNodeJsVersion(context);
-      context.telemetry.properties.localVersion = localVersion;
-      logNodeJsVersionState(localVersion, majorVersion);
+  if (!binaries) {
+    await installNodeJs(context, majorVersion);
+    context.telemetry.properties.binaryCommand = `${getNodeJsCommand()}`;
+    return;
+  }
 
-      if (localVersion === null) {
-        context.telemetry.properties.nodeJsWarningDecision = 'localMissing';
-        await installNodeJs(context, majorVersion);
-        logNodeJsWarningDecision(context);
-      } else if (shouldCheckForDependencyUpdates()) {
-        // Throttle: only re-check the newest published version once per window (see
-        // shouldCheckForDependencyUpdates). A missing/unrunnable Node is still reinstalled above.
-        const newestVersion = await getNewestNodeJsWarningVersion(context, localVersion, majorVersion);
-        context.telemetry.properties.newestVersion = newestVersion;
+  context.telemetry.properties.binaryCommand = `${getNodeJsCommand()}`;
+  const localVersion: string | null = await getLocalNodeJsVersion(context);
+  context.telemetry.properties.localVersion = localVersion;
+  logNodeJsVersionState(localVersion, majorVersion);
 
-        if (shouldShowOutdatedNodeJsWarning(localVersion, newestVersion, majorVersion)) {
-          context.telemetry.properties.nodeJsWarningDecision = 'shown';
-          context.telemetry.properties.outOfDateNodeJs = 'true';
-          showOutdatedNodeJsWarning(context, localVersion, newestVersion, majorVersion, showNodeJsWarningKey);
-        }
-        logNodeJsWarningDecision(context);
-      } else {
-        context.telemetry.properties.nodeJsWarningDecision = 'updateCheckThrottled';
-        logNodeJsWarningDecision(context);
+  if (localVersion === null) {
+    context.telemetry.properties.nodeJsWarningDecision = 'localMissing';
+    await installNodeJs(context, majorVersion);
+    logNodeJsWarningDecision(context);
+  } else if (showNodeJsWarning) {
+    if (shouldCheckForDependencyUpdates()) {
+      // Throttle: only re-check the newest published version once per window (see
+      // shouldCheckForDependencyUpdates). A missing/unrunnable Node is still reinstalled above.
+      const newestVersion = await getNewestNodeJsWarningVersion(context, localVersion, majorVersion);
+      context.telemetry.properties.newestVersion = newestVersion;
+
+      if (shouldShowOutdatedNodeJsWarning(localVersion, newestVersion, majorVersion)) {
+        context.telemetry.properties.nodeJsWarningDecision = 'shown';
+        context.telemetry.properties.outOfDateNodeJs = 'true';
+        showOutdatedNodeJsWarning(context, localVersion, newestVersion, majorVersion);
       }
+      logNodeJsWarningDecision(context);
     } else {
-      context.telemetry.properties.nodeJsWarningDecision = showNodeJsWarning ? 'binariesMissing' : 'disabled';
+      context.telemetry.properties.nodeJsWarningDecision = 'updateCheckThrottled';
       logNodeJsWarningDecision(context);
     }
-  });
+  } else {
+    context.telemetry.properties.nodeJsWarningDecision = 'disabled';
+    logNodeJsWarningDecision(context);
+  }
 }
 
 function logNodeJsVersionState(localVersion: string | null, dependencyFeedVersion: string | undefined): void {
@@ -77,18 +73,22 @@ function logNodeJsWarningDecision(context: IActionContext): void {
     localize(
       'nodeJsResolvedNewestVersionLog',
       'NodeJs resolved newest version: {0}',
-      context.telemetry.properties.newestVersion ?? 'unknown'
+      String(context.telemetry.properties.newestVersion ?? 'unknown')
     )
   );
   ext.outputChannel.appendLog(
     localize(
       'nodeJsLatestVersionSourceLog',
       'NodeJs latest version source: {0}',
-      context.telemetry.properties.latestVersionSource ?? 'unknown'
+      String(context.telemetry.properties.latestVersionSource ?? 'unknown')
     )
   );
   ext.outputChannel.appendLog(
-    localize('nodeJsWarningDecisionLog', 'NodeJs warning decision: {0}', context.telemetry.properties.nodeJsWarningDecision ?? 'unknown')
+    localize(
+      'nodeJsWarningDecisionLog',
+      'NodeJs warning decision: {0}',
+      String(context.telemetry.properties.nodeJsWarningDecision ?? 'unknown')
+    )
   );
 }
 
@@ -147,8 +147,7 @@ function showOutdatedNodeJsWarning(
   context: IActionContext,
   localVersion: string,
   newestVersion: string,
-  majorVersion: string | undefined,
-  showNodeJsWarningKey: string
+  majorVersion: string | undefined
 ): void {
   const message: string = localize(
     'outdatedNodeJsRuntime',
@@ -158,15 +157,14 @@ function showOutdatedNodeJsWarning(
   );
   const update: MessageItem = { title: 'Update' };
 
-  window
-    .showWarningMessage(message, update, DialogResponses.learnMore, DialogResponses.dontWarnAgain)
+  Promise.resolve(window.showWarningMessage(message, update, DialogResponses.learnMore, DialogResponses.dontWarnAgain))
     .then(async (result: MessageItem | undefined) => {
       if (result === DialogResponses.learnMore) {
         await openUrl('https://nodejs.org/en/download');
       } else if (result === update) {
         await updateNodeJsFromWarning(context, majorVersion);
       } else if (result === DialogResponses.dontWarnAgain) {
-        await updateGlobalSetting(showNodeJsWarningKey, false);
+        await suppressNodeJsWarning();
       }
     })
     .catch((error) => {

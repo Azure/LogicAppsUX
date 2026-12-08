@@ -4,9 +4,9 @@ import { parseString } from 'xml2js';
 import { isNullOrUndefined, isString } from '@microsoft/logic-apps-shared';
 import type { WorkspaceFolder } from 'vscode';
 import { isLogicAppProject } from './verifyIsProject';
+import { hasCodefulSdkReference } from './codeful';
 import { ext } from '../../extensionVariables';
-import { getWorkspaceRoot } from './workspace';
-import type { IActionContext } from '@microsoft/vscode-azext-utils';
+import { getWorkspaceLogicAppRoots } from './workspace';
 import { TargetFramework } from '@microsoft/vscode-extension-logic-apps';
 import { customDirectory, libDirectory } from '../../constants';
 
@@ -42,25 +42,25 @@ export async function customCodeArtifactsExist(projectPath: string): Promise<boo
   return false;
 }
 
-export async function getAllCustomCodeFunctionsProjects(context: IActionContext): Promise<string[]> {
-  const workspaceRoot: string | undefined = await getWorkspaceRoot(context);
+/**
+ * Gets the paths of codeless Logic App workspace roots that do NOT already have an associated custom-code functions project.
+ */
+export async function getEligibleLogicAppFoldersForCustomCode(): Promise<string[]> {
+  const projectPaths = await getWorkspaceLogicAppRoots();
 
-  if (isNullOrUndefined(workspaceRoot)) {
-    return [];
-  }
+  const eligiblePathTasks = projectPaths.map(async (projectPath) => {
+    if (await hasCodefulSdkReference(projectPath)) {
+      return undefined;
+    }
+    const existingCustomCode = await tryGetLogicAppCustomCodeFunctionsProjects(projectPath);
+    if (existingCustomCode && existingCustomCode.length > 0) {
+      return undefined;
+    }
+    return projectPath;
+  });
+  const eligibleProjectPaths = (await Promise.all(eligiblePathTasks)).filter((p?: string) => p !== undefined);
 
-  const subpaths: string[] = await fse.readdir(workspaceRoot);
-  const customCodeProjectPaths: string[] = [];
-  await Promise.all(
-    subpaths.map(async (s) => {
-      const currPath = path.join(workspaceRoot, s);
-      if (await isCustomCodeFunctionsProject(currPath)) {
-        customCodeProjectPaths.push(currPath);
-      }
-    })
-  );
-
-  return customCodeProjectPaths;
+  return eligibleProjectPaths;
 }
 
 /**
@@ -80,6 +80,30 @@ export async function isCustomCodeFunctionsProject(folderPath: string): Promise<
 
   const csprojContent = await fse.readFile(path.join(folderPath, csprojFile), 'utf-8');
   return !isNullOrUndefined(getCustomCodeTargetFramework(csprojContent));
+}
+
+/**
+ * Detects the target framework of a custom code functions project for the given logic app project.
+ * @param {string} projectPath - The path to the logic app project.
+ * @returns {Promise<TargetFramework | undefined>} Returns the target framework if found, otherwise undefined.
+ */
+export async function detectCustomCodeTargetFramework(projectPath: string): Promise<TargetFramework | undefined> {
+  const customCodeProjects = await tryGetLogicAppCustomCodeFunctionsProjects(projectPath);
+  for (const customCodeProject of customCodeProjects ?? []) {
+    const files = await fse.readdir(customCodeProject);
+    const csprojFile = files.find((file) => file.endsWith('.csproj'));
+    if (!csprojFile) {
+      continue;
+    }
+
+    const csprojContent = await fse.readFile(path.join(customCodeProject, csprojFile), 'utf-8');
+    const targetFramework = getCustomCodeTargetFramework(csprojContent);
+    if (targetFramework) {
+      return targetFramework;
+    }
+  }
+
+  return undefined;
 }
 
 /**

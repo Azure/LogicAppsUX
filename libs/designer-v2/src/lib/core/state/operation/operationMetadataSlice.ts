@@ -22,6 +22,9 @@ import type { WritableDraft } from 'immer/dist/internal';
 import type { UndoRedoPartialRootState } from '../undoRedo/undoRedoTypes';
 import { deleteWorkflowData } from '../../actions/bjsworkflow/configuretemplate';
 import { delimiter } from '../../configuretemplate/utils/helper';
+import { ErrorLevel } from './errorLevel';
+
+export { ErrorLevel } from './errorLevel';
 
 export interface ParameterGroup {
   id: string;
@@ -60,6 +63,7 @@ export const DynamicLoadStatus = {
 export type DynamicLoadStatus = (typeof DynamicLoadStatus)[keyof typeof DynamicLoadStatus];
 
 export interface NodeInputs {
+  preservedConnectionInputs?: Record<string, any>;
   dynamicLoadStatus?: DynamicLoadStatus;
   parameterGroups: Record<string, ParameterGroup>;
   /**
@@ -102,15 +106,6 @@ export interface OperationMetadata {
   description?: string;
   summary?: string;
 }
-
-export const ErrorLevel = {
-  Critical: 0,
-  Connection: 1,
-  DynamicInputs: 2,
-  DynamicOutputs: 3,
-  Default: 4,
-} as const;
-export type ErrorLevel = (typeof ErrorLevel)[keyof typeof ErrorLevel];
 
 export interface ErrorInfo {
   error?: any;
@@ -352,7 +347,14 @@ export const operationMetadataSlice = createSlice({
       // but keep entries for other dynamic refs that haven't loaded yet.
       if (inputParameters?.stashedDynamicParameterValues?.length) {
         const loadedKeys = new Set(inputs.map((p) => p.parameterKey));
-        const remaining = inputParameters.stashedDynamicParameterValues.filter((p) => !loadedKeys.has(p.parameterKey));
+        const expandedReferences = new Set(
+          inputs.filter((p) => p.parameterKey !== p.info.dynamicParameterReference).map((p) => p.info.dynamicParameterReference)
+        );
+        const remaining = inputParameters.stashedDynamicParameterValues.filter(
+          (p) =>
+            !loadedKeys.has(p.parameterKey) &&
+            !(p.parameterKey === p.info.dynamicParameterReference && expandedReferences.has(p.parameterKey))
+        );
         if (remaining.length > 0) {
           inputParameters.stashedDynamicParameterValues = remaining;
         } else {
@@ -597,12 +599,16 @@ export const operationMetadataSlice = createSlice({
       action: PayloadAction<{
         nodeId: string;
         parameterGroups: Record<string, ParameterGroup>;
+        preservedConnectionInputs?: Record<string, any>;
       }>
     ) => {
-      const { nodeId, parameterGroups } = action.payload;
+      const { nodeId, parameterGroups, preservedConnectionInputs } = action.payload;
       const nodeInputs = getRecordEntry(state.inputParameters, nodeId);
       if (nodeInputs) {
         nodeInputs.parameterGroups = parameterGroups;
+        if (preservedConnectionInputs !== undefined) {
+          nodeInputs.preservedConnectionInputs = preservedConnectionInputs;
+        }
       }
     },
     updateParameterConditionalVisibility: (
@@ -732,14 +738,29 @@ export const operationMetadataSlice = createSlice({
         id: string;
         errorInfo?: ErrorInfo;
         clear?: boolean;
+        clearLevels?: ErrorLevel[];
       }>
     ) => {
-      const { id, errorInfo, clear } = action.payload;
+      const { id, errorInfo, clear, clearLevels } = action.payload;
       if (errorInfo) {
         state.errors[id] = {
           ...(getRecordEntry(state.errors, id) as any),
           [errorInfo.level]: errorInfo,
         };
+      } else if (clearLevels?.length) {
+        const nodeErrors = getRecordEntry(state.errors, id);
+        if (!nodeErrors) {
+          return;
+        }
+        const remainingErrors = { ...nodeErrors };
+        for (const level of clearLevels) {
+          delete remainingErrors[level];
+        }
+        if (Object.keys(remainingErrors).length) {
+          state.errors[id] = remainingErrors;
+        } else {
+          delete state.errors[id];
+        }
       } else if (clear) {
         delete state.errors[id];
       }

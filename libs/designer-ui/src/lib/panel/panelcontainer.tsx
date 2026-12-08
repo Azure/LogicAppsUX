@@ -15,6 +15,7 @@ import constants from '../constants';
 import { TeachingPopup } from '../teachingPopup';
 
 export type PanelContainerProps = {
+  enableNodeNavigation?: boolean;
   panelScope: PanelScope;
   suppressDefaultNodeSelectFunctionality?: boolean;
   pivotDisabled?: boolean;
@@ -24,6 +25,8 @@ export type PanelContainerProps = {
   alternateSelectedNode: PanelNodeData | undefined;
   alternateSelectedNodeHeaderItems: JSX.Element[];
   alternateSelectedNodePersistence: 'pinned' | 'selected';
+  /** Mount a host observer only while this node's details pane is rendered. */
+  renderNodeObserver?: (nodeId: string) => React.ReactNode;
   layerProps?: ILayerProps;
   canResubmit?: boolean;
   overrideWidth?: string;
@@ -47,6 +50,7 @@ export type PanelContainerProps = {
 } & CommonPanelProps;
 
 export const PanelContainer = ({
+  enableNodeNavigation = false,
   isCollapsed,
   panelLocation,
   panelScope,
@@ -59,6 +63,7 @@ export const PanelContainer = ({
   nodeHeaderItems,
   alternateSelectedNodeHeaderItems,
   alternateSelectedNodePersistence,
+  renderNodeObserver,
   onClose,
   trackEvent,
   onCommentChange,
@@ -147,6 +152,7 @@ export const PanelContainer = ({
 
       return (
         <PanelHeader
+          enableNodeNavigation={enableNodeNavigation}
           nodeData={headerNode}
           headerItems={isAlternateNode ? alternateSelectedNodeHeaderItems : nodeHeaderItems}
           headerLocation={panelLocation}
@@ -172,6 +178,7 @@ export const PanelContainer = ({
       );
     },
     [
+      enableNodeNavigation,
       alternateSelectedNode,
       onUnpinAction,
       alternateSelectedNodePersistence,
@@ -233,6 +240,7 @@ export const PanelContainer = ({
           className={mergeClasses('msla-panel-layout', `msla-panel-border-${type}`, isAlternateSelectedNode && 'msla-panel-layout-pinned')}
           id={isAlternateSelectedNode ? alternateSelectedNodeContainerId : undefined}
         >
+          {renderNodeObserver?.(nodeId)}
           {renderHeader(contentsNode)}
           <div className={`${isError ? 'msla-panel-contents--error' : 'msla-panel-contents'}`}>
             {isLoading ? (
@@ -247,13 +255,28 @@ export const PanelContainer = ({
                 </MessageBarBody>
               </MessageBar>
             ) : (
-              <PanelContent tabs={tabs} trackEvent={trackEvent} nodeId={nodeId} selectedTab={selectedTab} selectTab={onSelectTab} />
+              <PanelContent
+                enableNodeNavigation={enableNodeNavigation}
+                tabs={tabs}
+                trackEvent={trackEvent}
+                nodeId={nodeId}
+                selectedTab={selectedTab}
+                selectTab={onSelectTab}
+              />
             )}
           </div>
         </div>
       );
     },
-    [renderHeader, panelErrorMessage, trackEvent, panelErrorTitle, alternateSelectedNodeContainerId]
+    [
+      renderHeader,
+      renderNodeObserver,
+      panelErrorMessage,
+      trackEvent,
+      panelErrorTitle,
+      alternateSelectedNodeContainerId,
+      enableNodeNavigation,
+    ]
   );
 
   const minWidth = isDualView ? Number.parseInt(PanelSize.DualView, 10) : undefined;

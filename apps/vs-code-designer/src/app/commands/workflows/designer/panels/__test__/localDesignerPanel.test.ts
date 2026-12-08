@@ -62,7 +62,7 @@ vi.mock('../../../../../utils/codeless/connection', () => ({
   getCustomCodeFromFiles: vi.fn().mockResolvedValue({}),
   getLogicAppProjectRoot: vi.fn().mockResolvedValue('/test/project'),
   getParametersFromFile: vi.fn().mockResolvedValue({}),
-  addConnectionData: vi.fn(),
+  addConnection: vi.fn(),
   getConnectionsAndSettingsToUpdate: vi.fn(),
   saveConnectionReferences: vi.fn(),
   getCustomCodeToUpdate: vi.fn(),
@@ -78,7 +78,7 @@ vi.mock('../../../../../utils/requestUtils', () => ({
 }));
 
 vi.mock('../../../../dataMapper/dataMapper', () => ({
-  createNewDataMapCmd: vi.fn(),
+  createDataMap: vi.fn(),
 }));
 
 vi.mock('../../../../../utils/codeless/parameter', () => ({
@@ -90,7 +90,7 @@ vi.mock('../../../../../utils/codeless/artifacts', () => ({
 }));
 
 vi.mock('../../../../../utils/bundleFeed', () => ({
-  getBundleVersionNumber: vi.fn().mockResolvedValue('1.0.0'),
+  getDesignTimeBundleVersion: vi.fn().mockResolvedValue('1.0.0'),
 }));
 
 vi.mock('../../../../../utils/appSettings/localSettings', () => ({
@@ -123,15 +123,15 @@ vi.mock('../../../../../utils/codeless/getAuthorizationToken', () => ({
 }));
 
 import LocalDesignerPanel from '../localDesignerPanel';
-import { createNewDataMapCmd } from '../../../../dataMapper/dataMapper';
+import { createDataMap } from '../../../../dataMapper/dataMapper';
 import { createUnitTest } from '../../../unitTest/createUnitTest';
 import { getMigrationOptions } from '../../utils/migration';
-import { getBundleVersionNumber } from '../../../../../utils/bundleFeed';
+import { getDesignTimeBundleVersion } from '../../../../../utils/bundleFeed';
 import { getLocalSettingsJson } from '../../../../../utils/appSettings/localSettings';
 import { getArtifactsInLocalProject } from '../../../../../utils/codeless/artifacts';
 import { getWebViewHTML } from '../../../../../utils/codeless/getWebViewHTML';
 import {
-  addConnectionData,
+  addConnection,
   getConnectionsAndSettingsToUpdate,
   getConnectionsFromFile,
   getCustomCodeFromFiles,
@@ -169,7 +169,7 @@ describe('LocalDesignerPanel', () => {
     vi.mocked(getAzureConnectorDetailsForLocalProject).mockResolvedValue({ accessToken: 'token', enabled: false } as any);
     vi.mocked(getManualWorkflowsInLocalProject).mockResolvedValue({} as any);
     vi.mocked(getArtifactsInLocalProject).mockResolvedValue({ maps: {}, schemas: [] } as any);
-    vi.mocked(getBundleVersionNumber).mockResolvedValue('1.0.0');
+    vi.mocked(getDesignTimeBundleVersion).mockResolvedValue('1.0.0');
     vi.mocked(getWebViewHTML).mockResolvedValue('<html></html>');
     vi.mocked(startDesignTimeApi).mockResolvedValue(undefined);
     vi.mocked(workspace.getConfiguration).mockReturnValue({ get: vi.fn(() => 1) } as any);
@@ -239,7 +239,7 @@ describe('LocalDesignerPanel', () => {
 
       await instance.create();
 
-      expect(startDesignTimeApi).toHaveBeenCalledWith('/test/project');
+      expect(startDesignTimeApi).toHaveBeenCalledWith(expect.any(Object), '/test/project');
       expect(mockContext.telemetry.properties.extensionBundleVersion).toBe('1.0.0');
       expect(getMigrationOptions).toHaveBeenCalled();
       expect((instance as any).panel.webview.html).toBe('<html></html>');
@@ -258,7 +258,7 @@ describe('LocalDesignerPanel', () => {
       };
       const metadata = await (instance as any).getDesignerPanelMetadata(migrationOptions);
 
-      expect(getBundleVersionNumber).toHaveBeenCalledWith('/test/project');
+      expect(getDesignTimeBundleVersion).toHaveBeenCalledWith('/test/project');
       expect(metadata.workflowName).toBe('myWorkflow');
       expect(metadata.extensionBundleVersion).toBe('1.0.0');
       expect(migrateWorkflow).toHaveBeenCalledWith(expect.any(Object), migrationOptions);
@@ -327,9 +327,9 @@ describe('LocalDesignerPanel', () => {
       );
       expect((instance as any).saveWorkflow).toHaveBeenCalled();
       expect(createUnitTest).toHaveBeenCalled();
-      expect(addConnectionData).toHaveBeenCalledWith(expect.anything(), mockUri.fsPath, { name: 'conn' });
+      expect(addConnection).toHaveBeenCalledWith(expect.anything(), mockUri.fsPath, { name: 'conn' });
       expect(env.openExternal).toHaveBeenCalledWith('https://login.example.com');
-      expect(createNewDataMapCmd).toHaveBeenCalledWith(mockContext);
+      expect(createDataMap).toHaveBeenCalledWith(mockContext);
       expect(ext.telemetryReporter.sendTelemetryEvent).toHaveBeenCalledWith('designerArea', { area: 'designerArea' });
       expect(openUrl).toHaveBeenCalledWith('https://github.com/Azure/LogicAppsUX/issues/new?template=bug_report.yml');
       expect((instance as any).panel.webview.postMessage).toHaveBeenCalledWith(
@@ -371,7 +371,7 @@ describe('LocalDesignerPanel', () => {
       expect(getConnectionsAndSettingsToUpdate).toHaveBeenCalled();
       expect(saveConnectionReferences).toHaveBeenCalledWith(mockContext, '/test/project', { managedApiConnections: {} });
       expect(getCustomCodeToUpdate).toHaveBeenCalledWith(mockContext, mockUri.fsPath, { codeFile: 'content' });
-      expect(saveCustomCodeStandard).toHaveBeenCalledWith(mockUri.fsPath, { codeFile: 'content' });
+      expect(saveCustomCodeStandard).toHaveBeenCalledWith(mockContext, mockUri.fsPath, { codeFile: 'content' });
       expect(mergeJsonParameters).toHaveBeenCalledWith(mockContext, mockUri.fsPath, expect.any(Object), {});
       expect(saveWorkflowParameter).toHaveBeenCalled();
       expect(writeFileSync).toHaveBeenCalledWith(mockUri.fsPath, expect.stringContaining('Response'));
