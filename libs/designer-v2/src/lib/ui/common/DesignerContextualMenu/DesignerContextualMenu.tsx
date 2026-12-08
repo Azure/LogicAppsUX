@@ -153,7 +153,7 @@ export const DesignerContextualMenu = () => {
 
   const runName = useChildWorkflowRunName(nodeId, rawInputsOutputs, isWorkflowNode);
 
-  const canShowLogicAppRun = useMemo(() => isWorkflowNode && !!runName && !!HostService()?.openMonitorView, [isWorkflowNode, runName]);
+  const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(rawInputsOutputs?.inputs);

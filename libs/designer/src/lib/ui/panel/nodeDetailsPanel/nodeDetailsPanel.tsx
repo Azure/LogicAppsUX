@@ -24,7 +24,7 @@ import { useChildWorkflowRunName } from './useChildWorkflowRunName';
 import type { CommonPanelProps, PageActionTelemetryData } from '@microsoft/designer-ui';
 import { PanelContainer, PanelScope } from '@microsoft/designer-ui';
 import { equals, getRecordEntry, HostService, isNullOrUndefined, SUBGRAPH_TYPES, WorkflowService } from '@microsoft/logic-apps-shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useIntl } from 'react-intl';
 
@@ -193,9 +193,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   const isWorkflowNode = equals(nodeType, constants.NODE.TYPE.WORKFLOW);
   const runName = useChildWorkflowRunName(selectedNode, isWorkflowNode);
 
-  const canShowLogicAppRun = useMemo(() => {
-    return isWorkflowNode && !!runName && !!HostService() && !!HostService()?.openMonitorView;
-  }, [isWorkflowNode, runName]);
+  const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(runData?.inputs);
