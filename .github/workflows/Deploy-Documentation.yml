@@ -7,10 +7,20 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'apps/docs/**'
+      - 'CHANGELOG.md'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'turbo.json'
+      - '.github/workflows/Deploy-Documentation.yml'
   pull_request:
     types: [opened, synchronize, reopened, closed, labeled]
     branches:
       - main
+    paths:
+      - 'apps/docs/**'
+      - '.github/workflows/Deploy-Documentation.yml'
 
 permissions: {}
 

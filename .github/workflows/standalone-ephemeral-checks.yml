@@ -5,21 +5,27 @@ on:
     paths:
       - '.github/workflows/standalone-ephemeral*.yml'
       - 'scripts/ephemeral/**'
-      - 'apps/Standalone/**'
       - 'e2e/ephemeral/**'
       - 'playwright.ephemeral.config.ts'
-      - 'turbo.json'
-      - 'pnpm-lock.yaml'
+      - 'apps/Standalone/vite.ephemeral.config.ts'
+      - 'apps/Standalone/vitest.ephemeral.config.ts'
+      - 'apps/Standalone/vite-plugins/localOnlyPreview.ts'
+      - 'apps/Standalone/vite-plugins/__test__/localOnlyPreview.spec.ts'
+      - 'apps/Standalone/src/App.ephemeral.tsx'
+      - 'apps/Standalone/src/environments/environment.ephemeral.ts'
   push:
     branches: [main]
     paths:
       - '.github/workflows/standalone-ephemeral*.yml'
       - 'scripts/ephemeral/**'
-      - 'apps/Standalone/**'
       - 'e2e/ephemeral/**'
       - 'playwright.ephemeral.config.ts'
-      - 'turbo.json'
-      - 'pnpm-lock.yaml'
+      - 'apps/Standalone/vite.ephemeral.config.ts'
+      - 'apps/Standalone/vitest.ephemeral.config.ts'
+      - 'apps/Standalone/vite-plugins/localOnlyPreview.ts'
+      - 'apps/Standalone/vite-plugins/__test__/localOnlyPreview.spec.ts'
+      - 'apps/Standalone/src/App.ephemeral.tsx'
+      - 'apps/Standalone/src/environments/environment.ephemeral.ts'
 
 permissions:
   contents: read

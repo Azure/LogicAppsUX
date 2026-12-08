@@ -1,5 +1,7 @@
 # Local-only PR previews
 
+> **Status:** Automatic `pull_request`, `pull_request_target`, `workflow_run`, and scheduled triggers in `standalone-ephemeral-build.yml` and `standalone-ephemeral.yml` are currently paused (`workflow_dispatch` only) while Entra Conditional Access (`AADSTS53003`) blocks Azure logins from GitHub-hosted runners.
+
 The `ephemeral` PR label requests a production build of Standalone on a dedicated
 Azure Static Web Apps (SWA) named environment, `pr<number>`. The PR receives a
 deployment link and one updatable bot comment with the deployed revision.

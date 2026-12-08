@@ -19,6 +19,7 @@ function stepScript(name) {
     .join('\n');
 }
 
+const checkContributor = new AsyncFunction('github', 'context', 'core', 'console', stepScript('Check if contributor is trusted'));
 const gather = new AsyncFunction('github', 'context', 'core', 'require', 'console', 'process', stepScript('Gather PR data'));
 const post = new AsyncFunction('github', 'context', 'core', 'require', 'console', 'process', stepScript('Post result and manage labels'));
 const pr = {
@@ -379,4 +380,187 @@ test('extracts verdict JSON from noisy Copilot CLI output and logs diagnostics o
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('pull_request_target omits labeled and unlabeled triggers to avoid label-churn cancellations', () => {
+  const triggerMatch = workflow.match(/pull_request_target:\s*\n(?:\s*#.*\n)*\s*types:\s*\[([^\]]+)\]/);
+  assert.ok(triggerMatch, 'Missing pull_request_target types declaration');
+  const types = triggerMatch[1].split(',').map((t) => t.trim());
+  assert.deepEqual(types, ['opened', 'edited', 'synchronize']);
+});
+
+test('external contributor trust check fetches live PR labels on workflow rerun', async () => {
+  const runTrustCheck = async ({ payloadLabels = [], liveLabels = [], existingComments = [] }) => {
+    const calls = { pullsGet: 0, createdComments: [], failures: [] };
+    const github = {
+      rest: {
+        pulls: {
+          get: async (opts) => {
+            calls.pullsGet += 1;
+            assert.deepEqual(opts, request);
+            return { data: { labels: liveLabels.map((name) => ({ name })) } };
+          },
+        },
+        issues: {
+          listComments: async () => ({ data: existingComments }),
+          createComment: async (opts) => calls.createdComments.push(opts),
+        },
+      },
+    };
+    const context = {
+      repo: { owner: request.owner, repo: request.repo },
+      payload: {
+        pull_request: {
+          number: pr.number,
+          author_association: 'FIRST_TIME_CONTRIBUTOR',
+          labels: payloadLabels.map((name) => ({ name })),
+        },
+      },
+    };
+    const core = { setFailed: (msg) => calls.failures.push(msg) };
+    await checkContributor(github, context, core, { log: () => {} });
+    return calls;
+  };
+
+  // Re-running a previously unapproved PR replays empty payload labels, so live PR labels must unblock it.
+  const approvedOnRerun = await runTrustCheck({ payloadLabels: [], liveLabels: ['external-approved'] });
+  assert.equal(approvedOnRerun.pullsGet, 1);
+  assert.deepEqual(approvedOnRerun.failures, []);
+  assert.equal(approvedOnRerun.createdComments.length, 0);
+
+  // If external-approved is still absent on the live PR, fail and post the pending comment once.
+  const stillUnapproved = await runTrustCheck({ payloadLabels: [], liveLabels: [] });
+  assert.equal(stillUnapproved.pullsGet, 1);
+  assert.equal(stillUnapproved.failures.length, 1);
+  assert.equal(stillUnapproved.createdComments.length, 1);
+  assert.ok(stillUnapproved.createdComments[0].body.includes('<!-- AI_VALIDATION_PENDING -->'));
+});
+
+function postFixture({ result, comments = [], deleteError, summaryPath = '/tmp/step-summary.md', cliSuccess = 'true', cliModel = 'auto' }) {
+  const calls = {
+    summaries: [],
+    createdComments: [],
+    updatedComments: [],
+    deletedComments: [],
+    addedLabels: [],
+    removedLabels: [],
+    failures: [],
+  };
+  const listComments = async () => ({ data: comments });
+  const github = {
+    paginate: async (method) => {
+      assert.equal(method, listComments);
+      return comments;
+    },
+    rest: {
+      issues: {
+        listComments,
+        createComment: async (opts) => calls.createdComments.push(opts),
+        updateComment: async (opts) => calls.updatedComments.push(opts),
+        deleteComment: async (opts) => {
+          calls.deletedComments.push(opts);
+          if (deleteError) {
+            throw deleteError;
+          }
+        },
+        addLabels: async (opts) => calls.addedLabels.push(opts),
+        removeLabel: async (opts) => calls.removedLabels.push(opts),
+      },
+    },
+  };
+  const context = { repo: { owner: request.owner, repo: request.repo } };
+  const core = { setFailed: (message) => calls.failures.push(message) };
+  const require = (name) => {
+    assert.equal(name, 'fs');
+    return {
+      readFileSync: (path) => {
+        assert.equal(path, '/tmp/validation-result.json');
+        return JSON.stringify(result);
+      },
+      appendFileSync: (path, data) => {
+        calls.summaries.push({ path, data });
+      },
+    };
+  };
+  const console = { log: () => {} };
+  const process = {
+    env: {
+      PR_NUMBER: String(pr.number),
+      CLI_SUCCESS: cliSuccess,
+      CLI_MODEL: cliModel,
+      GITHUB_STEP_SUMMARY: summaryPath,
+    },
+  };
+  return {
+    calls,
+    run: () => post(github, context, core, require, console, process),
+  };
+}
+
+test('passing validation writes to GITHUB_STEP_SUMMARY without posting a PR comment', async () => {
+  const { run, calls } = postFixture({ result: { passes: true, message: 'All checks passed.' } });
+  await run();
+  assert.equal(calls.summaries.length, 1);
+  assert.equal(calls.summaries[0].path, '/tmp/step-summary.md');
+  assert.ok(calls.summaries[0].data.includes('All checks passed.'));
+  assert.equal(calls.createdComments.length, 0);
+  assert.equal(calls.updatedComments.length, 0);
+  assert.equal(calls.deletedComments.length, 0);
+  assert.deepEqual(calls.addedLabels, [{ owner: 'Azure', repo: 'LogicAppsUX', issue_number: pr.number, labels: ['pr-validated'] }]);
+  assert.deepEqual(calls.failures, []);
+});
+
+test('passing validation deletes an existing stale failure comment and pending approval comment', async () => {
+  const { run, calls } = postFixture({
+    result: { passes: true, message: 'Now passing.' },
+    comments: [
+      { id: 500, user: { type: 'Bot' }, body: '<!-- AI_VALIDATION_PENDING -->\n## 🔒 AI Validation Pending' },
+      { id: 501, user: { type: 'Bot' }, body: '## 🤖 AI PR Validation Report\n\nOld failure' },
+    ],
+  });
+  await run();
+  assert.deepEqual(
+    calls.deletedComments.map((c) => c.comment_id),
+    [500, 501]
+  );
+  assert.equal(calls.createdComments.length, 0);
+  assert.equal(calls.updatedComments.length, 0);
+  assert.deepEqual(calls.failures, []);
+});
+
+test('passing validation falls back to updating stale failure comment when deleteComment fails', async () => {
+  const { run, calls } = postFixture({
+    result: { passes: true, message: 'Resolved.' },
+    comments: [{ id: 502, user: { type: 'Bot' }, body: '## 🤖 AI PR Validation Report\n\nOld failure' }],
+    deleteError: new Error('delete forbidden'),
+  });
+  await run();
+  assert.equal(calls.deletedComments.length, 1);
+  assert.equal(calls.updatedComments.length, 1);
+  assert.equal(calls.updatedComments[0].comment_id, 502);
+  assert.ok(calls.updatedComments[0].body.includes('Resolved.'));
+  assert.deepEqual(calls.failures, []);
+});
+
+test('failing validation creates or updates the PR comment and marks the check failed', async () => {
+  const first = postFixture({ result: { passes: false, message: 'Missing test plan.' } });
+  await first.run();
+  assert.equal(first.calls.createdComments.length, 1);
+  assert.ok(first.calls.createdComments[0].body.includes('Missing test plan.'));
+  assert.equal(first.calls.summaries.length, 1);
+  assert.deepEqual(first.calls.addedLabels, [
+    { owner: 'Azure', repo: 'LogicAppsUX', issue_number: pr.number, labels: ['needs-pr-update'] },
+  ]);
+  assert.equal(first.calls.failures.length, 1);
+
+  const second = postFixture({
+    result: { passes: false, message: 'Still missing test plan.' },
+    comments: [{ id: 601, user: { type: 'Bot' }, body: '## 🤖 AI PR Validation Report\n\nMissing test plan.' }],
+  });
+  await second.run();
+  assert.equal(second.calls.createdComments.length, 0);
+  assert.equal(second.calls.updatedComments.length, 1);
+  assert.equal(second.calls.updatedComments[0].comment_id, 601);
+  assert.ok(second.calls.updatedComments[0].body.includes('Still missing test plan.'));
+  assert.equal(second.calls.failures.length, 1);
 });

@@ -2,7 +2,8 @@ name: PR AI Validation
 
 on:
   pull_request_target:
-    types: [opened, edited, synchronize, labeled, unlabeled]
+    # Omit labeled/unlabeled to avoid label-churn cancellations (including labels added by this workflow).
+    types: [opened, edited, synchronize]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -45,18 +46,25 @@ jobs:
               return;
             }
 
-            const labels = context.payload.pull_request.labels.map(l => l.name);
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issue_number = context.payload.pull_request.number;
+
+            let labels = (context.payload.pull_request.labels || []).map(l => l.name);
+            if (!labels.includes('external-approved')) {
+              // Re-runs replay the original webhook payload; fetch live PR labels so adding
+              // `external-approved` and re-running the workflow unblocks external PRs.
+              const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+              labels = (livePr.labels || []).map(l => l.name);
+            }
             if (labels.includes('external-approved')) {
               console.log('External PR approved by maintainer, proceeding...');
               return;
             }
 
             console.log(`External contributor (${authorAssociation}) - requires approval`);
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const issue_number = context.payload.pull_request.number;
             const marker = '<!-- AI_VALIDATION_PENDING -->';
-            const pendingBody = `${marker}\n## 🔒 AI Validation Pending\n\nThis PR is from an external contributor. AI validation will be performed after manual review.\n\nMaintainers: Add the \`external-approved\` label to enable AI validation.`;
+            const pendingBody = `${marker}\n## 🔒 AI Validation Pending\n\nThis PR is from an external contributor. AI validation will be performed after manual review.\n\nMaintainers: Add the \`external-approved\` label and re-run this workflow to enable AI validation.`;
 
             const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 });
             if (!comments.find(c => c.body && c.body.includes(marker))) {
@@ -362,29 +370,60 @@ jobs:
             const source = process.env.CLI_SUCCESS === 'true' ? `Copilot CLI (${process.env.CLI_MODEL || 'auto'})` : 'Logic App (fallback)';
             const commentBody = `${botCommentIdentifier}\n\n${result.message}\n\n---\n*Powered by: ${source} | Last updated: ${new Date().toUTCString()}*`;
 
-            const comments = await github.rest.issues.listComments({
-              owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number
-            });
-            const botComment = comments.data.find(c => c.user.type === 'Bot' && c.body.includes(botCommentIdentifier));
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${commentBody}\n`);
+            }
 
-            if (botComment) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner, repo: context.repo.repo,
-                comment_id: botComment.id, body: commentBody
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner, repo: context.repo.repo,
-                issue_number: pr_number, body: commentBody
-              });
+            const comments = typeof github.paginate === 'function'
+              ? await github.paginate(github.rest.issues.listComments, {
+                  owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, per_page: 100
+                })
+              : (await github.rest.issues.listComments({
+                  owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, per_page: 100
+                })).data;
+            const botComment = comments.find(c => c.user?.type === 'Bot' && c.body?.includes(botCommentIdentifier));
+            const pendingComment = comments.find(c => c.user?.type === 'Bot' && c.body?.includes('<!-- AI_VALIDATION_PENDING -->'));
+
+            // Remove any stale external-approval pending notice now that validation ran.
+            if (pendingComment) {
+              try {
+                await github.rest.issues.deleteComment({
+                  owner: context.repo.owner, repo: context.repo.repo, comment_id: pendingComment.id
+                });
+              } catch (e) {}
             }
 
             if (result.passes === true) {
+              // Passing PRs report details in GITHUB_STEP_SUMMARY to avoid comment noise.
+              // If an earlier failing run left a failure comment behind, remove it (falling back to updating it).
+              if (botComment) {
+                try {
+                  await github.rest.issues.deleteComment({
+                    owner: context.repo.owner, repo: context.repo.repo, comment_id: botComment.id
+                  });
+                } catch (e) {
+                  await github.rest.issues.updateComment({
+                    owner: context.repo.owner, repo: context.repo.repo,
+                    comment_id: botComment.id, body: commentBody
+                  });
+                }
+              }
               try { await github.rest.issues.addLabels({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, labels: ['pr-validated'] }); } catch (e) {}
               for (const label of ['needs-pr-update', 'needs-title-update', 'needs-description-update']) {
                 try { await github.rest.issues.removeLabel({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, name: label }); } catch (e) {}
               }
             } else {
+              if (botComment) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner, repo: context.repo.repo,
+                  comment_id: botComment.id, body: commentBody
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner, repo: context.repo.repo,
+                  issue_number: pr_number, body: commentBody
+                });
+              }
               try { await github.rest.issues.addLabels({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, labels: ['needs-pr-update'] }); } catch (e) {}
               try { await github.rest.issues.removeLabel({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, name: 'pr-validated' }); } catch (e) {}
               core.setFailed('PR validation failed. See the validation report comment.');

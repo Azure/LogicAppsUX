@@ -90,12 +90,10 @@ Check all CI check runs:
 - If PR desc check failed, explain which sections need updating
 - **Cross-reference with ci-sentinel:** If CI failures are complex or flaky, recommend invoking `@ci-sentinel` for deeper diagnosis with log analysis
 
-### 6. Coverage Report
+### 6. Test Coverage
 
-- Check if the `pr-coverage.yml` workflow has posted its comment (look for the coverage report comment)
-- If coverage decreased, flag it and identify which changed files lack test coverage
-- If coverage report is not yet posted, note it as pending
-- Do NOT duplicate what pr-coverage already reports — just reference it as part of readiness
+- Verify unit tests ran and passed in `test.yml` (`build (22.x)`)
+- Note: the standalone `pr-coverage.yml` workflow has been retired; inspect changed files directly if new logic lacks unit test coverage
 
 ### 7. Merge Readiness
 
@@ -108,8 +106,7 @@ Title: fix(designer): resolve token picker overflow
 Description: all sections filled
 Risk: medium (declared) matches medium (estimated — touches libs/designer/)
 Label: risk:medium present
-CI: 14/14 checks green
-Coverage: pr-coverage reports 87% on changed files (above threshold)
+CI: all required checks green
 Review threads: 3 unresolved (1 blocking, 1 question, 1 nit)
 Screenshots: provided (before/after token picker)
 
@@ -162,7 +159,6 @@ Once invoked, the skill should **keep monitoring until the PR is fully green**:
    - Risk label present and matches body + estimated risk
    - All review threads resolved (or classified as non-blocking with response)
    - CI checks all green
-   - pr-coverage report posted and above threshold
    - Screenshots present (if UI changes detected in libs/designer-ui or libs/designer)
 5. Then report: "**PR is ready for review/merge.** All checks pass."
 
@@ -178,4 +174,3 @@ The monitoring loop should feel like a helpful co-pilot sitting next to the engi
 - **Always explain WHY** a comment was made, not just WHAT to do
 - **Distinguish blocking from non-blocking** — engineers should know what MUST be fixed vs what's optional
 - **Check the diff** — verify review comments are still relevant to the current code
-- **Respect pr-coverage** — don't duplicate its analysis; reference its comment as authoritative for coverage data

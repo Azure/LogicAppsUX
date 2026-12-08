@@ -50,7 +50,7 @@
 11. **PR body template compliance** (REQUIRED at open AND after every substantive update):
    - ask `release-scribe` to write/refresh the body so it satisfies `.github/pull_request_template.md` (Commit Type, Risk Level, What & Why, Impact of Change, Test Plan, Contributors, Screenshots/Videos);
    - apply the matching `risk:<low|medium|high>` repo label and remove `needs-pr-update` if present;
-   - wait ~5-7 min for `AI PR Validation` (`pr-ai-validation.yml`) to re-run on the edit/label events and verify the bot comment shows ✅ on every section.
+   - wait ~5-7 min for `AI PR Validation` (`pr-ai-validation.yml`) to re-run on the edit/synchronize event and verify the `validate-pr` check is green (passing details are written to the job summary; bot comments are posted only on failure).
 12. Summarize:
    - ask `release-scribe` for the final reviewer-facing summary once CI is green.
 
