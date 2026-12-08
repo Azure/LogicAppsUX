@@ -1479,8 +1479,8 @@ local.settings.json`
         { name: 'Microsoft.Azure.Functions.Worker', version: '2.51.0' },
         { name: 'Microsoft.Azure.Functions.Worker.Sdk', version: '2.0.7' },
         { name: 'Microsoft.Azure.Workflows.Webjobs.Sdk', version: '1.*' },
-        { name: 'Microsoft.Extensions.Logging.Abstractions', version: '10.0.0' },
-        { name: 'Microsoft.Extensions.Logging', version: '10.0.0' },
+        { name: 'Microsoft.Extensions.Logging.Abstractions', version: '10.0.15' },
+        { name: 'Microsoft.Extensions.Logging', version: '10.0.15' },
       ]);
       expect(csprojContent).not.toMatch(/FrameworkReference|EnsureOutputDirectory|CopyToNet472Folder/);
       expect(csprojContent).toContain('<LogicAppFolderToPublish>$(MSBuildProjectDirectory)\\..\\TestLogicApp</LogicAppFolderToPublish>');
