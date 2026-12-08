@@ -194,7 +194,7 @@ export class StandardRunService implements IRunService {
    * @returns {Promise<Run | undefined>} The child run when exactly one run matches; otherwise undefined.
    */
   async findChildWorkflowRun(workflowName: string, clientTrackingId: string, startTimeFrom?: string): Promise<Run | undefined> {
-    const childWorkflowName = workflowName.split('/').filter(Boolean).at(-1);
+    const childWorkflowName = workflowName.split('/').filter(Boolean).pop();
     if (!childWorkflowName || !clientTrackingId) {
       return undefined;
     }

@@ -63,6 +63,26 @@ describe('useChildWorkflowRunName', () => {
     expect(result.current).toBeUndefined();
   });
 
+  it('drops a resolved lookup once the action is no longer running', async () => {
+    mocks.findChildWorkflowRun.mockResolvedValue({ name: 'running-child-run' });
+    const { result, rerender } = renderRunName({ inputs: childInputs, outputs: {} });
+    await waitFor(() => expect(result.current).toBe('running-child-run'));
+
+    mocks.runData = { ...runningAction, status: 'Failed' };
+    rerender();
+
+    expect(result.current).toBeUndefined();
+  });
+
+  it('returns undefined when the lookup fails', async () => {
+    mocks.findChildWorkflowRun.mockRejectedValue(new Error('Forbidden'));
+
+    const { result } = renderRunName({ inputs: childInputs, outputs: {} });
+
+    await waitFor(() => expect(mocks.findChildWorkflowRun).toHaveBeenCalled());
+    expect(result.current).toBeUndefined();
+  });
+
   it('returns undefined when the run service does not support the lookup', async () => {
     mocks.hasLookup = false;
 

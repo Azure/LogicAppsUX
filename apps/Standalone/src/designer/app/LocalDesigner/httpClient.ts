@@ -1,8 +1,14 @@
-/* eslint-disable @typescript-eslint/no-empty-function */
 import type { HttpRequestOptions, IHttpClient } from '@microsoft/logic-apps-shared';
+import { localChildWorkflowRuns } from './localServiceDevData';
+
+const childWorkflowRunsLookup = /\/workflows\/([^/?]+)\/runs\?.*\$filter=ClientTrackingId/;
 
 export class HttpClient implements IHttpClient {
-  async get<ReturnType>(_options: HttpRequestOptions<unknown>): Promise<ReturnType> {
+  async get<ReturnType>(options: HttpRequestOptions<unknown>): Promise<ReturnType> {
+    const childWorkflowName = options.uri?.match(childWorkflowRunsLookup)?.[1];
+    if (childWorkflowName) {
+      return { value: localChildWorkflowRuns[decodeURIComponent(childWorkflowName)] ?? [] } as any;
+    }
     return {} as any;
   }
   async patch<ReturnType, BodyType>(_options: HttpRequestOptions<BodyType>): Promise<ReturnType> {

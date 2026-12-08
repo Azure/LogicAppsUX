@@ -59,6 +59,17 @@ describe('useChildWorkflowRunName', () => {
     expect(mocks.findChildWorkflowRun).toHaveBeenCalledWith('child', 'client-tracking-id', runningAction.startTime);
   });
 
+  it('drops a resolved lookup once the action is no longer running', async () => {
+    mocks.findChildWorkflowRun.mockResolvedValue({ name: 'running-child-run' });
+    const { result, rerender } = renderRunName();
+    await waitFor(() => expect(result.current).toBe('running-child-run'));
+
+    mocks.runData = { ...runningAction, status: 'Failed' };
+    rerender();
+
+    expect(result.current).toBeUndefined();
+  });
+
   it.each([
     ['the node is not a Workflow action', runningAction, false],
     ['the action is not running', { ...runningAction, status: 'Succeeded' }, true],
