@@ -29,6 +29,7 @@ import {
 
 const nativeFs = await vi.importActual<typeof import('node:fs')>('node:fs');
 const nativeOs = await vi.importActual<typeof import('node:os')>('node:os');
+let validationRestartProjectId = 0;
 
 async function launchTrackedDesignTimeProcess(
   outputChannel: any,
@@ -356,6 +357,81 @@ describe('startAllDesignTimeApis', () => {
     expect(ext.designTimeInstances.has(project)).toBe(false);
     expect(reserveFreePort).not.toHaveBeenCalled();
     expect(cp.spawn).toHaveBeenCalledTimes(1);
+  }, 8000);
+
+  it('waits for an automatic replacement that starts during pending PID validation', async () => {
+    const project = path.resolve(`validation-restart-project-${++validationRestartProjectId}`);
+    const firstChild = Object.assign(new EventEmitter(), {
+      pid: 20457,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    const replacementChild = Object.assign(new EventEmitter(), {
+      pid: 20458,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      exitCode: null,
+      signalCode: null,
+    }) as cp.ChildProcess;
+    let resolvePendingValidation!: (value: any[]) => void;
+    let resolveReplacementReady!: (value: unknown) => void;
+    let findProcessCall = 0;
+    let now = 1000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    vi.mocked(os.platform).mockReturnValue('linux');
+    (ext.outputChannel as any).append = vi.fn();
+    workspace.fs.createDirectory = vi.fn().mockResolvedValue(undefined) as any;
+    vi.mocked(productFs.readFileSync).mockReturnValue(JSON.stringify({}));
+    vi.mocked(cp.spawn).mockReturnValueOnce(firstChild).mockReturnValueOnce(replacementChild);
+    vi.mocked(findChildProcess).mockResolvedValueOnce('30001').mockResolvedValue('30002');
+    vi.mocked(findProcess).mockImplementation(() => {
+      findProcessCall++;
+      if (findProcessCall === 1) {
+        return Promise.resolve([{ name: 'func' }]) as any;
+      }
+      if (findProcessCall === 2) {
+        return new Promise<any[]>((resolve) => {
+          resolvePendingValidation = resolve;
+        }) as any;
+      }
+      return Promise.resolve([{ name: 'func' }]) as any;
+    });
+    vi.mocked(axios.get)
+      .mockRejectedValueOnce(new Error('not ready'))
+      .mockResolvedValueOnce({} as any)
+      .mockResolvedValueOnce({} as any)
+      .mockRejectedValueOnce(new Error('replacement not ready'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveReplacementReady = resolve;
+          })
+      );
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      firstChild.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+
+    await startDesignTimeApi(createMockContext(), project);
+    now += 61000;
+
+    let settled = false;
+    const validating = startDesignTimeApi(createMockContext(), project).then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(resolvePendingValidation).toBeTypeOf('function'));
+
+    firstChild.stdout?.emit('data', 'Failed to start a new language worker for runtime: node\n');
+    await vi.waitFor(() => expect(cp.spawn).toHaveBeenCalledTimes(2));
+    resolvePendingValidation([]);
+    await vi.waitFor(() => expect(findProcessCall).toBeGreaterThanOrEqual(3), { timeout: 3000 });
+
+    expect(settled).toBe(false);
+    resolveReplacementReady({});
+    await validating;
+    expect(settled).toBe(true);
   }, 8000);
 
   it('reuses the in-flight startup promise for concurrent calls on the same project', async () => {

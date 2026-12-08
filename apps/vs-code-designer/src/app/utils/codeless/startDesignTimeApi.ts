@@ -186,9 +186,14 @@ export async function startDesignTimeApi(context: IActionContext, projectPath: s
       return;
     }
     const process = designTimeInst?.process;
+    const lifecycleRevision = controller.currentRevision;
+    const lifecycleGeneration = controller.currentGeneration;
     const correctFuncProcess = await checkFuncProcessId(projectPath);
     if (ext.designTimeInstances.get(projectPath) !== designTimeInst || controller.process !== process) {
-      return;
+      if (!(await controller.waitForReady(lifecycleRevision, lifecycleGeneration))) {
+        return;
+      }
+      continue;
     }
     if (correctFuncProcess) {
       processValidationCache.set(projectPath, { timestamp: Date.now(), isValid: true });

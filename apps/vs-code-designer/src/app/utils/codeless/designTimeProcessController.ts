@@ -19,6 +19,7 @@ export type DesignTimeStartOperation = (signal: AbortSignal) => Promise<void>;
 interface StartAttempt {
   abortController: AbortController;
   child?: cp.ChildProcess;
+  generation: number;
   instance: FuncInstance;
   operation: DesignTimeStartOperation;
   promise: Promise<void>;
@@ -37,6 +38,12 @@ interface RestartContinuation {
   resolve: () => void;
 }
 
+interface RestartCompletion {
+  fromGeneration: number;
+  promise: Promise<void>;
+  revision: number;
+}
+
 function createRestartContinuation(): RestartContinuation {
   let resolve!: () => void;
   let reject!: (error: unknown) => void;
@@ -50,10 +57,14 @@ function createRestartContinuation(): RestartContinuation {
 
 export class DesignTimeProcessController {
   private attempt: StartAttempt | undefined;
+  private readonly childGenerations = new WeakMap<cp.ChildProcess, number>();
   private readonly childRevisions = new WeakMap<cp.ChildProcess, number>();
   private cleanup: CleanupAttempt | undefined;
   private cleanupFailure: unknown;
   private replacingChild: cp.ChildProcess | undefined;
+  private restartCompletion: RestartCompletion | undefined;
+  private generation = 0;
+  private readyGeneration = 0;
   private revision = 0;
   private startOperation: DesignTimeStartOperation | undefined;
 
@@ -72,6 +83,14 @@ export class DesignTimeProcessController {
     return ext.designTimeInstances.get(this.projectPath)?.process;
   }
 
+  get currentRevision(): number {
+    return this.revision;
+  }
+
+  get currentGeneration(): number {
+    return this.generation;
+  }
+
   async start(operation: DesignTimeStartOperation): Promise<void> {
     const revision = this.revision;
     const previousAttempt = this.attempt;
@@ -87,9 +106,10 @@ export class DesignTimeProcessController {
     if (this.attempt?.revision === revision) {
       return this.attempt.promise;
     }
+    const generation = ++this.generation;
     const instance = this.instance;
     const abortController = new AbortController();
-    const attempt = { abortController, instance, operation, revision } as StartAttempt;
+    const attempt = { abortController, generation, instance, operation, revision } as StartAttempt;
     this.attempt = attempt;
     const promise = this.runStartAttempt(attempt, operation);
     attempt.promise = promise;
@@ -146,6 +166,7 @@ export class DesignTimeProcessController {
 
     const child = spawnDesignTimeProcess(command, args, workingDirectory, environment);
     attempt.child = child;
+    this.childGenerations.set(child, attempt.generation);
     this.childRevisions.set(child, attempt.revision);
     this.startOperation = attempt.operation;
     attempt.instance.process = child;
@@ -160,6 +181,7 @@ export class DesignTimeProcessController {
 
   async stop(): Promise<void> {
     this.revision++;
+    this.restartCompletion = undefined;
     this.attempt?.abortController.abort();
     await this.stopCurrentProcess();
   }
@@ -184,6 +206,47 @@ export class DesignTimeProcessController {
     if (attempt && restartContinuation) {
       attempt.restartContinuation = restartContinuation;
     }
+    const fromGeneration = expectedChild ? (this.childGenerations.get(expectedChild) ?? this.generation) : this.generation;
+    const restartPromise = this.runRestart(revision, operation, attempt, restartContinuation);
+    this.restartCompletion = { fromGeneration, promise: restartPromise, revision };
+    return restartPromise;
+  }
+
+  async waitForReady(revision: number, generation: number): Promise<boolean> {
+    while (this.revision === revision) {
+      const attempt = this.attempt;
+      if (attempt?.revision === revision && attempt.generation > generation) {
+        if (!(await this.waitForLifecyclePromise(attempt.promise, revision))) {
+          return false;
+        }
+        continue;
+      }
+
+      const restartCompletion = this.restartCompletion;
+      if (
+        restartCompletion?.revision === revision &&
+        restartCompletion.fromGeneration >= generation &&
+        this.readyGeneration <= restartCompletion.fromGeneration &&
+        !(await this.waitForLifecyclePromise(restartCompletion.promise, revision))
+      ) {
+        return false;
+      }
+      if (this.readyGeneration > generation) {
+        return true;
+      }
+      if (!restartCompletion || restartCompletion.fromGeneration < generation) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async runRestart(
+    revision: number,
+    operation: DesignTimeStartOperation,
+    attempt: StartAttempt | undefined,
+    restartContinuation: RestartContinuation | undefined
+  ): Promise<void> {
     attempt?.abortController.abort();
 
     try {
@@ -212,6 +275,7 @@ export class DesignTimeProcessController {
       if (!attempt.child && !this.process) {
         this.startOperation = attempt.operation;
       }
+      this.readyGeneration = Math.max(this.readyGeneration, attempt.generation);
       attempt.instance.startupError = undefined;
     } catch (error) {
       if (error instanceof DesignTimeStartCancelledError && attempt.restartContinuation) {
@@ -236,6 +300,18 @@ export class DesignTimeProcessController {
         attempt.instance.startupPromise = undefined;
         this.attempt = undefined;
       }
+    }
+  }
+
+  private async waitForLifecyclePromise(promise: Promise<void>, revision: number): Promise<boolean> {
+    try {
+      await promise;
+      return this.revision === revision;
+    } catch (error) {
+      if (error instanceof DesignTimeStartCancelledError && this.revision !== revision) {
+        return false;
+      }
+      throw error;
     }
   }
 

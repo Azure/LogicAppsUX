@@ -278,6 +278,44 @@ describe('DesignTimeProcessController', () => {
     expect(operation).not.toHaveBeenCalled();
   });
 
+  it('returns normally when an explicit stop cancels a replacement awaited by validation', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const oldChild = createChild(20457);
+    const replacementChild = createChild(20458);
+    vi.mocked(cp.spawn).mockReturnValueOnce(oldChild).mockReturnValueOnce(replacementChild);
+    await controller.start(async () => {
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+    });
+    vi.spyOn(process, 'kill').mockImplementation((pid) => {
+      (pid === -20457 ? oldChild : replacementChild).emit('exit', null, 'SIGKILL');
+      return true;
+    });
+    const revision = controller.currentRevision;
+    const generation = controller.currentGeneration;
+    let replacementStarted!: () => void;
+    const replacement = controller.start(
+      (signal) =>
+        new Promise<void>((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DesignTimeStartCancelledError()), { once: true });
+          controller
+            .prepareProcessReplacement(signal)
+            .then(() => {
+              controller.spawn('func', ['host', 'start'], workingDirectory);
+              replacementStarted = () => resolve();
+            })
+            .catch(reject);
+        })
+    );
+    const replacementRejection = expect(replacement).rejects.toBeInstanceOf(DesignTimeStartCancelledError);
+    await vi.waitFor(() => expect(replacementStarted).toBeTypeOf('function'));
+    const waiting = controller.waitForReady(revision, generation);
+
+    await controller.stop();
+
+    await replacementRejection;
+    await expect(waiting).resolves.toBe(false);
+  });
+
   it('restarts with the operation that launched the current child', async () => {
     const controller = getDesignTimeProcessController(projectPath);
     const firstChild = createChild(20457);
@@ -400,6 +438,60 @@ describe('DesignTimeProcessController', () => {
     await restartRejection;
     finishOriginal();
     await originalRejection;
+  });
+
+  it('ignores a failed restart completion after a newer start succeeds', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const child = createChild();
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    let attempt = 0;
+    const operation = vi.fn(async () => {
+      attempt++;
+      if (attempt === 1) {
+        controller.spawn('func', ['host', 'start'], workingDirectory);
+        return;
+      }
+      throw new Error('replacement failed');
+    });
+    await controller.start(operation);
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      child.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+    await expect(controller.restart(child)).rejects.toThrow('replacement failed');
+
+    const recovery = vi.fn(async () => undefined);
+    await controller.start(recovery);
+    const revision = controller.currentRevision;
+    const generation = controller.currentGeneration;
+
+    await expect(controller.waitForReady(revision, generation)).resolves.toBe(true);
+    expect(recovery).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates a failed replacement to validation after its attempt has cleared', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const child = createChild();
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    let attempt = 0;
+    const operation = vi.fn(async () => {
+      attempt++;
+      if (attempt === 1) {
+        controller.spawn('func', ['host', 'start'], workingDirectory);
+        return;
+      }
+      throw new Error('replacement failed');
+    });
+    await controller.start(operation);
+    const revision = controller.currentRevision;
+    const generation = controller.currentGeneration;
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      child.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+    await expect(controller.restart(child)).rejects.toThrow('replacement failed');
+
+    await expect(controller.waitForReady(revision, generation)).rejects.toThrow('replacement failed');
   });
 
   it('stops every registered project through the controller registry', async () => {
