@@ -33,7 +33,10 @@ const runningAction = {
 const renderRunName = (enabled = true) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  return renderHook(() => useChildWorkflowRunName('Call_child', enabled), { wrapper });
+  return renderHook((props: { enabled: boolean }) => useChildWorkflowRunName('Call_child', props.enabled), {
+    wrapper,
+    initialProps: { enabled },
+  });
 };
 
 const workflowAction = (childWorkflowId: unknown) => ({ type: 'Workflow', inputs: { host: { workflow: { id: childWorkflowId } } } });
@@ -79,7 +82,7 @@ describe('useChildWorkflowRunName', () => {
     await waitFor(() => expect(result.current).toBe('running-child-run'));
 
     mocks.runData = { ...runningAction, status: 'Failed' };
-    rerender();
+    rerender({ enabled: true });
 
     expect(result.current).toBeUndefined();
   });
@@ -110,6 +113,50 @@ describe('useChildWorkflowRunName', () => {
 
       await waitFor(() => expect(result.current).toBe('running-child-run'));
       expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops revalidating after the lookup budget when failures follow an empty response', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.findChildWorkflowRun.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('Too many requests'));
+
+      const { result } = renderRunName();
+      await waitFor(() => expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(1));
+
+      await act(() => vi.advanceTimersByTimeAsync(5000 * 20));
+
+      expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(12);
+      expect(result.current).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops revalidating while hidden and revalidates with a fresh budget when shown again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.findChildWorkflowRun.mockResolvedValue(undefined);
+
+      const { rerender } = renderRunName();
+      await waitFor(() => expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(1));
+
+      rerender({ enabled: false });
+      await act(() => vi.advanceTimersByTimeAsync(5000 * 3));
+      expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(1);
+
+      rerender({ enabled: true });
+      await waitFor(() => expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(2));
+      await act(() => vi.advanceTimersByTimeAsync(5000 * 20));
+      expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(13);
+
+      rerender({ enabled: false });
+      rerender({ enabled: true });
+      await waitFor(() => expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(14));
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(15);
     } finally {
       vi.useRealTimers();
     }

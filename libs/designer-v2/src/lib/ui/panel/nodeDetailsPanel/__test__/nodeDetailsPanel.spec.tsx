@@ -377,6 +377,15 @@ describe('NodeDetailsPanel', () => {
     expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 
+  it('does not resolve the child run while the panel is collapsed', () => {
+    mocks.nodeType = 'Workflow';
+    mocks.collapsed = true;
+    const rawInputsOutputs = { inputs: {}, outputs: {} };
+    vi.mocked(useRawInputsOutputs, { partial: true }).mockReturnValue({ data: rawInputsOutputs });
+    mountPanel();
+    expect(useChildWorkflowRunName).toHaveBeenCalledWith('Action', rawInputsOutputs, false);
+  });
+
   it.each([
     { type: 'Workflow', host: true, monitor: true, runName: 'child-run', workflowId: '/workflows/child', visible: true, opens: true },
     { type: 'Http', host: true, monitor: true, runName: 'child-run', workflowId: undefined, visible: false, opens: false },

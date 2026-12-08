@@ -191,7 +191,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   };
 
   const isWorkflowNode = equals(nodeType, constants.NODE.TYPE.WORKFLOW);
-  const runName = useChildWorkflowRunName(selectedNode, isWorkflowNode);
+  const runName = useChildWorkflowRunName(selectedNode, isWorkflowNode && !collapsed);
 
   const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 

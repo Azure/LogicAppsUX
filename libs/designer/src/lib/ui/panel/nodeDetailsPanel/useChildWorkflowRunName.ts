@@ -3,11 +3,14 @@ import type { RootState } from '../../../core';
 import { useRunData } from '../../../core/state/workflow/workflowSelectors';
 import { canAttributeRunningChildRun, getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
 import { equals, RunService } from '@microsoft/logic-apps-shared';
-import { useQuery } from '@tanstack/react-query';
+import { type QueryState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { useSelector } from 'react-redux';
 
 const childRunLookupIntervalMs = 5000;
 const maxChildRunLookups = 12;
+
+const getLookupCount = (state?: QueryState<unknown, unknown>) => (state?.dataUpdateCount ?? 0) + (state?.errorUpdateCount ?? 0);
 
 /**
  * Resolves the child run name for a Workflow action.
@@ -29,6 +32,18 @@ export const useChildWorkflowRunName = (nodeId: string, enabled: boolean): strin
       canLookup && canAttributeRunningChildRun(nodeId, childWorkflowId as string, state.workflow.operations, state.workflow.nodesMetadata)
   );
 
+  const queryClient = useQueryClient();
+  // Lookups already made for this child run (possibly by another consumer) when the lookup was last enabled,
+  // so each time the panel or menu is shown it polls with a fresh budget.
+  const lookupCountAtEnable = useRef(0);
+  useEffect(() => {
+    if (shouldLookup) {
+      lookupCountAtEnable.current = getLookupCount(
+        queryClient.getQueryState(['runningChildWorkflowRun', { childWorkflowId, clientTrackingId, startTime }])
+      );
+    }
+  }, [shouldLookup, queryClient, childWorkflowId, clientTrackingId, startTime]);
+
   const { data: runningChildRunName } = useQuery(
     ['runningChildWorkflowRun', { childWorkflowId, clientTrackingId, startTime }],
     async () => {
@@ -43,7 +58,7 @@ export const useChildWorkflowRunName = (nodeId: string, enabled: boolean): strin
       staleTime: 0,
       refetchOnMount: (query) => query.state.data === null,
       refetchInterval: (data, query) =>
-        data === null && query.state.dataUpdateCount < maxChildRunLookups ? childRunLookupIntervalMs : false,
+        data === null && getLookupCount(query.state) - lookupCountAtEnable.current < maxChildRunLookups ? childRunLookupIntervalMs : false,
     }
   );
 

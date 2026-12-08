@@ -8,6 +8,7 @@ import { usePanelNodeData } from '../usePanelNodeData';
 import { useChildWorkflowRunName } from '../useChildWorkflowRunName';
 
 const mocks = vi.hoisted(() => ({
+  collapsed: false,
   dispatch: vi.fn(),
   isTrigger: false,
   nodeType: 'Http',
@@ -50,7 +51,7 @@ vi.mock('../../../../core/state/designerView/designerViewSlice', () => ({
   setShowDeleteModalNodeId: vi.fn(),
 }));
 vi.mock('../../../../core/state/panel/panelSelectors', () => ({
-  useIsPanelCollapsed: () => false,
+  useIsPanelCollapsed: () => mocks.collapsed,
   useOperationAlternateSelectedNode: () => undefined,
   useOperationPanelSelectedNodeId: () => 'Action',
 }));
@@ -107,6 +108,7 @@ const panelProps = (): PanelContainerProps => {
 describe('NodeDetailsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.collapsed = false;
     mocks.isTrigger = false;
     mocks.nodeType = 'Http';
     mocks.runData = undefined;
@@ -174,5 +176,17 @@ describe('NodeDetailsPanel', () => {
       panelProps().showLogicAppRun?.();
       expect(mocks.monitor).toHaveBeenCalledWith('child', runName);
     }
+  });
+
+  it('does not resolve the child run while the panel is collapsed', () => {
+    mocks.nodeType = 'Workflow';
+    mocks.collapsed = true;
+    render(
+      <IntlProvider locale="en">
+        <NodeDetailsPanel {...props} />
+      </IntlProvider>
+    );
+
+    expect(useChildWorkflowRunName).toHaveBeenCalledWith('Action', false);
   });
 });

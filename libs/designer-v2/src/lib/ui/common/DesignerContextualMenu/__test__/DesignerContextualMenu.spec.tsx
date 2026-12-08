@@ -348,6 +348,10 @@ describe('DesignerContextualMenu', () => {
     click(tree.root.findByProps({ 'data-testid': 'show-logic-app-run-menu-item' }));
     expect(mocks.openMonitorView).toHaveBeenCalledWith('/workflows/child', 'child-run');
 
+    mocks.useChildWorkflowRunName.mockClear();
+    click(tree.root.findByProps({ 'data-testid': 'close-context-menu' }));
+    expect(mocks.useChildWorkflowRunName).toHaveBeenLastCalledWith('test-node', mocks.rawInputsOutputs.data, false);
+
     click(tree.root.findByProps({ 'data-testid': 'run-after-menu-item' }));
     expect(nodeSelectCallback).toHaveBeenCalledWith('test-node');
     expect(dispatchedAction('changePanelNode')?.payload).toBe('test-node');

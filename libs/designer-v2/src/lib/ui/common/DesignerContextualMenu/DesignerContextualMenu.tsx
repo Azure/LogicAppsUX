@@ -151,7 +151,7 @@ export const DesignerContextualMenu = () => {
   const isWorkflowNode = equals(operationInfo?.type, 'workflow');
   const { data: rawInputsOutputs } = useRawInputsOutputs(nodeId, { enabled: isWorkflowNode });
 
-  const runName = useChildWorkflowRunName(nodeId, rawInputsOutputs, isWorkflowNode);
+  const runName = useChildWorkflowRunName(nodeId, rawInputsOutputs, isWorkflowNode && open);
 
   const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 
