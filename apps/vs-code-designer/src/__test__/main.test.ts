@@ -8,6 +8,7 @@ import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsis
 import { ensureVSCodeFiles } from '../app/projectConsistency/vscodeConsistency';
 import * as binaries from '../app/utils/binaries';
 import { isDevContainerWorkspace } from '../app/utils/devContainerUtils';
+import { initializeCustomExtensionContext } from '../app/utils/extension';
 import { enableLocalManagedIdentityAuth } from '../app/utils/managedIdentity';
 import { shouldRequireStrictDependencyValidation } from '../app/utils/strictDependencyValidation';
 import {
@@ -21,6 +22,7 @@ import {
 import { autoStartDesignTimeSetting, extensionCommand } from '../constants';
 import { ext } from '../extensionVariables';
 import { activate, deactivate } from '../main';
+import { registerEvent } from '@microsoft/vscode-azext-utils';
 
 const mocks = vi.hoisted(() => ({
   callWithTelemetryAndErrorHandling: vi.fn(),
@@ -35,7 +37,9 @@ const mocks = vi.hoisted(() => ({
   isManagedIdentityAuthNotificationSuppressed: vi.fn(),
   ensureProjectFiles: vi.fn(),
   ensureVSCodeFiles: vi.fn(),
+  registerFuncHostTaskEvents: vi.fn(),
   scheduleStartAllDesignTimeApis: vi.fn(),
+  setDebugActivationReady: vi.fn(),
   startDesignTimeApi: vi.fn(),
   startLogicAppsLanguageClient: vi.fn(),
 }));
@@ -158,6 +162,7 @@ vi.mock('../app/utils/codeful', () => ({
 
 vi.mock('../app/utils/debug', () => ({
   logicAppDebugConfigProvider: {},
+  setDebugActivationReady: mocks.setDebugActivationReady,
 }));
 
 vi.mock('../app/utils/extension', () => ({
@@ -167,7 +172,7 @@ vi.mock('../app/utils/extension', () => ({
 }));
 
 vi.mock('../app/utils/funcCoreTools/funcHostTask', () => ({
-  registerFuncHostTaskEvents: vi.fn(),
+  registerFuncHostTaskEvents: mocks.registerFuncHostTaskEvents,
 }));
 
 vi.mock('../app/utils/managedIdentity', () => ({
@@ -501,6 +506,53 @@ describe('activate design-time startup', () => {
       await Promise.all(backgroundOperations);
     }
     expect(activated).toBe(true);
+  });
+
+  it.each(['project marker', 'workspace folders'])('starts onboarding once after a %s change adds the first Logic App', async (event) => {
+    const context = createExtensionContext();
+    await activate(context);
+    expect(mocks.downloadExtensionBundle).not.toHaveBeenCalled();
+
+    const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1];
+    const onFoldersChanged = vi.mocked(registerEvent).mock.calls[0][2];
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\new-app']);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+
+    const notifyFirst = event === 'project marker' ? () => onProjectMarkerChange!() : () => onFoldersChanged(createActionContext());
+    await Promise.all([notifyFirst(), notifyFirst()]);
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.downloadExtensionBundle).toHaveBeenCalledOnce();
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.any(Object), 'D:\\workspace\\new-app');
+  });
+
+  it('resolves debug activation readiness after Func task tracking is registered', async () => {
+    let debugActivationReady: Promise<void> | undefined;
+    mocks.setDebugActivationReady.mockImplementation((promise: Promise<void>) => {
+      debugActivationReady = promise;
+    });
+
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    await activate(createExtensionContext());
+
+    expect(mocks.registerFuncHostTaskEvents).toHaveBeenCalledOnce();
+    expect(debugActivationReady).toBeDefined();
+    await expect(debugActivationReady!).resolves.toBeUndefined();
+  });
+
+  it('rejects debug activation readiness when prerequisites fail', async () => {
+    let debugActivationReady: Promise<void> | undefined;
+    mocks.setDebugActivationReady.mockImplementation((promise: Promise<void>) => {
+      debugActivationReady = promise;
+    });
+    vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(true);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    vi.mocked(updateGlobalSetting).mockRejectedValueOnce(new Error('dependency setup failed'));
+
+    await expect(activate(createExtensionContext())).rejects.toThrow('dependency setup failed');
+    expect(debugActivationReady).toBeDefined();
+    await expect(debugActivationReady!).rejects.toThrow('Logic Apps debug prerequisites failed to initialize.');
   });
 
   it('skips startup project consistency checks when the setting is disabled', async () => {

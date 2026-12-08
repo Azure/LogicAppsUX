@@ -31,7 +31,7 @@ export const getExtensionVersion = (): string => {
   return '';
 };
 
-export const initializeCustomExtensionContext = (context?: vscode.ExtensionContext) => {
+export const initializeCustomExtensionContext = (context?: vscode.ExtensionContext, onProjectsChanged = updateLogicAppsContext) => {
   // Data Mapper context
   vscode.commands.executeCommand(
     'setContext',
@@ -48,9 +48,9 @@ export const initializeCustomExtensionContext = (context?: vscode.ExtensionConte
     const watcher = vscode.workspace.createFileSystemWatcher('**/{workflow.json,*.csproj}');
     context.subscriptions.push(
       watcher,
-      watcher.onDidCreate(updateLogicAppsContext),
-      watcher.onDidChange(updateLogicAppsContext),
-      watcher.onDidDelete(updateLogicAppsContext)
+      watcher.onDidCreate(onProjectsChanged),
+      watcher.onDidChange(onProjectsChanged),
+      watcher.onDidDelete(onProjectsChanged)
     );
   }
 };
