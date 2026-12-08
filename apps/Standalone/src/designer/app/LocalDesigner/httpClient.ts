@@ -1,13 +1,32 @@
 import type { HttpRequestOptions, IHttpClient } from '@microsoft/logic-apps-shared';
 import { localChildWorkflowRuns } from './localServiceDevData';
 
-const childWorkflowRunsLookup = /\/workflows\/([^/?]+)\/runs\?.*\$filter=ClientTrackingId/;
+const getChildWorkflowRunsLookupName = (uri: string | undefined): string | undefined => {
+  if (!uri) {
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(uri, 'http://localhost');
+  } catch {
+    return undefined;
+  }
+  if (!url.searchParams.get('$filter')?.startsWith('ClientTrackingId')) {
+    return undefined;
+  }
+  const segments = url.pathname.split('/');
+  const runsIndex = segments.length - 1;
+  if (segments[runsIndex] !== 'runs' || segments[runsIndex - 2] !== 'workflows' || !segments[runsIndex - 1]) {
+    return undefined;
+  }
+  return decodeURIComponent(segments[runsIndex - 1]);
+};
 
 export class HttpClient implements IHttpClient {
   async get<ReturnType>(options: HttpRequestOptions<unknown>): Promise<ReturnType> {
-    const childWorkflowName = options.uri?.match(childWorkflowRunsLookup)?.[1];
+    const childWorkflowName = getChildWorkflowRunsLookupName(options.uri);
     if (childWorkflowName) {
-      return { value: localChildWorkflowRuns[decodeURIComponent(childWorkflowName)] ?? [] } as any;
+      return { value: localChildWorkflowRuns[childWorkflowName] ?? [] } as any;
     }
     return {} as any;
   }
