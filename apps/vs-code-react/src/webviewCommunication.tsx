@@ -131,7 +131,12 @@ type WorkflowMessageType =
   | PackageExistenceResultMessage
   | AddStatusMessage
   | SetFinalStatusMessage
-  | ValidateWorkspacePathMessage;
+  | ValidateWorkspacePathMessage
+  | CreateWorkspaceErrorMessage;
+type CreateWorkspaceErrorMessage = {
+  command: typeof ExtensionCommand.createWorkspace;
+  error: string;
+};
 type MessageType = InjectValuesMessage | DesignerMessageType | DataMapperMessageType | WorkflowMessageType;
 
 export const WebViewCommunication: React.FC<{ children: ReactNode }> = ({ children }) => {
@@ -323,6 +328,9 @@ export const WebViewCommunication: React.FC<{ children: ReactNode }> = ({ childr
       case ProjectName.createWorkflow:
       case ProjectName.createWorkspaceStructure: {
         switch (message.command) {
+          case ExtensionCommand.createWorkspace: {
+            break;
+          }
           case ExtensionCommand.initialize_frame: {
             dispatch(initializeWorkspace(message.data));
             break;

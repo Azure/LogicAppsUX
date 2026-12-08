@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import extensionManifest from '../../../package.json';
 
 // Hoisted mock variables for registration functions
 const {
@@ -199,6 +200,79 @@ describe('registerCommands', () => {
     registerCommands();
     const registeredCommands = mockRegisterCommand.mock.calls.map((call: any[]) => call[0]);
     expect(registeredCommands).toContain('azureLogicAppsStandard.addCustomCode');
+  });
+
+  describe('workspace entry points', () => {
+    const explorerMenu = extensionManifest.contributes.menus['explorer/context'] as { command?: string; submenu?: string; when?: string }[];
+
+    it('contributes workspace creation, project creation, and deployment actions in Workspace Actions', () => {
+      expect(
+        extensionManifest.contributes.menus['azureLogicAppsStandard.submenus.workspaceActions'].map(
+          (entry: { command?: string; submenu?: string }) => entry.command ?? entry.submenu
+        )
+      ).toEqual([
+        'azureLogicAppsStandard.createWorkspace',
+        'azureLogicAppsStandard.submenus.createProject',
+        'azureLogicAppsStandard.deploy',
+        'azureLogicAppsStandard.generateDeploymentScripts',
+        'azureLogicAppsStandard.exportLogicApp',
+        'azureLogicAppsStandard.cloudToLocal',
+      ]);
+    });
+
+    it('offers dedicated project wizards and the full wizard in the Create Project submenu', () => {
+      expect(
+        extensionManifest.contributes.menus['azureLogicAppsStandard.submenus.createProject'].map(
+          (entry: { command: string }) => entry.command
+        )
+      ).toEqual([
+        'azureLogicAppsStandard.createCustomCodeProject',
+        'azureLogicAppsStandard.createLogicAppProject',
+        'azureLogicAppsStandard.createProject',
+      ]);
+    });
+
+    it('offers project creation only on empty Explorer space or workspace roots', () => {
+      const creation = explorerMenu.find((entry) => entry.submenu === 'azureLogicAppsStandard.submenus.createProject');
+      expect(creation?.when).toBe(
+        '(!explorerResourceIsFolder && !resourceFilename) || (explorerResourceIsFolder && explorerResourceIsRoot)'
+      );
+    });
+
+    it('contributes project-specific actions only to Logic App folders', () => {
+      const folderActions = explorerMenu.filter((entry) => entry.when?.startsWith('explorerResourceIsFolder && resourcePath in'));
+      expect(folderActions.map((entry) => entry.command)).toEqual([
+        'azureLogicAppsStandard.createWorkflow',
+        'azureLogicAppsStandard.switchDebugMode',
+        'azureLogicAppsStandard.switchToDotnetProject',
+        'azureLogicAppsStandard.useSQLStorage',
+      ]);
+      expect(
+        folderActions.every(
+          (entry) => entry.when === 'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders'
+        )
+      ).toBe(true);
+    });
+
+    it('offers deployment on workspace roots and Logic App folders', () => {
+      for (const command of ['azureLogicAppsStandard.deploy', 'azureLogicAppsStandard.generateDeploymentScripts']) {
+        expect(explorerMenu.find((entry) => entry.command === command)?.when).toBe(
+          'explorerResourceIsFolder && azureLogicAppsStandard.hasProject && (explorerResourceIsRoot || resourcePath in azureLogicAppsStandard.logicAppProjectFolders)'
+        );
+      }
+    });
+
+    it('preserves the existing Data Mapper entry points', () => {
+      const commands = extensionManifest.contributes.commands.map((entry: { command: string }) => entry.command);
+      expect(commands).toEqual(
+        expect.arrayContaining([
+          'azureLogicAppsStandard.createWorkflow',
+          'azureLogicAppsStandard.dataMap.createDataMap',
+          'azureLogicAppsStandard.dataMap.loadDataMapFile',
+          'azureLogicAppsStandard.dataMap.switchToDataMapperV2',
+        ])
+      );
+    });
   });
 
   describe('error handler', () => {

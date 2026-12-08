@@ -107,6 +107,13 @@ export interface IWebviewProjectContext extends IActionContext {
   functionNamespace?: string;
   shouldCreateLogicAppProject: boolean;
   isDevContainerProject: boolean;
+  selectedProjects?: {
+    logicApp: boolean;
+    customCode: boolean;
+  };
+  logicAppFolderName?: string;
+  customCodeType?: 'customCode' | 'rulesEngine';
+  openBehavior?: OpenBehavior;
 }
 
 export const OpenBehavior = {
