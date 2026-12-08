@@ -572,9 +572,11 @@ export async function waitForWorkspaceStep(driver: WebDriver, heading: string): 
 
 export async function clickWizardNext(driver: WebDriver, heading?: string): Promise<void> {
   const button = await waitForNextButton(driver);
-  await buttonClick(driver, button);
   if (heading) {
+    await button.sendKeys(Key.ENTER);
     await waitForWorkspaceStep(driver, heading);
+  } else {
+    await buttonClick(driver, button);
   }
 }
 
@@ -1529,7 +1531,7 @@ export async function fillStandardFormFields(
 async function selectWizardChoice(driver: WebDriver, type: 'checkbox' | 'radio', label: string): Promise<void> {
   const input = await driver.findElement(By.css(`input[type="${type}"][aria-label="${label}"]`));
   if (!(await input.isEnabled())) {
-    throw new Error(`Workspace wizard option "${label}" is disabled${label === 'Rules Engine' ? ' (requires Windows)' : ''}`);
+    throw new Error(`Workspace wizard option "${label}" is disabled`);
   }
   if (!(await input.isSelected())) {
     await buttonClick(driver, input);

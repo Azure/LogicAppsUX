@@ -300,7 +300,7 @@ export const WorkspaceWizard = () => {
       {children}
     </section>
   );
-  const frameworkLabel = form.targetFramework === TargetFramework.NetFx ? legacy.DOTNET_FRAMEWORK_OPTION : legacy.DOTNET_8;
+  const frameworkLabel = form.targetFramework === TargetFramework.NetFx ? legacy.DOTNET_FRAMEWORK_OPTION : selectedTargetFramework?.label;
 
   const create = () => {
     if (submitted.current || isLoading || !isStepValid('review')) {

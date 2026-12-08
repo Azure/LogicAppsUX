@@ -281,7 +281,14 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       if (logicApp) {
         const workflow = await fse.readJson(path.join(root, 'Orders', 'ReceiveOrder', 'workflow.json'));
         expect(workflow.kind).toBe('Stateless');
-        expect(workflow.definition.actions).toEqual({});
+        if (customCode) {
+          expect(workflow.definition.actions.Call_a_local_function_in_this_logic_app).toMatchObject({
+            type: 'InvokeFunction',
+            inputs: { functionName: options.functionName },
+          });
+        } else {
+          expect(workflow.definition.actions).toEqual({});
+        }
         expect(workflow.definition.triggers.When_a_HTTP_request_is_received).toMatchObject({ type: 'Request', kind: 'Http' });
         const settings = await fse.readJson(path.join(root, 'Orders', 'local.settings.json'));
         expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(customCode ? TargetFramework.Net8 : TargetFramework.Net10);
@@ -302,6 +309,22 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
       expect(options.logicAppFolderName).toBeUndefined();
       expect(options.functionFolderName).toBeUndefined();
+    });
+
+    it('creates a starter workflow that calls the generated Rules Engine function', async () => {
+      const options = {
+        ...makeOptions({ logicApp: true, customCode: true }),
+        customCodeType: ProjectType.rulesEngine,
+        targetFramework: TargetFramework.NetFx,
+      };
+      await createLogicAppWorkspace(mockContext, options, false);
+      const workflow = await fse.readJson(
+        path.join(getWorkspaceRootFolder(options.workspaceName), 'Orders', 'ReceiveOrder', 'workflow.json')
+      );
+      expect(workflow.definition.actions.Call_a_local_rules_function_in_this_logic_app).toMatchObject({
+        type: 'InvokeFunction',
+        inputs: { functionName: options.functionName },
+      });
     });
 
     it.each([

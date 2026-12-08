@@ -518,7 +518,15 @@ const createSelectedProjectsWorkspace = async (
     } as IFunctionWizardContext;
 
     if (normalized.selectedProjects.logicApp) {
-      await createLogicAppAndWorkflow(normalized, logicAppFolderPath, context);
+      const useCustomCodeWorkflowTemplate =
+        normalized.logicAppType === ProjectType.logicApp &&
+        normalized.selectedProjects.customCode &&
+        (normalized.workflowType === WorkflowType.stateful || normalized.workflowType === WorkflowType.stateless);
+      await createLogicAppAndWorkflow(
+        useCustomCodeWorkflowTemplate ? { ...normalized, logicAppType: normalized.customCodeType } : normalized,
+        logicAppFolderPath,
+        context
+      );
       const hostOptions = {
         ...normalized,
         targetFramework: normalized.logicAppType === ProjectType.codeful ? TargetFramework.Net10 : normalized.targetFramework,
