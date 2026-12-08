@@ -1329,7 +1329,14 @@ export function deepVerifyWorkspace(
     if (appType === 'codeful') {
       throw new Error(`Codeful workspace must not contain codeless workflow.json at ${wfJsonPath}`);
     }
-    if (appType === 'customCode') {
+    if (wfType === 'Autonomous agents (Preview)' || wfType === 'Conversational agents (Preview)') {
+      if (actions.Default_Agent?.type !== 'Agent') {
+        throw new Error(`Agent workflow.json missing the "Default_Agent" action. Actions: ${JSON.stringify(actionNames)}`);
+      }
+      if (wfType === 'Conversational agents (Preview)' && triggers.When_a_new_chat_session_starts?.kind !== 'Agent') {
+        throw new Error(`Conversational workflow.json missing the agent chat session trigger. Triggers: ${JSON.stringify(triggerNames)}`);
+      }
+    } else if (appType === 'customCode') {
       if (!actionNames.some((a) => a.toLowerCase().includes('call_a_local_function'))) {
         throw new Error(`Custom code workflow.json missing "Call_a_local_function" action. Actions: ${JSON.stringify(actionNames)}`);
       }
@@ -1339,17 +1346,6 @@ export function deepVerifyWorkspace(
         throw new Error(`Rules engine workflow.json missing "Call_a_local_rules_function" action. Actions: ${JSON.stringify(actionNames)}`);
       }
       console.log('[deepVerify] Rules engine InvokeFunction action present ✔');
-    } else if (wfType === 'Autonomous agents (Preview)' || wfType === 'Conversational agents (Preview)') {
-      if (actionNames.some((a) => a.toLowerCase().includes('agent'))) {
-        console.log('[deepVerify] Agent action present ✔');
-      } else {
-        console.log('[deepVerify] Warning: Agent action not found (may be expected for this combination)');
-      }
-      if (wfType === 'Conversational agents (Preview)') {
-        if (triggerNames.some((t) => t.toLowerCase().includes('chat_session'))) {
-          console.log('[deepVerify] Conversational agent trigger "When_a_new_chat_session_starts" present ✔');
-        }
-      }
     }
   } else {
     console.log(`[deepVerify] Warning: workflow.json not found at ${wfJsonPath}`);
