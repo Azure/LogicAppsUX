@@ -45,6 +45,7 @@ import { createDevContainerContents, createLogicAppVsCodeContents } from './Crea
 import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '../../../utils/cloudToLocalUtils';
 import { addCustomCodeDotNetVersionSetting, getLocalSettingsProjectConfig } from '../../../utils/appSettings/localSettings';
 import { ensureLocalSettingsFile } from '../../../projectConsistency/projectFilesConsistency';
+import { createDataMapProject, dataMapperV3ViewType, forgetDataMapToOpen, rememberDataMapToOpen } from '../../../utils/dataMapperV3';
 
 export async function createRulesFiles(context: IFunctionWizardContext): Promise<void> {
   if (context.projectType === ProjectType.rulesEngine) {
@@ -296,9 +297,10 @@ const validateSelectedProjects = async (
     !selected ||
     typeof selected.logicApp !== 'boolean' ||
     typeof selected.customCode !== 'boolean' ||
-    !(selected.logicApp || selected.customCode)
+    typeof selected.dataMap !== 'boolean' ||
+    !(selected.logicApp || selected.customCode || selected.dataMap)
   ) {
-    throw new Error('Select at least one project, with boolean logicApp and customCode selections.');
+    throw new Error('Select at least one project, with boolean logicApp, customCode, and dataMap selections.');
   }
 
   if (!currentWorkspaceRoot) {
@@ -312,6 +314,7 @@ const validateSelectedProjects = async (
     selectedProjects: selected,
     logicAppFolderName: selected.logicApp ? (options.logicAppFolderName ?? options.logicAppName) : 'logic-app',
     functionFolderName: selected.customCode ? (options.functionFolderName ?? 'custom-code') : 'custom-code',
+    dataMapFolderName: selected.dataMap ? (options.dataMapFolderName ?? 'data-map') : 'data-map',
     customCodeType: selected.customCode ? (options.customCodeType ?? ProjectType.customCode) : ProjectType.customCode,
     openBehavior: options.openBehavior ?? OpenBehavior.openInNewWindow,
   };
@@ -382,9 +385,24 @@ const validateSelectedProjects = async (
       throw new Error('functionName collides with the Rules Engine sample class.');
     }
   }
+  if (selected.dataMap) {
+    validateProjectSegment(options.dataMapName, 'dataMapName');
+    if (typeof normalized.dataMapFolderName !== 'string' || normalized.dataMapFolderName.length > 240) {
+      throw new Error('dataMapFolderName must be a valid relative project path.');
+    }
+    for (const segment of normalized.dataMapFolderName.split('/')) {
+      validateProjectSegment(segment, 'dataMapFolderName');
+    }
+    folders.push(normalized.dataMapFolderName);
+  }
   const uniqueFolders = new Set(folders.map((folder) => folder.toLowerCase()));
   const workspaceFile = `${options.workspaceName}.code-workspace`.toLowerCase();
-  if (uniqueFolders.size !== folders.length || (!currentWorkspaceRoot && uniqueFolders.has(workspaceFile))) {
+  const overlappingFolders = [...uniqueFolders].some(
+    (folder) =>
+      (!currentWorkspaceRoot && folder.split('/')[0] === workspaceFile) ||
+      [...uniqueFolders].some((otherFolder) => folder !== otherFolder && folder.startsWith(`${otherFolder}/`))
+  );
+  if (uniqueFolders.size !== folders.length || overlappingFolders) {
     throw new Error('Selected project folders must be distinct and cannot collide with the workspace file.');
   }
   if (!(await fse.stat(options.workspaceProjectPath.fsPath)).isDirectory()) {
@@ -403,6 +421,9 @@ const writeSelectedProjectsWorkspaceFile = async (options: SelectedProjectOption
   }
   if (options.selectedProjects.customCode) {
     folders.push({ name: options.functionFolderName, path: `./${options.functionFolderName}` });
+  }
+  if (options.selectedProjects.dataMap) {
+    folders.push({ name: path.posix.basename(options.dataMapFolderName), path: `./${options.dataMapFolderName}` });
   }
   await fse.writeJson(path.join(workspaceFolder, `${options.workspaceName}.code-workspace`), { folders }, { spaces: 2 });
 };
@@ -469,31 +490,50 @@ const createSelectedProjectsWorkspace = async (
   const projectFolders = [
     ...(normalized.selectedProjects.logicApp ? [{ name: normalized.logicAppName, folderName: normalized.logicAppFolderName }] : []),
     ...(normalized.selectedProjects.customCode ? [{ name: normalized.functionFolderName, folderName: normalized.functionFolderName }] : []),
+    ...(normalized.selectedProjects.dataMap
+      ? [{ name: path.posix.basename(normalized.dataMapFolderName), folderName: normalized.dataMapFolderName }]
+      : []),
   ];
   const createdDirectories: string[] = [];
   let restoreLocalSettings: (() => Promise<void>) | undefined;
+  let dataMapUri: vscode.Uri | undefined;
   try {
     if (currentWorkspace) {
       const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
+      const workspaceRoot = path.resolve(workspaceFolder).toLowerCase();
       for (const project of projectFolders) {
-        const directory = path.join(workspaceFolder, project.folderName);
-        const destination = directory.toLowerCase();
+        const destination = path.join(workspaceFolder, project.folderName).toLowerCase();
         if (
           workspaceFolders.some(({ name, uri }) => {
             const existing = path.resolve(uri.fsPath).toLowerCase();
             return (
               name.toLowerCase() === project.name.toLowerCase() ||
-              (uri.scheme === 'file' && (destination === existing || existing.startsWith(`${destination}${path.sep}`)))
+              (uri.scheme === 'file' &&
+                (destination === existing ||
+                  existing.startsWith(`${destination}${path.sep}`) ||
+                  (existing !== workspaceRoot && destination.startsWith(`${existing}${path.sep}`))))
             );
           })
         ) {
           throw new Error(`Project folder ${project.folderName} conflicts with an existing workspace folder.`);
         }
-        if ((await fse.readdir(workspaceFolder)).some((entry) => entry.toLowerCase() === project.folderName.toLowerCase())) {
-          throw new Error(`Project folder ${project.folderName} conflicts with an existing file or directory.`);
+        let parent = workspaceFolder;
+        const segments = project.folderName.split('/');
+        for (const [index, segment] of segments.entries()) {
+          const directory = path.join(parent, segment);
+          const match = (await fse.readdir(parent)).find((entry) => entry.toLowerCase() === segment.toLowerCase());
+          if (match !== undefined) {
+            if (index === segments.length - 1 || match !== segment || !(await fse.lstat(directory)).isDirectory()) {
+              throw new Error(`Project folder ${project.folderName} conflicts with an existing file or directory.`);
+            }
+          } else {
+            await fse.mkdir(directory);
+            if (!createdDirectories.some((created) => directory.startsWith(`${created}${path.sep}`))) {
+              createdDirectories.push(directory);
+            }
+          }
+          parent = directory;
         }
-        await fse.mkdir(directory);
-        createdDirectories.push(directory);
       }
     } else {
       await fse.mkdir(workspaceFolder);
@@ -560,6 +600,11 @@ const createSelectedProjectsWorkspace = async (
       }
     }
 
+    if (normalized.selectedProjects.dataMap) {
+      const dataMapFolder = path.join(workspaceFolder, normalized.dataMapFolderName);
+      dataMapUri = await createDataMapProject(vscode.Uri.file(dataMapFolder), normalized.dataMapName);
+    }
+
     if (currentWorkspace) {
       currentWorkspace.assertCurrentWorkspace();
       // VS Code promotes an open folder to a multi-root workspace and migrates its window settings.
@@ -588,9 +633,30 @@ const createSelectedProjectsWorkspace = async (
     throw error;
   }
   ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));
+  if (currentWorkspace && dataMapUri) {
+    try {
+      await vscode.commands.executeCommand('vscode.openWith', dataMapUri, dataMapperV3ViewType);
+    } catch (error) {
+      vscode.window.showWarningMessage(`Projects were added, but the new Data Map could not be opened: ${String(error)}`);
+    }
+  }
   if (normalized.openBehavior !== OpenBehavior.dontOpen) {
     const workspaceFile = vscode.Uri.file(path.join(workspaceFolder, `${normalized.workspaceName}.code-workspace`));
-    await vscode.commands.executeCommand(vscodeCommand.openFolder, workspaceFile, normalized.openBehavior === OpenBehavior.openInNewWindow);
+    if (dataMapUri) {
+      await rememberDataMapToOpen(workspaceFile, dataMapUri);
+    }
+    try {
+      await vscode.commands.executeCommand(
+        vscodeCommand.openFolder,
+        workspaceFile,
+        normalized.openBehavior === OpenBehavior.openInNewWindow
+      );
+    } catch (error) {
+      if (dataMapUri) {
+        await forgetDataMapToOpen(workspaceFile, dataMapUri).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 };
 

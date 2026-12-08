@@ -66,6 +66,8 @@ import { validateAndInstallBinaries } from './app/commands/binaries/validateAndI
 import { ensureProjectFiles } from './app/projectConsistency/projectFilesConsistency';
 import { runProjectConsistencyCheck } from './app/commands/runProjectConsistencyCheck';
 import { getWorkspaceLogicAppRoots } from './app/utils/workspace';
+import { registerDataMapperV3 } from './app/utils/dataMapperV3';
+import { migrateLegacyDataMapperProjects } from './app/utils/legacyDataMapperMigration';
 
 const telemetryString = 'setInGitHubBuild';
 interface RuntimeInitializationState {
@@ -91,6 +93,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   ext.outputChannel = createAzExtOutputChannel('Azure Logic Apps (Standard)', ext.prefix);
   ext.subscriptionProvider = await createAzureSubscriptionProvider();
+  registerDataMapperV3(context);
 
   registerUIExtensionVariables(ext);
   registerAzureUtilsExtensionVariables(ext);
@@ -116,6 +119,9 @@ export async function activate(context: vscode.ExtensionContext) {
     registerCommands();
 
     if (vscode.workspace.workspaceFolders && (await getWorkspaceLogicAppRoots()).length > 0) {
+      if (await migrateLegacyDataMapperProjects()) {
+        return;
+      }
       await prepareWorkspaceProjects(activateContext);
     }
 

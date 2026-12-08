@@ -16,8 +16,15 @@ import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-apps';
 import { ext } from '../../../../../extensionVariables';
+import * as dataMapperV3 from '../../../../utils/dataMapperV3';
 import * as localSettingsModule from '../../../../utils/appSettings/localSettings';
 import * as projectFilesConsistencyModule from '../../../../projectConsistency/projectFilesConsistency';
+
+vi.mock('../../../../utils/dataMapperV3', () => ({
+  createDataMapProject: vi.fn(),
+  rememberDataMapToOpen: vi.fn(),
+  forgetDataMapToOpen: vi.fn(),
+}));
 
 vi.mock('vscode', () => ({
   window: {
@@ -831,15 +838,16 @@ describe('createLogicAppWorkspace', () => {
   });
 
   it.each([
-    { selectedProjects: { logicApp: false, customCode: false } },
-    { selectedProjects: { logicApp: true, customCode: false }, workspaceName: '..' },
-    { selectedProjects: { logicApp: true, customCode: false }, logicAppFolderName: '../outside' },
-    { selectedProjects: { logicApp: true, customCode: false }, workflowName: '.' },
-    { selectedProjects: { logicApp: false, customCode: true }, targetFramework: 'net6.0' },
+    { selectedProjects: { logicApp: false, customCode: false, dataMap: false } },
+    { selectedProjects: { logicApp: true, customCode: false, dataMap: false }, workspaceName: '..' },
+    { selectedProjects: { logicApp: true, customCode: false, dataMap: false }, logicAppFolderName: '../outside' },
+    { selectedProjects: { logicApp: true, customCode: false, dataMap: false }, workflowName: '.' },
+    { selectedProjects: { logicApp: false, customCode: true, dataMap: false }, targetFramework: 'net6.0' },
     {
-      selectedProjects: { logicApp: true, customCode: true },
+      selectedProjects: { logicApp: true, customCode: false, dataMap: true },
       logicAppFolderName: 'same',
-      functionFolderName: 'SAME',
+      dataMapFolderName: 'SAME',
+      dataMapName: 'Maps',
     },
   ])('rejects invalid selected-project options before writes: %j', async (changes) => {
     await expect(
@@ -864,6 +872,11 @@ describe('createLogicAppWorkspace', () => {
       (vscode as any).extensions = {
         getExtension: vi.fn().mockReturnValue(undefined),
       };
+      vi.mocked(dataMapperV3.createDataMapProject).mockImplementation(async (root, mapName) =>
+        vscode.Uri.file(actualPath.join(root.fsPath, `${mapName}.btm`))
+      );
+      vi.mocked(dataMapperV3.rememberDataMapToOpen).mockResolvedValue(undefined);
+      vi.mocked(dataMapperV3.forgetDataMapToOpen).mockResolvedValue(undefined);
     });
 
     const selectedOptions = (selectedProjects: IWebviewProjectContext['selectedProjects']) => ({
@@ -872,24 +885,43 @@ describe('createLogicAppWorkspace', () => {
       selectedProjects,
       functionFolderName: undefined,
       targetFramework: TargetFramework.Net8,
+      dataMapName: 'Mappings',
     });
 
     it.each([
-      [true, false],
-      [false, true],
-      [true, true],
-    ])('creates exactly the selected projects: logicApp=%s customCode=%s', async (logicApp, customCode) => {
-      const options = selectedOptions({ logicApp, customCode });
+      [true, false, false],
+      [false, true, false],
+      [false, false, true],
+      [true, true, false],
+      [true, false, true],
+      [false, true, true],
+      [true, true, true],
+    ])('creates exactly the selected projects: logicApp=%s customCode=%s dataMap=%s', async (logicApp, customCode, dataMap) => {
+      const options = selectedOptions({ logicApp, customCode, dataMap });
       await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, options, false);
       const folders = vi.mocked(fse.writeJson).mock.calls[0][1].folders;
       expect(folders).toEqual([
         ...(logicApp ? [{ name: 'TestLogicApp', path: './TestLogicApp' }] : []),
         ...(customCode ? [{ name: 'custom-code', path: './custom-code' }] : []),
+        ...(dataMap ? [{ name: 'data-map', path: './data-map' }] : []),
       ]);
       expect(vi.mocked(CreateFunctionAppFiles).mock.instances).toHaveLength(customCode ? 1 : 0);
       expect(artifactsModule.createArtifactsFolder).toHaveBeenCalledTimes(logicApp ? 1 : 0);
       const root = actualPath.join(options.workspaceProjectPath.fsPath, options.workspaceName);
       expect(fse.mkdir).toHaveBeenCalledWith(root);
+      if (dataMap) {
+        expect(dataMapperV3.createDataMapProject).toHaveBeenCalledWith(
+          expect.objectContaining({ fsPath: actualPath.join(root, 'data-map') }),
+          'Mappings'
+        );
+      }
+      expect(dataMapperV3.createDataMapProject).toHaveBeenCalledTimes(dataMap ? 1 : 0);
+      expect(vscode.extensions.getExtension).not.toHaveBeenCalled();
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith(
+        'biztalkDataMapper.createProject',
+        expect.anything(),
+        expect.anything()
+      );
       const workflowWrites = vi.mocked(fsUtils.writeFormattedJson).mock.calls.filter(([file]) => String(file).endsWith('workflow.json'));
       expect(workflowWrites).toHaveLength(logicApp ? 1 : 0);
       if (logicApp) {
@@ -916,38 +948,100 @@ describe('createLogicAppWorkspace', () => {
       [OpenBehavior.openInNewWindow, true],
       [OpenBehavior.openInCurrentWindow, false],
     ])('honors openBehavior=%s', async (openBehavior, forceNewWindow) => {
-      const options = { ...selectedOptions({ logicApp: true, customCode: false }), openBehavior };
+      const options = { ...selectedOptions({ logicApp: false, customCode: false, dataMap: true }), openBehavior };
       await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, options, false);
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith('vscode.openFolder', expect.anything(), forceNewWindow);
       const root = actualPath.join(options.workspaceProjectPath.fsPath, options.workspaceName);
-      expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
-        'vscode.openFolder',
+      expect(dataMapperV3.rememberDataMapToOpen).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ fsPath: actualPath.join(root, `${options.workspaceName}.code-workspace`) }),
-        forceNewWindow
+        expect.objectContaining({ fsPath: actualPath.join(root, 'data-map', 'Mappings.btm') })
       );
+      expect(vi.mocked(dataMapperV3.createDataMapProject).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(dataMapperV3.rememberDataMapToOpen).mock.invocationCallOrder[0]
+      );
+      expect(vi.mocked(dataMapperV3.rememberDataMapToOpen).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(vscode.commands.executeCommand).mock.invocationCallOrder[0]
+      );
+      expect(dataMapperV3.forgetDataMapToOpen).not.toHaveBeenCalled();
     });
+
     it.each([OpenBehavior.openInNewWindow, OpenBehavior.openInCurrentWindow])(
-      'preserves generated files when openFolder rejects: %s',
+      'clears the matching map handoff and preserves generated files when openFolder rejects: %s',
       async (openBehavior) => {
-        const options = { ...selectedOptions({ logicApp: true, customCode: false }), openBehavior };
+        const options = { ...selectedOptions({ logicApp: false, customCode: false, dataMap: true }), openBehavior };
         const failure = new Error('Workspace opening canceled');
         vi.mocked(vscode.commands.executeCommand).mockRejectedValueOnce(failure);
 
         await expect(CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, options, false)).rejects.toBe(failure);
 
+        const root = actualPath.join(options.workspaceProjectPath.fsPath, options.workspaceName);
+        expect(dataMapperV3.forgetDataMapToOpen).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ fsPath: actualPath.join(root, `${options.workspaceName}.code-workspace`) }),
+          expect.objectContaining({ fsPath: actualPath.join(root, 'data-map', 'Mappings.btm') })
+        );
+        expect(vi.mocked(dataMapperV3.forgetDataMapToOpen).mock.invocationCallOrder[0]).toBeGreaterThan(
+          vi.mocked(vscode.commands.executeCommand).mock.invocationCallOrder[0]
+        );
         expect(fse.remove).not.toHaveBeenCalled();
       }
     );
 
-    it('creates the projects without opening the workspace for DontOpen', async () => {
+    it('does not clear another pending map when opening a workspace with no map rejects', async () => {
+      const failure = new Error('Workspace opening rejected');
+      vi.mocked(vscode.commands.executeCommand).mockRejectedValueOnce(failure);
+
+      await expect(
+        CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
+          mockContext,
+          selectedOptions({ logicApp: true, customCode: false, dataMap: false }),
+          false
+        )
+      ).rejects.toBe(failure);
+
+      expect(dataMapperV3.rememberDataMapToOpen).not.toHaveBeenCalled();
+      expect(dataMapperV3.forgetDataMapToOpen).not.toHaveBeenCalled();
+      expect(fse.remove).not.toHaveBeenCalled();
+    });
+
+    it('creates the map without opening an editor, workspace, or pending handoff for DontOpen', async () => {
       await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
         mockContext,
         {
-          ...selectedOptions({ logicApp: true, customCode: false }),
+          ...selectedOptions({ logicApp: false, customCode: false, dataMap: true }),
           openBehavior: OpenBehavior.dontOpen,
         },
         false
       );
-      expect(artifactsModule.createArtifactsFolder).toHaveBeenCalledOnce();
+      expect(dataMapperV3.createDataMapProject).toHaveBeenCalledOnce();
+      expect(dataMapperV3.rememberDataMapToOpen).not.toHaveBeenCalled();
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+      expect(dataMapperV3.forgetDataMapToOpen).not.toHaveBeenCalled();
+    });
+
+    it('does not remember a map when only a Logic App workspace is opened', async () => {
+      await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
+        mockContext,
+        selectedOptions({ logicApp: true, customCode: false, dataMap: false }),
+        false
+      );
+      expect(dataMapperV3.createDataMapProject).not.toHaveBeenCalled();
+      expect(dataMapperV3.rememberDataMapToOpen).not.toHaveBeenCalled();
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith('vscode.openFolder', expect.anything(), true);
+      expect(dataMapperV3.forgetDataMapToOpen).not.toHaveBeenCalled();
+    });
+
+    it('preserves generated files and does not open the workspace if persisting the handoff fails', async () => {
+      const failure = new Error('Pending map persistence failed');
+      vi.mocked(dataMapperV3.rememberDataMapToOpen).mockRejectedValueOnce(failure);
+      await expect(
+        CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
+          mockContext,
+          selectedOptions({ logicApp: false, customCode: false, dataMap: true }),
+          false
+        )
+      ).rejects.toBe(failure);
+      expect(dataMapperV3.createDataMapProject).toHaveBeenCalledOnce();
+      expect(fse.remove).not.toHaveBeenCalled();
       expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
     });
 
@@ -955,7 +1049,7 @@ describe('createLogicAppWorkspace', () => {
       await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
         mockContext,
         {
-          ...selectedOptions({ logicApp: true, customCode: true }),
+          ...selectedOptions({ logicApp: true, customCode: true, dataMap: false }),
           logicAppFolderName: 'app-src',
           functionFolderName: 'rules-src',
           customCodeType: ProjectType.rulesEngine,
@@ -982,7 +1076,7 @@ describe('createLogicAppWorkspace', () => {
     it('targets its own folder when Custom Code is selected without a Logic App', async () => {
       await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
         mockContext,
-        selectedOptions({ logicApp: false, customCode: true }),
+        selectedOptions({ logicApp: false, customCode: true, dataMap: false }),
         false
       );
       expect(CreateFunctionAppFiles.prototype.setup).toHaveBeenCalledWith(expect.objectContaining({ logicAppName: 'custom-code' }));
@@ -1005,6 +1099,18 @@ describe('createLogicAppWorkspace', () => {
         { customCodeType: ProjectType.rulesEngine, targetFramework: TargetFramework.NetFx, functionName: 'ContosoPurchase' },
         'sample class',
       ],
+      [{ dataMapName: '' }, 'dataMapName'],
+      [{ dataMapFolderName: '..' }, 'dataMapFolderName'],
+      [{ dataMapFolderName: '/outside' }, 'dataMapFolderName'],
+      [{ dataMapFolderName: 'DataMaps/../outside' }, 'dataMapFolderName'],
+      [{ dataMapFolderName: 'DataMaps//Orders' }, 'dataMapFolderName'],
+      [{ dataMapFolderName: 'DataMaps\\Orders' }, 'dataMapFolderName'],
+      [{ dataMapFolderName: 'C:/outside' }, 'dataMapFolderName'],
+      [{ dataMapFolderName: 'DataMaps/CON' }, 'dataMapFolderName'],
+      [{ dataMapFolderName: 'TestLogicApp' }, 'distinct'],
+      [{ dataMapFolderName: 'TESTLOGICAPP/Maps' }, 'distinct'],
+      [{ dataMapFolderName: 'custom-code/Maps' }, 'distinct'],
+      [{ dataMapFolderName: 'TestWorkspace.code-workspace/Maps' }, 'collide'],
       [{ workflowName: 'Artifacts' }, 'reserved project folder'],
       [{ workflowType: 'unsupported-workflow-type' }, 'Select a Stateful'],
       [{ logicAppType: ProjectType.customCode }, 'logicAppType'],
@@ -1015,31 +1121,31 @@ describe('createLogicAppWorkspace', () => {
       ],
       [
         {
-          selectedProjects: { logicApp: true, customCode: false },
+          selectedProjects: { logicApp: true, customCode: false, dataMap: false },
           logicAppType: ProjectType.codeful,
           workflowType: 'unsupported-workflow-type',
         },
         'Unsupported codeful workflow type',
       ],
       [
-        { selectedProjects: { logicApp: true, customCode: false }, logicAppType: ProjectType.codeful, workflowName: 'Program' },
+        { selectedProjects: { logicApp: true, customCode: false, dataMap: false }, logicAppType: ProjectType.codeful, workflowName: 'Program' },
         'other than Program',
       ],
       [
-        { selectedProjects: { logicApp: true, customCode: false }, logicAppType: ProjectType.codeful, logicAppName: 'invalid-name' },
+        { selectedProjects: { logicApp: true, customCode: false, dataMap: false }, logicAppType: ProjectType.codeful, logicAppName: 'invalid-name' },
         'C# namespace',
       ],
       [{ openBehavior: OpenBehavior.addToWorkspace }, 'openBehavior'],
       [{ isDevContainerProject: true }, 'Dev containers'],
       [{ workspaceProjectPath: { fsPath: 'relative/path' } }, 'absolute local'],
-      [{ selectedProjects: { logicApp: true } }, 'boolean'],
+      [{ selectedProjects: { logicApp: true, dataMap: false } }, 'boolean'],
       [{ selectedProjects: null }, 'Select at least one'],
     ])('preflights invalid selected input %j', async (changes, message) => {
       await expect(
         CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
           mockContext,
           {
-            ...selectedOptions({ logicApp: true, customCode: true }),
+            ...selectedOptions({ logicApp: true, customCode: true, dataMap: true }),
             ...changes,
           },
           false
@@ -1056,7 +1162,11 @@ describe('createLogicAppWorkspace', () => {
     it('rejects an existing destination before creating any files', async () => {
       vi.mocked(fse.pathExists).mockResolvedValue(true);
       await expect(
-        CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, selectedOptions({ logicApp: true, customCode: false }), false)
+        CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
+          mockContext,
+          selectedOptions({ logicApp: false, customCode: false, dataMap: true }),
+          false
+        )
       ).rejects.toThrow('already exists');
       expect(fse.ensureDir).not.toHaveBeenCalled();
       expect(fse.writeJson).not.toHaveBeenCalled();
@@ -1065,7 +1175,11 @@ describe('createLogicAppWorkspace', () => {
     it('rejects a parent that is not a directory before writes', async () => {
       vi.mocked(fse.stat).mockResolvedValue({ isDirectory: () => false } as any);
       await expect(
-        CreateLogicAppWorkspaceModule.createLogicAppWorkspace(mockContext, selectedOptions({ logicApp: true, customCode: false }), false)
+        CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
+          mockContext,
+          selectedOptions({ logicApp: false, customCode: false, dataMap: true }),
+          false
+        )
       ).rejects.toThrow('existing directory');
       expect(fse.ensureDir).not.toHaveBeenCalled();
       expect(fse.writeJson).not.toHaveBeenCalled();
@@ -1079,7 +1193,7 @@ describe('createLogicAppWorkspace', () => {
       await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
         mockContext,
         {
-          ...selectedOptions({ logicApp: true, customCode: false }),
+          ...selectedOptions({ logicApp: true, customCode: false, dataMap: false }),
           logicAppType: ProjectType.codeful,
           workflowType,
         },
@@ -1097,7 +1211,7 @@ describe('createLogicAppWorkspace', () => {
         mockContext,
         {
           ...mockOptionsLogicApp,
-          selectedProjects: { logicApp: false, customCode: true },
+          selectedProjects: { logicApp: false, customCode: false, dataMap: true },
         },
         true
       );

@@ -7,6 +7,7 @@ import { runProjectConsistencyCheck } from '../app/commands/runProjectConsistenc
 import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsistency';
 import { ensureVSCodeFiles } from '../app/projectConsistency/vscodeConsistency';
 import * as binaries from '../app/utils/binaries';
+import { registerDataMapperV3 } from '../app/utils/dataMapperV3';
 import { isDevContainerWorkspace } from '../app/utils/devContainerUtils';
 import { initializeCustomExtensionContext, updateLogicAppsContext } from '../app/utils/extension';
 import { enableLocalManagedIdentityAuth } from '../app/utils/managedIdentity';
@@ -76,6 +77,14 @@ vi.mock('@vscode/extension-telemetry', () => ({
 
 vi.mock('../app/utils/devContainerUtils', () => ({
   isDevContainerWorkspace: vi.fn(),
+}));
+
+vi.mock('../app/utils/dataMapperV3', () => ({
+  registerDataMapperV3: vi.fn(),
+}));
+
+vi.mock('../app/utils/legacyDataMapperMigration', () => ({
+  migrateLegacyDataMapperProjects: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('../app/utils/vsCodeConfig/settings', () => ({
@@ -306,63 +315,61 @@ describe('activate design-time startup', () => {
 
   it.each([
     ['blank', [], [], false],
-    ['non-project', ['D:\\workspace\\Docs'], [], false],
-    ['non-project devcontainer', ['D:\\workspace\\Docs'], [], true],
+    ['mapper-only', ['D:\\workspace\\DataMaps'], [], false],
+    ['mapper-only devcontainer', ['D:\\workspace\\DataMaps'], [], true],
     ['workflow', ['D:\\workspace\\Orders'], ['D:\\workspace\\Orders'], false],
-    ['mixed', ['D:\\workspace\\Orders', 'D:\\workspace\\Docs'], ['D:\\workspace\\Orders'], false],
-  ] as const)(
-    'registers commands and initializes runtimes only for Logic App roots in a %s workspace',
-    async (_kind, folders, roots, devContainer) => {
-      Object.assign(vscode.workspace, {
-        workspaceFolders: folders.map((folder, index) => ({ uri: vscode.Uri.file(folder), name: folder, index })),
-      });
-      mocks.getWorkspaceLogicAppRoots.mockResolvedValue([...roots]);
-      vi.mocked(isDevContainerWorkspace).mockResolvedValue(devContainer);
-      vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
-      vi.mocked(shouldParameterizeConnections).mockReturnValue(true);
-      vi.mocked(isManagedIdentityAuthEnabled).mockReturnValue(false);
-      mocks.isManagedIdentityAuthNotificationSuppressed.mockReturnValue(false);
-      vi.mocked(getWorkspaceSetting).mockReturnValue(true);
-      vi.mocked(vscode.window.showInformationMessage).mockResolvedValue('Enable');
-      const context = createExtensionContext();
+    ['mixed', ['D:\\workspace\\Orders', 'D:\\workspace\\DataMaps'], ['D:\\workspace\\Orders'], false],
+  ] as const)('registers the embedded mapper and normal designer in a %s workspace', async (_kind, folders, roots, devContainer) => {
+    Object.assign(vscode.workspace, {
+      workspaceFolders: folders.map((folder, index) => ({ uri: vscode.Uri.file(folder), name: folder, index })),
+    });
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([...roots]);
+    vi.mocked(isDevContainerWorkspace).mockResolvedValue(devContainer);
+    vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
+    vi.mocked(shouldParameterizeConnections).mockReturnValue(true);
+    vi.mocked(isManagedIdentityAuthEnabled).mockReturnValue(false);
+    mocks.isManagedIdentityAuthNotificationSuppressed.mockReturnValue(false);
+    vi.mocked(getWorkspaceSetting).mockReturnValue(true);
+    vi.mocked(vscode.window.showInformationMessage).mockResolvedValue('Enable');
+    const context = createExtensionContext();
 
-      await activate(context);
-      await flushPromises();
-      await Promise.all(backgroundOperations);
+    await activate(context);
+    await flushPromises();
+    await Promise.all(backgroundOperations);
 
-      expect(registerCommands).toHaveBeenCalledOnce();
-      expect(vscode.debug.registerDebugConfigurationProvider).toHaveBeenCalledWith('logicapp', expect.anything());
-      expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
-      expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();
-      if (roots.length === 0) {
-        expect(mocks.downloadExtensionBundle).not.toHaveBeenCalled();
-        expect(validateAndInstallBinaries).not.toHaveBeenCalled();
-        expect(shouldValidateAndInstallRuntimeDependencies).not.toHaveBeenCalled();
-        expect(updateGlobalSetting).not.toHaveBeenCalled();
-        expect(enableLocalManagedIdentityAuth).not.toHaveBeenCalled();
-        expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
-        expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
-        expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
-        expect(parameterizeAllConnections).not.toHaveBeenCalled();
-        expect(ensureProjectFiles).not.toHaveBeenCalled();
-        expect(ensureVSCodeFiles).not.toHaveBeenCalled();
-        expect(runProjectConsistencyCheck).not.toHaveBeenCalled();
-        const events = mocks.callWithTelemetryAndErrorHandling.mock.calls.map(([event]) => event);
-        expect(events).not.toContain('activate.enableLocalManagedIdentityAuth');
-        expect(events).not.toContain('activate.startDesignTime');
-        expect(events).not.toContain('activate.parameterizeAllConnections');
-        expect(events).not.toContain('activate.ensureVSCodeFiles');
-      } else {
-        expect(mocks.downloadExtensionBundle).toHaveBeenCalledOnce();
-        expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
-        expect(enableLocalManagedIdentityAuth).toHaveBeenCalledOnce();
-        expect(parameterizeAllConnections).toHaveBeenCalledOnce();
-        expect(ensureProjectFiles).toHaveBeenCalledExactlyOnceWith(expect.anything(), roots[0]);
-        expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(expect.anything(), [...roots]);
-        expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), roots[0]);
-      }
+    expect(registerDataMapperV3).toHaveBeenCalledExactlyOnceWith(context);
+    expect(registerCommands).toHaveBeenCalledOnce();
+    expect(vscode.debug.registerDebugConfigurationProvider).toHaveBeenCalledWith('logicapp', expect.anything());
+    expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
+    expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();
+    if (roots.length === 0) {
+      expect(mocks.downloadExtensionBundle).not.toHaveBeenCalled();
+      expect(validateAndInstallBinaries).not.toHaveBeenCalled();
+      expect(shouldValidateAndInstallRuntimeDependencies).not.toHaveBeenCalled();
+      expect(updateGlobalSetting).not.toHaveBeenCalled();
+      expect(enableLocalManagedIdentityAuth).not.toHaveBeenCalled();
+      expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+      expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+      expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
+      expect(parameterizeAllConnections).not.toHaveBeenCalled();
+      expect(ensureProjectFiles).not.toHaveBeenCalled();
+      expect(ensureVSCodeFiles).not.toHaveBeenCalled();
+      expect(runProjectConsistencyCheck).not.toHaveBeenCalled();
+      const events = mocks.callWithTelemetryAndErrorHandling.mock.calls.map(([event]) => event);
+      expect(events).not.toContain('activate.enableLocalManagedIdentityAuth');
+      expect(events).not.toContain('activate.startDesignTime');
+      expect(events).not.toContain('activate.parameterizeAllConnections');
+      expect(events).not.toContain('activate.ensureVSCodeFiles');
+    } else {
+      expect(mocks.downloadExtensionBundle).toHaveBeenCalledOnce();
+      expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
+      expect(enableLocalManagedIdentityAuth).toHaveBeenCalledOnce();
+      expect(parameterizeAllConnections).toHaveBeenCalledOnce();
+      expect(ensureProjectFiles).toHaveBeenCalledExactlyOnceWith(expect.anything(), roots[0]);
+      expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(expect.anything(), [...roots]);
+      expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), roots[0]);
     }
-  );
+  });
 
   it('awaits asynchronous subscription provider creation and assigns the resolved provider', async () => {
     const provider = { isSignedIn: vi.fn() };
@@ -438,6 +445,7 @@ describe('activate design-time startup', () => {
       await flushPromises();
       expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
       expect(activated).toBe(true);
+      expect(registerDataMapperV3).toHaveBeenCalledOnce();
       expect(registerCommands).toHaveBeenCalledOnce();
       expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
       expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();

@@ -40,6 +40,8 @@ Use `pnpm run start:arm` when developing against Azure Resource Manager. This ge
 | `pnpm run extract` | Extract localizable strings |
 | `pnpm run compile:loc` | Compile localization resources |
 
+For extension debugging, select **Run Designer Extension in Dev Mode** in VS Code. Its pre-launch task builds the extension and webviews. On Windows, the extension build passes `LOCALAPPDATA` through Turbo's strict environment filter because NuGet requires it for its HTTP cache. Keep this passthrough when changing the build task; without it, the embedded Data Mapper worker restore can fail with `NU1301` and `Value cannot be null. (Parameter 'path1')`.
+
 ## Repository structure
 
 This is a PNPM workspace managed with Turborepo.

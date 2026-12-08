@@ -45,6 +45,12 @@ import { ext } from '../../../../../extensionVariables';
 vi.mock('../../../../utils/funcCoreTools/funcVersion');
 vi.mock('../../../../utils/git');
 vi.mock('../../../../utils/codeless/artifacts');
+vi.mock('../../../../utils/dataMapperV3', () => ({
+  createDataMapProject: vi.fn(),
+  dataMapperV3ViewType: 'biztalkDataMapper.mapEditor',
+  forgetDataMapToOpen: vi.fn(),
+  rememberDataMapToOpen: vi.fn(),
+}));
 
 // Keep these mocked for unit tests, but will unmock for integration tests
 vi.mock('../CreateFunctionAppFiles');

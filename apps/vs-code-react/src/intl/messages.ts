@@ -72,6 +72,7 @@ export const workspaceWizardMessages = defineMessages({
     defaultMessage: 'Custom Code',
     description: 'Text for custom code in the Logic Apps workspace creation wizard.',
   },
+  DATA_MAP: { id: 'LoS7eD', defaultMessage: 'Data Map', description: 'Text for data map in the Logic Apps workspace creation wizard.' },
   REVIEW: { id: 'rCSUKY', defaultMessage: 'Review', description: 'Text for review in the Logic Apps workspace creation wizard.' },
   NEW_WORKSPACE: {
     id: 'jnXbTL',
@@ -114,8 +115,8 @@ export const workspaceWizardMessages = defineMessages({
     description: 'Text for projects in the Logic Apps workspace creation wizard.',
   },
   PROJECTS_DESCRIPTION: {
-    id: 'Ulv38+',
-    defaultMessage: 'Select at least one. Custom Code requires a Logic App.',
+    id: 'WW3sY+',
+    defaultMessage: 'Select at least one. Custom Code requires a Logic App. Data Map can be included independently.',
     description: 'Text for projects description in the Logic Apps workspace creation wizard.',
   },
   LOGIC_APP_DESCRIPTION: {
@@ -132,6 +133,11 @@ export const workspaceWizardMessages = defineMessages({
     id: 'qZHQ8N',
     defaultMessage: 'Add a Logic Apps project with custom code.',
     description: 'Text for custom code project description in the Logic Apps workspace creation wizard.',
+  },
+  MAP_DESCRIPTION: {
+    id: 'TuXL+7',
+    defaultMessage: 'Map data between source and target schemas.',
+    description: 'Text for map description in the Logic Apps workspace creation wizard.',
   },
   PROJECTS_INFO: {
     id: 'anyCcB',
@@ -208,8 +214,8 @@ export const workspaceWizardMessages = defineMessages({
     description: 'Text for rules title in the Logic Apps workspace creation wizard.',
   },
   RULES_INTRO: {
-    id: 'cNSuq9',
-    defaultMessage: 'The Rules Engine subtype replaces Custom Code. Your Logic App selection is unchanged.',
+    id: 'i8+yok',
+    defaultMessage: 'The Rules Engine subtype replaces Custom Code. Your Logic App and Data Map selections are unchanged.',
     description: 'Text for rules intro in the Logic Apps workspace creation wizard.',
   },
   SUBTYPE: {
@@ -253,6 +259,52 @@ export const workspaceWizardMessages = defineMessages({
     id: 'oFheA5',
     defaultMessage: 'Generated function',
     description: 'Text for generated function in the Logic Apps workspace creation wizard.',
+  },
+  MAP_TITLE: {
+    id: 'KntvxN',
+    defaultMessage: 'Configure your Data Map',
+    description: 'Text for map title in the Logic Apps workspace creation wizard.',
+  },
+  MAP_INTRO: {
+    id: 'IrK+oj',
+    defaultMessage: 'Create one Data Map project alongside your selected projects.',
+    description: 'Text for map intro in the Logic Apps workspace creation wizard.',
+  },
+  MAP_PROJECT: {
+    id: 'CYEXnA',
+    defaultMessage: 'Data Map project',
+    description: 'Text for map project in the Logic Apps workspace creation wizard.',
+  },
+  MAP_PROJECT_DESCRIPTION: {
+    id: 'jvZtCk',
+    defaultMessage: 'Provide the name for your data map project.',
+    description: 'Text for map project description in the Logic Apps workspace creation wizard.',
+  },
+  MAP_NAME: { id: 'LMvnRY', defaultMessage: 'Project name', description: 'Text for map name in the Logic Apps workspace creation wizard.' },
+  MAP_PROJECT_HINT: {
+    id: 'K6RlKh',
+    defaultMessage: 'Use slashes to create nested folders, for example DataMaps/Orders.',
+    description: 'Text for map project hint in the Logic Apps workspace creation wizard.',
+  },
+  MAP_FILE_NAME: {
+    id: '8n8WrW',
+    defaultMessage: 'Map name',
+    description: 'Text for map file name in the Logic Apps workspace creation wizard.',
+  },
+  MAP_FILE_HINT: {
+    id: 'QnYcBj',
+    defaultMessage: '{mapName}.btm will be created inside the project folder.',
+    description: 'Text for map file hint in the Logic Apps workspace creation wizard.',
+  },
+  MAP_STRUCTURE: {
+    id: 'I1DfJL',
+    defaultMessage: 'This creates the Data Map project structure. Add source and target schemas after the workspace opens.',
+    description: 'Text for map structure in the Logic Apps workspace creation wizard.',
+  },
+  INVALID_PROJECT_PATH: {
+    id: '1SOu/D',
+    defaultMessage: 'Enter a relative project path with valid folder names separated by slashes.',
+    description: 'Text for invalid project path in the Logic Apps workspace creation wizard.',
   },
   REVIEW_TITLE: {
     id: 'I0P0Dc',

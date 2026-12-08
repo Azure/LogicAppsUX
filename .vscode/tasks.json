@@ -2,6 +2,16 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Standard Designer: Build Extension",
+      "type": "shell",
+      "command": "pnpm exec turbo run build:extension --filter=vscode-react --ui=stream --output-logs=errors-only",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
       "type": "npm",
       "script": "watch",
       "problemMatcher": "$tsc-watch",
@@ -25,13 +35,6 @@
       "label": "E2E: build extension and compile VS Code UI tests",
       "type": "shell",
       "command": "pnpm run build:extension && pnpm --dir apps/vs-code-designer run build:ui",
-      "problemMatcher": [],
-      "group": "build"
-    },
-    {
-      "label": "Data Mapper v3: Prepare Debug",
-      "type": "shell",
-      "command": "pnpm --dir libs/data-mapper-v3 run debug:prepare",
       "problemMatcher": [],
       "group": "build"
     }
