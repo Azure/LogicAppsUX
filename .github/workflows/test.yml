@@ -20,8 +20,8 @@ jobs:
 
     strategy:
       matrix:
-        # Keep a single-element matrix so the check name stays `build (22.x)` for branch protection.
-        node-version: [22.x]
+        # Run supported LTS Node versions (dropping EOL 20.x); check names are `build (22.x)` and `build (24.x)`.
+        node-version: [22.x, 24.x]
 
     steps:
       # checkout the repo

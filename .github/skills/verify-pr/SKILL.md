@@ -92,7 +92,7 @@ Check all CI check runs:
 
 ### 6. Test Coverage
 
-- Verify unit tests ran and passed in `test.yml` (`build (22.x)`)
+- Verify unit tests ran and passed in `test.yml` (`build (22.x)` and `build (24.x)`)
 - Note: the standalone `pr-coverage.yml` workflow has been retired; inspect changed files directly if new logic lacks unit test coverage
 
 ### 7. Merge Readiness
