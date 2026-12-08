@@ -329,27 +329,31 @@ export const LocalDesigner = () => {
 
   const handleToggleCompare = useCallback((serializedDraft?: Workflow) => {
     setIsCompareDemo(false);
-    setIsCompareView((prev) => {
-      if (prev) {
-        return false;
-      }
-      if (serializedDraft) {
-        setDraftSnapshot(serializedDraft);
-      }
-      return true;
-    });
+    if (serializedDraft) {
+      setDraftSnapshot(serializedDraft);
+    }
+    setIsCompareView((prev) => !prev);
   }, []);
 
-  const handleToggleCompareDemo = useCallback(() => {
-    setIsCompareDemo((prev) => {
-      const next = !prev;
-      setIsCompareView(next);
-      setDraftSnapshot(baselineWorkflow ? undefined : compareDraftWorkflow);
-      return next;
-    });
-  }, [baselineWorkflow]);
+  const handleToggleCompareDemo = useCallback(
+    (serializedDraft?: Workflow) => {
+      setIsCompareDemo((prev) => {
+        const next = !prev;
+        setIsCompareView(next);
+        if (next) {
+          setDraftSnapshot(compareDraftWorkflow);
+        } else if (serializedDraft) {
+          setDraftSnapshot(serializedDraft);
+        } else {
+          setDraftSnapshot(baselineWorkflow ? undefined : compareDraftWorkflow);
+        }
+        return next;
+      });
+    },
+    [baselineWorkflow]
+  );
 
-  const activeWorkflow = isCompareDemo ? compareDraftWorkflow : (draftSnapshot ?? baselineWorkflow);
+  const activeWorkflow = isCompareDemo ? (draftSnapshot ?? compareDraftWorkflow) : (draftSnapshot ?? baselineWorkflow);
   const activeCompareWorkflow = isCompareView ? (isCompareDemo ? compareProdWorkflow : effectiveBaseline) : undefined;
 
   return (

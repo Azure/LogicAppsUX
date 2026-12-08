@@ -7,6 +7,7 @@ import * as designerViewSelectors from '../../../../core/state/designerView/desi
 import * as panelSelectors from '../../../../core/state/panel/panelSelectors';
 import * as workflowSelectors from '../../../../core/state/workflow/workflowSelectors';
 import * as designerOptionsSelectors from '../../../../core/state/designerOptions/designerOptionsSelectors';
+import * as compareSelectors from '../../../../core/state/compare/compareSelectors';
 import * as operationInfoHook from '../../../../core/state/selectors/actionMetadataSelector';
 import { RUN_AFTER_PANEL_TAB } from '../../../../ui/CustomNodes/constants';
 
@@ -489,5 +490,31 @@ describe('DesignerContextualMenu', () => {
 
     expect(tree.root.findAllByProps({ 'data-testid': 'copy-menu-item' })).toHaveLength(1);
     expect(tree.root.findAllByProps({ 'data-testid': 'expand-collapse-menu-item' })).toHaveLength(1);
+  });
+
+  it('shows Revert menu item for changed nodes in editable compare mode and hides Delete for removed ghosts', () => {
+    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('modified');
+
+    const findRevertMenuItems = (tree: ReturnType<typeof renderMenu>) =>
+      tree.root.findAll((node) => typeof node.type === 'string' && node.props['data-automation-id'] === 'msla-revert-menu-option');
+
+    const modifiedTree = renderMenu();
+    const modifiedRevertItems = findRevertMenuItems(modifiedTree);
+    expect(modifiedRevertItems).toHaveLength(1);
+    expect(menuItemText(modifiedRevertItems[0])).toBe('Revert');
+    expect(modifiedTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(1);
+
+    click(modifiedRevertItems[0]);
+    expect(mocks.dispatch).toHaveBeenCalled();
+
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('removed');
+    const removedTree = renderMenu();
+    expect(findRevertMenuItems(removedTree)).toHaveLength(1);
+    expect(removedTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(0);
+
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('unchanged');
+    const unchangedTree = renderMenu();
+    expect(findRevertMenuItems(unchangedTree)).toHaveLength(0);
   });
 });

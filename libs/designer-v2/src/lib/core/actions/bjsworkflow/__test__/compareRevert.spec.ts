@@ -1,0 +1,569 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import {
+  InitOperationManifestService,
+  InitConnectionService,
+  InitWorkflowService,
+  InitLoggerService,
+  type LogicAppsV2,
+} from '@microsoft/logic-apps-shared';
+import { configureStore } from '@reduxjs/toolkit';
+import {
+  findOperationInDefinition,
+  recomputeCompareDiff,
+  resolveLiveRunAfter,
+  revertCompareNode,
+  revertCompareRunAfter,
+  revertCompareWorkflowParameter,
+} from '../compareRevert';
+import { serializeWorkflow } from '../serializer';
+import compareReducer, { setCompareState } from '../../../state/compare/compareSlice';
+import workflowReducer from '../../../state/workflow/workflowSlice';
+import { initializeGraphState } from '../../../parsers/ParseReduxAction';
+import operationsReducer, {
+  initializeNodes,
+  initializeOperationInfo,
+  updateNodeParameters,
+  updateNodeSettings,
+} from '../../../state/operation/operationMetadataSlice';
+import { ValueSegmentType } from '@microsoft/designer-ui';
+import workflowParametersReducer, { initializeParameters } from '../../../state/workflowparameters/workflowparametersSlice';
+import connectionReducer, {
+  initializeConnectionReferences,
+  initializeConnectionsMappings,
+} from '../../../state/connection/connectionSlice';
+import notesReducer, { initializeNotes } from '../../../state/notes/notesSlice';
+import designerOptionsReducer from '../../../state/designerOptions/designerOptionsSlice';
+import panelReducer from '../../../state/panel/panelSlice';
+import tokensReducer from '../../../state/tokens/tokensSlice';
+import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
+import customCodeReducer from '../../../state/customcode/customcodeSlice';
+import undoRedoReducer from '../../../state/undoRedo/undoRedoSlice';
+import settingsReducer from '../../../state/setting/settingSlice';
+import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
+import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
+import type { Workflow } from '../../../../common/models/workflow';
+
+const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow) => {
+  const draftDeserialized = BJSDeserialize(draftWorkflow.definition, null, false, draftWorkflow.kind);
+  const prodDeserialized = BJSDeserialize(prodWorkflow.definition, null, false, prodWorkflow.kind);
+  const { mergedWorkflow, diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
+  const nonWorkflowDiff = diffNonWorkflowData({
+    draftNotes: draftWorkflow.notes,
+    prodNotes: prodWorkflow.notes,
+    draftParameters: draftWorkflow.parameters,
+    prodParameters: prodWorkflow.parameters,
+    draftConnectionReferences: draftWorkflow.connectionReferences,
+    prodConnectionReferences: prodWorkflow.connectionReferences,
+  });
+
+  const store = configureStore({
+    reducer: {
+      compare: compareReducer,
+      workflow: workflowReducer,
+      operations: operationsReducer,
+      workflowParameters: workflowParametersReducer,
+      connections: connectionReducer,
+      notes: notesReducer,
+      designerOptions: designerOptionsReducer,
+      panel: panelReducer,
+      tokens: tokensReducer,
+      staticResults: staticResultsReducer,
+      customCode: customCodeReducer,
+      undoRedo: undoRedoReducer,
+      settings: settingsReducer,
+    },
+    middleware: (getDefaultMiddleware) => getDefaultMiddleware({ serializableCheck: false }),
+  });
+
+  store.dispatch({
+    type: initializeGraphState.fulfilled.type,
+    payload: {
+      deserializedWorkflow: mergedWorkflow,
+      originalDefinition: draftWorkflow.definition,
+    },
+  });
+
+  for (const [nodeId, op] of Object.entries(mergedWorkflow.actionData)) {
+    store.dispatch(
+      initializeOperationInfo({
+        id: nodeId,
+        connectorId: 'connectionProviders/dataOperationNew',
+        operationId: op.type.toLowerCase(),
+        type: op.type,
+        kind: op.kind,
+      })
+    );
+  }
+
+  // Merge prod + draft parameters and notes just like ParseReduxAction does
+  const mergedParams: Record<string, any> = {};
+  for (const [key, val] of Object.entries(prodWorkflow.parameters ?? {})) {
+    mergedParams[key] = { ...val, name: key };
+  }
+  for (const [key, val] of Object.entries(draftWorkflow.parameters ?? {})) {
+    mergedParams[key] = { ...val, name: key };
+  }
+  store.dispatch(initializeParameters(mergedParams));
+
+  store.dispatch(
+    initializeNotes({
+      ...(prodWorkflow.notes ?? {}),
+      ...(draftWorkflow.notes ?? {}),
+    })
+  );
+
+  store.dispatch(
+    initializeConnectionReferences({
+      ...(prodWorkflow.connectionReferences ?? {}),
+      ...(draftWorkflow.connectionReferences ?? {}),
+    })
+  );
+
+  store.dispatch(
+    setCompareState({
+      isCompareView: true,
+      diff,
+      nonWorkflowDiff,
+      baselineWorkflow: prodWorkflow,
+    })
+  );
+
+  return store;
+};
+
+describe('compareRevert & Draft-only serialization', () => {
+  beforeEach(() => {
+    InitOperationManifestService({
+      isSupported: () => false,
+      isBuiltInConnector: () => true,
+      getOperationInfo: vi.fn(),
+      getOperationManifest: vi.fn(),
+      getOperation: vi.fn(),
+    } as any);
+    InitConnectionService({
+      getConnections: vi.fn().mockResolvedValue([]),
+      getConnection: vi.fn(),
+      getUniqueConnectionName: vi.fn(),
+      createConnection: vi.fn(),
+      createAndAuthorizeOAuthConnection: vi.fn(),
+      setupConnectionIfNeeded: vi.fn(),
+      getConnectorAndSwagger: vi.fn(),
+    } as any);
+    InitWorkflowService({
+      getDefinitionSchema: () => undefined,
+    } as any);
+    InitLoggerService([
+      {
+        log: vi.fn(),
+        startTrace: vi.fn().mockReturnValue('trace-id'),
+        endTrace: vi.fn(),
+        logErrorWithFormatting: vi.fn(),
+      } as any,
+    ]);
+  });
+
+  describe('findOperationInDefinition', () => {
+    const definition: LogicAppsV2.WorkflowDefinition = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+      triggers: {
+        manual: { type: 'Request', kind: 'Http' },
+      },
+      actions: {
+        Compose_Top: { type: 'Compose', inputs: 'hello', runAfter: {} },
+        Condition_1: {
+          type: 'If',
+          expression: { and: [] },
+          runAfter: { Compose_Top: ['Succeeded'] },
+          actions: {
+            Nested_True: { type: 'Compose', inputs: 'yes', runAfter: {} },
+          },
+          else: {
+            actions: {
+              Nested_False: { type: 'Compose', inputs: 'no', runAfter: {} },
+            },
+          },
+        },
+      },
+    };
+
+    it('finds triggers, top-level actions, and nested branch actions', () => {
+      expect(findOperationInDefinition(definition, 'manual')?.isTrigger).toBe(true);
+      expect(findOperationInDefinition(definition, 'Compose_Top')?.operation.type).toBe('Compose');
+      expect(findOperationInDefinition(definition, 'Nested_True')?.operation.type).toBe('Compose');
+      expect(findOperationInDefinition(definition, 'Nested_False')?.operation.type).toBe('Compose');
+      expect(findOperationInDefinition(definition, 'Does_Not_Exist')).toBeUndefined();
+    });
+  });
+
+  describe('resolveLiveRunAfter', () => {
+    const siblings: Record<string, LogicAppsV2.ActionDefinition> = {
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Succeeded'] } },
+    };
+
+    it('keeps live predecessors and walks through removed ancestors to live ones', () => {
+      const removed = new Set(['B']);
+      const live = new Set(['A', 'C']);
+
+      expect(resolveLiveRunAfter({ B: ['Succeeded'] }, siblings, removed, live)).toEqual({
+        A: ['Succeeded'],
+      });
+      expect(resolveLiveRunAfter({ A: ['Succeeded'] }, siblings, removed, live)).toEqual({
+        A: ['Succeeded'],
+      });
+    });
+
+    it('returns empty runAfter when all ancestors are removed', () => {
+      const removed = new Set(['A', 'B']);
+      const live = new Set(['C']);
+
+      expect(resolveLiveRunAfter({ B: ['Succeeded'] }, siblings, removed, live)).toEqual({});
+    });
+  });
+
+  describe('Draft-only serialization in compare mode', () => {
+    it('excludes removed ghost nodes, notes, workflow parameters, and connection references', async () => {
+      const prodWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: {
+            manual: { type: 'Request', kind: 'Http' },
+          },
+          actions: {
+            Step_Keep: { type: 'Compose', inputs: 'prod', runAfter: {} },
+            Step_Removed: { type: 'Compose', inputs: 'legacy', runAfter: { Step_Keep: ['Succeeded'] } },
+            Step_Final: { type: 'Compose', inputs: 'done', runAfter: { Step_Removed: ['Succeeded'] } },
+          },
+        },
+        parameters: {
+          keepParam: { type: 'String', value: 'v1' },
+          removedParam: { type: 'String', value: 'old' },
+        },
+        notes: {
+          keepNote: { content: 'Keep me', color: '#FFFFCC', metadata: { position: { x: 0, y: 0 }, width: 200, height: 100 } },
+          removedNote: { content: 'Remove me', color: '#FFFFCC', metadata: { position: { x: 10, y: 10 }, width: 200, height: 100 } },
+        },
+        connectionReferences: {
+          keepConn: { api: { id: '/apis/keep' }, connection: { id: '/conn/keep' } },
+          removedConn: { api: { id: '/apis/removed' }, connection: { id: '/conn/removed' } },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: {
+            manual: { type: 'Request', kind: 'Http' },
+          },
+          actions: {
+            Step_Keep: { type: 'Compose', inputs: 'draft', runAfter: {} },
+            Step_Added: { type: 'Compose', inputs: 'new', runAfter: { Step_Keep: ['Succeeded'] } },
+            Step_Final: { type: 'Compose', inputs: 'done', runAfter: { Step_Added: ['Succeeded'] } },
+          },
+        },
+        parameters: {
+          keepParam: { type: 'String', value: 'v2' },
+          addedParam: { type: 'Int', value: 42 },
+        },
+        notes: {
+          keepNote: { content: 'Keep me updated', color: '#FFFFCC', metadata: { position: { x: 0, y: 0 }, width: 200, height: 100 } },
+        },
+        connectionReferences: {
+          keepConn: { api: { id: '/apis/keep' }, connection: { id: '/conn/keep' } },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      store.dispatch(
+        initializeConnectionsMappings({
+          Step_Keep: 'keepConn',
+          Step_Removed: 'removedConn',
+        })
+      );
+      const serialized = await serializeWorkflow(store.getState() as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+
+      expect(Object.keys(serialized.definition.actions ?? {}).sort()).toEqual(['Step_Added', 'Step_Final', 'Step_Keep']);
+      expect(serialized.definition.actions?.Step_Removed).toBeUndefined();
+      expect(serialized.definition.actions?.Step_Final.runAfter).toEqual({ Step_Added: ['Succeeded'] });
+
+      expect(Object.keys(serialized.parameters ?? {}).sort()).toEqual(['addedParam', 'keepParam']);
+      expect(serialized.parameters?.removedParam).toBeUndefined();
+
+      expect(Object.keys(serialized.notes ?? {})).toEqual(['keepNote']);
+      expect(serialized.notes?.removedNote).toBeUndefined();
+
+      expect(Object.keys(serialized.connectionReferences ?? {})).toEqual(['keepConn']);
+      expect(serialized.connectionReferences?.removedConn).toBeUndefined();
+    });
+  });
+
+  describe('revertCompareWorkflowParameter', () => {
+    const baseDef: LogicAppsV2.WorkflowDefinition = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+      triggers: { manual: { type: 'Request', kind: 'Http' } },
+      actions: {},
+    };
+
+    const prodWorkflow: Workflow = {
+      kind: 'Stateful',
+      definition: baseDef,
+      parameters: {
+        threshold: { type: 'Int', value: 100, description: 'Old desc' },
+        legacyParam: { type: 'String', value: 'v1' },
+      },
+    };
+
+    const draftWorkflow: Workflow = {
+      kind: 'Stateful',
+      definition: baseDef,
+      parameters: {
+        threshold: { type: 'Int', value: 250, description: 'New desc' },
+        newParam: { type: 'Float', value: 0.15 },
+      },
+    };
+
+    it('reverts a single modified field and an entire modified parameter back to baseline', async () => {
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+
+      // Revert only the value field first
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'threshold', field: 'value' }) as any);
+      expect(store.getState().workflowParameters.definitions.threshold.value).toBe('100');
+      expect(store.getState().workflowParameters.definitions.threshold.description).toBe('New desc');
+      expect(store.getState().compare.workflowParameters.threshold.status).toBe('modified');
+
+      // Revert the full parameter — should become unchanged
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'threshold' }) as any);
+      expect(store.getState().workflowParameters.definitions.threshold.description).toBe('Old desc');
+      expect(store.getState().compare.workflowParameters.threshold.status).toBe('unchanged');
+    });
+
+    it('reverts an added parameter by removing it from the draft', async () => {
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      expect(store.getState().compare.workflowParameters.newParam.status).toBe('added');
+
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'newParam' }) as any);
+      expect(store.getState().workflowParameters.definitions.newParam).toBeUndefined();
+      expect(store.getState().compare.workflowParameters.newParam).toBeUndefined();
+    });
+
+    it('reverts a removed parameter by restoring it into the draft', async () => {
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      expect(store.getState().compare.workflowParameters.legacyParam.status).toBe('removed');
+
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'legacyParam' }) as any);
+      expect(store.getState().workflowParameters.definitions.legacyParam.value).toBe('v1');
+      expect(store.getState().compare.workflowParameters.legacyParam.status).toBe('unchanged');
+    });
+  });
+
+  describe('revertCompareNode and revertCompareRunAfter', () => {
+    const prodWorkflow: Workflow = {
+      kind: 'Stateful',
+      definition: {
+        $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+        contentVersion: '1.0.0.0',
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: {
+          Step_A: { type: 'Compose', inputs: 'prod-a', runAfter: {} },
+          Step_Legacy: { type: 'Compose', inputs: 'legacy', runAfter: { Step_A: ['Succeeded'] } },
+          Step_End: { type: 'Compose', inputs: 'end', runAfter: { Step_Legacy: ['Succeeded'] } },
+        },
+      },
+    };
+
+    const draftWorkflow: Workflow = {
+      kind: 'Stateful',
+      definition: {
+        $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+        contentVersion: '1.0.0.0',
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: {
+          Step_A: { type: 'Compose', inputs: 'draft-a', runAfter: {} },
+          Step_New: { type: 'Compose', inputs: 'new', runAfter: { Step_A: ['Succeeded'] } },
+          Step_End: { type: 'Compose', inputs: 'end', runAfter: { Step_A: ['Succeeded', 'Failed'] } },
+        },
+      },
+    };
+
+    it('restores a removed node into the draft and rewires downstream runAfter', async () => {
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      expect(store.getState().compare.nodes.Step_Legacy.status).toBe('removed');
+
+      await store.dispatch(revertCompareNode({ nodeId: 'Step_Legacy' }) as any);
+
+      expect(store.getState().compare.nodes.Step_Legacy.status).toBe('unchanged');
+      expect((store.getState().workflow.operations.Step_End as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Step_Legacy: ['Succeeded'],
+      });
+      expect(store.getState().compare.revertVersion).toBeGreaterThan(0);
+    });
+
+    it('reverts a modified node runAfter back to live baseline predecessors', async () => {
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      expect(store.getState().compare.nodes.Step_End.status).toBe('modified');
+
+      // Because Step_Legacy is still removed, resolving baseline runAfter walks up to Step_A: ['Succeeded']
+      await store.dispatch(revertCompareRunAfter({ nodeId: 'Step_End' }) as any);
+      expect((store.getState().workflow.operations.Step_End as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Step_A: ['Succeeded'],
+      });
+      expect(store.getState().compare.revertVersion).toBeGreaterThan(0);
+    });
+  });
+
+  describe('editing a previously unchanged node in compare mode', () => {
+    const composeManifest = {
+      properties: {
+        iconUri: '',
+        brandColor: '#8c6cff',
+        description: 'Compose',
+        inputs: {
+          type: 'object',
+          properties: {
+            inputs: {
+              type: 'any',
+              title: 'Inputs',
+            },
+          },
+        },
+        inputsLocation: ['inputs'],
+        outputs: { type: 'object', properties: {} },
+        settings: {
+          trackedProperties: {},
+        },
+      },
+    };
+
+    const baseWorkflow: Workflow = {
+      kind: 'Stateful',
+      definition: {
+        $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+        contentVersion: '1.0.0.0',
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: {
+          Step_Unchanged: { type: 'Compose', inputs: 'original-value', runAfter: {} },
+        },
+      },
+    };
+
+    const initStoreForUnchangedCompose = () => {
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'compose',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn().mockResolvedValue({
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'compose',
+        }),
+        getOperationManifest: vi.fn().mockResolvedValue(composeManifest),
+        getOperation: vi.fn(),
+        isAliasingSupported: () => false,
+      } as any);
+
+      const store = buildTestStore(baseWorkflow, baseWorkflow);
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'Step_Unchanged',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'inputs',
+                        info: { isDynamic: false },
+                        label: 'Inputs',
+                        parameterKey: 'inputs.$',
+                        parameterName: '$',
+                        required: true,
+                        type: 'any',
+                        value: [{ id: 'seg-orig', type: ValueSegmentType.LITERAL, value: 'original-value' }],
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {
+                trackedProperties: { isSupported: true, value: undefined },
+              },
+            },
+          ],
+          clearDescriptions: false,
+        })
+      );
+      return store;
+    };
+
+    it('updates status to modified, lazily hydrates missing baseline metadata, and reverts back to unchanged on parameter edit', async () => {
+      const store = initStoreForUnchangedCompose();
+      expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('unchanged');
+      expect(store.getState().compare.beforeInputParameters.Step_Unchanged).toBeUndefined();
+      expect(store.getState().compare.beforeSettings.Step_Unchanged).toBeUndefined();
+
+      // Edit the previously unchanged node's input parameter (without setting isUserAction)
+      store.dispatch(
+        updateNodeParameters({
+          nodeId: 'Step_Unchanged',
+          parameters: [
+            {
+              groupId: 'default',
+              parameterId: 'inputs',
+              propertiesToUpdate: {
+                value: [{ id: 'seg-edited', type: ValueSegmentType.LITERAL, value: 'edited-value' }],
+              },
+            },
+          ],
+        })
+      );
+
+      await store.dispatch(recomputeCompareDiff() as any);
+
+      expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('modified');
+      expect(store.getState().compare.summary.modified).toBe(1);
+      expect(store.getState().compare.summary.unchanged).toBe(1);
+      expect(store.getState().compare.beforeInputParameters.Step_Unchanged).toBeDefined();
+      expect(store.getState().compare.beforeSettings.Step_Unchanged).toBeDefined();
+
+      // Reverting the edited node returns it to unchanged
+      await store.dispatch(revertCompareNode({ nodeId: 'Step_Unchanged' }) as any);
+      expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('unchanged');
+      expect(store.getState().compare.summary.modified).toBe(0);
+    });
+
+    it('updates status to modified and hydrates baseline settings when editing settings on an unchanged node', async () => {
+      const store = initStoreForUnchangedCompose();
+      expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('unchanged');
+
+      store.dispatch(
+        updateNodeSettings({
+          id: 'Step_Unchanged',
+          settings: {
+            trackedProperties: {
+              isSupported: true,
+              value: { orderId: '123' },
+            },
+          },
+          ignoreDirty: true,
+        })
+      );
+
+      await store.dispatch(recomputeCompareDiff() as any);
+
+      expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('modified');
+      expect(store.getState().compare.beforeSettings.Step_Unchanged).toBeDefined();
+    });
+  });
+});

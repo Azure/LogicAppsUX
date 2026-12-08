@@ -256,7 +256,7 @@ export const storeStateHistoryMiddleware: Middleware =
     // entirely. This keeps side-effect dispatches (e.g. a parameter editor re-emitting its
     // value on mount, whose action type is undoable) true no-ops and avoids growing undo
     // history / doing compression work for changes the user cannot make.
-    if (preState.designerOptions.readOnly || preState.designerOptions.isMonitoringView || preState.compare?.isCompareView) {
+    if (preState.designerOptions.readOnly || preState.designerOptions.isMonitoringView) {
       return next(action);
     }
 
@@ -311,8 +311,7 @@ export const monitoringDirtyGuardMiddleware: Middleware =
     const result = next(action);
 
     const stateAfter = getState() as RootState;
-    const isReadOnlyOrMonitoring =
-      !!stateAfter?.designerOptions?.readOnly || !!stateAfter?.designerOptions?.isMonitoringView || !!stateAfter?.compare?.isCompareView;
+    const isReadOnlyOrMonitoring = !!stateAfter?.designerOptions?.readOnly || !!stateAfter?.designerOptions?.isMonitoringView;
     if (isReadOnlyOrMonitoring) {
       if (!wasWorkflowDirty && stateAfter?.workflow?.isDirty) {
         dispatch(setIsWorkflowDirty(false));

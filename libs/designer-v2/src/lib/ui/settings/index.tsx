@@ -1,9 +1,10 @@
 import type { PanelTabProps } from '@microsoft/designer-ui';
 import constants from '../../common/constants';
-import { useOperationInfo } from '../../core';
+import { useOperationInfo, storeStateToUndoRedoHistory } from '../../core';
 import { updateOutputsAndTokens } from '../../core/actions/bjsworkflow/initialize';
 import type { Settings } from '../../core/actions/bjsworkflow/settings';
-import { useBeforeSettings, useNodeCompareData } from '../../core/state/compare/compareSelectors';
+import { bumpCompareRevertVersion } from '../../core/state/compare/compareSlice';
+import { useBeforeSettings, useCompareLabels, useIsCompareEditable, useNodeCompareData } from '../../core/state/compare/compareSelectors';
 import { useHostOptions, useReadOnly } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { updateNodeSettings } from '../../core/state/operation/operationMetadataSlice';
 import { useRawInputParameters } from '../../core/state/operation/operationSelector';
@@ -14,7 +15,7 @@ import { setExpandedSections } from '../../core/state/setting/settingSlice';
 import { updateTokenSecureStatus } from '../../core/state/tokens/tokensSlice';
 import { useRootTriggerId } from '../../core/state/workflow/workflowSelectors';
 import type { AppDispatch, RootState } from '../../core/store';
-import { getChangedSettingSections } from '../../core/utils/compare';
+import { cloneCompareValue, getChangedSettingSections, SETTING_SECTION_KEYS } from '../../core/utils/compare';
 import { isTriggerNode } from '../../core/utils/graph';
 import { isSecureOutputsLinkedToInputs } from '../../core/utils/setting';
 import { Button, Divider, mergeClasses } from '@fluentui/react-components';
@@ -81,6 +82,7 @@ const CompareSettingsDiffSection = ({
   sectionName,
   expanded,
   onHeaderClick,
+  onRevert,
   beforeContent,
   afterContent,
 }: {
@@ -88,21 +90,29 @@ const CompareSettingsDiffSection = ({
   sectionName: SettingSectionName;
   expanded: boolean;
   onHeaderClick: HeaderClickHandler;
+  onRevert?: () => void;
   beforeContent: ReactNode;
   afterContent: ReactNode;
 }): JSX.Element | null => {
   const intl = useIntl();
+  const { beforeLabel, afterLabel } = useCompareLabels();
   const compareStyles = useSettingSectionCompareStyles();
-  const beforeVersionLabel = intl.formatMessage({
-    defaultMessage: 'Before (Production)',
-    id: 'M/O3Nb',
-    description: 'Label above the production value of a changed parameter or setting in compare mode',
-  });
-  const afterVersionLabel = intl.formatMessage({
-    defaultMessage: 'After (Draft)',
-    id: 'IoxdrT',
-    description: 'Label above the draft value of a changed parameter or setting in compare mode',
-  });
+  const beforeVersionLabel = intl.formatMessage(
+    {
+      defaultMessage: 'Before ({beforeLabel})',
+      id: 'bp6B8m',
+      description: 'Label above the baseline value of a changed parameter or setting in compare mode',
+    },
+    { beforeLabel }
+  );
+  const afterVersionLabel = intl.formatMessage(
+    {
+      defaultMessage: 'After ({afterLabel})',
+      id: 'ukM0CI',
+      description: 'Label above the target value of a changed parameter or setting in compare mode',
+    },
+    { afterLabel }
+  );
 
   if (!beforeContent && !afterContent) {
     return null;
@@ -111,15 +121,17 @@ const CompareSettingsDiffSection = ({
   return (
     <div className="msla-setting-section" data-testid={`compare-settings-section-${sectionName}`}>
       <div className="msla-setting-section-content">
-        <Button
-          className="msla-setting-section-header"
-          onClick={() => onHeaderClick(sectionName)}
-          icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-          appearance={'subtle'}
-        >
-          {title}
-          <CompareDiffIndicator status="modified" className={compareStyles.sectionHeaderBadge} />
-        </Button>
+        <div className={compareStyles.sectionHeaderRow}>
+          <Button
+            className="msla-setting-section-header"
+            onClick={() => onHeaderClick(sectionName)}
+            icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            appearance={'subtle'}
+          >
+            {title}
+          </Button>
+          <CompareDiffIndicator status="modified" onRevert={onRevert} revertTestId={`compare-revert-section-${sectionName}`} />
+        </div>
         {expanded ? (
           <div className="msla-setting-section-settings">
             <div className={compareStyles.compareStack}>
@@ -155,10 +167,11 @@ const CompareSettingsDiffSection = ({
 };
 
 export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const intl = useIntl();
   const { nodeId: selectedNode } = props;
   const readOnly = useReadOnly();
+  const isCompareEditable = useIsCompareEditable();
   const expandedSections = useExpandedSections();
   const operationInfo = useOperationInfo(selectedNode);
   const { result: uploadChunkMetadata } = useOperationUploadChunkMetadata(operationInfo);
@@ -166,6 +179,7 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const rootState = useSelector((state: RootState) => state);
   const nodeCompareData = useNodeCompareData(selectedNode);
   const beforeSettings = useBeforeSettings(selectedNode);
+  const effectiveReadOnly = readOnly || nodeCompareData?.status === 'removed';
   const [compareToggledSections, setCompareToggledSections] = useState<Record<string, boolean>>({});
 
   const { nodeSettings, nodeSettingValidationErrors } = useSelector((state: RootState) => {
@@ -257,7 +271,30 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
     return { isExpanded, validationErrors };
   };
 
-  const baseSettingProps = { nodeId: selectedNode, readOnly, nodeSettings, expandSettingSection, dispatch };
+  const handleRevertSettingSection = (sectionName: SettingSectionName) => {
+    if (!beforeSettings || effectiveReadOnly || !isCompareEditable) {
+      return;
+    }
+    const keys = SETTING_SECTION_KEYS[sectionName];
+    if (!keys || keys.length === 0) {
+      return;
+    }
+    const revertedPatch: Settings = {};
+    for (const key of keys) {
+      const beforeItem = beforeSettings[key];
+      const afterItem = nodeSettings[key];
+      if (beforeItem !== undefined) {
+        (revertedPatch as any)[key] = cloneCompareValue(beforeItem);
+      } else if (afterItem !== undefined && typeof afterItem === 'object') {
+        (revertedPatch as any)[key] = { ...(cloneCompareValue(afterItem) as Record<string, unknown>), value: undefined };
+      }
+    }
+    dispatch(storeStateToUndoRedoHistory({ type: updateNodeSettings.type }));
+    handleUpdateSettings(revertedPatch, sectionName, true);
+    dispatch(bumpCompareRevertVersion());
+  };
+
+  const baseSettingProps = { nodeId: selectedNode, readOnly: effectiveReadOnly, nodeSettings, expandSettingSection, dispatch };
   const compareBeforeBaseProps = beforeSettings
     ? {
         nodeId: selectedNode,
@@ -271,7 +308,7 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
     : undefined;
   const compareAfterBaseProps = {
     nodeId: selectedNode,
-    readOnly: true,
+    readOnly: effectiveReadOnly,
     nodeSettings,
     expandSettingSection,
     dispatch,
@@ -324,11 +361,19 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
           sectionName={SettingSectionName.DATAHANDLING}
           expanded={dataHandlingProps.isExpanded}
           onHeaderClick={expandSettingSection}
+          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.DATAHANDLING) : undefined}
           beforeContent={
             <DataHandlingSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
           }
           afterContent={
-            <DataHandlingSettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+            <DataHandlingSettings
+              {...compareAfterBaseProps}
+              updateSettings={(settings, validateSetting) =>
+                handleUpdateSettings(settings, SettingSectionName.DATAHANDLING, validateSetting)
+              }
+              isExpanded={true}
+              validationErrors={dataHandlingProps.validationErrors}
+            />
           }
         />
       ) : (
@@ -344,11 +389,17 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
           sectionName={SettingSectionName.GENERAL}
           expanded={generalProps.isExpanded}
           onHeaderClick={expandSettingSection}
+          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.GENERAL) : undefined}
           beforeContent={
             <GeneralSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
           }
           afterContent={
-            <GeneralSettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+            <GeneralSettings
+              {...compareAfterBaseProps}
+              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.GENERAL, validateSetting)}
+              isExpanded={true}
+              validationErrors={generalProps.validationErrors}
+            />
           }
         />
       ) : (
@@ -364,6 +415,7 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
           sectionName={SettingSectionName.NETWORKING}
           expanded={networkingProps.isExpanded}
           onHeaderClick={expandSettingSection}
+          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.NETWORKING) : undefined}
           beforeContent={
             <NetworkingSettings
               {...compareBeforeBaseProps}
@@ -379,9 +431,9 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
               {...compareAfterBaseProps}
               uploadChunkMetadata={uploadChunkMetadata}
               downloadChunkMetadata={downloadChunkMetadata}
-              updateSettings={noopUpdateSettings}
+              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.NETWORKING, validateSetting)}
               isExpanded={true}
-              validationErrors={[]}
+              validationErrors={networkingProps.validationErrors}
             />
           }
         />
@@ -405,11 +457,17 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
           sectionName={SettingSectionName.SECURITY}
           expanded={securityProps.isExpanded}
           onHeaderClick={expandSettingSection}
+          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.SECURITY) : undefined}
           beforeContent={
             <SecuritySettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
           }
           afterContent={
-            <SecuritySettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+            <SecuritySettings
+              {...compareAfterBaseProps}
+              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.SECURITY, validateSetting)}
+              isExpanded={true}
+              validationErrors={securityProps.validationErrors}
+            />
           }
         />
       ) : (
@@ -425,11 +483,17 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
           sectionName={SettingSectionName.TRACKING}
           expanded={trackingProps.isExpanded}
           onHeaderClick={expandSettingSection}
+          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.TRACKING) : undefined}
           beforeContent={
             <TrackingSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
           }
           afterContent={
-            <TrackingSettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+            <TrackingSettings
+              {...compareAfterBaseProps}
+              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.TRACKING, validateSetting)}
+              isExpanded={true}
+              validationErrors={trackingProps.validationErrors}
+            />
           }
         />
       ) : (

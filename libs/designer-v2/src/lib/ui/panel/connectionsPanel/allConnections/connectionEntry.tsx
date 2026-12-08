@@ -1,5 +1,5 @@
 import { useConnectionById } from '../../../../core/queries/connections';
-import { useConnectionReferenceCompareData, useIsCompareView } from '../../../../core/state/compare';
+import { useCompareLabels, useConnectionReferenceCompareData, useIsCompareView } from '../../../../core/state/compare';
 import { useMonitoringView, useReadOnly } from '../../../../core/state/designerOptions/designerOptionsSelectors';
 import type { ConnectionReference } from '../../../../common/models/workflow';
 import { openPanel } from '../../../../core/state/panel/panelSlice';
@@ -120,7 +120,7 @@ export const ConnectionEntry = ({
   const compareData = useConnectionReferenceCompareData(refId);
   const compareStatus = isCompareView ? compareData?.status : undefined;
   const isCompareChanged = compareStatus !== undefined && compareStatus !== 'unchanged';
-  const readOnly = isReadOnly || isMonitoringView || isCompareView;
+  const readOnly = isReadOnly || isMonitoringView || compareStatus === 'removed';
   const styles = useConnectionContainerStyles();
   const compareStyles = useConnectionCompareStyles();
   const runtime = runtimeNodeIds.length > 0;
@@ -174,16 +174,23 @@ export const ConnectionEntry = ({
     id: 'elDTa6',
     description: 'Status for a connection selected at runtime by an expression',
   });
-  const beforeLabel = intl.formatMessage({
-    defaultMessage: 'Before (Production)',
-    id: 'zDIC6L',
-    description: 'Label for the production connection value in compare view',
-  });
-  const afterLabel = intl.formatMessage({
-    defaultMessage: 'After (Draft)',
-    id: 'gwdYLG',
-    description: 'Label for the draft connection value in compare view',
-  });
+  const { beforeLabel: compareBeforeLabel, afterLabel: compareAfterLabel } = useCompareLabels();
+  const beforeLabel = intl.formatMessage(
+    {
+      defaultMessage: 'Before ({beforeLabel})',
+      id: 'ALVV2m',
+      description: 'Label for the baseline connection value in compare view',
+    },
+    { beforeLabel: compareBeforeLabel }
+  );
+  const afterLabel = intl.formatMessage(
+    {
+      defaultMessage: 'After ({afterLabel})',
+      id: 'tj/mZB',
+      description: 'Label for the target connection value in compare view',
+    },
+    { afterLabel: compareAfterLabel }
+  );
   const emptyValueText = intl.formatMessage({
     defaultMessage: '(none)',
     id: 'GMtJqn',

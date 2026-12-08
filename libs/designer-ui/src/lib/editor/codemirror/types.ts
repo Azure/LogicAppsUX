@@ -10,6 +10,7 @@ export interface CodeMirrorEditorProps {
   value?: string;
   originalValue?: string;
   showMerge?: boolean;
+  mergeMode?: 'side-by-side' | 'unified';
   language?: string;
   height?: string;
   width?: string;

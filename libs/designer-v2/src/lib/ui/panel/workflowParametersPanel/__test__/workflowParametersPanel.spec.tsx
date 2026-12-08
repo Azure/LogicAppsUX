@@ -2,17 +2,20 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import renderer from 'react-test-renderer';
 import { WorkflowParametersPanel } from '../workflowParametersPanel';
 import { useReadOnly, useLegacyWorkflowParameters } from '../../../../core/state/designerOptions/designerOptionsSelectors';
-import { useIsCompareView, useWorkflowParameterCompareMap } from '../../../../core/state/compare';
+import { useCompareLabels, useIsCompareEditable, useIsCompareView, useWorkflowParameterCompareMap } from '../../../../core/state/compare';
 import {
   useWorkflowParameters,
   useWorkflowParameterValidationErrors,
 } from '../../../../core/state/workflowparameters/workflowparametersselector';
 import { addParameter, updateParameter } from '../../../../core/state/workflowparameters/workflowparametersSlice';
 import { deleteWorkflowParameter } from '../../../../core/actions/bjsworkflow/delete';
+import { revertCompareWorkflowParameter } from '../../../../core/actions/bjsworkflow/compareRevert';
 import type { PanelLocation } from '@microsoft/designer-ui';
 
 // Mock selectors
 vi.mock('../../../../core/state/compare', () => ({
+  useCompareLabels: vi.fn(),
+  useIsCompareEditable: vi.fn(),
   useIsCompareView: vi.fn(),
   useWorkflowParameterCompareMap: vi.fn(),
 }));
@@ -35,6 +38,10 @@ vi.mock('../../../../core/state/workflowparameters/workflowparametersSlice', () 
 
 vi.mock('../../../../core/actions/bjsworkflow/delete', () => ({
   deleteWorkflowParameter: vi.fn((id: string) => ({ type: 'deleteWorkflowParameter', payload: id })),
+}));
+
+vi.mock('../../../../core/actions/bjsworkflow/compareRevert', () => ({
+  revertCompareWorkflowParameter: vi.fn((payload: unknown) => ({ type: 'compare/revertWorkflowParameter', payload })),
 }));
 
 // Mock dispatch
@@ -67,6 +74,8 @@ describe('WorkflowParametersPanel', () => {
     vi.clearAllMocks();
     capturedProps = {};
     (useIsCompareView as Mock).mockReturnValue(false);
+    (useIsCompareEditable as Mock).mockReturnValue(false);
+    (useCompareLabels as Mock).mockReturnValue({ beforeLabel: 'Production', afterLabel: 'Draft' });
     (useWorkflowParameterCompareMap as Mock).mockReturnValue({});
     (useReadOnly as Mock).mockReturnValue(false);
     (useLegacyWorkflowParameters as Mock).mockReturnValue(false);
@@ -157,8 +166,9 @@ describe('WorkflowParametersPanel', () => {
     expect(mockDispatch).toHaveBeenCalledWith({ type: 'workflowParameters/updateParameter', payload: updateEvent });
   });
 
-  it('attaches compareDiff, forces read-only, filters $connections, and orders changed parameters first in compare view', () => {
+  it('attaches compareDiff, allows draft editing with revert when writable, filters $connections, and orders changed parameters first in compare view', () => {
     (useIsCompareView as Mock).mockReturnValue(true);
+    (useIsCompareEditable as Mock).mockReturnValue(true);
     (useWorkflowParameters as Mock).mockReturnValue({
       $connections: { name: '$connections', type: 'Object', value: '{}' },
       env: { name: 'env', type: 'String', value: 'prod' },
@@ -173,11 +183,31 @@ describe('WorkflowParametersPanel', () => {
 
     renderer.create(<WorkflowParametersPanel {...defaultProps} />);
 
-    expect(capturedProps.isReadOnly).toBe(true);
+    expect(capturedProps.isReadOnly).toBe(false);
+    expect(capturedProps.compareLabels).toEqual({ beforeLabel: 'Production', afterLabel: 'Draft' });
     expect(capturedProps.parameters.map((p: any) => p.id)).toEqual(['discount', 'threshold', 'env']);
     expect(capturedProps.parameters[1].compareDiff).toEqual({
       status: 'modified',
       before: { type: 'Int', value: '100', defaultValue: undefined, description: undefined },
     });
+    expect(capturedProps.onRevertParameter).toBeTypeOf('function');
+
+    capturedProps.onRevertParameter({ id: 'threshold', field: 'value' });
+    expect(revertCompareWorkflowParameter).toHaveBeenCalledWith({ parameterId: 'threshold', field: 'value' });
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'compare/revertWorkflowParameter',
+      payload: { parameterId: 'threshold', field: 'value' },
+    });
+  });
+
+  it('respects host readOnly and omits onRevertParameter in read-only compare view', () => {
+    (useIsCompareView as Mock).mockReturnValue(true);
+    (useIsCompareEditable as Mock).mockReturnValue(false);
+    (useReadOnly as Mock).mockReturnValue(true);
+
+    renderer.create(<WorkflowParametersPanel {...defaultProps} />);
+
+    expect(capturedProps.isReadOnly).toBe(true);
+    expect(capturedProps.onRevertParameter).toBeUndefined();
   });
 });

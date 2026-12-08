@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { IntlProvider } from 'react-intl';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkflowParameter } from '../workflowparameter';
 
 describe('WorkflowParameter compare view', () => {
@@ -43,6 +43,36 @@ describe('WorkflowParameter compare view', () => {
     expect(screen.getByTestId('workflow-parameter-after-approvalThreshold-value')).toHaveTextContent('250');
     expect(screen.getByTestId('workflow-parameter-before-approvalThreshold-description')).toHaveTextContent('manager approval');
     expect(screen.getByTestId('workflow-parameter-after-approvalThreshold-description')).toHaveTextContent('director approval');
+  });
+
+  it('uses custom compareLabels in Before/After labels when provided', () => {
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <IntlProvider locale="en">
+          <WorkflowParameter
+            isReadOnly={true}
+            isNewlyAdded={false}
+            compareLabels={{ beforeLabel: 'v1.0', afterLabel: 'v2.0' }}
+            definition={{
+              id: 'approvalThreshold',
+              name: 'approvalThreshold',
+              type: 'Int',
+              value: '250',
+              compareDiff: {
+                status: 'modified',
+                before: {
+                  type: 'Int',
+                  value: '100',
+                },
+              },
+            }}
+          />
+        </IntlProvider>
+      </FluentProvider>
+    );
+
+    expect(screen.getByTestId('workflow-parameter-before-approvalThreshold-value')).toHaveTextContent('Before (v1.0)');
+    expect(screen.getByTestId('workflow-parameter-after-approvalThreshold-value')).toHaveTextContent('After (v2.0)');
   });
 
   it('renders Added, Removed, and dimmed Unchanged compare states', () => {
@@ -87,5 +117,74 @@ describe('WorkflowParameter compare view', () => {
     expect(screen.getByTestId('workflow-parameter-compare-badge-legacyApiVersion')).toHaveTextContent('Removed');
     expect(screen.queryByTestId('workflow-parameter-compare-badge-environmentName')).not.toBeInTheDocument();
     expect(container.querySelector('[data-compare-status="unchanged"]')).not.toBeNull();
+  });
+
+  it('supports editable After fields and item/field Revert buttons in editable compare mode', () => {
+    const onRevert = vi.fn();
+    const onChange = vi.fn();
+
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <IntlProvider locale="en">
+          <WorkflowParameter
+            isReadOnly={false}
+            isNewlyAdded={false}
+            onChange={onChange}
+            onRevert={onRevert}
+            definition={{
+              id: 'approvalThreshold',
+              name: 'approvalThreshold',
+              type: 'Int',
+              value: '250',
+              compareDiff: {
+                status: 'modified',
+                before: {
+                  type: 'Int',
+                  value: '100',
+                },
+              },
+            }}
+          />
+          <WorkflowParameter
+            isReadOnly={false}
+            isNewlyAdded={false}
+            onRevert={onRevert}
+            definition={{
+              id: 'legacyApiVersion',
+              name: 'legacyApiVersion',
+              type: 'String',
+              value: 'v1',
+              compareDiff: {
+                status: 'removed',
+                before: {
+                  type: 'String',
+                  value: 'v1',
+                },
+              },
+            }}
+          />
+        </IntlProvider>
+      </FluentProvider>
+    );
+
+    // Item-level Revert on modified parameter
+    fireEvent.click(screen.getByTestId('workflow-parameter-compare-revert-approvalThreshold'));
+    expect(onRevert).toHaveBeenCalledWith({ id: 'approvalThreshold' });
+
+    // Field-level Revert on modified Value field
+    fireEvent.click(screen.getByTestId('workflow-parameter-revert-approvalThreshold-value'));
+    expect(onRevert).toHaveBeenCalledWith({ id: 'approvalThreshold', field: 'value' });
+
+    // Editable After input on modified parameter
+    const afterBlock = screen.getByTestId('workflow-parameter-after-approvalThreshold-value');
+    const afterInput = afterBlock.querySelector('input') as HTMLInputElement;
+    expect(afterInput).not.toBeNull();
+    expect(afterInput.disabled).toBe(false);
+    fireEvent.change(afterInput, { target: { value: '500' } });
+    expect(onChange).toHaveBeenCalled();
+
+    // Removed parameter keeps its fields read-only while offering item-level Revert
+    fireEvent.click(screen.getByTestId('workflow-parameter-compare-revert-legacyApiVersion'));
+    expect(onRevert).toHaveBeenCalledWith({ id: 'legacyApiVersion' });
   });
 });

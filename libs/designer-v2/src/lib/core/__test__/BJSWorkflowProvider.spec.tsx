@@ -7,9 +7,32 @@ import type { Workflow } from '../../common/models/workflow';
 const mockDispatch = vi.fn();
 let mockHasMultipleTriggers = false;
 let mockReadOnly = false;
+let mockIsCompareEditable = false;
+let mockNodesInitialized = false;
+let mockSelectorState: any = {
+  workflow: { changeCount: 0, operations: {}, idReplacements: {} },
+  operations: { inputParameters: {}, settings: {}, staticResults: {} },
+  workflowParameters: { changeCount: 0 },
+  notes: { notes: {} },
+  connections: { connectionsMapping: {}, connectionReferences: {} },
+  customCode: { files: {} },
+};
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
+  useSelector: (selector: (state: any) => any) => selector(mockSelectorState),
+}));
+
+vi.mock('../actions/bjsworkflow/compareRevert', () => ({
+  recomputeCompareDiff: vi.fn(() => ({ type: 'compare/recomputeDiff' })),
+}));
+
+vi.mock('../state/compare/compareSelectors', () => ({
+  useIsCompareEditable: () => mockIsCompareEditable,
+}));
+
+vi.mock('../state/operation/operationSelector', () => ({
+  useNodesInitialized: () => mockNodesInitialized,
 }));
 
 vi.mock('../parsers/ParseReduxAction', () => ({
@@ -41,6 +64,7 @@ vi.mock('../state/workflow/workflowSlice', () => ({
 
 vi.mock('../state/global', () => ({
   resetWorkflowState: vi.fn(() => ({ type: 'resetWorkflowState' })),
+  resetNodesLoadStatus: vi.fn(() => ({ type: 'resetNodesLoadStatus' })),
 }));
 
 vi.mock('../utils/workflow', () => ({
@@ -103,6 +127,16 @@ describe('BJSWorkflowProvider', () => {
     vi.clearAllMocks();
     mockHasMultipleTriggers = false;
     mockReadOnly = false;
+    mockIsCompareEditable = false;
+    mockNodesInitialized = false;
+    mockSelectorState = {
+      workflow: { changeCount: 0, operations: {}, idReplacements: {} },
+      operations: { inputParameters: {}, settings: {}, staticResults: {} },
+      workflowParameters: { changeCount: 0 },
+      notes: { notes: {} },
+      connections: { connectionsMapping: {}, connectionReferences: {} },
+      customCode: { files: {} },
+    };
     mockRunDeepCompareEffect = true;
     mockUseRealCompareEffect = false;
     mockIsMonitoringView = false;
@@ -286,5 +320,55 @@ describe('BJSWorkflowProvider', () => {
     expect(dispatchedActionTypes).not.toContain('setHasUnsupportedMultipleTriggers');
     expect(dispatchedActionTypes).not.toContain('resetWorkflowState');
     expect(initializeGraphState).not.toHaveBeenCalled();
+  });
+
+  it('dispatches recomputeCompareDiff when operations.inputParameters or operations.settings change without workflow.changeCount changing', () => {
+    vi.useFakeTimers();
+    try {
+      mockIsCompareEditable = true;
+      mockNodesInitialized = true;
+      const wf: Workflow = { definition: { triggers: { trigger1: {} }, actions: {} }, connectionReferences: {} };
+
+      const { rerender } = renderProvider(wf);
+      vi.clearAllMocks();
+
+      // Simulate an inputParameters edit that does not increment workflow.changeCount
+      mockSelectorState = {
+        ...mockSelectorState,
+        operations: {
+          ...mockSelectorState.operations,
+          inputParameters: { Step_A: { parameterGroups: {} } },
+        },
+      };
+      rerender(
+        <BJSWorkflowProvider workflow={wf as any}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      );
+
+      vi.advanceTimersByTime(150);
+      expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('compare/recomputeDiff');
+
+      vi.clearAllMocks();
+
+      // Simulate a settings edit that does not increment workflow.changeCount
+      mockSelectorState = {
+        ...mockSelectorState,
+        operations: {
+          ...mockSelectorState.operations,
+          settings: { Step_A: { timeout: { isSupported: true, value: 'PT2M' } } },
+        },
+      };
+      rerender(
+        <BJSWorkflowProvider workflow={wf as any}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      );
+
+      vi.advanceTimersByTime(150);
+      expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('compare/recomputeDiff');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

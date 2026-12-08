@@ -176,6 +176,8 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
   const readOnly = useReadOnly();
+  const compareStatus = useNodeCompareStatus(scopeId);
+  const effectiveReadOnly = readOnly || compareStatus === 'removed';
   const isMonitoringView = useMonitoringView();
 
   const metadata = useNodeMetadata(scopeId);
@@ -378,12 +380,12 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
         isScope: true,
         isAgent: isAgent,
       },
-      canDrag: !readOnly,
+      canDrag: !effectiveReadOnly,
       collect: (monitor) => ({
         isDragging: monitor.isDragging(),
       }),
     }),
-    [readOnly, metadata]
+    [effectiveReadOnly, metadata]
   );
 
   const nodeClick = useCallback(
@@ -613,7 +615,6 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
   }, [dispatch, graphCollapsed, loopRepetition, metadata, presentation.family, runData, scopeId, shared]);
 
   const nodeIndex = useNodeIndex(id);
-  const compareStatus = useNodeCompareStatus(scopeId);
 
   if (!node) {
     return null;
@@ -676,10 +677,10 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
             isPinned={isPinned}
             runData={scopedRunData}
             compareStatus={compareStatus}
-            readOnly={readOnly}
+            readOnly={effectiveReadOnly}
             onContextMenu={onContextMenu}
             onClick={nodeClick}
-            onDeleteClick={deleteClick}
+            onDeleteClick={effectiveReadOnly ? undefined : deleteClick}
             onCopyClick={shared ? copyClick : undefined}
             setFocus={shouldFocus}
             nodeIndex={nodeIndex}
@@ -725,7 +726,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
         </p>
       ) : null}
       {showEmptyGraphComponents ? (
-        readOnly ? (
+        effectiveReadOnly ? (
           <p className="no-actions-text">{intlText.noActions}</p>
         ) : (
           <div className={'edge-drop-zone-container'} style={shared && handleAxis === 'horizontal' ? horizontalTerminalStyle : undefined}>

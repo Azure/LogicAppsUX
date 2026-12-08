@@ -1,0 +1,662 @@
+import type { Workflow, WorkflowParameter } from '../../../common/models/workflow';
+import type { WorkflowNode } from '../../parsers/models/workflowNode';
+import { Deserialize as BJSDeserialize } from '../../parsers/BJSWorkflow/BJSDeserializer';
+import { buildConnectionReferencesFromConnectionsParameter, initializeGraphState } from '../../parsers/ParseReduxAction';
+import {
+  bumpCompareRevertVersion,
+  mergeCompareBaselineData,
+  restoreCompareRemovedConnectionReference,
+  restoreCompareRemovedNodes,
+  restoreCompareRemovedWorkflowParameter,
+  updateCompareDiff,
+} from '../../state/compare/compareSlice';
+import { initializeConnectionReferences } from '../../state/connection/connectionSlice';
+import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
+import type { WorkflowKind } from '../../state/workflow/workflowInterfaces';
+import { replaceOperationDefinition, setIsWorkflowDirty } from '../../state/workflow/workflowSlice';
+import { replaceParameter, type WorkflowParameterDefinition } from '../../state/workflowparameters/workflowparametersSlice';
+import type { AppDispatch, RootState } from '../../store';
+import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../utils/compare';
+import { getCustomCodeFilesWithData } from '../../utils/parameters/helper';
+import { deleteGraphNode, deleteOperation, deleteWorkflowParameter } from './delete';
+import { updateAllUpstreamNodes } from './initialize';
+import { deserializeCompareBaselineMetadata } from './operationdeserializer';
+import { getWorkflowParameters, serializeOperation, serializeWorkflow } from './serializer';
+import { updateNodeFromCodeView } from './updateNodeFromCodeView';
+import {
+  clone,
+  filterRecord,
+  getRecordEntry,
+  isNullOrEmpty,
+  removeIdTag,
+  WORKFLOW_NODE_TYPES,
+  type ConnectionReference,
+  type LogicAppsV2,
+} from '@microsoft/logic-apps-shared';
+import { createAsyncThunk } from '@reduxjs/toolkit';
+
+interface FoundOperationLocation {
+  operation: LogicAppsV2.OperationDefinition;
+  isTrigger: boolean;
+  siblingActions?: Record<string, LogicAppsV2.ActionDefinition>;
+}
+
+const searchActionsRecursive = (
+  actions: Record<string, LogicAppsV2.ActionDefinition> | undefined,
+  targetId: string
+): FoundOperationLocation | undefined => {
+  if (!actions) {
+    return undefined;
+  }
+
+  for (const [id, action] of Object.entries(actions)) {
+    if (id === targetId) {
+      return { operation: action, isTrigger: false, siblingActions: actions };
+    }
+
+    const scopeAction = action as LogicAppsV2.ScopeAction & {
+      else?: { actions?: Record<string, LogicAppsV2.ActionDefinition> };
+      cases?: Record<string, { actions?: Record<string, LogicAppsV2.ActionDefinition> }>;
+      default?: { actions?: Record<string, LogicAppsV2.ActionDefinition> };
+      tools?: Record<string, { actions?: Record<string, LogicAppsV2.ActionDefinition> }>;
+    };
+
+    const inActions = searchActionsRecursive(scopeAction.actions, targetId);
+    if (inActions) {
+      return inActions;
+    }
+
+    const inElse = searchActionsRecursive(scopeAction.else?.actions, targetId);
+    if (inElse) {
+      return inElse;
+    }
+
+    if (scopeAction.cases) {
+      for (const caseDef of Object.values(scopeAction.cases)) {
+        const inCase = searchActionsRecursive(caseDef?.actions, targetId);
+        if (inCase) {
+          return inCase;
+        }
+      }
+    }
+
+    const inDefault = searchActionsRecursive(scopeAction.default?.actions, targetId);
+    if (inDefault) {
+      return inDefault;
+    }
+
+    if (scopeAction.tools) {
+      for (const toolDef of Object.values(scopeAction.tools)) {
+        const inTool = searchActionsRecursive(toolDef?.actions, targetId);
+        if (inTool) {
+          return inTool;
+        }
+      }
+    }
+  }
+
+  return undefined;
+};
+
+export const findOperationInDefinition = (
+  definition: LogicAppsV2.WorkflowDefinition | undefined,
+  nodeId: string
+): FoundOperationLocation | undefined => {
+  if (!definition) {
+    return undefined;
+  }
+  const cleanId = removeIdTag(nodeId);
+  if (definition.triggers?.[cleanId]) {
+    return { operation: definition.triggers[cleanId], isTrigger: true };
+  }
+  return searchActionsRecursive(definition.actions, cleanId);
+};
+
+/**
+ * Resolves a baseline `runAfter` map so every predecessor points to a live (non-removed)
+ * action in the draft. If a baseline predecessor is still removed, walks up its baseline
+ * `runAfter` ancestors until live draft actions are found.
+ */
+export const resolveLiveRunAfter = (
+  baselineRunAfter: LogicAppsV2.RunAfter | undefined,
+  siblingBaselineActions: Record<string, LogicAppsV2.ActionDefinition> | undefined,
+  removedNodeIds: Set<string>,
+  liveNodeIds: Set<string>
+): LogicAppsV2.RunAfter => {
+  if (!baselineRunAfter) {
+    return {};
+  }
+
+  const resolved: LogicAppsV2.RunAfter = {};
+  const visited = new Set<string>();
+
+  const walk = (predId: string, statuses: string[]) => {
+    if (visited.has(predId)) {
+      return;
+    }
+    visited.add(predId);
+
+    if (liveNodeIds.has(predId) && !removedNodeIds.has(predId)) {
+      resolved[predId] = statuses;
+      return;
+    }
+
+    const predBaseline = siblingBaselineActions?.[predId];
+    if (predBaseline?.runAfter) {
+      for (const [ancestorId, ancestorStatuses] of Object.entries(predBaseline.runAfter)) {
+        walk(ancestorId, statuses.length > 0 ? statuses : ancestorStatuses);
+      }
+    }
+  };
+
+  for (const [predId, statuses] of Object.entries(baselineRunAfter)) {
+    walk(predId, statuses);
+  }
+
+  return resolved;
+};
+
+const getConnectionRefNameFromOperation = (operation: LogicAppsV2.OperationDefinition | undefined): string | undefined => {
+  const inputs = (operation as any)?.inputs;
+  return (
+    inputs?.host?.connection?.referenceName ??
+    inputs?.host?.connectionReferenceName ??
+    inputs?.connectionReference?.connectionName ??
+    inputs?.connection?.referenceName
+  );
+};
+
+const collectSubtreeNodeIds = (node: WorkflowNode | undefined, acc: string[] = []): string[] => {
+  if (!node) {
+    return acc;
+  }
+  acc.push(node.id);
+  for (const child of node.children ?? []) {
+    collectSubtreeNodeIds(child, acc);
+  }
+  return acc;
+};
+
+const extractLiveDraftNonWorkflowData = (rootState: RootState) => {
+  const compare = rootState.compare;
+  const removedNoteIds = new Set(
+    Object.entries(compare.notes)
+      .filter(([, data]) => data.status === 'removed')
+      .map(([id]) => id)
+  );
+  const removedParamKeys = new Set(
+    Object.entries(compare.workflowParameters)
+      .filter(([, data]) => data.status === 'removed')
+      .map(([key]) => key)
+  );
+  const removedConnKeys = new Set(
+    Object.entries(compare.connectionReferences)
+      .filter(([, data]) => data.status === 'removed')
+      .map(([key]) => key)
+  );
+  const removedNodeIds = new Set(
+    Object.entries(compare.nodes)
+      .filter(([, data]) => data.status === 'removed')
+      .map(([id]) => id)
+  );
+
+  const liveMappedConnKeys = new Set<string>();
+  for (const [nodeId, mapping] of Object.entries(rootState.connections.connectionsMapping ?? {})) {
+    if (!removedNodeIds.has(nodeId) && typeof mapping === 'string' && mapping) {
+      liveMappedConnKeys.add(mapping);
+    }
+  }
+
+  const draftNotes = filterRecord(rootState.notes.notes, (id, note) => !removedNoteIds.has(id) && !isNullOrEmpty(note?.content));
+
+  const draftParameters =
+    getWorkflowParameters(
+      filterRecord(
+        rootState.workflowParameters.definitions,
+        (key, def) => key !== '' && !removedParamKeys.has(key) && (!def?.name || !removedParamKeys.has(def.name))
+      )
+    ) ?? {};
+
+  const draftConnectionReferences = filterRecord(
+    rootState.connections.connectionReferences,
+    (key) => !removedConnKeys.has(key) || liveMappedConnKeys.has(key)
+  );
+
+  return { draftNotes, draftParameters, draftConnectionReferences };
+};
+
+const getBaselineConnectionReferences = (baselineWorkflow: Workflow): Record<string, ConnectionReference> => ({
+  ...(baselineWorkflow.connectionReferences ?? {}),
+  ...(Object.keys(baselineWorkflow.connectionReferences ?? {}).length === 0
+    ? buildConnectionReferencesFromConnectionsParameter(baselineWorkflow.parameters?.['$connections']?.value)
+    : {}),
+});
+
+/**
+ * Recomputes the compare diff against the stored baseline workflow using the live edited draft state.
+ * Preserves existing panel selection and editor focus for in-place edits; re-merges the graph only
+ * when a baseline node was freshly deleted from the draft canvas so it appears as a Removed ghost.
+ */
+export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', async (_, { getState, dispatch }) => {
+  const rootState = getState() as RootState;
+  const compare = rootState.compare;
+  if (!compare?.isCompareView || !compare.baselineWorkflow) {
+    return;
+  }
+
+  const baselineWorkflow = compare.baselineWorkflow;
+  const currentDraft = await serializeWorkflow(rootState, {
+    skipValidation: true,
+    ignoreNonCriticalErrors: true,
+  });
+
+  const draftDeserialized = BJSDeserialize(currentDraft.definition, null, false, currentDraft.kind);
+  const prodDeserialized = BJSDeserialize(baselineWorkflow.definition, null, false, baselineWorkflow.kind ?? currentDraft.kind);
+  const { diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
+
+  const { draftNotes, draftParameters, draftConnectionReferences } = extractLiveDraftNonWorkflowData(rootState);
+  const prodConnectionReferences = getBaselineConnectionReferences(baselineWorkflow);
+
+  const nonWorkflowDiff = diffNonWorkflowData({
+    draftNotes,
+    prodNotes: baselineWorkflow.notes,
+    draftParameters,
+    prodParameters: baselineWorkflow.parameters,
+    draftConnectionReferences,
+    prodConnectionReferences,
+  });
+
+  // Check if the user manually deleted a baseline node from the draft canvas — if so, it's now
+  // missing from `workflow.operations` and we need to re-merge so it appears as a Removed ghost node.
+  const latestState = getState() as RootState;
+  const hasMissingRemovedNode = Object.values(diff.nodes).some(
+    (node) => node.status === 'removed' && !getRecordEntry(latestState.workflow.operations, node.nodeId)
+  );
+
+  if (hasMissingRemovedNode) {
+    const mergedDraftForReload: Workflow = {
+      ...currentDraft,
+      notes: draftNotes,
+      parameters: draftParameters,
+      connectionReferences: draftConnectionReferences,
+    };
+    await (dispatch as AppDispatch)(
+      initializeGraphState({
+        workflowDefinition: mergedDraftForReload,
+        runInstance: null,
+        compareWorkflow: baselineWorkflow,
+        compareLabels: latestState.compare.labels,
+      })
+    );
+    dispatch(setIsWorkflowDirty(true));
+    return;
+  }
+
+  // Lazily hydrate baseline input parameters / settings for any node that transitioned into
+  // 'modified' without pre-populated baseline metadata (e.g. originally unchanged nodes whose
+  // baseline wasn't captured during initialization).
+  const latestCompare = latestState.compare;
+  const missingBaselineNodeIds = new Set<string>();
+  for (const nodeDiff of Object.values(diff.nodes)) {
+    if (nodeDiff.status !== 'modified') {
+      continue;
+    }
+    const hasBeforeInputs = Boolean(
+      getRecordEntry(latestCompare.beforeInputParameters, nodeDiff.nodeId) ??
+        getRecordEntry(latestCompare.beforeInputParameters, removeIdTag(nodeDiff.nodeId))
+    );
+    const hasBeforeSettings = Boolean(
+      getRecordEntry(latestCompare.beforeSettings, nodeDiff.nodeId) ??
+        getRecordEntry(latestCompare.beforeSettings, removeIdTag(nodeDiff.nodeId))
+    );
+    if (!hasBeforeInputs || !hasBeforeSettings) {
+      missingBaselineNodeIds.add(nodeDiff.nodeId);
+    }
+  }
+
+  if (missingBaselineNodeIds.size > 0) {
+    try {
+      const customCodeWithData = getCustomCodeFilesWithData(latestState.customCode);
+      const baselineRefs = {
+        ...prodConnectionReferences,
+        ...latestState.connections.connectionReferences,
+      };
+      const hydratedBaseline = await deserializeCompareBaselineMetadata(
+        prodDeserialized,
+        missingBaselineNodeIds,
+        baselineRefs,
+        baselineWorkflow.parameters ?? {},
+        customCodeWithData,
+        (baselineWorkflow.kind as WorkflowKind) ?? latestState.workflow.workflowKind
+      );
+      if (Object.keys(hydratedBaseline.beforeInputParameters).length > 0 || Object.keys(hydratedBaseline.beforeSettings).length > 0) {
+        dispatch(mergeCompareBaselineData(hydratedBaseline));
+      }
+    } catch {
+      // Best-effort lazy baseline hydration; still publish the updated diff below.
+    }
+  }
+
+  dispatch(updateCompareDiff({ diff, nonWorkflowDiff }));
+});
+
+const ensureBaselineConnectionRef = (
+  rootState: RootState,
+  baselineWorkflow: Workflow,
+  operation: LogicAppsV2.OperationDefinition | undefined,
+  dispatch: any
+) => {
+  const refName = getConnectionRefNameFromOperation(operation);
+  if (!refName) {
+    return;
+  }
+  const baselineRefs = getBaselineConnectionReferences(baselineWorkflow);
+  const baselineRef = baselineRefs[refName];
+  if (!baselineRef) {
+    return;
+  }
+  if (!rootState.connections.connectionReferences[refName]) {
+    dispatch(
+      initializeConnectionReferences({
+        ...rootState.connections.connectionReferences,
+        [refName]: clone(baselineRef),
+      })
+    );
+  }
+  if (rootState.compare.connectionReferences[refName]?.status === 'removed') {
+    dispatch(restoreCompareRemovedConnectionReference(refName));
+  }
+};
+
+/**
+ * Reverts a single node in editable Compare mode:
+ * - `added`: deletes the added node (or scope subtree) from the draft.
+ * - `modified`: restores the node's baseline definition (preserving live draft children for scopes).
+ * - `removed`: restores the ghost node (and any removed descendants) back into the draft and rewires `runAfter`.
+ */
+export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({ nodeId }: { nodeId: string }, { getState, dispatch }) => {
+  const rootState = getState() as RootState;
+  const { compare, designerOptions } = rootState;
+  if (!compare?.isCompareView || !compare.baselineWorkflow || designerOptions.readOnly || designerOptions.isMonitoringView) {
+    return;
+  }
+
+  const cleanId = removeIdTag(nodeId);
+  const nodeCompare = compare.nodes[nodeId] ?? compare.nodes[cleanId];
+  if (!nodeCompare || nodeCompare.status === 'unchanged') {
+    return;
+  }
+
+  const baselineWorkflow = compare.baselineWorkflow;
+
+  if (nodeCompare.status === 'added') {
+    const workflowNode = getWorkflowNodeFromGraphState(rootState.workflow, nodeId);
+    const isTrigger = getRecordEntry(rootState.workflow.nodesMetadata, nodeId)?.isTrigger ?? false;
+    if (workflowNode && (workflowNode.type === WORKFLOW_NODE_TYPES.GRAPH_NODE || workflowNode.type === WORKFLOW_NODE_TYPES.SUBGRAPH_NODE)) {
+      await dispatch(deleteGraphNode({ graphId: nodeId, graphNode: workflowNode, clearFocus: true }));
+    } else {
+      await dispatch(deleteOperation({ nodeId, isTrigger, clearFocus: true }));
+    }
+    dispatch(setIsWorkflowDirty(true));
+    await dispatch(recomputeCompareDiff());
+    return;
+  }
+
+  if (nodeCompare.status === 'modified') {
+    const found = findOperationInDefinition(baselineWorkflow.definition, cleanId);
+    if (!found) {
+      return;
+    }
+
+    const baselineOp = clone(found.operation) as any;
+
+    // For scopes/composite actions, preserve live draft child operations while reverting
+    // the scope's own properties (expression, foreach, limit, settings, description, runAfter).
+    const childKeys = ['actions', 'else', 'cases', 'default', 'tools'];
+    const hasScopeChildren = childKeys.some((key) => key in baselineOp);
+    if (hasScopeChildren) {
+      const currentSerialized = (await serializeOperation(rootState, nodeId, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      })) as any;
+      if (currentSerialized) {
+        for (const key of childKeys) {
+          if (key in currentSerialized) {
+            baselineOp[key] = currentSerialized[key];
+          } else {
+            delete baselineOp[key];
+          }
+        }
+      }
+    }
+
+    if (!found.isTrigger && 'runAfter' in baselineOp) {
+      const removedNodeIds = new Set(
+        Object.entries(compare.nodes)
+          .filter(([, data]) => data.status === 'removed')
+          .map(([id]) => id)
+      );
+      const liveNodeIds = new Set(Object.keys(rootState.workflow.operations).filter((id) => !removedNodeIds.has(id)));
+      baselineOp.runAfter = resolveLiveRunAfter(baselineOp.runAfter, found.siblingActions, removedNodeIds, liveNodeIds);
+    }
+
+    ensureBaselineConnectionRef(rootState, baselineWorkflow, baselineOp, dispatch);
+
+    await dispatch(updateNodeFromCodeView({ nodeId, serializedOperation: baselineOp }));
+    dispatch(setIsWorkflowDirty(true));
+    await dispatch(recomputeCompareDiff());
+    dispatch(bumpCompareRevertVersion());
+    return;
+  }
+
+  if (nodeCompare.status === 'removed') {
+    const found = findOperationInDefinition(baselineWorkflow.definition, cleanId);
+    if (!found) {
+      return;
+    }
+
+    const workflowNode = getWorkflowNodeFromGraphState(rootState.workflow, nodeId);
+    const subtreeIds = workflowNode ? collectSubtreeNodeIds(workflowNode) : [nodeId];
+    const removedSubtreeIds = subtreeIds.filter((id) => {
+      const data = compare.nodes[id] ?? compare.nodes[removeIdTag(id)];
+      return data?.status === 'removed';
+    });
+    const restoredIds = removedSubtreeIds.length > 0 ? removedSubtreeIds : [nodeId];
+
+    // Restore connection references for every restored node
+    for (const id of restoredIds) {
+      const opFound = findOperationInDefinition(baselineWorkflow.definition, id);
+      ensureBaselineConnectionRef(getState() as RootState, baselineWorkflow, opFound?.operation, dispatch);
+    }
+
+    // Mark restored nodes as no longer removed so serialization and runAfter resolution include them
+    dispatch(restoreCompareRemovedNodes(restoredIds));
+
+    const afterRestoreState = getState() as RootState;
+    const stillRemovedNodeIds = new Set(
+      Object.entries(afterRestoreState.compare.nodes)
+        .filter(([, data]) => data.status === 'removed')
+        .map(([id]) => id)
+    );
+    const liveNodeIds = new Set(Object.keys(afterRestoreState.workflow.operations).filter((id) => !stillRemovedNodeIds.has(id)));
+
+    // Update the restored node's own runAfter so it points cleanly to live draft predecessors
+    if (!found.isTrigger) {
+      const baselineOp = clone(found.operation) as LogicAppsV2.ActionDefinition;
+      const resolvedRunAfter = resolveLiveRunAfter(baselineOp.runAfter, found.siblingActions, stillRemovedNodeIds, liveNodeIds);
+      const existingOp = getRecordEntry(afterRestoreState.workflow.operations, nodeId) as LogicAppsV2.ActionDefinition | undefined;
+      if (existingOp) {
+        dispatch(
+          replaceOperationDefinition({
+            nodeId,
+            operationDefinition: {
+              ...existingOp,
+              runAfter: resolvedRunAfter,
+            },
+          })
+        );
+      }
+
+      // Rewire any live sibling actions that originally ran after `cleanId` in baseline
+      if (found.siblingActions) {
+        const restoredPredecessorIds = new Set(Object.keys(resolvedRunAfter));
+        for (const [siblingId, siblingBaseline] of Object.entries(found.siblingActions)) {
+          if (siblingId === cleanId || !liveNodeIds.has(siblingId) || stillRemovedNodeIds.has(siblingId)) {
+            continue;
+          }
+          const baselineStatuses = siblingBaseline.runAfter?.[cleanId];
+          if (!baselineStatuses) {
+            continue;
+          }
+          const currentSiblingOp = getRecordEntry((getState() as RootState).workflow.operations, siblingId) as
+            | LogicAppsV2.ActionDefinition
+            | undefined;
+          if (!currentSiblingOp) {
+            continue;
+          }
+          const updatedRunAfter: LogicAppsV2.RunAfter = { ...(currentSiblingOp.runAfter ?? {}) };
+          // Remove bypass predecessors that were only present because `cleanId` was removed
+          for (const bypassPred of restoredPredecessorIds) {
+            if (!siblingBaseline.runAfter?.[bypassPred]) {
+              delete updatedRunAfter[bypassPred];
+            }
+          }
+          updatedRunAfter[cleanId] = [...baselineStatuses];
+          dispatch(
+            replaceOperationDefinition({
+              nodeId: siblingId,
+              operationDefinition: {
+                ...currentSiblingOp,
+                runAfter: updatedRunAfter,
+              },
+            })
+          );
+        }
+      }
+    }
+
+    updateAllUpstreamNodes(getState() as RootState, dispatch);
+    dispatch(setIsWorkflowDirty(true));
+    await dispatch(recomputeCompareDiff());
+    dispatch(bumpCompareRevertVersion());
+  }
+});
+
+/**
+ * Reverts a modified node's `runAfter` configuration back to baseline (resolved to live draft nodes).
+ */
+export const revertCompareRunAfter = createAsyncThunk(
+  'compare/revertRunAfter',
+  async ({ nodeId }: { nodeId: string }, { getState, dispatch }) => {
+    const rootState = getState() as RootState;
+    const { compare, designerOptions } = rootState;
+    if (!compare?.isCompareView || !compare.baselineWorkflow || designerOptions.readOnly || designerOptions.isMonitoringView) {
+      return;
+    }
+
+    const found = findOperationInDefinition(compare.baselineWorkflow.definition, nodeId);
+    if (!found || found.isTrigger) {
+      return;
+    }
+
+    const existingOp = getRecordEntry(rootState.workflow.operations, nodeId) as LogicAppsV2.ActionDefinition | undefined;
+    if (!existingOp) {
+      return;
+    }
+
+    const removedNodeIds = new Set(
+      Object.entries(compare.nodes)
+        .filter(([, data]) => data.status === 'removed')
+        .map(([id]) => id)
+    );
+    const liveNodeIds = new Set(Object.keys(rootState.workflow.operations).filter((id) => !removedNodeIds.has(id)));
+    const resolvedRunAfter = resolveLiveRunAfter(
+      (found.operation as LogicAppsV2.ActionDefinition).runAfter,
+      found.siblingActions,
+      removedNodeIds,
+      liveNodeIds
+    );
+
+    dispatch(
+      replaceOperationDefinition({
+        nodeId,
+        operationDefinition: {
+          ...existingOp,
+          runAfter: resolvedRunAfter,
+        },
+      })
+    );
+    updateAllUpstreamNodes(getState() as RootState, dispatch);
+    dispatch(setIsWorkflowDirty(true));
+    await dispatch(recomputeCompareDiff());
+    dispatch(bumpCompareRevertVersion());
+  }
+);
+
+const formatParameterValueForStore = (param: WorkflowParameter | undefined, field: 'value' | 'defaultValue'): string | undefined => {
+  const raw = param?.[field];
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  return typeof raw === 'string' ? raw : JSON.stringify(raw);
+};
+
+/**
+ * Reverts a workflow parameter (or a single modified field on a workflow parameter) back to baseline.
+ */
+export const revertCompareWorkflowParameter = createAsyncThunk(
+  'compare/revertWorkflowParameter',
+  async (
+    { parameterId, field }: { parameterId: string; field?: 'type' | 'value' | 'defaultValue' | 'description' },
+    { getState, dispatch }
+  ) => {
+    const rootState = getState() as RootState;
+    const { compare, designerOptions } = rootState;
+    if (!compare?.isCompareView || designerOptions.readOnly || designerOptions.isMonitoringView) {
+      return;
+    }
+
+    const currentDef = rootState.workflowParameters.definitions[parameterId];
+    const paramName = currentDef?.name || parameterId;
+    const compareData = compare.workflowParameters[paramName] ?? compare.workflowParameters[parameterId];
+    if (!compareData || compareData.status === 'unchanged') {
+      return;
+    }
+
+    if (compareData.status === 'added') {
+      await dispatch(deleteWorkflowParameter(parameterId));
+      await dispatch(recomputeCompareDiff());
+      return;
+    }
+
+    const beforeParam = compareData.before;
+    if (!beforeParam) {
+      return;
+    }
+
+    if (compareData.status === 'removed') {
+      dispatch(restoreCompareRemovedWorkflowParameter(paramName));
+    }
+
+    const nextDefinition: WorkflowParameterDefinition =
+      field && currentDef
+        ? {
+            ...currentDef,
+            ...(field === 'type' ? { type: beforeParam.type } : {}),
+            ...(field === 'value' ? { value: formatParameterValueForStore(beforeParam, 'value') } : {}),
+            ...(field === 'defaultValue' ? { defaultValue: formatParameterValueForStore(beforeParam, 'defaultValue') } : {}),
+            ...(field === 'description' ? { description: beforeParam.description } : {}),
+          }
+        : {
+            name: paramName,
+            isEditable: currentDef?.isEditable ?? true,
+            type: beforeParam.type,
+            ...(beforeParam.value !== undefined ? { value: formatParameterValueForStore(beforeParam, 'value') } : {}),
+            ...(beforeParam.defaultValue !== undefined ? { defaultValue: formatParameterValueForStore(beforeParam, 'defaultValue') } : {}),
+            ...(beforeParam.description !== undefined ? { description: beforeParam.description } : {}),
+          };
+
+    dispatch(replaceParameter({ id: parameterId, definition: nextDefinition }));
+    await dispatch(recomputeCompareDiff());
+  }
+);

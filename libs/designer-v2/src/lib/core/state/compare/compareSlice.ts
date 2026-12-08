@@ -1,3 +1,4 @@
+import type { Workflow } from '../../../common/models/workflow';
 import type { Settings } from '../../actions/bjsworkflow/settings';
 import { resetWorkflowState } from '../global';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
@@ -14,8 +15,25 @@ import {
 } from '../../utils/compare';
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
+export interface CompareLabels {
+  beforeLabel?: string;
+  afterLabel?: string;
+}
+
+export interface ResolvedCompareLabels {
+  beforeLabel: string;
+  afterLabel: string;
+}
+
+export const DEFAULT_COMPARE_LABELS: ResolvedCompareLabels = {
+  beforeLabel: 'Production',
+  afterLabel: 'Draft',
+};
+
 export interface CompareState {
   isCompareView: boolean;
+  labels: ResolvedCompareLabels;
+  baselineWorkflow?: Workflow;
   nodes: Record<string, NodeCompareData>;
   edges: Record<string, EdgeCompareData>;
   summary: CompareSummary;
@@ -25,6 +43,8 @@ export interface CompareState {
   nonWorkflowCounts: NonWorkflowCompareDiff['counts'];
   beforeInputParameters: Record<string, NodeInputs>;
   beforeSettings: Record<string, Settings>;
+  /** Incremented after compare revert actions so uncontrolled editors remount with baseline values. */
+  revertVersion: number;
 }
 
 const emptySummary: CompareSummary = {
@@ -37,6 +57,8 @@ const emptySummary: CompareSummary = {
 
 export const initialCompareState: CompareState = {
   isCompareView: false,
+  labels: DEFAULT_COMPARE_LABELS,
+  baselineWorkflow: undefined,
   nodes: {},
   edges: {},
   summary: emptySummary,
@@ -46,6 +68,7 @@ export const initialCompareState: CompareState = {
   nonWorkflowCounts: emptyNonWorkflowCounts(),
   beforeInputParameters: {},
   beforeSettings: {},
+  revertVersion: 0,
 };
 
 export const compareSlice = createSlice({
@@ -54,9 +77,20 @@ export const compareSlice = createSlice({
   reducers: {
     setCompareState: (
       state,
-      action: PayloadAction<{ isCompareView: boolean; diff: CompareDiffResult; nonWorkflowDiff?: NonWorkflowCompareDiff }>
+      action: PayloadAction<{
+        isCompareView: boolean;
+        diff: CompareDiffResult;
+        nonWorkflowDiff?: NonWorkflowCompareDiff;
+        labels?: CompareLabels;
+        baselineWorkflow?: Workflow;
+      }>
     ) => {
       state.isCompareView = action.payload.isCompareView;
+      state.labels = {
+        beforeLabel: action.payload.labels?.beforeLabel?.trim() || DEFAULT_COMPARE_LABELS.beforeLabel,
+        afterLabel: action.payload.labels?.afterLabel?.trim() || DEFAULT_COMPARE_LABELS.afterLabel,
+      };
+      state.baselineWorkflow = action.payload.baselineWorkflow;
       state.nodes = action.payload.diff.nodes;
       state.edges = action.payload.diff.edges;
       state.summary = action.payload.diff.summary;
@@ -66,6 +100,69 @@ export const compareSlice = createSlice({
       state.nonWorkflowCounts = action.payload.nonWorkflowDiff?.counts ?? emptyNonWorkflowCounts();
       state.beforeInputParameters = {};
       state.beforeSettings = {};
+    },
+    updateCompareDiff: (
+      state,
+      action: PayloadAction<{
+        diff: CompareDiffResult;
+        nonWorkflowDiff?: NonWorkflowCompareDiff;
+      }>
+    ) => {
+      if (!state.isCompareView) {
+        return;
+      }
+      state.nodes = action.payload.diff.nodes;
+      state.edges = action.payload.diff.edges;
+      state.summary = action.payload.diff.summary;
+      if (action.payload.nonWorkflowDiff) {
+        state.notes = action.payload.nonWorkflowDiff.notes;
+        state.workflowParameters = action.payload.nonWorkflowDiff.workflowParameters;
+        state.connectionReferences = action.payload.nonWorkflowDiff.connectionReferences;
+        state.nonWorkflowCounts = action.payload.nonWorkflowDiff.counts;
+      }
+    },
+    restoreCompareRemovedNodes: (state, action: PayloadAction<string[]>) => {
+      for (const nodeId of action.payload) {
+        const existing = state.nodes[nodeId];
+        if (existing?.status === 'removed') {
+          state.nodes[nodeId] = {
+            ...existing,
+            status: 'unchanged',
+            after: existing.before,
+            propertyDiffs: [],
+          };
+        }
+      }
+    },
+    restoreCompareRemovedWorkflowParameter: (state, action: PayloadAction<string>) => {
+      const existing = state.workflowParameters[action.payload];
+      if (existing?.status === 'removed') {
+        state.workflowParameters[action.payload] = {
+          ...existing,
+          status: 'unchanged',
+          after: existing.before,
+        };
+      }
+    },
+    restoreCompareRemovedNote: (state, action: PayloadAction<string>) => {
+      const existing = state.notes[action.payload];
+      if (existing?.status === 'removed') {
+        state.notes[action.payload] = {
+          ...existing,
+          status: 'unchanged',
+          after: existing.before,
+        };
+      }
+    },
+    restoreCompareRemovedConnectionReference: (state, action: PayloadAction<string>) => {
+      const existing = state.connectionReferences[action.payload];
+      if (existing?.status === 'removed') {
+        state.connectionReferences[action.payload] = {
+          ...existing,
+          status: 'unchanged',
+          after: existing.before,
+        };
+      }
     },
     setCompareBaselineData: (
       state,
@@ -77,6 +174,32 @@ export const compareSlice = createSlice({
       state.beforeInputParameters = action.payload.beforeInputParameters;
       state.beforeSettings = action.payload.beforeSettings;
     },
+    mergeCompareBaselineData: (
+      state,
+      action: PayloadAction<{
+        beforeInputParameters?: Record<string, NodeInputs>;
+        beforeSettings?: Record<string, Settings>;
+      }>
+    ) => {
+      if (!state.isCompareView) {
+        return;
+      }
+      if (action.payload.beforeInputParameters) {
+        state.beforeInputParameters = {
+          ...state.beforeInputParameters,
+          ...action.payload.beforeInputParameters,
+        };
+      }
+      if (action.payload.beforeSettings) {
+        state.beforeSettings = {
+          ...state.beforeSettings,
+          ...action.payload.beforeSettings,
+        };
+      }
+    },
+    bumpCompareRevertVersion: (state) => {
+      state.revertVersion += 1;
+    },
     clearCompareState: () => initialCompareState,
   },
   extraReducers: (builder) => {
@@ -84,6 +207,17 @@ export const compareSlice = createSlice({
   },
 });
 
-export const { setCompareState, setCompareBaselineData, clearCompareState } = compareSlice.actions;
+export const {
+  setCompareState,
+  updateCompareDiff,
+  restoreCompareRemovedNodes,
+  restoreCompareRemovedWorkflowParameter,
+  restoreCompareRemovedNote,
+  restoreCompareRemovedConnectionReference,
+  setCompareBaselineData,
+  mergeCompareBaselineData,
+  bumpCompareRevertVersion,
+  clearCompareState,
+} = compareSlice.actions;
 
 export default compareSlice.reducer;

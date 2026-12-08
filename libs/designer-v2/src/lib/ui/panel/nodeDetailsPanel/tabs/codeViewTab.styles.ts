@@ -5,7 +5,10 @@ export const useCodeViewCompareStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     gap: '10px',
-    padding: '4px 0 16px',
+    height: '100%',
+    minHeight: 0,
+    boxSizing: 'border-box',
+    overflow: 'hidden',
   },
   header: {
     display: 'flex',
@@ -17,6 +20,7 @@ export const useCodeViewCompareStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground2,
+    flexShrink: 0,
   },
   headerAdded: {
     backgroundColor: tokens.colorStatusSuccessBackground1,
@@ -74,42 +78,11 @@ export const useCodeViewCompareStyles = makeStyles({
     color: tokens.colorStatusSuccessForeground1,
     fontWeight: tokens.fontWeightSemibold,
   },
-  diffContainer: {
-    borderRadius: tokens.borderRadiusMedium,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground1,
-    overflowX: 'auto',
-    fontFamily: tokens.fontFamilyMonospace,
-    fontSize: tokens.fontSizeBase200,
-    lineHeight: '1.5',
-  },
-  diffLine: {
+  peekContainer: {
+    flex: '1 1 0',
+    minHeight: 0,
+    overflow: 'hidden',
     display: 'flex',
-    gap: '8px',
-    padding: '1px 10px',
-    whiteSpace: 'pre',
-  },
-  diffLineAdded: {
-    backgroundColor: tokens.colorStatusSuccessBackground1,
-    color: tokens.colorNeutralForeground1,
-  },
-  diffLineRemoved: {
-    backgroundColor: tokens.colorStatusDangerBackground1,
-    color: tokens.colorNeutralForeground1,
-  },
-  diffLineUnchanged: {
-    color: tokens.colorNeutralForeground2,
-  },
-  diffPrefix: {
-    width: '12px',
-    flexShrink: 0,
-    userSelect: 'none',
-    fontWeight: '700',
-  },
-  diffPrefixAdded: {
-    color: tokens.colorStatusSuccessForeground1,
-  },
-  diffPrefixRemoved: {
-    color: tokens.colorStatusDangerForeground1,
+    flexDirection: 'column',
   },
 });

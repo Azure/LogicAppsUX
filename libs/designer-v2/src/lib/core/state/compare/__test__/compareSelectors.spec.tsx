@@ -7,16 +7,18 @@ import { getEdgeCompareKey } from '../../../utils/compare';
 import {
   useBeforeInputParameters,
   useBeforeSettings,
+  useCompareLabels,
   useCompareSummary,
   useEdgeCompareData,
   useEdgeCompareStatus,
   useIsCompareView,
   useNodeCompareData,
   useNodeCompareStatus,
+  useOrderedChangedNodeIds,
 } from '../compareSelectors';
 import { compareSlice, setCompareBaselineData, setCompareState } from '../compareSlice';
 
-const createWrapper = (isCompareView: boolean) => {
+const createWrapper = (isCompareView: boolean, labels?: { beforeLabel?: string; afterLabel?: string }) => {
   const store = configureStore({
     reducer: {
       compare: compareSlice.reducer,
@@ -27,6 +29,7 @@ const createWrapper = (isCompareView: boolean) => {
     store.dispatch(
       setCompareState({
         isCompareView: true,
+        labels,
         diff: {
           nodes: {
             Action_1: {
@@ -76,11 +79,20 @@ describe('compareSelectors', () => {
     expect(renderHook(() => useEdgeCompareStatus('Trigger', 'Action_1'), { wrapper }).result.current).toBeUndefined();
     expect(renderHook(() => useBeforeInputParameters('Action_1'), { wrapper }).result.current).toBeUndefined();
     expect(renderHook(() => useBeforeSettings('Action_1'), { wrapper }).result.current).toBeUndefined();
+    expect(renderHook(() => useOrderedChangedNodeIds(), { wrapper }).result.current).toEqual([]);
+    expect(renderHook(() => useCompareLabels(), { wrapper }).result.current).toEqual({
+      beforeLabel: 'Production',
+      afterLabel: 'Draft',
+    });
   });
 
-  it('resolves node and edge compare data including tagged graph node IDs', () => {
-    const wrapper = createWrapper(true);
+  it('resolves node and edge compare data including tagged graph node IDs and custom labels', () => {
+    const wrapper = createWrapper(true, { beforeLabel: 'v1.0', afterLabel: 'v2.0' });
     expect(renderHook(() => useIsCompareView(), { wrapper }).result.current).toBe(true);
+    expect(renderHook(() => useCompareLabels(), { wrapper }).result.current).toEqual({
+      beforeLabel: 'v1.0',
+      afterLabel: 'v2.0',
+    });
     expect(renderHook(() => useCompareSummary(), { wrapper }).result.current.modified).toBe(1);
     expect(renderHook(() => useNodeCompareData('Action_1'), { wrapper }).result.current?.status).toBe('modified');
     expect(renderHook(() => useNodeCompareStatus('Action_1-#scope'), { wrapper }).result.current).toBe('modified');
@@ -88,5 +100,6 @@ describe('compareSelectors', () => {
     expect(renderHook(() => useEdgeCompareStatus('Trigger-#scope', 'Action_1-#scope'), { wrapper }).result.current).toBe('added');
     expect(renderHook(() => useBeforeInputParameters('Action_1-#scope'), { wrapper }).result.current?.default).toBeDefined();
     expect(renderHook(() => useBeforeSettings('Action_1-#scope'), { wrapper }).result.current?.timeout?.value).toBe('PT2M');
+    expect(renderHook(() => useOrderedChangedNodeIds(), { wrapper }).result.current).toEqual(['Action_1']);
   });
 });

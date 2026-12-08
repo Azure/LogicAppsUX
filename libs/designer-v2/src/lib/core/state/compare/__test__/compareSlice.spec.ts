@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { compareSlice, clearCompareState, setCompareBaselineData, setCompareState } from '../compareSlice';
+import { compareSlice, clearCompareState, mergeCompareBaselineData, setCompareBaselineData, setCompareState } from '../compareSlice';
 import { getEdgeCompareKey } from '../../../utils/compare';
 
 describe('compareSlice', () => {
-  it('initializes with compare view disabled and empty diffs', () => {
+  it('initializes with compare view disabled, default labels, and empty diffs', () => {
     const state = compareSlice.reducer(undefined, { type: '@@INIT' });
     expect(state.isCompareView).toBe(false);
+    expect(state.labels).toEqual({ beforeLabel: 'Production', afterLabel: 'Draft' });
     expect(state.nodes).toEqual({});
     expect(state.edges).toEqual({});
     expect(state.summary).toEqual({
@@ -15,6 +16,37 @@ describe('compareSlice', () => {
       unchanged: 0,
       edgeChanges: 0,
     });
+  });
+
+  it('stores custom compareLabels with default fallback and resets them on clearCompareState', () => {
+    const emptyDiff = {
+      nodes: {},
+      edges: {},
+      summary: { added: 0, modified: 0, removed: 0, unchanged: 0, edgeChanges: 0 },
+    };
+
+    const custom = compareSlice.reducer(
+      undefined,
+      setCompareState({
+        isCompareView: true,
+        diff: emptyDiff,
+        labels: { beforeLabel: 'Version 1', afterLabel: 'Version 2' },
+      })
+    );
+    expect(custom.labels).toEqual({ beforeLabel: 'Version 1', afterLabel: 'Version 2' });
+
+    const partial = compareSlice.reducer(
+      undefined,
+      setCompareState({
+        isCompareView: true,
+        diff: emptyDiff,
+        labels: { beforeLabel: '   ', afterLabel: 'Staging' },
+      })
+    );
+    expect(partial.labels).toEqual({ beforeLabel: 'Production', afterLabel: 'Staging' });
+
+    const cleared = compareSlice.reducer(custom, clearCompareState());
+    expect(cleared.labels).toEqual({ beforeLabel: 'Production', afterLabel: 'Draft' });
   });
 
   it('populates compare state on setCompareState and resets on clearCompareState', () => {
@@ -74,6 +106,46 @@ describe('compareSlice', () => {
     const cleared = compareSlice.reducer(withBaseline, clearCompareState());
     expect(cleared.beforeInputParameters).toEqual({});
     expect(cleared.beforeSettings).toEqual({});
+  });
+
+  it('merges baseline inputs and settings without overwriting other nodes when compare view is active', () => {
+    const active = compareSlice.reducer(
+      undefined,
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: {},
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 0, unchanged: 0, edgeChanges: 0 },
+        },
+      })
+    );
+    const initial = compareSlice.reducer(
+      active,
+      setCompareBaselineData({
+        beforeInputParameters: { Action_1: { parameterGroups: {} } as any },
+        beforeSettings: { Action_1: { timeout: { isSupported: true, value: 'PT1M' } } as any },
+      })
+    );
+    const merged = compareSlice.reducer(
+      initial,
+      mergeCompareBaselineData({
+        beforeInputParameters: { Action_2: { parameterGroups: {} } as any },
+        beforeSettings: { Action_2: { timeout: { isSupported: true, value: 'PT5M' } } as any },
+      })
+    );
+    expect(merged.beforeInputParameters.Action_1).toBeDefined();
+    expect(merged.beforeInputParameters.Action_2).toBeDefined();
+    expect(merged.beforeSettings.Action_1?.timeout?.value).toBe('PT1M');
+    expect(merged.beforeSettings.Action_2?.timeout?.value).toBe('PT5M');
+
+    const ignoredWhenInactive = compareSlice.reducer(
+      undefined,
+      mergeCompareBaselineData({
+        beforeInputParameters: { Action_2: { parameterGroups: {} } as any },
+      })
+    );
+    expect(ignoredWhenInactive.beforeInputParameters).toEqual({});
   });
 
   it('stores and clears non-workflow diffs (notes, parameters, connectionReferences)', () => {

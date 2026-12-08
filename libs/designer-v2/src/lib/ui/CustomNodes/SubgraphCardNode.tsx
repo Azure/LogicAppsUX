@@ -96,6 +96,8 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   const sharedTool = shared && presentation.family === 'tool';
   const descendantErrorCount = useBranchValidationCount(shared && presentation.family === 'branch' ? subgraphId : undefined);
   const graphId = useMemo(() => metadata?.graphId ?? '', [metadata]);
+  const parentCompareStatus = useNodeCompareStatus(graphId);
+  const effectiveReadOnly = readOnly || compareStatus === 'removed' || parentCompareStatus === 'removed';
   const graphNode = useWorkflowNode(graphId);
   const operationInfo = useOperationInfo(graphId);
   const nodesMetadata = useNodesMetadata();
@@ -353,7 +355,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   }, []);
 
   const submitRenameCase = useCallback(() => {
-    if (readOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
+    if (effectiveReadOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
       return;
     }
     // Rename only the switch-case node identifier; the runtime match expression and branch children remain untouched.
@@ -365,7 +367,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
     dispatch(replaceId({ originalId: subgraphId, newId: renameCaseDraft.trim() }));
     closeRenameCaseDialog();
   }, [
-    readOnly,
+    effectiveReadOnly,
     isMonitoringView,
     metadata?.subgraphType,
     subgraphId,
@@ -379,13 +381,13 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   ]);
 
   const renameCase = useCallback(() => {
-    if (readOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
+    if (effectiveReadOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
       return;
     }
     setRenameCaseDraft(subgraphId);
     setRenameCaseError(undefined);
     setIsRenameCaseDialogOpen(true);
-  }, [readOnly, isMonitoringView, metadata?.subgraphType, subgraphId]);
+  }, [effectiveReadOnly, isMonitoringView, metadata?.subgraphType, subgraphId]);
 
   const onRenameCaseOpenChange = useCallback(
     (_event: DialogOpenChangeEvent, data: DialogOpenChangeData) => {
@@ -477,7 +479,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
           {metadata?.subgraphType ? (
             <>
               {shared && isAddCase ? (
-                readOnly ? null : (
+                effectiveReadOnly ? null : (
                   <div
                     // Keep the add-button center aligned with the shared 232x44 ELK slot used for add-case ports/anchors.
                     style={{
@@ -552,10 +554,10 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
                   title={title}
                   isSelected={selected}
                   isPinned={isPinned}
-                  readOnly={readOnly}
+                  readOnly={effectiveReadOnly}
                   onClick={subgraphClick}
                   onContextMenu={onContextMenu}
-                  onDeleteClick={deleteClick}
+                  onDeleteClick={effectiveReadOnly ? undefined : deleteClick}
                   collapsed={graphCollapsed}
                   handleCollapse={handleGraphCollapse}
                   errorMessages={errorMessages}
@@ -581,7 +583,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
         </p>
       ) : null}
       {showEmptyGraphComponents ? (
-        readOnly ? (
+        effectiveReadOnly ? (
           <p className="no-actions-text">{intlText.noActions}</p>
         ) : (
           <div className={'edge-drop-zone-container'} style={shared && handleAxis === 'horizontal' ? horizontalTerminalStyle : undefined}>

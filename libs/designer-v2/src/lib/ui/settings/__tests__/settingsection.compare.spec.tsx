@@ -10,6 +10,7 @@ import * as PanelSelectors from '../../../core/state/panel/panelSelectors';
 
 const mockState = {
   designerOptions: { readOnly: true },
+  compare: { isCompareView: true, labels: { beforeLabel: 'Production', afterLabel: 'Draft' } },
   workflow: { operations: {}, nodesMetadata: {} },
   operations: { operationInfo: {} },
   panel: { operationContent: { selectedNodeId: 'Action_1', selectedNodeIds: ['Action_1'] } },
@@ -120,7 +121,7 @@ describe('SettingsSection compare diff rendering', () => {
     expect(screen.getByText('After (Draft)')).toBeInTheDocument();
 
     const beforeField = screen.getByTestId('mock-token-field-param-value-compare-before');
-    const afterField = screen.getByTestId('mock-token-field-param-value-compare-after');
+    const afterField = screen.getByTestId('mock-token-field-param-value');
     expect(beforeField).toHaveAttribute('data-hide-label', 'true');
     expect(beforeField).toHaveAttribute('data-readonly', 'true');
     expect(beforeField).toHaveTextContent('100');
@@ -172,10 +173,167 @@ describe('SettingsSection compare diff rendering', () => {
       />
     );
 
-    expect(screen.getByTestId('mock-token-field-param-added-compare-after')).toHaveTextContent('v2');
+    expect(screen.getByTestId('mock-token-field-param-added')).toHaveTextContent('v2');
     expect(screen.queryByTestId('mock-token-field-param-added-compare-before')).not.toBeInTheDocument();
     expect(screen.getByTestId('mock-token-field-param-removed-compare-before')).toHaveTextContent('v1');
-    expect(screen.queryByTestId('mock-token-field-param-removed-compare-after')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mock-token-field-param-removed')).not.toBeInTheDocument();
+  });
+
+  it('renders a Revert button on CompareDiffIndicator when onRevert is provided and invokes it on click', () => {
+    const onRevert = vi.fn();
+    render(
+      <IntlProvider locale="en" messages={{}}>
+        <CompareDiffIndicator status="modified" onRevert={onRevert} />
+      </IntlProvider>
+    );
+
+    const revertButton = screen.getByTestId('compare-revert-modified');
+    expect(revertButton).toHaveTextContent('Revert');
+    revertButton.click();
+    expect(onRevert).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Before read-only, makes After editable, and invokes compareDiff.onRevert in editable compare mode', () => {
+    vi.spyOn(PanelSelectors, 'useOperationPanelSelectedNodeId').mockReturnValue('Init_Order');
+    const onRevert = vi.fn();
+
+    renderWithProviders(
+      <SettingsSection
+        id="Init_Order"
+        expanded={true}
+        showHeading={false}
+        isReadOnly={false}
+        settings={[
+          {
+            settingType: 'SettingTokenField',
+            visible: true,
+            settingProp: {
+              id: 'param-value',
+              label: 'Value',
+              readOnly: false,
+              value: [{ id: 'after-seg', type: 'literal', value: '250' }],
+            } as any,
+            compareDiff: {
+              status: 'modified',
+              beforeSettingProp: {
+                id: 'param-value',
+                label: 'Value',
+                readOnly: true,
+                value: [{ id: 'before-seg', type: 'literal', value: '100' }],
+              } as any,
+              onRevert,
+            },
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('mock-token-field-param-value-compare-before')).toHaveAttribute('data-readonly', 'true');
+    expect(screen.getByTestId('mock-token-field-param-value')).toHaveAttribute('data-readonly', 'false');
+
+    const revertButton = screen.getByTestId('compare-revert-param-param-value');
+    revertButton.click();
+    expect(onRevert).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the mounted After SettingTokenField DOM node when a parameter transitions from unchanged to modified', () => {
+    vi.spyOn(PanelSelectors, 'useOperationPanelSelectedNodeId').mockReturnValue('Unchanged_Node');
+
+    const { rerender } = renderWithProviders(
+      <SettingsSection
+        id="Unchanged_Node"
+        expanded={true}
+        showHeading={false}
+        isReadOnly={false}
+        settings={[
+          {
+            settingType: 'SettingTokenField',
+            visible: true,
+            settingProp: {
+              id: 'param-inputs',
+              label: 'Inputs',
+              readOnly: false,
+              value: [{ id: 'seg-1', type: 'literal', value: 'hello' }],
+            } as any,
+          },
+        ]}
+      />
+    );
+
+    const initialElement = screen.getByTestId('mock-token-field-param-inputs');
+    expect(initialElement).toHaveTextContent('hello');
+    expect(screen.queryByTestId('compare-setting-before')).not.toBeInTheDocument();
+
+    rerender(
+      <Provider store={mockStore}>
+        <IntlProvider locale="en" messages={{}}>
+          <SettingsSection
+            id="Unchanged_Node"
+            expanded={true}
+            showHeading={false}
+            isReadOnly={false}
+            settings={[
+              {
+                settingType: 'SettingTokenField',
+                visible: true,
+                settingProp: {
+                  id: 'param-inputs',
+                  label: 'Inputs',
+                  readOnly: false,
+                  value: [{ id: 'seg-1', type: 'literal', value: 'hello-edited' }],
+                } as any,
+                compareDiff: {
+                  status: 'modified',
+                  beforeSettingProp: {
+                    id: 'param-inputs',
+                    label: 'Inputs',
+                    readOnly: true,
+                    value: [{ id: 'seg-before', type: 'literal', value: 'hello' }],
+                  } as any,
+                },
+              },
+            ]}
+          />
+        </IntlProvider>
+      </Provider>
+    );
+
+    const afterElement = screen.getByTestId('mock-token-field-param-inputs');
+    expect(afterElement).toBe(initialElement);
+    expect(afterElement).toHaveTextContent('hello-edited');
+    expect(screen.getByTestId('mock-token-field-param-inputs-compare-before')).toHaveTextContent('hello');
+  });
+
+  it('renders a section-level Revert button next to the section heading when compareStatus and onCompareRevert are provided', () => {
+    const onCompareRevert = vi.fn();
+
+    renderWithProviders(
+      <SettingsSection
+        id="Action_1"
+        title="Tracking"
+        sectionName="tracking"
+        expanded={true}
+        showHeading={true}
+        compareStatus="modified"
+        onCompareRevert={onCompareRevert}
+        settings={[
+          {
+            settingType: 'SettingTextField',
+            visible: true,
+            settingProp: {
+              id: 'client-tracking-id',
+              label: 'Tracked ID',
+              value: 'abc',
+            } as any,
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByText('Tracking')).toBeInTheDocument();
+    const revertButton = screen.getByTestId('compare-revert-section-tracking');
+    revertButton.click();
+    expect(onCompareRevert).toHaveBeenCalledTimes(1);
   });
 
   it('compares runAfter maps order-insensitively with areRunAfterMapsEqual', () => {

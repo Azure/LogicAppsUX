@@ -46,7 +46,7 @@ export interface PseudoCommandBarV2Props {
   isCompareView?: boolean;
   isCompareDemo?: boolean;
   onToggleCompare?: (serializedDraft?: DesignerV2.Workflow) => void;
-  onToggleCompareDemo?: () => void;
+  onToggleCompareDemo?: (serializedDraft?: DesignerV2.Workflow) => void;
 }
 
 export const PseudoCommandBar = () => {
@@ -70,21 +70,30 @@ export const PseudoCommandBar = () => {
 export const PseudoCommandBarV2 = ({ isCompareView, isCompareDemo, onToggleCompare, onToggleCompareDemo }: PseudoCommandBarV2Props) => {
   const state = useSelector((state: DesignerV2.RootState) => state);
   const dispatch = useDispatch<DesignerV2.AppDispatch>();
+  const serializeCurrentDraft = async (): Promise<DesignerV2.Workflow | undefined> => {
+    try {
+      return await DesignerV2.serializeBJSWorkflow(state, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+    } catch {
+      return undefined;
+    }
+  };
   const handleToggleCompare = onToggleCompare
     ? async () => {
-        if (isCompareView) {
-          onToggleCompare();
+        const serialized = await serializeCurrentDraft();
+        onToggleCompare(serialized);
+      }
+    : undefined;
+  const handleToggleCompareDemo = onToggleCompareDemo
+    ? async () => {
+        if (isCompareDemo) {
+          const serialized = await serializeCurrentDraft();
+          onToggleCompareDemo(serialized);
           return;
         }
-        try {
-          const serialized = await DesignerV2.serializeBJSWorkflow(state, {
-            skipValidation: true,
-            ignoreNonCriticalErrors: true,
-          });
-          onToggleCompare(serialized);
-        } catch {
-          onToggleCompare();
-        }
+        onToggleCompareDemo();
       }
     : undefined;
   const bindings: CommandBarBindings = {
@@ -101,7 +110,7 @@ export const PseudoCommandBarV2 = ({ isCompareView, isCompareDemo, onToggleCompa
     isCompareView,
     isCompareDemo,
     onToggleCompare: handleToggleCompare,
-    onToggleCompareDemo,
+    onToggleCompareDemo: handleToggleCompareDemo,
   };
   return <CommandBar {...bindings} />;
 };
@@ -162,8 +171,8 @@ const CommandBar = ({
         onClick={() => openPanel('Error')}
         disabled={!haveErrors}
       />
-      <ActionButton iconProps={{ iconName: 'Undo' }} text="Undo" onClick={undo} disabled={!canUndo || !!isCompareView} />
-      <ActionButton iconProps={{ iconName: 'Redo' }} text="Redo" onClick={redo} disabled={!canRedo || !!isCompareView} />
+      <ActionButton iconProps={{ iconName: 'Undo' }} text="Undo" onClick={undo} disabled={!canUndo} />
+      <ActionButton iconProps={{ iconName: 'Redo' }} text="Redo" onClick={redo} disabled={!canRedo} />
       {onToggleCompare ? (
         <ActionButton
           iconProps={{ iconName: isCompareView && !isCompareDemo ? 'Cancel' : 'BranchCompare' }}

@@ -1,10 +1,13 @@
-import { removeIdTag } from '@microsoft/logic-apps-shared';
-import { useSelector } from 'react-redux';
+import { getRecordEntry, removeIdTag } from '@microsoft/logic-apps-shared';
+import { createSelector } from '@reduxjs/toolkit';
+import { useContext, useSyncExternalStore } from 'react';
+import { ReactReduxContext, useSelector } from 'react-redux';
 import type { Settings } from '../../actions/bjsworkflow/settings';
 import type { RootState } from '../../store';
 import {
   emptyNonWorkflowCounts,
   getEdgeCompareKey,
+  getOrderedChangedNodeIds,
   type CompareStatus,
   type CompareSummary,
   type ConnectionReferenceCompareData,
@@ -15,6 +18,7 @@ import {
   type WorkflowParameterCompareData,
 } from '../../utils/compare';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
+import { DEFAULT_COMPARE_LABELS, type ResolvedCompareLabels } from './compareSlice';
 
 const emptySummary: CompareSummary = {
   added: 0,
@@ -28,9 +32,38 @@ const defaultNonWorkflowCounts = emptyNonWorkflowCounts();
 const emptyNotesMap: Record<string, NoteCompareData> = {};
 const emptyParametersMap: Record<string, WorkflowParameterCompareData> = {};
 const emptyConnectionsMap: Record<string, ConnectionReferenceCompareData> = {};
+const noopSubscribe = () => () => undefined;
 
 export const useIsCompareView = (): boolean => {
   return useSelector((state: RootState) => Boolean(state.compare?.isCompareView));
+};
+
+export const useIsCompareEditable = (): boolean => {
+  return useSelector((state: RootState) =>
+    Boolean(state.compare?.isCompareView && !state.designerOptions?.readOnly && !state.designerOptions?.isMonitoringView)
+  );
+};
+
+export const useIsNodeCompareRemoved = (nodeId: string | undefined): boolean => {
+  return useSelector((state: RootState) => {
+    if (!state.compare?.isCompareView || !nodeId) {
+      return false;
+    }
+    const data = getRecordEntry(state.compare.nodes, nodeId) ?? getRecordEntry(state.compare.nodes, removeIdTag(nodeId));
+    return data?.status === 'removed';
+  });
+};
+
+export const useCompareRevertVersion = (): number => {
+  return useSelector((state: RootState) => state.compare?.revertVersion ?? 0);
+};
+
+export const useCompareLabels = (): ResolvedCompareLabels => {
+  const reduxContext = useContext(ReactReduxContext);
+  const store = reduxContext?.store;
+  const subscribe = store ? store.subscribe : noopSubscribe;
+  const getSnapshot = () => (store?.getState() as RootState | undefined)?.compare?.labels ?? DEFAULT_COMPARE_LABELS;
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };
 
 export const useCompareSummary = (): CompareSummary => {
@@ -42,7 +75,7 @@ export const useNodeCompareData = (nodeId: string | undefined): NodeCompareData 
     if (!state.compare?.isCompareView || !nodeId) {
       return undefined;
     }
-    return state.compare.nodes[nodeId] ?? state.compare.nodes[removeIdTag(nodeId)];
+    return getRecordEntry(state.compare.nodes, nodeId) ?? getRecordEntry(state.compare.nodes, removeIdTag(nodeId));
   });
 };
 
@@ -51,7 +84,7 @@ export const useNodeCompareStatus = (nodeId: string | undefined): CompareStatus 
     if (!state.compare?.isCompareView || !nodeId) {
       return undefined;
     }
-    const data = state.compare.nodes[nodeId] ?? state.compare.nodes[removeIdTag(nodeId)];
+    const data = getRecordEntry(state.compare.nodes, nodeId) ?? getRecordEntry(state.compare.nodes, removeIdTag(nodeId));
     return data?.status;
   });
 };
@@ -77,7 +110,10 @@ export const useBeforeInputParameters = (nodeId: string | undefined): NodeInputs
     if (!state.compare?.isCompareView || !nodeId) {
       return undefined;
     }
-    return state.compare.beforeInputParameters?.[nodeId] ?? state.compare.beforeInputParameters?.[removeIdTag(nodeId)];
+    return (
+      getRecordEntry(state.compare.beforeInputParameters, nodeId) ??
+      getRecordEntry(state.compare.beforeInputParameters, removeIdTag(nodeId))
+    );
   });
 };
 
@@ -86,7 +122,7 @@ export const useBeforeSettings = (nodeId: string | undefined): Settings | undefi
     if (!state.compare?.isCompareView || !nodeId) {
       return undefined;
     }
-    return state.compare.beforeSettings?.[nodeId] ?? state.compare.beforeSettings?.[removeIdTag(nodeId)];
+    return getRecordEntry(state.compare.beforeSettings, nodeId) ?? getRecordEntry(state.compare.beforeSettings, removeIdTag(nodeId));
   });
 };
 
@@ -126,4 +162,22 @@ export const useConnectionReferenceCompareData = (referenceKey: string | undefin
 
 export const useNonWorkflowCompareCounts = (): NonWorkflowCompareDiff['counts'] => {
   return useSelector((state: RootState) => state.compare?.nonWorkflowCounts ?? defaultNonWorkflowCounts);
+};
+
+const emptyChangedNodeIds: string[] = [];
+
+const selectOrderedChangedNodeIds = createSelector(
+  (state: RootState) => state.compare?.isCompareView,
+  (state: RootState) => state.workflow?.graph,
+  (state: RootState) => state.compare?.nodes,
+  (isCompareView, graph, nodes) => {
+    if (!isCompareView || !nodes) {
+      return emptyChangedNodeIds;
+    }
+    return getOrderedChangedNodeIds(graph, nodes);
+  }
+);
+
+export const useOrderedChangedNodeIds = (): string[] => {
+  return useSelector(selectOrderedChangedNodeIds);
 };

@@ -189,6 +189,9 @@ export const deleteOperations = createAsyncThunk(
 
     for (const nodeId of nodeIds) {
       const state = getState() as RootState;
+      if (state.compare?.isCompareView && state.compare.nodes[nodeId]?.status === 'removed') {
+        continue;
+      }
       const workflowNode = getWorkflowNodeFromGraphState(state.workflow, nodeId);
       const isTrigger = getRecordEntry(state.workflow.nodesMetadata, nodeId)?.isTrigger ?? false;
       if (

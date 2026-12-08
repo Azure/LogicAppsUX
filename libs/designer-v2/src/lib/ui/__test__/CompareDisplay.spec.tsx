@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { CompareDisplay } from '../CompareDisplay';
@@ -7,6 +7,10 @@ const mockDispatch = vi.fn();
 
 const mockState = vi.hoisted(() => ({
   isCompareView: false,
+  labels: {
+    beforeLabel: 'Production',
+    afterLabel: 'Draft',
+  },
   summary: {
     added: 0,
     modified: 0,
@@ -19,6 +23,12 @@ const mockState = vi.hoisted(() => ({
     connectionReferences: { added: 0, modified: 0, removed: 0, unchanged: 0 },
     notes: { added: 0, modified: 0, removed: 0, unchanged: 0 },
   },
+  orderedChangedNodeIds: [] as string[],
+  nodeStatuses: {} as Record<string, 'added' | 'modified' | 'removed' | 'unchanged'>,
+  nodeDisplayNames: {} as Record<string, string>,
+  selectedNodeId: undefined as string | undefined,
+  isPanelCollapsed: true,
+  currentPanelMode: undefined as string | undefined,
 }));
 
 vi.mock('react-redux', () => ({
@@ -27,18 +37,43 @@ vi.mock('react-redux', () => ({
 
 vi.mock('../../core/state/compare', () => ({
   useIsCompareView: () => mockState.isCompareView,
+  useCompareLabels: () => mockState.labels,
   useCompareSummary: () => mockState.summary,
   useNonWorkflowCompareCounts: () => mockState.nonWorkflowCounts,
+  useOrderedChangedNodeIds: () => mockState.orderedChangedNodeIds,
+  useNodeCompareStatus: (nodeId?: string) => (nodeId ? mockState.nodeStatuses[nodeId] : undefined),
+}));
+
+vi.mock('../../core/state/panel/panelSelectors', () => ({
+  useOperationPanelSelectedNodeId: () => mockState.selectedNodeId,
+  useIsPanelCollapsed: () => mockState.isPanelCollapsed,
+  useCurrentPanelMode: () => mockState.currentPanelMode,
+}));
+
+vi.mock('../../core/state/workflow/workflowSelectors', () => ({
+  useNodeDisplayName: (nodeId?: string) => (nodeId ? (mockState.nodeDisplayNames[nodeId] ?? nodeId) : ''),
 }));
 
 describe('CompareDisplay', () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     mockDispatch.mockClear();
+    mockState.labels = { beforeLabel: 'Production', afterLabel: 'Draft' };
+    mockState.orderedChangedNodeIds = [];
+    mockState.nodeStatuses = {};
+    mockState.nodeDisplayNames = {};
+    mockState.selectedNodeId = undefined;
+    mockState.isPanelCollapsed = true;
+    mockState.currentPanelMode = undefined;
     mockState.nonWorkflowCounts = {
       workflowParameters: { added: 0, modified: 0, removed: 0, unchanged: 0 },
       connectionReferences: { added: 0, modified: 0, removed: 0, unchanged: 0 },
       notes: { added: 0, modified: 0, removed: 0, unchanged: 0 },
     };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders nothing when compare view is inactive', () => {
@@ -47,12 +82,18 @@ describe('CompareDisplay', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('shows the no-differences message when all counts are zero', () => {
+  it('shows the no-differences message and configured before/after labels when all counts are zero', () => {
     mockState.isCompareView = true;
     mockState.summary = { added: 0, modified: 0, removed: 0, unchanged: 3, edgeChanges: 0 };
-    render(<CompareDisplay />);
+    const { rerender } = render(<CompareDisplay />);
     expect(screen.getByTestId('msla-compare-display')).toBeInTheDocument();
-    expect(screen.getByText('No differences between draft and production.')).toBeInTheDocument();
+    expect(screen.getByText('Compare: Production vs. Draft')).toBeInTheDocument();
+    expect(screen.getByText('No differences between Production and Draft.')).toBeInTheDocument();
+
+    mockState.labels = { beforeLabel: 'Version 1', afterLabel: 'Version 2' };
+    rerender(<CompareDisplay />);
+    expect(screen.getByText('Compare: Version 1 vs. Version 2')).toBeInTheDocument();
+    expect(screen.getByText('No differences between Version 1 and Version 2.')).toBeInTheDocument();
   });
 
   it('shows added, modified, and removed counts with Fluent icons when changes exist', () => {
@@ -70,29 +111,104 @@ describe('CompareDisplay', () => {
     expect(removedItem).toHaveTextContent('3 Removed');
   });
 
-  it('renders non-workflow change chips and opens WorkflowParameters / Connection panels on click', () => {
+  it('steps through changed nodes with wrap-around, syncs with panel selection, and focuses the canvas', () => {
+    mockState.isCompareView = true;
+    mockState.summary = { added: 1, modified: 1, removed: 1, unchanged: 2, edgeChanges: 0 };
+    mockState.orderedChangedNodeIds = ['Init_Total', 'Legacy_Step', 'VIP_Discount'];
+    mockState.nodeStatuses = {
+      Init_Total: 'modified',
+      Legacy_Step: 'removed',
+      VIP_Discount: 'added',
+    };
+    mockState.nodeDisplayNames = {
+      Init_Total: 'Initialize Order Total',
+      Legacy_Step: 'Validate Legacy Format',
+      VIP_Discount: 'Calculate VIP Discount',
+    };
+
+    const { container, rerender } = render(<CompareDisplay />);
+    expect(screen.getByTestId('compare-change-pager')).toBeInTheDocument();
+    expect(screen.getByTestId('compare-pager-count')).toHaveTextContent('– / 3');
+    // No divider between the summary counts row and the change pager
+    expect(container.querySelectorAll('[role="separator"]')).toHaveLength(0);
+
+    // Next from unselected navigates to first changed node
+    fireEvent.click(screen.getByTestId('compare-pager-next'));
+    vi.advanceTimersByTime(100);
+    expect(mockDispatch.mock.calls.map((c) => c[0].type)).toEqual([
+      'workflow/collapseGraphsToShowNode',
+      'panel/changePanelNode',
+      'workflow/setFocusNode',
+    ]);
+    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual(['Init_Total', 'Init_Total', 'Init_Total']);
+
+    // Previous from unselected wraps to last changed node
+    mockDispatch.mockClear();
+    fireEvent.click(screen.getByTestId('compare-pager-prev'));
+    vi.advanceTimersByTime(100);
+    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual(['VIP_Discount', 'VIP_Discount', 'VIP_Discount']);
+
+    // When a changed node is selected in the Operation panel, pager reflects its index and title
+    mockState.currentPanelMode = 'Operation';
+    mockState.isPanelCollapsed = false;
+    mockState.selectedNodeId = 'VIP_Discount';
+    rerender(<CompareDisplay />);
+
+    expect(screen.getByTestId('compare-pager-count')).toHaveTextContent('3 / 3');
+    expect(screen.getByTestId('compare-pager-node-name')).toHaveTextContent('Calculate VIP Discount');
+
+    // Next from last wraps back to first
+    mockDispatch.mockClear();
+    fireEvent.click(screen.getByTestId('compare-pager-next'));
+    vi.advanceTimersByTime(100);
+    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual(['Init_Total', 'Init_Total', 'Init_Total']);
+
+    // Previous from last moves to second
+    mockDispatch.mockClear();
+    fireEvent.click(screen.getByTestId('compare-pager-prev'));
+    vi.advanceTimersByTime(100);
+    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual(['Legacy_Step', 'Legacy_Step', 'Legacy_Step']);
+  });
+
+  it('renders non-workflow buttons with per-status count+icon badges (omitting zeros) and opens panels on click', () => {
     mockState.isCompareView = true;
     mockState.summary = { added: 0, modified: 0, removed: 0, unchanged: 2, edgeChanges: 0 };
     mockState.nonWorkflowCounts = {
-      workflowParameters: { added: 1, modified: 1, removed: 1, unchanged: 1 },
-      connectionReferences: { added: 1, modified: 1, removed: 0, unchanged: 0 },
+      workflowParameters: { added: 2, modified: 1, removed: 3, unchanged: 1 },
+      connectionReferences: { added: 1, modified: 2, removed: 0, unchanged: 0 },
       notes: { added: 1, modified: 0, removed: 1, unchanged: 0 },
     };
-    render(<CompareDisplay />);
+    const { container } = render(<CompareDisplay />);
 
-    const paramsChip = screen.getByTestId('compare-open-parameters-button');
-    const connectionsChip = screen.getByTestId('compare-open-connections-button');
-    const notesChip = screen.getByTestId('compare-notes-changes-chip');
+    expect(screen.queryByTestId('compare-change-pager')).not.toBeInTheDocument();
+    expect(container.querySelectorAll('[role="separator"]')).toHaveLength(1);
 
-    expect(paramsChip).toHaveTextContent('Parameters');
-    expect(paramsChip).toHaveTextContent('3');
-    expect(connectionsChip).toHaveTextContent('Connections');
-    expect(connectionsChip).toHaveTextContent('2');
-    expect(notesChip).toHaveTextContent('Notes');
-    expect(notesChip).toHaveTextContent('2');
+    const paramsButton = screen.getByTestId('compare-open-parameters-button');
+    const connectionsButton = screen.getByTestId('compare-open-connections-button');
 
-    fireEvent.click(paramsChip);
-    fireEvent.click(connectionsChip);
+    expect(paramsButton).toHaveTextContent('Parameters');
+    const paramsAdded = screen.getByTestId('compare-parameters-badge-added');
+    const paramsModified = screen.getByTestId('compare-parameters-badge-modified');
+    const paramsRemoved = screen.getByTestId('compare-parameters-badge-removed');
+    expect(paramsAdded).toHaveTextContent('2');
+    expect(paramsAdded.querySelector('[data-compare-icon="add"]')).toBeInTheDocument();
+    expect(paramsModified).toHaveTextContent('1');
+    expect(paramsModified.querySelector('[data-compare-icon="edit"]')).toBeInTheDocument();
+    expect(paramsRemoved).toHaveTextContent('3');
+    expect(paramsRemoved.querySelector('[data-compare-icon="subtract"]')).toBeInTheDocument();
+
+    expect(connectionsButton).toHaveTextContent('Connections');
+    const connectionsAdded = screen.getByTestId('compare-connections-badge-added');
+    const connectionsModified = screen.getByTestId('compare-connections-badge-modified');
+    expect(connectionsAdded).toHaveTextContent('1');
+    expect(connectionsAdded.querySelector('[data-compare-icon="add"]')).toBeInTheDocument();
+    expect(connectionsModified).toHaveTextContent('2');
+    expect(connectionsModified.querySelector('[data-compare-icon="edit"]')).toBeInTheDocument();
+    expect(screen.queryByTestId('compare-connections-badge-removed')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('compare-notes-changes-chip')).not.toBeInTheDocument();
+
+    fireEvent.click(paramsButton);
+    fireEvent.click(connectionsButton);
     expect(mockDispatch).toHaveBeenCalledTimes(2);
     expect(mockDispatch.mock.calls[0][0].payload).toEqual({ panelMode: 'WorkflowParameters' });
     expect(mockDispatch.mock.calls[1][0].payload).toEqual({ panelMode: 'Connection' });

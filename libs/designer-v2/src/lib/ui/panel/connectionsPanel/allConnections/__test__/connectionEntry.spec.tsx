@@ -10,6 +10,7 @@ const mockDispatch = vi.fn();
 const mockUseReadOnly = vi.fn();
 const mockUseMonitoringView = vi.fn();
 const mockUseIsCompareView = vi.fn();
+const mockUseCompareLabels = vi.fn();
 const mockUseConnectionReferenceCompareData = vi.fn();
 const mockUseConnectionById = vi.fn();
 const mockGetConnectionErrors = vi.fn();
@@ -21,6 +22,7 @@ vi.mock('react-redux', () => ({
 
 vi.mock('../../../../../core/state/compare', () => ({
   useIsCompareView: () => mockUseIsCompareView(),
+  useCompareLabels: () => mockUseCompareLabels(),
   useConnectionReferenceCompareData: (refKey: string | undefined) => mockUseConnectionReferenceCompareData(refKey),
 }));
 
@@ -80,6 +82,7 @@ describe('ConnectionEntry', () => {
     mockUseReadOnly.mockReturnValue(false);
     mockUseMonitoringView.mockReturnValue(false);
     mockUseIsCompareView.mockReturnValue(false);
+    mockUseCompareLabels.mockReturnValue({ beforeLabel: 'Production', afterLabel: 'Draft' });
     mockUseConnectionReferenceCompareData.mockReturnValue(undefined);
     mockGetConnectionErrors.mockReturnValue([]);
     mockUseConnectionById.mockReturnValue({

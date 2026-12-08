@@ -1,5 +1,7 @@
 import constants from '../../../../../common/constants';
-import { useBeforeInputParameters, useNodeCompareData } from '../../../../../core/state/compare/compareSelectors';
+import { storeStateToUndoRedoHistory } from '../../../../../core/actions/bjsworkflow/undoRedo';
+import { bumpCompareRevertVersion } from '../../../../../core/state/compare/compareSlice';
+import { useBeforeInputParameters, useIsCompareEditable, useNodeCompareData } from '../../../../../core/state/compare/compareSelectors';
 import { useConnectorByNodeId, useShowIdentitySelectorQuery } from '../../../../../core/state/connection/connectionSelector';
 import { addOrUpdateCustomCode, renameCustomCodeFile } from '../../../../../core/state/customcode/customcodeSlice';
 import { useHostOptions, useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
@@ -10,7 +12,12 @@ import {
   updateAgentParametersInNode,
   updateNodeParameters,
 } from '../../../../../core/state/operation/operationMetadataSlice';
-import { findMatchingBeforeParameter, getParameterCompareStatus, isParameterEffectivelyEmpty } from '../../../../../core/utils/compare';
+import {
+  cloneCompareValue,
+  findMatchingBeforeParameter,
+  getParameterCompareStatus,
+  isParameterEffectivelyEmpty,
+} from '../../../../../core/utils/compare';
 import { useDependencies, useNodesInitialized, useOperationErrorInfo } from '../../../../../core/state/operation/operationSelector';
 import { useIsPanelInPinnedViewMode, usePanelLocation } from '../../../../../core/state/panel/panelSelectors';
 import {
@@ -179,8 +186,10 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
   const readOnly = useReadOnly() || isTabReadOnly;
   const nodesInitialized = useNodesInitialized();
   const nodeCompareData = useNodeCompareData(selectedNodeId);
+  const isCompareEditable = useIsCompareEditable();
   const beforeNodeInputs = useBeforeInputParameters(selectedNodeId);
   const compareBeforeInputs = nodeCompareData?.status === 'modified' ? beforeNodeInputs : undefined;
+  const effectiveReadOnly = Boolean(readOnly || nodeCompareData?.status === 'removed');
 
   const connectionName = useNodeConnectionName(selectedNodeId);
   const operationInfo = useOperationInfo(selectedNodeId);
@@ -280,7 +289,8 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
             nodeId={selectedNodeId}
             group={inputs.parameterGroups[sectionName]}
             beforeNodeInputs={compareBeforeInputs}
-            readOnly={readOnly}
+            readOnly={effectiveReadOnly}
+            isCompareEditable={isCompareEditable}
             tokenGroup={tokenGroup}
             expressionGroup={expressionGroup}
           />
@@ -293,14 +303,14 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
             connectionName={connectionName.result}
             nodeId={selectedNodeId}
             isLoading={connectionName.isLoading}
-            readOnly={!!readOnly || isPaneInPinnedViewMode}
+            readOnly={effectiveReadOnly || isPaneInPinnedViewMode}
             readOnlyReason={isPaneInPinnedViewMode ? cannotUpdateConnectionIfPinnedMessage : undefined}
             hasError={errorInfo?.level === ErrorLevel.Connection}
           />
         </>
       ) : null}
       {!showIdentitySelector.isLoading && showIdentitySelector.result ? (
-        <IdentitySelector nodeId={selectedNodeId} readOnly={!!readOnly} />
+        <IdentitySelector nodeId={selectedNodeId} readOnly={effectiveReadOnly} />
       ) : null}
     </>
   );
@@ -466,6 +476,7 @@ export const ParameterSection = ({
   group,
   beforeNodeInputs,
   readOnly,
+  isCompareEditable,
   tokenGroup,
   expressionGroup,
 }: {
@@ -473,6 +484,7 @@ export const ParameterSection = ({
   group: ParameterGroup;
   beforeNodeInputs?: NodeInputs;
   readOnly: boolean | undefined;
+  isCompareEditable?: boolean;
   tokenGroup: TokenGroup[];
   expressionGroup: TokenGroup[];
 }) => {
@@ -1462,9 +1474,10 @@ export const ParameterSection = ({
     const isCodeEditor = editor?.toLowerCase() === constants.EDITOR.CODE;
 
     const { subMenu, subComponent } = getConnectionElements(param);
+    const effectiveFieldReadOnly = Boolean(forceReadOnly || readOnly);
     return {
       ...paramSubset,
-      readOnly: forceReadOnly || editorOptions?.readOnly || readOnly,
+      readOnly: effectiveFieldReadOnly || editorOptions?.readOnly,
       value: remappedValues,
       editor,
       editorOptions,
@@ -1474,14 +1487,14 @@ export const ParameterSection = ({
         dynamicData?.status === DynamicLoadStatus.LOADING ||
         (isAgentConnectorAndFoundryAgentName(operationInfo.connectorId ?? '', param.parameterName ?? '') && !foundryAgentsForNode),
       errorDetails: dynamicData?.error ? { message: dynamicData.error.message } : undefined,
-      validationErrors: forceReadOnly ? undefined : validationErrors,
+      validationErrors: effectiveFieldReadOnly ? undefined : validationErrors,
       tokenMapping,
       loadParameterValueFromString,
-      onValueChange: forceReadOnly
+      onValueChange: effectiveFieldReadOnly
         ? () => undefined
         : (newState: ChangeState, skipStateSave?: boolean) => onValueChange(id, newState, skipStateSave),
-      onComboboxMenuOpen: forceReadOnly ? undefined : () => onComboboxMenuOpen(param),
-      onFileNameChange: forceReadOnly ? undefined : fileNameChange,
+      onComboboxMenuOpen: effectiveFieldReadOnly ? undefined : () => onComboboxMenuOpen(param),
+      onFileNameChange: effectiveFieldReadOnly ? undefined : fileNameChange,
       pickerCallbacks: getPickerCallbacks(param),
       tokenpickerButtonProps: {
         location: panelLocation === PanelLocation.Left ? TokenPickerButtonLocation.Right : TokenPickerButtonLocation.Left,
@@ -1514,12 +1527,84 @@ export const ParameterSection = ({
         editorType?: string,
         tokenClickedCallback?: (token: ValueSegment) => void
       ) => getTokenPicker(param, editorId, labelId, tokenPickerMode, editorType, isCodeEditor, tokenClickedCallback),
-      subComponent: forceReadOnly ? undefined : subComponent,
-      subMenu: forceReadOnly ? undefined : subMenu,
-      newResourceProps: forceReadOnly ? undefined : createNewResourceEditorProps,
-      hideTokenPicker: forceReadOnly || !isWithinAgenticLoop /* only used in python code editor */,
+      subComponent: effectiveFieldReadOnly ? undefined : subComponent,
+      subMenu: effectiveFieldReadOnly ? undefined : subMenu,
+      newResourceProps: effectiveFieldReadOnly ? undefined : createNewResourceEditorProps,
+      hideTokenPicker: effectiveFieldReadOnly || !isWithinAgenticLoop /* only used in python code editor */,
     };
   };
+
+  const handleRevertParameter = useCallback(
+    (param: ParameterInfo, beforeParam: ParameterInfo | undefined, diffStatus: 'added' | 'modified' | 'removed') => {
+      if (readOnly || !isCompareEditable) {
+        return;
+      }
+      dispatch(storeStateToUndoRedoHistory({ type: updateNodeParameters.type }));
+      const clonedBeforeValue = Array.isArray(beforeParam?.value) ? cloneCompareValue(beforeParam.value) : [];
+      const clonedBeforeViewModel = beforeParam?.editorViewModel !== undefined ? cloneCompareValue(beforeParam.editorViewModel) : undefined;
+      const clonedPreservedValue = beforeParam?.preservedValue !== undefined ? cloneCompareValue(beforeParam.preservedValue) : undefined;
+
+      const propertiesToUpdate: Partial<ParameterInfo> =
+        diffStatus === 'added'
+          ? beforeParam
+            ? {
+                value: clonedBeforeValue,
+                preservedValue: clonedPreservedValue,
+                editorViewModel: clonedBeforeViewModel,
+                conditionalVisibility: param.conditionalVisibility !== undefined ? (beforeParam.conditionalVisibility ?? false) : undefined,
+              }
+            : {
+                value: [],
+                preservedValue: undefined,
+                editorViewModel: undefined,
+                conditionalVisibility: param.conditionalVisibility === true ? false : param.conditionalVisibility,
+              }
+          : beforeParam
+            ? {
+                value: clonedBeforeValue,
+                preservedValue: clonedPreservedValue,
+                editorViewModel: clonedBeforeViewModel,
+                conditionalVisibility: param.conditionalVisibility !== undefined ? true : undefined,
+              }
+            : {
+                value: [],
+                preservedValue: undefined,
+                editorViewModel: undefined,
+              };
+
+      dispatch(
+        updateNodeParameters({
+          nodeId,
+          parameters: [
+            {
+              groupId: group.id,
+              parameterId: param.id,
+              propertiesToUpdate,
+            },
+          ],
+          isUserAction: true,
+        })
+      );
+
+      if (isInitializeVariableOperation(operationInfo)) {
+        const variablesList = beforeParam?.editorViewModel?.variables;
+        if (Array.isArray(variablesList)) {
+          dispatch(
+            updateVariableInfo({
+              id: nodeId,
+              variables: variablesList.map((v: InitializeVariableProps) => ({
+                name: v.name?.[0]?.value ?? '',
+                type: v.type?.[0]?.value ?? '',
+              })),
+            })
+          );
+        }
+      }
+
+      dispatch(bumpCompareRevertVersion());
+    },
+    [dispatch, group.id, isCompareEditable, nodeId, operationInfo, readOnly]
+  );
 
   const matchedBeforeKeys = new Set<string>();
   const settings: Settings[] = group?.parameters
@@ -1542,6 +1627,7 @@ export const ParameterSection = ({
             compareDiff: {
               status: diffStatus,
               beforeSettingProp,
+              onRevert: isCompareEditable && !readOnly ? () => handleRevertParameter(param, beforeParam, diffStatus) : undefined,
             },
           };
         }
@@ -1560,12 +1646,17 @@ export const ParameterSection = ({
         continue;
       }
       const beforeSettingProp = buildSettingTokenFieldProp(beforeParam, true, true);
+      const matchingDraftParam = group?.parameters.find((p) => p.parameterKey === beforeParam.parameterKey || p.id === beforeParam.id);
       settings.push({
         settingType: 'SettingTokenField',
         settingProp: beforeSettingProp,
         compareDiff: {
           status: 'removed',
           beforeSettingProp,
+          onRevert:
+            isCompareEditable && !readOnly && matchingDraftParam
+              ? () => handleRevertParameter(matchingDraftParam, beforeParam, 'removed')
+              : undefined,
         },
       });
     }
@@ -1832,6 +1923,7 @@ export const ParameterSection = ({
       sectionName={group.description}
       title={group.description}
       settings={settings}
+      isReadOnly={readOnly}
       showHeading={!!group.description}
       expanded={sectionExpanded}
       onHeaderClick={onExpandSection}

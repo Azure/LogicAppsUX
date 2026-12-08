@@ -1,11 +1,10 @@
 import constants from '../../../../common/constants';
 import { serializeOperation } from '../../../../core/actions/bjsworkflow/serializer';
 import { updateNodeFromCodeView } from '../../../../core/actions/bjsworkflow/updateNodeFromCodeView';
-import { useIsCompareView, useNodeCompareData } from '../../../../core/state/compare';
+import { useCompareLabels, useIsCompareView, useNodeCompareData } from '../../../../core/state/compare';
 import { useReadOnly, useEditableCodeViewEnabled } from '../../../../core/state/designerOptions/designerOptionsSelectors';
 import { useActionMetadata } from '../../../../core/state/workflow/workflowSelectors';
 import type { AppDispatch, RootState } from '../../../../core/store';
-import { computeLineDiff } from '../../../../core/utils/compare';
 import { CompareStatusIcon } from '../../../CustomNodes/components/card/cardCompareStatusBadge';
 import { useCodeViewCompareStyles } from './codeViewTab.styles';
 import { mergeClasses } from '@fluentui/react-components';
@@ -25,6 +24,7 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   const readOnly = useReadOnly();
   const editableCodeViewEnabled = useEditableCodeViewEnabled();
   const isCompareView = useIsCompareView();
+  const { beforeLabel, afterLabel } = useCompareLabels();
   const nodeCompareData = useNodeCompareData(nodeId);
   const showCompareDiff = Boolean(isCompareView && nodeCompareData && nodeCompareData.status !== 'unchanged');
   const nodeMetaData = useActionMetadata(nodeId) as any;
@@ -45,13 +45,14 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     [queryData.data, nodeMetaData?.inputs]
   );
 
-  const compareDiffLines = useMemo(() => {
+  const { compareBeforeText, compareAfterText } = useMemo(() => {
     if (!showCompareDiff || !nodeCompareData) {
-      return [];
+      return { compareBeforeText: '', compareAfterText: '' };
     }
-    const beforeText = nodeCompareData.before ? JSON.stringify(nodeCompareData.before, null, 2) : '';
-    const afterText = nodeCompareData.after ? JSON.stringify(nodeCompareData.after, null, 2) : '';
-    return computeLineDiff(beforeText, afterText);
+    return {
+      compareBeforeText: nodeCompareData.before ? JSON.stringify(nodeCompareData.before, null, 2) : '',
+      compareAfterText: nodeCompareData.after ? JSON.stringify(nodeCompareData.after, null, 2) : '',
+    };
   }, [nodeCompareData, showCompareDiff]);
 
   const [editedContent, setEditedContent] = useState<string>(serializedContent);
@@ -124,34 +125,49 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     const status = nodeCompareData.status;
     const statusText =
       status === 'added'
-        ? intl.formatMessage({
-            defaultMessage: 'Added in draft',
-            id: 'f0uIKZ',
-            description: 'Compare code preview banner label for an added node',
-          })
+        ? intl.formatMessage(
+            {
+              defaultMessage: 'Added in {afterLabel}',
+              id: 'fKMxBi',
+              description: 'Compare code preview banner label for an added node',
+            },
+            { afterLabel }
+          )
         : status === 'removed'
-          ? intl.formatMessage({
-              defaultMessage: 'Removed from draft',
-              id: 'ETbRAv',
-              description: 'Compare code preview banner label for a removed node',
-            })
-          : intl.formatMessage({
-              defaultMessage: 'Modified in draft',
-              id: 'PFAyuI',
-              description: 'Compare code preview banner label for a modified node',
-            });
+          ? intl.formatMessage(
+              {
+                defaultMessage: 'Removed from {afterLabel}',
+                id: 'mCJLgJ',
+                description: 'Compare code preview banner label for a removed node',
+              },
+              { afterLabel }
+            )
+          : intl.formatMessage(
+              {
+                defaultMessage: 'Modified in {afterLabel}',
+                id: 'haf6rW',
+                description: 'Compare code preview banner label for a modified node',
+              },
+              { afterLabel }
+            );
 
-    const beforeLegend = intl.formatMessage({
-      defaultMessage: '- Production',
-      id: 'DHVAUR',
-      description: 'Legend label indicating removed/before lines from production',
-    });
+    const beforeLegend = intl.formatMessage(
+      {
+        defaultMessage: '- {beforeLabel}',
+        id: 'OKWnda',
+        description: 'Legend label indicating removed/before lines from the baseline version',
+      },
+      { beforeLabel }
+    );
 
-    const afterLegend = intl.formatMessage({
-      defaultMessage: '+ Draft',
-      id: 'Rw52fy',
-      description: 'Legend label indicating added/after lines from draft',
-    });
+    const afterLegend = intl.formatMessage(
+      {
+        defaultMessage: '+ {afterLabel}',
+        id: '5dNg73',
+        description: 'Legend label indicating added/after lines from the target version',
+      },
+      { afterLabel }
+    );
 
     const headerStatusClass =
       status === 'added' ? compareStyles.headerAdded : status === 'removed' ? compareStyles.headerRemoved : compareStyles.headerModified;
@@ -173,34 +189,8 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
             {status !== 'removed' ? <span className={compareStyles.legendAfter}>{afterLegend}</span> : null}
           </div>
         </div>
-        <div className={compareStyles.diffContainer} data-testid="msla-compare-code-diff">
-          {compareDiffLines.map((line, index) => (
-            <div
-              key={index}
-              className={mergeClasses(
-                compareStyles.diffLine,
-                line.kind === 'added'
-                  ? compareStyles.diffLineAdded
-                  : line.kind === 'removed'
-                    ? compareStyles.diffLineRemoved
-                    : compareStyles.diffLineUnchanged
-              )}
-            >
-              <span
-                className={mergeClasses(
-                  compareStyles.diffPrefix,
-                  line.kind === 'added'
-                    ? compareStyles.diffPrefixAdded
-                    : line.kind === 'removed'
-                      ? compareStyles.diffPrefixRemoved
-                      : undefined
-                )}
-              >
-                {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
-              </span>
-              <span>{line.text}</span>
-            </div>
-          ))}
+        <div className={compareStyles.peekContainer} data-testid="msla-compare-code-diff">
+          <Peek input={compareAfterText} originalValue={compareBeforeText} showDiff />
         </div>
       </div>
     );

@@ -316,7 +316,6 @@ export const DesignerCommandBar = ({
     haveSettingsErrors ||
     !designerIsDirty ||
     isMonitoringView ||
-    isCompareView ||
     isWorkflowEmpty;
 
   const isUndoDisabled = !useCanUndo();

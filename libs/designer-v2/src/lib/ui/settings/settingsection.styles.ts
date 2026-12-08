@@ -10,8 +10,19 @@ export const useSettingSectionCompareStyles = makeStyles({
     paddingTop: '2px',
     paddingBottom: '2px',
   },
+  sectionHeaderRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+  },
   sectionHeaderBadge: {
     marginLeft: '8px',
+  },
+  compareIndicatorGroup: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    flexShrink: 0,
   },
   compareIndicator: {
     display: 'inline-flex',
@@ -23,6 +34,14 @@ export const useSettingSectionCompareStyles = makeStyles({
     fontWeight: tokens.fontWeightSemibold,
     lineHeight: '16px',
     flexShrink: 0,
+  },
+  revertButton: {
+    minWidth: 'auto',
+    height: '20px',
+    padding: '0 6px',
+    fontSize: '11px',
+    lineHeight: '16px',
+    gap: '3px',
   },
   indicatorAdded: {
     backgroundColor: tokens.colorStatusSuccessBackground1,

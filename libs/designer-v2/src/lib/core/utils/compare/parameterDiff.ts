@@ -129,6 +129,23 @@ export const getParameterCompareStatus = (beforeParam: ParameterInfo | undefined
   return 'unchanged';
 };
 
+export const cloneCompareValue = <T>(value: T): T => {
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneCompareValue(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto === Object.prototype || proto === null) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = cloneCompareValue(v);
+      }
+      return out as T;
+    }
+  }
+  return value;
+};
+
 export const hasNodeParameterChanges = (beforeNodeInputs: NodeInputs | undefined, afterNodeInputs: NodeInputs | undefined): boolean => {
   if (!beforeNodeInputs || !afterNodeInputs) {
     return false;

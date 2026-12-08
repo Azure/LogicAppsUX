@@ -736,6 +736,18 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isCompareView) {
+      try {
+        const updatedDraft = await getUpdatedWorkflow();
+        if (updatedDraft?.definition) {
+          setWorkflow((prevState) => ({
+            ...prevState,
+            definition: updatedDraft.definition,
+            kind: updatedDraft.kind ?? prevState?.kind,
+          }));
+        }
+      } catch (error) {
+        console.error('Error serializing draft before exiting compare:', error);
+      }
       setIsCompareView(false);
       setIsDesignerView(true);
       return;

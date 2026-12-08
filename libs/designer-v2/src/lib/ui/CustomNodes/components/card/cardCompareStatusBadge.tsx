@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useIntl } from 'react-intl';
 import { mergeClasses, Tooltip } from '@fluentui/react-components';
 import { AddFilled, EditFilled, SubtractFilled } from '@fluentui/react-icons';
+import { useCompareLabels } from '../../../../core/state/compare';
 import type { CompareStatus } from '../../../../core/utils/compare';
 import { useCardStyles } from './card.styles';
 
@@ -31,29 +32,39 @@ export interface CardCompareStatusBadgeProps {
 export const CardCompareStatusBadge: React.FC<CardCompareStatusBadgeProps> = ({ status, className }) => {
   const styles = useCardStyles();
   const intl = useIntl();
+  const { afterLabel } = useCompareLabels();
 
   const label = React.useMemo(() => {
     switch (status) {
       case 'added':
-        return intl.formatMessage({
-          defaultMessage: 'Added in draft',
-          id: 'nWzfvi',
-          description: 'Tooltip label for a workflow node added in the draft compared to production',
-        });
+        return intl.formatMessage(
+          {
+            defaultMessage: 'Added in {afterLabel}',
+            id: 'FBeVME',
+            description: 'Tooltip label for a workflow node added in the compared target version',
+          },
+          { afterLabel }
+        );
       case 'modified':
-        return intl.formatMessage({
-          defaultMessage: 'Modified from production',
-          id: 'sC/j2n',
-          description: 'Tooltip label for a workflow node modified in the draft compared to production',
-        });
+        return intl.formatMessage(
+          {
+            defaultMessage: 'Modified in {afterLabel}',
+            id: 'wbHKUA',
+            description: 'Tooltip label for a workflow node modified in the compared target version',
+          },
+          { afterLabel }
+        );
       case 'removed':
-        return intl.formatMessage({
-          defaultMessage: 'Removed from production',
-          id: 'TWRSxn',
-          description: 'Tooltip label for a workflow node removed in the draft compared to production',
-        });
+        return intl.formatMessage(
+          {
+            defaultMessage: 'Removed from {afterLabel}',
+            id: 'wg7fuF',
+            description: 'Tooltip label for a workflow node removed from the compared target version',
+          },
+          { afterLabel }
+        );
     }
-  }, [intl, status]);
+  }, [afterLabel, intl, status]);
 
   const colorClass = React.useMemo(() => {
     switch (status) {

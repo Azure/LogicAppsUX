@@ -544,3 +544,122 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
     },
   };
 };
+
+const isChangedCompareStatus = (status: CompareStatus | undefined): boolean =>
+  status === 'added' || status === 'modified' || status === 'removed';
+
+/**
+ * Returns changed node IDs (added, modified, removed) ordered deterministically
+ * in visual top-to-bottom workflow order by topologically traversing `graph`,
+ * with alphabetical fallback for any changed nodes not present in `graph`.
+ */
+export const getOrderedChangedNodeIds = (
+  graph: WorkflowNode | null | undefined,
+  compareNodes: Record<string, NodeCompareData> | undefined
+): string[] => {
+  if (!compareNodes) {
+    return [];
+  }
+
+  const ordered: string[] = [];
+  const visited = new Set<string>();
+
+  const recordIfChanged = (rawId: string) => {
+    const normalizedId = removeIdTag(rawId);
+    if (visited.has(normalizedId)) {
+      return;
+    }
+    const entry = compareNodes[rawId] ?? compareNodes[normalizedId];
+    if (isChangedCompareStatus(entry?.status)) {
+      visited.add(normalizedId);
+      ordered.push(entry?.nodeId ?? normalizedId);
+    }
+  };
+
+  const visitContainer = (container: WorkflowNode) => {
+    const children = container.children ?? [];
+    if (children.length === 0) {
+      return;
+    }
+
+    const childById = new Map<string, WorkflowNode>();
+    const childOrder = new Map<string, number>();
+    children.forEach((child, idx) => {
+      childById.set(child.id, child);
+      childOrder.set(child.id, idx);
+    });
+
+    const inDegree = new Map<string, number>();
+    const outgoing = new Map<string, string[]>();
+    for (const child of children) {
+      inDegree.set(child.id, 0);
+      outgoing.set(child.id, []);
+    }
+
+    for (const edge of container.edges ?? []) {
+      if (childById.has(edge.source) && childById.has(edge.target) && edge.source !== edge.target) {
+        outgoing.get(edge.source)?.push(edge.target);
+        inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
+      }
+    }
+
+    const ready: string[] = [];
+    for (const child of children) {
+      if ((inDegree.get(child.id) ?? 0) === 0) {
+        ready.push(child.id);
+      }
+    }
+
+    const sortedChildren: WorkflowNode[] = [];
+    const emitted = new Set<string>();
+    while (ready.length > 0) {
+      ready.sort((a, b) => (childOrder.get(a) ?? 0) - (childOrder.get(b) ?? 0));
+      const nextId = ready.shift();
+      if (!nextId || emitted.has(nextId)) {
+        continue;
+      }
+      emitted.add(nextId);
+      const node = childById.get(nextId);
+      if (node) {
+        sortedChildren.push(node);
+      }
+      for (const target of outgoing.get(nextId) ?? []) {
+        const nextDegree = (inDegree.get(target) ?? 0) - 1;
+        inDegree.set(target, nextDegree);
+        if (nextDegree <= 0 && !emitted.has(target)) {
+          ready.push(target);
+        }
+      }
+    }
+
+    for (const child of children) {
+      if (!emitted.has(child.id)) {
+        sortedChildren.push(child);
+      }
+    }
+
+    for (const child of sortedChildren) {
+      if (child.id !== 'root') {
+        recordIfChanged(child.id);
+      }
+      if (child.children && child.children.length > 0) {
+        visitContainer(child);
+      }
+    }
+  };
+
+  if (graph) {
+    visitContainer(graph);
+  }
+
+  const remaining = Object.values(compareNodes)
+    .filter((entry) => isChangedCompareStatus(entry.status) && !visited.has(removeIdTag(entry.nodeId)))
+    .map((entry) => entry.nodeId)
+    .sort((a, b) => a.localeCompare(b));
+
+  for (const nodeId of remaining) {
+    ordered.push(nodeId);
+  }
+
+  return ordered;
+};

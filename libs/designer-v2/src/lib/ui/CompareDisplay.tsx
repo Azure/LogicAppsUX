@@ -1,10 +1,21 @@
-import { Badge, Button, Card, Divider, makeStyles, mergeClasses, Text, tokens } from '@fluentui/react-components';
-import { Note16Regular, PlugConnected16Regular, Settings16Regular } from '@fluentui/react-icons';
-import { useCallback } from 'react';
+import { Badge, Button, Card, Divider, makeStyles, mergeClasses, Text, tokens, Tooltip } from '@fluentui/react-components';
+import { ChevronLeft16Regular, ChevronRight16Regular, PlugConnected16Regular, Settings16Regular } from '@fluentui/react-icons';
+import { removeIdTag } from '@microsoft/logic-apps-shared';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch } from 'react-redux';
-import { useCompareSummary, useIsCompareView, useNonWorkflowCompareCounts } from '../core/state/compare';
-import { openPanel } from '../core/state/panel/panelSlice';
+import {
+  useCompareLabels,
+  useCompareSummary,
+  useIsCompareView,
+  useNodeCompareStatus,
+  useNonWorkflowCompareCounts,
+  useOrderedChangedNodeIds,
+} from '../core/state/compare';
+import { useCurrentPanelMode, useIsPanelCollapsed, useOperationPanelSelectedNodeId } from '../core/state/panel/panelSelectors';
+import { changePanelNode, openPanel } from '../core/state/panel/panelSlice';
+import { useNodeDisplayName } from '../core/state/workflow/workflowSelectors';
+import { collapseGraphsToShowNode, setFocusNode } from '../core/state/workflow/workflowSlice';
 import { CompareStatusIcon } from './CustomNodes/components/card/cardCompareStatusBadge';
 
 const useCompareDisplayStyles = makeStyles({
@@ -23,6 +34,8 @@ const useCompareDisplayStyles = makeStyles({
     boxShadow: tokens.shadow8,
     border: `1px solid ${tokens.colorNeutralStroke1}`,
     backgroundColor: tokens.colorNeutralBackground1,
+    width: '320px',
+    boxSizing: 'border-box',
   },
   header: {
     display: 'flex',
@@ -61,6 +74,10 @@ const useCompareDisplayStyles = makeStyles({
     color: tokens.colorNeutralForegroundInverted,
     flexShrink: 0,
   },
+  pagerBadge: {
+    width: '16px',
+    height: '16px',
+  },
   added: {
     backgroundColor: tokens.colorStatusSuccessForeground1,
   },
@@ -70,31 +87,84 @@ const useCompareDisplayStyles = makeStyles({
   removed: {
     backgroundColor: tokens.colorStatusDangerForeground1,
   },
-  nonWorkflowRow: {
+  pagerRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    height: '24px',
+    minWidth: 0,
+  },
+  pagerTarget: {
     display: 'flex',
     alignItems: 'center',
     gap: '6px',
-    flexWrap: 'wrap',
+    minWidth: 0,
+    flex: '1 1 0',
+    overflow: 'hidden',
+  },
+  pagerNodeName: {
+    fontSize: tokens.fontSizeBase200,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground1,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0,
+    flex: '1 1 0',
+  },
+  pagerPlaceholder: {
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground3,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0,
+    flex: '1 1 0',
+  },
+  pagerControls: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '2px',
+    flexShrink: 0,
+  },
+  pagerCount: {
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground2,
+    fontVariantNumeric: 'tabular-nums',
+    minWidth: '40px',
+    textAlign: 'center',
+  },
+  pagerButton: {
+    minWidth: '24px',
+    height: '24px',
+    padding: 0,
+  },
+  nonWorkflowRow: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
   },
   nonWorkflowButton: {
-    minWidth: 'auto',
+    width: '100%',
+    justifyContent: 'space-between',
     paddingLeft: '8px',
     paddingRight: '8px',
-    height: '24px',
+    height: '28px',
     fontSize: tokens.fontSizeBase200,
   },
-  nonWorkflowChip: {
+  nonWorkflowButtonLabel: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+  },
+  nonWorkflowBadges: {
     display: 'inline-flex',
     alignItems: 'center',
     gap: '4px',
-    height: '24px',
-    paddingLeft: '8px',
-    paddingRight: '8px',
-    borderRadius: tokens.borderRadiusMedium,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground2,
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground2,
+    flexShrink: 0,
+  },
+  statusCountBadge: {
+    fontVariantNumeric: 'tabular-nums',
   },
   hint: {
     fontSize: tokens.fontSizeBase200,
@@ -104,11 +174,70 @@ const useCompareDisplayStyles = makeStyles({
 
 export const CompareDisplay = () => {
   const isCompareView = useIsCompareView();
+  const { beforeLabel, afterLabel } = useCompareLabels();
   const summary = useCompareSummary();
   const nonWorkflowCounts = useNonWorkflowCompareCounts();
+  const changedNodeIds = useOrderedChangedNodeIds();
+  const selectedNodeId = useOperationPanelSelectedNodeId();
+  const isPanelCollapsed = useIsPanelCollapsed();
+  const currentPanelMode = useCurrentPanelMode();
   const dispatch = useDispatch();
   const styles = useCompareDisplayStyles();
   const intl = useIntl();
+  const focusTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const currentIndex = useMemo(() => {
+    if (currentPanelMode !== 'Operation' || isPanelCollapsed || !selectedNodeId) {
+      return -1;
+    }
+    const exactIndex = changedNodeIds.indexOf(selectedNodeId);
+    if (exactIndex >= 0) {
+      return exactIndex;
+    }
+    return changedNodeIds.indexOf(removeIdTag(selectedNodeId));
+  }, [changedNodeIds, currentPanelMode, isPanelCollapsed, selectedNodeId]);
+
+  const focusedNodeId = currentIndex >= 0 ? changedNodeIds[currentIndex] : undefined;
+  const focusedNodeStatus = useNodeCompareStatus(focusedNodeId);
+  const focusedNodeTitle = useNodeDisplayName(focusedNodeId);
+
+  const focusChangedNode = useCallback(
+    (nodeId: string) => {
+      dispatch(collapseGraphsToShowNode(nodeId));
+      dispatch(changePanelNode(nodeId));
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+      }
+      focusTimeoutRef.current = setTimeout(() => {
+        dispatch(setFocusNode(nodeId));
+      }, 100);
+    },
+    [dispatch]
+  );
+
+  const handlePrevious = useCallback(() => {
+    if (changedNodeIds.length === 0) {
+      return;
+    }
+    const targetIndex = currentIndex <= 0 ? changedNodeIds.length - 1 : currentIndex - 1;
+    focusChangedNode(changedNodeIds[targetIndex]);
+  }, [changedNodeIds, currentIndex, focusChangedNode]);
+
+  const handleNext = useCallback(() => {
+    if (changedNodeIds.length === 0) {
+      return;
+    }
+    const targetIndex = currentIndex < 0 || currentIndex >= changedNodeIds.length - 1 ? 0 : currentIndex + 1;
+    focusChangedNode(changedNodeIds[targetIndex]);
+  }, [changedNodeIds, currentIndex, focusChangedNode]);
 
   const handleOpenParameters = useCallback(() => {
     dispatch(openPanel({ panelMode: 'WorkflowParameters' }));
@@ -131,16 +260,19 @@ export const CompareDisplay = () => {
     nonWorkflowCounts.connectionReferences.modified +
     nonWorkflowCounts.connectionReferences.removed;
   const noteChanges = nonWorkflowCounts.notes.added + nonWorkflowCounts.notes.modified + nonWorkflowCounts.notes.removed;
-  const hasNonWorkflowChanges = parameterChanges > 0 || connectionChanges > 0 || noteChanges > 0;
+  const hasNonWorkflowPanelChanges = parameterChanges > 0 || connectionChanges > 0;
 
   const totalChanges =
     summary.added + summary.modified + summary.removed + summary.edgeChanges + parameterChanges + connectionChanges + noteChanges;
 
-  const titleText = intl.formatMessage({
-    defaultMessage: 'Compare: Draft vs. Production',
-    id: 'krVj2x',
-    description: 'Header label for the compare view legend overlay on the canvas',
-  });
+  const titleText = intl.formatMessage(
+    {
+      defaultMessage: 'Compare: {beforeLabel} vs. {afterLabel}',
+      id: 'nYYagE',
+      description: 'Header label for the compare view legend overlay on the canvas',
+    },
+    { beforeLabel, afterLabel }
+  );
 
   const addedLabel = intl.formatMessage(
     {
@@ -181,23 +313,85 @@ export const CompareDisplay = () => {
     description: 'Button label in compare legend to open the Connections panel',
   });
 
-  const notesChipLabel = intl.formatMessage({
-    defaultMessage: 'Notes',
-    id: 'BrezsN',
-    description: 'Label in compare legend showing count of changed canvas notes',
+  const noChangesText = intl.formatMessage(
+    {
+      defaultMessage: 'No differences between {beforeLabel} and {afterLabel}.',
+      id: 'ruRROq',
+      description: 'Message displayed in the compare legend when the compared workflow versions match',
+    },
+    { beforeLabel, afterLabel }
+  );
+
+  const stepThroughLabel = intl.formatMessage({
+    defaultMessage: 'Step through changes',
+    id: '+Fhba6',
+    description: 'Placeholder label in the compare change pager before a changed step is selected',
   });
 
-  const noChangesText = intl.formatMessage({
-    defaultMessage: 'No differences between draft and production.',
-    id: '+QLd/N',
-    description: 'Message displayed in the compare legend when draft matches production',
+  const previousChangeTooltip = intl.formatMessage({
+    defaultMessage: 'Previous changed step',
+    id: 'uvCzeA',
+    description: 'Tooltip and accessible label for the previous change button in the compare pager',
   });
 
-  const hintText = intl.formatMessage({
-    defaultMessage: 'Select any step to inspect before & after changes.',
-    id: 'PoAaJx',
-    description: 'Helper text in the compare legend instructing users to click a step',
+  const nextChangeTooltip = intl.formatMessage({
+    defaultMessage: 'Next changed step',
+    id: 'g1zZ82',
+    description: 'Tooltip and accessible label for the next change button in the compare pager',
   });
+
+  const focusedBadgeClass =
+    focusedNodeStatus === 'added'
+      ? styles.added
+      : focusedNodeStatus === 'removed'
+        ? styles.removed
+        : focusedNodeStatus === 'modified'
+          ? styles.modified
+          : undefined;
+
+  const renderStatusBadges = (counts: { added: number; modified: number; removed: number }, testIdPrefix: string) => (
+    <span className={styles.nonWorkflowBadges}>
+      {counts.added > 0 && (
+        <Badge
+          size="small"
+          color="success"
+          appearance="tint"
+          icon={<CompareStatusIcon status="added" size={10} />}
+          iconPosition="after"
+          className={styles.statusCountBadge}
+          data-testid={`${testIdPrefix}-added`}
+        >
+          {counts.added}
+        </Badge>
+      )}
+      {counts.modified > 0 && (
+        <Badge
+          size="small"
+          color="brand"
+          appearance="tint"
+          icon={<CompareStatusIcon status="modified" size={10} />}
+          iconPosition="after"
+          className={styles.statusCountBadge}
+          data-testid={`${testIdPrefix}-modified`}
+        >
+          {counts.modified}
+        </Badge>
+      )}
+      {counts.removed > 0 && (
+        <Badge
+          size="small"
+          color="danger"
+          appearance="tint"
+          icon={<CompareStatusIcon status="removed" size={10} />}
+          iconPosition="after"
+          className={styles.statusCountBadge}
+          data-testid={`${testIdPrefix}-removed`}
+        >
+          {counts.removed}
+        </Badge>
+      )}
+    </span>
+  );
 
   return (
     <div className={styles.root} data-testid="msla-compare-display">
@@ -229,7 +423,52 @@ export const CompareDisplay = () => {
                 <span>{removedLabel}</span>
               </span>
             </div>
-            {hasNonWorkflowChanges && (
+            {changedNodeIds.length > 0 && (
+              <div className={styles.pagerRow} data-testid="compare-change-pager">
+                <div className={styles.pagerControls}>
+                  <Tooltip content={previousChangeTooltip} relationship="label">
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={<ChevronLeft16Regular />}
+                      aria-label={previousChangeTooltip}
+                      className={styles.pagerButton}
+                      onClick={handlePrevious}
+                      data-testid="compare-pager-prev"
+                    />
+                  </Tooltip>
+                  <Text className={styles.pagerCount} data-testid="compare-pager-count">
+                    {currentIndex >= 0 ? `${currentIndex + 1} / ${changedNodeIds.length}` : `– / ${changedNodeIds.length}`}
+                  </Text>
+                  <Tooltip content={nextChangeTooltip} relationship="label">
+                    <Button
+                      size="small"
+                      appearance="subtle"
+                      icon={<ChevronRight16Regular />}
+                      aria-label={nextChangeTooltip}
+                      className={styles.pagerButton}
+                      onClick={handleNext}
+                      data-testid="compare-pager-next"
+                    />
+                  </Tooltip>
+                </div>
+                <div className={styles.pagerTarget}>
+                  {focusedNodeId && focusedNodeStatus && focusedNodeStatus !== 'unchanged' ? (
+                    <>
+                      <span className={mergeClasses(styles.badge, styles.pagerBadge, focusedBadgeClass)}>
+                        <CompareStatusIcon status={focusedNodeStatus} size={10} />
+                      </span>
+                      <Text className={styles.pagerNodeName} title={focusedNodeTitle} data-testid="compare-pager-node-name">
+                        {focusedNodeTitle}
+                      </Text>
+                    </>
+                  ) : (
+                    <Text className={styles.pagerPlaceholder}>{stepThroughLabel}</Text>
+                  )}
+                </div>
+              </div>
+            )}
+            {hasNonWorkflowPanelChanges && (
               <>
                 <Divider />
                 <div className={styles.nonWorkflowRow} data-testid="compare-non-workflow-summary">
@@ -237,45 +476,35 @@ export const CompareDisplay = () => {
                     <Button
                       size="small"
                       appearance="outline"
-                      icon={<Settings16Regular />}
                       className={styles.nonWorkflowButton}
                       onClick={handleOpenParameters}
                       data-testid="compare-open-parameters-button"
                     >
-                      {parametersChipLabel}
-                      <Badge size="small" color="brand" appearance="filled" style={{ marginLeft: '6px' }}>
-                        {parameterChanges}
-                      </Badge>
+                      <span className={styles.nonWorkflowButtonLabel}>
+                        <Settings16Regular />
+                        <span>{parametersChipLabel}</span>
+                      </span>
+                      {renderStatusBadges(nonWorkflowCounts.workflowParameters, 'compare-parameters-badge')}
                     </Button>
                   )}
                   {connectionChanges > 0 && (
                     <Button
                       size="small"
                       appearance="outline"
-                      icon={<PlugConnected16Regular />}
                       className={styles.nonWorkflowButton}
                       onClick={handleOpenConnections}
                       data-testid="compare-open-connections-button"
                     >
-                      {connectionsChipLabel}
-                      <Badge size="small" color="brand" appearance="filled" style={{ marginLeft: '6px' }}>
-                        {connectionChanges}
-                      </Badge>
+                      <span className={styles.nonWorkflowButtonLabel}>
+                        <PlugConnected16Regular />
+                        <span>{connectionsChipLabel}</span>
+                      </span>
+                      {renderStatusBadges(nonWorkflowCounts.connectionReferences, 'compare-connections-badge')}
                     </Button>
-                  )}
-                  {noteChanges > 0 && (
-                    <span className={styles.nonWorkflowChip} data-testid="compare-notes-changes-chip">
-                      <Note16Regular />
-                      <span>{notesChipLabel}</span>
-                      <Badge size="small" color="brand" appearance="filled">
-                        {noteChanges}
-                      </Badge>
-                    </span>
                   )}
                 </div>
               </>
             )}
-            <Text className={styles.hint}>{hintText}</Text>
           </>
         )}
       </Card>

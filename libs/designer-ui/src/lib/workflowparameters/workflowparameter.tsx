@@ -5,6 +5,7 @@ import { useWorkflowParameterStyles } from './styles';
 import { Badge, Button, mergeClasses, Tooltip } from '@fluentui/react-components';
 import {
   AddFilled,
+  ArrowUndo16Regular,
   bundleIcon,
   ChevronRight24Regular,
   ChevronRight24Filled,
@@ -16,7 +17,7 @@ import {
   SubtractFilled,
 } from '@fluentui/react-icons';
 import { RUN_AFTER_COLORS } from '@microsoft/logic-apps-shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 const ExpandIcon = bundleIcon(ChevronRight24Filled, ChevronRight24Regular);
@@ -24,6 +25,12 @@ const CollapseIcon = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
 const DeleteIcon = bundleIcon(Delete24Filled, Delete24Regular);
 
 export type WorkflowParameterCompareStatus = 'added' | 'modified' | 'removed' | 'unchanged';
+export type WorkflowParameterCompareField = 'type' | 'value' | 'defaultValue' | 'description';
+
+export interface WorkflowParameterCompareLabels {
+  beforeLabel?: string;
+  afterLabel?: string;
+}
 
 export interface WorkflowParameterCompareInfo {
   status: WorkflowParameterCompareStatus;
@@ -45,8 +52,14 @@ export interface WorkflowParameterDeleteEvent {
   id: string;
 }
 
+export interface WorkflowParameterRevertEvent {
+  id: string;
+  field?: WorkflowParameterCompareField;
+}
+
 export type WorkflowParameterUpdateHandler = EventHandler<WorkflowParameterUpdateEvent>;
 export type WorkflowParameterDeleteHandler = EventHandler<WorkflowParameterDeleteEvent>;
+export type WorkflowParameterRevertHandler = EventHandler<WorkflowParameterRevertEvent>;
 export type RegisterLanguageHandler = () => void;
 
 export interface WorkflowParameterDefinition {
@@ -65,10 +78,12 @@ export interface WorkflowParameterProps {
   definition: WorkflowParameterDefinition;
   isReadOnly?: boolean;
   useLegacy?: boolean;
+  compareLabels?: WorkflowParameterCompareLabels;
   validationErrors?: Record<string, string | undefined>;
   isInverted?: boolean;
   onChange?: WorkflowParameterUpdateHandler;
   onDelete?: WorkflowParameterDeleteHandler;
+  onRevert?: WorkflowParameterRevertHandler;
   onRegisterLanguageProvider?: RegisterLanguageHandler;
   disableDelete?: boolean;
   isNewlyAdded?: boolean;
@@ -78,6 +93,7 @@ export function WorkflowParameter({
   definition,
   isReadOnly,
   useLegacy,
+  compareLabels,
   isInverted,
   disableDelete,
   isNewlyAdded,
@@ -85,9 +101,14 @@ export function WorkflowParameter({
 }: WorkflowParameterProps): JSX.Element {
   const compareStatus = definition.compareDiff?.status;
   const isCompareChanged = compareStatus !== undefined && compareStatus !== 'unchanged';
+  const effectiveReadOnly = Boolean(isReadOnly || compareStatus === 'removed');
   const [expanded, setExpanded] = useState(Boolean(isNewlyAdded || definition.isEditable || isCompareChanged));
   const [name, setName] = useState(definition.name);
   const styles = useWorkflowParameterStyles();
+
+  useEffect(() => {
+    setName(definition.name);
+  }, [definition.name]);
 
   const intl = useIntl();
   const themeName = isInverted ? 'dark' : 'light';
@@ -200,10 +221,25 @@ export function WorkflowParameter({
 
   const typeDisplayName = getTypeDisplayName(definition.type);
 
+  const revertButtonLabel = intl.formatMessage({
+    defaultMessage: 'Revert',
+    id: 'QDdiIe',
+    description: 'Button label to revert a workflow parameter change in compare view',
+  });
+
   const handleDelete = () => {
     if (props.onDelete) {
       props.onDelete({ id: definition.id });
     }
+  };
+
+  const handleRevertItem = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    props.onRevert?.({ id: definition.id });
+  };
+
+  const handleRevertField = (field: WorkflowParameterCompareField) => {
+    props.onRevert?.({ id: definition.id, field });
   };
 
   return (
@@ -230,8 +266,26 @@ export function WorkflowParameter({
             </span>
           ) : null}
         </Button>
-        {compareStatusBadge ? <div className={styles.compareBadge}>{compareStatusBadge}</div> : null}
-        {!isReadOnly && (
+        {compareStatusBadge ? (
+          <div className={styles.compareBadge}>
+            {compareStatusBadge}
+            {!isReadOnly && props.onRevert ? (
+              <Button
+                appearance="subtle"
+                size="small"
+                icon={<ArrowUndo16Regular fontSize={12} />}
+                className={styles.compareRevertButton}
+                aria-label={revertButtonLabel}
+                title={revertButtonLabel}
+                data-testid={`workflow-parameter-compare-revert-${definition.id}`}
+                onClick={handleRevertItem}
+              >
+                {revertButtonLabel}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {!effectiveReadOnly && (
           <>
             {typeDisplayName && (
               <div
@@ -252,7 +306,7 @@ export function WorkflowParameter({
                   aria-label={deleteButtonTitle}
                   onClick={handleDelete}
                   icon={<DeleteIcon />}
-                  disabled={disableDelete || isReadOnly}
+                  disabled={disableDelete}
                   style={{ color: 'var(--colorBrandForeground1)' }}
                 />
               </Tooltip>
@@ -268,9 +322,11 @@ export function WorkflowParameter({
             validationErrors={props.validationErrors}
             setName={setName}
             onChange={props.onChange}
+            onRevertField={!effectiveReadOnly && props.onRevert ? handleRevertField : undefined}
             isEditable={true}
-            isReadOnly={isReadOnly}
+            isReadOnly={effectiveReadOnly}
             useLegacy={useLegacy}
+            compareLabels={compareLabels}
           />
         </div>
       ) : null}

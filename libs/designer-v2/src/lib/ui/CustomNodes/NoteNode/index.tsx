@@ -6,7 +6,7 @@ import { useIntl } from 'react-intl';
 import { DEFAULT_NOTE_COLOR, DEFAULT_NOTE_SIZE, isUndefinedOrEmptyString } from '@microsoft/logic-apps-shared';
 
 import type { AppDispatch } from '../../../core';
-import { useNoteCompareData } from '../../../core/state/compare';
+import { useCompareLabels, useNoteCompareData } from '../../../core/state/compare';
 import { deleteNote, updateNote } from '../../../core/state/notes/notesSlice';
 import { useReadOnly } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { useNote } from '../../../core/state/notes/notesSelectors';
@@ -28,17 +28,19 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
 
   const noteData = useNote(id);
   const noteCompare = useNoteCompareData(id);
+  const { beforeLabel: compareBeforeLabel, afterLabel: compareAfterLabel } = useCompareLabels();
   const compareStatus = noteCompare?.status;
+  const effectiveReadOnly = isReadOnly || compareStatus === 'removed';
 
   const [isEditing, setIsEditing] = useState(false);
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
 
   const deleteCallback = useCallback(() => {
-    if (isReadOnly) {
+    if (effectiveReadOnly) {
       return;
     }
     dispatch(deleteNote(id));
-  }, [dispatch, id, isReadOnly]);
+  }, [dispatch, id, effectiveReadOnly]);
 
   const placeholderText = intl.formatMessage({
     defaultMessage: 'This is a note. You can use **Markdown** to format the text.',
@@ -46,17 +48,23 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
     description: 'Placeholder text for an empty note node',
   });
 
-  const beforeLabel = intl.formatMessage({
-    defaultMessage: 'Before (Production)',
-    id: 'YkKjsZ',
-    description: 'Label for the production note content in compare mode',
-  });
+  const beforeLabel = intl.formatMessage(
+    {
+      defaultMessage: 'Before ({beforeLabel})',
+      id: 'yBOqhC',
+      description: 'Label for the baseline note content in compare mode',
+    },
+    { beforeLabel: compareBeforeLabel }
+  );
 
-  const afterLabel = intl.formatMessage({
-    defaultMessage: 'After (Draft)',
-    id: '8nHPZq',
-    description: 'Label for the draft note content in compare mode',
-  });
+  const afterLabel = intl.formatMessage(
+    {
+      defaultMessage: 'After ({afterLabel})',
+      id: '1gA62Y',
+      description: 'Label for the target note content in compare mode',
+    },
+    { afterLabel: compareAfterLabel }
+  );
 
   const layoutChangedLabel = intl.formatMessage({
     defaultMessage: 'Position or size changed',
@@ -72,12 +80,12 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
 
       e.preventDefault();
       e.stopPropagation();
-      if (isReadOnly) {
+      if (effectiveReadOnly) {
         return;
       }
       setIsEditing(true);
     },
-    [isReadOnly]
+    [effectiveReadOnly]
   );
 
   const markdownContent = useMemo(
@@ -115,7 +123,7 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
         style={{
           backgroundColor: noteData?.color || DEFAULT_NOTE_COLOR,
           width: noteData?.metadata?.width ?? DEFAULT_NOTE_SIZE.width,
-          resize: isReadOnly ? 'none' : 'horizontal',
+          resize: effectiveReadOnly ? 'none' : 'horizontal',
         }}
       >
         {isEditing ? (
@@ -126,7 +134,7 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
             appearance="outline"
             value={noteData?.content || ''}
             onChange={(e) => {
-              if (isReadOnly) {
+              if (effectiveReadOnly) {
                 return;
               }
               dispatch(updateNote({ id, note: { content: e.target.value } }));
@@ -152,7 +160,11 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
                 }
               />
             </div>
-            <div className={mergeClasses(styles.compareSection, styles.compareAfterSection)} data-testid={`note-compare-after-${id}`}>
+            <div
+              className={mergeClasses(styles.compareSection, styles.compareAfterSection)}
+              data-testid={`note-compare-after-${id}`}
+              onClick={editClick}
+            >
               <div className={mergeClasses(styles.compareSectionHeader, styles.compareAfterLabel)}>
                 <span>{afterLabel}</span>
                 {colorChanged && (
@@ -175,7 +187,7 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
       </Card>
       {compareStatus && compareStatus !== 'unchanged' && <CardCompareStatusBadge status={compareStatus} />}
       {/* Note Action Buttons */}
-      {!isReadOnly && (
+      {!effectiveReadOnly && (
         <div className={mergeClasses(styles.noteToolbar, isColorPickerOpen && styles.noteToolbarVisible, 'msla-note-toolbar')}>
           <ColorButton id={id} selectedColor={noteData?.color} onOpenChange={(_, data) => setIsColorPickerOpen(data.open)} />
           <Button icon={<DeleteIcon />} size="small" appearance="transparent" onClick={deleteCallback} />

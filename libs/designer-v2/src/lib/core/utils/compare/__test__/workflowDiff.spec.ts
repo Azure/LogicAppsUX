@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Deserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
-import { computePropertyDiffs, mergeDeserializedWorkflows, stripScopeChildren } from '../workflowDiff';
+import { computePropertyDiffs, getOrderedChangedNodeIds, mergeDeserializedWorkflows, stripScopeChildren } from '../workflowDiff';
 import { getEdgeCompareKey } from '../types';
 
 const buildDefinition = (
@@ -343,5 +343,50 @@ describe('workflowDiff', () => {
     expect(diff.edges[getEdgeCompareKey('Branch_A', 'Join')].status).toBe('removed');
     expect(diff.edges[getEdgeCompareKey('Branch_B', 'Join')].status).toBe('added');
     expect(diff.summary.edgeChanges).toBe(2);
+  });
+
+  it('orders changed nodes deterministically in top-to-bottom workflow graph order', () => {
+    const prodDef = buildDefinition({
+      Step_A: { type: 'Compose', inputs: 'old-a', runAfter: {} },
+      Step_Removed: { type: 'Compose', inputs: 'gone', runAfter: { Step_A: ['Succeeded'] } },
+      Check: {
+        type: 'If',
+        expression: { and: [{ equals: [1, 1] }] },
+        actions: {
+          True_Child: { type: 'Compose', inputs: 'old-true', runAfter: {} },
+        },
+        else: {
+          actions: {
+            False_Child: { type: 'Compose', inputs: 'same', runAfter: {} },
+          },
+        },
+        runAfter: { Step_Removed: ['Succeeded'] },
+      },
+      Final_Step: { type: 'Compose', inputs: 'same', runAfter: { Check: ['Succeeded'] } },
+    });
+
+    const draftDef = buildDefinition({
+      Step_A: { type: 'Compose', inputs: 'new-a', runAfter: {} },
+      Check: {
+        type: 'If',
+        expression: { and: [{ equals: [1, 1] }] },
+        actions: {
+          True_Added: { type: 'Compose', inputs: 'fresh', runAfter: {} },
+          True_Child: { type: 'Compose', inputs: 'new-true', runAfter: { True_Added: ['Succeeded'] } },
+        },
+        else: {
+          actions: {
+            False_Child: { type: 'Compose', inputs: 'same', runAfter: {} },
+          },
+        },
+        runAfter: { Step_A: ['Succeeded'] },
+      },
+      Final_Step: { type: 'Compose', inputs: 'changed-final', runAfter: { Check: ['Succeeded'] } },
+    });
+
+    const { mergedWorkflow, diff } = deserializePair(draftDef, prodDef);
+    const ordered = getOrderedChangedNodeIds(mergedWorkflow.graph, diff.nodes);
+
+    expect(ordered).toEqual(['Step_A', 'Step_Removed', 'Check', 'True_Added', 'True_Child', 'Final_Step']);
   });
 });

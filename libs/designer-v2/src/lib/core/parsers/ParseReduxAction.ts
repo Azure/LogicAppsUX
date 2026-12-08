@@ -8,20 +8,27 @@ import {
   initializeDynamicDataInNodes,
 } from '../actions/bjsworkflow/operationdeserializer';
 import { getConnectionsQuery } from '../queries/connections';
-import { clearCompareState, setCompareBaselineData, setCompareState } from '../state/compare/compareSlice';
+import {
+  clearCompareState,
+  mergeCompareBaselineData,
+  setCompareBaselineData,
+  setCompareState,
+  type CompareLabels,
+} from '../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../state/connection/connectionSlice';
 import { openCombineVariableModal } from '../state/modal/modalSlice';
 import { initializeNotes } from '../state/notes/notesSlice';
 import { initializeStaticResultProperties } from '../state/staticresultschema/staticresultsSlice';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
-import { diffNonWorkflowData, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
+import { cloneCompareValue, diffNonWorkflowData, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
 import type { DeserializedWorkflow } from './BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
 import type { WorkflowNode } from './models/workflowNode';
 import type { ConnectionReference, LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import {
+  getRecordEntry,
   LOCAL_STORAGE_KEYS,
   LoggerService,
   Status,
@@ -43,6 +50,7 @@ export const initializeGraphState = createAsyncThunk<
     runInstance: LogicAppsV2.RunInstanceDefinition | null | undefined;
     isMultiVariableEnabled?: boolean;
     compareWorkflow?: Workflow;
+    compareLabels?: CompareLabels;
   },
   { state: RootState }
 >(
@@ -53,10 +61,11 @@ export const initializeGraphState = createAsyncThunk<
       runInstance: any;
       isMultiVariableEnabled?: boolean;
       compareWorkflow?: Workflow;
+      compareLabels?: CompareLabels;
     },
     { getState, dispatch }
   ): Promise<InitWorkflowPayload> => {
-    const { workflowDefinition, runInstance, isMultiVariableEnabled, compareWorkflow } = graphState;
+    const { workflowDefinition, runInstance, isMultiVariableEnabled, compareWorkflow, compareLabels } = graphState;
     const { workflow, designerOptions } = getState() as RootState;
     const spec = workflow.workflowSpec;
 
@@ -120,16 +129,17 @@ export const initializeGraphState = createAsyncThunk<
 
       let deserializedWorkflow: DeserializedWorkflow;
       let prodDeserializedForCompare: DeserializedWorkflow | undefined;
-      let modifiedCompareNodeIds: Set<string> = new Set();
+      let baselineCompareNodeIds: Set<string> = new Set();
       if (isCompareMode && compareWorkflow) {
-        const draftDeserialized = BJSDeserialize(selectedDefinition, null, false, workflowDefinition.kind);
+        const isEditableCompare = !(designerOptions.readOnly || designerOptions.isMonitoringView);
+        const draftDeserialized = BJSDeserialize(selectedDefinition, null, isEditableCompare, workflowDefinition.kind);
         const prodDeserialized = BJSDeserialize(compareWorkflow.definition, null, false, compareWorkflow.kind ?? workflowDefinition.kind);
         const { mergedWorkflow, diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
         deserializedWorkflow = mergedWorkflow;
         prodDeserializedForCompare = prodDeserialized;
-        modifiedCompareNodeIds = new Set(
+        baselineCompareNodeIds = new Set(
           Object.values(diff.nodes)
-            .filter((node) => node.status === 'modified')
+            .filter((node) => node.status === 'modified' || node.status === 'unchanged' || node.status === 'removed')
             .map((node) => node.nodeId)
         );
         const nonWorkflowDiff = diffNonWorkflowData({
@@ -140,7 +150,15 @@ export const initializeGraphState = createAsyncThunk<
           draftConnectionReferences,
           prodConnectionReferences,
         });
-        dispatch(setCompareState({ isCompareView: true, diff, nonWorkflowDiff }));
+        dispatch(
+          setCompareState({
+            isCompareView: true,
+            diff,
+            nonWorkflowDiff,
+            labels: compareLabels,
+            baselineWorkflow: compareWorkflow,
+          })
+        );
       } else {
         dispatch(clearCompareState());
         deserializedWorkflow = BJSDeserialize(
@@ -198,10 +216,10 @@ export const initializeGraphState = createAsyncThunk<
               ),
               getConnectionsApiAndMapping(deserializedWorkflow, dispatch),
             ]);
-            if (isCompareMode && prodDeserializedForCompare && modifiedCompareNodeIds.size > 0) {
+            if (isCompareMode && prodDeserializedForCompare && baselineCompareNodeIds.size > 0) {
               const baselineData = await deserializeCompareBaselineMetadata(
                 prodDeserializedForCompare,
-                modifiedCompareNodeIds,
+                baselineCompareNodeIds,
                 connections.connectionReferences,
                 compareWorkflow?.parameters ?? mergedParameters,
                 customCodeWithData,
@@ -210,6 +228,34 @@ export const initializeGraphState = createAsyncThunk<
               dispatch(setCompareBaselineData(baselineData));
             }
             await initializeDynamicDataInNodes(getState, dispatch);
+            if (isCompareMode) {
+              const postDynamicState = getState();
+              if (postDynamicState.compare?.isCompareView && !postDynamicState.workflow.isDirty) {
+                const refreshedBeforeInputs: Record<string, (typeof postDynamicState.operations.inputParameters)[string]> = {};
+                const refreshedBeforeSettings: Record<string, (typeof postDynamicState.operations.settings)[string]> = {};
+                for (const [nodeId, nodeDiff] of Object.entries(postDynamicState.compare.nodes)) {
+                  if (nodeDiff.status !== 'unchanged') {
+                    continue;
+                  }
+                  const currentInputs = getRecordEntry(postDynamicState.operations.inputParameters, nodeId);
+                  if (currentInputs) {
+                    refreshedBeforeInputs[nodeId] = cloneCompareValue(currentInputs);
+                  }
+                  const currentSettings = getRecordEntry(postDynamicState.operations.settings, nodeId);
+                  if (currentSettings) {
+                    refreshedBeforeSettings[nodeId] = cloneCompareValue(currentSettings);
+                  }
+                }
+                if (Object.keys(refreshedBeforeInputs).length > 0 || Object.keys(refreshedBeforeSettings).length > 0) {
+                  dispatch(
+                    mergeCompareBaselineData({
+                      beforeInputParameters: refreshedBeforeInputs,
+                      beforeSettings: refreshedBeforeSettings,
+                    })
+                  );
+                }
+              }
+            }
 
             LoggerService().endTrace(traceId, { status: Status.Success });
           } catch (error) {

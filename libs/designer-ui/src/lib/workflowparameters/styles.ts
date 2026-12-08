@@ -152,6 +152,22 @@ export const useWorkflowParameterStyles = makeStyles({
     flexShrink: 0,
   },
 
+  compareBadgeGroup: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    flexShrink: 0,
+  },
+
+  compareRevertButton: {
+    minWidth: 'auto',
+    padding: '0 6px',
+    height: '20px',
+    fontSize: tokens.fontSizeBase100,
+    lineHeight: tokens.lineHeightBase100,
+    fontWeight: tokens.fontWeightSemibold,
+  },
+
   compareFieldHeader: {
     display: 'flex',
     alignItems: 'center',

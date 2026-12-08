@@ -199,6 +199,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   const isLoadingDynamicData = useIsNodeLoadingDynamicData(id);
   const copilotModified = useIsCopilotModifiedNode(id);
   const compareStatus = useNodeCompareStatus(id);
+  const effectiveReadOnly = readOnly || compareStatus === 'removed';
   const initialMountSettled = useInitialMountSettled();
 
   const suppressDefaultNodeSelect = useSuppressDefaultNodeSelectFunctionality();
@@ -285,12 +286,12 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
         loopSources,
         graphId: metadata?.graphId,
       },
-      canDrag: !readOnly && !isTrigger && !isMcpClient,
+      canDrag: !effectiveReadOnly && !isTrigger && !isMcpClient,
       collect: (monitor) => ({
         isDragging: monitor.isDragging(),
       }),
     }),
-    [readOnly, metadata, dependencies]
+    [effectiveReadOnly, metadata, dependencies]
   );
 
   const isSelected = useIsNodeSelectedInOperationPanel(id);
@@ -299,7 +300,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   const isLeaf = useIsLeafNode(id);
   const label = useNodeDisplayName(id);
 
-  const showLeafComponents = useMemo(() => !readOnly && isLeaf && !isMcpClient, [readOnly, isLeaf, isMcpClient]);
+  const showLeafComponents = useMemo(() => !effectiveReadOnly && isLeaf && !isMcpClient, [effectiveReadOnly, isLeaf, isMcpClient]);
 
   const { iconUri } = useOperationVisuals(id);
 
@@ -496,10 +497,10 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
           isPinned={isPinned}
           runData={scopedRunData}
           compareStatus={compareStatus}
-          readOnly={readOnly}
+          readOnly={effectiveReadOnly}
           onClick={nodeClick}
           onContextMenu={onContextMenu}
-          onDeleteClick={readOnly || isMonitoringView ? undefined : deleteClick}
+          onDeleteClick={effectiveReadOnly || isMonitoringView ? undefined : deleteClick}
           onCopyClick={copyClick}
           setFocus={shouldFocus}
           staticResultsEnabled={!!staticResults && staticResults.staticResultOptions === StaticResultOption.ENABLED}

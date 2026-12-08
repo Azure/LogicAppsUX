@@ -14,7 +14,7 @@ import {
   useGuid,
 } from '@microsoft/logic-apps-shared';
 
-import { useEdgeCompareStatus } from '../../core/state/compare';
+import { useEdgeCompareStatus, useNodeCompareStatus } from '../../core/state/compare';
 import { useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { getNodeLineStroke, useEdgeActiveState, useNodeLineStyles } from '@microsoft/designer-ui-v2';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
@@ -213,8 +213,12 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
   );
 
   const compareStatus = useEdgeCompareStatus(source, target);
+  const sourceCompareStatus = useNodeCompareStatus(sourceId);
+  const targetCompareStatus = useNodeCompareStatus(targetId);
   const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
   const compareClass = activeCompareStatus ? `compare-${activeCompareStatus}` : '';
+  const hideEdgeButtons =
+    readOnly || activeCompareStatus === 'removed' || sourceCompareStatus === 'removed' || targetCompareStatus === 'removed';
 
   const capGuid = useGuid();
   const variant =
@@ -295,7 +299,7 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
       )}
 
       {/* ADD ACTION / BRANCH BUTTONS */}
-      {readOnly ? null : (
+      {hideEdgeButtons ? null : (
         <>
           {/* TOP BUTTON */}
           {((multipleTargets && showSourceButton) || multipleSources) && (

@@ -1,7 +1,10 @@
 import type { Workflow } from '../common/models/workflow';
 import { ProviderWrappedContext } from './ProviderWrappedContext';
+import { recomputeCompareDiff } from './actions/bjsworkflow/compareRevert';
 import { initializeDynamicDataInNodes } from './actions/bjsworkflow/operationdeserializer';
 import { initializeGraphState } from './parsers/ParseReduxAction';
+import { useIsCompareEditable } from './state/compare/compareSelectors';
+import type { CompareLabels } from './state/compare/compareSlice';
 import { initCustomCode } from './state/customcode/customcodeSlice';
 import {
   useAreDesignerOptionsInitialized,
@@ -10,7 +13,8 @@ import {
   useMonitoringView,
 } from './state/designerOptions/designerOptionsSelectors';
 import { initializeServices } from './state/designerOptions/designerOptionsSlice';
-import { resetWorkflowState } from './state/global';
+import { resetNodesLoadStatus, resetWorkflowState } from './state/global';
+import { useNodesInitialized } from './state/operation/operationSelector';
 import { setWorkflowKind, setRunInstance, setHasUnsupportedMultipleTriggers, initWorkflowSpec } from './state/workflow/workflowSlice';
 import type { AppDispatch, RootState } from './store';
 import { parseWorkflowKind } from './utils/workflow';
@@ -21,7 +25,7 @@ import isEqual from 'lodash.isequal';
 import type React from 'react';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { isCancelledError, useQuery } from '@tanstack/react-query';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { clearPanel, initRunInPanel } from './state/panel/panelSlice';
 import { initializeDiscoveryPanelFavoriteOperations } from './actions/bjsworkflow/initialize';
 import { clearAllErrors } from './state/operation/operationMetadataSlice';
@@ -45,6 +49,8 @@ export interface BJSWorkflowProviderProps {
   compareWorkflow?: Workflow;
   /** Enables combined draft-vs-prod compare view when `compareWorkflow` is provided. Defaults to `Boolean(compareWorkflow)`. */
   isCompareView?: boolean;
+  /** Optional display labels for the baseline (`beforeLabel`, default "Production") and target (`afterLabel`, default "Draft") versions in compare view. */
+  compareLabels?: CompareLabels;
   customCode?: Record<string, string>;
   runInstance?: LogicAppsV2.RunInstanceDefinition | null;
   children?: React.ReactNode;
@@ -59,6 +65,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   workflow,
   compareWorkflow,
   isCompareView,
+  compareLabels,
   children,
   runInstance,
   customCode,
@@ -126,6 +133,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
 
       if (compareToggled) {
         dispatch(clearPanel());
+        dispatch(resetNodesLoadStatus());
       }
 
       dispatch(clearAllErrors());
@@ -143,6 +151,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
             runInstance,
             isMultiVariableEnabled,
             compareWorkflow: effectiveCompareWorkflow,
+            compareLabels,
           })
         );
       }
@@ -153,6 +162,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       workflow,
       effectiveCompareWorkflow,
       isCompareActive,
+      compareLabels,
       customCode,
       isHostReadOnly,
       isMonitoringView,
@@ -186,6 +196,101 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       }
     });
   }, [dispatch, connectionService, isUnsupportedMultipleTriggers]);
+
+  const isCompareEditable = useIsCompareEditable();
+  const nodesInitialized = useNodesInitialized();
+  const workflowChangeCount = useSelector((state: RootState) => state.workflow.changeCount);
+  const workflowOperations = useSelector((state: RootState) => state.workflow.operations);
+  const workflowIdReplacements = useSelector((state: RootState) => state.workflow.idReplacements);
+  const operationsInputParameters = useSelector((state: RootState) => state.operations.inputParameters);
+  const operationsSettings = useSelector((state: RootState) => state.operations.settings);
+  const operationsStaticResults = useSelector((state: RootState) => state.operations.staticResults);
+  const workflowParametersChangeCount = useSelector((state: RootState) => state.workflowParameters.changeCount);
+  const notesState = useSelector((state: RootState) => state.notes.notes);
+  const connectionsMapping = useSelector((state: RootState) => state.connections.connectionsMapping);
+  const connectionReferences = useSelector((state: RootState) => state.connections.connectionReferences);
+  const customCodeFiles = useSelector((state: RootState) => state.customCode.files);
+  const lastCompareEditSnapshotRef = useRef<{
+    workflowChangeCount: number;
+    workflowOperations: RootState['workflow']['operations'];
+    workflowIdReplacements: RootState['workflow']['idReplacements'];
+    operationsInputParameters: RootState['operations']['inputParameters'];
+    operationsSettings: RootState['operations']['settings'];
+    operationsStaticResults: RootState['operations']['staticResults'];
+    workflowParametersChangeCount: number;
+    notesState: RootState['notes']['notes'];
+    connectionsMapping: RootState['connections']['connectionsMapping'];
+    connectionReferences: RootState['connections']['connectionReferences'];
+    customCodeFiles: RootState['customCode']['files'];
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isCompareEditable || !nodesInitialized) {
+      lastCompareEditSnapshotRef.current = null;
+      return;
+    }
+
+    const currentSnapshot = {
+      workflowChangeCount,
+      workflowOperations,
+      workflowIdReplacements,
+      operationsInputParameters,
+      operationsSettings,
+      operationsStaticResults,
+      workflowParametersChangeCount,
+      notesState,
+      connectionsMapping,
+      connectionReferences,
+      customCodeFiles,
+    };
+
+    if (!lastCompareEditSnapshotRef.current) {
+      lastCompareEditSnapshotRef.current = currentSnapshot;
+      return;
+    }
+
+    const prev = lastCompareEditSnapshotRef.current;
+    const hasChanged =
+      prev.workflowChangeCount !== currentSnapshot.workflowChangeCount ||
+      prev.workflowOperations !== currentSnapshot.workflowOperations ||
+      prev.workflowIdReplacements !== currentSnapshot.workflowIdReplacements ||
+      prev.operationsInputParameters !== currentSnapshot.operationsInputParameters ||
+      prev.operationsSettings !== currentSnapshot.operationsSettings ||
+      prev.operationsStaticResults !== currentSnapshot.operationsStaticResults ||
+      prev.workflowParametersChangeCount !== currentSnapshot.workflowParametersChangeCount ||
+      prev.notesState !== currentSnapshot.notesState ||
+      prev.connectionsMapping !== currentSnapshot.connectionsMapping ||
+      prev.connectionReferences !== currentSnapshot.connectionReferences ||
+      prev.customCodeFiles !== currentSnapshot.customCodeFiles;
+
+    if (!hasChanged) {
+      return;
+    }
+
+    lastCompareEditSnapshotRef.current = currentSnapshot;
+    const timer = window.setTimeout(() => {
+      dispatch(recomputeCompareDiff());
+    }, 100);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    dispatch,
+    isCompareEditable,
+    nodesInitialized,
+    workflowChangeCount,
+    workflowOperations,
+    workflowIdReplacements,
+    operationsInputParameters,
+    operationsSettings,
+    operationsStaticResults,
+    workflowParametersChangeCount,
+    notesState,
+    connectionsMapping,
+    connectionReferences,
+    customCodeFiles,
+  ]);
 
   // Store app settings in query to access outside of functional components
   useQuery({

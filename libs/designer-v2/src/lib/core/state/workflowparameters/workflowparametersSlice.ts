@@ -151,6 +151,13 @@ export const workflowParametersSlice = createSlice({
       state.isDirty = true;
       state.changeCount += 1;
     },
+    replaceParameter: (state, action: PayloadAction<{ id: string; definition: WorkflowParameterDefinition }>) => {
+      const { id, definition } = action.payload;
+      state.definitions[id] = definition;
+      delete state.validationErrors[id];
+      state.isDirty = true;
+      state.changeCount += 1;
+    },
     setIsWorkflowParametersDirty: (state, action: PayloadAction<boolean>) => {
       state.isDirty = action.payload;
       if (action.payload) {
@@ -164,7 +171,7 @@ export const workflowParametersSlice = createSlice({
   },
 });
 
-export const { initializeParameters, addParameter, deleteParameter, updateParameter, setIsWorkflowParametersDirty } =
+export const { initializeParameters, addParameter, deleteParameter, updateParameter, replaceParameter, setIsWorkflowParametersDirty } =
   workflowParametersSlice.actions;
 
 export default workflowParametersSlice.reducer;
