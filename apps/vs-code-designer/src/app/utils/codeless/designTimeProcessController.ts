@@ -6,6 +6,7 @@ import { ext, type FuncInstance } from '../../../extensionVariables';
 import { releaseReservedPort, reserveFreePort } from '../portReservation';
 import * as os from 'os';
 import type * as cp from 'child_process';
+import { finishDesignTimeDiagnostic, startDesignTimeDiagnostic } from './designTimeDiagnostics';
 import { spawnDesignTimeProcess, stopDesignTimeProcess } from './designTimeProcessLifecycle';
 
 export class DesignTimeStartCancelledError extends Error {
@@ -164,7 +165,7 @@ export class DesignTimeProcessController {
       throw new Error(`The existing design-time process for "${this.projectPath}" must be cleaned up before replacement.`);
     }
 
-    const child = spawnDesignTimeProcess(command, args, workingDirectory, environment);
+    const child = spawnDesignTimeProcess(command, args, workingDirectory, environment, this.projectPath);
     attempt.child = child;
     this.childGenerations.set(child, attempt.generation);
     this.childRevisions.set(child, attempt.revision);
@@ -269,6 +270,13 @@ export class DesignTimeProcessController {
   }
 
   private async runStartAttempt(attempt: StartAttempt, operation: DesignTimeStartOperation): Promise<void> {
+    const diagnostic = startDesignTimeDiagnostic('design-time-startup', () => ({
+      project: this.projectPath,
+      processPresent: !!attempt.instance.process,
+      childFuncPid: attempt.instance.childFuncPid,
+    }));
+    let diagnosticFailure: { error: unknown } | undefined;
+    let diagnosticSuperseded = false;
     try {
       await operation(attempt.abortController.signal);
       this.throwIfStopped(attempt.abortController.signal);
@@ -278,8 +286,10 @@ export class DesignTimeProcessController {
       this.readyGeneration = Math.max(this.readyGeneration, attempt.generation);
       attempt.instance.startupError = undefined;
     } catch (error) {
+      diagnosticFailure = { error };
       if (error instanceof DesignTimeStartCancelledError && attempt.restartContinuation) {
         await attempt.restartContinuation.promise;
+        diagnosticSuperseded = true;
         return;
       }
       if (!(error instanceof DesignTimeStartCancelledError)) {
@@ -299,6 +309,20 @@ export class DesignTimeProcessController {
         attempt.instance.isStarting = false;
         attempt.instance.startupPromise = undefined;
         this.attempt = undefined;
+      }
+      if (!diagnosticSuperseded) {
+        finishDesignTimeDiagnostic(
+          diagnostic,
+          () => ({
+            project: this.projectPath,
+            settled: true,
+            processPresent: !!attempt.instance.process,
+            pid: attempt.instance.process?.pid,
+            startupPromisePresent: !!attempt.instance.startupPromise,
+            childFuncPid: attempt.instance.childFuncPid,
+          }),
+          diagnosticFailure
+        );
       }
     }
   }

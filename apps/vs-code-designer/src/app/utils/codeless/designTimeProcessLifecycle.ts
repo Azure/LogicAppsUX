@@ -5,6 +5,7 @@
 import { Platform } from '@microsoft/vscode-extension-logic-apps';
 import * as cp from 'child_process';
 import * as os from 'os';
+import { observeSpawnIdentity } from './designTimeDiagnostics';
 
 // Only the exact detached child can authorize a Linux process-group kill.
 const ownedLinuxProcessGroups = new WeakMap<cp.ChildProcess, number>();
@@ -14,7 +15,8 @@ export function spawnDesignTimeProcess(
   command: string,
   args: string[],
   workingDirectory: string | undefined,
-  environment?: Record<string, string>
+  environment: Record<string, string> | undefined,
+  projectPath: string
 ): cp.ChildProcess {
   const options: cp.SpawnOptions = {
     cwd: workingDirectory || os.tmpdir(),
@@ -27,6 +29,7 @@ export function spawnDesignTimeProcess(
   }
 
   const child = cp.spawn(command, args, options);
+  observeSpawnIdentity(child, projectPath, workingDirectory || os.tmpdir());
   const pid = child.pid;
   if (options.detached && pid !== undefined && Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid) {
     ownedLinuxProcessGroups.set(child, pid);

@@ -368,10 +368,20 @@ test('scoped spawn project replacement stays unavailable and cannot repair the o
   assert.equal(result.receipts[1].state.nativeIdentityObserved, false);
 });
 
-test('owning spawn uses the lifecycle owner directly without product diagnostic hooks', () => {
+test('owning spawn retains one non-blocking birth hook and startup receipt around the lifecycle owner', () => {
   const owner = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessLifecycle.ts'), 'utf8');
   assert.equal((owner.match(/cp\.spawn\(command, args, options\)/g) || []).length, 1);
-  assert.doesNotMatch(owner, /observeSpawnIdentity|designTimeDiagnostics/);
+  assert.equal((owner.match(/observeSpawnIdentity\(child, projectPath,/g) || []).length, 1);
+  assert.doesNotMatch(owner, /await observeSpawnIdentity/);
+
+  const controller = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessController.ts'), 'utf8');
+  assert.equal((controller.match(/startDesignTimeDiagnostic\('design-time-startup'/g) || []).length, 1);
+  assert.equal((controller.match(/finishDesignTimeDiagnostic\(/g) || []).length, 1);
+  for (const field of ['settled: true', 'processPresent:', 'pid:', 'startupPromisePresent:', 'childFuncPid:']) {
+    assert.ok(controller.includes(field), `Startup receipt must retain ${field}`);
+  }
+  assert.match(controller, /startupPromise = undefined;[\s\S]*finishDesignTimeDiagnostic\(/);
+  assert.match(controller, /if \(!diagnosticSuperseded\) \{\s+finishDesignTimeDiagnostic\(/);
 });
 
 test('design-time admission fails closed without diagnostic IO for every incomplete native tuple', (t) => {
