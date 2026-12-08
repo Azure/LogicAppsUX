@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChildWorkflowRunName } from '../useChildWorkflowRunName';
@@ -7,10 +7,15 @@ import { useChildWorkflowRunName } from '../useChildWorkflowRunName';
 const mocks = vi.hoisted(() => ({
   runData: undefined as Record<string, unknown> | undefined,
   findChildWorkflowRun: vi.fn(),
+  state: undefined as unknown as { workflow: { operations: Record<string, any>; nodesMetadata: Record<string, any> } },
 }));
 
 vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
   useRunData: () => mocks.runData,
+}));
+vi.mock('react-redux', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-redux')>()),
+  useSelector: (selector: (state: unknown) => unknown) => selector(mocks.state),
 }));
 vi.mock('@microsoft/logic-apps-shared', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@microsoft/logic-apps-shared')>()),
@@ -31,8 +36,17 @@ const renderRunName = (enabled = true) => {
   return renderHook(() => useChildWorkflowRunName('Call_child', enabled), { wrapper });
 };
 
+const workflowAction = (childWorkflowId: unknown) => ({ type: 'Workflow', inputs: { host: { workflow: { id: childWorkflowId } } } });
+const workflowState = (operations: Record<string, any> = {}, nodesMetadata: Record<string, any> = {}) => ({
+  workflow: {
+    operations: { Call_child: workflowAction('child'), Call_other_child: workflowAction('other-child'), ...operations },
+    nodesMetadata: { Call_child: { graphId: 'root' }, ...nodesMetadata },
+  },
+});
+
 describe('useChildWorkflowRunName', () => {
   beforeEach(() => {
+    mocks.state = workflowState();
     mocks.runData = runningAction;
     mocks.findChildWorkflowRun.mockReset();
   });
@@ -78,6 +92,44 @@ describe('useChildWorkflowRunName', () => {
     mocks.runData = runData;
 
     const { result } = renderRunName(enabled);
+
+    expect(result.current).toBeUndefined();
+    expect(mocks.findChildWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it('revalidates an unresolved lookup until the running child run is listed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.findChildWorkflowRun.mockResolvedValueOnce(undefined).mockResolvedValue({ name: 'running-child-run' });
+
+      const { result } = renderRunName();
+      await waitFor(() => expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(1));
+      expect(result.current).toBeUndefined();
+
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+
+      await waitFor(() => expect(result.current).toBe('running-child-run'));
+      expect(mocks.findChildWorkflowRun).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['another Workflow action targets the same child workflow', workflowState({ Call_child_again: workflowAction('CHILD') })],
+    [
+      'another Workflow action targets a dynamic child workflow',
+      workflowState({ Call_dynamic_child: workflowAction("@variables('child')") }),
+    ],
+    [
+      'the action repeats inside a loop',
+      workflowState({ For_each: { type: 'Foreach' } }, { Call_child: { graphId: 'For_each', parentNodeId: 'For_each' } }),
+    ],
+  ])('does not attribute a running child run when %s', async (_, state) => {
+    mocks.state = state;
+    mocks.findChildWorkflowRun.mockResolvedValue({ name: 'running-child-run' });
+
+    const { result } = renderRunName();
 
     expect(result.current).toBeUndefined();
     expect(mocks.findChildWorkflowRun).not.toHaveBeenCalled();

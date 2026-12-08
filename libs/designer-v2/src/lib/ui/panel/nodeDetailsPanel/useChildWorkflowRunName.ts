@@ -1,9 +1,14 @@
 import constants from '../../../common/constants';
+import type { RootState } from '../../../core';
 import { useRunData } from '../../../core/state/workflow/workflowSelectors';
-import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { canAttributeRunningChildRun, getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
 import type { RawInputsOutputs } from './useRawInputsOutputs';
 import { equals, RunService } from '@microsoft/logic-apps-shared';
 import { useQuery } from '@tanstack/react-query';
+import { useSelector } from 'react-redux';
+
+const childRunLookupIntervalMs = 5000;
+const maxChildRunLookups = 12;
 
 /**
  * Resolves the child run name for a Workflow action.
@@ -22,8 +27,12 @@ export const useChildWorkflowRunName = (
   const clientTrackingId = runData?.correlation?.clientTrackingId;
   const startTime = runData?.startTime;
 
-  const shouldLookup =
+  const canLookup =
     enabled && !headerRunName && equals(runData?.status, constants.FLOW_STATUS.RUNNING) && !!childWorkflowId && !!clientTrackingId;
+  const shouldLookup = useSelector(
+    (state: RootState) =>
+      canLookup && canAttributeRunningChildRun(nodeId, childWorkflowId as string, state.workflow.operations, state.workflow.nodesMetadata)
+  );
 
   const { data: runningChildRunName } = useQuery(
     ['runningChildWorkflowRun', { childWorkflowId, clientTrackingId, startTime }],
@@ -31,7 +40,16 @@ export const useChildWorkflowRunName = (
       const run = await RunService().findChildWorkflowRun?.(childWorkflowId as string, clientTrackingId as string, startTime);
       return run?.name ?? null;
     },
-    { enabled: shouldLookup, refetchOnWindowFocus: false, retry: false }
+    {
+      enabled: shouldLookup,
+      refetchOnWindowFocus: false,
+      retry: false,
+      // The child run may not be listed yet on the first lookup, so unresolved (null) results are revalidated.
+      staleTime: 0,
+      refetchOnMount: (query) => query.state.data === null,
+      refetchInterval: (data, query) =>
+        data === null && query.state.dataUpdateCount < maxChildRunLookups ? childRunLookupIntervalMs : false,
+    }
   );
 
   if (headerRunName) {
