@@ -27,7 +27,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { EditorView, type InputBox, type QuickOpenBox, type WebDriver, Workbench } from 'vscode-extension-tester';
-import { openWorkspaceFileInSession, waitForDependencyValidation } from './designerHelpers';
+import { waitForDependencyValidation } from './designerHelpers';
 import {
   advanceToWorkspaceReview,
   appendToWorkspaceManifest,
@@ -391,11 +391,9 @@ describe('Create Workspace Fixtures', function () {
       throw new Error('[fixtures:setup] Cannot hydrate dependency caches: Standard + Stateful fixture was not created');
     }
     try {
-      // Empty-window activation no longer initializes the runtime. Reopen the
-      // real wizard output and verify the workspace switch before validating.
-      console.log(`[fixtures:setup] Hydrating runtime caches in ${standardFixture.wsFilePath}`);
-      await openWorkspaceFileInSession(workbench, standardFixture.wsFilePath);
-      await waitForExtensionReady(workbench);
+      // Creating the Standard fixture opens its workspace in a new window,
+      // where activation downloads the bundle. Keep WebDriver in its original
+      // window to run the explicit dependency validation command.
       dumpBundleDirectoryState('before-product-validation');
       await validateDependenciesThroughProductCommand(workbench, driver);
       await waitForDependencyValidation(driver);

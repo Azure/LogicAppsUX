@@ -1534,7 +1534,7 @@ async function selectWizardChoice(driver: WebDriver, type: 'checkbox' | 'radio',
     throw new Error(`Workspace wizard option "${label}" is disabled`);
   }
   if (!(await input.isSelected())) {
-    await buttonClick(driver, input);
+    await input.sendKeys(Key.SPACE);
     await driver.wait(until.elementIsSelected(input), ELEMENT_TIMEOUT, `Workspace wizard option "${label}" was not selected`);
   }
 }
