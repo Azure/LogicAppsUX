@@ -5,10 +5,14 @@ import { IntlProvider } from 'react-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeDetailsPanel } from '../nodeDetailsPanel';
 import { usePanelNodeData } from '../usePanelNodeData';
+import { useChildWorkflowRunName } from '../useChildWorkflowRunName';
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   isTrigger: false,
+  nodeType: 'Http',
+  runData: undefined as Record<string, unknown> | undefined,
+  monitor: vi.fn(),
   state: {
     workflow: {
       operations: { Action: { type: 'Http' } },
@@ -58,8 +62,8 @@ vi.mock('../../../../core/state/undoRedo/undoRedoSelectors', () => ({
   useUndoRedoClickToggle: () => false,
 }));
 vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
-  useActionMetadata: () => ({ type: 'Http' }),
-  useRunData: () => undefined,
+  useActionMetadata: () => ({ type: mocks.nodeType }),
+  useRunData: () => mocks.runData,
   useRunInstance: () => undefined,
 }));
 vi.mock('../../../../core/state/workflow/workflowSlice', () => ({
@@ -71,6 +75,14 @@ vi.mock('../../../../core/utils/graph', () => ({
   isOperationNameValid: vi.fn(),
 }));
 vi.mock('../usePanelNodeData', () => ({ usePanelNodeData: vi.fn() }));
+vi.mock('../useChildWorkflowRunName', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../useChildWorkflowRunName')>()),
+  useChildWorkflowRunName: vi.fn(),
+}));
+vi.mock('@microsoft/logic-apps-shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@microsoft/logic-apps-shared')>()),
+  HostService: () => ({ openMonitorView: mocks.monitor }),
+}));
 vi.mock('@microsoft/designer-ui', () => ({
   PanelScope: { CardLevel: 'CARD_LEVEL' },
   PanelLocation: { Right: 'RIGHT' },
@@ -99,6 +111,8 @@ describe('NodeDetailsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.isTrigger = false;
+    mocks.nodeType = 'Http';
+    mocks.runData = undefined;
     mocks.state.operations.operationInfo = {};
     vi.mocked(usePanelNodeData).mockImplementation((nodeId) =>
       nodeId
@@ -141,5 +155,29 @@ describe('NodeDetailsPanel', () => {
 
     expect(panelProps().showTriggerInfo).toBe(isTrigger);
     expect(panelProps().nodeHeaderItems.find((item) => item.key === 'delete')?.props.operationType).toBe(operationType);
+  });
+
+  it.each([
+    { type: 'Workflow', runName: 'child-run', visible: true },
+    { type: 'Workflow', runName: undefined, visible: false },
+    { type: 'Http', runName: 'child-run', visible: false },
+  ])('shows child run navigation from the resolved child run: %j', ({ type, runName, visible }) => {
+    mocks.nodeType = type;
+    mocks.runData = { inputs: { 'host.workflow.id': { value: 'child' } } };
+    vi.mocked(useChildWorkflowRunName).mockReturnValue(runName);
+    render(
+      <IntlProvider locale="en">
+        <NodeDetailsPanel {...props} />
+      </IntlProvider>
+    );
+
+    expect(useChildWorkflowRunName).toHaveBeenCalledWith('Action', type === 'Workflow');
+    expect(panelProps().canShowLogicAppRun).toBe(visible);
+    panelProps().showLogicAppRun?.();
+    if (runName) {
+      expect(mocks.monitor).toHaveBeenCalledWith('child', runName);
+    } else {
+      expect(mocks.monitor).not.toHaveBeenCalled();
+    }
   });
 });

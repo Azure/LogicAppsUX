@@ -7,6 +7,7 @@ import { SUBGRAPH_TYPES } from '@microsoft/logic-apps-shared';
 import { NodeDetailsPanel } from '../nodeDetailsPanel';
 import { usePanelNodeData } from '../usePanelNodeData';
 import { useRawInputsOutputs } from '../useRawInputsOutputs';
+import { useChildWorkflowRunName } from '../useChildWorkflowRunName';
 import { isOperationNameValid } from '../../../../core/utils/graph';
 
 const mocks = vi.hoisted(() => ({
@@ -94,6 +95,7 @@ vi.mock('../../../../core/utils/graph', () => ({
 vi.mock('../usePanelNodeData', () => ({ usePanelNodeData: vi.fn() }));
 vi.mock('../PanelLoopRunData', () => ({ PanelLoopRunData: () => null }));
 vi.mock('../useRawInputsOutputs', () => ({ useRawInputsOutputs: vi.fn() }));
+vi.mock('../useChildWorkflowRunName', () => ({ useChildWorkflowRunName: vi.fn() }));
 vi.mock('@microsoft/logic-apps-shared', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@microsoft/logic-apps-shared')>()),
   WorkflowService: () => ({ resubmitWorkflow: mocks.resubmit }),
@@ -381,14 +383,15 @@ describe('NodeDetailsPanel', () => {
     { type: 'Workflow', host: false, monitor: true, runName: 'child-run', workflowId: '/workflows/child', visible: false, opens: false },
     { type: 'Workflow', host: true, monitor: false, runName: 'child-run', workflowId: '/workflows/child', visible: false, opens: false },
     { type: 'Workflow', host: true, monitor: true, runName: undefined, workflowId: '/workflows/child', visible: false, opens: false },
-  ])('uses raw child-workflow data and available host capabilities: %j', ({ type, host, monitor, runName, workflowId, visible, opens }) => {
+  ])('uses the resolved child run and available host capabilities: %j', ({ type, host, monitor, runName, workflowId, visible, opens }) => {
     mocks.nodeType = type;
     mocks.hostAvailable = host;
     mocks.monitorAvailable = monitor;
-    vi.mocked(useRawInputsOutputs, { partial: true }).mockReturnValue({
-      data: { inputs: { host: { workflow: { id: workflowId } } }, outputs: { headers: { 'x-ms-workflow-run-id': runName } } },
-    });
+    const rawInputsOutputs = { inputs: { host: { workflow: { id: workflowId } } }, outputs: {} };
+    vi.mocked(useRawInputsOutputs, { partial: true }).mockReturnValue({ data: rawInputsOutputs });
+    vi.mocked(useChildWorkflowRunName).mockReturnValue(runName);
     mountPanel();
+    expect(useChildWorkflowRunName).toHaveBeenCalledWith('Action', rawInputsOutputs, type === 'Workflow');
     expect(panelProps().canShowLogicAppRun).toBe(visible);
     panelProps().showLogicAppRun?.();
     if (opens) {

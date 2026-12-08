@@ -18,7 +18,8 @@ import { isOperationNameValid, isTriggerNode } from '../../../core/utils/graph';
 import { CommentMenuItem } from '../../menuItems/commentMenuItem';
 import { DeleteMenuItem } from '../../menuItems/deleteMenuItem';
 import { PinMenuItem } from '../../menuItems/pinMenuItem';
-import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { useChildWorkflowRunName } from './useChildWorkflowRunName';
 import { useRawInputsOutputs } from './useRawInputsOutputs';
 import { usePanelNodeData } from './usePanelNodeData';
 import { PanelLoopRunData } from './PanelLoopRunData';
@@ -197,9 +198,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   // before ManifestOutputsBinder drops properties not in the operation manifest schema.
   const { data: rawInputsOutputs } = useRawInputsOutputs(selectedNode);
 
-  const runName = useMemo(() => {
-    return getChildRunNameFromOutputs(rawInputsOutputs?.outputs);
-  }, [rawInputsOutputs?.outputs]);
+  const runName = useChildWorkflowRunName(selectedNode, rawInputsOutputs, equals(nodeType, constants.NODE.TYPE.WORKFLOW));
 
   const canShowLogicAppRun = useMemo(() => {
     return equals(nodeType, constants.NODE.TYPE.WORKFLOW) && !!runName && !!HostService() && !!HostService()?.openMonitorView;

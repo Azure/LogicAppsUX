@@ -19,18 +19,10 @@ import { CommentMenuItem } from '../../menuItems/commentMenuItem';
 import { DeleteMenuItem } from '../../menuItems/deleteMenuItem';
 import { PinMenuItem } from '../../menuItems/pinMenuItem';
 import { usePanelNodeData } from './usePanelNodeData';
+import { getChildWorkflowIdFromInputs, useChildWorkflowRunName } from './useChildWorkflowRunName';
 import type { CommonPanelProps, PageActionTelemetryData } from '@microsoft/designer-ui';
 import { PanelContainer, PanelScope } from '@microsoft/designer-ui';
-import {
-  equals,
-  getObjectPropertyValue,
-  getRecordEntry,
-  HostService,
-  isNullOrEmpty,
-  isNullOrUndefined,
-  SUBGRAPH_TYPES,
-  WorkflowService,
-} from '@microsoft/logic-apps-shared';
+import { equals, getRecordEntry, HostService, isNullOrUndefined, SUBGRAPH_TYPES, WorkflowService } from '@microsoft/logic-apps-shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useIntl } from 'react-intl';
@@ -197,26 +189,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
     isResizeable,
   };
 
-  const getChildRunNameFromOutputs = (outputs: any): string | undefined => {
-    if (!isNullOrEmpty(outputs)) {
-      return getObjectPropertyValue(outputs, ['headers', 'value', 'x-ms-workflow-run-id']);
-    }
-    return undefined;
-  };
-
-  const getChildWorkflowIdFromInputs = (childWorkflowInputs: any): string | undefined => {
-    if (!isNullOrEmpty(childWorkflowInputs)) {
-      const workflow = getObjectPropertyValue(childWorkflowInputs, ['host.workflow.id']);
-      if (!isNullOrEmpty(workflow)) {
-        return workflow.value;
-      }
-    }
-    return undefined;
-  };
-
-  const runName = useMemo(() => {
-    return getChildRunNameFromOutputs(runData?.outputs);
-  }, [runData?.outputs]);
+  const runName = useChildWorkflowRunName(selectedNode, equals(nodeType, constants.NODE.TYPE.WORKFLOW));
 
   const canShowLogicAppRun = useMemo(() => {
     return equals(nodeType, constants.NODE.TYPE.WORKFLOW) && !!runName && !!HostService() && !!HostService()?.openMonitorView;
