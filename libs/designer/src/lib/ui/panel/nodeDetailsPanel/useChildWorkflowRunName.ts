@@ -3,7 +3,6 @@ import { useRunData } from '../../../core/state/workflow/workflowSelectors';
 import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
 import { equals, RunService } from '@microsoft/logic-apps-shared';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
 
 /**
  * Resolves the child run name for a Workflow action.
@@ -13,8 +12,8 @@ import { useMemo } from 'react';
 export const useChildWorkflowRunName = (nodeId: string, enabled: boolean): string | undefined => {
   const runData = useRunData(nodeId);
 
-  const headerRunName = useMemo(() => getChildRunNameFromOutputs(runData?.outputs), [runData?.outputs]);
-  const childWorkflowId = useMemo(() => getChildWorkflowIdFromInputs(runData?.inputs), [runData?.inputs]);
+  const headerRunName = getChildRunNameFromOutputs(runData?.outputs);
+  const childWorkflowId = getChildWorkflowIdFromInputs(runData?.inputs);
   const clientTrackingId = runData?.correlation?.clientTrackingId;
   const startTime = runData?.startTime;
 
@@ -33,5 +32,6 @@ export const useChildWorkflowRunName = (nodeId: string, enabled: boolean): strin
   if (headerRunName) {
     return headerRunName;
   }
+  // A cached lookup result is stale once the action is no longer Running.
   return shouldLookup ? (runningChildRunName ?? undefined) : undefined;
 };
