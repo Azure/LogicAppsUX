@@ -1058,22 +1058,21 @@ const isServicePrincipalParameterVisible = (key: string, parameter: any): boolea
 
 // Connectors such as ARM mark the legacy service principal parameters as optional, but client credentials need all of them.
 // The grant type is excluded because it is set on submit.
-const markServicePrincipalParametersRequired = <T extends ConnectionParameterSetParameter | ConnectionParameter>(
-  parameters: Record<string, T>
-): Record<string, T> =>
-  Object.fromEntries(
-    Object.entries(parameters).map(([key, parameter]) =>
-      isServicePrinicipalConnectionParameter(key) && !equals(key, SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE)
-        ? [
-            key,
-            {
-              ...parameter,
-              uiDefinition: { ...parameter.uiDefinition, constraints: { ...parameter.uiDefinition?.constraints, required: 'true' } },
-            },
-          ]
-        : [key, parameter]
-    )
-  );
+const isRequiredServicePrincipalParameter = (key: string): boolean =>
+  isServicePrinicipalConnectionParameter(key) && !equals(key, SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE);
+
+const markServicePrincipalParametersRequired = (
+  parameters: Record<string, ConnectionParameterSetParameter | ConnectionParameter>
+): Record<string, ConnectionParameterSetParameter | ConnectionParameter> => {
+  const output = { ...parameters };
+  for (const [key, parameter] of Object.entries(parameters)) {
+    if (isRequiredServicePrincipalParameter(key)) {
+      const constraints = { ...parameter.uiDefinition?.constraints, required: 'true' as const };
+      output[key] = { ...parameter, uiDefinition: { ...parameter.uiDefinition, constraints } };
+    }
+  }
+  return output;
+};
 
 export function parseParameterValues(
   parameterValues: Record<string, any>,

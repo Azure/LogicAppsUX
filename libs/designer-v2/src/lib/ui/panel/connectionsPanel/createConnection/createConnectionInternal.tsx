@@ -263,7 +263,7 @@ export const CreateConnectionInternal = (props: {
 
         // Service principal credentials are only validated by the backend when the connection is created; an invalid
         // client secret still returns a connection, but with an error status, so surface it instead of using the connection.
-        const servicePrincipalError = connection ? getServicePrincipalConnectionError(connection, outputParameterValues) : undefined;
+        const servicePrincipalError = getServicePrincipalConnectionError(connection, outputParameterValues);
         if (servicePrincipalError) {
           setErrorMessage(
             intl.formatMessage(
@@ -397,9 +397,9 @@ export const CreateConnectionInternal = (props: {
   );
 };
 
-function getServicePrincipalConnectionError(connection: Connection, parameterValues: Record<string, any>): string | undefined {
-  const { TOKEN_GRANT_TYPE } = SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS;
-  if (!equals(parameterValues[TOKEN_GRANT_TYPE], SERVICE_PRINCIPLE_CONSTANTS.GRANT_TYPE_VALUES.CLIENT_CREDENTIALS)) {
+function getServicePrincipalConnectionError(connection: Connection | undefined, parameterValues: Record<string, any>): string | undefined {
+  const grantType = parameterValues[SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE];
+  if (!connection || !equals(grantType, SERVICE_PRINCIPLE_CONSTANTS.GRANT_TYPE_VALUES.CLIENT_CREDENTIALS)) {
     return undefined;
   }
   const errorStatus = getConnectionErrors(connection)[0];
