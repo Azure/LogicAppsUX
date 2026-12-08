@@ -75,6 +75,7 @@ export interface SettingTokenFieldProps extends SettingProps {
   placeholder?: string;
   helpText?: string;
   label: string;
+  hideLabel?: boolean;
   readOnly?: boolean;
   tokenEditor: true;
   required?: boolean;
@@ -107,6 +108,7 @@ export const SettingTokenField = ({ ...props }: SettingTokenFieldProps) => {
   const labelId = useId(normalizedLabel);
   const [openPopover, setOpenPopover] = useState(false);
   const hideLabel =
+    Boolean(props.hideLabel) ||
     (isCustomEditor(props) && props.editorOptions?.hideLabel === true) ||
     (props.editorOptions?.hideLabel === true && equals(props.editor?.toLowerCase(), constants.PARAMETER.EDITOR.AGENT_INSTRUCTION)) ||
     equals(props.editor?.toLowerCase(), constants.PARAMETER.EDITOR.FLOATINGACTIONMENU) ||

@@ -6,8 +6,8 @@ import { initCustomCode } from './state/customcode/customcodeSlice';
 import {
   useAreDesignerOptionsInitialized,
   useAreServicesInitialized,
+  useHostReadOnly,
   useMonitoringView,
-  useReadOnly,
 } from './state/designerOptions/designerOptionsSelectors';
 import { initializeServices } from './state/designerOptions/designerOptionsSlice';
 import { resetWorkflowState } from './state/global';
@@ -22,7 +22,7 @@ import type React from 'react';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { isCancelledError, useQuery } from '@tanstack/react-query';
 import { useDispatch } from 'react-redux';
-import { initRunInPanel } from './state/panel/panelSlice';
+import { clearPanel, initRunInPanel } from './state/panel/panelSlice';
 import { initializeDiscoveryPanelFavoriteOperations } from './actions/bjsworkflow/initialize';
 import { clearAllErrors } from './state/operation/operationMetadataSlice';
 
@@ -41,6 +41,10 @@ export interface BJSWorkflowProviderProps {
   // used to force a workflow rerender when switching from code view
   workflowId?: string;
   workflow: Workflow;
+  /** Optional baseline (e.g., production) workflow to compare against the current draft workflow. */
+  compareWorkflow?: Workflow;
+  /** Enables combined draft-vs-prod compare view when `compareWorkflow` is provided. Defaults to `Boolean(compareWorkflow)`. */
+  isCompareView?: boolean;
   customCode?: Record<string, string>;
   runInstance?: LogicAppsV2.RunInstanceDefinition | null;
   children?: React.ReactNode;
@@ -53,6 +57,8 @@ export interface BJSWorkflowProviderProps {
 const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   workflowId,
   workflow,
+  compareWorkflow,
+  isCompareView,
   children,
   runInstance,
   customCode,
@@ -63,22 +69,34 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   const dispatch = useDispatch<AppDispatch>();
   const connectionService = useContext(ProviderWrappedContext)?.connectionService;
 
-  const isReadOnly = useReadOnly();
+  const isHostReadOnly = useHostReadOnly();
   const isMonitoringView = useMonitoringView();
   const initialized = useRef(false);
   const acknowledgedWorkflow = useRef<Workflow>();
   const lastValidatedConnectionService = useRef(connectionService);
 
+  const effectiveCompareWorkflow = useMemo(() => (isCompareView === false ? undefined : compareWorkflow), [compareWorkflow, isCompareView]);
+  const isCompareActive = Boolean(effectiveCompareWorkflow);
+  const prevCompareActive = useRef(isCompareActive);
+
   // Computed synchronously during render (not in the effect below) and exposed via context so
   // Designer can pick the fallback on its very first render for this workflow -- see
   // useIsUnsupportedMultipleTriggers's doc comment for why the Redux-effect-derived flag is too late.
-  const isUnsupportedMultipleTriggers = useMemo(() => hasMultipleTriggers(workflow?.definition), [workflow]);
+  const isUnsupportedMultipleTriggers = useMemo(
+    () => hasMultipleTriggers(workflow?.definition) || (isCompareActive && hasMultipleTriggers(effectiveCompareWorkflow?.definition)),
+    [workflow, isCompareActive, effectiveCompareWorkflow]
+  );
 
   // Workflow schemas may define a non-callable property named toString, which breaks the default deep comparator.
   useCustomCompareEffect(
     () => {
+      const compareToggled = prevCompareActive.current !== isCompareActive;
+      prevCompareActive.current = isCompareActive;
+
       const alreadyApplied =
         initialized.current &&
+        !compareToggled &&
+        !isCompareActive &&
         !isUnsupportedMultipleTriggers &&
         externallyAppliedWorkflow &&
         acknowledgedWorkflow.current !== externallyAppliedWorkflow &&
@@ -106,6 +124,10 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
         dispatch(resetWorkflowState());
       }
 
+      if (compareToggled) {
+        dispatch(clearPanel());
+      }
+
       dispatch(clearAllErrors());
       dispatch(initWorkflowSpec('BJS'));
       dispatch(setWorkflowKind(parseWorkflowKind(workflow?.kind)));
@@ -115,10 +137,28 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       dispatch(setHasUnsupportedMultipleTriggers(isUnsupportedMultipleTriggers));
 
       if (!isUnsupportedMultipleTriggers) {
-        dispatch(initializeGraphState({ workflowDefinition: workflow, runInstance, isMultiVariableEnabled }));
+        dispatch(
+          initializeGraphState({
+            workflowDefinition: workflow,
+            runInstance,
+            isMultiVariableEnabled,
+            compareWorkflow: effectiveCompareWorkflow,
+          })
+        );
       }
     },
-    [workflowId, runInstance, workflow, customCode, isReadOnly, isMonitoringView, isUnsupportedMultipleTriggers, externallyAppliedWorkflow],
+    [
+      workflowId,
+      runInstance,
+      workflow,
+      effectiveCompareWorkflow,
+      isCompareActive,
+      customCode,
+      isHostReadOnly,
+      isMonitoringView,
+      isUnsupportedMultipleTriggers,
+      externallyAppliedWorkflow,
+    ],
     isEqual
   );
 

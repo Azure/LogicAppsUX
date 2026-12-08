@@ -88,6 +88,7 @@ const isAllowedDuringHistoryTransaction = (type: unknown): boolean =>
     type.startsWith('initializeGraphState/') ||
     type.startsWith('designerOptions/') ||
     type.startsWith('designerView/') ||
+    type.startsWith('compare/') ||
     type.startsWith('dev/') ||
     type.startsWith('onUndoClick/') ||
     type.startsWith('onRedoClick/') ||
@@ -255,7 +256,7 @@ export const storeStateHistoryMiddleware: Middleware =
     // entirely. This keeps side-effect dispatches (e.g. a parameter editor re-emitting its
     // value on mount, whose action type is undoable) true no-ops and avoids growing undo
     // history / doing compression work for changes the user cannot make.
-    if (preState.designerOptions.readOnly || preState.designerOptions.isMonitoringView) {
+    if (preState.designerOptions.readOnly || preState.designerOptions.isMonitoringView || preState.compare?.isCompareView) {
       return next(action);
     }
 
@@ -310,7 +311,8 @@ export const monitoringDirtyGuardMiddleware: Middleware =
     const result = next(action);
 
     const stateAfter = getState() as RootState;
-    const isReadOnlyOrMonitoring = !!stateAfter?.designerOptions?.readOnly || !!stateAfter?.designerOptions?.isMonitoringView;
+    const isReadOnlyOrMonitoring =
+      !!stateAfter?.designerOptions?.readOnly || !!stateAfter?.designerOptions?.isMonitoringView || !!stateAfter?.compare?.isCompareView;
     if (isReadOnlyOrMonitoring) {
       if (!wasWorkflowDirty && stateAfter?.workflow?.isDirty) {
         dispatch(setIsWorkflowDirty(false));

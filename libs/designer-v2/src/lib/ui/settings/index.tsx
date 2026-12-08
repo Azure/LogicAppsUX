@@ -3,6 +3,7 @@ import constants from '../../common/constants';
 import { useOperationInfo } from '../../core';
 import { updateOutputsAndTokens } from '../../core/actions/bjsworkflow/initialize';
 import type { Settings } from '../../core/actions/bjsworkflow/settings';
+import { useBeforeSettings, useNodeCompareData } from '../../core/state/compare/compareSelectors';
 import { useHostOptions, useReadOnly } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { updateNodeSettings } from '../../core/state/operation/operationMetadataSlice';
 import { useRawInputParameters } from '../../core/state/operation/operationSelector';
@@ -13,8 +14,11 @@ import { setExpandedSections } from '../../core/state/setting/settingSlice';
 import { updateTokenSecureStatus } from '../../core/state/tokens/tokensSlice';
 import { useRootTriggerId } from '../../core/state/workflow/workflowSelectors';
 import type { AppDispatch, RootState } from '../../core/store';
+import { getChangedSettingSections } from '../../core/utils/compare';
 import { isTriggerNode } from '../../core/utils/graph';
 import { isSecureOutputsLinkedToInputs } from '../../core/utils/setting';
+import { Button, Divider, mergeClasses } from '@fluentui/react-components';
+import { bundleIcon, ChevronDown24Filled, ChevronDown24Regular, ChevronRight24Filled, ChevronRight24Regular } from '@fluentui/react-icons';
 import { DataHandling } from './sections/datahandling';
 import { General } from './sections/general';
 import { HostSettings } from './sections/hostsettings';
@@ -22,11 +26,18 @@ import { Networking } from './sections/networking';
 import { RunAfter } from './sections/runafter';
 import { Security } from './sections/security';
 import { Tracking } from './sections/tracking';
+import { CompareDiffIndicator } from './settingsection';
+import { useSettingSectionCompareStyles } from './settingsection.styles';
 import type { ValidationError } from './validation/validation';
 import { ValidationErrorKeys, validateNodeSettings } from './validation/validation';
 import type { IDropdownOption } from '@fluentui/react';
 import { equals, getRecordEntry, isObject, type UploadChunkMetadata, type DownloadChunkMetadata } from '@microsoft/logic-apps-shared';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useIntl } from 'react-intl';
 import { useDispatch, useSelector } from 'react-redux';
+
+const ChevronDownIcon = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
+const ChevronRightIcon = bundleIcon(ChevronRight24Filled, ChevronRight24Regular);
 
 export type ToggleHandler = (checked: boolean) => void;
 export type TextChangeHandler = (newVal: string) => void;
@@ -39,6 +50,8 @@ export interface SectionProps extends Settings {
   readOnly: boolean | undefined;
   nodeId: string;
   expanded: boolean;
+  showHeading?: boolean;
+  showSeparator?: boolean;
   onHeaderClick?: HeaderClickHandler;
   validationErrors?: ValidationError[];
 }
@@ -46,6 +59,8 @@ export interface SectionProps extends Settings {
 interface SettingSectionProps {
   nodeId: string;
   isExpanded: boolean;
+  showHeading?: boolean;
+  showSeparator?: boolean;
   readOnly?: boolean;
   nodeSettings: Settings;
   validationErrors: ValidationError[];
@@ -61,8 +76,87 @@ export interface MaximumWaitingRunsMetadata {
 
 export type HeaderClickHandler = (sectionName: SettingSectionName) => void;
 
+const CompareSettingsDiffSection = ({
+  title,
+  sectionName,
+  expanded,
+  onHeaderClick,
+  beforeContent,
+  afterContent,
+}: {
+  title: string;
+  sectionName: SettingSectionName;
+  expanded: boolean;
+  onHeaderClick: HeaderClickHandler;
+  beforeContent: ReactNode;
+  afterContent: ReactNode;
+}): JSX.Element | null => {
+  const intl = useIntl();
+  const compareStyles = useSettingSectionCompareStyles();
+  const beforeVersionLabel = intl.formatMessage({
+    defaultMessage: 'Before (Production)',
+    id: 'M/O3Nb',
+    description: 'Label above the production value of a changed parameter or setting in compare mode',
+  });
+  const afterVersionLabel = intl.formatMessage({
+    defaultMessage: 'After (Draft)',
+    id: 'IoxdrT',
+    description: 'Label above the draft value of a changed parameter or setting in compare mode',
+  });
+
+  if (!beforeContent && !afterContent) {
+    return null;
+  }
+
+  return (
+    <div className="msla-setting-section" data-testid={`compare-settings-section-${sectionName}`}>
+      <div className="msla-setting-section-content">
+        <Button
+          className="msla-setting-section-header"
+          onClick={() => onHeaderClick(sectionName)}
+          icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          appearance={'subtle'}
+        >
+          {title}
+          <CompareDiffIndicator status="modified" className={compareStyles.sectionHeaderBadge} />
+        </Button>
+        {expanded ? (
+          <div className="msla-setting-section-settings">
+            <div className={compareStyles.compareStack}>
+              {beforeContent ? (
+                <div
+                  className={mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueBefore)}
+                  data-testid="compare-setting-before"
+                >
+                  <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionBefore)}>
+                    <span>{beforeVersionLabel}</span>
+                  </div>
+                  {beforeContent}
+                </div>
+              ) : null}
+              {afterContent ? (
+                <div
+                  className={mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueAfter)}
+                  data-testid="compare-setting-after"
+                >
+                  <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionAfter)}>
+                    <span>{afterVersionLabel}</span>
+                  </div>
+                  {afterContent}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {expanded ? <Divider className="msla-setting-section-divider" /> : null}
+      </div>
+    </div>
+  );
+};
+
 export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const dispatch = useDispatch();
+  const intl = useIntl();
   const { nodeId: selectedNode } = props;
   const readOnly = useReadOnly();
   const expandedSections = useExpandedSections();
@@ -70,6 +164,9 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const { result: uploadChunkMetadata } = useOperationUploadChunkMetadata(operationInfo);
   const { result: downloadChunkMetadata } = useOperationDownloadChunkMetadata(operationInfo);
   const rootState = useSelector((state: RootState) => state);
+  const nodeCompareData = useNodeCompareData(selectedNode);
+  const beforeSettings = useBeforeSettings(selectedNode);
+  const [compareToggledSections, setCompareToggledSections] = useState<Record<string, boolean>>({});
 
   const { nodeSettings, nodeSettingValidationErrors } = useSelector((state: RootState) => {
     return {
@@ -77,6 +174,20 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
       nodeSettingValidationErrors: getRecordEntry(state.settings.validationErrors, selectedNode) ?? [],
     };
   });
+
+  const isModifiedInCompare = nodeCompareData?.status === 'modified';
+
+  const changedCompareSections = useMemo(() => {
+    if (!isModifiedInCompare) {
+      return new Set<SettingSectionName>();
+    }
+    return getChangedSettingSections(
+      beforeSettings,
+      nodeSettings,
+      nodeCompareData?.before?.runAfter as Record<string, string[]> | undefined,
+      nodeCompareData?.after?.runAfter as Record<string, string[]> | undefined
+    );
+  }, [beforeSettings, isModifiedInCompare, nodeCompareData?.after?.runAfter, nodeCompareData?.before?.runAfter, nodeSettings]);
 
   const handleUpdateSettings = (settings: Settings, settingSection: SettingSectionName, shouldValidateSetting?: boolean) => {
     dispatch(
@@ -91,6 +202,12 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   };
 
   const expandSettingSection = (sectionName: SettingSectionName): void => {
+    if (changedCompareSections.has(sectionName)) {
+      const toggleKey = `${selectedNode}:${sectionName}`;
+      const currentlyExpanded = compareToggledSections[toggleKey] ?? true;
+      setCompareToggledSections((prev) => ({ ...prev, [toggleKey]: !currentlyExpanded }));
+      return;
+    }
     dispatch(setExpandedSections(sectionName));
   };
 
@@ -134,45 +251,194 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
       default:
         break;
     }
-    return { isExpanded: expandedSections.includes(settingSection), validationErrors };
+    const isExpanded = changedCompareSections.has(settingSection)
+      ? (compareToggledSections[`${selectedNode}:${settingSection}`] ?? true)
+      : expandedSections.includes(settingSection);
+    return { isExpanded, validationErrors };
   };
 
   const baseSettingProps = { nodeId: selectedNode, readOnly, nodeSettings, expandSettingSection, dispatch };
+  const compareBeforeBaseProps = beforeSettings
+    ? {
+        nodeId: selectedNode,
+        readOnly: true,
+        nodeSettings: beforeSettings,
+        expandSettingSection,
+        dispatch,
+        showHeading: false,
+        showSeparator: false,
+      }
+    : undefined;
+  const compareAfterBaseProps = {
+    nodeId: selectedNode,
+    readOnly: true,
+    nodeSettings,
+    expandSettingSection,
+    dispatch,
+    showHeading: false,
+    showSeparator: false,
+  };
+
+  const sectionTitles = {
+    [SettingSectionName.DATAHANDLING]: intl.formatMessage({
+      defaultMessage: 'Data handling',
+      id: 'z/vIwi',
+      description: 'title for data handling setting section',
+    }),
+    [SettingSectionName.GENERAL]: intl.formatMessage({
+      defaultMessage: 'General',
+      id: 'V+/c21',
+      description: 'title for general setting section',
+    }),
+    [SettingSectionName.NETWORKING]: intl.formatMessage({
+      defaultMessage: 'Networking',
+      id: 'i4C4aB',
+      description: 'title for networking setting section',
+    }),
+    [SettingSectionName.SECURITY]: intl.formatMessage({
+      defaultMessage: 'Security',
+      id: 'ptkf0D',
+      description: 'title of security setting section',
+    }),
+    [SettingSectionName.TRACKING]: intl.formatMessage({
+      defaultMessage: 'Tracking',
+      id: '0KMjv6',
+      description: 'title for tracking component',
+    }),
+  };
+
+  const dataHandlingProps = getPropsBasedOnSection(SettingSectionName.DATAHANDLING);
+  const generalProps = getPropsBasedOnSection(SettingSectionName.GENERAL);
+  const networkingProps = getPropsBasedOnSection(SettingSectionName.NETWORKING);
+  const runAfterProps = getPropsBasedOnSection(SettingSectionName.RUNAFTER);
+  const securityProps = getPropsBasedOnSection(SettingSectionName.SECURITY);
+  const trackingProps = getPropsBasedOnSection(SettingSectionName.TRACKING);
+
+  const noopUpdateSettings = () => undefined;
 
   return (
     <div key={`${selectedNode} settings`}>
-      <DataHandlingSettings
-        {...baseSettingProps}
-        updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.DATAHANDLING, validateSetting)}
-        {...getPropsBasedOnSection(SettingSectionName.DATAHANDLING)}
-      />
-      <GeneralSettings
-        {...baseSettingProps}
-        updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.GENERAL, validateSetting)}
-        {...getPropsBasedOnSection(SettingSectionName.GENERAL)}
-      />
-      <NetworkingSettings
-        {...baseSettingProps}
-        uploadChunkMetadata={uploadChunkMetadata}
-        downloadChunkMetadata={downloadChunkMetadata}
-        updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.NETWORKING, validateSetting)}
-        {...getPropsBasedOnSection(SettingSectionName.NETWORKING)}
-      />
+      {changedCompareSections.has(SettingSectionName.DATAHANDLING) && compareBeforeBaseProps ? (
+        <CompareSettingsDiffSection
+          title={sectionTitles[SettingSectionName.DATAHANDLING]}
+          sectionName={SettingSectionName.DATAHANDLING}
+          expanded={dataHandlingProps.isExpanded}
+          onHeaderClick={expandSettingSection}
+          beforeContent={
+            <DataHandlingSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+          afterContent={
+            <DataHandlingSettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+        />
+      ) : (
+        <DataHandlingSettings
+          {...baseSettingProps}
+          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.DATAHANDLING, validateSetting)}
+          {...dataHandlingProps}
+        />
+      )}
+      {changedCompareSections.has(SettingSectionName.GENERAL) && compareBeforeBaseProps ? (
+        <CompareSettingsDiffSection
+          title={sectionTitles[SettingSectionName.GENERAL]}
+          sectionName={SettingSectionName.GENERAL}
+          expanded={generalProps.isExpanded}
+          onHeaderClick={expandSettingSection}
+          beforeContent={
+            <GeneralSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+          afterContent={
+            <GeneralSettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+        />
+      ) : (
+        <GeneralSettings
+          {...baseSettingProps}
+          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.GENERAL, validateSetting)}
+          {...generalProps}
+        />
+      )}
+      {changedCompareSections.has(SettingSectionName.NETWORKING) && compareBeforeBaseProps ? (
+        <CompareSettingsDiffSection
+          title={sectionTitles[SettingSectionName.NETWORKING]}
+          sectionName={SettingSectionName.NETWORKING}
+          expanded={networkingProps.isExpanded}
+          onHeaderClick={expandSettingSection}
+          beforeContent={
+            <NetworkingSettings
+              {...compareBeforeBaseProps}
+              uploadChunkMetadata={uploadChunkMetadata}
+              downloadChunkMetadata={downloadChunkMetadata}
+              updateSettings={noopUpdateSettings}
+              isExpanded={true}
+              validationErrors={[]}
+            />
+          }
+          afterContent={
+            <NetworkingSettings
+              {...compareAfterBaseProps}
+              uploadChunkMetadata={uploadChunkMetadata}
+              downloadChunkMetadata={downloadChunkMetadata}
+              updateSettings={noopUpdateSettings}
+              isExpanded={true}
+              validationErrors={[]}
+            />
+          }
+        />
+      ) : (
+        <NetworkingSettings
+          {...baseSettingProps}
+          uploadChunkMetadata={uploadChunkMetadata}
+          downloadChunkMetadata={downloadChunkMetadata}
+          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.NETWORKING, validateSetting)}
+          {...networkingProps}
+        />
+      )}
       <RunAfterSettings
         {...baseSettingProps}
         updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.RUNAFTER, validateSetting)}
-        {...getPropsBasedOnSection(SettingSectionName.RUNAFTER)}
+        {...runAfterProps}
       />
-      <SecuritySettings
-        {...baseSettingProps}
-        updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.SECURITY, validateSetting)}
-        {...getPropsBasedOnSection(SettingSectionName.SECURITY)}
-      />
-      <TrackingSettings
-        {...baseSettingProps}
-        updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.TRACKING, validateSetting)}
-        {...getPropsBasedOnSection(SettingSectionName.TRACKING)}
-      />
+      {changedCompareSections.has(SettingSectionName.SECURITY) && compareBeforeBaseProps ? (
+        <CompareSettingsDiffSection
+          title={sectionTitles[SettingSectionName.SECURITY]}
+          sectionName={SettingSectionName.SECURITY}
+          expanded={securityProps.isExpanded}
+          onHeaderClick={expandSettingSection}
+          beforeContent={
+            <SecuritySettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+          afterContent={
+            <SecuritySettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+        />
+      ) : (
+        <SecuritySettings
+          {...baseSettingProps}
+          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.SECURITY, validateSetting)}
+          {...securityProps}
+        />
+      )}
+      {changedCompareSections.has(SettingSectionName.TRACKING) && compareBeforeBaseProps ? (
+        <CompareSettingsDiffSection
+          title={sectionTitles[SettingSectionName.TRACKING]}
+          sectionName={SettingSectionName.TRACKING}
+          expanded={trackingProps.isExpanded}
+          onHeaderClick={expandSettingSection}
+          beforeContent={
+            <TrackingSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+          afterContent={
+            <TrackingSettings {...compareAfterBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
+          }
+        />
+      ) : (
+        <TrackingSettings
+          {...baseSettingProps}
+          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.TRACKING, validateSetting)}
+          {...trackingProps}
+        />
+      )}
       {nodeSettings.hostSettings && Object.keys(nodeSettings.hostSettings).length > 0 && (
         <HostSettings
           nodeId={selectedNode}
@@ -189,6 +455,8 @@ function DataHandlingSettings({
   nodeId,
   readOnly,
   isExpanded,
+  showHeading,
+  showSeparator,
   nodeSettings,
   updateSettings,
   expandSettingSection,
@@ -219,6 +487,8 @@ function DataHandlingSettings({
           nodeId={nodeId}
           readOnly={readOnly}
           expanded={isExpanded}
+          showHeading={showHeading}
+          showSeparator={showSeparator}
           requestSchemaValidation={requestSchemaValidation}
           disableAutomaticDecompression={disableAutomaticDecompression}
           onHeaderClick={expandSettingSection}
@@ -235,6 +505,8 @@ function GeneralSettings({
   readOnly,
   nodeSettings,
   isExpanded,
+  showHeading,
+  showSeparator,
   validationErrors,
   dispatch,
   updateSettings,
@@ -375,6 +647,8 @@ function GeneralSettings({
         nodeId={nodeId}
         readOnly={readOnly}
         expanded={isExpanded}
+        showHeading={showHeading}
+        showSeparator={showSeparator}
         validationErrors={validationErrors}
         splitOn={splitOn}
         count={count}
@@ -408,6 +682,8 @@ function NetworkingSettings({
   readOnly,
   nodeSettings,
   isExpanded,
+  showHeading,
+  showSeparator,
   validationErrors,
   updateSettings,
   dispatch,
@@ -649,6 +925,8 @@ function NetworkingSettings({
         nodeId={nodeId}
         readOnly={readOnly}
         expanded={isExpanded}
+        showHeading={showHeading}
+        showSeparator={showSeparator}
         validationErrors={validationErrors}
         suppressWorkflowHeaders={suppressWorkflowHeaders}
         suppressWorkflowHeadersOnResponse={suppressWorkflowHeadersOnResponse}
@@ -686,7 +964,13 @@ function NetworkingSettings({
   return null;
 }
 
-function RunAfterSettings({ nodeId, readOnly, isExpanded, validationErrors, dispatch }: SettingSectionProps): JSX.Element | null {
+function RunAfterSettings({
+  nodeId,
+  readOnly,
+  isExpanded,
+  validationErrors,
+  expandSettingSection,
+}: SettingSectionProps): JSX.Element | null {
   // Don't show run after for the root trigger
   const rootTriggerId = useRootTriggerId();
   if (nodeId === rootTriggerId) {
@@ -699,7 +983,7 @@ function RunAfterSettings({ nodeId, readOnly, isExpanded, validationErrors, disp
       readOnly={readOnly}
       expanded={isExpanded}
       validationErrors={validationErrors}
-      onHeaderClick={(sectionName) => dispatch(setExpandedSections(sectionName))}
+      onHeaderClick={expandSettingSection}
     />
   );
 }
@@ -709,6 +993,8 @@ function SecuritySettings({
   readOnly,
   nodeSettings,
   isExpanded,
+  showHeading,
+  showSeparator,
   dispatch,
   updateSettings,
 }: SettingSectionProps): JSX.Element | null {
@@ -735,6 +1021,8 @@ function SecuritySettings({
       nodeId={nodeId}
       readOnly={readOnly}
       expanded={isExpanded}
+      showHeading={showHeading}
+      showSeparator={showSeparator}
       secureInputs={secureInputs}
       secureOutputs={secureOutputs}
       secureErrorResponse={secureErrorResponse}
@@ -751,6 +1039,8 @@ function TrackingSettings({
   readOnly,
   nodeSettings,
   isExpanded,
+  showHeading,
+  showSeparator,
   dispatch,
   updateSettings,
 }: SettingSectionProps): JSX.Element | null {
@@ -821,6 +1111,8 @@ function TrackingSettings({
         nodeId={nodeId}
         readOnly={readOnly}
         expanded={isExpanded}
+        showHeading={showHeading}
+        showSeparator={showSeparator}
         trackedProperties={trackedProperties}
         correlation={correlation}
         onHeaderClick={(sectionName) => dispatch(setExpandedSections(sectionName))}

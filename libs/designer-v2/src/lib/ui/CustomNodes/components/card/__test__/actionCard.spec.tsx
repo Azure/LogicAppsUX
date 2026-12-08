@@ -282,4 +282,32 @@ describe('ActionCard', () => {
       focus.mockRestore();
     }
   });
+
+  it('dims unchanged cards in compare mode and keeps removed cards full opacity', () => {
+    const { rerender } = render(<ActionCard {...defaultProps} compareStatus="unchanged" />);
+    const card = screen.getByTestId('card-Test Action');
+    expect(card).toHaveAttribute('data-compare-status', 'unchanged');
+    const unchangedClasses = card.className;
+
+    rerender(<ActionCard {...defaultProps} compareStatus="removed" />);
+    expect(card).toHaveAttribute('data-compare-status', 'removed');
+    expect(card.className).not.toBe(unchangedClasses);
+    expect(getComputedStyle(card).opacity).not.toBe('0.85');
+    expect(getComputedStyle(card).opacity).not.toBe('0.45');
+
+    rerender(<ActionCard {...defaultProps} compareStatus={undefined} />);
+    expect(card).not.toHaveAttribute('data-compare-status');
+  });
+
+  it('applies compare status border and supports selected state in compare view', () => {
+    const { rerender } = render(<ActionCard {...defaultProps} isSelected={false} compareStatus="modified" />);
+    const card = screen.getByTestId('card-Test Action');
+    const unselectedModifiedClasses = card.className;
+
+    rerender(<ActionCard {...defaultProps} isSelected={true} compareStatus="modified" />);
+    const selectedModifiedClasses = card.className;
+
+    expect(selectedModifiedClasses).not.toBe(unselectedModifiedClasses);
+    expect(card).toHaveAttribute('data-compare-status', 'modified');
+  });
 });

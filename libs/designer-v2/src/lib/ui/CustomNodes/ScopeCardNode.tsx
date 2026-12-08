@@ -1,5 +1,6 @@
 import constants from '../../common/constants';
 import { moveOperation } from '../../core/actions/bjsworkflow/move';
+import { useNodeCompareStatus } from '../../core/state/compare';
 import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { setNodeContextMenuData, setShowDeleteModalNodeId } from '../../core/state/designerView/designerViewSlice';
 import {
@@ -612,6 +613,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
   }, [dispatch, graphCollapsed, loopRepetition, metadata, presentation.family, runData, scopeId, shared]);
 
   const nodeIndex = useNodeIndex(id);
+  const compareStatus = useNodeCompareStatus(scopeId);
 
   if (!node) {
     return null;
@@ -673,6 +675,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
             isSelected={selected || isMultiSelected}
             isPinned={isPinned}
             runData={scopedRunData}
+            compareStatus={compareStatus}
             readOnly={readOnly}
             onContextMenu={onContextMenu}
             onClick={nodeClick}

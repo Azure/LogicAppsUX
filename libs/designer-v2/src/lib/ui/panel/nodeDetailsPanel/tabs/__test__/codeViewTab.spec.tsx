@@ -8,6 +8,7 @@ import * as serializer from '../../../../../core/actions/bjsworkflow/serializer'
 import * as updateNodeModule from '../../../../../core/actions/bjsworkflow/updateNodeFromCodeView';
 import * as designerOptionsSelectors from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import * as workflowSelectors from '../../../../../core/state/workflow/workflowSelectors';
+import * as compareSelectors from '../../../../../core/state/compare/compareSelectors';
 
 // Lightweight stand-ins for the designer-ui peek components so we can drive the container's
 // callbacks directly and assert on the props it passes down.
@@ -73,6 +74,8 @@ describe('CodeViewTab', () => {
     vi.spyOn(designerOptionsSelectors, 'useReadOnly').mockReturnValue(false);
     vi.spyOn(designerOptionsSelectors, 'useEditableCodeViewEnabled').mockReturnValue(true);
     vi.spyOn(workflowSelectors, 'useActionMetadata').mockReturnValue({ inputs: {} } as any);
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(false);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue(undefined);
     mockUpdateNode.mockReturnValue({ type: 'mock/updateNodeFromCodeView' } as any);
   });
 
@@ -136,5 +139,59 @@ describe('CodeViewTab', () => {
     fireEvent.change(editor, { target: { value: '{ broken' } });
     fireEvent.click(screen.getByTestId('save'));
     expect(mockUpdateNode).not.toHaveBeenCalled();
+  });
+
+  test('renders unified line-by-line JSON diff in compare mode for modified nodes', () => {
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'modified',
+      before: { type: 'Compose', inputs: { amount: 100 } },
+      after: { type: 'Compose', inputs: { amount: 250 } },
+      propertyDiffs: [],
+    });
+
+    renderTab();
+    expect(screen.getByTestId('msla-code-view-compare-diff')).toBeInTheDocument();
+    expect(screen.getByText(/Production/)).toBeInTheDocument();
+    expect(screen.getByText(/Draft/)).toBeInTheDocument();
+    expect(screen.getByText(/"amount": 100/)).toBeInTheDocument();
+    expect(screen.getByText(/"amount": 250/)).toBeInTheDocument();
+    expect(screen.getByText('-')).toBeInTheDocument();
+    expect(screen.getByText('+')).toBeInTheDocument();
+    expect(screen.queryByTestId('editable-code-view')).not.toBeInTheDocument();
+  });
+
+  test('renders added and removed node banners with JSON diff in compare mode', () => {
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'added',
+      after: { type: 'Compose', inputs: { fresh: true } },
+      propertyDiffs: [],
+    });
+
+    renderTab();
+    expect(screen.getByTestId('msla-code-view-compare-diff')).toBeInTheDocument();
+    expect(screen.getByText('Added in draft')).toBeInTheDocument();
+    expect(screen.getByText(/"fresh": true/)).toBeInTheDocument();
+  });
+
+  test('falls back to read-only peek for unchanged nodes in compare mode', async () => {
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'unchanged',
+      before: originalDefinition,
+      after: originalDefinition,
+      propertyDiffs: [],
+    });
+
+    renderTab();
+    await waitFor(() => {
+      expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(originalDefinition, null, 2));
+    });
+    expect(screen.queryByTestId('msla-code-view-compare-diff')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('editable-code-view')).not.toBeInTheDocument();
   });
 });

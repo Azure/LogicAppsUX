@@ -44,6 +44,7 @@ import DesignerReactFlow from './DesignerReactFlow';
 import { RunHistoryPanel } from './panel';
 import { useDesignerStyles } from './Designer.styles';
 import { RunDisplay } from './RunDisplay';
+import { CompareDisplay } from './CompareDisplay';
 import { KindChangeDialog } from './common/KindChangeDialog/KindChangeDialog';
 import { WorkflowExtractionDialog } from './panel/multiSelectPanel/workflowExtraction';
 import { designerUiTokens } from '@microsoft/designer-ui-v2';
@@ -288,6 +289,7 @@ export const Designer = (props: DesignerProps) => {
                 <DesignerContextualMenu />
                 <EdgeContextualMenu />
                 <RunDisplay />
+                <CompareDisplay />
                 <div className={css('msla-designer-tools', panelLocation === PanelLocation.Left && 'left-panel')}>
                   <Controls canvasRef={canvasRef} />
                   <Minimap />

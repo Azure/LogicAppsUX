@@ -25,6 +25,7 @@ vi.mock('../state/designerOptions/designerOptionsSelectors', () => ({
   useAreServicesInitialized: () => true,
   useMonitoringView: () => mockIsMonitoringView,
   useReadOnly: () => mockReadOnly,
+  useHostReadOnly: () => mockReadOnly,
 }));
 
 vi.mock('../state/designerOptions/designerOptionsSlice', () => ({
@@ -80,6 +81,7 @@ vi.mock('@tanstack/react-query', () => ({
 }));
 
 vi.mock('../state/panel/panelSlice', () => ({
+  clearPanel: vi.fn(() => ({ type: 'clearPanel' })),
   initRunInPanel: vi.fn((payload: unknown) => ({ type: 'initRunInPanel', payload })),
 }));
 

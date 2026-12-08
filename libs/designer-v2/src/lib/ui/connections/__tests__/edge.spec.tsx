@@ -17,6 +17,7 @@ import { getNodeLineStroke, nodeLineStrokes } from '@microsoft/designer-ui-v2';
 const mockUseReadOnly = vi.fn().mockReturnValue(false);
 const mockUseSharedNodeUi = vi.fn().mockReturnValue(false);
 const mockUseMonitoringView = vi.fn().mockReturnValue(false);
+const mockUseEdgeCompareStatus = vi.fn().mockReturnValue(undefined);
 const mockNodePresentation = vi.hoisted(() => ({
   sourceAccepted: true,
   targetAccepted: true,
@@ -28,6 +29,10 @@ vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useReadOnly: () => mockUseReadOnly(),
   useSharedNodeUi: () => mockUseSharedNodeUi(),
   useMonitoringView: () => mockUseMonitoringView(),
+}));
+
+vi.mock('../../../core/state/compare', () => ({
+  useEdgeCompareStatus: (...args: any[]) => mockUseEdgeCompareStatus(...args),
 }));
 
 const mockUseIsNodeSelectedInOperationPanel = vi.fn().mockReturnValue(false);
@@ -144,6 +149,7 @@ describe('ButtonEdge', () => {
     mockUseReadOnly.mockReturnValue(false);
     mockUseSharedNodeUi.mockReturnValue(false);
     mockUseMonitoringView.mockReturnValue(false);
+    mockUseEdgeCompareStatus.mockReturnValue(undefined);
     mockNodePresentation.sourceAccepted = true;
     mockNodePresentation.targetAccepted = true;
     mockNodePresentation.otherAccepted = true;
@@ -775,5 +781,25 @@ describe('ButtonEdge', () => {
     expect(control).toHaveAttribute('data-revealed', 'true');
     fireEvent.mouseLeave(hit);
     expect(control).toHaveAttribute('data-revealed', 'false');
+  });
+
+  it.each([
+    { status: 'added', expectedDash: '0' },
+    { status: 'modified', expectedDash: '0' },
+    { status: 'removed', expectedDash: '6 4' },
+  ])('applies compare-$status class and marker class in normal v2 mode', ({ status, expectedDash }) => {
+    mockUseSharedNodeUi.mockReturnValue(false);
+    mockUseEdgeCompareStatus.mockReturnValue(status);
+    const { container } = render(
+      <svg>
+        <ButtonEdge {...defaultProps} />
+      </svg>
+    );
+    const path = container.querySelector(`#${defaultProps.id}`);
+    const marker = container.querySelector('marker#test-guid');
+    expect(path).toHaveClass(`compare-${status}`);
+    expect(path).toHaveAttribute('data-compare-status', status);
+    expect(path).toHaveAttribute('stroke-dasharray', expectedDash);
+    expect(marker).toHaveClass(`compare-${status}`);
   });
 });

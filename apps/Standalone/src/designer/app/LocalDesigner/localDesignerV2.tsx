@@ -4,6 +4,7 @@ import { CustomConnectionParameterEditorService } from './customConnection/custo
 import { CustomEditorService } from './customEditorService';
 import { HttpClient } from './httpClient';
 import { PseudoCommandBarV2 } from './pseudoCommandBar';
+import { compareDraftWorkflow, compareProdWorkflow } from './compareSampleWorkflows';
 import { localRunDevData, localSearchDevData } from './localServiceDevData';
 import {
   createConsumptionWorkflowConnectorService,
@@ -41,7 +42,7 @@ import {
   type Workflow,
 } from '@microsoft/logic-apps-designer-v2';
 import { useDispatch, useSelector } from 'react-redux';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 
 const httpClient = new HttpClient();
@@ -298,23 +299,77 @@ export const LocalDesigner = () => {
     hostOptions,
   };
 
-  return (
-    <DesignerProvider locale={language} options={{ ...designerProviderProps }}>
-      {workflowLoadError ? <div role="alert">{workflowLoadError}</div> : null}
-      {workflowDefinition ? (
-        <BJSWorkflowProvider
-          externallyAppliedWorkflow={appliedWorkflow}
-          workflow={{
+  const isCompareDemoParam = useMemo(() => new URLSearchParams(search).get('compareDemo') === 'true', [search]);
+  const [isCompareView, setIsCompareView] = useState(isCompareDemoParam);
+  const [isCompareDemo, setIsCompareDemo] = useState(isCompareDemoParam);
+  const [draftSnapshot, setDraftSnapshot] = useState<Workflow | undefined>(isCompareDemoParam ? compareDraftWorkflow : undefined);
+
+  useEffect(() => {
+    const startInDemo = isCompareDemoParam && !resourcePath;
+    setIsCompareView(startInDemo);
+    setIsCompareDemo(startInDemo);
+    setDraftSnapshot(startInDemo ? compareDraftWorkflow : undefined);
+  }, [isCompareDemoParam, resourcePath]);
+
+  const baselineWorkflow: Workflow | undefined = useMemo(
+    () =>
+      workflowDefinition
+        ? {
             definition: workflowDefinition,
             connectionReferences: connections,
             parameters: parameters,
             notes: notes,
             kind: workflowKind,
-          }}
+          }
+        : undefined,
+    [workflowDefinition, connections, parameters, notes, workflowKind]
+  );
+
+  const effectiveBaseline = baselineWorkflow ?? (isCompareDemoParam ? compareProdWorkflow : undefined);
+
+  const handleToggleCompare = useCallback((serializedDraft?: Workflow) => {
+    setIsCompareDemo(false);
+    setIsCompareView((prev) => {
+      if (prev) {
+        return false;
+      }
+      if (serializedDraft) {
+        setDraftSnapshot(serializedDraft);
+      }
+      return true;
+    });
+  }, []);
+
+  const handleToggleCompareDemo = useCallback(() => {
+    setIsCompareDemo((prev) => {
+      const next = !prev;
+      setIsCompareView(next);
+      setDraftSnapshot(baselineWorkflow ? undefined : compareDraftWorkflow);
+      return next;
+    });
+  }, [baselineWorkflow]);
+
+  const activeWorkflow = isCompareDemo ? compareDraftWorkflow : (draftSnapshot ?? baselineWorkflow);
+  const activeCompareWorkflow = isCompareView ? (isCompareDemo ? compareProdWorkflow : effectiveBaseline) : undefined;
+
+  return (
+    <DesignerProvider locale={language} options={{ ...designerProviderProps }}>
+      {workflowLoadError ? <div role="alert">{workflowLoadError}</div> : null}
+      {activeWorkflow ? (
+        <BJSWorkflowProvider
+          externallyAppliedWorkflow={isCompareDemo ? undefined : appliedWorkflow}
+          workflow={activeWorkflow}
+          compareWorkflow={activeCompareWorkflow}
+          isCompareView={isCompareView}
           runInstance={runInstance}
           isMultiVariableEnabled={hostOptions.enableMultiVariable}
         >
-          <PseudoCommandBarV2 />
+          <PseudoCommandBarV2
+            isCompareView={isCompareView}
+            isCompareDemo={isCompareDemo}
+            onToggleCompare={handleToggleCompare}
+            onToggleCompareDemo={handleToggleCompareDemo}
+          />
           <Designer />
           <CombineInitializeVariableDialog />
           <TriggerDescriptionDialog workflowId={'local'} />

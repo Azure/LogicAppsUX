@@ -36,6 +36,17 @@ interface CommandBarBindings {
   openPanel: (panelMode: 'WorkflowParameters' | 'Connection' | 'Error') => void;
   undo: () => void;
   redo: () => void;
+  isCompareView?: boolean;
+  isCompareDemo?: boolean;
+  onToggleCompare?: () => void;
+  onToggleCompareDemo?: () => void;
+}
+
+export interface PseudoCommandBarV2Props {
+  isCompareView?: boolean;
+  isCompareDemo?: boolean;
+  onToggleCompare?: (serializedDraft?: DesignerV2.Workflow) => void;
+  onToggleCompareDemo?: () => void;
 }
 
 export const PseudoCommandBar = () => {
@@ -56,9 +67,26 @@ export const PseudoCommandBar = () => {
   return <CommandBar {...bindings} />;
 };
 
-export const PseudoCommandBarV2 = () => {
+export const PseudoCommandBarV2 = ({ isCompareView, isCompareDemo, onToggleCompare, onToggleCompareDemo }: PseudoCommandBarV2Props) => {
   const state = useSelector((state: DesignerV2.RootState) => state);
   const dispatch = useDispatch<DesignerV2.AppDispatch>();
+  const handleToggleCompare = onToggleCompare
+    ? async () => {
+        if (isCompareView) {
+          onToggleCompare();
+          return;
+        }
+        try {
+          const serialized = await DesignerV2.serializeBJSWorkflow(state, {
+            skipValidation: true,
+            ignoreNonCriticalErrors: true,
+          });
+          onToggleCompare(serialized);
+        } catch {
+          onToggleCompare();
+        }
+      }
+    : undefined;
   const bindings: CommandBarBindings = {
     isDarkMode: state.designerOptions.isDarkMode ?? false,
     isDirty: DesignerV2.useIsDesignerDirty(),
@@ -70,6 +98,10 @@ export const PseudoCommandBarV2 = () => {
     openPanel: (panelMode) => dispatch(DesignerV2.openPanel({ panelMode })),
     undo: () => dispatch(DesignerV2.onUndoClick()),
     redo: () => dispatch(DesignerV2.onRedoClick()),
+    isCompareView,
+    isCompareDemo,
+    onToggleCompare: handleToggleCompare,
+    onToggleCompareDemo,
   };
   return <CommandBar {...bindings} />;
 };
@@ -85,6 +117,10 @@ const CommandBar = ({
   openPanel,
   undo,
   redo,
+  isCompareView,
+  isCompareDemo,
+  onToggleCompare,
+  onToggleCompareDemo,
 }: CommandBarBindings) => {
   const [showSerialization, setShowSeralization] = useState(false);
   const [serializedWorkflow, setSerializedWorkflow] = useState<unknown>();
@@ -126,8 +162,23 @@ const CommandBar = ({
         onClick={() => openPanel('Error')}
         disabled={!haveErrors}
       />
-      <ActionButton iconProps={{ iconName: 'Undo' }} text="Undo" onClick={undo} disabled={!canUndo} />
-      <ActionButton iconProps={{ iconName: 'Redo' }} text="Redo" onClick={redo} disabled={!canRedo} />
+      <ActionButton iconProps={{ iconName: 'Undo' }} text="Undo" onClick={undo} disabled={!canUndo || !!isCompareView} />
+      <ActionButton iconProps={{ iconName: 'Redo' }} text="Redo" onClick={redo} disabled={!canRedo || !!isCompareView} />
+      {onToggleCompare ? (
+        <ActionButton
+          iconProps={{ iconName: isCompareView && !isCompareDemo ? 'Cancel' : 'BranchCompare' }}
+          text={isCompareView && !isCompareDemo ? 'Exit Compare' : 'Compare'}
+          disabled={!!isCompareDemo}
+          onClick={onToggleCompare}
+        />
+      ) : null}
+      {onToggleCompareDemo ? (
+        <ActionButton
+          iconProps={{ iconName: isCompareDemo ? 'Cancel' : 'DiffSideBySide' }}
+          text={isCompareDemo ? 'Exit Compare Demo' : 'Compare Demo'}
+          onClick={onToggleCompareDemo}
+        />
+      ) : null}
 
       {/* Code view modal */}
       <Modal

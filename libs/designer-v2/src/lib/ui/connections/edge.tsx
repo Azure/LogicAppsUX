@@ -14,6 +14,7 @@ import {
   useGuid,
 } from '@microsoft/logic-apps-shared';
 
+import { useEdgeCompareStatus } from '../../core/state/compare';
 import { useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { getNodeLineStroke, useEdgeActiveState, useNodeLineStyles } from '@microsoft/designer-ui-v2';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
@@ -211,6 +212,10 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
     [isSourceSelected, isTargetSelected, isSourceMultiSelected, isTargetMultiSelected]
   );
 
+  const compareStatus = useEdgeCompareStatus(source, target);
+  const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
+  const compareClass = activeCompareStatus ? `compare-${activeCompareStatus}` : '';
+
   const capGuid = useGuid();
   const variant =
     branchMetadata?.subgraphType === SUBGRAPH_TYPES.CONDITIONAL_TRUE
@@ -230,7 +235,7 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
         <defs>
           <marker
             id={capGuid}
-            className={css(highlighted ? 'highlighted' : '')}
+            className={css(highlighted && !compareClass ? 'highlighted' : '', compareClass)}
             viewBox="0 0 20 20"
             refX="6"
             refY="8"
@@ -248,12 +253,13 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
         className={
           shared
             ? css('msla-shared-edge-path', lineStyles.base, lineStyles[variant])
-            : css('react-flow__edge-path', highlighted ? 'highlighted' : '')
+            : css('react-flow__edge-path', highlighted && !compareClass ? 'highlighted' : '', compareClass)
         }
+        data-compare-status={shared ? undefined : activeCompareStatus}
         data-line={shared ? variant : undefined}
         data-line-highlighted={shared && highlighted ? '' : undefined}
         d={d}
-        strokeDasharray={shared ? undefined : showRunAfter ? '4 6' : '0'}
+        strokeDasharray={shared ? undefined : activeCompareStatus === 'removed' ? '6 4' : showRunAfter ? '4 6' : '0'}
         strokeWidth={shared ? undefined : 2}
         strokeLinecap={'round'}
         // Both modes reference `capGuid`; only one marker definition is rendered per mode.

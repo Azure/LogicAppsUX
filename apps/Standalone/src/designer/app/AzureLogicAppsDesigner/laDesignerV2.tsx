@@ -174,6 +174,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   const [workflow, setWorkflow] = useState<WorkflowJson>(); // Current workflow on the designer
   const [isDesignerView, setIsDesignerView] = useState(true);
   const [isCodeView, setIsCodeView] = useState(false);
+  const [isCompareView, setIsCompareView] = useState(false);
   const [isDraftMode, setIsDraftMode] = useState(true);
   const useSavedDraft = isDraftMode && !!customCodeData?.[Artifact.DraftFile] && !isProductionNewerThanDraft;
 
@@ -272,6 +273,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const switchWorkflowMode = useCallback((draftMode: boolean) => {
     setIsDraftMode(draftMode);
+    if (!draftMode) {
+      setIsCompareView(false);
+      setIsDesignerView(true);
+    }
   }, []);
 
   const getConnectionConfiguration = async (connectionId: string, _manifest?: any, useMcpConnections?: boolean): Promise<any> => {
@@ -711,8 +716,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       setIsCodeView(true);
     }
 
-    if (isDesignerView) {
+    if (isDesignerView || isCompareView) {
       setIsDesignerView(false);
+      setIsCompareView(false);
       setIsCodeView(true);
     }
   };
@@ -727,6 +733,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         return;
       }
       setIsDesignerView(true);
+    }
+
+    if (isCompareView) {
+      setIsCompareView(false);
+      setIsDesignerView(true);
+      return;
     }
 
     if (isCodeView) {
@@ -748,6 +760,53 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         }
       }
     }
+  };
+
+  const showCompareView = async () => {
+    if (isCompareView || !isDraftMode || !prodWorkflow) {
+      return;
+    }
+
+    if (isMonitoringView) {
+      if (!(await hideMonitoringView())) {
+        return;
+      }
+    }
+
+    if (isDesignerView) {
+      try {
+        const updatedDraft = await getUpdatedWorkflow();
+        if (updatedDraft?.definition) {
+          setWorkflow((prevState) => ({
+            ...prevState,
+            definition: updatedDraft.definition,
+            kind: updatedDraft.kind ?? prevState?.kind,
+          }));
+        }
+      } catch (error) {
+        console.error('Error serializing draft before compare:', error);
+      }
+    }
+
+    if (isCodeView) {
+      try {
+        const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
+        setWorkflow((prevState) => ({
+          ...prevState,
+          definition: codeToConvert.definition,
+          kind: codeToConvert.kind,
+        }));
+      } catch (error: any) {
+        if (error.status !== 404) {
+          alert(`Error converting code to workflow ${error}`);
+          return;
+        }
+      }
+    }
+
+    setIsDesignerView(false);
+    setIsCodeView(false);
+    setIsCompareView(true);
   };
 
   // Our iframe root element is given a strange padding (not in this repo), this removes it
@@ -854,6 +913,18 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               notes: currentNotes,
               kind: workflow?.kind,
             }}
+            compareWorkflow={
+              isCompareView && prodWorkflow?.definition
+                ? {
+                    definition: prodWorkflow.definition,
+                    connectionReferences: WorkflowUtility.convertConnectionsDataToReferences(prodConnectionsData),
+                    parameters: prodParameters,
+                    notes: prodNotes,
+                    kind: prodWorkflow.kind,
+                  }
+                : undefined
+            }
+            isCompareView={isCompareView}
             workflowId={designerID}
             customCode={customCodeData}
             runInstance={runInstanceData as any}
@@ -870,11 +941,16 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               isMonitoringView={isMonitoringView}
               isDesignerView={isDesignerView}
               isCodeView={isCodeView}
+              isCompareView={isCompareView}
               enableCopilot={() => dispatch(setIsChatBotEnabled(!showChatBot))}
               saveWorkflowFromCode={saveWorkflowFromCode}
-              showMonitoringView={showMonitoringView}
+              showMonitoringView={() => {
+                setIsCompareView(false);
+                showMonitoringView();
+              }}
               showDesignerView={showDesignerView}
               showCodeView={showCodeView}
+              showCompareView={showCompareView}
               switchWorkflowMode={switchWorkflowMode}
               isDraftMode={isDraftMode}
               prodWorkflow={artifactData?.properties.files[Artifact.WorkflowFile]}
@@ -932,22 +1008,24 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               {!isCodeView && (
                 <div style={{ flexGrow: 1, display: 'inherit' }}>
                   <Designer />
-                  <FloatingRunButton
-                    siteResourceId={siteResourceId}
-                    workflowName={workflowName}
-                    saveDraftWorkflow={saveWorkflowFromDesigner}
-                    onRun={onRun}
-                    isDarkMode={isDarkMode}
-                    isDraftMode={isDraftMode}
-                    forceSave={isDraftMode && isProductionNewerThanDraft}
-                    isDisabled={derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft}
-                    tooltipOverride={
-                      derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft
-                        ? 'Switch to the published version to run the current workflow without saving a draft.'
-                        : undefined
-                    }
-                    workflowReadOnly={derivedIsReadOnly}
-                  />
+                  {!isCompareView && (
+                    <FloatingRunButton
+                      siteResourceId={siteResourceId}
+                      workflowName={workflowName}
+                      saveDraftWorkflow={saveWorkflowFromDesigner}
+                      onRun={onRun}
+                      isDarkMode={isDarkMode}
+                      isDraftMode={isDraftMode}
+                      forceSave={isDraftMode && isProductionNewerThanDraft}
+                      isDisabled={derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft}
+                      tooltipOverride={
+                        derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft
+                          ? 'Switch to the published version to run the current workflow without saving a draft.'
+                          : undefined
+                      }
+                      workflowReadOnly={derivedIsReadOnly}
+                    />
+                  )}
                 </div>
               )}
               {isCodeView && <CodeViewEditor ref={codeEditorRef} workflowKind={workflow?.kind} />}

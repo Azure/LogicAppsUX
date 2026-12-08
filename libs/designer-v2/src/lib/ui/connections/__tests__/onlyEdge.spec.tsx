@@ -12,6 +12,9 @@ const state = vi.hoisted(() => ({
 vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useSharedNodeUi: () => state.shared,
 }));
+vi.mock('../../../core/state/compare', () => ({
+  useEdgeCompareStatus: () => undefined,
+}));
 vi.mock('@xyflow/react', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   BezierEdge: () => <path data-testid="registered-legacy-bezier" />,

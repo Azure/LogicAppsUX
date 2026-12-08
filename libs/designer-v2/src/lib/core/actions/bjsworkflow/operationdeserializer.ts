@@ -266,6 +266,104 @@ export const initializeOperationMetadata = async (
   });
 };
 
+/**
+ * Deserializes Production (before) inputs and settings for modified nodes in compare mode
+ * without mutating the primary `state.operations` slice.
+ */
+export const deserializeCompareBaselineMetadata = async (
+  prodWorkflow: DeserializedWorkflow,
+  modifiedNodeIds: Set<string>,
+  references: ConnectionReferences,
+  workflowParameters: Record<string, WorkflowParameter>,
+  customCode: CustomCodeFileNameMapping,
+  workflowKind: WorkflowKind
+): Promise<{
+  beforeInputParameters: Record<string, NodeInputs>;
+  beforeSettings: Record<string, Settings>;
+}> => {
+  if (modifiedNodeIds.size === 0) {
+    return { beforeInputParameters: {}, beforeSettings: {} };
+  }
+
+  const noopDispatch = (() => undefined) as unknown as Dispatch;
+  const promises: Promise<NodeDataWithOperationMetadata[] | undefined>[] = [];
+  const { actionData: operations, nodesMetadata } = prodWorkflow;
+  const operationManifestService = OperationManifestService();
+
+  let triggerNodeId = '';
+
+  for (const [operationId, operation] of Object.entries(operations)) {
+    if (operationId === Constants.NODE.TYPE.PLACEHOLDER_TRIGGER || isNullOrUndefined(operation)) {
+      continue;
+    }
+
+    const isTrigger = isTriggerNode(operationId, nodesMetadata);
+    if (isTrigger) {
+      triggerNodeId = operationId;
+    }
+
+    let operationPromise: Promise<NodeDataWithOperationMetadata[] | undefined>;
+    if (isManagedMcpOperation(operation)) {
+      operationPromise = initializeOperationDetailsForManagedMcpServer(operationId, operation, references, workflowKind, noopDispatch);
+    } else if (operation.type === Constants.NODE.TYPE.CONNECTOR) {
+      operationPromise = initializeConnectorOperationDetails(
+        operationId,
+        operation as LogicAppsV2.ConnectorAction,
+        workflowKind,
+        noopDispatch
+      );
+    } else if (operationManifestService.isSupported(operation.type, operation.kind)) {
+      operationPromise = initializeOperationDetailsForManifest(operationId, operation, customCode, !!isTrigger, workflowKind, noopDispatch);
+    } else {
+      operationPromise = initializeOperationDetailsForSwagger(operationId, operation, references, !!isTrigger, workflowKind, noopDispatch);
+    }
+
+    promises.push(operationPromise);
+  }
+
+  const settledResults = await Promise.allSettled(promises);
+  const resolvedNodeData = settledResults
+    .filter((result): result is PromiseFulfilledResult<NodeDataWithOperationMetadata[] | undefined> => result.status === 'fulfilled')
+    .map((result) => result.value)
+    .filter((data): data is NodeDataWithOperationMetadata[] => Boolean(data));
+
+  const allNodeData = aggregate(resolvedNodeData);
+  const repetitionInfos = await initializeRepetitionInfos(triggerNodeId, operations, allNodeData, nodesMetadata);
+  updateTokenMetadataInParameters(allNodeData, operations, workflowParameters, nodesMetadata, triggerNodeId, repetitionInfos);
+
+  const triggerNodeManifest = allNodeData.find((nodeData) => nodeData.id === triggerNodeId)?.manifest;
+  if (triggerNodeManifest) {
+    for (const nodeData of allNodeData) {
+      const { id, settings } = nodeData;
+      if (settings) {
+        updateInvokerSettings(
+          id === triggerNodeId,
+          triggerNodeManifest,
+          settings,
+          (invokerSettings: Settings) => (nodeData.settings = { ...settings, ...invokerSettings }),
+          references
+        );
+      }
+    }
+  }
+
+  const beforeInputParameters: Record<string, NodeInputs> = {};
+  const beforeSettings: Record<string, Settings> = {};
+  for (const data of allNodeData) {
+    if (!modifiedNodeIds.has(data.id)) {
+      continue;
+    }
+    if (data.nodeInputs) {
+      beforeInputParameters[data.id] = data.nodeInputs;
+    }
+    if (data.settings) {
+      beforeSettings[data.id] = data.settings;
+    }
+  }
+
+  return { beforeInputParameters, beforeSettings };
+};
+
 const initializeConnectorsForReferences = async (references: ConnectionReferences): Promise<ConnectorWithParsedSwagger[]> => {
   const connectorIds = uniqueArray(Object.keys(references || {}).map((key) => cleanResourceId(references[key].api.id)));
   const connectorPromises: Promise<ConnectorWithParsedSwagger | undefined>[] = [];

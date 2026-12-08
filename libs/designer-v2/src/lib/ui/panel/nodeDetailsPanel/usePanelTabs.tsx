@@ -1,6 +1,7 @@
 import constants from '../../../common/constants';
 import type { RootState } from '../../../core';
 import { useNodeMetadata, useOperationInfo } from '../../../core';
+import { useBeforeInputParameters, useBeforeSettings, useNodeCompareData } from '../../../core/state/compare';
 import { useOperationManifest } from '../../../core/state/selectors/actionMetadataSelector';
 import { useIsA2AWorkflow, useIsAgenticWorkflow } from '../../../core/state/designerView/designerViewSelectors';
 import { usePanelTabHideKeys, useMonitoringView } from '../../../core/state/designerOptions/designerOptionsSelectors';
@@ -9,6 +10,7 @@ import { useIsNodePinnedToOperationPanel } from '../../../core/state/panel/panel
 import { useSettingValidationErrors } from '../../../core/state/setting/settingSelector';
 import { useHasSchema } from '../../../core/state/staticresultschema/staitcresultsSelector';
 import { useRetryHistory } from '../../../core/state/workflow/workflowSelectors';
+import { hasNodeParameterChanges, hasNodeSettingsChanges } from '../../../core/utils/compare';
 import { isTriggerNode } from '../../../core/utils/graph';
 import { aboutTab } from './tabs/aboutTab';
 import { codeViewTab } from './tabs/codeViewTab';
@@ -19,7 +21,7 @@ import { scratchTab } from './tabs/scratchTab';
 import { settingsTab } from './tabs/settingsTab';
 import { testingTab } from './tabs/testingTab';
 import type { PanelTabProps } from '@microsoft/designer-ui';
-import { equals, isBuiltInAgentTool, SUBGRAPH_TYPES } from '@microsoft/logic-apps-shared';
+import { equals, getRecordEntry, isBuiltInAgentTool, SUBGRAPH_TYPES } from '@microsoft/logic-apps-shared';
 import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 import { useSelector } from 'react-redux';
@@ -46,6 +48,31 @@ export const usePanelTabs = ({ nodeId }: { nodeId: string }) => {
   const enableAgentHarness = operationManifestQuery.data?.properties?.enableAgentHarness ?? false;
   const parameterValidationErrors = useParameterValidationErrors(nodeId);
   const settingValidationErrors = useSettingValidationErrors(nodeId);
+  const nodeCompareData = useNodeCompareData(nodeId);
+  const beforeInputParameters = useBeforeInputParameters(nodeId);
+  const beforeSettings = useBeforeSettings(nodeId);
+  const nodeInputParameters = useSelector((state: RootState) => getRecordEntry(state.operations.inputParameters, nodeId));
+  const nodeSettings = useSelector((state: RootState) => getRecordEntry(state.operations.settings, nodeId));
+
+  const isModifiedInCompare = nodeCompareData?.status === 'modified';
+
+  const hasParameterChanges = useMemo(
+    () => (isModifiedInCompare ? hasNodeParameterChanges(beforeInputParameters, nodeInputParameters) : false),
+    [beforeInputParameters, isModifiedInCompare, nodeInputParameters]
+  );
+
+  const hasSettingChanges = useMemo(
+    () =>
+      isModifiedInCompare
+        ? hasNodeSettingsChanges(
+            beforeSettings,
+            nodeSettings,
+            nodeCompareData?.before?.runAfter as Record<string, string[]> | undefined,
+            nodeCompareData?.after?.runAfter as Record<string, string[]> | undefined
+          )
+        : false,
+    [beforeSettings, isModifiedInCompare, nodeCompareData?.after?.runAfter, nodeCompareData?.before?.runAfter, nodeSettings]
+  );
 
   const tabProps: PanelTabProps = useMemo(
     () => ({
@@ -69,14 +96,16 @@ export const usePanelTabs = ({ nodeId }: { nodeId: string }) => {
       ...parametersTab(intl, tabProps),
       visible: !isMonitoringView,
       hasErrors: parameterValidationErrors.length > 0,
+      hasChanges: hasParameterChanges,
     }),
-    [intl, isMonitoringView, tabProps, parameterValidationErrors]
+    [intl, isMonitoringView, tabProps, parameterValidationErrors, hasParameterChanges]
   );
 
   const settingsTabItem = useMemo(
     () => ({
       ...settingsTab(intl, tabProps),
       hasErrors: settingValidationErrors.length > 0,
+      hasChanges: hasSettingChanges,
       // Hide Settings tab for Agent REQUEST triggers
       visible: !(
         isTrigger &&
@@ -84,7 +113,7 @@ export const usePanelTabs = ({ nodeId }: { nodeId: string }) => {
         equals(operationInfo?.kind, constants.NODE.KIND.AGENT)
       ),
     }),
-    [intl, tabProps, settingValidationErrors.length, isTrigger, operationInfo?.type, operationInfo?.kind]
+    [intl, tabProps, settingValidationErrors.length, hasSettingChanges, isTrigger, operationInfo?.type, operationInfo?.kind]
   );
 
   const channelsTabItem = useMemo(

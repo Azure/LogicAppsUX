@@ -1,4 +1,4 @@
-import { makeStyles } from '@fluentui/react-components';
+import { makeStyles, tokens } from '@fluentui/react-components';
 
 export const useNoteNodeStyles = makeStyles({
   noteNode: {
@@ -8,6 +8,9 @@ export const useNoteNodeStyles = makeStyles({
       pointerEvents: 'auto',
     },
   },
+  compareUnchanged: {
+    opacity: 0.45,
+  },
   noteCard: {
     position: 'relative',
     boxShadow: '0 0 2px rgba(0,0,0,0.24), 0 2px 4px rgba(0,0,0,0.28)',
@@ -16,6 +19,62 @@ export const useNoteNodeStyles = makeStyles({
     height: '100%',
     color: 'black',
     transition: 'background-color 0.2s ease, box-shadow 0.2s ease',
+  },
+  compareAdded: {
+    border: `2px solid ${tokens.colorStatusSuccessForeground1}`,
+  },
+  compareModified: {
+    border: `2px solid ${tokens.colorBrandForeground1}`,
+  },
+  compareRemoved: {
+    border: `2px solid ${tokens.colorStatusDangerForeground1}`,
+  },
+  compareDiffContainer: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+  },
+  compareSection: {
+    borderRadius: '4px',
+    padding: '6px 8px',
+    backgroundColor: 'rgba(255, 255, 255, 0.82)',
+    color: '#1f1f1f',
+  },
+  compareBeforeSection: {
+    border: '1px solid rgba(197, 15, 31, 0.45)',
+    backgroundColor: 'rgba(253, 243, 244, 0.9)',
+  },
+  compareAfterSection: {
+    border: '1px solid rgba(16, 124, 16, 0.45)',
+    backgroundColor: 'rgba(241, 250, 241, 0.9)',
+  },
+  compareSectionHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    fontSize: '11px',
+    fontWeight: 600,
+    marginBottom: '4px',
+  },
+  compareBeforeLabel: {
+    color: '#a4262c',
+  },
+  compareAfterLabel: {
+    color: '#0b6a0b',
+  },
+  compareColorSwatch: {
+    width: '10px',
+    height: '10px',
+    borderRadius: '2px',
+    border: '1px solid rgba(0, 0, 0, 0.35)',
+    display: 'inline-block',
+    flexShrink: 0,
+  },
+  compareLayoutNotice: {
+    marginTop: '6px',
+    fontSize: '11px',
+    fontWeight: 600,
+    color: '#0f6cbd',
   },
   draggingNote: {
     boxShadow: '0 0 2px rgba(0,0,0,0.24), 0 8px 16px rgba(0,0,0,0.28)',

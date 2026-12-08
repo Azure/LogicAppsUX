@@ -52,6 +52,8 @@ export const General = ({
   validationErrors,
   shouldFailOperation,
   onShouldFailOperationToggle,
+  showHeading,
+  showSeparator,
 }: GeneralSectionProps): JSX.Element => {
   const intl = useIntl();
   const nodesMetadata = useNodeMetadata(nodeId);
@@ -243,6 +245,8 @@ export const General = ({
     sectionName: SettingSectionName.GENERAL,
     isReadOnly: readOnly,
     expanded,
+    showHeading,
+    showSeparator,
     onHeaderClick,
     settings: [
       {

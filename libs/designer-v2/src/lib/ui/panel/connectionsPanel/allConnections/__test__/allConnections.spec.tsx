@@ -10,6 +10,18 @@ import { AllConnections } from '../allConnections';
 interface SelectorState {
   operations: { operationInfo: Record<string, { connectorId: string; operationId: string }> };
   panel: { connectionContent: { expandedConnectorIds: string[] } };
+  compare?: {
+    isCompareView: boolean;
+    connectionReferences: Record<
+      string,
+      {
+        referenceKey: string;
+        status: 'added' | 'modified' | 'removed' | 'unchanged';
+        before?: ConnectionReferences[string];
+        after?: ConnectionReferences[string];
+      }
+    >;
+  };
 }
 
 const mocks = vi.hoisted(() => ({
@@ -370,5 +382,44 @@ describe('AllConnections runtime connector groups', () => {
     expect(container.querySelector('.fui-AccordionItem')).toBeNull();
     expect(mocks.useConnector).not.toHaveBeenCalled();
     expect(mocks.useConnectionById).not.toHaveBeenCalled();
+  });
+
+  it('includes unreferenced and removed connection references in compare mode and auto-expands changed connectors', () => {
+    mocks.mapping = {};
+    mocks.references = {};
+    mocks.state.panel.connectionContent.expandedConnectorIds = [];
+    mocks.state.compare = {
+      isCompareView: true,
+      connectionReferences: {
+        legacySql: {
+          referenceKey: 'legacySql',
+          status: 'removed',
+          before: {
+            api: { id: sqlConnectorId },
+            connection: { id: sqlResourceId },
+            connectionName: 'legacy-sql-conn',
+          },
+        },
+        newBlob: {
+          referenceKey: 'newBlob',
+          status: 'added',
+          after: {
+            api: { id: blobConnectorId },
+            connection: { id: '/blob-resource' },
+            connectionName: 'audit-blob',
+          },
+        },
+      },
+    };
+
+    renderAllConnections();
+
+    expect(screen.queryByRole('region', { name: 'No connections found' })).not.toBeInTheDocument();
+    expect(screen.getByTestId(`connector-compare-dot-${sqlConnectorId.toLowerCase()}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`connector-compare-dot-${blobConnectorId.toLowerCase()}`)).toBeInTheDocument();
+    expect(mocks.dispatch).toHaveBeenCalledWith({
+      type: 'panel/setConnectionPanelExpandedConnectorIds',
+      payload: [sqlConnectorId.toLowerCase(), blobConnectorId.toLowerCase()],
+    });
   });
 });

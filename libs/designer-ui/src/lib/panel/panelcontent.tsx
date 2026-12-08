@@ -64,12 +64,16 @@ export const PanelContent = ({
       {tabs.length > 1 ? (
         <Overflow aria-label={overflowLabel}>
           <TabList selectedValue={selectedTabId} onTabSelect={onTabSelected} style={{ margin: '5px 5px 0px 5px' }}>
-            {tabs.map(({ id, visible, hasErrors, title }) =>
+            {tabs.map(({ id, visible, hasErrors, hasChanges, title }) =>
               visible ? (
                 <OverflowItem key={id} id={id} priority={id === selectedTabId ? 2 : 1}>
                   <Tab value={id} role={'tab'}>
                     {title}
-                    {hasErrors && <Badge size="extra-small" color="danger" style={{ marginLeft: '8px' }} />}
+                    {hasErrors ? (
+                      <Badge size="extra-small" color="danger" style={{ marginLeft: '8px' }} />
+                    ) : hasChanges ? (
+                      <Badge size="extra-small" color="brand" style={{ marginLeft: '8px' }} data-testid={`panel-tab-changes-badge-${id}`} />
+                    ) : null}
                   </Tab>
                 </OverflowItem>
               ) : null
@@ -138,6 +142,11 @@ const OverflowMenuItem = (props: OverflowMenuItemProps) => {
   return (
     <MenuItem key={tab.id} onClick={onClick}>
       {tab.title}
+      {tab.hasErrors ? (
+        <Badge size="extra-small" color="danger" style={{ marginLeft: '8px' }} />
+      ) : tab.hasChanges ? (
+        <Badge size="extra-small" color="brand" style={{ marginLeft: '8px' }} data-testid={`panel-tab-changes-badge-${tab.id}`} />
+      ) : null}
     </MenuItem>
   );
 };

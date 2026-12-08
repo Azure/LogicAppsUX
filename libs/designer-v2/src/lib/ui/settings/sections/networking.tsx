@@ -35,6 +35,8 @@ export const Networking = ({
   nodeId,
   readOnly,
   expanded,
+  showHeading,
+  showSeparator,
   validationErrors,
   retryPolicy,
   suppressWorkflowHeaders,
@@ -606,6 +608,8 @@ export const Networking = ({
     title: networking,
     sectionName: SettingSectionName.NETWORKING,
     expanded,
+    showHeading,
+    showSeparator,
     onHeaderClick,
     settings: [
       getAsyncPatternSetting(),

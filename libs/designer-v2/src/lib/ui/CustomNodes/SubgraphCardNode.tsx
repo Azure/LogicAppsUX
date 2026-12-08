@@ -2,6 +2,7 @@ import constants from '../../common/constants';
 import { useOperationInfo, type AppDispatch } from '../../core';
 import { initializeSubgraphFromManifest } from '../../core/actions/bjsworkflow/add';
 import { getOperationManifest } from '../../core/queries/operation';
+import { useNodeCompareStatus } from '../../core/state/compare';
 import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { setNodeContextMenuData, setShowDeleteModalNodeId } from '../../core/state/designerView/designerViewSlice';
@@ -81,6 +82,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
 
   const selected = useIsNodeSelectedInOperationPanel(subgraphId);
   const isPinned = useIsNodePinnedToOperationPanel(subgraphId);
+  const compareStatus = useNodeCompareStatus(subgraphId);
   const isLeaf = useIsLeafNode(id);
   const metadata = useNodeMetadata(subgraphId);
   const sharedOption = useSharedNodeUi();
@@ -557,6 +559,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
                   collapsed={graphCollapsed}
                   handleCollapse={handleGraphCollapse}
                   errorMessages={errorMessages}
+                  compareStatus={compareStatus}
                   nodeIndex={nodeIndex}
                 />
               )}

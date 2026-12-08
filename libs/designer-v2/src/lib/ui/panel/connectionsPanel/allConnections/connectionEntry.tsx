@@ -1,23 +1,95 @@
 import { useConnectionById } from '../../../../core/queries/connections';
+import { useConnectionReferenceCompareData, useIsCompareView } from '../../../../core/state/compare';
 import { useMonitoringView, useReadOnly } from '../../../../core/state/designerOptions/designerOptionsSelectors';
 import type { ConnectionReference } from '../../../../common/models/workflow';
 import { openPanel } from '../../../../core/state/panel/panelSlice';
 import { NodeLinkButton } from './nodeLinkButton';
 import { css } from '@fluentui/react';
-import { Button, Spinner, Text, Tooltip, mergeClasses } from '@fluentui/react-components';
+import { Badge, Button, Spinner, Text, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
 import { useConnectionContainerStyles } from '@microsoft/designer-ui';
 import {
+  AddFilled,
   Open24Filled,
   ArrowSwap24Filled,
   CheckmarkCircle24Filled,
+  EditFilled,
   ErrorCircle24Filled,
   PlugDisconnected24Filled,
   LinkMultiple24Regular,
+  SubtractFilled,
 } from '@fluentui/react-icons';
 import { HostService, cleanResourceId, getConnectionErrors } from '@microsoft/logic-apps-shared';
 import { useCallback, useMemo } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch } from 'react-redux';
+
+const useConnectionCompareStyles = makeStyles({
+  unchanged: {
+    opacity: 0.6,
+  },
+  compareBadge: {
+    marginLeft: 'auto',
+    flexShrink: 0,
+  },
+  diffContainer: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+    marginTop: '8px',
+  },
+  diffField: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  diffFieldLabel: {
+    fontSize: tokens.fontSizeBase200,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground2,
+  },
+  beforeBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+    padding: '6px 8px',
+    borderRadius: tokens.borderRadiusMedium,
+    border: `1px solid ${tokens.colorStatusDangerBorder1}`,
+    backgroundColor: tokens.colorStatusDangerBackground1,
+  },
+  afterBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+    padding: '6px 8px',
+    borderRadius: tokens.borderRadiusMedium,
+    border: `1px solid ${tokens.colorStatusSuccessBorder1}`,
+    backgroundColor: tokens.colorStatusSuccessBackground1,
+  },
+  beforeLabel: {
+    fontSize: tokens.fontSizeBase100,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorStatusDangerForeground1,
+  },
+  afterLabel: {
+    fontSize: tokens.fontSizeBase100,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorStatusSuccessForeground1,
+  },
+  valueText: {
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground1,
+    wordBreak: 'break-word',
+  },
+});
+
+const formatAuthDisplay = (auth: ConnectionReference['authentication']): string => {
+  if (!auth) {
+    return '';
+  }
+  const type = auth.type ?? '';
+  const identity = auth.identity ? ` (${auth.identity})` : '';
+  return `${type}${identity}`.trim();
+};
 
 export interface ConnectionReferenceWithNodes extends ConnectionReference {
   nodes: string[];
@@ -44,8 +116,13 @@ export const ConnectionEntry = ({
   const dispatch = useDispatch();
   const isReadOnly = useReadOnly();
   const isMonitoringView = useMonitoringView();
-  const readOnly = isReadOnly || isMonitoringView;
+  const isCompareView = useIsCompareView();
+  const compareData = useConnectionReferenceCompareData(refId);
+  const compareStatus = isCompareView ? compareData?.status : undefined;
+  const isCompareChanged = compareStatus !== undefined && compareStatus !== 'unchanged';
+  const readOnly = isReadOnly || isMonitoringView || isCompareView;
   const styles = useConnectionContainerStyles();
+  const compareStyles = useConnectionCompareStyles();
   const runtime = runtimeNodeIds.length > 0;
   const connectionId = cleanResourceId(connectionReference?.connection?.id);
   const connection = useConnectionById(runtime ? '' : connectionId, runtime ? '' : connectorId);
@@ -97,6 +174,41 @@ export const ConnectionEntry = ({
     id: 'elDTa6',
     description: 'Status for a connection selected at runtime by an expression',
   });
+  const beforeLabel = intl.formatMessage({
+    defaultMessage: 'Before (Production)',
+    id: 'zDIC6L',
+    description: 'Label for the production connection value in compare view',
+  });
+  const afterLabel = intl.formatMessage({
+    defaultMessage: 'After (Draft)',
+    id: 'gwdYLG',
+    description: 'Label for the draft connection value in compare view',
+  });
+  const emptyValueText = intl.formatMessage({
+    defaultMessage: '(none)',
+    id: 'GMtJqn',
+    description: 'Placeholder when a connection property is absent in compare view',
+  });
+  const connectionNameFieldLabel = intl.formatMessage({
+    defaultMessage: 'Connection name',
+    id: 'SSkRN4',
+    description: 'Label for connection name field in compare diff',
+  });
+  const connectionIdFieldLabel = intl.formatMessage({
+    defaultMessage: 'Connection ID',
+    id: 'Yp+GrG',
+    description: 'Label for connection ID field in compare diff',
+  });
+  const authenticationFieldLabel = intl.formatMessage({
+    defaultMessage: 'Authentication',
+    id: 'u93P6t',
+    description: 'Label for authentication field in compare diff',
+  });
+  const apiIdFieldLabel = intl.formatMessage({
+    defaultMessage: 'API ID',
+    id: '+KBhLh',
+    description: 'Label for connector API ID field in compare diff',
+  });
 
   const onReassignButtonClick = useCallback(() => {
     dispatch(openPanel({ nodeIds, panelMode: 'Connection', referencePanelMode: 'Connection' }));
@@ -107,10 +219,10 @@ export const ConnectionEntry = ({
       return [];
     }
     if (!connection?.result) {
-      return [connectionInvalidStatusText];
+      return isCompareView ? [] : [connectionInvalidStatusText];
     }
     return getConnectionErrors(connection?.result);
-  }, [connection, connectionInvalidStatusText, runtime]);
+  }, [connection, connectionInvalidStatusText, isCompareView, runtime]);
 
   const statusIconComponent = useMemo(() => {
     if (runtime) {
@@ -122,6 +234,9 @@ export const ConnectionEntry = ({
     if (disconnected) {
       return <PlugDisconnected24Filled />;
     }
+    if (isCompareView && !connection?.result) {
+      return null;
+    }
     const hasErrors = errors.length > 0;
     return (
       <Tooltip content={hasErrors ? connectionInvalidStatusText : connectionValidStatusText} relationship="label">
@@ -132,7 +247,130 @@ export const ConnectionEntry = ({
         )}
       </Tooltip>
     );
-  }, [connection?.isLoading, connectionInvalidStatusText, connectionValidStatusText, errors.length, disconnected, runtime]);
+  }, [
+    connection?.isLoading,
+    connection?.result,
+    connectionInvalidStatusText,
+    connectionValidStatusText,
+    errors.length,
+    disconnected,
+    isCompareView,
+    runtime,
+    styles.connectionStatusIcon,
+    styles.iconError,
+    styles.iconSuccess,
+  ]);
+
+  const compareBadge = useMemo(() => {
+    if (!isCompareChanged) {
+      return null;
+    }
+    if (compareStatus === 'added') {
+      return (
+        <Badge
+          appearance="tint"
+          color="success"
+          size="large"
+          icon={<AddFilled fontSize={13} />}
+          className={compareStyles.compareBadge}
+          data-testid={`connection-compare-badge-${refId ?? connectorId}`}
+          data-compare-status="added"
+        >
+          {intl.formatMessage({
+            defaultMessage: 'Added',
+            id: '8DFcla',
+            description: 'Badge label for an added connection reference in compare view',
+          })}
+        </Badge>
+      );
+    }
+    if (compareStatus === 'modified') {
+      return (
+        <Badge
+          appearance="tint"
+          color="brand"
+          size="large"
+          icon={<EditFilled fontSize={13} />}
+          className={compareStyles.compareBadge}
+          data-testid={`connection-compare-badge-${refId ?? connectorId}`}
+          data-compare-status="modified"
+        >
+          {intl.formatMessage({
+            defaultMessage: 'Modified',
+            id: '2MyHQN',
+            description: 'Badge label for a modified connection reference in compare view',
+          })}
+        </Badge>
+      );
+    }
+    return (
+      <Badge
+        appearance="tint"
+        color="danger"
+        size="large"
+        icon={<SubtractFilled fontSize={13} />}
+        className={compareStyles.compareBadge}
+        data-testid={`connection-compare-badge-${refId ?? connectorId}`}
+        data-compare-status="removed"
+      >
+        {intl.formatMessage({
+          defaultMessage: 'Removed',
+          id: 'qMG2CS',
+          description: 'Badge label for a removed connection reference in compare view',
+        })}
+      </Badge>
+    );
+  }, [compareStatus, compareStyles.compareBadge, connectorId, intl, isCompareChanged, refId]);
+
+  const compareDiffFields = useMemo(() => {
+    if (!isCompareChanged || !compareData) {
+      return [];
+    }
+    const before = compareData.before;
+    const after = compareData.after;
+    const candidates: Array<{ key: string; label: string; beforeVal: string; afterVal: string }> = [
+      {
+        key: 'connectionName',
+        label: connectionNameFieldLabel,
+        beforeVal: before?.connectionName ?? '',
+        afterVal: after?.connectionName ?? '',
+      },
+      {
+        key: 'connectionId',
+        label: connectionIdFieldLabel,
+        beforeVal: before?.connection?.id ?? '',
+        afterVal: after?.connection?.id ?? '',
+      },
+      {
+        key: 'authentication',
+        label: authenticationFieldLabel,
+        beforeVal: formatAuthDisplay(before?.authentication),
+        afterVal: formatAuthDisplay(after?.authentication),
+      },
+      {
+        key: 'apiId',
+        label: apiIdFieldLabel,
+        beforeVal: before?.api?.id ?? '',
+        afterVal: after?.api?.id ?? '',
+      },
+    ];
+
+    if (compareStatus === 'modified') {
+      return candidates.filter((field) => field.beforeVal !== field.afterVal);
+    }
+    if (compareStatus === 'added') {
+      return candidates.filter((field) => field.key !== 'apiId' && field.afterVal !== '');
+    }
+    return candidates.filter((field) => field.key !== 'apiId' && field.beforeVal !== '');
+  }, [
+    apiIdFieldLabel,
+    authenticationFieldLabel,
+    compareData,
+    compareStatus,
+    connectionIdFieldLabel,
+    connectionNameFieldLabel,
+    isCompareChanged,
+  ]);
 
   // Only show the open connection button if the service method is supplied
   const openConnectionSupported = useMemo(() => HostService().openConnectionResource !== undefined, []);
@@ -143,10 +381,22 @@ export const ConnectionEntry = ({
     HostService().openConnectionResource?.(connection?.result?.id);
   }, [connection?.result?.id]);
 
-  const cardTitle = runtime ? runtimeConnectionText : (connection?.result?.properties.displayName ?? refId ?? disconnectedText);
+  const cardTitle = runtime
+    ? runtimeConnectionText
+    : (connection?.result?.properties?.displayName ?? connectionReference?.connectionName ?? refId ?? disconnectedText);
+
+  const showActionsSection = !isCompareView || nodeIds.length > 0;
 
   return (
-    <div key={refId} className={css('msla-connector-connections-card-connection', disconnected && 'disconnected')}>
+    <div
+      key={refId}
+      className={css(
+        'msla-connector-connections-card-connection',
+        disconnected && 'disconnected',
+        compareStatus === 'unchanged' && compareStyles.unchanged
+      )}
+      data-compare-status={compareStatus}
+    >
       <div className="msla-flex-header">
         {statusIconComponent}
         <Text size={300} weight="semibold" className="msla-flex-header-title">
@@ -157,7 +407,8 @@ export const ConnectionEntry = ({
             {connection?.result?.name}
           </Text>
         )}
-        {!runtime && openConnectionSupported && (
+        {compareBadge}
+        {!runtime && !isCompareView && openConnectionSupported && (
           <Tooltip content={openConnectionTooltipText} relationship="label">
             <Button
               icon={<Open24Filled />}
@@ -168,28 +419,53 @@ export const ConnectionEntry = ({
           </Tooltip>
         )}
       </div>
-      <div className="msla-connector-connections-card-connection-body">
-        <div className="msla-flex-header">
-          <Text>{connectedActionsText}</Text>
-          <Tooltip content={reassignConnectionTooltipText} relationship="label">
-            <Button
-              appearance="subtle"
-              size="small"
-              icon={<ArrowSwap24Filled />}
-              disabled={readOnly}
-              onClick={readOnly ? undefined : onReassignButtonClick}
-              style={readOnly ? undefined : { color: 'var(--colorBrandForeground1)' }}
-            >
-              {reassignButtonText}
-            </Button>
-          </Tooltip>
-        </div>
-        <div className="msla-connector-connections-card-connection-nodes">
-          {nodeIds.map((nodeId: string) => (
-            <NodeLinkButton key={nodeId} nodeId={nodeId} iconUri={iconUri} />
+      {compareDiffFields.length > 0 && (
+        <div className={compareStyles.diffContainer} data-testid={`connection-compare-diff-${refId ?? connectorId}`}>
+          {compareDiffFields.map((field) => (
+            <div key={field.key} className={compareStyles.diffField}>
+              <Text className={compareStyles.diffFieldLabel}>{field.label}</Text>
+              {(compareStatus === 'modified' || compareStatus === 'removed') && (
+                <div className={compareStyles.beforeBox}>
+                  <span className={compareStyles.beforeLabel}>{beforeLabel}</span>
+                  <Text className={compareStyles.valueText}>{field.beforeVal || emptyValueText}</Text>
+                </div>
+              )}
+              {(compareStatus === 'modified' || compareStatus === 'added') && (
+                <div className={compareStyles.afterBox}>
+                  <span className={compareStyles.afterLabel}>{afterLabel}</span>
+                  <Text className={compareStyles.valueText}>{field.afterVal || emptyValueText}</Text>
+                </div>
+              )}
+            </div>
           ))}
         </div>
-      </div>
+      )}
+      {showActionsSection && (
+        <div className="msla-connector-connections-card-connection-body">
+          <div className="msla-flex-header">
+            <Text>{connectedActionsText}</Text>
+            {!isCompareView && (
+              <Tooltip content={reassignConnectionTooltipText} relationship="label">
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  icon={<ArrowSwap24Filled />}
+                  disabled={readOnly}
+                  onClick={readOnly ? undefined : onReassignButtonClick}
+                  style={readOnly ? undefined : { color: 'var(--colorBrandForeground1)' }}
+                >
+                  {reassignButtonText}
+                </Button>
+              </Tooltip>
+            )}
+          </div>
+          <div className="msla-connector-connections-card-connection-nodes">
+            {nodeIds.map((nodeId: string) => (
+              <NodeLinkButton key={nodeId} nodeId={nodeId} iconUri={iconUri} />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

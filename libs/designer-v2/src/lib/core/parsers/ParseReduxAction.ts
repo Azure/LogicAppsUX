@@ -2,14 +2,20 @@ import constants from '../../common/constants';
 import type { Workflow } from '../../common/models/workflow';
 import { getConnectionsApiAndMapping } from '../actions/bjsworkflow/connections';
 import { updateWorkflowParameters } from '../actions/bjsworkflow/initialize';
-import { initializeOperationMetadata, initializeDynamicDataInNodes } from '../actions/bjsworkflow/operationdeserializer';
+import {
+  deserializeCompareBaselineMetadata,
+  initializeOperationMetadata,
+  initializeDynamicDataInNodes,
+} from '../actions/bjsworkflow/operationdeserializer';
 import { getConnectionsQuery } from '../queries/connections';
+import { clearCompareState, setCompareBaselineData, setCompareState } from '../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../state/connection/connectionSlice';
 import { openCombineVariableModal } from '../state/modal/modalSlice';
 import { initializeNotes } from '../state/notes/notesSlice';
 import { initializeStaticResultProperties } from '../state/staticresultschema/staticresultsSlice';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
+import { diffNonWorkflowData, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
 import type { DeserializedWorkflow } from './BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
@@ -36,6 +42,7 @@ export const initializeGraphState = createAsyncThunk<
     workflowDefinition: Workflow;
     runInstance: LogicAppsV2.RunInstanceDefinition | null | undefined;
     isMultiVariableEnabled?: boolean;
+    compareWorkflow?: Workflow;
   },
   { state: RootState }
 >(
@@ -45,10 +52,11 @@ export const initializeGraphState = createAsyncThunk<
       workflowDefinition: Workflow;
       runInstance: any;
       isMultiVariableEnabled?: boolean;
+      compareWorkflow?: Workflow;
     },
     { getState, dispatch }
   ): Promise<InitWorkflowPayload> => {
-    const { workflowDefinition, runInstance, isMultiVariableEnabled } = graphState;
+    const { workflowDefinition, runInstance, isMultiVariableEnabled, compareWorkflow } = graphState;
     const { workflow, designerOptions } = getState() as RootState;
     const spec = workflow.workflowSpec;
 
@@ -65,8 +73,9 @@ export const initializeGraphState = createAsyncThunk<
       getConnectionsQuery();
 
       const { definition, connectionReferences, parameters, notes } = workflowDefinition;
-      // Check if there are sequential initialize variable actions
-      const hasSequentialVars = isMultiVariableEnabled && detectSequentialInitializeVariables(definition);
+      const isCompareMode = Boolean(compareWorkflow?.definition);
+      // Check if there are sequential initialize variable actions (skip in compare mode to preserve exact draft diff)
+      const hasSequentialVars = !isCompareMode && isMultiVariableEnabled && detectSequentialInitializeVariables(definition);
       let selectedDefinition = definition;
 
       if (hasSequentialVars) {
@@ -87,32 +96,72 @@ export const initializeGraphState = createAsyncThunk<
         }
       }
 
-      const deserializedWorkflow = BJSDeserialize(
-        selectedDefinition,
-        runInstance,
-        !(designerOptions.readOnly || designerOptions.isMonitoringView),
-        workflowDefinition.kind
-      );
-
-      // For situations where there is an existing workflow, respect the node dimensions so that they are not reset
-      const previousGraphFlattened = flattenWorkflowNodes(workflow.graph?.children || []);
-      updateChildrenDimensions(deserializedWorkflow?.graph?.children || [], previousGraphFlattened);
-
       // For Consumption workflows, connectionReferences may be empty because connections
       // are stored in parameters.$connections.value instead. Build connectionReferences from
       // $connections so that operation deserialization can resolve connector metadata.
-      const resolvedConnectionReferences = {
+      const prodConnectionReferences = isCompareMode
+        ? {
+            ...(compareWorkflow?.connectionReferences ?? {}),
+            ...(Object.keys(compareWorkflow?.connectionReferences ?? {}).length === 0
+              ? buildConnectionReferencesFromConnectionsParameter(compareWorkflow?.parameters?.['$connections']?.value)
+              : {}),
+          }
+        : {};
+      const draftConnectionReferences = {
         ...(connectionReferences ?? {}),
         ...(Object.keys(connectionReferences ?? {}).length === 0
           ? buildConnectionReferencesFromConnectionsParameter(workflowDefinition.parameters?.['$connections']?.value)
           : {}),
       };
+      const resolvedConnectionReferences = {
+        ...prodConnectionReferences,
+        ...draftConnectionReferences,
+      };
+
+      let deserializedWorkflow: DeserializedWorkflow;
+      let prodDeserializedForCompare: DeserializedWorkflow | undefined;
+      let modifiedCompareNodeIds: Set<string> = new Set();
+      if (isCompareMode && compareWorkflow) {
+        const draftDeserialized = BJSDeserialize(selectedDefinition, null, false, workflowDefinition.kind);
+        const prodDeserialized = BJSDeserialize(compareWorkflow.definition, null, false, compareWorkflow.kind ?? workflowDefinition.kind);
+        const { mergedWorkflow, diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
+        deserializedWorkflow = mergedWorkflow;
+        prodDeserializedForCompare = prodDeserialized;
+        modifiedCompareNodeIds = new Set(
+          Object.values(diff.nodes)
+            .filter((node) => node.status === 'modified')
+            .map((node) => node.nodeId)
+        );
+        const nonWorkflowDiff = diffNonWorkflowData({
+          draftNotes: notes,
+          prodNotes: compareWorkflow.notes,
+          draftParameters: parameters,
+          prodParameters: compareWorkflow.parameters,
+          draftConnectionReferences,
+          prodConnectionReferences,
+        });
+        dispatch(setCompareState({ isCompareView: true, diff, nonWorkflowDiff }));
+      } else {
+        dispatch(clearCompareState());
+        deserializedWorkflow = BJSDeserialize(
+          selectedDefinition,
+          runInstance,
+          !(designerOptions.readOnly || designerOptions.isMonitoringView),
+          workflowDefinition.kind
+        );
+      }
+
+      // For situations where there is an existing workflow, respect the node dimensions so that they are not reset
+      const previousGraphFlattened = flattenWorkflowNodes(workflow.graph?.children || []);
+      updateChildrenDimensions(deserializedWorkflow?.graph?.children || [], previousGraphFlattened);
+
+      const mergedParameters = isCompareMode ? { ...(compareWorkflow?.parameters ?? {}), ...(parameters ?? {}) } : (parameters ?? {});
 
       dispatch(initializeConnectionReferences(resolvedConnectionReferences));
       dispatch(initializeStaticResultProperties(deserializedWorkflow.staticResults ?? {}));
-      updateWorkflowParameters(parameters ?? {}, dispatch);
+      updateWorkflowParameters(mergedParameters, dispatch);
 
-      dispatch(initializeNotes(notes ?? {}));
+      dispatch(initializeNotes(isCompareMode ? mergeCompareNotes(notes, compareWorkflow?.notes) : (notes ?? {})));
 
       // If host option has 'collapseGraphsByDefault' set to true, collapse all graphs
       const collapseGraphsByDefaultFlag = designerOptions?.hostOptions?.collapseGraphsByDefault;
@@ -142,13 +191,24 @@ export const initializeGraphState = createAsyncThunk<
               initializeOperationMetadata(
                 deserializedWorkflow,
                 connections.connectionReferences,
-                parameters ?? {},
+                mergedParameters,
                 customCodeWithData,
                 workflow.workflowKind,
                 dispatch
               ),
               getConnectionsApiAndMapping(deserializedWorkflow, dispatch),
             ]);
+            if (isCompareMode && prodDeserializedForCompare && modifiedCompareNodeIds.size > 0) {
+              const baselineData = await deserializeCompareBaselineMetadata(
+                prodDeserializedForCompare,
+                modifiedCompareNodeIds,
+                connections.connectionReferences,
+                compareWorkflow?.parameters ?? mergedParameters,
+                customCodeWithData,
+                workflow.workflowKind
+              );
+              dispatch(setCompareBaselineData(baselineData));
+            }
             await initializeDynamicDataInNodes(getState, dispatch);
 
             LoggerService().endTrace(traceId, { status: Status.Success });

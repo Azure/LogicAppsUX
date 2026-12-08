@@ -189,4 +189,16 @@ describe('PanelContent tab preference', () => {
       expect(screen.getByText('Edits: 0')).toBeVisible();
     }
   });
+
+  it('renders a changes badge on tabs with hasChanges unless hasErrors takes precedence', () => {
+    const tabs: PanelTab[] = [
+      { id: 'PARAMETERS', title: 'Parameters', visible: true, order: 0, hasChanges: true, content: <div>params</div> },
+      { id: 'SETTINGS', title: 'Settings', visible: true, order: 1, hasChanges: true, hasErrors: true, content: <div>settings</div> },
+      { id: 'ABOUT', title: 'About', visible: true, order: 2, hasChanges: false, content: <div>about</div> },
+    ];
+    render(<PanelContent {...props} tabs={tabs} selectedTab="PARAMETERS" />, { wrapper });
+    expect(screen.getByTestId('panel-tab-changes-badge-PARAMETERS')).toBeInTheDocument();
+    expect(screen.queryByTestId('panel-tab-changes-badge-SETTINGS')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('panel-tab-changes-badge-ABOUT')).not.toBeInTheDocument();
+  });
 });

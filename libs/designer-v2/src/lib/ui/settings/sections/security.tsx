@@ -16,6 +16,8 @@ export interface SecuritySectionProps extends SectionProps {
 export const Security = ({
   nodeId,
   expanded,
+  showHeading,
+  showSeparator,
   readOnly,
   secureInputs,
   secureOutputs,
@@ -85,6 +87,8 @@ export const Security = ({
     sectionName: SettingSectionName.SECURITY,
     isReadOnly: readOnly,
     expanded,
+    showHeading,
+    showSeparator,
     onHeaderClick,
     settings: [
       {

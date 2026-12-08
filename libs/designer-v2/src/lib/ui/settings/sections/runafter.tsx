@@ -2,9 +2,11 @@ import type { SectionProps } from '../';
 import { SettingSectionName } from '../';
 import type { AppDispatch, RootState } from '../../../core';
 import { addOperationRunAfter, removeOperationRunAfter } from '../../../core/actions/bjsworkflow/runafter';
+import { useNodeCompareData } from '../../../core/state/compare/compareSelectors';
 import { useActionMetadata, useIsAgentLoop, useRootTriggerId } from '../../../core/state/workflow/workflowSelectors';
 import { updateRunAfter } from '../../../core/state/workflow/workflowSlice';
 import { useIsA2AWorkflow } from '../../../core/state/designerView/designerViewSelectors';
+import { areRunAfterMapsEqual } from '../../../core/utils/compare';
 import type { SettingsSectionProps } from '../settingsection';
 import { SettingsSection } from '../settingsection';
 import { validateNodeSettings } from '../validation/validation';
@@ -14,8 +16,11 @@ import { useEffect, useMemo } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch, useSelector } from 'react-redux';
 
+export { areRunAfterMapsEqual };
+
 export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors, onHeaderClick }: SectionProps): JSX.Element | null => {
   const nodeData = useActionMetadata(nodeId) as LogicAppsV2.ActionDefinition;
+  const nodeCompareData = useNodeCompareData(nodeId);
   const dispatch = useDispatch<AppDispatch>();
 
   const isA2AWorkflow = useIsA2AWorkflow();
@@ -71,40 +76,51 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
     [rootTriggerId]
   );
 
-  const GetRunAfterProps = (): RunAfterActionDetailsProps[] => {
+  const buildRunAfterItems = (
+    runAfterRecord: Record<string, string[]> | undefined,
+    itemReadOnly: boolean
+  ): RunAfterActionDetailsProps[] => {
     const items: RunAfterActionDetailsProps[] = [];
     const allowRunAfterTrigger = isA2AWorkflow && isAgentAction;
-    const runAfterValue = Object.keys(nodeData?.runAfter ?? {}).length
-      ? (nodeData.runAfter ?? {})
+    const runAfterValue = Object.keys(runAfterRecord ?? {}).length
+      ? (runAfterRecord ?? {})
       : allowRunAfterTrigger
         ? {}
         : dummyTriggerRunAfterSetting;
     const isSingleRunAfter = Object.keys(runAfterValue).length === 1;
     const isAfterTrigger = Object.keys(runAfterValue)?.[0] === rootTriggerId;
-    Object.entries(runAfterValue).forEach(([id, value], _i) => {
+    Object.entries(runAfterValue).forEach(([id, value]) => {
       items.push({
         collapsible: true,
         expanded: false,
         id: id,
         disableDelete: isSingleRunAfter && !allowRunAfterTrigger,
         disableStatusChange: isAfterTrigger,
-        readOnly: readOnly,
+        readOnly: itemReadOnly,
         statuses: value,
-        onStatusChange: (status, checked) => {
-          handleStatusChange(id, status, checked);
-        },
-        onDelete: () => {
-          dispatch(
-            removeOperationRunAfter({
-              parentOperationId: id,
-              childOperationId: nodeId,
-            })
-          );
-        },
+        onStatusChange: itemReadOnly
+          ? undefined
+          : (status, checked) => {
+              handleStatusChange(id, status, checked);
+            },
+        onDelete: itemReadOnly
+          ? undefined
+          : () => {
+              dispatch(
+                removeOperationRunAfter({
+                  parentOperationId: id,
+                  childOperationId: nodeId,
+                })
+              );
+            },
       });
     });
     return items;
   };
+
+  const beforeRunAfter = nodeCompareData?.before?.runAfter as Record<string, string[]> | undefined;
+  const afterRunAfter = (nodeCompareData?.after?.runAfter ?? nodeData?.runAfter) as Record<string, string[]> | undefined;
+  const hasRunAfterDiff = nodeCompareData?.status === 'modified' && !areRunAfterMapsEqual(beforeRunAfter, afterRunAfter);
 
   const runAfterSectionProps: SettingsSectionProps = {
     id: 'runAfter',
@@ -113,12 +129,13 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
     sectionName: SettingSectionName.RUNAFTER,
     expanded,
     isReadOnly: readOnly,
+    compareStatus: hasRunAfterDiff ? 'modified' : undefined,
     onHeaderClick,
     settings: [
       {
         settingType: 'RunAfter',
         settingProp: {
-          items: GetRunAfterProps(),
+          items: buildRunAfterItems(hasRunAfterDiff ? afterRunAfter : nodeData?.runAfter, readOnly),
           readOnly,
           onEdgeAddition: (parentNode: string) => {
             dispatch(
@@ -129,6 +146,16 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
             );
           },
         },
+        compareDiff: hasRunAfterDiff
+          ? {
+              status: 'modified',
+              beforeSettingProp: {
+                items: buildRunAfterItems(beforeRunAfter, true),
+                readOnly: true,
+                onEdgeAddition: () => undefined,
+              },
+            }
+          : undefined,
       },
     ],
     validationErrors,

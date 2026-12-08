@@ -1,3 +1,4 @@
+import compareReducer from './state/compare/compareSlice';
 import connectionsReducer from './state/connection/connectionSlice';
 import customCodeReducer from './state/customcode/customcodeSlice';
 import designerOptionsReducer from './state/designerOptions/designerOptionsSlice';
@@ -46,6 +47,7 @@ export const designerReducer = combineReducers({
   modal: modalReducer,
   notes: notesReducer,
   knowledgeHubOptions: knowledgeHubOptionsReducer,
+  compare: compareReducer,
   // if is in dev environment, add devSlice to store
   ...(process.env.NODE_ENV === 'development' ? { dev: devReducer } : {}),
 });

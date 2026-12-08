@@ -9,12 +9,19 @@ import { ConnectionEntry } from '../connectionEntry';
 const mockDispatch = vi.fn();
 const mockUseReadOnly = vi.fn();
 const mockUseMonitoringView = vi.fn();
+const mockUseIsCompareView = vi.fn();
+const mockUseConnectionReferenceCompareData = vi.fn();
 const mockUseConnectionById = vi.fn();
 const mockGetConnectionErrors = vi.fn();
 const mockOpenConnectionResource = vi.fn();
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
+}));
+
+vi.mock('../../../../../core/state/compare', () => ({
+  useIsCompareView: () => mockUseIsCompareView(),
+  useConnectionReferenceCompareData: (refKey: string | undefined) => mockUseConnectionReferenceCompareData(refKey),
 }));
 
 vi.mock('../../../../../core/queries/connections', () => ({
@@ -72,6 +79,8 @@ describe('ConnectionEntry', () => {
     vi.clearAllMocks();
     mockUseReadOnly.mockReturnValue(false);
     mockUseMonitoringView.mockReturnValue(false);
+    mockUseIsCompareView.mockReturnValue(false);
+    mockUseConnectionReferenceCompareData.mockReturnValue(undefined);
     mockGetConnectionErrors.mockReturnValue([]);
     mockUseConnectionById.mockReturnValue({
       result: { id: connectionId, name: 'test', properties: { displayName: 'Test connection' } },
@@ -187,5 +196,46 @@ describe('ConnectionEntry', () => {
     expect(button.hasAttribute('style')).toBe(false);
     fireEvent.click(button);
     expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('renders compare badge, Before/After diffs, and hides Reassign & empty Actions in compare view', () => {
+    mockUseIsCompareView.mockReturnValue(true);
+    mockUseConnectionById.mockReturnValue({ result: undefined, isLoading: false });
+    mockUseConnectionReferenceCompareData.mockReturnValue({
+      referenceKey: 'serviceBusOrders',
+      status: 'modified',
+      before: {
+        api: { id: '/serviceProviders/serviceBus' },
+        connection: { id: '/serviceProviders/serviceBus/connections/sb-v1' },
+        connectionName: 'sb-v1',
+        authentication: { type: 'Raw' },
+      },
+      after: {
+        api: { id: '/serviceProviders/serviceBus' },
+        connection: { id: '/serviceProviders/serviceBus/connections/sb-v2' },
+        connectionName: 'sb-v2',
+        authentication: { type: 'ManagedServiceIdentity' },
+      },
+    });
+
+    const { container } = renderConnectionEntry({
+      refId: 'serviceBusOrders',
+      connectionReference: {
+        api: { id: '/serviceProviders/serviceBus' },
+        connection: { id: '/serviceProviders/serviceBus/connections/sb-v2' },
+        connectionName: 'sb-v2',
+        nodes: [],
+      },
+    });
+
+    expect(screen.getByTestId('connection-compare-badge-serviceBusOrders')).toHaveTextContent('Modified');
+    expect(screen.getByTestId('connection-compare-diff-serviceBusOrders')).toBeInTheDocument();
+    expect(screen.getByText('sb-v1')).toBeInTheDocument();
+    expect(screen.getAllByText('sb-v2').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Raw')).toBeInTheDocument();
+    expect(screen.getByText('ManagedServiceIdentity')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: reassignLabel })).not.toBeInTheDocument();
+    expect(screen.queryByText('Actions')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-icon-name="ErrorCircle24Filled"]')).toBeNull();
   });
 });

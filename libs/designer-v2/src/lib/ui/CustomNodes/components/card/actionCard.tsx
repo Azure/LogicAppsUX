@@ -7,10 +7,12 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { ConnectDragPreview, ConnectDragSource } from 'react-dnd';
 import { useIntl } from 'react-intl';
 import { useCardStyles } from './card.styles';
+import { CardCompareStatusBadge } from './cardCompareStatusBadge';
 import { CardRunStatusBadge } from './cardRunStatusBadge';
 import { CardErrorBadge } from './cardErrorBadge';
 import { CardIndicatorBadges } from './cardIndicatorBadges';
 import { CollapseToggle } from './collapseToggle';
+import type { CompareStatus } from '../../../../core/utils/compare';
 
 export interface ActionCardProps {
   active?: boolean;
@@ -38,6 +40,7 @@ export interface ActionCardProps {
   onDeleteClick?(): void;
   onCopyClick?(): void;
   runData?: LogicAppsV2.WorkflowRunAction | LogicAppsV2.WorkflowRunTrigger;
+  compareStatus?: CompareStatus;
   setFocus?: boolean;
   isLoadingDynamicData?: boolean;
   subtleBackground?: boolean;
@@ -67,6 +70,7 @@ export const ActionCard: React.FC<ActionCardProps> = ({
   onContextMenu,
   title,
   runData,
+  compareStatus,
   setFocus,
   isLoadingDynamicData,
   isScope = false,
@@ -139,6 +143,9 @@ export const ActionCard: React.FC<ActionCardProps> = ({
     [isLoading, icon]
   );
 
+  const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
+  const isCompareUnchanged = compareStatus === 'unchanged';
+
   return (
     <div
       {...restoreFocusTargetAttribute}
@@ -152,13 +159,18 @@ export const ActionCard: React.FC<ActionCardProps> = ({
       className={mergeClasses(
         styles.root,
         !active && styles.inactive,
+        isCompareUnchanged && styles.compareUnchanged,
         runData?.status === 'Succeeded' && styles.statusSuccess,
         runData?.status === 'Failed' && styles.statusError,
+        activeCompareStatus === 'added' && styles.compareAdded,
+        activeCompareStatus === 'modified' && styles.compareModified,
+        activeCompareStatus === 'removed' && styles.compareRemoved,
         isPinned && styles.pinned,
         isSelected && styles.selected,
         isScope && styles.scope,
         copilotModified && styles.copilotModified
       )}
+      data-compare-status={compareStatus}
       data-testid={`card-${title}`}
       data-automation-id={`card-${replaceWhiteSpaceWithUnderscore(title)}`}
       onClick={handleClick}
@@ -172,7 +184,9 @@ export const ActionCard: React.FC<ActionCardProps> = ({
         } as React.CSSProperties
       }
     >
-      {runData?.status ? (
+      {activeCompareStatus ? (
+        <CardCompareStatusBadge status={activeCompareStatus} />
+      ) : runData?.status ? (
         <CardRunStatusBadge status={runData?.status} duration={runData?.duration} />
       ) : errorMessages?.length > 0 ? (
         <CardErrorBadge messages={errorMessages} />
