@@ -11,9 +11,10 @@ import {
   azurePublicBaseUrl,
 } from '../../../constants';
 import { createAzureWizard, type IAzureConnectorsContext } from './azureConnectorWizard';
-import { isConnectorSetupSkipped, setConnectorSetupSkipped } from '../../state/connectors';
+import { isConnectorSetupSkipped } from '../../state/connectors';
 import { getLocalSettingsJson } from '../../utils/appSettings/localSettings';
 import { getAuthData } from '../../utils/codeless/getAuthorizationToken';
+import { getAzureDevOpsFederatedCredentialConfig } from '../../utils/services/VSCodeAzureSubscriptionProvider';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { parseError } from '@microsoft/vscode-azext-utils';
 import type { AzureConnectorDetails } from '@microsoft/vscode-extension-logic-apps';
@@ -69,7 +70,7 @@ export async function getAzureConnectorDetailsForLocalProject(
       }
 
       context.telemetry.properties.useDefaultAzureConnectorDetails = 'true';
-      await setConnectorSetupSkipped(projectPath);
+      connectorsContext.enabled = undefined;
       const defaultDetails = { enabled: false };
       azureDetailsCache.set(projectPath, { timestamp: now, details: defaultDetails });
       return defaultDetails;
@@ -86,10 +87,12 @@ export async function getAzureConnectorDetailsForLocalProject(
   if (subscriptionId) {
     const authData = await getAuthData(tenantId);
     accessToken = `Bearer ${authData?.accessToken}`;
-    if (authData?.account?.id) {
-      const [parsedClientId, parsedTenantId] = authData.account.id.split('.');
-      tenantId = tenantId || parsedTenantId;
-      clientId = parsedClientId;
+    const federatedConfig = getAzureDevOpsFederatedCredentialConfig();
+    if (federatedConfig) {
+      tenantId ??= federatedConfig.domain;
+      clientId = federatedConfig.clientId;
+    } else if (authData?.account?.id) {
+      [clientId] = authData.account.id.split('.');
     }
   }
 

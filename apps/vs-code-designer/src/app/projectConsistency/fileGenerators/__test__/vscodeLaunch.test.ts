@@ -100,6 +100,25 @@ describe('generateLaunchJson', () => {
       expect(result.configurations[0].customCodeRuntime).toBe('clr');
     });
 
+    it('should use the equivalent NetFx launch shape for Rules Engine', () => {
+      const config: VSCodeProjectConfig = {
+        projectType: ProjectType.rulesEngine,
+        projectPackageType: ProjectPackageType.Bundle,
+        hasFuncBinaries: true,
+        logicAppName: 'RulesEngineApp',
+        funcVersion: FuncVersion.v4,
+        customCodeTargetFramework: TargetFramework.NetFx,
+      };
+      const result = generateLaunchJson(config);
+
+      expect(result.configurations[0]).toMatchObject({
+        type: 'logicapp',
+        request: 'launch',
+        customCodeRuntime: 'clr',
+        isCodeless: true,
+      });
+    });
+
     it('should use coreclr runtime for Net10 custom code', () => {
       const config: VSCodeProjectConfig = {
         projectType: ProjectType.customCode,

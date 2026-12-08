@@ -195,7 +195,8 @@ export async function pickFuncProcessInternal(
       );
     }
   }
-  ext.workflowRuntimePort = getFunctionRuntimePort(funcTask);
+  const workflowRuntimePort = getFunctionRuntimePort(funcTask);
+  ext.workflowRuntimePort = workflowRuntimePort;
 
   getPickProcessTimeout(context);
 
@@ -204,6 +205,8 @@ export async function pickFuncProcessInternal(
   }
 
   const taskInfo = await startFuncTask(context, workspaceFolder, hostTask);
+  taskInfo.projectPath = projectPath;
+  taskInfo.port = workflowRuntimePort;
   const preferHostChildProcess = process.platform === Platform.windows && !debugConfig.customCodeRuntime;
   ext.outputChannel.appendLog(
     localize(
