@@ -121,14 +121,13 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            let pr = context.payload.pull_request;
-            if (!pr) {
-              const num = Number(process.env.PR_NUMBER);
-              if (!num) { core.setFailed('No pull_request context and no pr_number input provided.'); return; }
-              pr = (await github.rest.pulls.get({
-                owner: context.repo.owner, repo: context.repo.repo, pull_number: num
-              })).data;
-            }
+            const num = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
+            if (!num) { core.setFailed('No pull_request context and no pr_number input provided.'); return; }
+            // Always fetch live PR metadata so manual re-runs after adding/updating labels
+            // (e.g. risk:*) or editing the PR do not reuse the frozen webhook payload.
+            const pr = (await github.rest.pulls.get({
+              owner: context.repo.owner, repo: context.repo.repo, pull_number: num
+            })).data;
             const prData = {
               number: pr.number,
               title: pr.title,

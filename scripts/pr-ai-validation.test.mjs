@@ -40,7 +40,7 @@ function file(filename, patch = '+change') {
   return { filename, status: 'modified', additions: 1, deletions: 0, patch };
 }
 
-function fixture({ error, diff = '+normal', pages = [], pageError, manual = false, number = '9677' } = {}) {
+function fixture({ error, diff = '+normal', pages = [], pageError, manual = false, number = '9677', payloadPr = pr, livePr = pr } = {}) {
   const state = { writes: new Map(), requests: [], pagesFetched: 0, warnings: [], failures: [], logs: [] };
   const listFiles = () => assert.fail('Use the native pagination iterator');
   const github = {
@@ -50,7 +50,7 @@ function fixture({ error, diff = '+normal', pages = [], pageError, manual = fals
         get: async (options) => {
           state.requests.push(options);
           if (!options.mediaType) {
-            return { data: pr };
+            return { data: livePr };
           }
           if (error) {
             throw error;
@@ -73,7 +73,7 @@ function fixture({ error, diff = '+normal', pages = [], pageError, manual = fals
       },
     },
   };
-  const context = { repo: { owner: request.owner, repo: request.repo }, payload: manual ? {} : { pull_request: pr } };
+  const context = { repo: { owner: request.owner, repo: request.repo }, payload: manual ? {} : { pull_request: payloadPr } };
   const core = { warning: (message) => state.warnings.push(message), setFailed: (message) => state.failures.push(message) };
   const require = (name) => {
     assert.equal(name, 'fs');
@@ -97,7 +97,7 @@ function fixture({ error, diff = '+normal', pages = [], pageError, manual = fals
   };
 }
 
-test('preserves normal raw-diff sampling and metadata without listing files', async () => {
+test('preserves normal raw-diff sampling and live metadata retrieval without listing files', async () => {
   const input = Array.from({ length: 4005 }, (_, i) => `+line ${i}`).join('\n');
   const { run, state } = fixture({ diff: input });
   await run();
@@ -110,9 +110,18 @@ test('preserves normal raw-diff sampling and metadata without listing files', as
     head_ref: pr.head.ref,
     author: pr.user.login,
   });
-  assert.deepEqual(state.requests, [{ ...request, mediaType: { format: 'diff' } }]);
+  assert.deepEqual(state.requests, [request, { ...request, mediaType: { format: 'diff' } }]);
   assert.equal(state.pagesFetched, 0);
   assert.deepEqual(state.warnings, []);
+});
+
+test('fetches live PR metadata on pull_request_target reruns so newly added labels override stale webhook payloads', async () => {
+  const stalePayloadPr = { ...pr, labels: [] };
+  const updatedLivePr = { ...pr, labels: [{ name: 'external-approved' }, { name: 'risk:medium' }] };
+  const { run, state } = fixture({ payloadPr: stalePayloadPr, livePr: updatedLivePr });
+  await run();
+  assert.deepEqual(JSON.parse(state.writes.get('/tmp/pr-meta.json')).labels, ['external-approved', 'risk:medium']);
+  assert.deepEqual(state.requests, [request, { ...request, mediaType: { format: 'diff' } }]);
 });
 
 test('retains workflow_dispatch metadata retrieval before the diff request', async () => {
