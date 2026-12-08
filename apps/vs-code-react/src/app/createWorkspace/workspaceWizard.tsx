@@ -222,12 +222,7 @@ export const WorkspaceWizard = () => {
       case 'logicApp':
         return !errors.logicAppName && !errors.workflowName;
       case 'customCode':
-        return (
-          !errors.functionFolderName &&
-          !errors.functionNamespace &&
-          !errors.functionName &&
-          (form.customCodeType !== ProjectType.rulesEngine || platform === Platform.windows)
-        );
+        return !errors.functionFolderName && !errors.functionNamespace && !errors.functionName;
       case 'review':
         return steps.filter((candidateStep) => candidateStep !== 'review').every(isStepValid);
     }
@@ -558,7 +553,7 @@ export const WorkspaceWizard = () => {
                           name="customCodeType"
                           aria-label={option.label}
                           checked={form.customCodeType === option.value}
-                          disabled={isLoading || (option.value === ProjectType.rulesEngine && platform !== Platform.windows)}
+                          disabled={isLoading}
                           onChange={() => {
                             updateForm('customCodeType', option.value);
                             updateForm(

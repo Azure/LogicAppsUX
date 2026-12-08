@@ -26,32 +26,28 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { By, EditorView, type InputBox, type QuickOpenBox, type WebDriver, Workbench } from 'vscode-extension-tester';
+import { EditorView, type InputBox, type QuickOpenBox, type WebDriver, Workbench } from 'vscode-extension-tester';
+import { openWorkspaceFileInSession, waitForDependencyValidation } from './designerHelpers';
 import {
+  advanceToWorkspaceReview,
   appendToWorkspaceManifest,
   buildManifestEntry,
   captureScreenshot,
-  clearAndType,
   clickCreateWorkspaceButton,
   createTempDir,
   deepVerifyWorkspace,
   dismissNotifications,
   dumpFormState,
   fillCustomCodeFields,
+  fillRulesEngineFields,
   fillStandardFormFields,
-  findDropdownByLabel,
-  findInputByLabel,
   selectCreateWorkspaceCommand,
-  selectDropdownOption,
-  selectRadioOption,
   safeCancelQuickInput,
   sleep,
   switchToWebviewFrame,
   typeQuickInputQuery,
   uniqueName,
   waitForExtensionReady,
-  waitForNextButton,
-  waitForPathValidation,
   WORKSPACE_MANIFEST_PATH,
   type WorkspaceManifestEntry,
 } from './createWorkspaceShared';
@@ -364,6 +360,7 @@ describe('Create Workspace Fixtures', function () {
 
   let workbench: Workbench;
   let driver: WebDriver;
+  let standardFixture: WorkspaceManifestEntry | undefined;
   const tempDir = createTempDir();
 
   before(async function () {
@@ -374,20 +371,6 @@ describe('Create Workspace Fixtures', function () {
     await waitForExtensionReady(workbench);
     console.log('[fixtures:setup] Extension is ready');
 
-    if (process.env.LA_E2E_STRICT_DEPENDENCY_VALIDATION === '1') {
-      try {
-        console.log('[fixtures:setup] Strict dependency validation enabled; invoking product validation before fixtures...');
-        dumpBundleDirectoryState('before-product-validation');
-        await validateDependenciesThroughProductCommand(workbench, driver);
-        dumpBundleDirectoryState('after-product-validation-command-returned');
-        await waitForWorkflowsBundleSidecarReady();
-        console.log('[fixtures:setup] Dependency/bundle validation produced a bundle completion marker before fixture creation');
-      } catch (error: unknown) {
-        await captureSetupDiagnostics('strict-validation-failed', driver);
-        throw error;
-      }
-    }
-
     // Clear any stale manifest from a previous run so this run starts fresh.
     try {
       if (fs.existsSync(WORKSPACE_MANIFEST_PATH)) {
@@ -396,6 +379,31 @@ describe('Create Workspace Fixtures', function () {
       }
     } catch {
       /* ignore */
+    }
+  });
+
+  after(async function () {
+    if (process.env.LA_E2E_STRICT_DEPENDENCY_VALIDATION !== '1') {
+      return;
+    }
+    this.timeout(600_000);
+    if (!standardFixture) {
+      throw new Error('[fixtures:setup] Cannot hydrate dependency caches: Standard + Stateful fixture was not created');
+    }
+    try {
+      // Empty-window activation no longer initializes the runtime. Reopen the
+      // real wizard output and verify the workspace switch before validating.
+      console.log(`[fixtures:setup] Hydrating runtime caches in ${standardFixture.wsFilePath}`);
+      await openWorkspaceFileInSession(workbench, standardFixture.wsFilePath);
+      await waitForExtensionReady(workbench);
+      dumpBundleDirectoryState('before-product-validation');
+      await validateDependenciesThroughProductCommand(workbench, driver);
+      await waitForDependencyValidation(driver);
+      dumpBundleDirectoryState('after-product-validation-command-returned');
+      await waitForWorkflowsBundleSidecarReady();
+    } catch (error: unknown) {
+      await captureSetupDiagnostics('strict-validation-failed', driver);
+      throw error;
     }
   });
 
@@ -459,9 +467,7 @@ describe('Create Workspace Fixtures', function () {
     console.log('[fixtures:standard] Filling form fields...');
     await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName });
 
-    const nextButton = await waitForNextButton(driver);
-    await nextButton.click();
-    await sleep(2000);
+    await advanceToWorkspaceReview(driver);
 
     await clickCreateWorkspaceButton(driver, webview, { parentDir: tempDir, wsName });
 
@@ -483,6 +489,7 @@ describe('Create Workspace Fixtures', function () {
     });
 
     appendToWorkspaceManifest(entry);
+    standardFixture = entry;
 
     await captureScreenshot(driver, 'fixtures-standard-passed');
     console.log('[fixtures:standard] PASSED');
@@ -504,9 +511,7 @@ describe('Create Workspace Fixtures', function () {
     console.log('[fixtures:stateless] Filling form fields...');
     await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, wfType: 'Stateless' });
 
-    const nextButton = await waitForNextButton(driver);
-    await nextButton.click();
-    await sleep(2000);
+    await advanceToWorkspaceReview(driver);
 
     await clickCreateWorkspaceButton(driver, webview, { parentDir: tempDir, wsName });
 
@@ -549,21 +554,7 @@ describe('Create Workspace Fixtures', function () {
     console.log('[fixtures:customCode] Switching to webview...');
     const webview = await switchToWebviewFrame(driver);
 
-    console.log('[fixtures:customCode] Filling workspace fields...');
-    const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-    await clearAndType(pathInput, tempDir);
-    await waitForPathValidation(driver);
-
-    const wsNameInput = await findInputByLabel(driver, 'Workspace name');
-    await clearAndType(wsNameInput, wsName);
-
-    const appNameInput = await findInputByLabel(driver, 'Logic app name');
-    await clearAndType(appNameInput, appName);
-
-    console.log('[fixtures:customCode] Selecting custom code radio...');
-    await selectRadioOption(driver, 'Logic app with custom code');
-    await sleep(2000);
-
+    await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, additionalProject: 'customCode' });
     await fillCustomCodeFields(driver, {
       dotNetVersion: '.NET 10',
       folderName: ccFolderName,
@@ -571,16 +562,8 @@ describe('Create Workspace Fixtures', function () {
       functionName: fnName,
     });
 
-    const wfNameInput = await findInputByLabel(driver, 'Workflow name');
-    await clearAndType(wfNameInput, wfName);
-
-    const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-    await selectDropdownOption(driver, wfTypeDropdown, 'Stateful');
-
     await dumpFormState(driver);
-    const nextButton = await waitForNextButton(driver);
-    await nextButton.click();
-    await sleep(2000);
+    await advanceToWorkspaceReview(driver);
 
     await clickCreateWorkspaceButton(driver, webview, { parentDir: tempDir, wsName });
 
@@ -629,88 +612,11 @@ describe('Create Workspace Fixtures', function () {
     console.log('[fixtures:rulesEngine] Switching to webview...');
     const webview = await switchToWebviewFrame(driver);
 
-    const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-    await clearAndType(pathInput, tempDir);
-    await waitForPathValidation(driver);
-
-    const wsNameInput = await findInputByLabel(driver, 'Workspace name');
-    await clearAndType(wsNameInput, wsName);
-
-    const appNameInput = await findInputByLabel(driver, 'Logic app name');
-    await clearAndType(appNameInput, appName);
-
-    console.log('[fixtures:rulesEngine] Selecting rules engine radio...');
-    await selectRadioOption(driver, 'Logic app with rules engine');
-    await sleep(2000);
-
-    // Rules engine folder name — try multiple labels
-    let folderInput = null as any;
-    for (const label of ['Rules engine folder name', 'rules engine folder', 'Folder name']) {
-      try {
-        folderInput = await findInputByLabel(driver, label);
-        break;
-      } catch {
-        /* try next */
-      }
-    }
-    if (!folderInput) {
-      await webview.switchBack();
-      throw new Error('Could not find rules engine folder name input');
-    }
-    await clearAndType(folderInput, reFolderName);
-
-    // Function namespace
-    let nsInput = null as any;
-    for (const label of ['Function namespace', 'Namespace']) {
-      try {
-        nsInput = await findInputByLabel(driver, label);
-        break;
-      } catch {
-        /* try next */
-      }
-    }
-    if (!nsInput) {
-      await webview.switchBack();
-      throw new Error('Could not find function namespace input');
-    }
-    await clearAndType(nsInput, fnNamespace);
-
-    // Function name — prefer label that doesn't contain "namespace"
-    let fnInput = null as any;
-    const fnLabels = await driver.findElements(
-      By.xpath("//label[contains(text(), 'Function name') and not(contains(text(), 'namespace'))]")
-    );
-    if (fnLabels.length > 0) {
-      const forAttr = await fnLabels[0].getAttribute('for');
-      if (forAttr) {
-        const inputs = await driver.findElements(By.id(forAttr));
-        if (inputs.length > 0) {
-          fnInput = inputs[0];
-        }
-      }
-      if (!fnInput) {
-        const parent = await fnLabels[0].findElement(By.xpath('..'));
-        const inputs = await parent.findElements(By.css('input'));
-        if (inputs.length > 0) {
-          fnInput = inputs[0];
-        }
-      }
-    }
-    if (!fnInput) {
-      fnInput = await findInputByLabel(driver, 'Function name');
-    }
-    await clearAndType(fnInput, fnName);
-
-    const wfNameInput = await findInputByLabel(driver, 'Workflow name');
-    await clearAndType(wfNameInput, wfName);
-
-    const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-    await selectDropdownOption(driver, wfTypeDropdown, 'Stateful');
+    await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, additionalProject: 'rulesEngine' });
+    await fillRulesEngineFields(driver, { folderName: reFolderName, namespace: fnNamespace, functionName: fnName });
 
     await dumpFormState(driver);
-    const nextButton = await waitForNextButton(driver);
-    await nextButton.click();
-    await sleep(2000);
+    await advanceToWorkspaceReview(driver);
 
     await clickCreateWorkspaceButton(driver, webview, { parentDir: tempDir, wsName });
 

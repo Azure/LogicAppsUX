@@ -1,6 +1,10 @@
 import * as fs from 'fs';
+import * as path from 'path';
+import { strict as assert } from 'assert';
 import { Workbench, type WebView, By, until, EditorView, type WebDriver, type WebElement, Key } from 'vscode-extension-tester';
 import {
+  advanceToWorkspaceReview,
+  clickWizardNext,
   TEST_TIMEOUT,
   POLL_INTERVAL,
   TYPE_SETTLE,
@@ -29,6 +33,9 @@ import {
   deepVerifyWorkspace,
   fillStandardFormFields,
   fillCustomCodeFields,
+  fillRulesEngineFields,
+  isStepBasedWorkspaceWizard,
+  waitForWorkspaceStep,
   dumpFormState,
 } from './createWorkspaceShared';
 
@@ -64,12 +71,123 @@ describe('Create Workspace Tests', function () {
     }
   });
 
-  // =========================================================================
-  // PRE-CREATION WEBVIEW TESTS — Single shared webview instance.
-  // Opens the webview once, runs all read-only checks, validation tests,
-  // and interaction tests, then closes. Avoids redundant webview open/close.
-  // =========================================================================
-  describe('Pre-creation webview tests (single shared webview)', function () {
+  describe('Step-based workspace setup and review', () => {
+    before(function () {
+      if (process.env.LA_E2E_CODEFUL_CREATE_ONLY === '1') {
+        this.skip();
+      }
+    });
+
+    beforeEach(async function () {
+      await selectCreateWorkspaceCommand(workbench);
+      await switchToWebviewFrame(driver);
+      if (!(await isStepBasedWorkspaceWizard(driver))) {
+        this.skip();
+      }
+    });
+
+    afterEach(async () => {
+      await driver.switchTo().defaultContent();
+      await new EditorView().closeAllEditors();
+    });
+
+    async function assertNextDisabled(): Promise<void> {
+      assert.equal(await (await findButtonByText(driver, 'Next:')).isEnabled(), false, 'Next should be disabled');
+    }
+
+    async function assertValidationMessage(text: string): Promise<void> {
+      await driver.wait(async () => (await driver.findElement(By.css('main')).getText()).includes(text), 10_000, text);
+      await assertNextDisabled();
+    }
+
+    async function assertRejectedInput(label: string, value: string, message: string, focusTarget: string): Promise<void> {
+      await clearAndType(await findInputByLabel(driver, label), value);
+      const target = await findInputByLabel(driver, focusTarget);
+      await driver.actions().move({ origin: target }).click().perform();
+      await assertValidationMessage(message);
+    }
+
+    it('validates workspace details, workflow options and review navigation', async () => {
+      await waitForWorkspaceStep(driver, 'Set up your workspace');
+      assert.match(await driver.findElement(By.css('nav[aria-label="WORKSPACE SETUP"]')).getText(), /Step 1 of 3/);
+      assert.ok(await (await findButtonByText(driver, 'Browse')).isDisplayed());
+      await assertNextDisabled();
+
+      const wsName = uniqueName('reviewws');
+      const parentInput = await findInputByLabel(driver, 'Workspace parent folder');
+      await clearAndType(parentInput, path.join(tempDir, uniqueName('missing')));
+      await assertValidationMessage('Select an existing parent folder.');
+      await clearAndType(parentInput, tempDir);
+      await assertRejectedInput('Workspace name', '123-invalid', 'Use a name beginning with a letter', 'Workspace parent folder');
+      await clearAndType(await findInputByLabel(driver, 'Workspace name'), wsName);
+      await clickWizardNext(driver, 'Configure your Logic App');
+
+      const appName = uniqueName('reviewapp');
+      const wfName = uniqueName('reviewwf');
+      await assertRejectedInput('Logic App project name', 'invalid!', 'Use a name beginning with a letter', 'Workflow name');
+      await clearAndType(await findInputByLabel(driver, 'Logic App project name'), appName);
+      await clearAndType(await findInputByLabel(driver, 'Workflow name'), 'Artifacts');
+      await driver
+        .actions()
+        .move({ origin: await findInputByLabel(driver, 'Logic App project name') })
+        .click()
+        .perform();
+      const workflowName = await findInputByLabel(driver, 'Workflow name');
+      assert.equal(await workflowName.getAttribute('aria-invalid'), 'true', 'Reserved workflow name should be rejected');
+      await assertNextDisabled();
+      await clearAndType(workflowName, wfName);
+
+      const workflowType = await findDropdownByLabel(driver, 'Workflow type');
+      const options = await workflowType.findElements(By.css('option'));
+      assert.deepEqual(await Promise.all(options.map((option) => option.getText())), [
+        'Stateful',
+        'Stateless',
+        'Autonomous agents (Preview)',
+        'Conversational agents (Preview)',
+      ]);
+      await selectDropdownOption(driver, workflowType, 'Stateless');
+      await advanceToWorkspaceReview(driver);
+      const review = await driver.findElement(By.css('main')).getText();
+      for (const value of [wsName, appName, wfName, 'Standard', 'Stateless']) {
+        assert.ok(review.includes(value), `Review should show ${value}`);
+      }
+      await driver
+        .actions()
+        .move({ origin: await findButtonByText(driver, 'Back') })
+        .click()
+        .perform();
+      await waitForWorkspaceStep(driver, 'Configure your Logic App');
+      assert.equal(await (await findInputByLabel(driver, 'Workflow name')).getAttribute('value'), wfName);
+    });
+
+    it('validates custom code fields and preserves their values in review', async () => {
+      const wsName = uniqueName('reviewws');
+      const appName = uniqueName('reviewapp');
+      const wfName = uniqueName('reviewwf');
+      const folderName = uniqueName('reviewcode');
+      await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, additionalProject: 'customCode' });
+      await assertRejectedInput(
+        'Custom code folder name',
+        appName,
+        'Each selected project must have a different folder name.',
+        'Function name'
+      );
+      await clearAndType(await findInputByLabel(driver, 'Custom code folder name'), folderName);
+      await assertRejectedInput('Function namespace', 'Bad..Namespace', 'Enter a valid C# namespace', 'Function name');
+      await clearAndType(await findInputByLabel(driver, 'Function namespace'), 'MyCompany.Functions');
+      await assertRejectedInput('Function name', 'bad-name', 'Enter a valid C# identifier.', 'Function namespace');
+      await clearAndType(await findInputByLabel(driver, 'Function name'), 'ReviewFunction');
+      await advanceToWorkspaceReview(driver);
+      const review = await driver.findElement(By.css('main')).getText();
+      for (const value of [appName, wfName, folderName, 'MyCompany.Functions.ReviewFunction']) {
+        assert.ok(review.includes(value), `Review should show ${value}`);
+      }
+    });
+  });
+
+  // The legacy single-page form has different controls, step boundaries and error copy.
+  // Retain its detailed assertions for builds that still surface that form.
+  describe('Legacy single-page setup form', function () {
     this.timeout(TEST_TIMEOUT);
 
     before(function () {
@@ -85,6 +203,11 @@ describe('Create Workspace Tests', function () {
       console.log('[readonly] Opening shared webview...');
       await selectCreateWorkspaceCommand(workbench);
       webview = await switchToWebviewFrame(driver);
+      if (await isStepBasedWorkspaceWizard(driver)) {
+        await webview.switchBack();
+        await new EditorView().closeAllEditors();
+        this.skip();
+      }
       console.log('[readonly] Shared webview ready');
       // Switch back so each test can switch in via beforeEach
       await webview.switchBack();
@@ -2581,9 +2704,7 @@ describe('Create Workspace Tests', function () {
         wfType: 'Stateful',
       });
 
-      const nextButton = await waitForNextButton(driver);
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
 
       const reviewText = await driver.findElement(By.css('body')).getText();
       console.log(`[${label}] Review page text (first 800 chars): ${reviewText.substring(0, 800)}`);
@@ -2720,11 +2841,9 @@ describe('Create Workspace Tests', function () {
 
       // Step 4: Wait for Next button to be enabled and click it
       console.log('[createStandard] Waiting for Next button...');
-      const nextButton = await waitForNextButton(driver);
       await captureScreenshot(driver, 'createStandard-step4-before-next');
       console.log('[createStandard] Clicking Next...');
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
       await captureScreenshot(driver, 'createStandard-step5-review-page');
 
       // Step 5: Verify we're on the Review step
@@ -2810,25 +2929,7 @@ describe('Create Workspace Tests', function () {
       console.log('[createCustomCode] Switching to webview...');
       const webview = await switchToWebviewFrame(driver);
 
-      // Step 3: Fill workspace path and name
-      console.log('[createCustomCode] Filling workspace parent folder path...');
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-
-      console.log('[createCustomCode] Filling workspace name...');
-      const wsNameInput = await findInputByLabel(driver, 'Workspace name');
-      await clearAndType(wsNameInput, wsName);
-
-      // Step 4: Fill logic app name
-      console.log('[createCustomCode] Filling logic app name...');
-      const appNameInput = await findInputByLabel(driver, 'Logic app name');
-      await clearAndType(appNameInput, appName);
-
-      // Step 5: Select "Logic app with custom code" radio
-      console.log('[createCustomCode] Selecting "Logic app with custom code"...');
-      await selectRadioOption(driver, 'Logic app with custom code');
-      await sleep(2000); // Wait for conditional fields to render
+      await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, additionalProject: 'customCode' });
 
       // Step 6: Verify custom code fields are visible
       const pageTextAfterRadio = await driver.findElement(By.css('body')).getText();
@@ -2852,24 +2953,11 @@ describe('Create Workspace Tests', function () {
         functionName: fnName,
       });
 
-      // Step 8: Fill workflow name and type
-      console.log('[createCustomCode] Filling workflow name...');
-      const wfNameInput = await findInputByLabel(driver, 'Workflow name');
-      await clearAndType(wfNameInput, wfName);
-
-      console.log('[createCustomCode] Selecting workflow type...');
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Stateful');
-
       // Step 9: Dump form state for debugging, then wait for Next button
       console.log('[createCustomCode] Dumping form state before Next...');
       await dumpFormState(driver);
 
-      console.log('[createCustomCode] Waiting for Next button...');
-      const nextButton = await waitForNextButton(driver);
-      console.log('[createCustomCode] Clicking Next...');
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
 
       // Step 10: Verify Review step shows all values including custom code fields
       console.log('[createCustomCode] Verifying Review step...');
@@ -2959,11 +3047,7 @@ describe('Create Workspace Tests', function () {
         wfType: 'Stateless',
       });
 
-      console.log('[createStateless] Waiting for Next button...');
-      const nextButton = await waitForNextButton(driver);
-      console.log('[createStateless] Clicking Next...');
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
 
       // Verify review step shows Stateless
       const reviewText = await driver.findElement(By.css('body')).getText();
@@ -3029,11 +3113,7 @@ describe('Create Workspace Tests', function () {
         wfType: 'Autonomous agents (Preview)',
       });
 
-      console.log('[createAutonomousAgent] Waiting for Next button...');
-      const nextButton = await waitForNextButton(driver);
-      console.log('[createAutonomousAgent] Clicking Next...');
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
 
       // Verify review step
       const reviewText = await driver.findElement(By.css('body')).getText();
@@ -3101,11 +3181,7 @@ describe('Create Workspace Tests', function () {
         wfType: 'Conversational agents (Preview)',
       });
 
-      console.log('[createConversationalAgent] Waiting for Next button...');
-      const nextButton = await waitForNextButton(driver);
-      console.log('[createConversationalAgent] Clicking Next...');
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
 
       // Verify review step
       const reviewText = await driver.findElement(By.css('body')).getText();
@@ -3169,25 +3245,7 @@ describe('Create Workspace Tests', function () {
       console.log('[createRulesEngine] Switching to webview...');
       const webview = await switchToWebviewFrame(driver);
 
-      // Step 3: Fill workspace path and name
-      console.log('[createRulesEngine] Filling workspace parent folder path...');
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-
-      console.log('[createRulesEngine] Filling workspace name...');
-      const wsNameInput = await findInputByLabel(driver, 'Workspace name');
-      await clearAndType(wsNameInput, wsName);
-
-      // Step 4: Fill logic app name
-      console.log('[createRulesEngine] Filling logic app name...');
-      const appNameInput = await findInputByLabel(driver, 'Logic app name');
-      await clearAndType(appNameInput, appName);
-
-      // Step 5: Select "Logic app with rules engine" radio
-      console.log('[createRulesEngine] Selecting "Logic app with rules engine"...');
-      await selectRadioOption(driver, 'Logic app with rules engine');
-      await sleep(2000); // Wait for conditional fields to render
+      await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, additionalProject: 'rulesEngine' });
 
       // Step 6: Verify rules engine fields are visible
       const pageTextAfterRadio = await driver.findElement(By.css('body')).getText();
@@ -3199,85 +3257,9 @@ describe('Create Workspace Tests', function () {
         throw new Error('Rules engine configuration fields did not appear after selecting rules engine type');
       }
 
-      // Step 7: Fill rules engine folder name
-      console.log(`[createRulesEngine] Filling rules engine folder name: "${reFolderName}"...`);
-      let folderInput: WebElement | null = null;
-      for (const label of ['Rules engine folder name', 'rules engine folder', 'Folder name']) {
-        try {
-          folderInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          // Try next
-        }
-      }
-      if (!folderInput) {
-        await webview.switchBack();
-        throw new Error('Could not find rules engine folder name input');
-      }
-      await clearAndType(folderInput, reFolderName);
-
-      // Step 8: Fill function namespace
-      console.log(`[createRulesEngine] Filling function namespace: "${fnNamespace}"...`);
-      let nsInput: WebElement | null = null;
-      for (const label of ['Function namespace', 'Namespace']) {
-        try {
-          nsInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          // Try next
-        }
-      }
-      if (!nsInput) {
-        await webview.switchBack();
-        throw new Error('Could not find function namespace input');
-      }
-      await clearAndType(nsInput, fnNamespace);
-
-      // Step 9: Fill function name
-      console.log(`[createRulesEngine] Filling function name: "${fnName}"...`);
-      let fnInput: WebElement | null = null;
-      const fnLabels = await driver.findElements(
-        By.xpath("//label[contains(text(), 'Function name') and not(contains(text(), 'namespace'))]")
-      );
-      if (fnLabels.length > 0) {
-        const forAttr = await fnLabels[0].getAttribute('for');
-        if (forAttr) {
-          const inputs = await driver.findElements(By.id(forAttr));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-        if (!fnInput) {
-          const parent = await fnLabels[0].findElement(By.xpath('..'));
-          const inputs = await parent.findElements(By.css('input'));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-      }
-      if (!fnInput) {
-        fnInput = await findInputByLabel(driver, 'Function name');
-      }
-      await clearAndType(fnInput, fnName);
-
-      // Step 10: Fill workflow name and type
-      console.log('[createRulesEngine] Filling workflow name...');
-      const wfNameInput = await findInputByLabel(driver, 'Workflow name');
-      await clearAndType(wfNameInput, wfName);
-
-      console.log('[createRulesEngine] Selecting workflow type...');
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Stateful');
-
-      // Step 11: Dump form state before proceeding
-      console.log('[createRulesEngine] Dumping form state before Next...');
+      await fillRulesEngineFields(driver, { folderName: reFolderName, namespace: fnNamespace, functionName: fnName });
       await dumpFormState(driver);
-
-      console.log('[createRulesEngine] Waiting for Next button...');
-      const nextButton = await waitForNextButton(driver);
-      console.log('[createRulesEngine] Clicking Next...');
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
 
       // Step 12: Verify Review step
       console.log('[createRulesEngine] Verifying Review step...');
@@ -3351,16 +3333,7 @@ describe('Create Workspace Tests', function () {
       await selectCreateWorkspaceCommand(workbench);
       const webview = await switchToWebviewFrame(driver);
 
-      // Fill workspace setup
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-      await clearAndType(await findInputByLabel(driver, 'Workspace name'), wsName);
-      await clearAndType(await findInputByLabel(driver, 'Logic app name'), appName);
-
-      // Select custom code
-      await selectRadioOption(driver, 'Logic app with custom code');
-      await sleep(2000);
+      await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, wfType: 'Stateless', additionalProject: 'customCode' });
       await fillCustomCodeFields(driver, {
         dotNetVersion: '.NET 10',
         folderName: ccFolderName,
@@ -3368,15 +3341,7 @@ describe('Create Workspace Tests', function () {
         functionName: fnName,
       });
 
-      // Fill workflow
-      await clearAndType(await findInputByLabel(driver, 'Workflow name'), wfName);
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Stateless');
-
-      // Navigate to review
-      const nextButton = await waitForNextButton(driver);
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
       const reviewText = await driver.findElement(By.css('body')).getText();
       console.log(`[createCcStateless] Review (first 500 chars): ${reviewText.substring(0, 500)}`);
       if (!reviewText.includes(wsName)) {
@@ -3433,14 +3398,13 @@ describe('Create Workspace Tests', function () {
       await selectCreateWorkspaceCommand(workbench);
       const webview = await switchToWebviewFrame(driver);
 
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-      await clearAndType(await findInputByLabel(driver, 'Workspace name'), wsName);
-      await clearAndType(await findInputByLabel(driver, 'Logic app name'), appName);
-
-      await selectRadioOption(driver, 'Logic app with custom code');
-      await sleep(2000);
+      await fillStandardFormFields(driver, tempDir, {
+        wsName,
+        appName,
+        wfName,
+        wfType: 'Autonomous agents (Preview)',
+        additionalProject: 'customCode',
+      });
       await fillCustomCodeFields(driver, {
         dotNetVersion: '.NET 10',
         folderName: ccFolderName,
@@ -3448,13 +3412,7 @@ describe('Create Workspace Tests', function () {
         functionName: fnName,
       });
 
-      await clearAndType(await findInputByLabel(driver, 'Workflow name'), wfName);
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Autonomous agents (Preview)');
-
-      const nextButton = await waitForNextButton(driver);
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
       const reviewText = await driver.findElement(By.css('body')).getText();
       console.log(`[createCcAgentic] Review (first 500 chars): ${reviewText.substring(0, 500)}`);
       if (!reviewText.includes(wsName)) {
@@ -3508,14 +3466,13 @@ describe('Create Workspace Tests', function () {
       await selectCreateWorkspaceCommand(workbench);
       const webview = await switchToWebviewFrame(driver);
 
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-      await clearAndType(await findInputByLabel(driver, 'Workspace name'), wsName);
-      await clearAndType(await findInputByLabel(driver, 'Logic app name'), appName);
-
-      await selectRadioOption(driver, 'Logic app with custom code');
-      await sleep(2000);
+      await fillStandardFormFields(driver, tempDir, {
+        wsName,
+        appName,
+        wfName,
+        wfType: 'Conversational agents (Preview)',
+        additionalProject: 'customCode',
+      });
       await fillCustomCodeFields(driver, {
         dotNetVersion: '.NET 10',
         folderName: ccFolderName,
@@ -3523,13 +3480,7 @@ describe('Create Workspace Tests', function () {
         functionName: fnName,
       });
 
-      await clearAndType(await findInputByLabel(driver, 'Workflow name'), wfName);
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Conversational agents (Preview)');
-
-      const nextButton = await waitForNextButton(driver);
-      await nextButton.click();
-      await sleep(2000);
+      await advanceToWorkspaceReview(driver);
       const reviewText = await driver.findElement(By.css('body')).getText();
       console.log(`[createCcConvAgent] Review (first 500 chars): ${reviewText.substring(0, 500)}`);
       if (!reviewText.includes(wsName)) {
@@ -3583,76 +3534,9 @@ describe('Create Workspace Tests', function () {
       await selectCreateWorkspaceCommand(workbench);
       const webview = await switchToWebviewFrame(driver);
 
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-      await clearAndType(await findInputByLabel(driver, 'Workspace name'), wsName);
-      await clearAndType(await findInputByLabel(driver, 'Logic app name'), appName);
-
-      await selectRadioOption(driver, 'Logic app with rules engine');
-      await sleep(2000);
-
-      // Rules engine fields (no .NET dropdown)
-      let folderInput: WebElement | null = null;
-      for (const label of ['Rules engine folder name', 'rules engine folder', 'Folder name']) {
-        try {
-          folderInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          /* next */
-        }
-      }
-      if (!folderInput) {
-        throw new Error('Could not find rules engine folder name input');
-      }
-      await clearAndType(folderInput, reFolderName);
-
-      let nsInput: WebElement | null = null;
-      for (const label of ['Function namespace', 'Namespace']) {
-        try {
-          nsInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          /* next */
-        }
-      }
-      if (!nsInput) {
-        throw new Error('Could not find function namespace input');
-      }
-      await clearAndType(nsInput, fnNamespace);
-
-      const fnLabels = await driver.findElements(
-        By.xpath("//label[contains(text(), 'Function name') and not(contains(text(), 'namespace'))]")
-      );
-      let fnInput: WebElement | null = null;
-      if (fnLabels.length > 0) {
-        const forAttr = await fnLabels[0].getAttribute('for');
-        if (forAttr) {
-          const inputs = await driver.findElements(By.id(forAttr));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-        if (!fnInput) {
-          const parent = await fnLabels[0].findElement(By.xpath('..'));
-          const inputs = await parent.findElements(By.css('input'));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-      }
-      if (!fnInput) {
-        fnInput = await findInputByLabel(driver, 'Function name');
-      }
-      await clearAndType(fnInput, fnName);
-
-      await clearAndType(await findInputByLabel(driver, 'Workflow name'), wfName);
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Stateless');
-
-      const nextButton = await waitForNextButton(driver);
-      await nextButton.click();
-      await sleep(2000);
+      await fillStandardFormFields(driver, tempDir, { wsName, appName, wfName, wfType: 'Stateless', additionalProject: 'rulesEngine' });
+      await fillRulesEngineFields(driver, { folderName: reFolderName, namespace: fnNamespace, functionName: fnName });
+      await advanceToWorkspaceReview(driver);
       const reviewText = await driver.findElement(By.css('body')).getText();
       console.log(`[createReStateless] Review (first 500 chars): ${reviewText.substring(0, 500)}`);
       if (!reviewText.includes(wsName)) {
@@ -3706,75 +3590,15 @@ describe('Create Workspace Tests', function () {
       await selectCreateWorkspaceCommand(workbench);
       const webview = await switchToWebviewFrame(driver);
 
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-      await clearAndType(await findInputByLabel(driver, 'Workspace name'), wsName);
-      await clearAndType(await findInputByLabel(driver, 'Logic app name'), appName);
-
-      await selectRadioOption(driver, 'Logic app with rules engine');
-      await sleep(2000);
-
-      let folderInput: WebElement | null = null;
-      for (const label of ['Rules engine folder name', 'rules engine folder', 'Folder name']) {
-        try {
-          folderInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          /* next */
-        }
-      }
-      if (!folderInput) {
-        throw new Error('Could not find rules engine folder name input');
-      }
-      await clearAndType(folderInput, reFolderName);
-
-      let nsInput: WebElement | null = null;
-      for (const label of ['Function namespace', 'Namespace']) {
-        try {
-          nsInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          /* next */
-        }
-      }
-      if (!nsInput) {
-        throw new Error('Could not find function namespace input');
-      }
-      await clearAndType(nsInput, fnNamespace);
-
-      const fnLabels = await driver.findElements(
-        By.xpath("//label[contains(text(), 'Function name') and not(contains(text(), 'namespace'))]")
-      );
-      let fnInput: WebElement | null = null;
-      if (fnLabels.length > 0) {
-        const forAttr = await fnLabels[0].getAttribute('for');
-        if (forAttr) {
-          const inputs = await driver.findElements(By.id(forAttr));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-        if (!fnInput) {
-          const parent = await fnLabels[0].findElement(By.xpath('..'));
-          const inputs = await parent.findElements(By.css('input'));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-      }
-      if (!fnInput) {
-        fnInput = await findInputByLabel(driver, 'Function name');
-      }
-      await clearAndType(fnInput, fnName);
-
-      await clearAndType(await findInputByLabel(driver, 'Workflow name'), wfName);
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Autonomous agents (Preview)');
-
-      const nextButton = await waitForNextButton(driver);
-      await nextButton.click();
-      await sleep(2000);
+      await fillStandardFormFields(driver, tempDir, {
+        wsName,
+        appName,
+        wfName,
+        wfType: 'Autonomous agents (Preview)',
+        additionalProject: 'rulesEngine',
+      });
+      await fillRulesEngineFields(driver, { folderName: reFolderName, namespace: fnNamespace, functionName: fnName });
+      await advanceToWorkspaceReview(driver);
       const reviewText = await driver.findElement(By.css('body')).getText();
       console.log(`[createReAgentic] Review (first 500 chars): ${reviewText.substring(0, 500)}`);
       if (!reviewText.includes(wsName)) {
@@ -3828,75 +3652,15 @@ describe('Create Workspace Tests', function () {
       await selectCreateWorkspaceCommand(workbench);
       const webview = await switchToWebviewFrame(driver);
 
-      const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
-      await clearAndType(pathInput, tempDir);
-      await waitForPathValidation(driver);
-      await clearAndType(await findInputByLabel(driver, 'Workspace name'), wsName);
-      await clearAndType(await findInputByLabel(driver, 'Logic app name'), appName);
-
-      await selectRadioOption(driver, 'Logic app with rules engine');
-      await sleep(2000);
-
-      let folderInput: WebElement | null = null;
-      for (const label of ['Rules engine folder name', 'rules engine folder', 'Folder name']) {
-        try {
-          folderInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          /* next */
-        }
-      }
-      if (!folderInput) {
-        throw new Error('Could not find rules engine folder name input');
-      }
-      await clearAndType(folderInput, reFolderName);
-
-      let nsInput: WebElement | null = null;
-      for (const label of ['Function namespace', 'Namespace']) {
-        try {
-          nsInput = await findInputByLabel(driver, label);
-          break;
-        } catch {
-          /* next */
-        }
-      }
-      if (!nsInput) {
-        throw new Error('Could not find function namespace input');
-      }
-      await clearAndType(nsInput, fnNamespace);
-
-      const fnLabels = await driver.findElements(
-        By.xpath("//label[contains(text(), 'Function name') and not(contains(text(), 'namespace'))]")
-      );
-      let fnInput: WebElement | null = null;
-      if (fnLabels.length > 0) {
-        const forAttr = await fnLabels[0].getAttribute('for');
-        if (forAttr) {
-          const inputs = await driver.findElements(By.id(forAttr));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-        if (!fnInput) {
-          const parent = await fnLabels[0].findElement(By.xpath('..'));
-          const inputs = await parent.findElements(By.css('input'));
-          if (inputs.length > 0) {
-            fnInput = inputs[0];
-          }
-        }
-      }
-      if (!fnInput) {
-        fnInput = await findInputByLabel(driver, 'Function name');
-      }
-      await clearAndType(fnInput, fnName);
-
-      await clearAndType(await findInputByLabel(driver, 'Workflow name'), wfName);
-      const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
-      await selectDropdownOption(driver, wfTypeDropdown, 'Conversational agents (Preview)');
-
-      const nextButton = await waitForNextButton(driver);
-      await nextButton.click();
-      await sleep(2000);
+      await fillStandardFormFields(driver, tempDir, {
+        wsName,
+        appName,
+        wfName,
+        wfType: 'Conversational agents (Preview)',
+        additionalProject: 'rulesEngine',
+      });
+      await fillRulesEngineFields(driver, { folderName: reFolderName, namespace: fnNamespace, functionName: fnName });
+      await advanceToWorkspaceReview(driver);
       const reviewText = await driver.findElement(By.css('body')).getText();
       console.log(`[createReConvAgent] Review (first 500 chars): ${reviewText.substring(0, 500)}`);
       if (!reviewText.includes(wsName)) {

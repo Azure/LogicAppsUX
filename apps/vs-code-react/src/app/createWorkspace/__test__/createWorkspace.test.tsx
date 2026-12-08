@@ -530,73 +530,77 @@ describe('CreateWorkspace', () => {
       );
     });
 
-    it.each([Platform.windows, 'linux', 'darwin'])('limits Rules Engine and net472 to Windows on %s', async (platform) => {
-      const user = userEvent.setup();
-      renderWithStore({ platform });
-      selectProjects(['Custom Code']);
-      nextWizardStep('Logic App');
-      nextWizardStep('Custom Code');
-      const rules = screen.getByRole('radio', { name: 'Rules Engine' });
-      const framework = screen.getByRole('combobox', { name: '.NET version' });
-      expect(framework).toHaveAccessibleName('.NET version');
-      expect(screen.getByRole('radio', { name: 'Custom Code' })).toBeChecked();
-      expect(framework).toHaveValue(TargetFramework.Net10);
-      expect(framework).toBeEnabled();
-      expect(
-        within(framework)
-          .getAllByRole('option')
-          .map((option) => option.textContent)
-      ).toEqual(platform === Platform.windows ? ['.NET Framework', '.NET 10'] : ['.NET 10']);
-      expect(framework).toHaveAccessibleDescription(/\.NET 10/);
-      if (platform === Platform.windows) {
-        expect(rules).toBeEnabled();
-        expect(screen.getByRole('option', { name: '.NET Framework' })).toBeInTheDocument();
-        fireEvent.change(framework, { target: { value: TargetFramework.NetFx } });
-        expect(framework).toHaveValue(TargetFramework.NetFx);
-        expect(framework).toHaveAccessibleDescription('Use the traditional .NET Framework for legacy compatibility');
-        fireEvent.click(rules);
-        expect(rules).toBeChecked();
-        expect(screen.queryByRole('combobox', { name: '.NET version' })).not.toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: 'Configure Rules Engine' })).toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: 'Rules engine configuration' })).toBeInTheDocument();
-        expect(screen.getByRole('textbox', { name: 'Rules engine folder name' })).toHaveValue('functions');
-        expect(screen.queryByRole('textbox', { name: 'Custom code folder name' })).not.toBeInTheDocument();
-        expect(screen.getByRole('textbox', { name: 'Function namespace' })).toHaveAccessibleDescription(
-          'The namespace used by the generated function class.'
-        );
-        expect(screen.getByRole('textbox', { name: 'Function name' })).toHaveValue('MyFunction');
-        for (const description of [
-          'The Rules Engine subtype replaces Custom Code. Your Logic App selection is unchanged.',
-          'Choose one. Custom Code and Rules Engine cannot both be included.',
-          'Write your own functions',
-          'Evaluate business rules',
-        ]) {
-          expect(screen.getByText(description)).toBeInTheDocument();
-        }
-        fireEvent.click(screen.getByRole('radio', { name: 'Custom Code' }));
-        expect(screen.getByRole('combobox', { name: '.NET version' })).toHaveValue(TargetFramework.Net10);
-        expect(screen.getByRole('combobox', { name: '.NET version' })).toBeEnabled();
-        expect(screen.getByRole('heading', { name: 'Configure Custom Code' })).toBeInTheDocument();
-        expect(screen.getByRole('textbox', { name: 'Custom code folder name' })).toHaveValue('functions');
-        fireEvent.click(rules);
-      } else {
-        expect(rules).toBeDisabled();
-        expect(screen.queryByRole('option', { name: '.NET Framework' })).not.toBeInTheDocument();
-        await user.click(rules);
+    it.each([Platform.windows, 'linux', 'darwin'])(
+      'scaffolds Rules Engine on %s independently of custom code framework options',
+      async (platform) => {
+        const user = userEvent.setup();
+        renderWithStore({ platform });
+        selectProjects(['Custom Code']);
+        nextWizardStep('Logic App');
+        nextWizardStep('Custom Code');
+        const rules = screen.getByRole('radio', { name: 'Rules Engine' });
+        const framework = screen.getByRole('combobox', { name: '.NET version' });
+        expect(framework).toHaveAccessibleName('.NET version');
         expect(screen.getByRole('radio', { name: 'Custom Code' })).toBeChecked();
+        expect(framework).toHaveValue(TargetFramework.Net10);
+        expect(framework).toBeEnabled();
+        expect(
+          within(framework)
+            .getAllByRole('option')
+            .map((option) => option.textContent)
+        ).toEqual(platform === Platform.windows ? ['.NET Framework', '.NET 10'] : ['.NET 10']);
+        expect(framework).toHaveAccessibleDescription(/\.NET 10/);
+        if (platform === Platform.windows) {
+          expect(rules).toBeEnabled();
+          expect(screen.getByRole('option', { name: '.NET Framework' })).toBeInTheDocument();
+          fireEvent.change(framework, { target: { value: TargetFramework.NetFx } });
+          expect(framework).toHaveValue(TargetFramework.NetFx);
+          expect(framework).toHaveAccessibleDescription('Use the traditional .NET Framework for legacy compatibility');
+          fireEvent.click(rules);
+          expect(rules).toBeChecked();
+          expect(screen.queryByRole('combobox', { name: '.NET version' })).not.toBeInTheDocument();
+          expect(screen.getByRole('heading', { name: 'Configure Rules Engine' })).toBeInTheDocument();
+          expect(screen.getByRole('heading', { name: 'Rules engine configuration' })).toBeInTheDocument();
+          expect(screen.getByRole('textbox', { name: 'Rules engine folder name' })).toHaveValue('functions');
+          expect(screen.queryByRole('textbox', { name: 'Custom code folder name' })).not.toBeInTheDocument();
+          expect(screen.getByRole('textbox', { name: 'Function namespace' })).toHaveAccessibleDescription(
+            'The namespace used by the generated function class.'
+          );
+          expect(screen.getByRole('textbox', { name: 'Function name' })).toHaveValue('MyFunction');
+          for (const description of [
+            'The Rules Engine subtype replaces Custom Code. Your Logic App selection is unchanged.',
+            'Choose one. Custom Code and Rules Engine cannot both be included.',
+            'Write your own functions',
+            'Evaluate business rules',
+          ]) {
+            expect(screen.getByText(description)).toBeInTheDocument();
+          }
+          fireEvent.click(screen.getByRole('radio', { name: 'Custom Code' }));
+          expect(screen.getByRole('combobox', { name: '.NET version' })).toHaveValue(TargetFramework.Net10);
+          expect(screen.getByRole('combobox', { name: '.NET version' })).toBeEnabled();
+          expect(screen.getByRole('heading', { name: 'Configure Custom Code' })).toBeInTheDocument();
+          expect(screen.getByRole('textbox', { name: 'Custom code folder name' })).toHaveValue('functions');
+          fireEvent.click(rules);
+        } else {
+          expect(rules).toBeEnabled();
+          expect(screen.queryByRole('option', { name: '.NET Framework' })).not.toBeInTheDocument();
+          await user.click(rules);
+          expect(rules).toBeChecked();
+          expect(screen.getByText('Rules Engine requires .NET Framework 4.7.2 on Windows.')).toBeInTheDocument();
+        }
+        nextWizardStep('Review');
+        fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+        expect(mockPostMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            command: ExtensionCommand.createWorkspace,
+            data: expect.objectContaining({
+              customCodeType: ProjectType.rulesEngine,
+              targetFramework: TargetFramework.NetFx,
+            }),
+          })
+        );
       }
-      nextWizardStep('Review');
-      fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
-      expect(mockPostMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          command: ExtensionCommand.createWorkspace,
-          data: expect.objectContaining({
-            customCodeType: platform === Platform.windows ? ProjectType.rulesEngine : ProjectType.customCode,
-            targetFramework: platform === Platform.windows ? TargetFramework.NetFx : TargetFramework.Net10,
-          }),
-        })
-      );
-    });
+    );
 
     it('suppresses duplicate submissions while loading and permits retry after a host error', () => {
       const { store } = renderWithStore();
