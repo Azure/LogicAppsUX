@@ -396,6 +396,24 @@ describe('switchToDotnetProject', () => {
       expect(fse.rename).not.toHaveBeenCalledWith('/test/project/host.json-copy', '/test/project/host.json');
     });
 
+    it('should remove the bundle funcignore before creating the NuGet project', async () => {
+      (fse.pathExists as unknown as Mock).mockImplementation(
+        async (filePath: string) => filePath.endsWith('/host.json') || filePath.endsWith('/.funcignore')
+      );
+
+      await switchToDotnetProject(mockContext, mockTarget);
+
+      expect(fse.unlink).toHaveBeenCalledWith('/test/project/.funcignore');
+    });
+
+    it('should add parameters.json to the converted NuGet build', async () => {
+      vi.mocked(fse.readdir).mockImplementation(async (filePath: string) => (filePath === mockTarget.fsPath ? ['parameters.json'] : []));
+
+      await switchToDotnetProject(mockContext, mockTarget);
+
+      expect(addFileToBuildPath).toHaveBeenCalledWith(expect.any(Object), 'parameters.json');
+    });
+
     it('should restore the original host.json and fail when the template does not generate one', async () => {
       let templateExecuted = false;
       vi.mocked(executeDotnetTemplateCommand).mockImplementation(async () => {

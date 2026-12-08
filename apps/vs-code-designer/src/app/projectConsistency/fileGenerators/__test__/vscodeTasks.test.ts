@@ -102,23 +102,23 @@ describe('generateTasksJson', () => {
     });
   });
 
-  describe('customCode project', () => {
-    it('should generate same structure as codeless', () => {
+  describe('custom-code-shaped bundle projects', () => {
+    it.each([ProjectType.customCode, ProjectType.rulesEngine])('should generate the codeless task structure for %s', (projectType) => {
       const codeless = generateTasksJson({
         projectType: ProjectType.logicApp,
         projectPackageType: ProjectPackageType.Bundle,
         hasFuncBinaries: true,
       });
-      const customCode = generateTasksJson({
-        projectType: ProjectType.customCode,
+      const generated = generateTasksJson({
+        projectType,
         projectPackageType: ProjectPackageType.Bundle,
         hasFuncBinaries: true,
       });
 
-      expect(customCode.tasks).toHaveLength(codeless.tasks.length);
-      expect(customCode.tasks[0].label).toBe('generateDebugSymbols');
-      expect(customCode.tasks[1].label).toBe('func: host start');
-      expect(customCode.tasks[1].group).toEqual({ kind: 'build', isDefault: true });
+      expect(generated.tasks).toHaveLength(codeless.tasks.length);
+      expect(generated.tasks[0].label).toBe('generateDebugSymbols');
+      expect(generated.tasks[1].label).toBe('func: host start');
+      expect(generated.tasks[1].group).toEqual({ kind: 'build', isDefault: true });
     });
   });
 

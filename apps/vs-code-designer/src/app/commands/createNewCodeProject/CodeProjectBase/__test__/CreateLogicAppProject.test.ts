@@ -17,8 +17,9 @@ import { createLogicAppVsCodeContents } from '../CreateLogicAppVSCodeContents';
 import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext, IProjectWizardContext } from '@microsoft/vscode-extension-logic-apps';
-import { hostFileName } from '../../../../../constants';
+import { customCodeDotNetVersionSettingKey, hostFileName } from '../../../../../constants';
 import * as assetUtils from '../../../../utils/assets';
+import { generateLocalSettingsJson } from '../../../../projectConsistency/fileGenerators';
 
 // Use real disk operations; resolve codeful templates from source rather than beside the compiled bundle.
 vi.mock('fs-extra', async (importOriginal) => {
@@ -116,14 +117,22 @@ describe('createLogicAppProject', () => {
     (updateWorkspaceFile as Mock).mockResolvedValue(undefined);
     (createLogicAppAndWorkflow as Mock).mockResolvedValue(undefined);
     (createLogicAppVsCodeContents as Mock).mockResolvedValue(undefined);
-    (createLocalConfigurationFiles as Mock).mockImplementation(async (_ctx, appPath) => {
+    (createLocalConfigurationFiles as Mock).mockImplementation(async (projectContext: IWebviewProjectContext, appPath) => {
       await fse.ensureDir(appPath);
-      if (!(await fse.pathExists(path.join(appPath, 'local.settings.json')))) {
-        await fse.writeJson(path.join(appPath, 'local.settings.json'), {
-          IsEncrypted: false,
-          Values: { AzureWebJobsStorage: 'UseDevelopmentStorage=true' },
-        });
-      }
+      const settingsPath = path.join(appPath, 'local.settings.json');
+      const existing = (await fse.pathExists(settingsPath)) ? await fse.readJson(settingsPath) : { IsEncrypted: false, Values: {} };
+      const customCodeVersion = generateLocalSettingsJson(appPath, {
+        projectType: projectContext.logicAppType,
+        customCodeTargetFramework: projectContext.targetFramework,
+      }).Values?.[customCodeDotNetVersionSettingKey];
+      await fse.writeJson(settingsPath, {
+        IsEncrypted: false,
+        Values: {
+          ...existing.Values,
+          AzureWebJobsStorage: 'UseDevelopmentStorage=true',
+          ...(customCodeVersion ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: customCodeVersion } : {}),
+        },
+      });
     });
     (createArtifactsFolder as Mock).mockResolvedValue(undefined);
     (createRulesFiles as Mock).mockResolvedValue(undefined);
@@ -541,7 +550,7 @@ describe('createLogicAppProject', () => {
       const rulesEngineOptions = {
         ...mockOptions,
         logicAppType: ProjectType.rulesEngine,
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       };
 
       const mockSetup = vi.fn().mockResolvedValue(undefined);
@@ -556,7 +565,7 @@ describe('createLogicAppProject', () => {
       expect(createRulesFiles).toHaveBeenCalledWith(
         expect.objectContaining({
           projectType: ProjectType.rulesEngine,
-          targetFramework: 'net8',
+          targetFramework: TargetFramework.NetFx,
         })
       );
     });
@@ -875,6 +884,10 @@ describe('createLogicAppProject - Integration Tests', () => {
 
     // Mock createLocalConfigurationFiles with a custom implementation that creates files without templates
     vi.mocked(createLocalConfigurationFiles).mockImplementation(async (ctx, logicAppPath) => {
+      const customCodeVersion = generateLocalSettingsJson(logicAppPath, {
+        projectType: ctx.logicAppType,
+        customCodeTargetFramework: ctx.targetFramework,
+      }).Values?.[customCodeDotNetVersionSettingKey];
       await fse.writeJson(path.join(logicAppPath, hostFileName), {
         version: '2.0',
         extensionBundle: {
@@ -892,6 +905,7 @@ describe('createLogicAppProject - Integration Tests', () => {
           WORKFLOWS_RESOURCE_GROUP_NAME: '',
           WORKFLOWS_LOCATION_NAME: '',
           WORKFLOWS_MANAGEMENT_BASE_URI: '',
+          ...(customCodeVersion ? { LOGIC_APPS_CUSTOMCODE_DOTNETVERSION: customCodeVersion } : {}),
         },
       });
       await fse.writeFile(
@@ -950,8 +964,8 @@ local.settings.json`
       [ProjectType.logicApp, undefined, 'net10.0'],
       [ProjectType.logicApp, 'net8', 'net10.0'],
       [ProjectType.logicApp, 'net10.0', 'net10.0'],
-      [ProjectType.rulesEngine, 'net10.0', undefined],
-      [ProjectType.rulesEngine, undefined, undefined],
+      [ProjectType.rulesEngine, 'net472', undefined],
+      [ProjectType.rulesEngine, undefined, 'net10.0'],
       [ProjectType.codeful, 'net10.0', 'net10.0'],
       [ProjectType.codeful, undefined, 'net10.0'],
     ])('adds project type=%s framework=%s with custom-code version=%s', async (logicAppType, targetFramework, version) => {
@@ -1589,7 +1603,7 @@ local.settings.json`
       expect(localSettings.Values.FUNCTIONS_WORKER_RUNTIME).toBe('node');
     });
 
-    it('should not write LOGIC_APPS_CUSTOMCODE_DOTNETVERSION for NetFx custom code projects', async () => {
+    it('should omit LOGIC_APPS_CUSTOMCODE_DOTNETVERSION for NetFx custom code projects', async () => {
       const localSettings = await runCreateLogicAppProject('net472');
 
       expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
@@ -1608,7 +1622,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Mock createRulesFiles to create just the rules folder
@@ -1635,7 +1649,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1664,7 +1678,7 @@ local.settings.json`
       expect(csContent).toContain('namespace Rules.Namespace');
       expect(csContent).toContain('class RulesFunction');
 
-      // rulesEngine projects must never receive the customCode-only setting, even with Net8.
+      // Rules Engine uses the .NET Framework worker and does not use this runtime setting.
       const localSettings = await fse.readJson(path.join(logicAppFolderPath, 'local.settings.json'));
       expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
     });
@@ -1680,7 +1694,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1720,7 +1734,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1762,7 +1776,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Use test-friendly version that uses correct template paths
@@ -1805,7 +1819,7 @@ local.settings.json`
         functionFolderName: 'Functions',
         functionName: 'RulesFunction',
         functionNamespace: 'Rules.Namespace',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       // Mock createRulesFiles to avoid template access issues
