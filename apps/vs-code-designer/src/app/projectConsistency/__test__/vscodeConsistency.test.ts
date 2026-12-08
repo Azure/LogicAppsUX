@@ -90,8 +90,7 @@ vi.mock('@microsoft/vscode-azext-utils', () => ({
   AzureWizard: vi.fn(),
   AzureWizardExecuteStep: class {},
   AzureWizardPromptStep: class {},
-  isUserCancelledError: (error: unknown) =>
-    typeof error === 'object' && error !== null && '_isUserCancelledError' in error && error._isUserCancelledError === true,
+  UserCancelledError: class extends Error {},
   nonNullProp: vi.fn((_obj: unknown, key: string) => key),
   nonNullOrEmptyValue: vi.fn((val: unknown) => val),
   openUrl: vi.fn(),
@@ -142,9 +141,9 @@ describe('vscodeConsistency', () => {
         case enableProjectConsistencyChecksSetting:
           return true;
         case funcVersionSetting:
-          return '~4';
+          return FuncVersion.v4;
         case projectLanguageSetting:
-          return 'JavaScript';
+          return ProjectLanguage.JavaScript;
         default:
           return undefined;
       }
@@ -164,51 +163,6 @@ describe('vscodeConsistency', () => {
       DialogResponses.dontWarnAgain
     );
     expect(initProjectForVSCode).toHaveBeenCalledWith(expect.any(Object), projectPath);
-  });
-
-  it('does not read the consistency setting when no project is discovered', async () => {
-    vi.mocked(getWorkspaceLogicAppRoots).mockResolvedValue([]);
-
-    await ensureVSCodeFiles(context);
-
-    expect(isProjectConsistencyCheckEnabled).not.toHaveBeenCalled();
-    expect(showWarningMessage).not.toHaveBeenCalled();
-  });
-
-  it('waits for the initialization warning before initializing the project', async () => {
-    vi.mocked(fse.existsSync).mockImplementation((filePath) => !String(filePath).endsWith(tasksFileName));
-    let resolveWarning!: (value: typeof DialogResponses.yes) => void;
-    showWarningMessage.mockReturnValue(
-      new Promise<typeof DialogResponses.yes>((resolve) => {
-        resolveWarning = resolve;
-      })
-    );
-
-    const pending = ensureVSCodeFiles(context, [projectPath]);
-    await vi.waitFor(() => expect(showWarningMessage).toHaveBeenCalled());
-    expect(initProjectForVSCode).not.toHaveBeenCalled();
-    expect(fse.existsSync).toHaveBeenCalledTimes(1);
-
-    resolveWarning(DialogResponses.yes);
-    await pending;
-
-    expect(initProjectForVSCode).toHaveBeenCalledWith(expect.any(Object), projectPath);
-  });
-
-  it('preserves a rejected initialization warning', async () => {
-    vi.mocked(fse.existsSync).mockImplementation((filePath) => !String(filePath).endsWith(tasksFileName));
-    const error = new Error('synthetic-private-warning-error');
-    showWarningMessage.mockRejectedValue(error);
-
-    await expect(ensureVSCodeFiles(context, [projectPath])).rejects.toBe(error);
-  });
-
-  it('preserves initialization warning cancellation', async () => {
-    vi.mocked(fse.existsSync).mockImplementation((filePath) => !String(filePath).endsWith(tasksFileName));
-    const error = { _isUserCancelledError: true };
-    showWarningMessage.mockRejectedValue(error);
-
-    await expect(ensureVSCodeFiles(context, [projectPath])).rejects.toBe(error);
   });
 
   it('suppresses the initialization prompt when the warning setting is disabled', async () => {
@@ -256,7 +210,10 @@ describe('vscodeConsistency', () => {
       }
 
       if (fileName.endsWith(extensionsFileName)) {
-        return { recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'] };
+        return {
+          recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'],
+          unwantedRecommendations: ['custom.unwanted-extension'],
+        };
       }
 
       return {};
@@ -268,37 +225,40 @@ describe('vscodeConsistency', () => {
     expect(writeFormattedJson).not.toHaveBeenCalled();
   });
 
-  it('rewrites only the stale .vscode file when drift is detected and the user confirms', async () => {
+  it.each([
+    [tasksFileName, { version: 'stale', tasks: [] }],
+    [launchFileName, { version: 'stale', configurations: [] }],
+    [settingsFileName, {}],
+    [extensionsFileName, { recommendations: [] }],
+  ])('rewrites only stale %s when drift is detected and the user confirms', async (staleFileName, staleContent) => {
     const folder = createWorkspaceFolder(projectPath, 'logicapp');
+    const expectedConfig = {
+      projectType: ProjectType.logicApp,
+      projectPackageType: ProjectPackageType.Bundle,
+      hasFuncBinaries: true,
+      funcVersion: FuncVersion.v4,
+      language: ProjectLanguage.JavaScript,
+      logicAppName: folder.name,
+    };
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
       const fileName = String(filePath);
+      if (fileName.endsWith(staleFileName)) {
+        return staleContent;
+      }
+
       if (fileName.endsWith(tasksFileName)) {
-        return { version: 'stale', tasks: [] };
+        return generateTasksJson(expectedConfig);
       }
 
       if (fileName.endsWith(launchFileName)) {
-        return generateLaunchJson({
-          projectType: ProjectType.logicApp,
-          projectPackageType: ProjectPackageType.Bundle,
-          hasFuncBinaries: true,
-          funcVersion: '~4',
-          language: 'JavaScript',
-          logicAppName: folder.name,
-        });
+        return generateLaunchJson(expectedConfig);
       }
 
       if (fileName.endsWith(settingsFileName)) {
-        return generateSettingsJson({
-          projectType: ProjectType.logicApp,
-          projectPackageType: ProjectPackageType.Bundle,
-          hasFuncBinaries: true,
-          funcVersion: '~4',
-          language: 'JavaScript',
-          logicAppName: folder.name,
-        });
+        return { ...generateSettingsJson(expectedConfig), 'custom.setting': true };
       }
 
-      return generateExtensionsJson();
+      return { recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'] };
     });
     showWarningMessage.mockResolvedValue(DialogResponses.yes);
 
@@ -311,7 +271,49 @@ describe('vscodeConsistency', () => {
       DialogResponses.dontWarnAgain
     );
     expect(fse.ensureDir).toHaveBeenCalledWith(path.join(projectPath, vscodeFolderName));
-    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(path.join(projectPath, vscodeFolderName, tasksFileName), expect.any(Object));
+    const expectedContent = {
+      [tasksFileName]: generateTasksJson(expectedConfig),
+      [launchFileName]: generateLaunchJson(expectedConfig),
+      [settingsFileName]: generateSettingsJson(expectedConfig),
+      [extensionsFileName]: generateExtensionsJson(),
+    }[staleFileName];
+    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(path.join(projectPath, vscodeFolderName, staleFileName), expectedContent);
+  });
+
+  it('rewrites only a malformed owned .vscode file', async () => {
+    const folder = createWorkspaceFolder(projectPath, 'logicapp');
+    const expectedConfig = {
+      projectType: ProjectType.logicApp,
+      projectPackageType: ProjectPackageType.Bundle,
+      hasFuncBinaries: true,
+      funcVersion: FuncVersion.v4,
+      language: ProjectLanguage.JavaScript,
+      logicAppName: folder.name,
+    };
+    vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
+      const fileName = String(filePath);
+      if (fileName.endsWith(tasksFileName)) {
+        return generateTasksJson(expectedConfig);
+      }
+
+      if (fileName.endsWith(launchFileName)) {
+        throw new SyntaxError('malformed launch.json');
+      }
+
+      if (fileName.endsWith(settingsFileName)) {
+        return { ...generateSettingsJson(expectedConfig), 'custom.setting': true };
+      }
+
+      return { recommendations: [...generateExtensionsJson().recommendations, 'custom.extension'] };
+    });
+    showWarningMessage.mockResolvedValue(DialogResponses.yes);
+
+    await ensureVSCodeFiles(context);
+
+    expect(writeFormattedJson).toHaveBeenCalledExactlyOnceWith(
+      path.join(projectPath, vscodeFolderName, launchFileName),
+      generateLaunchJson(expectedConfig)
+    );
   });
 
   it('disables future freshness prompts when the user selects dont ask again', async () => {

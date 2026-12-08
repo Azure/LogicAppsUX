@@ -130,7 +130,7 @@ Node version. The permanent upstream fix is expected to pin
 | Not required; removal accepted | E8 feed retries/deadline cleanup | Keep single-request/configured-timeout behavior and preserved error causes | Source-bound canonical full23 acceptance at source `41ceef4aa`, tree `38e0717840c42e2591abbf3fc81d272845039709`; all 23 original producing artifacts were attempt 1, with protected rollup verified |
 | Not required; removal accepted | E10 writer diagnostics | Keep direct string write/native copy; retain E9 and all functional/evidence gates | Exact source `71084a53d` and source-bound canonical full23 acceptance; both regeneration producers used attempt 2. Exact internal attribution is retired optional diagnostics; watcher events remain `unknown-writer` |
 | Not required; removal accepted | E11 task/debug diagnostics | Keep optional product observations and the unused adapter removed; preserve functional task/debug behavior | Exact source `27123d86c`, tree `4537729cc8`, and source-bound canonical full23 acceptance covered all 23 latest suite attempts and the protected rollup. Retained regeneration handling is a test-observer fallback, not replacement product task/debug instrumentation |
-| Observation candidate; not removed | E12 design-time/spawn diagnostics | Justify any minimal original-identity hook separately | Preserve race-safe birth/ownership proof; do not claim a watcher can reconstruct an already-exited leader |
+| Not required; removal accepted | E12 design-time/spawn diagnostics | Keep lifecycle ownership in the focused process controller; do not restore product-only diagnostic receipts | Merged #9771 removes the product diagnostic hook while retaining Linux process-group ownership, serialized replacement and restart validation |
 | Tooling versus unrelated churn | E14 scripts, mechanical source edits and lint-staged | Keep required build/test tooling; assess unrelated cleanup separately | No blanket runtime-necessity claim. E3's auth upgrade is not mechanical |
 | Already restored | Designer API timeout override | Keep original fixed product timeout; no new E2E product override | Historical restoration predates these removals; it is not a remaining product cleanup |
 
@@ -1813,10 +1813,10 @@ activation, logs, processes, listener identity and shutdown. A race-safe origina
 birth cannot always be reconstructed after a leader exits; a narrow approved
 birth hook or test-side spawn instrumentation may be needed.
 
-**Disposition:** Prefer test/recorder instrumentation, or explicitly separate a
-minimal observation contract. The current oracle's implementation does not make
-every current product hook inherently necessary. Do not attribute preexisting
-Windows/macOS cleanup semantics to newly added diagnostics.
+**Disposition:** Removed by merged #9771. The focused lifecycle controller now
+owns process birth, replacement, restart and cleanup without product diagnostic
+receipts. Test-side containment and lifecycle evidence remain responsible for
+acceptance; do not restore the retired hook merely to satisfy an older oracle.
 
 ### E13. Linux pending-startup design-time process-group shutdown
 

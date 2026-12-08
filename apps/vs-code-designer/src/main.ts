@@ -41,7 +41,7 @@ import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/
 import { startLogicAppsLanguageClient } from './app/languageServer/languageClient';
 import { runPostExtractStepsFromCache } from './app/utils/cloudToLocalUtils';
 import { codefulProjectsExist } from './app/utils/codeful';
-import { logicAppDebugConfigProvider } from './app/utils/debug';
+import { logicAppDebugConfigProvider, setDebugActivationReady } from './app/utils/debug';
 import { enableLocalManagedIdentityAuth } from './app/utils/managedIdentity';
 import { localize } from './localize';
 import { isDevContainerWorkspace } from './app/utils/devContainerUtils';
@@ -73,8 +73,6 @@ export async function activate(context: vscode.ExtensionContext) {
   initializeCustomExtensionContext();
   await updateLogicAppsContext();
 
-  vscode.debug.registerDebugConfigurationProvider('logicapp', logicAppDebugConfigProvider);
-
   ext.context = context;
   ext.extensionVersion = getExtensionVersion();
   ext.telemetryReporter = new TelemetryReporter(telemetryString);
@@ -87,6 +85,17 @@ export async function activate(context: vscode.ExtensionContext) {
   registerAzureUtilsExtensionVariables(ext);
   registerAppServiceExtensionVariables(ext);
 
+  let resolveDebugActivation!: () => void;
+  let rejectDebugActivation!: (reason?: unknown) => void;
+  const debugActivationReady = new Promise<void>((resolve, reject) => {
+    resolveDebugActivation = resolve;
+    rejectDebugActivation = reject;
+  });
+  debugActivationReady.catch(() => undefined);
+  setDebugActivationReady(debugActivationReady);
+  vscode.debug.registerDebugConfigurationProvider('logicapp', logicAppDebugConfigProvider);
+
+  let areDebugPrerequisitesReady = false;
   await callWithTelemetryAndErrorHandling(extensionCommand.activate, async (activateContext: IActionContext) => {
     activateContext.telemetry.properties.isActivationEvent = 'true';
 
@@ -189,6 +198,11 @@ export async function activate(context: vscode.ExtensionContext) {
     activateContext.telemetry.properties.lastStep = 'ensureBinaries';
     await ensureBinaries(activateContext, isDevContainer);
 
+    activateContext.telemetry.properties.lastStep = 'registerFuncHostTaskEvents';
+    registerFuncHostTaskEvents();
+    areDebugPrerequisitesReady = true;
+    resolveDebugActivation();
+
     // Start background processes (design-time func, codeful language server)
     activateContext.telemetry.properties.lastStep = 'startDesignTime';
     callWithTelemetryAndErrorHandling('activate.startDesignTime', async (actionContext: IActionContext) => {
@@ -224,9 +238,6 @@ export async function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(ext.outputChannel);
     context.subscriptions.push(ext.azureAccountTreeItem);
 
-    activateContext.telemetry.properties.lastStep = 'registerFuncHostTaskEvents';
-    registerFuncHostTaskEvents();
-
     ext.rgApi.registerApplicationResourceResolver(getAzExtResourceType(logicAppFilter)!, new LogicAppResolver());
     const azureResourcesApi = await getAzureResourcesExtensionApi(context, '2.0.0');
     ext.rgApiV2 = azureResourcesApi;
@@ -234,6 +245,12 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.registerUriHandler(new UriHandler());
 
     logExtensionSettings(activateContext);
+  }).finally(() => {
+    if (!areDebugPrerequisitesReady) {
+      rejectDebugActivation(
+        new Error(localize('debugPrerequisitesInitializationFailed', 'Logic Apps debug prerequisites failed to initialize.'))
+      );
+    }
   });
 }
 

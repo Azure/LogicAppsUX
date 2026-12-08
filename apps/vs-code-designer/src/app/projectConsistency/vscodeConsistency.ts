@@ -33,6 +33,7 @@ import { callWithTelemetryAndErrorHandling, DialogResponses, type IActionContext
 import { ProjectPackageType, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as fse from 'fs-extra';
 import * as path from 'path';
+import type { MessageItem } from 'vscode';
 import { getWorkspaceLogicAppRoots } from '../utils/workspace';
 
 /**
@@ -102,7 +103,12 @@ async function promptToInitializeProject(context: IActionContext, projectPath: s
     'Detected an Azure Logic App project "{0}" that may have been created outside of VS Code or is missing configuration files. Initialize for optimal use with VS Code?',
     projectPath
   );
-  const result = await context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
+  const result: MessageItem | undefined = await context.ui.showWarningMessage(
+    message,
+    {},
+    DialogResponses.yes,
+    DialogResponses.dontWarnAgain
+  );
 
   if (result === DialogResponses.yes) {
     await callWithTelemetryAndErrorHandling('ensureVSCodeFiles.initProjectForVSCode', async (actionContext: IActionContext) => {
@@ -162,7 +168,12 @@ async function promptToRegenerateVSCodeFiles(context: IActionContext, projectPat
     'Detected out of date .vscode configuration files for Logic App project "{0}". Regenerate to match current project settings?',
     projectPath
   );
-  const result = await context.ui.showWarningMessage(message, {}, DialogResponses.yes, DialogResponses.dontWarnAgain);
+  const result: MessageItem | undefined = await context.ui.showWarningMessage(
+    message,
+    {},
+    DialogResponses.yes,
+    DialogResponses.dontWarnAgain
+  );
 
   if (result === DialogResponses.yes) {
     config = config || (await getExpectedVSCodeConfigJson(projectPath));
@@ -184,7 +195,7 @@ async function promptToRegenerateVSCodeFiles(context: IActionContext, projectPat
   return true;
 }
 
-async function writeConfigIfInvalid(filePath: string, expected: unknown, isValid: (actual: unknown) => boolean): Promise<void> {
+async function writeConfigIfInvalid(filePath: string, expected: object, isValid: (actual: unknown) => boolean): Promise<void> {
   try {
     if (isValid(await fse.readJson(filePath))) {
       return;
@@ -192,6 +203,7 @@ async function writeConfigIfInvalid(filePath: string, expected: unknown, isValid
   } catch {
     // Missing or malformed files are regenerated below.
   }
+
   await writeFormattedJson(filePath, expected);
 }
 

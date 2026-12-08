@@ -368,11 +368,10 @@ test('scoped spawn project replacement stays unavailable and cannot repair the o
   assert.equal(result.receipts[1].state.nativeIdentityObserved, false);
 });
 
-test('owning spawn wires the lazy diagnostic once, without awaiting it or changing kill/startup/UI behavior', () => {
+test('owning spawn uses the lifecycle owner directly without product diagnostic hooks', () => {
   const owner = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessLifecycle.ts'), 'utf8');
-  assert.equal((owner.match(/observeSpawnIdentity\(designChildProcess,/g) || []).length, 1);
-  assert.match(owner, /designChildProcess = cp\.spawn\(command, args, options\);\s+observeSpawnIdentity\(designChildProcess,/);
-  assert.doesNotMatch(owner, /await observeSpawnIdentity/);
+  assert.equal((owner.match(/cp\.spawn\(command, args, options\)/g) || []).length, 1);
+  assert.doesNotMatch(owner, /observeSpawnIdentity|designTimeDiagnostics/);
 });
 
 test('design-time admission fails closed without diagnostic IO for every incomplete native tuple', (t) => {

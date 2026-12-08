@@ -7,6 +7,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { ViewColumn, window } from 'vscode';
 import { ext } from '../../../../extensionVariables';
 import DataMapperExt, { getDataMapPanelKey } from '../DataMapperExt';
+import { DesignTimeStartCancelledError } from '../../../utils/codeless/designTimeProcessController';
 
 const mocks = vi.hoisted(() => {
   const dataMapperPanelConstructor = vi.fn(function (panel: any, dataMapName: string, panelKey: string, projectPath: string) {
@@ -35,7 +36,8 @@ vi.mock('../FxWorkflowRuntime', () => ({
 }));
 
 vi.mock('../../../../localize', () => ({
-  localize: (_key: string, defaultMessage: string) => defaultMessage,
+  localize: (_key: string, defaultMessage: string, ...args: unknown[]) =>
+    args.reduce((message, value, index) => message.replace(`{${index}}`, String(value)), defaultMessage),
 }));
 
 interface MockWebviewPanel {
@@ -130,5 +132,57 @@ describe('DataMapperExt panel identity', () => {
 
     expect(ext.dataMapPanelManagers[getDataMapPanelKey(firstProjectPath, dataMapName)].mapDefinitionData).toBe(firstMapDefinitionData);
     expect(ext.dataMapPanelManagers[getDataMapPanelKey(secondProjectPath, dataMapName)].mapDefinitionData).toBe(secondMapDefinitionData);
+  });
+
+  it('does not open a panel when backend startup fails', async () => {
+    mocks.startBackendRuntime.mockRejectedValueOnce(new Error('startup failed'));
+
+    await DataMapperExt.openDataMapperPanel(context, '/projects/alpha', 'orders');
+
+    expect(window.showErrorMessage).toHaveBeenCalledWith('Backend runtime failed to start. Error: "startup failed".');
+    expect(window.createWebviewPanel).not.toHaveBeenCalled();
+    expect(mocks.dataMapperPanelConstructor).not.toHaveBeenCalled();
+  });
+
+  it('does not report explicit startup cancellation as an error', async () => {
+    mocks.startBackendRuntime.mockRejectedValueOnce(new DesignTimeStartCancelledError());
+
+    await DataMapperExt.openDataMapperPanel(context, '/projects/alpha', 'orders');
+
+    expect(window.showErrorMessage).not.toHaveBeenCalled();
+    expect(window.createWebviewPanel).not.toHaveBeenCalled();
+  });
+
+  it('prompts for and validates a new map name', async () => {
+    vi.mocked(context.ui.showInputBox).mockImplementation(async (options) => {
+      expect(await options?.validateInput?.('')).toBe('Data Map name cannot be empty');
+      expect(await options?.validateInput?.('1invalid')).toContain('must start with a letter');
+      expect(await options?.validateInput?.('valid-map')).toBeUndefined();
+      return 'prompted-map';
+    });
+
+    await DataMapperExt.openDataMapperPanel(context, '/projects/alpha');
+
+    expect(ext.dataMapPanelManagers[getDataMapPanelKey('/projects/alpha', 'prompted-map')]).toBeDefined();
+  });
+
+  it('loads nested map definitions', () => {
+    const mapDefinition = DataMapperExt.loadMapDefinition(
+      '$sourceSchema: source.xsd\n$targetSchema: target.xsd\nnested:\n  - value: mapped',
+      ext
+    );
+
+    expect(mapDefinition).toMatchObject({
+      $sourceSchema: 'source.xsd',
+      $targetSchema: 'target.xsd',
+      nested: [{ value: 'mapped' }],
+    });
+  });
+
+  it('reports malformed map definitions', () => {
+    const showError = vi.fn();
+
+    expect(DataMapperExt.loadMapDefinition('[unclosed', { showError })).toEqual({});
+    expect(showError).toHaveBeenCalledWith('Exception while parsing LML file!', expect.objectContaining({ modal: true }));
   });
 });
