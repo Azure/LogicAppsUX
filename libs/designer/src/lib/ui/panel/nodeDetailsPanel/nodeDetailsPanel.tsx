@@ -19,7 +19,8 @@ import { CommentMenuItem } from '../../menuItems/commentMenuItem';
 import { DeleteMenuItem } from '../../menuItems/deleteMenuItem';
 import { PinMenuItem } from '../../menuItems/pinMenuItem';
 import { usePanelNodeData } from './usePanelNodeData';
-import { getChildWorkflowIdFromInputs, useChildWorkflowRunName } from './useChildWorkflowRunName';
+import { getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { useChildWorkflowRunName } from './useChildWorkflowRunName';
 import type { CommonPanelProps, PageActionTelemetryData } from '@microsoft/designer-ui';
 import { PanelContainer, PanelScope } from '@microsoft/designer-ui';
 import { equals, getRecordEntry, HostService, isNullOrUndefined, SUBGRAPH_TYPES, WorkflowService } from '@microsoft/logic-apps-shared';
@@ -189,11 +190,12 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
     isResizeable,
   };
 
-  const runName = useChildWorkflowRunName(selectedNode, equals(nodeType, constants.NODE.TYPE.WORKFLOW));
+  const isWorkflowNode = equals(nodeType, constants.NODE.TYPE.WORKFLOW);
+  const runName = useChildWorkflowRunName(selectedNode, isWorkflowNode);
 
   const canShowLogicAppRun = useMemo(() => {
-    return equals(nodeType, constants.NODE.TYPE.WORKFLOW) && !!runName && !!HostService() && !!HostService()?.openMonitorView;
-  }, [nodeType, runName]);
+    return isWorkflowNode && !!runName && !!HostService() && !!HostService()?.openMonitorView;
+  }, [isWorkflowNode, runName]);
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(runData?.inputs);

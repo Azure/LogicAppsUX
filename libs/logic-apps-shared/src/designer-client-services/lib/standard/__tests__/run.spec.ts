@@ -331,6 +331,14 @@ describe('StandardRunService', () => {
       expect(result?.name).toBe('child-run');
     });
 
+    it('should return the single matching run when no start-time bound is given', async () => {
+      vi.mocked(mockHttpClient.get).mockResolvedValue({ value: [makeRun('child-run', '2026-12-08T17:30:00.000Z')] });
+
+      const result = await runService.findChildWorkflowRun('child', 'tracking-id');
+
+      expect(result?.name).toBe('child-run');
+    });
+
     it.each([
       ['no runs match', { value: [] }],
       ['several runs match', { value: [makeRun('a', '2026-12-08T17:35:08.000Z'), makeRun('b', '2026-12-08T17:35:09.000Z')] }],

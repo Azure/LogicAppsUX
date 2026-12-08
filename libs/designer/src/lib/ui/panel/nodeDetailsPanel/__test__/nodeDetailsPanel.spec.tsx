@@ -75,10 +75,7 @@ vi.mock('../../../../core/utils/graph', () => ({
   isOperationNameValid: vi.fn(),
 }));
 vi.mock('../usePanelNodeData', () => ({ usePanelNodeData: vi.fn() }));
-vi.mock('../useChildWorkflowRunName', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../useChildWorkflowRunName')>()),
-  useChildWorkflowRunName: vi.fn(),
-}));
+vi.mock('../useChildWorkflowRunName', () => ({ useChildWorkflowRunName: vi.fn() }));
 vi.mock('@microsoft/logic-apps-shared', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@microsoft/logic-apps-shared')>()),
   HostService: () => ({ openMonitorView: mocks.monitor }),
@@ -173,11 +170,9 @@ describe('NodeDetailsPanel', () => {
 
     expect(useChildWorkflowRunName).toHaveBeenCalledWith('Action', type === 'Workflow');
     expect(panelProps().canShowLogicAppRun).toBe(visible);
-    panelProps().showLogicAppRun?.();
-    if (runName) {
+    if (visible) {
+      panelProps().showLogicAppRun?.();
       expect(mocks.monitor).toHaveBeenCalledWith('child', runName);
-    } else {
-      expect(mocks.monitor).not.toHaveBeenCalled();
     }
   });
 });

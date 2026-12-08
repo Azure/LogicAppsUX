@@ -198,11 +198,12 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   // before ManifestOutputsBinder drops properties not in the operation manifest schema.
   const { data: rawInputsOutputs } = useRawInputsOutputs(selectedNode);
 
-  const runName = useChildWorkflowRunName(selectedNode, rawInputsOutputs, equals(nodeType, constants.NODE.TYPE.WORKFLOW));
+  const isWorkflowNode = equals(nodeType, constants.NODE.TYPE.WORKFLOW);
+  const runName = useChildWorkflowRunName(selectedNode, rawInputsOutputs, isWorkflowNode);
 
   const canShowLogicAppRun = useMemo(() => {
-    return equals(nodeType, constants.NODE.TYPE.WORKFLOW) && !!runName && !!HostService() && !!HostService()?.openMonitorView;
-  }, [nodeType, runName]);
+    return isWorkflowNode && !!runName && !!HostService() && !!HostService()?.openMonitorView;
+  }, [isWorkflowNode, runName]);
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(rawInputsOutputs?.inputs);

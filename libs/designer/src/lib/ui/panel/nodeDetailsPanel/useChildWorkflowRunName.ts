@@ -1,27 +1,9 @@
 import constants from '../../../common/constants';
 import { useRunData } from '../../../core/state/workflow/workflowSelectors';
-import { equals, getObjectPropertyValue, isNullOrEmpty, RunService } from '@microsoft/logic-apps-shared';
+import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { equals, RunService } from '@microsoft/logic-apps-shared';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
-
-/** Extracts the child run ID from the bound outputs of a Workflow action. */
-export const getChildRunNameFromOutputs = (outputs: any): string | undefined => {
-  if (!isNullOrEmpty(outputs)) {
-    return getObjectPropertyValue(outputs, ['headers', 'value', 'x-ms-workflow-run-id']);
-  }
-  return undefined;
-};
-
-/** Extracts the child workflow ID from the bound inputs of a Workflow action. */
-export const getChildWorkflowIdFromInputs = (childWorkflowInputs: any): string | undefined => {
-  if (!isNullOrEmpty(childWorkflowInputs)) {
-    const workflow = getObjectPropertyValue(childWorkflowInputs, ['host.workflow.id']);
-    if (!isNullOrEmpty(workflow)) {
-      return workflow.value;
-    }
-  }
-  return undefined;
-};
 
 /**
  * Resolves the child run name for a Workflow action.
@@ -29,9 +11,7 @@ export const getChildWorkflowIdFromInputs = (childWorkflowInputs: any): string |
  * action is Running the child run is looked up by the action's client tracking ID instead.
  */
 export const useChildWorkflowRunName = (nodeId: string, enabled: boolean): string | undefined => {
-  const runData = useRunData(nodeId) as
-    | { status?: string; startTime?: string; correlation?: { clientTrackingId?: string }; inputs?: any; outputs?: any }
-    | undefined;
+  const runData = useRunData(nodeId);
 
   const headerRunName = useMemo(() => getChildRunNameFromOutputs(runData?.outputs), [runData?.outputs]);
   const childWorkflowId = useMemo(() => getChildWorkflowIdFromInputs(runData?.inputs), [runData?.inputs]);
@@ -50,5 +30,8 @@ export const useChildWorkflowRunName = (nodeId: string, enabled: boolean): strin
     { enabled: shouldLookup, refetchOnWindowFocus: false, retry: false }
   );
 
-  return headerRunName ?? (shouldLookup ? (runningChildRunName ?? undefined) : undefined);
+  if (headerRunName) {
+    return headerRunName;
+  }
+  return shouldLookup ? (runningChildRunName ?? undefined) : undefined;
 };

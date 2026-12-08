@@ -16,7 +16,7 @@ export const useChildWorkflowRunName = (
   rawInputsOutputs: RawInputsOutputs | undefined,
   enabled: boolean
 ): string | undefined => {
-  const runData = useRunData(nodeId) as { status?: string; startTime?: string; correlation?: { clientTrackingId?: string } } | undefined;
+  const runData = useRunData(nodeId);
 
   const headerRunName = useMemo(() => getChildRunNameFromOutputs(rawInputsOutputs?.outputs), [rawInputsOutputs?.outputs]);
   const childWorkflowId = useMemo(() => getChildWorkflowIdFromInputs(rawInputsOutputs?.inputs), [rawInputsOutputs?.inputs]);
@@ -35,5 +35,8 @@ export const useChildWorkflowRunName = (
     { enabled: shouldLookup, refetchOnWindowFocus: false, retry: false }
   );
 
-  return headerRunName ?? (shouldLookup ? (runningChildRunName ?? undefined) : undefined);
+  if (headerRunName) {
+    return headerRunName;
+  }
+  return shouldLookup ? (runningChildRunName ?? undefined) : undefined;
 };
