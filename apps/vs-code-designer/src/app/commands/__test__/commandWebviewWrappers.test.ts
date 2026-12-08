@@ -8,9 +8,7 @@ import { getWorkspaceRoot } from '../../utils/workspace';
 import { getEligibleLogicAppFoldersForCustomCode } from '../../utils/customCodeUtils';
 import { tryGetLogicAppProjectRoot } from '../../utils/verifyIsProject';
 import { cloudToLocal } from '../cloudToLocal/cloudToLocal';
-import { ensureWorkspace } from '../ensureWorkspace';
-import { createLogicAppWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
-import { createLogicAppProject } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppProjects';
+import { addProjectsToWorkspace, createLogicAppWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
 import { createProject } from '../createProject/createProject';
 import { createLogicAppWorkflow } from '../createWorkflow/createLogicAppWorkflow';
 import { createWorkflow } from '../createWorkflow/createWorkflow';
@@ -39,15 +37,8 @@ vi.mock('../shared/workspaceWebviewCommandHandler', () => ({
 }));
 
 vi.mock('../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace', () => ({
+  addProjectsToWorkspace: vi.fn(),
   createLogicAppWorkspace: vi.fn(),
-}));
-
-vi.mock('../createNewCodeProject/CodeProjectBase/CreateLogicAppProjects', () => ({
-  createLogicAppProject: vi.fn(),
-}));
-
-vi.mock('../ensureWorkspace', () => ({
-  ensureWorkspace: vi.fn(),
 }));
 
 vi.mock('../createWorkflow/createLogicAppWorkflow', () => ({
@@ -83,7 +74,7 @@ describe('workspace webview command wrappers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (vscode.workspace as any).workspaceFile = undefined;
-    (vscode.workspace.fs.readFile as Mock).mockReset();
+    (vscode.workspace as any).workspaceFolders = undefined;
     (getWorkspaceRoot as Mock).mockResolvedValue(workspaceRoot);
     (tryGetLogicAppProjectRoot as Mock).mockResolvedValue(logicAppRoot);
     (hasCodefulWorkflowSetting as Mock).mockResolvedValue(false);
@@ -95,7 +86,7 @@ describe('workspace webview command wrappers', () => {
 
     const config = getLastWebviewConfig();
     expect(config).toMatchObject({
-      panelName: 'Create workspace',
+      panelName: 'Create Logic Apps Workspace',
       panelGroupKey: ext.webViewKey.createWorkspace,
       projectName: ProjectName.createWorkspace,
       createCommand: ExtensionCommand.createWorkspace,
@@ -130,76 +121,50 @@ describe('workspace webview command wrappers', () => {
   });
 
   it('createProject opens the project webview when a workspace is present', async () => {
-    const workspaceFile = { fsPath: path.join(workspaceRoot, 'MyWorkspace.code-workspace') };
-    const workspaceFileJson = { folders: [{ path: './LogicApp' }] };
-    const eligiblePaths = [path.join(workspaceRoot, 'LogicApp')];
+    const workspaceFile = { scheme: 'file', fsPath: path.join(workspaceRoot, 'MyWorkspace.code-workspace') };
     (vscode.workspace as any).workspaceFile = workspaceFile;
-    (vscode.workspace.fs.readFile as Mock).mockResolvedValue(Buffer.from(JSON.stringify(workspaceFileJson)));
-    (vscode.workspace.fs.readDirectory as Mock).mockResolvedValue([
-      ['LogicApp', 'directory'],
-      ['CSharpProject', 'directory'],
-      ['MyWorkspace.code-workspace', 'file'],
-    ]);
-    (getEligibleLogicAppFoldersForCustomCode as Mock).mockResolvedValue(eligiblePaths);
+    (getEligibleLogicAppFoldersForCustomCode as Mock).mockResolvedValue([logicAppRoot]);
 
     await createProject(context);
 
     const config = getLastWebviewConfig();
     expect(config).toMatchObject({
-      panelName: 'Create project',
+      panelName: 'Add new project',
       panelGroupKey: ext.webViewKey.createLogicApp,
-      projectName: ProjectName.createLogicApp,
-      createCommand: ExtensionCommand.createLogicApp,
+      projectName: ProjectName.createWorkspace,
+      createCommand: ExtensionCommand.createWorkspace,
     });
-    const expectedLogicAppPath = path.join(workspaceRoot, 'LogicApp');
-    expect(config.extraInitializeData).toEqual({
-      workspaceFileJson,
-      logicAppsWithoutCustomCode: [{ label: 'LogicApp', description: expectedLogicAppPath, data: expectedLogicAppPath }],
-      existingFolders: ['LogicApp', 'CSharpProject'],
+    expect(config.extraInitializeData).toMatchObject({
+      currentWorkspace: true,
       workspaceRootFolder: workspaceRoot,
+      hasExistingLogicApp: true,
     });
-    expect(config.dialogOptions?.workspace).toMatchObject({
-      canSelectMany: false,
-      openLabel: 'Select workspace parent folder',
-      canSelectFiles: false,
-      canSelectFolders: true,
-    });
-
-    const data = { logicAppName: 'Orders' };
+    const data = { selectedProjects: { logicApp: false, customCode: true } };
     await config.createHandler(data);
 
-    expect(createLogicAppProject).toHaveBeenCalledWith(expect.any(Object), data, path.dirname(workspaceFile.fsPath));
+    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.any(Object), data, workspaceRoot, workspaceFile, logicAppRoot);
   });
 
-  it('getExistingFoldersOnDisk filters out non-directory entries using FileType mock', async () => {
-    const workspaceFile = { fsPath: path.join(workspaceRoot, 'MyWorkspace.code-workspace') };
-    const workspaceFileJson = { folders: [{ path: './LogicApp' }] };
-    (vscode.workspace as any).workspaceFile = workspaceFile;
-    (vscode.workspace.fs.readFile as Mock).mockResolvedValue(Buffer.from(JSON.stringify(workspaceFileJson)));
-    (vscode.workspace.fs.readDirectory as Mock).mockResolvedValue([
-      ['LogicApp', 'directory'],
-      ['notes.txt', 'file'],
-      ['SomeLink', 'symlink'],
-      ['AnotherProject', 'directory'],
-      ['UnknownEntry', ''],
-    ]);
+  it('createProject targets the open local folder when there is no workspace file', async () => {
+    (vscode.workspace as any).workspaceFolders = [{ uri: { scheme: 'file', fsPath: workspaceRoot } }];
 
     await createProject(context);
 
     const config = getLastWebviewConfig();
-    expect(config.extraInitializeData).toEqual({
-      workspaceFileJson,
-      logicAppsWithoutCustomCode: [],
-      existingFolders: ['LogicApp', 'AnotherProject'],
-      workspaceRootFolder: workspaceRoot,
-    });
+    expect(config.extraInitializeData).toMatchObject({ currentWorkspace: true, workspaceRootFolder: workspaceRoot });
+    const data = { selectedProjects: { logicApp: true, customCode: false } };
+    await config.createHandler(data);
+    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.any(Object), data, workspaceRoot, undefined, undefined);
   });
 
-  it('createProject falls back to ensureWorkspace when no workspace file is open', async () => {
+  it('createProject opens the workspace wizard when neither a file nor a folder is open', async () => {
     await createProject(context);
 
-    expect(ensureWorkspace).toHaveBeenCalledWith(expect.any(Object));
-    expect(createWorkspaceWebviewCommandHandler).not.toHaveBeenCalled();
+    expect(getLastWebviewConfig()).toMatchObject({
+      panelGroupKey: ext.webViewKey.createWorkspace,
+      projectName: ProjectName.createWorkspace,
+      createCommand: ExtensionCommand.createWorkspace,
+    });
   });
 
   it('createWorkflow passes codeful metadata and wires createLogicAppWorkflow', async () => {

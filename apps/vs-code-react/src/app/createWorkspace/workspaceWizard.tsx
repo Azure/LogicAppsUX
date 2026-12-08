@@ -73,7 +73,7 @@ export const WorkspaceWizard = () => {
     targetFramework: TargetFramework.Net10,
     functionFolderName: state.functionFolderName || 'custom-code',
     functionNamespace: state.functionNamespace || 'Contoso.Functions',
-    functionName: state.functionName || 'Run',
+    functionName: state.functionName || 'GetWeather',
   });
   const projectKeys: ProjectKey[] = projectCreationMode === 'customCode' ? ['customCode', 'logicApp'] : ['logicApp', 'customCode'];
   const isRulesEngine = form.customCodeType === ProjectType.rulesEngine;
@@ -194,6 +194,7 @@ export const WorkspaceWizard = () => {
     functionName:
       isCsharpIdentifier(form.functionName) &&
       form.functionName.toLowerCase() !== 'program' &&
+      (isRulesEngine || form.functionName !== 'Run') &&
       !(form.customCodeType === ProjectType.rulesEngine && form.functionName.toLowerCase() === 'contosopurchase')
         ? undefined
         : text.INVALID_IDENTIFIER,
@@ -452,8 +453,8 @@ export const WorkspaceWizard = () => {
                           setSelected((previous) => ({
                             ...previous,
                             [key]: checked,
-                            ...(!currentWorkspace && key === 'customCode' && checked ? { logicApp: true } : {}),
-                            ...(!currentWorkspace && key === 'logicApp' && !checked ? { customCode: false } : {}),
+                            ...(!state.hasExistingLogicApp && key === 'customCode' && checked ? { logicApp: true } : {}),
+                            ...(!state.hasExistingLogicApp && key === 'logicApp' && !checked ? { customCode: false } : {}),
                           }));
                         }}
                       />

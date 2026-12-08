@@ -168,6 +168,15 @@ describe('CreateWorkspace', () => {
   });
 
   describe('real wizard controls', () => {
+    it('uses a non-colliding default and allows only Custom Code when an existing host is available', () => {
+      renderWithStore({ currentWorkspace: true, hasExistingLogicApp: true, functionName: '' });
+      selectProjects(['Custom Code']);
+      nextWizardStep('Custom Code');
+      expect(screen.getByRole('textbox', { name: /^Function name$/i })).toHaveValue('GetWeather');
+      nextWizardStep('Review');
+      expect(screen.queryByRole('region', { name: 'Logic App' })).not.toBeInTheDocument();
+    });
+
     it('shows workspace guidance without focusing the heading on initial load', () => {
       renderWithStore();
 
@@ -391,6 +400,7 @@ describe('CreateWorkspace', () => {
     it.each([
       ['Custom Code', 'Custom Code', /^Function name$/i, 'class', 'Enter a valid C# identifier.'],
       ['Custom Code', 'Custom Code', /^Function name$/i, 'Program', 'Enter a valid C# identifier.'],
+      ['Custom Code', 'Custom Code', /^Function name$/i, 'Run', 'Enter a valid C# identifier.'],
       ['Custom Code', 'Custom Code', /^Function namespace/i, 'Contoso.class', 'Enter a valid C# namespace, such as Contoso.Orders.'],
       ['Logic App', 'Codeful', /^Logic App project name/i, 'Contoso.class', 'Enter a valid C# namespace, such as Contoso.Orders.'],
       ['Logic App', 'Codeful', /^Workflow name/i, 'Program', 'Enter a valid C# identifier.'],

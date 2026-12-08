@@ -362,6 +362,9 @@ const validateSelectedProjects = async (
     if (!isCsharpIdentifier(options.functionName) || options.functionName.toLowerCase() === 'program') {
       throw new Error('functionName must be a C# identifier other than Program.');
     }
+    if (normalized.customCodeType === ProjectType.customCode && options.functionName === 'Run') {
+      throw new Error('functionName must not be Run because it collides with the generated Run method.');
+    }
     if (!isCsharpNamespace(options.functionNamespace)) {
       throw new Error('functionNamespace must be a valid C# namespace.');
     }
@@ -409,12 +412,15 @@ export async function addProjectsToWorkspace(
 ): Promise<void> {
   const assertCurrentWorkspace = () => {
     const activeFile = vscode.workspace.workspaceFile;
-    const activeRoot = activeFile ? path.dirname(activeFile.fsPath) : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const activeRoot = activeFile?.scheme === 'file' ? path.dirname(activeFile.fsPath) : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (activeFile?.toString() !== workspaceFile?.toString() || activeRoot !== workspaceRoot) {
       throw new Error('The current workspace changed. Reopen Add new project.');
     }
   };
   assertCurrentWorkspace();
+  if (options.selectedProjects?.customCode && !options.selectedProjects.logicApp && !existingLogicAppPath) {
+    throw new Error('Select an existing Logic App for the custom code project.');
+  }
   await createSelectedProjectsWorkspace(
     context,
     {
@@ -496,17 +502,14 @@ const createSelectedProjectsWorkspace = async (
       await writeSelectedProjectsWorkspaceFile(normalized);
     }
     const logicAppFolderPath = path.join(workspaceFolder, normalized.logicAppFolderName);
+    const logicAppHostPath =
+      currentWorkspace?.existingLogicAppPath ?? (normalized.selectedProjects.logicApp ? logicAppFolderPath : undefined);
     const functionContext = {
       ...context,
       workspacePath: workspaceFolder,
-      projectPath:
-        currentWorkspace?.existingLogicAppPath ??
-        (normalized.selectedProjects.logicApp ? logicAppFolderPath : path.join(workspaceFolder, normalized.functionFolderName)),
-      logicAppName: currentWorkspace?.existingLogicAppPath
-        ? path.relative(workspaceFolder, currentWorkspace.existingLogicAppPath) || '.'
-        : normalized.selectedProjects.logicApp
-          ? normalized.logicAppFolderName
-          : normalized.functionFolderName,
+      projectPath: logicAppHostPath ?? path.join(workspaceFolder, normalized.functionFolderName),
+      logicAppHostPath,
+      logicAppName: normalized.selectedProjects.logicApp ? normalized.logicAppFolderName : normalized.functionFolderName,
       projectType: normalized.customCodeType,
       functionFolderName: normalized.functionFolderName,
       functionAppName: normalized.functionName,
@@ -547,8 +550,8 @@ const createSelectedProjectsWorkspace = async (
 
     if (currentWorkspace) {
       currentWorkspace.assertCurrentWorkspace();
+      // VS Code promotes an open folder to a multi-root workspace and migrates its window settings.
       if (
-        vscode.workspace.workspaceFile &&
         !vscode.workspace.updateWorkspaceFolders(
           vscode.workspace.workspaceFolders?.length ?? 0,
           0,

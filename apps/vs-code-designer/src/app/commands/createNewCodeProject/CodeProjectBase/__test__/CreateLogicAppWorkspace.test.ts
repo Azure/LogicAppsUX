@@ -990,6 +990,7 @@ describe('createLogicAppWorkspace', () => {
       [{ functionFolderName: 'custom.' }, 'functionFolderName'],
       [{ functionName: 'class' }, 'C# identifier'],
       [{ functionName: 'Program' }, 'C# identifier'],
+      [{ functionName: 'Run' }, 'collides with the generated Run method'],
       [{ functionNamespace: 'Contoso.class' }, 'C# namespace'],
       [{ customCodeType: 'functions' }, 'customCode or rulesEngine'],
       [{ targetFramework: 'net9.0' }, 'targetFramework'],

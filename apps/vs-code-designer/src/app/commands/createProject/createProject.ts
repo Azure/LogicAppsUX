@@ -12,7 +12,6 @@ import { createWorkspaceWebviewCommandHandler } from '../shared/workspaceWebview
 import * as vscode from 'vscode';
 import path from 'path';
 import { addProjectsToWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
-import { getWorkspaceLogicAppRoots } from '../../utils/workspace';
 import { getEligibleLogicAppFoldersForCustomCode } from '../../utils/customCodeUtils';
 
 export async function createProject(_context: IActionContext, projectCreationMode?: ProjectCreationMode): Promise<void> {
@@ -22,11 +21,11 @@ export async function createProject(_context: IActionContext, projectCreationMod
     await createWorkspace(_context, projectCreationMode);
     return;
   }
-  if ((workspaceFile && workspaceFile.scheme !== 'file') || (!workspaceFile && folder.scheme !== 'file')) {
-    throw new Error('Add new project requires a saved local workspace or an open local folder.');
+  if (workspaceFile?.scheme !== 'file' && ((workspaceFile && workspaceFile.scheme !== 'untitled') || folder?.scheme !== 'file')) {
+    throw new Error('Add new project requires a local workspace or an open local folder.');
   }
-  const workspaceRootFolder = workspaceFile ? path.dirname(workspaceFile.fsPath) : folder.fsPath;
-  const hasExistingLogicApp = projectCreationMode === 'customCode' && (await getWorkspaceLogicAppRoots()).length > 0;
+  const workspaceRootFolder = workspaceFile?.scheme === 'file' ? path.dirname(workspaceFile.fsPath) : folder.fsPath;
+  const hasExistingLogicApp = projectCreationMode !== 'logicApp' && (await getEligibleLogicAppFoldersForCustomCode()).length > 0;
 
   await createWorkspaceWebviewCommandHandler({
     panelName: projectCreationMode ? projectCreationTitles[projectCreationMode] : localize('addNewProject', 'Add new project'),
@@ -37,7 +36,7 @@ export async function createProject(_context: IActionContext, projectCreationMod
       await callWithTelemetryAndErrorHandling(ExtensionCommand.createWorkspace, async (actionContext: IActionContext) => {
         actionContext.errorHandling.rethrow = true;
         let existingLogicAppPath: string | undefined;
-        if (projectCreationMode === 'customCode' && !data.selectedProjects?.logicApp) {
+        if (data.selectedProjects?.customCode && !data.selectedProjects.logicApp) {
           const eligiblePaths = [...new Set(await getEligibleLogicAppFoldersForCustomCode())];
           if (!eligiblePaths.length) {
             throw new Error(

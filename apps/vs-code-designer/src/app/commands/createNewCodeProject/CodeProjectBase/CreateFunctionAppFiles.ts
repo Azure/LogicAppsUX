@@ -25,8 +25,8 @@ export class CreateFunctionAppFiles {
    * Sets up an Azure Function project by creating all necessary files.
    * @param context The project wizard context.
    */
-  public async setup(context: IProjectWizardContext): Promise<void> {
-    const { functionAppName, functionAppNamespace: namespace, targetFramework, projectType } = context;
+  public async setup(context: IProjectWizardContext & { logicAppHostPath?: string }): Promise<void> {
+    const { functionAppName, functionAppNamespace: namespace, targetFramework, projectType, logicAppHostPath } = context;
     const logicAppName = context.logicAppName || 'LogicApp';
     const functionFolderPath = path.join(context.workspacePath, context.functionFolderName);
     const assetsPath = getAssetsRoot();
@@ -38,7 +38,7 @@ export class CreateFunctionAppFiles {
       await createRulesFiles(assetsPath, functionFolderPath);
     }
 
-    await createCsprojFile(assetsPath, functionFolderPath, functionAppName, logicAppName, projectType, targetFramework);
+    await createCsprojFile(assetsPath, functionFolderPath, functionAppName, logicAppName, projectType, targetFramework, logicAppHostPath);
     await this.createVscodeConfigFiles(functionFolderPath, targetFramework);
   }
 
