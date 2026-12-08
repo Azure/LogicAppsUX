@@ -476,16 +476,19 @@ describe('ui/createConnection', () => {
 
     const isCreateDisabled = () => findCreateButton(renderer.getRenderOutput()).props.disabled;
 
-    it('keeps Create disabled until client ID, client secret and tenant are filled in, even though they are not marked required', () => {
+    it('marks client ID, client secret and tenant as required even though the connector marks them optional', () => {
       renderServicePrincipalForm();
-      expect(getParameter('token:clientId')).toBeDefined();
+      for (const key of ['token:clientId', 'token:clientSecret', 'token:TenantId']) {
+        expect(getParameter(key).props.parameter.uiDefinition.constraints.required).toBe('true');
+      }
+    });
+
+    it('keeps Create disabled until client ID, client secret and tenant are filled in', () => {
+      renderServicePrincipalForm();
       expect(isCreateDisabled()).toBe(true);
 
       getParameter('token:clientId').props.setValue('client-id');
       getParameter('token:TenantId').props.setValue('tenant-id');
-      expect(isCreateDisabled()).toBe(true);
-
-      getParameter('token:clientSecret').props.setValue('   ');
       expect(isCreateDisabled()).toBe(true);
 
       getParameter('token:clientSecret').props.setValue('client-secret');

@@ -397,9 +397,9 @@ export const CreateConnectionInternal = (props: {
   );
 };
 
-export function getServicePrincipalConnectionError(connection: Connection, parameterValues: Record<string, any>): string | undefined {
+function getServicePrincipalConnectionError(connection: Connection, parameterValues: Record<string, any>): string | undefined {
   const { TOKEN_GRANT_TYPE } = SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS;
-  if (!equals(parameterValues?.[TOKEN_GRANT_TYPE], SERVICE_PRINCIPLE_CONSTANTS.GRANT_TYPE_VALUES.CLIENT_CREDENTIALS)) {
+  if (!equals(parameterValues[TOKEN_GRANT_TYPE], SERVICE_PRINCIPLE_CONSTANTS.GRANT_TYPE_VALUES.CLIENT_CREDENTIALS)) {
     return undefined;
   }
   const errorStatus = getConnectionErrors(connection)[0];

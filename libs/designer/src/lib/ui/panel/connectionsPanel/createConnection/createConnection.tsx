@@ -365,10 +365,10 @@ export const CreateConnection = (props: CreateConnectionProps) => {
     [isMultiAuth, multiAuthParams, singleAuthParams]
   );
 
-  const parameters: Record<string, ConnectionParameterSetParameter | ConnectionParameter> = useMemo(
-    () => filterRecord<any>(unfilteredParameters, (key, value) => isParamVisible(key, value)),
-    [isParamVisible, unfilteredParameters]
-  );
+  const parameters: Record<string, ConnectionParameterSetParameter | ConnectionParameter> = useMemo(() => {
+    const visibleParameters = filterRecord<any>(unfilteredParameters, (key, value) => isParamVisible(key, value));
+    return legacyServicePrincipalSelected ? markServicePrincipalParametersRequired(visibleParameters) : visibleParameters;
+  }, [isParamVisible, legacyServicePrincipalSelected, unfilteredParameters]);
 
   // Parameters record, under a layer of singular capability, if it has none or more than one it's under "general"
   const parametersByCapability = useMemo(() => {
@@ -444,13 +444,9 @@ export const CreateConnection = (props: CreateConnectionProps) => {
     if (Object.keys(capabilityEnabledParameters ?? {}).length === 0) {
       return true;
     }
-    return Object.entries(capabilityEnabledParameters).every(([key, parameter]) => {
-      // Connectors such as ARM mark the legacy service principal parameters as optional, but client credentials need all of them.
-      if (legacyServicePrincipalSelected && isRequiredServicePrincipalParameter(key)) {
-        return hasParameterValue(parameterValues[key]);
-      }
-      return parameter?.uiDefinition?.constraints?.required !== 'true' || !!parameterValues[key];
-    });
+    return Object.entries(capabilityEnabledParameters).every(
+      ([key, parameter]) => parameter?.uiDefinition?.constraints?.required !== 'true' || !!parameterValues[key]
+    );
   }, [
     showNameInput,
     connectionDisplayName,
@@ -458,7 +454,6 @@ export const CreateConnection = (props: CreateConnectionProps) => {
     legacyManagedIdentitySelected,
     selectedManagedIdentity,
     capabilityEnabledParameters,
-    legacyServicePrincipalSelected,
     parameterValues,
   ]);
 
@@ -1027,11 +1022,24 @@ const isServicePrincipalParameterVisible = (key: string, parameter: any): boolea
   return true;
 };
 
-// The grant type is hidden and set on submit, so every other visible service principal parameter must be filled in.
-const isRequiredServicePrincipalParameter = (key: string): boolean =>
-  isServicePrinicipalConnectionParameter(key) && !equals(key, SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE);
-
-const hasParameterValue = (value: any): boolean => (typeof value === 'string' ? value.trim().length > 0 : !!value);
+// Connectors such as ARM mark the legacy service principal parameters as optional, but client credentials need all of them.
+// The grant type is excluded because it is set on submit.
+const markServicePrincipalParametersRequired = <T extends ConnectionParameterSetParameter | ConnectionParameter>(
+  parameters: Record<string, T>
+): Record<string, T> =>
+  Object.fromEntries(
+    Object.entries(parameters).map(([key, parameter]) =>
+      isServicePrinicipalConnectionParameter(key) && !equals(key, SERVICE_PRINCIPLE_CONSTANTS.CONFIG_ITEM_KEYS.TOKEN_GRANT_TYPE)
+        ? [
+            key,
+            {
+              ...parameter,
+              uiDefinition: { ...parameter.uiDefinition, constraints: { ...parameter.uiDefinition?.constraints, required: 'true' } },
+            },
+          ]
+        : [key, parameter]
+    )
+  );
 
 export function parseParameterValues(
   parameterValues: Record<string, any>,
