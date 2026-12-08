@@ -4,9 +4,9 @@ import { CustomEditorService } from './customEditorService';
 import { HttpClient } from './httpClient';
 import { PseudoCommandBar } from './pseudoCommandBar';
 import { localRunDevData, localSearchDevData } from './localServiceDevData';
+import { LocalOperationManifestService, offlineWorkflowOperation } from './localOperationManifestService';
 import {
   StandardConnectionService,
-  StandardOperationManifestService,
   StandardSearchService,
   BaseOAuthService,
   BaseGatewayService,
@@ -62,11 +62,14 @@ const connectionServiceConsumption = new ConsumptionConnectionService({
   httpClient,
 });
 
-const operationManifestServiceStandard = new StandardOperationManifestService({
-  apiVersion: '2018-11-01',
-  baseUrl: '/url',
-  httpClient,
-});
+const operationManifestServiceStandard = new LocalOperationManifestService(
+  {
+    apiVersion: '2018-11-01',
+    baseUrl: '/url',
+    httpClient,
+  },
+  [offlineWorkflowOperation]
+);
 
 const operationManifestServiceConsumption = new ConsumptionOperationManifestService({
   apiVersion: '2018-11-01',
@@ -187,6 +190,7 @@ const hostService = {
   fetchAndDisplayContent: (title: string, url: string, type: ContentType) => console.log(title, url, type),
   openWorkflowParametersBlade: () => console.log('openWorkflowParametersBlade'),
   openConnectionResource: (connectionId: string) => console.log('openConnectionResource:', connectionId),
+  openMonitorView: (workflowId: string, runName: string) => console.log('openMonitorView:', workflowId, runName),
 };
 const editorService = new CustomEditorService();
 
