@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { getRequestTriggerName, getTriggerName, HTTP_METHODS, isNullOrUndefined } from '@microsoft/logic-apps-shared';
+import { getRequestTriggerName, getTriggerName, HTTP_METHODS } from '@microsoft/logic-apps-shared';
 import { managementApiPrefix, workflowTenantIdKey } from '../../../../../constants';
 import { ext } from '../../../../../extensionVariables';
 import { localize } from '../../../../../localize';
@@ -10,16 +10,23 @@ import { getLocalSettingsJson } from '../../../../utils/appSettings/localSetting
 import { getAzureConnectorDetailsForLocalProject } from '../../../azureConnectors/azureConnectorDetails';
 import { getConnectionsJson, getLogicAppProjectRoot } from '../../../../utils/codeless/connection';
 import { getAuthorizationToken } from '../../../../utils/codeless/getAuthorizationToken';
+import { getRunningFuncTaskForProject } from '../../../../utils/funcCoreTools/funcHostTask';
 import { launchProjectDebugger } from '../../../../utils/vsCodeConfig/launch';
 import { isRuntimeUp } from '../../../../utils/startRuntimeApi';
 import { getWorkflowProperties } from '../utils/overviewHelpers';
 import { OverviewPanel } from './overviewPanel';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { ICallbackUrlResponse } from '@microsoft/vscode-extension-logic-apps';
+import type { IRunningFuncTask } from '../../../../utils/funcCoreTools/funcHostTask';
 import { readFileSync } from 'fs';
 import { basename, dirname } from 'path';
 import * as vscode from 'vscode';
 import { sendRequest } from '../../../../utils/requestUtils';
+
+export interface ProjectRuntime {
+  baseUrl: string;
+  task: IRunningFuncTask;
+}
 
 export default class LocalOverviewPanel extends OverviewPanel {
   protected readonly workflowFilePath: string;
@@ -38,15 +45,13 @@ export default class LocalOverviewPanel extends OverviewPanel {
   }
 
   protected async isEnvironmentReady(): Promise<boolean> {
-    return await isRuntimeUp(ext.workflowRuntimePort);
+    await this.resolveProjectPath();
+    const projectRuntime = this.getProjectRuntime();
+    return projectRuntime?.task.port ? await isRuntimeUp(projectRuntime.task.port) : false;
   }
 
   protected async initializeOverviewData(): Promise<void> {
-    this.projectPath = await getLogicAppProjectRoot(this.context, this.workflowFilePath);
-
-    if (!isNullOrUndefined(this.projectPath) && !(await isRuntimeUp(ext.workflowRuntimePort))) {
-      await launchProjectDebugger(this.context, this.projectPath);
-    }
+    await this.ensureProjectRuntimeStarted();
 
     this.baseUrl = this.getBaseUrl();
     if (!this.baseUrl) {
@@ -58,9 +63,7 @@ export default class LocalOverviewPanel extends OverviewPanel {
       );
     }
 
-    this.localSettings = this.projectPath
-      ? (await getLocalSettingsJson(this.context, this.projectPath)).Values || {}
-      : {};
+    this.localSettings = this.projectPath ? (await getLocalSettingsJson(this.context, this.projectPath)).Values || {} : {};
 
     this.workflowContent = JSON.parse(readFileSync(this.workflowFilePath, 'utf8'));
     this.triggerName = getTriggerName(this.workflowContent.definition);
@@ -83,7 +86,40 @@ export default class LocalOverviewPanel extends OverviewPanel {
   }
 
   protected getBaseUrl(): string | undefined {
-    return ext.workflowRuntimePort ? `http://localhost:${ext.workflowRuntimePort}${managementApiPrefix}` : undefined;
+    return this.getProjectRuntime()?.baseUrl;
+  }
+
+  protected async ensureProjectRuntimeStarted(): Promise<void> {
+    await this.resolveProjectPath();
+    if (!this.projectPath) {
+      return;
+    }
+
+    const projectRuntime = this.getProjectRuntime();
+    if (!projectRuntime?.task.port || !(await isRuntimeUp(projectRuntime.task.port))) {
+      await launchProjectDebugger(this.context, this.projectPath);
+    }
+  }
+
+  protected getProjectRuntime(): ProjectRuntime | undefined {
+    const task = this.projectPath ? getRunningFuncTaskForProject(this.projectPath) : undefined;
+    return task?.port
+      ? {
+          baseUrl: `http://localhost:${task.port}${managementApiPrefix}`,
+          task,
+        }
+      : undefined;
+  }
+
+  protected isCurrentProjectRuntime(runtime: ProjectRuntime): boolean {
+    const currentRuntime = this.getProjectRuntime();
+    return currentRuntime?.task.runtimeInstanceId === runtime.task.runtimeInstanceId && currentRuntime.baseUrl === runtime.baseUrl;
+  }
+
+  private async resolveProjectPath(): Promise<void> {
+    if (!this.projectPath) {
+      this.projectPath = await getLogicAppProjectRoot(this.context, this.workflowFilePath);
+    }
   }
 
   protected async getCallbackInfo(baseUrl: string): Promise<ICallbackUrlResponse | undefined> {

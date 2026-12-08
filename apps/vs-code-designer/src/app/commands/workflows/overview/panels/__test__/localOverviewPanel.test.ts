@@ -47,6 +47,15 @@ const mocks = vi.hoisted(() => {
     openMonitoringView: vi.fn(),
     readFileSync: vi.fn(),
     removeWebviewPanelFromCache: vi.fn(),
+    runningFuncTask: undefined as
+      | {
+          startTime: number;
+          processId: number;
+          projectPath: string;
+          port: number;
+          runtimeInstanceId: string;
+        }
+      | undefined,
     sendRequest: vi.fn(),
     shouldUpdateOverviewCallbackInfo: vi.fn((current: any, updated: any) => {
       if (!updated) {
@@ -130,6 +139,12 @@ vi.mock('../../../../../utils/startRuntimeApi', () => ({
   isRuntimeUp: mocks.isRuntimeUp,
 }));
 
+vi.mock('../../../../../utils/funcCoreTools/funcHostTask', () => ({
+  getRunningFuncTaskForProject: vi.fn((projectPath: string) =>
+    mocks.runningFuncTask?.projectPath.toLowerCase() === projectPath.toLowerCase() ? mocks.runningFuncTask : undefined
+  ),
+}));
+
 vi.mock('../../../monitoringView/openMonitoringView', () => ({
   openMonitoringView: mocks.openMonitoringView,
 }));
@@ -145,6 +160,7 @@ const workflowFilePath = path.join('D:\\project', 'workflow-a', 'workflow.json')
 
 interface MockPanel {
   active: boolean;
+  dispose: ReturnType<typeof vi.fn>;
   iconPath?: unknown;
   onDidDispose: ReturnType<typeof vi.fn>;
   reveal: ReturnType<typeof vi.fn>;
@@ -158,6 +174,7 @@ interface MockPanel {
 function createMockPanel(): MockPanel {
   return {
     active: true,
+    dispose: vi.fn(),
     reveal: vi.fn(),
     webview: {
       html: '',
@@ -193,6 +210,13 @@ describe('LocalOverviewPanel', () => {
     });
     mocks.getAuthorizationToken.mockResolvedValue('local-token');
     mocks.getTriggerName.mockReturnValue('manual');
+    mocks.runningFuncTask = {
+      startTime: 1000,
+      processId: 100,
+      projectPath: 'D:\\project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-a',
+    };
     (ext as any).workflowRuntimePort = 7071;
   });
 
@@ -256,6 +280,67 @@ describe('LocalOverviewPanel', () => {
     await localPanel.create();
 
     expect(mocks.launchProjectDebugger).toHaveBeenCalledWith(context, 'D:\\project');
+  });
+
+  it('uses the runtime port for the matching project instead of the global runtime port', async () => {
+    mocks.runningFuncTask = {
+      startTime: 1000,
+      processId: 100,
+      projectPath: 'D:\\project',
+      port: 7072,
+      runtimeInstanceId: 'runtime-a',
+    };
+    (ext as any).workflowRuntimePort = 7071;
+    mocks.getRequestTriggerName.mockReturnValue('manual');
+    mockWorkflowJson({
+      triggers: { manual: { type: 'Request', kind: 'Http' } },
+      actions: {},
+    });
+    mocks.sendRequest.mockResolvedValue(JSON.stringify({ value: 'https://callback.local/manual', method: 'POST' }));
+
+    const localPanel = new LocalOverviewPanel(context, vscode.Uri.file(workflowFilePath) as any);
+    await localPanel.create();
+
+    expect(mocks.isRuntimeUp).toHaveBeenCalledWith(7072);
+    expect(mocks.sendRequest).toHaveBeenCalledWith(context, {
+      method: 'POST',
+      url: 'http://localhost:7072/runtime/webhooks/workflow/api/management/workflows/workflow-a/triggers/manual/listCallbackUrl?api-version=2019-10-01-edge-preview',
+    });
+  });
+
+  it('does not treat another project runtime as ready for an existing panel', async () => {
+    const existingPanel = createMockPanel();
+    mocks.tryGetWebviewPanel.mockReturnValue(existingPanel);
+    mocks.runningFuncTask = {
+      startTime: 1000,
+      processId: 100,
+      projectPath: 'D:\\other-project',
+      port: 7071,
+      runtimeInstanceId: 'runtime-b',
+    };
+    mockWorkflowJson({ triggers: {}, actions: {} });
+
+    const localPanel = new LocalOverviewPanel(context, vscode.Uri.file(workflowFilePath) as any);
+    await localPanel.create();
+
+    expect(existingPanel.dispose).toHaveBeenCalledOnce();
+    expect(mocks.launchProjectDebugger).toHaveBeenCalledWith(context, 'D:\\project');
+    expect(mocks.isRuntimeUp).not.toHaveBeenCalled();
+    expect(mocks.createWebviewPanel).toHaveBeenCalledOnce();
+  });
+
+  it('reuses an existing panel when the matching project runtime is ready', async () => {
+    const existingPanel = createMockPanel();
+    existingPanel.active = false;
+    mocks.tryGetWebviewPanel.mockReturnValue(existingPanel);
+
+    const localPanel = new LocalOverviewPanel(context, vscode.Uri.file(workflowFilePath) as any);
+    await localPanel.create();
+
+    expect(mocks.isRuntimeUp).toHaveBeenCalledWith(7071);
+    expect(existingPanel.reveal).toHaveBeenCalledWith(-1);
+    expect(existingPanel.dispose).not.toHaveBeenCalled();
+    expect(mocks.createWebviewPanel).not.toHaveBeenCalled();
   });
 
   it('sets isLocal to true in initialize payload', async () => {

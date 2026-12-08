@@ -54,17 +54,19 @@ describe('debugLogicApp', () => {
   });
 
   it('logs workflow attach attempts and results', async () => {
-    await debugLogicApp(
-      context,
-      {
-        type: 'logicapp',
-        name: 'Run/Debug logic app MyLogicApp',
-        request: 'launch',
-        funcRuntime: 'coreclr',
-        isCodeless: true,
-      },
-      workspaceFolder
-    );
+    await expect(
+      debugLogicApp(
+        context,
+        {
+          type: 'logicapp',
+          name: 'Run/Debug logic app MyLogicApp',
+          request: 'launch',
+          funcRuntime: 'coreclr',
+          isCodeless: true,
+        },
+        workspaceFolder
+      )
+    ).resolves.toBe(true);
 
     expect(vscode.debug.startDebugging).toHaveBeenCalledWith(
       workspaceFolder,
@@ -80,6 +82,26 @@ describe('debugLogicApp', () => {
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(
       expect.stringContaining('Workflow debug attach request for "MyLogicApp" completed with result "true"')
     );
+  });
+
+  it('returns false when workflow debugging does not start', async () => {
+    vi.mocked(vscode.debug.startDebugging).mockResolvedValue(false);
+
+    await expect(
+      debugLogicApp(
+        context,
+        {
+          type: 'logicapp',
+          name: 'Run/Debug logic app MyLogicApp',
+          request: 'launch',
+          funcRuntime: 'coreclr',
+          isCodeless: false,
+        },
+        workspaceFolder
+      )
+    ).resolves.toBe(false);
+
+    expect(pickCustomCodeNetHostProcessInternal).not.toHaveBeenCalled();
   });
 
   it('starts a single debug session for codeful projects', async () => {
@@ -141,6 +163,26 @@ describe('debugLogicApp', () => {
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(
       expect.stringContaining('Custom code debug attach request for "MyLogicApp" completed with result "true"')
     );
+  });
+
+  it('returns false when custom code debugging does not start', async () => {
+    vi.mocked(pickCustomCodeNetHostProcessInternal).mockResolvedValue('5678');
+    vi.mocked(vscode.debug.startDebugging).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    await expect(
+      debugLogicApp(
+        context,
+        {
+          type: 'logicapp',
+          name: 'Run/Debug logic app with local function MyLogicApp',
+          request: 'launch',
+          funcRuntime: 'coreclr',
+          customCodeRuntime: 'coreclr',
+          isCodeless: true,
+        },
+        workspaceFolder
+      )
+    ).resolves.toBe(false);
   });
 
   it('logs when custom code attach is skipped because no worker process is found', async () => {

@@ -26,12 +26,3 @@ jobs:
           close-issue-message: "This issue has been closed because the information requested wasn't provided within 7 days."
           operations-per-run: 200
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/stale@1e223db275d687790206a7acac4d1a11bd6fe629 # v10
-        with:
-          only-labels: 'daily-status'
-          days-before-issue-stale: 1
-          days-before-issue-close: 0
-          stale-issue-label: 'stale-status'
-          close-issue-message: "Auto-closing daily status report after 1 day."
-          operations-per-run: 100
-          repo-token: ${{ secrets.GITHUB_TOKEN }}

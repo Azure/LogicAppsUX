@@ -14,6 +14,7 @@ import { Uri, ViewColumn, window } from 'vscode';
 import { parse } from 'yaml';
 import { localize } from '../../../localize';
 import { assetsFolderName, dataMapNameValidation } from '../../../constants';
+import { DesignTimeStartCancelledError } from '../../utils/codeless/designTimeProcessController';
 
 export function getDataMapPanelKey(projectPath: string, dataMapName: string): string {
   return `${projectPath}::${dataMapName}`;
@@ -26,7 +27,15 @@ export default class DataMapperExt {
     dataMapName?: string,
     mapDefinitionData?: MapDefinitionData
   ): Promise<void> {
-    await startBackendRuntime(context, projectPath);
+    try {
+      await startBackendRuntime(context, projectPath);
+    } catch (error) {
+      if (!(error instanceof DesignTimeStartCancelledError)) {
+        const message = error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error';
+        await window.showErrorMessage(localize('RuntimeFailedToStart', 'Backend runtime failed to start. Error: "{0}".', message));
+      }
+      return;
+    }
     const name =
       dataMapName ??
       (await context.ui.showInputBox({

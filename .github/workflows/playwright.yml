@@ -7,13 +7,81 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect affected Playwright suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_designer: ${{ steps.filter.outputs.run_designer }}
+      run_chat_client: ${{ steps.filter.outputs.run_chat_client }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const SHARED_RE = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json|tsconfig[^/]*\.json|playwright\.config\.ts|\.github\/workflows\/playwright\.yml)$/;
+            const DESIGNER_RE = /^(?:apps\/Standalone\/|libs\/(?:designer|designer-v2|designer-ui|designer-ui-v2|logic-apps-shared|graph-layout|data-mapper|data-mapper-v2|chatbot|shared-test-utils|vscode-extension)\/|e2e\/(?:designer|templates)\/|(?:__mocks__|Localize)\/|playwright\.designer\.config\.ts$)/;
+            const CHAT_CLIENT_RE = /^(?:apps\/iframe-app\/|libs\/(?:a2a-core|shared-test-utils)\/|e2e\/chatClient\/|playwright\.chatClient\.config\.ts$)/;
+
+            const setResult = (runDesigner, runChatClient, reason) => {
+              core.setOutput('run_designer', String(runDesigner));
+              core.setOutput('run_chat_client', String(runChatClient));
+              core.info(`Playwright path gate: run_designer=${runDesigner}, run_chat_client=${runChatClient} (${reason})`);
+            };
+
+            // Always run both E2E suites on push events to protected branches (main, dev/*, hotfix/*).
+            if (context.eventName !== 'pull_request') {
+              setResult(true, true, `event=${context.eventName}`);
+              return;
+            }
+
+            const pr = context.payload.pull_request;
+            if (!pr || !pr.number) {
+              setResult(true, true, 'missing pull_request payload — failing open');
+              return;
+            }
+
+            let files;
+            try {
+              files = await github.paginate(github.rest.pulls.listFiles, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+            } catch (error) {
+              core.warning(`Failed to list PR files (${error.message}); failing open so E2E runs.`);
+              setResult(true, true, 'listFiles error — failing open');
+              return;
+            }
+
+            // GitHub caps pulls.listFiles at 3000 files; fail open if truncated or empty.
+            if (!Array.isArray(files) || files.length === 0 || (typeof pr.changed_files === 'number' && pr.changed_files > files.length)) {
+              setResult(true, true, `incomplete file list (${files?.length ?? 0}/${pr.changed_files ?? 'unknown'}) — failing open`);
+              return;
+            }
+
+            const filenames = [];
+            for (const f of files) {
+              if (f.filename) filenames.push(f.filename);
+              if (f.previous_filename) filenames.push(f.previous_filename);
+            }
+
+            const runDesigner = filenames.some((p) => SHARED_RE.test(p) || DESIGNER_RE.test(p));
+            const runChatClient = filenames.some((p) => SHARED_RE.test(p) || CHAT_CLIENT_RE.test(p));
+            setResult(runDesigner, runChatClient, `inspected ${files.length} changed file(s)`);
+
   designer-e2e-shards:
+    needs: [changes]
+    if: needs.changes.outputs.run_designer == 'true'
     timeout-minutes: 90
     runs-on: ubuntu-latest
     strategy:
@@ -68,23 +136,43 @@ jobs:
         retention-days: 1
 
   test:
-    if: ${{ !cancelled() }}
-    needs: [designer-e2e-shards]
+    # Required check on main: always runs (unless workflow cancelled) so non-UI PRs pass cleanly
+    # while UI PRs fail whenever the path-gate or any affected E2E shard suite fails/cancels.
+    if: ${{ always() && !cancelled() }}
+    needs: [changes, designer-e2e-shards, chat-client-tests]
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
+      - name: Summarize skipped Playwright E2E shards
+        if: needs.changes.result == 'success' && (needs.changes.outputs.run_designer != 'true' || needs.changes.outputs.run_chat_client != 'true')
+        env:
+          RUN_DESIGNER: ${{ needs.changes.outputs.run_designer }}
+          RUN_CHAT_CLIENT: ${{ needs.changes.outputs.run_chat_client }}
+        run: |
+          echo "### Playwright E2E Path Gate" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$RUN_DESIGNER" != "true" ]; then
+            echo "- Skipped Designer E2E shards — no designer/UI files changed in this PR." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$RUN_CHAT_CLIENT" != "true" ]; then
+            echo "- Skipped Chat Client E2E shards — no chat client files changed in this PR." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: needs.changes.outputs.run_designer == 'true'
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: needs.changes.outputs.run_designer == 'true'
         with:
           node-version: 24.x
           package-manager-cache: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        if: needs.changes.outputs.run_designer == 'true'
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
 
       - name: Download blob reports from GitHub Actions Artifacts
+        if: needs.changes.outputs.run_designer == 'true'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           path: all-blob-reports
@@ -92,17 +180,45 @@ jobs:
           merge-multiple: true
 
       - name: Merge into HTML Report
+        if: needs.changes.outputs.run_designer == 'true'
         run: pnpm exec playwright merge-reports --reporter html ./all-blob-reports
 
       - name: Upload HTML report
+        if: needs.changes.outputs.run_designer == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: designer-playwright-report
           path: playwright-report
           retention-days: 14
 
+      - name: Verify Playwright E2E status
+        if: always()
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_DESIGNER: ${{ needs.changes.outputs.run_designer }}
+          DESIGNER_SHARDS_RESULT: ${{ needs.designer-e2e-shards.result }}
+          RUN_CHAT_CLIENT: ${{ needs.changes.outputs.run_chat_client }}
+          CHAT_SHARDS_RESULT: ${{ needs.chat-client-tests.result }}
+        run: |
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "::error::Path-gate job 'changes' did not succeed (result=${CHANGES_RESULT})."
+            exit 1
+          fi
+          if [ "$RUN_DESIGNER" = "true" ] && [ "$DESIGNER_SHARDS_RESULT" != "success" ]; then
+            echo "::error::Designer E2E shards did not succeed (result=${DESIGNER_SHARDS_RESULT})."
+            exit 1
+          fi
+          if [ "$RUN_CHAT_CLIENT" = "true" ] && [ "$CHAT_SHARDS_RESULT" != "success" ]; then
+            echo "::error::Chat Client E2E shards did not succeed (result=${CHAT_SHARDS_RESULT})."
+            exit 1
+          fi
+          echo "Playwright E2E gate passed (run_designer=${RUN_DESIGNER}/${DESIGNER_SHARDS_RESULT}, run_chat_client=${RUN_CHAT_CLIENT}/${CHAT_SHARDS_RESULT})."
+
   chat-client-tests:
     name: Chat Client E2E Tests
+    needs: [changes]
+    if: needs.changes.outputs.run_chat_client == 'true'
     timeout-minutes: 90
     runs-on: ubuntu-latest
     strategy:
@@ -149,8 +265,8 @@ jobs:
         retention-days: 1
 
   chat-client-report:
-    if: ${{ !cancelled() }}
-    needs: [chat-client-tests]
+    if: ${{ always() && !cancelled() && needs.changes.outputs.run_chat_client == 'true' }}
+    needs: [changes, chat-client-tests]
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -181,3 +297,14 @@ jobs:
           name: chat-client-playwright-report
           path: playwright-report
           retention-days: 30
+
+      - name: Verify Chat Client E2E status
+        if: always()
+        shell: bash
+        env:
+          SHARDS_RESULT: ${{ needs.chat-client-tests.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::Chat Client E2E shards did not succeed (result=${SHARDS_RESULT})."
+            exit 1
+          fi
