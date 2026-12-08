@@ -58,7 +58,7 @@ suite('Extension Activation Tests', () => {
     assert.ok(extension, `Expected ${logicAppsExtensionId} to be loaded from the extension development path`);
     assert.strictEqual(extension.packageJSON.name, 'vscode-azurelogicapps');
     assert.strictEqual(extension.packageJSON.publisher, 'ms-azuretools');
-    assert.strictEqual(extension.packageJSON.engines.vscode, '^1.104.0');
+    assert.strictEqual(extension.packageJSON.engines.vscode, '^1.105.0');
   });
 
   test('Logic Apps extension is loaded from the development dist folder', () => {
