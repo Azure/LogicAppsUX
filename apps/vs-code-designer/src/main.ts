@@ -68,10 +68,16 @@ import { runProjectConsistencyCheck } from './app/commands/runProjectConsistency
 import { getWorkspaceLogicAppRoots } from './app/utils/workspace';
 
 const telemetryString = 'setInGitHubBuild';
-let cancelRuntimeInitialization: (() => void) | undefined;
+interface RuntimeInitializationState {
+  cancelled: boolean;
+  started: boolean;
+  resolveDebugActivation: () => void;
+  rejectDebugActivation: (reason?: unknown) => void;
+}
+
+let runtimeInitialization: RuntimeInitializationState | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
-  let runtimeInitializationCancelled = false;
   await updateLogicAppsContext();
 
   ext.context = context;
@@ -86,26 +92,11 @@ export async function activate(context: vscode.ExtensionContext) {
   registerAzureUtilsExtensionVariables(ext);
   registerAppServiceExtensionVariables(ext);
 
-  let resolveDebugActivation!: () => void;
-  let rejectDebugActivation!: (reason?: unknown) => void;
-  const debugActivationReady = new Promise<void>((resolve, reject) => {
-    resolveDebugActivation = resolve;
-    rejectDebugActivation = reject;
-  });
-  debugActivationReady.catch(() => undefined);
-  setDebugActivationReady(debugActivationReady);
+  const initialization = createRuntimeInitializationState();
+  runtimeInitialization = initialization;
   vscode.debug.registerDebugConfigurationProvider('logicapp', logicAppDebugConfigProvider);
 
-  const rejectDebugPrerequisites = () =>
-    rejectDebugActivation(
-      new Error(localize('debugPrerequisitesInitializationFailed', 'Logic Apps debug prerequisites failed to initialize.'))
-    );
-  const cancelInitialization = () => {
-    runtimeInitializationCancelled = true;
-    rejectDebugPrerequisites();
-  };
-  cancelRuntimeInitialization = cancelInitialization;
-  context.subscriptions.push({ dispose: cancelInitialization });
+  context.subscriptions.push({ dispose: () => cancelRuntimeInitialization(initialization) });
   await callWithTelemetryAndErrorHandling(extensionCommand.activate, async (activateContext: IActionContext) => {
     activateContext.telemetry.properties.isActivationEvent = 'true';
     activateContext.errorHandling.rethrow = true;
@@ -121,175 +112,226 @@ export async function activate(context: vscode.ExtensionContext) {
     registerCommands();
 
     if (vscode.workspace.workspaceFolders && (await getWorkspaceLogicAppRoots()).length > 0) {
-      activateContext.telemetry.properties.lastStep = 'ensureWorkspace';
-      await callWithTelemetryAndErrorHandling('activate.ensureWorkspace', async (actionContext: IActionContext) => {
-        actionContext.telemetry.properties.isActivationEvent = 'true';
-        actionContext.errorHandling.rethrow = true;
-        actionContext.errorHandling.suppressDisplay = true;
-        await ensureWorkspace(actionContext);
-      });
-
-      activateContext.telemetry.properties.lastStep = 'parameterizeConnections';
-      callWithTelemetryAndErrorHandling('activate.parameterizeAllConnections', async (actionContext: IActionContext) => {
-        actionContext.telemetry.properties.isActivationEvent = 'true';
-        if (shouldParameterizeConnections() || (await promptShouldParameterizeConnections(actionContext))) {
-          actionContext.telemetry.properties.actionTaken = 'true';
-          await parameterizeAllConnections(actionContext);
-        }
-      });
-
-      if (isProjectConsistencyCheckEnabled()) {
-        const projectPaths = await getWorkspaceLogicAppRoots();
-
-        activateContext.telemetry.properties.lastStep = 'ensureProjectFiles';
-        const ensureProjectFilesTasks = projectPaths.map(async (projectPath) => {
-          await callWithTelemetryAndErrorHandling('activate.ensureProjectFiles', async (actionContext: IActionContext) => {
-            actionContext.telemetry.properties.isActivationEvent = 'true';
-            await ensureProjectFiles(actionContext, projectPath);
-          });
-        });
-        await Promise.all(ensureProjectFilesTasks);
-
-        activateContext.telemetry.properties.lastStep = 'ensureVSCodeFiles';
-        callWithTelemetryAndErrorHandling('activate.ensureVSCodeFiles', async (actionContext: IActionContext) => {
-          actionContext.telemetry.properties.isActivationEvent = 'true';
-          await ensureVSCodeFiles(actionContext, projectPaths);
-        });
-      }
+      await prepareWorkspaceProjects(activateContext);
     }
 
     activateContext.telemetry.properties.lastStep = 'registerFuncHostTaskEvents';
     registerFuncHostTaskEvents();
 
-    const initializeRuntime = async (runtimeContext: IActionContext): Promise<void> => {
-      callWithTelemetryAndErrorHandling('activate.enableLocalManagedIdentityAuth', async (actionContext: IActionContext) => {
-        actionContext.telemetry.properties.isActivationEvent = 'true';
-        if ((await promptShouldEnableLocalManagedIdentityAuth()) && !runtimeInitializationCancelled) {
-          actionContext.telemetry.properties.actionTaken = 'true';
-          await enableLocalManagedIdentityAuth(actionContext);
-        }
-      });
+    registerWorkspaceProjectWatchers(context, activateContext, initialization);
+    await initializeRuntimeForWorkspace(initialization, activateContext);
 
-      runtimeContext.telemetry.properties.lastStep = 'ensureExtensionBundle';
-      await ensureExtensionBundle();
-      if (runtimeInitializationCancelled) {
-        return;
-      }
-
-      runtimeContext.telemetry.properties.lastStep = 'isDevContainerWorkspace';
-      const isDevContainer = await isDevContainerWorkspace();
-      if (runtimeInitializationCancelled) {
-        return;
-      }
-      runtimeContext.telemetry.properties.isDevContainer = String(isDevContainer);
-
-      runtimeContext.telemetry.properties.lastStep = 'ensureBinaries';
-      await ensureBinaries(runtimeContext, isDevContainer);
-      if (runtimeInitializationCancelled) {
-        return;
-      }
-      resolveDebugActivation();
-
-      runtimeContext.telemetry.properties.lastStep = 'startDesignTime';
-      callWithTelemetryAndErrorHandling('activate.startDesignTime', async (actionContext: IActionContext) => {
-        actionContext.telemetry.properties.isActivationEvent = 'true';
-        if (runtimeInitializationCancelled) {
-          return;
-        }
-        if (isDevContainer) {
-          actionContext.telemetry.properties.designTimeStartupMode = 'devContainerAutoStart';
-          actionContext.telemetry.properties.designTimeStartupState = 'scheduled';
-          scheduleStartAllDesignTimeApis();
-        } else {
-          const projectPaths = await getWorkspaceLogicAppRoots();
-          if (runtimeInitializationCancelled) {
-            return;
-          }
-          const shouldStart = await promptShouldAutoStartDesignTime(projectPaths);
-          if (shouldStart && !runtimeInitializationCancelled) {
-            const startDesignTimePromises = projectPaths.map(async (projectPath) =>
-              callWithTelemetryAndErrorHandling('activate.startDesignTimeApi', async (innerActionContext: IActionContext) => {
-                innerActionContext.telemetry.properties.isActivationEvent = 'true';
-                if (!runtimeInitializationCancelled) {
-                  await startDesignTimeApi(innerActionContext, projectPath);
-                }
-              })
-            );
-            await Promise.all(startDesignTimePromises);
-          }
-        }
-      });
-
-      runtimeContext.telemetry.properties.lastStep = 'startLogicAppsLanguageClient';
-      const hasCodefulProjects = await codefulProjectsExist();
-      if (hasCodefulProjects && !runtimeInitializationCancelled) {
-        startLogicAppsLanguageClient();
-      }
-    };
-    let runtimeInitializationStarted = false;
-    const maybeInitializeRuntime = async (inlineContext?: IActionContext): Promise<void> => {
-      if (runtimeInitializationStarted || runtimeInitializationCancelled || !(await getWorkspaceLogicAppRoots()).length) {
-        return;
-      }
-      if (runtimeInitializationStarted || runtimeInitializationCancelled) {
-        return;
-      }
-      runtimeInitializationStarted = true;
-      if (inlineContext && shouldRequireStrictDependencyValidation()) {
-        await initializeRuntime(inlineContext);
-      } else {
-        callWithTelemetryAndErrorHandling('activate.initializeRuntime', async (runtimeContext: IActionContext) => {
-          runtimeContext.telemetry.properties.isActivationEvent = 'true';
-          runtimeContext.errorHandling.rethrow = true;
-          runtimeContext.errorHandling.suppressDisplay = true;
-          await initializeRuntime(runtimeContext);
-        }).catch((error) => {
-          rejectDebugActivation(error);
-          ext.outputChannel?.appendLog(
-            localize('runtimeInitializationFailed', 'Background runtime initialization failed: {0}', String(error))
-          );
-        });
-      }
-    };
-
-    const refreshProjects = async () => {
-      await updateLogicAppsContext();
-      await maybeInitializeRuntime();
-    };
-    initializeCustomExtensionContext(context, async () => {
-      await refreshProjects().catch((error) => {
-        ext.outputChannel?.appendLog(localize('workspaceProjectRefreshFailed', 'Workspace project refresh failed: {0}', String(error)));
-      });
-    });
-    activateContext.telemetry.properties.lastStep = 'registerWorkspaceFolderChangeEvent';
-    registerEvent(
-      extensionEvent.onDidChangeWorkspaceFolders,
-      vscode.workspace.onDidChangeWorkspaceFolders,
-      async (actionContext: IActionContext) => {
-        await refreshProjects();
-        await runProjectConsistencyCheck(actionContext);
-      }
-    );
-    await maybeInitializeRuntime(activateContext);
-
-    ext.rgApi = await getResourceGroupsApi();
-    // @ts-expect-error _rootTreeItem does not exist on type AzExtTreeDataProvider
-    ext.azureAccountTreeItem = ext.rgApi.appResourceTree._rootTreeItem as AzureAccountTreeItemWithProjects;
-
-    context.subscriptions.push(ext.outputChannel);
-    context.subscriptions.push(ext.azureAccountTreeItem);
-
-    ext.rgApi.registerApplicationResourceResolver(getAzExtResourceType(logicAppFilter)!, new LogicAppResolver());
-    const azureResourcesApi = await getAzureResourcesExtensionApi(context, '2.0.0');
-    ext.rgApiV2 = azureResourcesApi;
+    await registerAzureResources(context);
 
     vscode.window.registerUriHandler(new UriHandler());
 
     logExtensionSettings(activateContext);
   }).catch((error) => {
-    cancelInitialization();
+    cancelRuntimeInitialization(initialization);
     throw error;
   });
+}
+
+async function prepareWorkspaceProjects(activateContext: IActionContext): Promise<void> {
+  activateContext.telemetry.properties.lastStep = 'ensureWorkspace';
+  await callWithTelemetryAndErrorHandling('activate.ensureWorkspace', async (actionContext: IActionContext) => {
+    actionContext.telemetry.properties.isActivationEvent = 'true';
+    actionContext.errorHandling.rethrow = true;
+    actionContext.errorHandling.suppressDisplay = true;
+    await ensureWorkspace(actionContext);
+  });
+
+  activateContext.telemetry.properties.lastStep = 'parameterizeConnections';
+  callWithTelemetryAndErrorHandling('activate.parameterizeAllConnections', async (actionContext: IActionContext) => {
+    actionContext.telemetry.properties.isActivationEvent = 'true';
+    if (shouldParameterizeConnections() || (await promptShouldParameterizeConnections(actionContext))) {
+      actionContext.telemetry.properties.actionTaken = 'true';
+      await parameterizeAllConnections(actionContext);
+    }
+  });
+
+  if (isProjectConsistencyCheckEnabled()) {
+    await ensureWorkspaceProjectConsistency(activateContext);
+  }
+}
+
+async function ensureWorkspaceProjectConsistency(activateContext: IActionContext): Promise<void> {
+  const projectPaths = await getWorkspaceLogicAppRoots();
+
+  activateContext.telemetry.properties.lastStep = 'ensureProjectFiles';
+  await Promise.all(
+    projectPaths.map(async (projectPath) => {
+      await callWithTelemetryAndErrorHandling('activate.ensureProjectFiles', async (actionContext: IActionContext) => {
+        actionContext.telemetry.properties.isActivationEvent = 'true';
+        await ensureProjectFiles(actionContext, projectPath);
+      });
+    })
+  );
+
+  activateContext.telemetry.properties.lastStep = 'ensureVSCodeFiles';
+  callWithTelemetryAndErrorHandling('activate.ensureVSCodeFiles', async (actionContext: IActionContext) => {
+    actionContext.telemetry.properties.isActivationEvent = 'true';
+    await ensureVSCodeFiles(actionContext, projectPaths);
+  });
+}
+
+function registerWorkspaceProjectWatchers(
+  context: vscode.ExtensionContext,
+  activateContext: IActionContext,
+  initialization: RuntimeInitializationState
+): void {
+  initializeCustomExtensionContext(context, async () => {
+    await refreshWorkspaceProjects(initialization).catch((error) => {
+      ext.outputChannel?.appendLog(localize('workspaceProjectRefreshFailed', 'Workspace project refresh failed: {0}', String(error)));
+    });
+  });
+  activateContext.telemetry.properties.lastStep = 'registerWorkspaceFolderChangeEvent';
+  registerEvent(
+    extensionEvent.onDidChangeWorkspaceFolders,
+    vscode.workspace.onDidChangeWorkspaceFolders,
+    async (actionContext: IActionContext) => {
+      await refreshWorkspaceProjects(initialization);
+      await runProjectConsistencyCheck(actionContext);
+    }
+  );
+}
+
+async function registerAzureResources(context: vscode.ExtensionContext): Promise<void> {
+  ext.rgApi = await getResourceGroupsApi();
+  // @ts-expect-error _rootTreeItem does not exist on type AzExtTreeDataProvider
+  ext.azureAccountTreeItem = ext.rgApi.appResourceTree._rootTreeItem as AzureAccountTreeItemWithProjects;
+
+  context.subscriptions.push(ext.outputChannel);
+  context.subscriptions.push(ext.azureAccountTreeItem);
+
+  ext.rgApi.registerApplicationResourceResolver(getAzExtResourceType(logicAppFilter)!, new LogicAppResolver());
+  ext.rgApiV2 = await getAzureResourcesExtensionApi(context, '2.0.0');
+}
+
+function createRuntimeInitializationState(): RuntimeInitializationState {
+  let resolveDebugActivation!: () => void;
+  let rejectDebugActivation!: (reason?: unknown) => void;
+  const debugActivationReady = new Promise<void>((resolve, reject) => {
+    resolveDebugActivation = resolve;
+    rejectDebugActivation = reject;
+  });
+  debugActivationReady.catch(() => undefined);
+  setDebugActivationReady(debugActivationReady);
+  return { cancelled: false, started: false, resolveDebugActivation, rejectDebugActivation };
+}
+
+function cancelRuntimeInitialization(initialization: RuntimeInitializationState | undefined): void {
+  if (!initialization) {
+    return;
+  }
+  initialization.cancelled = true;
+  initialization.rejectDebugActivation(
+    new Error(localize('debugPrerequisitesInitializationFailed', 'Logic Apps debug prerequisites failed to initialize.'))
+  );
+}
+
+async function refreshWorkspaceProjects(initialization: RuntimeInitializationState): Promise<void> {
+  await updateLogicAppsContext();
+  await initializeRuntimeForWorkspace(initialization);
+}
+
+async function initializeRuntimeForWorkspace(initialization: RuntimeInitializationState, inlineContext?: IActionContext): Promise<void> {
+  if (initialization.started || initialization.cancelled || !(await getWorkspaceLogicAppRoots()).length) {
+    return;
+  }
+  // Discovery yields; another workspace event may have started initialization.
+  if (initialization.started || initialization.cancelled) {
+    return;
+  }
+  initialization.started = true;
+  if (inlineContext && shouldRequireStrictDependencyValidation()) {
+    await initializeRuntime(inlineContext, initialization);
+  } else {
+    callWithTelemetryAndErrorHandling('activate.initializeRuntime', async (runtimeContext: IActionContext) => {
+      runtimeContext.telemetry.properties.isActivationEvent = 'true';
+      runtimeContext.errorHandling.rethrow = true;
+      runtimeContext.errorHandling.suppressDisplay = true;
+      await initializeRuntime(runtimeContext, initialization);
+    }).catch((error) => {
+      initialization.rejectDebugActivation(error);
+      ext.outputChannel?.appendLog(localize('runtimeInitializationFailed', 'Background runtime initialization failed: {0}', String(error)));
+    });
+  }
+}
+
+async function initializeRuntime(runtimeContext: IActionContext, initialization: RuntimeInitializationState): Promise<void> {
+  callWithTelemetryAndErrorHandling('activate.enableLocalManagedIdentityAuth', async (actionContext: IActionContext) => {
+    actionContext.telemetry.properties.isActivationEvent = 'true';
+    if ((await promptShouldEnableLocalManagedIdentityAuth()) && !initialization.cancelled) {
+      actionContext.telemetry.properties.actionTaken = 'true';
+      await enableLocalManagedIdentityAuth(actionContext);
+    }
+  });
+
+  runtimeContext.telemetry.properties.lastStep = 'ensureExtensionBundle';
+  await ensureExtensionBundle();
+  if (initialization.cancelled) {
+    return;
+  }
+
+  runtimeContext.telemetry.properties.lastStep = 'isDevContainerWorkspace';
+  const isDevContainer = await isDevContainerWorkspace();
+  if (initialization.cancelled) {
+    return;
+  }
+  runtimeContext.telemetry.properties.isDevContainer = String(isDevContainer);
+
+  runtimeContext.telemetry.properties.lastStep = 'ensureBinaries';
+  await ensureBinaries(runtimeContext, isDevContainer);
+  if (initialization.cancelled) {
+    return;
+  }
+  initialization.resolveDebugActivation();
+
+  runtimeContext.telemetry.properties.lastStep = 'startDesignTime';
+  callWithTelemetryAndErrorHandling('activate.startDesignTime', async (actionContext: IActionContext) => {
+    actionContext.telemetry.properties.isActivationEvent = 'true';
+    await startWorkspaceDesignTimeApis(actionContext, initialization, isDevContainer);
+  });
+
+  runtimeContext.telemetry.properties.lastStep = 'startLogicAppsLanguageClient';
+  const hasCodefulProjects = await codefulProjectsExist();
+  if (hasCodefulProjects && !initialization.cancelled) {
+    startLogicAppsLanguageClient();
+  }
+}
+
+async function startWorkspaceDesignTimeApis(
+  actionContext: IActionContext,
+  initialization: RuntimeInitializationState,
+  isDevContainer: boolean
+): Promise<void> {
+  if (initialization.cancelled) {
+    return;
+  }
+  if (isDevContainer) {
+    actionContext.telemetry.properties.designTimeStartupMode = 'devContainerAutoStart';
+    actionContext.telemetry.properties.designTimeStartupState = 'scheduled';
+    scheduleStartAllDesignTimeApis();
+    return;
+  }
+  const projectPaths = await getWorkspaceLogicAppRoots();
+  if (initialization.cancelled) {
+    return;
+  }
+  const shouldStart = await promptShouldAutoStartDesignTime(projectPaths);
+  if (shouldStart && !initialization.cancelled) {
+    await Promise.all(
+      projectPaths.map(async (projectPath) =>
+        callWithTelemetryAndErrorHandling('activate.startDesignTimeApi', async (innerActionContext: IActionContext) => {
+          innerActionContext.telemetry.properties.isActivationEvent = 'true';
+          if (!initialization.cancelled) {
+            await startDesignTimeApi(innerActionContext, projectPath);
+          }
+        })
+      )
+    );
+  }
 }
 
 async function promptShouldParameterizeConnections(context: IActionContext): Promise<boolean> {
@@ -451,8 +493,8 @@ async function promptShouldAutoStartDesignTime(projectPaths: string[]): Promise<
 }
 
 export async function deactivate(): Promise<void> {
-  cancelRuntimeInitialization?.();
-  cancelRuntimeInitialization = undefined;
+  cancelRuntimeInitialization(runtimeInitialization);
+  runtimeInitialization = undefined;
   await stopAllDesignTimeApis();
   try {
     await ext.languageClient?.stop();

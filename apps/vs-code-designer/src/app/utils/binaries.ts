@@ -1167,6 +1167,7 @@ async function terminateConfirmedOrphanFuncProcesses(dependencyName: string, dea
   }
   let killed = 0;
   for (const pid of orphans) {
+    // A process may become tracked while the confirmation prompt is open.
     if (Date.now() >= deadline || getTrackedFuncPids().has(pid)) {
       continue;
     }

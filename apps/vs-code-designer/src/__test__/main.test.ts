@@ -285,7 +285,7 @@ describe('activate design-time startup', () => {
     mocks.getAzureResourcesExtensionApi.mockResolvedValue({});
     mocks.getResourceGroupsApi.mockResolvedValue({
       appResourceTree: {
-        _rootTreeItem: {},
+        _rootTreeItem: { dispose: vi.fn() },
       },
       registerApplicationResourceResolver: vi.fn(),
     });
@@ -478,6 +478,35 @@ describe('activate design-time startup', () => {
 
     expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
     expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+  });
+
+  it('keeps cancellation scoped to its activation when an older context is disposed', async () => {
+    const previousContext = createExtensionContext();
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
+    await activate(previousContext);
+
+    let finishValidation!: () => void;
+    vi.mocked(validateAndInstallBinaries).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishValidation = resolve;
+      })
+    );
+    vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    mocks.codefulProjectsExist.mockResolvedValue(true);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+    await activate(createExtensionContext());
+    await flushPromises();
+
+    for (const subscription of previousContext.subscriptions) {
+      subscription.dispose();
+    }
+    finishValidation();
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledOnce();
+    expect(mocks.startLogicAppsLanguageClient).toHaveBeenCalledOnce();
   });
 
   it('still awaits extension-bundle installation in strict validation mode', async () => {
