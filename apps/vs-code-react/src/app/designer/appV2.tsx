@@ -1,4 +1,4 @@
-import { createFileSystemConnection } from '../../state/DesignerSlice';
+import { acknowledgeRunSelection, createFileSystemConnection } from '../../state/DesignerSlice';
 import type { AppDispatch, RootState } from '../../state/store';
 import { VSCodeContext } from '../../webviewCommunication';
 import { DesignerCommandBar } from './DesignerCommandBar/indexV2';
@@ -20,14 +20,15 @@ import {
 import { BundleVersionRequirements, guid, isEmptyString, isVersionSupported, Theme } from '@microsoft/logic-apps-shared';
 import type { FileSystemConnectionInfo, MessageToVsix, StandardApp } from '@microsoft/vscode-extension-logic-apps';
 import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
-import { useContext, useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import { useContext, useMemo, useState, useEffect, useCallback, useRef, useReducer } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useDispatch, useSelector } from 'react-redux';
 import { XLargeText } from '@microsoft/designer-ui';
 import { commonMessages, useIntlMessages } from '../../intl';
 import { useAppStyles } from './appStyles';
 import { DesignerViewType } from './constants';
-import CodeViewEditor from './CodeViewEditor';
+import CodeViewEditor, { type CodeViewEditorRef } from './CodeViewEditor';
+import { createDesignerViewSession, designerViewSessionReducer } from './designerViewSession';
 
 export const DesignerApp = () => {
   const vscode = useContext(VSCodeContext);
@@ -45,29 +46,16 @@ export const DesignerApp = () => {
     oauthRedirectUrl,
     isMonitoringView: _isMonitoringView,
     runId: _runId,
-    runSelectionVersion,
     hostVersion,
     workflowRuntimeBaseUrl,
   } = vscodeState;
 
-  const [currentView, setCurrentView] = useState(_isMonitoringView ? DesignerViewType.Monitoring : DesignerViewType.Workflow);
-  const isDesignerView = useMemo(() => currentView === DesignerViewType.Workflow, [currentView]);
-  const isCodeView = useMemo(() => currentView === DesignerViewType.Code, [currentView]);
-  const isMonitoringView = useMemo(() => currentView === DesignerViewType.Monitoring, [currentView]);
-  const currentViewRef = useRef(currentView);
-  currentViewRef.current = currentView;
-
-  const [runId, setRunId] = useState(_runId);
-  const runIdRef = useRef(runId);
-  runIdRef.current = runId;
-
-  const [workflow, setWorkflow] = useState<StandardApp | undefined>(panelMetaData?.standardApp);
-  const [codeViewWorkflow, setCodeViewWorkflow] = useState<StandardApp | undefined>(panelMetaData?.standardApp);
-  const persistedWorkflowRef = useRef<StandardApp | undefined>(panelMetaData?.standardApp);
-  const editableWorkflowRef = useRef<StandardApp | undefined>(panelMetaData?.standardApp);
-  const monitoringRestoreWorkflowRef = useRef<StandardApp | undefined>(panelMetaData?.standardApp);
-  const codeViewSourceWorkflowRef = useRef<StandardApp | undefined>(panelMetaData?.standardApp);
-  const codeViewHasExternalRefreshRef = useRef(false);
+  const [session, sessionDispatch] = useReducer(designerViewSessionReducer, undefined, () =>
+    createDesignerViewSession(panelMetaData?.standardApp, _isMonitoringView, _runId)
+  );
+  const isDesignerView = session.view === DesignerViewType.Workflow;
+  const isCodeView = session.view === DesignerViewType.Code;
+  const isMonitoringView = session.view === DesignerViewType.Monitoring;
   const transitionRequestRef = useRef(0);
   const [customCode, setCustomCode] = useState<Record<string, string> | undefined>(panelMetaData?.customCodeData);
   const isCodefulWorkflow = panelMetaData?.localSettings?.WORKFLOW_CODEFUL_ENABLED === 'true';
@@ -75,7 +63,7 @@ export const DesignerApp = () => {
   const [designerID, setDesignerID] = useState(guid());
   const [workflowDefinitionId, setWorkflowDefinitionId] = useState<string>(guid());
 
-  const codeEditorRef = useRef<{ getValue: () => string | undefined; hasChanges: () => boolean; resetChanges: () => void }>(null);
+  const codeEditorRef = useRef<CodeViewEditorRef>(null);
   const [theme, setTheme] = useState<Theme>(getTheme(document.body));
   const queryClient = useQueryClient();
 
@@ -95,13 +83,7 @@ export const DesignerApp = () => {
 
   const discardAllChanges = useCallback(() => {
     transitionRequestRef.current += 1;
-    const persistedWorkflow = persistedWorkflowRef.current;
-    editableWorkflowRef.current = persistedWorkflow;
-    monitoringRestoreWorkflowRef.current = persistedWorkflow;
-    codeViewSourceWorkflowRef.current = persistedWorkflow;
-    codeViewHasExternalRefreshRef.current = false;
-    setWorkflow(persistedWorkflow);
-    setCodeViewWorkflow(persistedWorkflow);
+    sessionDispatch({ type: 'discard' });
     setDesignerID(guid());
   }, []);
 
@@ -134,7 +116,7 @@ export const DesignerApp = () => {
       hostVersion,
       queryClient,
       sendMsgToVsix,
-      setRunId
+      (newRunId) => sessionDispatch({ type: 'setRunId', runId: newRunId })
     );
   }, [
     baseUrl,
@@ -166,34 +148,34 @@ export const DesignerApp = () => {
     [panelMetaData?.extensionBundleVersion]
   );
 
-  const { data: runInstance, isError: isErrorRunInstance } = useRun(runId);
+  const { data: runInstance, isError: isErrorRunInstance } = useRun(session.runId);
+  const workflow = useMemo(() => {
+    if (!isMonitoringView || !runInstance) {
+      return session.working;
+    }
+    return {
+      ...session.working,
+      definition: (runInstance.properties.workflow as any).properties.definition,
+    } as StandardApp;
+  }, [isMonitoringView, runInstance, session.working]);
 
   useEffect(() => {
     const refreshedWorkflow = panelMetaData?.standardApp;
-    const matchesPersistedWorkflow = JSON.stringify(refreshedWorkflow) === JSON.stringify(persistedWorkflowRef.current);
-    if (matchesPersistedWorkflow) {
-      return;
-    }
-
-    persistedWorkflowRef.current = refreshedWorkflow;
-    if (currentViewRef.current === DesignerViewType.Code) {
-      codeViewHasExternalRefreshRef.current = true;
+    if (JSON.stringify(refreshedWorkflow) === JSON.stringify(session.saved)) {
       return;
     }
 
     const designerState = DesignerStore.getState();
     const isDesignerDirty = designerState.workflow?.isDirty || designerState.workflowParameters?.isDirty || designerState.notes?.isDirty;
-    if (currentViewRef.current === DesignerViewType.Workflow && isDesignerDirty) {
-      return;
-    }
-
-    editableWorkflowRef.current = refreshedWorkflow;
-    monitoringRestoreWorkflowRef.current = refreshedWorkflow;
-    codeViewSourceWorkflowRef.current = refreshedWorkflow;
-    setCodeViewWorkflow(refreshedWorkflow);
-    if (currentViewRef.current !== DesignerViewType.Monitoring) {
-      setWorkflow(refreshedWorkflow);
-    }
+    const hasLocalWorkingDraft = JSON.stringify(session.working) !== JSON.stringify(session.saved);
+    sessionDispatch({
+      type: 'hostRefresh',
+      workflow: refreshedWorkflow,
+      updateWorking: (isMonitoringView && !hasLocalWorkingDraft) || (isDesignerView && !isDesignerDirty),
+    });
+    // Host refreshes are owned by panel metadata changes. Local optimistic saves
+    // must not reprocess the last host snapshot before the extension confirms them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panelMetaData?.standardApp]);
 
   useEffect(() => {
@@ -202,14 +184,8 @@ export const DesignerApp = () => {
 
   useEffect(() => {
     if (runInstance) {
-      const standardAppInstance = {
-        ...editableWorkflowRef.current,
-        definition: (runInstance.properties.workflow as any).properties.definition,
-      } as StandardApp;
-      setWorkflow(standardAppInstance);
       setWorkflowDefinitionId(guid());
     }
-    // We don't want this to run when workflow is updated
   }, [runInstance]);
 
   /////////////////////////////////////////////////////////////////////////////
@@ -226,15 +202,10 @@ export const DesignerApp = () => {
         customCodeData,
       });
       const newWorkflow = {
-        ...editableWorkflowRef.current,
+        ...session.working,
         definition,
       } as StandardApp;
-      persistedWorkflowRef.current = newWorkflow;
-      editableWorkflowRef.current = newWorkflow;
-      monitoringRestoreWorkflowRef.current = newWorkflow;
-      codeViewSourceWorkflowRef.current = newWorkflow;
-      setWorkflow(newWorkflow);
-      setCodeViewWorkflow(newWorkflow);
+      sessionDispatch({ type: 'save', workflow: newWorkflow });
       // clearDirtyState is intentionally NOT called here — the extension host
       // sends resetDesignerDirtyState after a successful file write, which
       // properly resets dirty state only on confirmed persistence.
@@ -245,7 +216,7 @@ export const DesignerApp = () => {
         customCodeData,
       };
     },
-    [vscode]
+    [session.working, vscode]
   );
 
   const validateAndSaveCodeView = useCallback(
@@ -254,24 +225,16 @@ export const DesignerApp = () => {
         const hasChanges = codeEditorRef.current?.hasChanges() ?? false;
         const code = codeEditorRef.current?.getValue();
         if (code === undefined) {
-          return editableWorkflowRef.current;
+          return session.working;
         }
         const codeToConvert = JSON.parse(code);
         const { definition, parameters, connectionReferences } = codeToConvert;
-        const codeMatchesSeed = JSON.stringify(definition) === JSON.stringify(codeViewSourceWorkflowRef.current?.definition);
-        if (!hasChanges && codeViewHasExternalRefreshRef.current && codeMatchesSeed) {
-          const refreshedWorkflow = persistedWorkflowRef.current;
-          editableWorkflowRef.current = refreshedWorkflow;
-          codeViewHasExternalRefreshRef.current = false;
-          setWorkflow(refreshedWorkflow);
-          return refreshedWorkflow;
-        }
+        const ownsDefinition = hasChanges || JSON.stringify(definition) !== JSON.stringify(session.code?.baselineDefinition);
         const newWorkflow = {
-          ...(codeViewHasExternalRefreshRef.current ? persistedWorkflowRef.current : editableWorkflowRef.current),
-          definition,
+          ...(session.saved ?? session.working),
+          definition: ownsDefinition ? definition : (session.saved?.definition ?? definition),
         } as StandardApp;
-        editableWorkflowRef.current = newWorkflow;
-        setWorkflow(newWorkflow);
+        sessionDispatch({ type: 'commitCode', workflow: newWorkflow, saved: hasChanges });
         if (!hasChanges) {
           return newWorkflow;
         }
@@ -282,9 +245,6 @@ export const DesignerApp = () => {
           parameters,
           connectionReferences,
         });
-        persistedWorkflowRef.current = newWorkflow;
-        codeViewHasExternalRefreshRef.current = false;
-
         clearDirtyState?.();
         codeEditorRef.current?.resetChanges();
         return newWorkflow;
@@ -295,23 +255,11 @@ export const DesignerApp = () => {
       }
       return undefined;
     },
-    [vscode]
+    [session.code?.baselineDefinition, session.saved, session.working, vscode]
   );
 
   /////////////////////////////////////////////////////////////////////////////
   // View Switching
-
-  const hideMonitoringView = useCallback(() => {
-    const workflowToRestore = monitoringRestoreWorkflowRef.current ?? editableWorkflowRef.current ?? persistedWorkflowRef.current;
-    editableWorkflowRef.current = workflowToRestore;
-    codeViewSourceWorkflowRef.current = workflowToRestore;
-    setWorkflow(workflowToRestore);
-    setCodeViewWorkflow(workflowToRestore);
-    runIdRef.current = '';
-    setRunId('');
-    setWorkflowDefinitionId(guid());
-    return workflowToRestore;
-  }, []);
 
   const getDesignerWorkflowSnapshot = useCallback(async () => {
     const serializedWorkflow = await serializeBJSWorkflow(DesignerStore.getState(), {
@@ -319,24 +267,23 @@ export const DesignerApp = () => {
       ignoreNonCriticalErrors: true,
     });
     const workflowSnapshot = {
-      ...editableWorkflowRef.current,
+      ...session.working,
       definition: serializedWorkflow.definition,
     } as StandardApp;
     return workflowSnapshot;
-  }, []);
+  }, [session.working]);
 
   const enterMonitoringView = useCallback(
     async (nextRunId?: string) => {
-      if (currentViewRef.current === DesignerViewType.Monitoring) {
+      if (isMonitoringView) {
         if (nextRunId) {
-          runIdRef.current = nextRunId;
-          setRunId(nextRunId);
+          sessionDispatch({ type: 'setRunId', runId: nextRunId });
         }
         return;
       }
 
       const requestId = ++transitionRequestRef.current;
-      const sourceView = currentViewRef.current;
+      const sourceView = session.view;
       let workflowToRestore: StandardApp | undefined;
       try {
         workflowToRestore = sourceView === DesignerViewType.Code ? await validateAndSaveCodeView() : await getDesignerWorkflowSnapshot();
@@ -344,30 +291,21 @@ export const DesignerApp = () => {
         console.error('Error preparing workflow for monitoring:', error);
         return;
       }
-      if (!workflowToRestore || requestId !== transitionRequestRef.current || currentViewRef.current !== sourceView) {
+      if (!workflowToRestore || requestId !== transitionRequestRef.current) {
         return;
       }
 
-      editableWorkflowRef.current = workflowToRestore;
-      monitoringRestoreWorkflowRef.current = workflowToRestore;
-      codeViewSourceWorkflowRef.current = workflowToRestore;
-      setWorkflow(workflowToRestore);
-      setCodeViewWorkflow(workflowToRestore);
-      if (nextRunId) {
-        runIdRef.current = nextRunId;
-        setRunId(nextRunId);
-      }
-      currentViewRef.current = DesignerViewType.Monitoring;
-      setCurrentView(DesignerViewType.Monitoring);
+      sessionDispatch({ type: 'enterMonitoring', workflow: workflowToRestore, runId: nextRunId });
     },
-    [getDesignerWorkflowSnapshot, validateAndSaveCodeView]
+    [getDesignerWorkflowSnapshot, isMonitoringView, session.view, validateAndSaveCodeView]
   );
 
   useEffect(() => {
-    if (_isMonitoringView && _runId && _runId !== runIdRef.current) {
+    if (_isMonitoringView && _runId) {
+      dispatch(acknowledgeRunSelection());
       enterMonitoringView(_runId);
     }
-  }, [_isMonitoringView, _runId, runSelectionVersion, enterMonitoringView]);
+  }, [_isMonitoringView, _runId, dispatch, enterMonitoringView]);
 
   const switchToDesignerView = useCallback(async () => {
     if (isDesignerView) {
@@ -376,21 +314,16 @@ export const DesignerApp = () => {
     if (isCodeView) {
       const requestId = ++transitionRequestRef.current;
       const savedWorkflow = await validateAndSaveCodeView();
-      if (!savedWorkflow || requestId !== transitionRequestRef.current || currentViewRef.current !== DesignerViewType.Code) {
+      if (!savedWorkflow || requestId !== transitionRequestRef.current) {
         return;
       }
-      monitoringRestoreWorkflowRef.current = savedWorkflow;
-      codeViewSourceWorkflowRef.current = savedWorkflow;
-      setCodeViewWorkflow(savedWorkflow);
-      currentViewRef.current = DesignerViewType.Workflow;
-      setCurrentView(DesignerViewType.Workflow);
+      sessionDispatch({ type: 'enterWorkflow', workflow: savedWorkflow });
     }
     if (isMonitoringView) {
-      hideMonitoringView();
-      currentViewRef.current = DesignerViewType.Workflow;
-      setCurrentView(DesignerViewType.Workflow);
+      sessionDispatch({ type: 'enterWorkflow' });
+      setWorkflowDefinitionId(guid());
     }
-  }, [isDesignerView, isCodeView, isMonitoringView, validateAndSaveCodeView, hideMonitoringView]);
+  }, [isDesignerView, isCodeView, isMonitoringView, validateAndSaveCodeView]);
 
   const switchToCodeView = useCallback(async () => {
     if (isCodeView) {
@@ -398,25 +331,18 @@ export const DesignerApp = () => {
     }
 
     if (isDesignerView) {
-      codeViewHasExternalRefreshRef.current = false;
-      codeViewSourceWorkflowRef.current = editableWorkflowRef.current;
-      setCodeViewWorkflow(editableWorkflowRef.current);
-      currentViewRef.current = DesignerViewType.Code;
-      setCurrentView(DesignerViewType.Code);
+      const requestId = ++transitionRequestRef.current;
+      const workflowSnapshot = await getDesignerWorkflowSnapshot();
+      if (requestId !== transitionRequestRef.current) {
+        return;
+      }
+      sessionDispatch({ type: 'enterCode', workflow: workflowSnapshot });
     }
     if (isMonitoringView) {
-      const workflowToRestore = hideMonitoringView();
-      codeViewHasExternalRefreshRef.current = false;
-      codeViewSourceWorkflowRef.current = workflowToRestore;
-      setCodeViewWorkflow(workflowToRestore);
-      currentViewRef.current = DesignerViewType.Code;
-      setCurrentView(DesignerViewType.Code);
+      sessionDispatch({ type: 'enterCode', workflow: session.working });
+      setWorkflowDefinitionId(guid());
     }
-  }, [hideMonitoringView, isCodeView, isDesignerView, isMonitoringView]);
-
-  const switchToMonitoringView = useCallback(async () => {
-    await enterMonitoringView();
-  }, [enterMonitoringView]);
+  }, [getDesignerWorkflowSnapshot, isCodeView, isDesignerView, isMonitoringView, session.working]);
 
   /////////////////////////////////////////////////////////////////////////////
   // Rendering
@@ -463,7 +389,7 @@ export const DesignerApp = () => {
             <DesignerCommandBar
               isDarkMode={theme === Theme.Dark}
               isLocal={isLocal}
-              runId={runId}
+              runId={session.runId}
               saveWorkflow={saveWorkflowFromDesigner}
               saveWorkflowFromCode={validateAndSaveCodeView}
               discard={discardAllChanges}
@@ -472,7 +398,7 @@ export const DesignerApp = () => {
               isMonitoringView={isMonitoringView}
               switchToDesignerView={switchToDesignerView}
               switchToCodeView={switchToCodeView}
-              switchToMonitoringView={switchToMonitoringView}
+              switchToMonitoringView={enterMonitoringView}
               showRunHistory={!isCodefulWorkflow && isRuntimeAvailable}
             />
 
@@ -490,9 +416,7 @@ export const DesignerApp = () => {
                 />
               </div>
             )}
-            {isCodeView && (
-              <CodeViewEditor ref={codeEditorRef} workflowKind={workflow?.kind} workflowFile={codeViewWorkflow} readOnly={readOnly} />
-            )}
+            {isCodeView && <CodeViewEditor ref={codeEditorRef} workflowFile={session.code?.seed} readOnly={readOnly} />}
           </BJSWorkflowProvider>
         ) : null}
       </DesignerProvider>

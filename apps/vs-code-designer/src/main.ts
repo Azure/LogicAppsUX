@@ -108,9 +108,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     activateContext.telemetry.properties.lastStep = 'registerCommands';
     registerCommands();
-    const workspaceIdentity = () => JSON.stringify((vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.toString()).sort());
-    const workspaceIdentityAtActivation = workspaceIdentity();
-    const workspaceWasReadyAtActivation = workspaceIdentityAtActivation !== '[]';
+
     if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
       activateContext.telemetry.properties.lastStep = 'ensureWorkspace';
       await callWithTelemetryAndErrorHandling('activate.ensureWorkspace', async (actionContext: IActionContext) => {
@@ -129,8 +127,7 @@ export async function activate(context: vscode.ExtensionContext) {
         }
       });
 
-      const consistencyEnabled = isProjectConsistencyCheckEnabled();
-      if (consistencyEnabled) {
+      if (isProjectConsistencyCheckEnabled()) {
         const projectPaths = await getWorkspaceLogicAppRoots();
 
         activateContext.telemetry.properties.lastStep = 'ensureProjectFiles';
@@ -151,32 +148,14 @@ export async function activate(context: vscode.ExtensionContext) {
     }
 
     activateContext.telemetry.properties.lastStep = 'registerWorkspaceFolderChangeEvent';
-    let workspaceConsistencyIdentity = workspaceWasReadyAtActivation ? workspaceIdentityAtActivation : '';
     registerEvent(
       extensionEvent.onDidChangeWorkspaceFolders,
       vscode.workspace.onDidChangeWorkspaceFolders,
       async (actionContext: IActionContext) => {
-        workspaceConsistencyIdentity = workspaceIdentity();
-        await ensureWorkspace(actionContext);
         await updateLogicAppsContext();
         await runProjectConsistencyCheck(actionContext);
       }
     );
-    const workspaceIdentityAfterRegistration = workspaceIdentity();
-    const shouldCatchUpWorkspace =
-      workspaceIdentityAfterRegistration !== '[]' && workspaceConsistencyIdentity !== workspaceIdentityAfterRegistration;
-    if (shouldCatchUpWorkspace) {
-      workspaceConsistencyIdentity = workspaceIdentityAfterRegistration;
-      activateContext.telemetry.properties.lastStep = 'catchUpWorkspaceConsistency';
-      await callWithTelemetryAndErrorHandling('activate.catchUpWorkspaceConsistency', async (actionContext: IActionContext) => {
-        actionContext.telemetry.properties.isActivationEvent = 'true';
-        actionContext.errorHandling.rethrow = true;
-        actionContext.errorHandling.suppressDisplay = true;
-        await ensureWorkspace(actionContext);
-        await updateLogicAppsContext();
-        await runProjectConsistencyCheck(actionContext);
-      });
-    }
 
     activateContext.telemetry.properties.lastStep = 'promptEnableManagedIdentityAuth';
     callWithTelemetryAndErrorHandling('activate.enableLocalManagedIdentityAuth', async (actionContext: IActionContext) => {

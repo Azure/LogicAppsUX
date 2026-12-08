@@ -561,49 +561,6 @@ describe('activate design-time startup', () => {
     expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.any(Object), 'D:\\workspace\\app-two');
   });
 
-  it('catches up workspace consistency when the workspace loads before the folder listener is registered', async () => {
-    (vscode.workspace as any).workspaceFolders = undefined;
-    mocks.registerEvent.mockImplementation(() => {
-      (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file('D:\\workspace\\app-one'), name: 'app-one', index: 0 }];
-    });
-
-    await activate(createExtensionContext());
-    await flushPromises();
-    await Promise.all(backgroundOperations);
-
-    expect(ensureWorkspace).toHaveBeenCalledTimes(1);
-    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object));
-  });
-
-  it('catches up workspace consistency when startup switches between nonempty workspaces before listener registration', async () => {
-    (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file('D:\\workspace\\app-one'), name: 'app-one', index: 0 }];
-    mocks.registerEvent.mockImplementation(() => {
-      (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file('D:\\workspace\\app-two'), name: 'app-two', index: 0 }];
-    });
-
-    await activate(createExtensionContext());
-    await flushPromises();
-    await Promise.all(backgroundOperations);
-
-    expect(ensureWorkspace).toHaveBeenCalledTimes(2);
-    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object));
-  });
-
-  it('does not duplicate catch-up when the workspace listener observes the startup folder change', async () => {
-    (vscode.workspace as any).workspaceFolders = undefined;
-    mocks.registerEvent.mockImplementation((_eventName, _event, listener) => {
-      (vscode.workspace as any).workspaceFolders = [{ uri: vscode.Uri.file('D:\\workspace\\app-one'), name: 'app-one', index: 0 }];
-      return listener(createActionContext());
-    });
-
-    await activate(createExtensionContext());
-    await flushPromises();
-    await Promise.all(backgroundOperations);
-
-    expect(ensureWorkspace).toHaveBeenCalledTimes(1);
-    expect(mocks.runProjectConsistencyCheck).toHaveBeenCalledExactlyOnceWith(expect.any(Object));
-  });
-
   it('multi-root launch binds the attested Func through PATH after the REAL non-managed ensureBinaries branch overwrites a profile pin', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-activation-unit-'));
     const configured = new Map<string, unknown>();

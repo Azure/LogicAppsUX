@@ -1773,7 +1773,11 @@ test(
     const execute: WindowsPopulationExecute = (file, args, options) => {
       assert.equal(args.at(-1), windowsPopulationScript);
       assert.equal((windowsPopulationScript.match(/Get-CimInstance/g) ?? []).length, 1);
-      assert.doesNotMatch(windowsPopulationScript, /-Filter|-Query|Where-Object/);
+      assert.match(
+        windowsPopulationScript,
+        /-Query 'SELECT ProcessId, ParentProcessId, Name, CreationDate, ExecutablePath FROM Win32_Process'/
+      );
+      assert.doesNotMatch(windowsPopulationScript, /-Filter|Where-Object|\bWHERE\b/i);
       return execFileSync(file, [...args.slice(0, -1), syntheticQuery + windowsPopulationScript], options);
     };
     const output = executeWindowsPopulation(5000, probe, execute);

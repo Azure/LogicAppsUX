@@ -15,7 +15,6 @@ export interface DesignerState {
   isMonitoringView: boolean;
   callbackInfo: ICallbackUrlResponse;
   runId: string;
-  runSelectionVersion: number;
   fileSystemConnections: Record<string, any>;
   iaMapArtifacts: ListDynamicValue[];
   oauthRedirectUrl: string;
@@ -45,7 +44,6 @@ const initialState: DesignerState = {
     method: '',
   },
   runId: '',
-  runSelectionVersion: 0,
   fileSystemConnections: {},
   iaMapArtifacts: [],
   oauthRedirectUrl: '',
@@ -82,7 +80,6 @@ export const designerSlice: Slice<DesignerState> = createSlice({
       state.isLocal = isLocal;
       state.isMonitoringView = isMonitoringView;
       state.runId = runId;
-      state.runSelectionVersion = 0;
       state.oauthRedirectUrl = oauthRedirectUrl;
       state.hostVersion = hostVersion;
     },
@@ -128,7 +125,9 @@ export const designerSlice: Slice<DesignerState> = createSlice({
     selectRun: (state, action: PayloadAction<string>) => {
       state.runId = action.payload;
       state.isMonitoringView = true;
-      state.runSelectionVersion += 1;
+    },
+    acknowledgeRunSelection: (state) => {
+      state.runId = '';
     },
   },
 });
@@ -142,4 +141,5 @@ export const {
   updatePanelMetadata,
   updateDesignerAccessToken,
   selectRun,
+  acknowledgeRunSelection,
 } = designerSlice.actions;

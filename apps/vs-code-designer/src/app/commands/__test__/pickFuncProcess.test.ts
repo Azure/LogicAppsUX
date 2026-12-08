@@ -589,7 +589,13 @@ describe('pickFuncProcessInternal', () => {
     expect(sendRequestWithTimeout).not.toHaveBeenCalled();
     release();
     expect(await result).toBe('1234');
-    expect(runningFuncTaskMap.get(workspaceFolder)).toEqual({ startTime: 0, processId: 1234, childProcessId: ['1234', undefined] });
+    expect(runningFuncTaskMap.get(workspaceFolder)).toEqual({
+      startTime: 0,
+      processId: 1234,
+      childProcessId: ['1234', undefined],
+      projectPath: 'D:\\workspace\\CodefulLogicApp',
+      port: 7071,
+    });
     expect(sendRequestWithTimeout).toHaveBeenCalledTimes(1);
     expect(vi.mocked(vscode.tasks.onDidEndTaskProcess).mock.results[0].value.dispose).toHaveBeenCalled();
   });

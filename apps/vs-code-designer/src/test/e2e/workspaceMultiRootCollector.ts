@@ -452,13 +452,15 @@ export interface WindowsProcessRow {
 
 // Numeric-only markers share the owning RPC's pipe so partial stdout survives
 // execFileSync ETIMEDOUT. No second query, sidecar or diagnostic process scan.
-// The CIM query remains unfiltered; projection/JSON/output get separate timings.
+// The CIM query remains unfiltered but selects only the five fields consumed by
+// the proof. Fetching every Win32_Process property can exhaust the Windows
+// observation deadline before the first row is returned.
 export const windowsPopulationScript = [
   "$ErrorActionPreference='Stop'",
   '$watch=[Diagnostics.Stopwatch]::StartNew()',
   "function Mark([int]$stage) { [Console]::Out.WriteLine(('LA_MR_POP:{0}:{1}:{2}' -f $stage,[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(),$watch.ElapsedMilliseconds)) }",
   'Mark 1',
-  '$native=@(Get-CimInstance Win32_Process -ErrorAction Stop)',
+  "$native=@(Get-CimInstance -Query 'SELECT ProcessId, ParentProcessId, Name, CreationDate, ExecutablePath FROM Win32_Process' -ErrorAction Stop)",
   'Mark 2',
   "$rows=@($native | ForEach-Object { [ordered]@{pid=[long]$_.ProcessId; parentPid=[long]$_.ParentProcessId; name=[string]$_.Name; birth=$(if($_.CreationDate){$_.CreationDate.ToUniversalTime().Ticks.ToString()}else{''}); executable=[string]$_.ExecutablePath} })",
   'Mark 3',

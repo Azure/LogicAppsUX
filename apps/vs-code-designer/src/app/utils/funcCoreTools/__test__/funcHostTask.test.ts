@@ -148,7 +148,11 @@ describe('funcHostTask', () => {
       await start({ errorHandling: {}, telemetry: {} }, { execution, processId: 123 });
       expect(runningFuncTaskMap.has(workspaceFolder)).toBe(classified);
       if (classified) {
-        expect(runningFuncTaskMap.get(workspaceFolder)).toEqual({ startTime: expect.any(Number), processId: 123 });
+        expect(runningFuncTaskMap.get(workspaceFolder)).toEqual({
+          startTime: expect.any(Number),
+          processId: 123,
+          runtimeInstanceId: expect.any(String),
+        });
         runningFuncTaskMap.get(workspaceFolder)!.childProcessId = ['456', '789'];
       }
       await end({ errorHandling: {}, telemetry: {} }, { execution, exitCode: 0 });

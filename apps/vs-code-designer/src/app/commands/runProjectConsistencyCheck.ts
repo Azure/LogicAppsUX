@@ -10,10 +10,7 @@ import { getWorkspaceLogicAppRoots } from '../utils/workspace';
 import { isProjectConsistencyCheckEnabled } from '../utils/vsCodeConfig/settings';
 
 export async function runProjectConsistencyCheck(context: IActionContext): Promise<void> {
-  if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
-    return;
-  }
-  if (!isProjectConsistencyCheckEnabled()) {
+  if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0 || !isProjectConsistencyCheckEnabled()) {
     return;
   }
   const projectPaths = await getWorkspaceLogicAppRoots();
