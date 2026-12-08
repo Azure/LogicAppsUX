@@ -6,16 +6,16 @@ import {
   ProjectDirectoryPathKey,
   appKindSetting,
   azureWebJobsFeatureFlagsKey,
-  connectionsFileName,
+  customCodeDotNetVersionSettingKey,
   designTimeDirectoryName,
   extensionBundleId,
   hostFileName,
+  libDirectory,
   localSettingsFileName,
-  parametersFileName,
+  customDirectory,
   functionsInprocNet8Enabled,
   functionsInprocNet8EnabledTrue,
   workerRuntimeKey,
-  workflowFileName,
   workflowOperationDiscoveryHostModeKey,
   workflowAuthenticationMethodKey,
   workflowAuthenticationMethodMIValue,
@@ -25,27 +25,29 @@ import { ext } from '../../extensionVariables';
 import { isManagedIdentityAuthEnabled, useNodeDesignTimeWorker } from '../utils/vsCodeConfig/settings';
 import {
   generateHostJson,
+  generateCodelessNugetHostJson,
   generateDesignTimeHostJson,
   generateLocalSettingsJson,
   generateDesignTimeLocalSettingsJson,
 } from './fileGenerators';
-import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../utils/appSettings/localSettings';
-import { hasJdbcDriverJars } from '../utils/java/jdbcConnector';
+import {
+  addOrUpdateLocalAppSettings,
+  extractAppSettingReferences,
+  getLocalSettingsJson,
+  getLocalSettingsProjectConfig,
+  getReferencedAppSettings,
+} from '../utils/appSettings/localSettings';
 import { writeFormattedJson } from '../utils/fs';
 import { parseJson } from '../utils/parseJson';
-import { WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
-import { type ILocalSettingsJson, ProjectType } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectPackageType, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
+import { type ILocalSettingsJson, ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as fse from 'fs-extra';
 import * as path from 'path';
 import { Uri, workspace } from 'vscode';
-import { detectProjectType } from '../utils/project';
+import { detectProjectPackageType, detectProjectType } from '../utils/project';
 
-/**
- * Matches app setting references such as `@appsetting('MY_SETTING')` and the interpolated
- * variant `@{appsetting('MY_SETTING')}`. Both single and double quotes are supported.
- */
-const appSettingReferenceRegex = /appsetting\(\s*['"]([^'"]+)['"]\s*\)/g;
+export { extractAppSettingReferences, getReferencedAppSettings };
 
 /**
  * App setting keys that must always be present (non-empty) for the design-time local.settings.json to be
@@ -74,8 +76,9 @@ const designTimeArtifactPrefix = 'design-time ';
 export async function ensureProjectFiles(context: IActionContext, projectPath: string): Promise<void> {
   const projectName = path.basename(projectPath);
   try {
-    const hostResult = await ensureHostFile(projectPath);
-    const localSettings = await ensureLocalSettingsFile(context, projectPath);
+    const [projectPackageType, projectType] = await Promise.all([detectProjectPackageType(projectPath), detectProjectType(projectPath)]);
+    const hostResult = await ensureHostFile(projectPath, projectPackageType, projectType);
+    const localSettings = await ensureLocalSettingsFile(context, projectPath, projectType);
     const designTimeData = await ensureDesignTimeFiles(context, projectPath);
 
     const changed = [...hostResult.changedArtifacts, ...localSettings.changedArtifacts, ...designTimeData.changedArtifacts];
@@ -113,14 +116,22 @@ export async function ensureProjectFiles(context: IActionContext, projectPath: s
  * @returns {Promise<{ changed: boolean; changedArtifacts: string[] }>} Whether the file was written
  * (created or repaired), and the human-readable label for the artifact when it changed.
  */
-export async function ensureHostFile(projectPath: string): Promise<{ changed: boolean; changedArtifacts: string[] }> {
+export async function ensureHostFile(
+  projectPath: string,
+  projectPackageType?: ProjectPackageType,
+  projectType?: ProjectType
+): Promise<{ changed: boolean; changedArtifacts: string[] }> {
   const hostFilePath = path.join(projectPath, hostFileName);
+  projectPackageType ??= await detectProjectPackageType(projectPath);
+  projectType ??= await detectProjectType(projectPath);
+  const isCodelessNugetProject = projectPackageType === ProjectPackageType.Nuget && projectType !== ProjectType.codeful;
 
-  if (await isHostFileValid(hostFilePath, false)) {
+  if (await isHostFileValid(hostFilePath, false, isCodelessNugetProject)) {
     return { changed: false, changedArtifacts: [] };
   }
 
-  await writeFormattedJson(hostFilePath, generateHostJson());
+  const hostFileContent = isCodelessNugetProject ? generateCodelessNugetHostJson() : generateHostJson();
+  await writeFormattedJson(hostFilePath, hostFileContent);
   return { changed: true, changedArtifacts: [hostFileName] };
 }
 
@@ -135,30 +146,37 @@ export async function ensureHostFile(projectPath: string): Promise<{ changed: bo
  */
 export async function ensureLocalSettingsFile(
   context: IActionContext,
-  projectPath: string
+  projectPath: string,
+  projectType?: ProjectType
 ): Promise<{ changed: boolean; addedSettings: string[]; changedArtifacts: string[] }> {
   const localSettingsPath = path.join(projectPath, localSettingsFileName);
   const fileExisted = await fse.pathExists(localSettingsPath);
 
-  const logicAppType = await detectProjectType(projectPath);
-  const hasJdbcDrivers = await hasJdbcDriverJars(projectPath);
-  const baselineValues = generateLocalSettingsJson(projectPath, logicAppType, { hasJdbcDriverJars: hasJdbcDrivers }).Values ?? {};
-  const referencedSettings = await getReferencedAppSettings(projectPath);
+  const detectedConfig = await getLocalSettingsProjectConfig(projectPath);
+  const baselineValues =
+    generateLocalSettingsJson(projectPath, {
+      ...detectedConfig,
+      projectType: projectType ?? detectedConfig.projectType,
+    }).Values ?? {};
 
   const currentSettings: ILocalSettingsJson = await getLocalSettingsJson(context, projectPath);
   const currentValues = currentSettings.Values ?? {};
+  const hasPackagedCustomCodeArtifacts = await fse.pathExists(path.join(projectPath, libDirectory, customDirectory));
 
   const settingsToAdd: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(baselineValues)) {
-    if (currentValues[key] === undefined) {
+    const preserveExistingTargetFramework =
+      key === customCodeDotNetVersionSettingKey &&
+      detectedConfig.projectType === ProjectType.logicApp &&
+      detectedConfig.customCodeTargetFramework === undefined &&
+      hasPackagedCustomCodeArtifacts &&
+      (currentValues[key] === TargetFramework.Net8 || currentValues[key] === TargetFramework.Net10);
+    if (
+      currentValues[key] === undefined ||
+      (key === customCodeDotNetVersionSettingKey && currentValues[key] !== value && !preserveExistingTargetFramework)
+    ) {
       settingsToAdd[key] = value;
-    }
-  }
-
-  for (const key of referencedSettings) {
-    if (currentValues[key] === undefined && settingsToAdd[key] === undefined) {
-      settingsToAdd[key] = '';
     }
   }
 
@@ -180,72 +198,14 @@ export async function ensureLocalSettingsFile(
     settingsToAdd[ProjectDirectoryPathKey] = projectPath;
   }
 
-  if (!fileExisted || Object.keys(settingsToAdd).length > 0) {
+  const addedSettings = Object.keys(settingsToAdd);
+  if (!fileExisted || addedSettings.length > 0) {
     await addOrUpdateLocalAppSettings(context, projectPath, settingsToAdd);
-    const addedSettings = Object.keys(settingsToAdd);
     const addedSuffix = addedSettings.length > 0 ? ` (added ${addedSettings.length} setting(s): ${addedSettings.join(', ')})` : '';
     return { changed: true, addedSettings, changedArtifacts: [`${localSettingsFileName}${addedSuffix}`] };
   }
 
   return { changed: false, addedSettings: [], changedArtifacts: [] };
-}
-
-/**
- * Collects all app settings referenced by the logic app project. Scans connections.json,
- * parameters.json, and every workflow.json in the project for `@appsetting('name')` references.
- *
- * @param {string} projectPath - The logic app project root.
- * @returns {Promise<string[]>} Unique app setting names referenced anywhere in the project.
- */
-export async function getReferencedAppSettings(projectPath: string): Promise<string[]> {
-  const keys = new Set<string>();
-
-  const addReferences = (content: string): void => {
-    for (const key of extractAppSettingReferences(content)) {
-      keys.add(key);
-    }
-  };
-
-  addReferences(await readFileTextSafe(path.join(projectPath, connectionsFileName)));
-  addReferences(await readFileTextSafe(path.join(projectPath, parametersFileName)));
-
-  try {
-    const subPaths: string[] = await fse.readdir(projectPath);
-    for (const subPath of subPaths) {
-      const workflowFilePath = path.join(projectPath, subPath, workflowFileName);
-      if (await fse.pathExists(workflowFilePath)) {
-        addReferences(await readFileTextSafe(workflowFilePath));
-      }
-    }
-  } catch {
-    // If the project cannot be enumerated, fall back to connections/parameters references only.
-  }
-
-  return Array.from(keys);
-}
-
-/**
- * Extracts the unique set of app setting names referenced through `@appsetting('name')` /
- * `@{appsetting('name')}` expressions in the provided content.
- *
- * @param {string} content - Raw file content to scan.
- * @returns {string[]} Unique app setting names referenced in the content.
- */
-export function extractAppSettingReferences(content: string): string[] {
-  if (!content) {
-    return [];
-  }
-
-  const keys = new Set<string>();
-  appSettingReferenceRegex.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = appSettingReferenceRegex.exec(content)) !== null) {
-    if (match[1]) {
-      keys.add(match[1]);
-    }
-  }
-
-  return Array.from(keys);
 }
 
 /**
@@ -282,10 +242,7 @@ export function mergeFeatureFlags(existing: string, incoming: string): string {
  * @param {string} projectPath - The logic app project root.
  * @returns {Promise<{ changedArtifacts: string[] }>} The human-readable label(s) for the artifact(s) that changed.
  */
-export async function ensureDesignTimeFiles(
-  context: IActionContext,
-  projectPath: string
-): Promise<{ changedArtifacts: string[] }> {
+export async function ensureDesignTimeFiles(context: IActionContext, projectPath: string): Promise<{ changedArtifacts: string[] }> {
   const designTimeDirectory = Uri.file(path.join(projectPath, designTimeDirectoryName));
   if (!(await fse.pathExists(designTimeDirectory.fsPath))) {
     await workspace.fs.createDirectory(designTimeDirectory);
@@ -356,16 +313,16 @@ export async function validateDesignTimeDirectory(projectPath: string): Promise<
 }
 
 /**
- * Validates the host.json file content. Used for both the project-level host.json and the design-time
- * host.json: both require a version and the workflows extension bundle (id + version). The design-time
- * host.json additionally must enable workflow operation discovery host mode so the design-time API can
- * enumerate operations.
+ * Validates host.json content for the project model. Bundle-based and codeful SDK root files, plus
+ * all design-time files, require the Workflows extension bundle. Codeless NuGet-based root files
+ * must omit extensionBundle because runtime extensions come from package references. Design-time
+ * files also enable workflow operation discovery host mode so the design-time API can enumerate operations.
  *
  * @param {string} hostFilePath - Absolute path to the host.json file.
  * @param {boolean} isDesignTime - Whether the file is the design-time host.json (stricter validation).
  * @returns {Promise<boolean>} True when host.json exists and is valid.
  */
-async function isHostFileValid(hostFilePath: string, isDesignTime: boolean): Promise<boolean> {
+async function isHostFileValid(hostFilePath: string, isDesignTime: boolean, isCodelessNugetProject = false): Promise<boolean> {
   const content = await readFileTextSafe(hostFilePath);
   if (!content) {
     return false;
@@ -378,7 +335,15 @@ async function isHostFileValid(hostFilePath: string, isDesignTime: boolean): Pro
       extensions?: { workflow?: { settings?: Record<string, string> } };
     };
 
-    const hasValidBundle = !!parsed?.version && parsed?.extensionBundle?.id === extensionBundleId && !!parsed?.extensionBundle?.version;
+    if (!parsed?.version) {
+      return false;
+    }
+
+    if (!isDesignTime && isCodelessNugetProject) {
+      return parsed.extensionBundle === undefined;
+    }
+
+    const hasValidBundle = parsed.extensionBundle?.id === extensionBundleId && !!parsed.extensionBundle?.version;
     if (!hasValidBundle) {
       return false;
     }

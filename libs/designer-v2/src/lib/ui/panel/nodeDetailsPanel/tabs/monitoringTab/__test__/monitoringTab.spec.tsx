@@ -19,6 +19,12 @@ vi.mock('../../../../../../core/state/operation/operationSelector', () => ({
 
 vi.mock('../../../../../../core/state/workflow/workflowSelectors', () => ({
   useRunData: vi.fn(),
+  useNodeMetadata: () => undefined,
+  useSelectedLoopRepetition: () => undefined,
+}));
+
+vi.mock('../../../../../../core/state/designerOptions/designerOptionsSelectors', () => ({
+  useSharedNodeUi: vi.fn(() => false),
 }));
 
 const mockGetActionLinks = vi.fn();
@@ -62,17 +68,25 @@ vi.mock('../outputsPanel', () => ({
   OutputsPanel: vi.fn(() => <div data-testid="outputs-panel" />),
 }));
 
-vi.mock('../propertiesPanel', () => ({
-  PropertiesPanel: vi.fn(() => <div data-testid="properties-panel" />),
-}));
-
 import { MonitoringPanel } from '../monitoringTab';
 import { useRunData } from '../../../../../../core/state/workflow/workflowSelectors';
-import { useQuery } from '@tanstack/react-query';
+import { useSharedNodeUi } from '../../../../../../core/state/designerOptions/designerOptionsSelectors';
+
+const runWithRetries = {
+  status: 'Succeeded',
+  code: 'OK',
+  startTime: '2024-01-01T00:00:00Z',
+  endTime: '2024-01-01T00:01:00Z',
+  inputsLink: { contentSize: 0 },
+  outputsLink: { contentSize: 0 },
+  correlation: { actionTrackingId: 'action', clientTrackingId: 'client' },
+  retryHistory: [{ startTime: '2024-01-01T00:00:00Z', endTime: '2024-01-01T00:00:01Z', code: '429' }],
+};
 
 describe('MonitoringPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useSharedNodeUi).mockReturnValue(false);
     (useRunData as any).mockReturnValue({
       status: 'Succeeded',
       startTime: '2024-01-01T00:00:00Z',
@@ -80,7 +94,8 @@ describe('MonitoringPanel', () => {
     });
   });
 
-  it('should render null when runMetaData is null', () => {
+  it.each([false, true])('renders nothing without run metadata (shared layout: %s)', (showComparison) => {
+    vi.mocked(useSharedNodeUi).mockReturnValue(showComparison);
     (useRunData as any).mockReturnValue(null);
 
     const { container } = render(<MonitoringPanel nodeId="test-node" />);
@@ -93,7 +108,56 @@ describe('MonitoringPanel', () => {
     expect(screen.getByTestId('error-section')).toBeDefined();
     expect(screen.getByTestId('inputs-panel')).toBeDefined();
     expect(screen.getByTestId('outputs-panel')).toBeDefined();
-    expect(screen.getByTestId('properties-panel')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Properties' })).toBeInTheDocument();
+  });
+
+  it('keeps legacy composition when shared node UI is disabled', () => {
+    const { container } = render(<MonitoringPanel nodeId="test-node" />);
+
+    expect(Array.from(container.children).slice(0, -1)).toEqual([
+      screen.getByTestId('error-section'),
+      screen.getByTestId('inputs-panel'),
+      screen.getByTestId('outputs-panel'),
+    ]);
+    expect(container.lastElementChild).toContainElement(screen.getByRole('button', { name: 'Properties' }));
+  });
+
+  it('uses shared comparison layout only when shared node UI is enabled', () => {
+    vi.mocked(useSharedNodeUi).mockReturnValue(true);
+    const { container } = render(<MonitoringPanel nodeId="test-node" />);
+
+    const layout = container.querySelector('[data-monitoring-payload-comparison]');
+    const grid = container.querySelector('[data-monitoring-payload-grid]');
+
+    expect(Array.from(container.children)).toEqual([screen.getByTestId('error-section'), layout]);
+    expect(layout?.children).toHaveLength(2);
+    expect(layout?.firstElementChild).toBe(grid);
+    expect(layout?.lastElementChild).toContainElement(screen.getByRole('button', { name: 'Properties' }));
+    expect(Array.from(grid?.children ?? [], (pane) => pane.firstElementChild)).toEqual([
+      screen.getByTestId('inputs-panel'),
+      screen.getByTestId('outputs-panel'),
+    ]);
+  });
+
+  it.each([false, true])('shows retries only for the selected run with retry entries (shared layout: %s)', (showComparison) => {
+    vi.mocked(useSharedNodeUi).mockReturnValue(showComparison);
+    const { rerender } = render(<MonitoringPanel nodeId="test-node" />);
+    const getStatus = () => screen.getByRole('textbox', { name: 'Status' });
+    expect(getStatus()).toHaveTextContent(/^Succeeded$/);
+
+    vi.mocked(useRunData).mockReturnValue(runWithRetries);
+    rerender(<MonitoringPanel nodeId="test-node" />);
+    expect(getStatus()).toHaveTextContent(/^Succeeded with retries$/);
+
+    vi.mocked(useRunData).mockReturnValue({ ...runWithRetries, retryHistory: [] });
+    rerender(<MonitoringPanel nodeId="test-node" />);
+    expect(getStatus()).toHaveTextContent(/^Succeeded$/);
+  });
+
+  it('keeps the failed status when the selected run has retries', () => {
+    vi.mocked(useRunData).mockReturnValue({ ...runWithRetries, status: 'Failed' });
+    render(<MonitoringPanel nodeId="test-node" />);
+    expect(screen.getByRole('textbox', { name: 'Status' })).toHaveTextContent(/^Failed$/);
   });
 
   it('should use cached data for built-in tools with existing inputs/outputs', () => {

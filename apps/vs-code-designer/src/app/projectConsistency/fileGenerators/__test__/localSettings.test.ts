@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { ProjectType, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, TargetFramework, WorkerRuntime } from '@microsoft/vscode-extension-logic-apps';
 import { generateLocalSettingsJson, generateDesignTimeLocalSettingsJson } from '../localSettings';
 import {
   ProjectDirectoryPathKey,
@@ -8,6 +8,7 @@ import {
   azureWebJobsFeatureFlagsKey,
   azureWebJobsSecretStorageTypeKey,
   azureWebJobsStorageKey,
+  customCodeDotNetVersionSettingKey,
   functionsInprocNet8Enabled,
   functionsInprocNet8EnabledTrue,
   localEmulatorConnectionString,
@@ -80,35 +81,91 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
       [ProjectDirectoryPathKey]: projectPath,
     };
 
-    it('logicApp: 5 base keys, no feature or codeful flags', () => {
-      expect(generateLocalSettingsJson(projectPath, ProjectType.logicApp)).toEqual({
-        IsEncrypted: false,
-        Values: { ...baseRootValues },
-      });
-    });
-
-    it('logicApp with JDBC driver JARs: adds the multi-language worker feature flag', () => {
-      expect(generateLocalSettingsJson(projectPath, ProjectType.logicApp, { hasJdbcDriverJars: true })).toEqual({
+    it('logicApp: adds the regular Net 10 default without feature or codeful flags', () => {
+      expect(generateLocalSettingsJson(projectPath, { projectType: ProjectType.logicApp })).toEqual({
         IsEncrypted: false,
         Values: {
           ...baseRootValues,
-          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
     });
 
-    it('customCode: adds the multi-language worker feature flag', () => {
-      expect(generateLocalSettingsJson(projectPath, ProjectType.customCode)).toEqual({
+    it('logicApp with JDBC driver JARs: adds the multi-language worker feature flag', () => {
+      expect(generateLocalSettingsJson(projectPath, { projectType: ProjectType.logicApp, hasJdbcDriverJars: true })).toEqual({
         IsEncrypted: false,
         Values: {
           ...baseRootValues,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+        },
+      });
+    });
+
+    it.each([TargetFramework.Net8, TargetFramework.Net10])(
+      'customCode with a %s target includes the matching runtime setting',
+      (targetFramework) => {
+        expect(
+          generateLocalSettingsJson(projectPath, {
+            projectType: ProjectType.customCode,
+            customCodeTargetFramework: targetFramework,
+          })
+        ).toEqual({
+          IsEncrypted: false,
+          Values: {
+            ...baseRootValues,
+            [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+            [customCodeDotNetVersionSettingKey]: targetFramework,
+          },
+        });
+      }
+    );
+
+    it('omits the runtime setting for a .NET Framework custom code project', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.customCode,
+          customCodeTargetFramework: TargetFramework.NetFx,
+        }).Values
+      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+    });
+
+    it('omits the runtime setting for Rules Engine when targeting .NET Framework', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.rulesEngine,
+          customCodeTargetFramework: TargetFramework.NetFx,
+        }).Values
+      ).not.toHaveProperty(customCodeDotNetVersionSettingKey);
+    });
+
+    it('ignores a stale .NET Framework selection after switching from Rules Engine to a standard Logic App', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.logicApp,
+          customCodeTargetFramework: TargetFramework.NetFx,
+        }).Values
+      ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
+    });
+
+    it('customCode: adds the multi-language worker feature flag', () => {
+      expect(generateLocalSettingsJson(projectPath, { projectType: ProjectType.customCode })).toEqual({
+        IsEncrypted: false,
+        Values: {
+          ...baseRootValues,
+          [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
     });
 
     it('rulesEngine: adds the multi-language worker feature flag', () => {
-      expect(generateLocalSettingsJson(projectPath, ProjectType.rulesEngine)).toEqual({
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.rulesEngine,
+          customCodeTargetFramework: TargetFramework.NetFx,
+        })
+      ).toEqual({
         IsEncrypted: false,
         Values: {
           ...baseRootValues,
@@ -118,16 +175,37 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
     });
 
     it('codeful: adds the feature flag and WORKFLOW_CODEFUL_ENABLED (and no extension bundle id)', () => {
-      const settings = generateLocalSettingsJson(projectPath, ProjectType.codeful);
+      const settings = generateLocalSettingsJson(projectPath, { projectType: ProjectType.codeful });
       expect(settings).toEqual({
         IsEncrypted: false,
         Values: {
           ...baseRootValues,
           [azureWebJobsFeatureFlagsKey]: multiLanguageWorkerSetting,
           [workflowCodefulEnabledKey]: 'true',
+          [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
         },
       });
       expect(settings.Values).not.toHaveProperty('AzureFunctionsJobHost__extensionBundle__id');
+    });
+
+    it('codeless NuGet: includes the Net 10 runtime setting', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.logicApp,
+        }).Values
+      ).toHaveProperty(customCodeDotNetVersionSettingKey, TargetFramework.Net10);
+    });
+
+    it('adds referenced app setting placeholders without replacing required values', () => {
+      expect(
+        generateLocalSettingsJson(projectPath, {
+          projectType: ProjectType.logicApp,
+          referencedAppSettings: ['CUSTOM_PLACEHOLDER', customCodeDotNetVersionSettingKey],
+        }).Values
+      ).toMatchObject({
+        CUSTOM_PLACEHOLDER: '',
+        [customCodeDotNetVersionSettingKey]: TargetFramework.Net10,
+      });
     });
 
     it('omits ProjectDirectoryPath when no project path is supplied (root, codeless)', () => {
@@ -189,7 +267,7 @@ describe('generateLocalSettingsJson / generateDesignTimeLocalSettingsJson', () =
     });
 
     it('adds WORKFLOWS_AUTHENTICATION_METHOD to root local.settings.json', () => {
-      const settings = generateLocalSettingsJson(projectPath, ProjectType.logicApp);
+      const settings = generateLocalSettingsJson(projectPath, { projectType: ProjectType.logicApp });
       expect(settings.Values).toHaveProperty(workflowAuthenticationMethodKey, workflowAuthenticationMethodMIValue);
     });
 

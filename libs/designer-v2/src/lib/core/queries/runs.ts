@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueries, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, useMutation, useQuery, useQueries, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type ChatHistory,
   isNullOrUndefined,
@@ -10,7 +10,9 @@ import {
 import { getReactQueryClient } from '../ReactQueryProvider';
 import { isRunError } from '@microsoft/designer-ui';
 import constants from '../../common/constants';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
+import { nanoid } from '@reduxjs/toolkit';
+import isEqual from 'lodash.isequal';
 
 const queryOpts = {
   cacheTime: 1000 * 60 * 60 * 24,
@@ -24,6 +26,7 @@ export const runsQueriesKeys = {
   run: 'run',
   allRuns: 'allRuns',
   useNodeRepetition: 'useNodeRepetition',
+  useConditionOutputs: 'useConditionOutputs',
   useNodeRepetitions: 'useNodeRepetitions',
   useScopeFailedRepetitions: 'useScopeFailedRepetitions',
   useAgentRepetition: 'useAgentRepetition',
@@ -186,6 +189,26 @@ export const getRun = (runId: string) => {
   );
 };
 
+type SkippedNodeRepetition = {
+  properties: { status: string; inputsLink: null; outputsLink: null; startTime: null; endTime: null; trackingId: null; correlation: null };
+};
+type NodeRepetitionResponse = (LogicAppsV2.RunRepetition | SkippedNodeRepetition) & { loopPayloadRevision?: string };
+
+function shareLoopPayloadRevision(previous: NodeRepetitionResponse | undefined, next: NodeRepetitionResponse): NodeRepetitionResponse {
+  const before = previous?.properties;
+  const after = next.properties;
+  const samePayload =
+    !!before &&
+    isEqual(before.inputsLink ?? null, after.inputsLink ?? null) &&
+    isEqual(before.outputsLink ?? null, after.outputsLink ?? null) &&
+    isEqual('inputs' in before ? before.inputs : undefined, 'inputs' in after ? after.inputs : undefined) &&
+    isEqual('outputs' in before ? before.outputs : undefined, 'outputs' in after ? after.outputs : undefined);
+
+  // The token belongs to this cached response, not the current Redux selection. Query keys never contain links.
+  const revision = (samePayload && previous?.loopPayloadRevision) || nanoid();
+  return replaceEqualDeep(previous, { ...next, loopPayloadRevision: revision });
+}
+
 export const useNodeRepetition = (
   isEnabled: boolean,
   nodeId: string,
@@ -195,7 +218,7 @@ export const useNodeRepetition = (
   parentRunIndex: number | undefined,
   isWithinAgenticLoop: boolean
 ) => {
-  return useQuery(
+  return useQuery<NodeRepetitionResponse>(
     [runsQueriesKeys.useNodeRepetition, { nodeId, runId, repetitionName, parentStatus, parentRunIndex }],
     async () => {
       if (parentStatus === constants.FLOW_STATUS.SKIPPED) {
@@ -217,9 +240,45 @@ export const useNodeRepetition = (
     {
       ...queryOpts,
       retryOnMount: false,
+      structuralSharing: shareLoopPayloadRevision,
       enabled: repetitionName !== undefined && parentRunIndex !== undefined && isEnabled && !isWithinAgenticLoop,
     }
   );
+};
+
+export const useConditionOutputs = (
+  nodeId: string,
+  runId: string | undefined,
+  repetitionName: string | undefined,
+  runData:
+    | Pick<LogicAppsV2.WorkflowRunAction, 'outputsLink' | 'correlation' | 'startTime' | 'endTime'>
+    | { outputsLink: null; correlation: null; startTime: null; endTime: null }
+    | undefined,
+  enabled: boolean,
+  loopPayloadRevision?: string
+) => {
+  const outputsLink = runData?.outputsLink;
+  const canFetch = enabled && !!runId && !!outputsLink?.uri && !outputsLink.secureData;
+  // Use the opaque loopPayloadRevision for loop repetitions so refreshed output links invalidate
+  // the cache even when tracking ID and timestamps are unchanged, without putting SAS URIs in keys.
+  const { data } = useQuery<unknown>(
+    [
+      runsQueriesKeys.useConditionOutputs,
+      runId,
+      nodeId,
+      repetitionName,
+      ...(loopPayloadRevision !== undefined
+        ? [loopPayloadRevision]
+        : [runData?.correlation?.actionTrackingId, runData?.startTime, runData?.endTime]),
+    ],
+    async () => (await RunService().getActionLinks({ outputsLink }, nodeId)).outputs ?? null,
+    {
+      ...queryOpts,
+      enabled: canFetch,
+      retry: false,
+    }
+  );
+  return canFetch ? data : undefined;
 };
 
 export const getRunRepetition = async (nodeId: string, runId: string, repetitionName: string) => {
@@ -263,9 +322,21 @@ export const getNodeRepetitions = async (nodeId: string, runId: string, noCache 
   );
 };
 
-export const useScopeFailedRepetitions = (normalizedType: string, nodeId: string, runId: string | undefined) => {
+type FailedScopeRepetition = { properties?: Pick<LogicAppsV2.WorkflowRunAction, 'repetitionIndexes'> };
+
+export const useScopeFailedRepetitions = (
+  normalizedType: string,
+  nodeId: string,
+  runId: string | undefined,
+  parentRunIndexes?: Readonly<Record<string, number>>
+) => {
+  const selectFailures = useCallback(
+    (repetitions: FailedScopeRepetition[]) => parseFailedRepetitions(repetitions, nodeId, parentRunIndexes),
+    [nodeId, parentRunIndexes]
+  );
   return useQuery(
-    [runsQueriesKeys.useScopeFailedRepetitions, { nodeId, runId }],
+    // The cache now stores coordinates rather than flattened indices, so it must not reuse older persisted results.
+    [runsQueriesKeys.useScopeFailedRepetitions, { nodeId, runId }, 'coordinates'],
     async () => {
       let failedRunRepetitions: LogicAppsV2.RunRepetition[] = [];
       try {
@@ -282,11 +353,13 @@ export const useScopeFailedRepetitions = (normalizedType: string, nodeId: string
         failedRunRepetitions = [];
       }
 
-      return parseFailedRepetitions(failedRunRepetitions, nodeId);
+      // Cache only coordinates, not run payloads or links; observers select their own parent iteration.
+      return failedRunRepetitions.map(({ properties }) => ({ properties: { repetitionIndexes: properties?.repetitionIndexes } }));
     },
     {
       ...queryOpts,
-      enabled: normalizedType === constants.NODE.TYPE.FOREACH || normalizedType === constants.NODE.TYPE.UNTIL,
+      select: selectFailures,
+      enabled: Boolean(runId) && (normalizedType === constants.NODE.TYPE.FOREACH || normalizedType === constants.NODE.TYPE.UNTIL),
     }
   );
 };
@@ -489,17 +562,30 @@ export const useAgentChatInvokeUri = (isMonitoringView: boolean, isAgenticWorkfl
   );
 };
 
-export const parseFailedRepetitions = (failedRunRepetitions: LogicAppsV2.RunRepetition[], nodeId: string): number[] => {
+export const parseFailedRepetitions = (
+  failedRunRepetitions: readonly FailedScopeRepetition[],
+  nodeId: string,
+  parentRunIndexes: Readonly<Record<string, number>> = {}
+): number[] => {
   // Early return for empty input
   if (!failedRunRepetitions?.length) {
     return [];
   }
 
   // Extract and filter valid indices in a single pass
+  const parentIndexes = Object.entries(parentRunIndexes);
   const failedIndices = failedRunRepetitions
     .map((repetition) => {
-      // Use optional chaining for safer property access
-      const scopeObject = repetition.properties?.repetitionIndexes?.find((item) => item.scopeName === nodeId);
+      const indexes = repetition.properties?.repetitionIndexes;
+      // A failure without every selected parent coordinate cannot safely identify this nested iteration.
+      if (
+        !parentIndexes.every(([scopeName, itemIndex]) =>
+          indexes?.some((item) => item.scopeName === scopeName && item.itemIndex === itemIndex)
+        )
+      ) {
+        return undefined;
+      }
+      const scopeObject = indexes?.find((item) => item.scopeName === nodeId);
 
       // Return the itemIndex if found, otherwise undefined
       return scopeObject?.itemIndex;

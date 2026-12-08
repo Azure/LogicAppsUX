@@ -6,6 +6,7 @@ import { StaticResultOption } from '../../core/actions/bjsworkflow/staticresults
 import {
   useMonitoringView,
   useNodeSelectAdditionalCallback,
+  usePanelTabHideKeys,
   useReadOnly,
   useSharedNodeUi,
   useSuppressDefaultNodeSelectFunctionality,
@@ -26,7 +27,14 @@ import {
   useIsNodeInMultiSelection,
   useIsNodePinnedToOperationPanel,
 } from '../../core/state/panel/panelSelectors';
-import { changePanelNode, setSelectedNodeId, toggleNodeSelection } from '../../core/state/panel/panelSlice';
+import {
+  changePanelNode,
+  setPinnedPanelActiveTab,
+  setSelectedNodeId,
+  setSelectedPanelActiveTab,
+  toggleNodeSelection,
+} from '../../core/state/panel/panelSlice';
+import { useHasSchema } from '../../core/state/staticresultschema/staitcresultsSelector';
 import { useAllOperations, useConnectorName, useOperationInfo, useOperationQuery } from '../../core/state/selectors/actionMetadataSelector';
 import { useSettingValidationErrors } from '../../core/state/setting/settingSelector';
 import {
@@ -46,10 +54,11 @@ import {
   useToolRunIndex,
   useActionMetadata,
   useIsCopilotModifiedNode,
+  useSelectedLoopRepetition,
 } from '../../core/state/workflow/workflowSelectors';
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { setRepetitionRunData } from '../../core/state/workflow/workflowSlice';
-import { useRepetitionName } from '../common/LoopsPager/helper';
+import { getAgentRepetitionIdentity, getScopeRepetitionName, useRepetitionName } from '../common/LoopsPager/helper';
 import { LoopsPager } from '../common/LoopsPager/LoopsPager';
 import { SharedLoopsPager } from '../common/LoopsPager/SharedLoopsPager';
 import { DropZone } from '../connections/dropzone';
@@ -69,6 +78,7 @@ import { OperationNodeCard } from './components/card/OperationNodeCard';
 import { hasMcpToolPager, type NodePresentation } from '../../core/utils/graph';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
 import { useInitialMountSettled } from '../../core/hooks/useInitialMountSettled';
+import { useLoopRepetitionAdmission } from '../../core/hooks/useLoopRepetitionAdmission';
 
 type OperationGraphNode = Node<{ presentation?: NodePresentation; handleAxis?: 'vertical' | 'horizontal' }>;
 
@@ -77,16 +87,18 @@ interface NodeRunDataSyncProps {
   graphId: string;
   parentNodeId?: string;
   isMcpClientSubgraph: boolean;
+  scopedAgentRepetitionIdentity?: string;
   selfActionTrackingId?: string;
   onFetchingChange: (isFetching: boolean) => void;
 }
 
 /** Loads repetition and agent tool run data; mounted only in monitoring view so editing cards skip these subscriptions. */
-const NodeRunDataSync = ({
+export const NodeRunDataSync = ({
   id,
   graphId,
   parentNodeId,
   isMcpClientSubgraph,
+  scopedAgentRepetitionIdentity,
   selfActionTrackingId,
   onFetchingChange,
 }: NodeRunDataSyncProps) => {
@@ -96,16 +108,21 @@ const NodeRunDataSync = ({
   const runInstance = useRunInstance();
   const parentRunData = useRunData(parentNodeId ?? '');
   const repetitionName = useRepetitionName(parentRunIndex, id, operationsInfo);
+  const loopRepetition = useSelectedLoopRepetition(id);
   const isWithinAgenticLoop = useIsWithinAgenticLoop(graphId);
   const parentSubgraphRunData = useSubgraphRunData(parentNodeId ?? '');
+  const parentMetadata = useNodeMetadata(parentNodeId ?? '');
+  const toolMetadata = useNodeMetadata(id);
   const toolRunIndex = useRunIndex(graphId);
+  const ownRunIndex = useRunIndex(id);
   const mcpToolRunIndex = useToolRunIndex(id);
 
+  const effectiveRepetitionName = loopRepetition ? (loopRepetition.isEmpty ? undefined : loopRepetition.name) : repetitionName;
   const { isFetching: isRepetitionFetching, data: repetitionRunData } = useNodeRepetition(
-    !!runInstance,
+    !!runInstance && !loopRepetition?.isEmpty,
     id,
     runInstance?.id,
-    repetitionName,
+    effectiveRepetitionName,
     parentRunData?.status,
     parentRunIndex,
     isWithinAgenticLoop
@@ -117,31 +134,45 @@ const NodeRunDataSync = ({
 
   useEffect(() => () => onFetchingChange(false), [onFetchingChange]);
 
+  useLoopRepetitionAdmission(id, isWithinAgenticLoop ? undefined : loopRepetition, repetitionRunData);
+  const legacyTrackingId = loopRepetition ? undefined : selfActionTrackingId;
   useEffect(() => {
-    if (!isNullOrUndefined(repetitionRunData)) {
-      if (selfActionTrackingId === repetitionRunData?.properties?.correlation?.actionTrackingId) {
+    if (!loopRepetition && !isNullOrUndefined(repetitionRunData)) {
+      if (!isNullOrUndefined(legacyTrackingId) && legacyTrackingId === repetitionRunData.properties?.correlation?.actionTrackingId) {
         // if the correlation id is the same, we don't need to update the repetition run data
         return;
       }
-      dispatch(setRepetitionRunData({ nodeId: id, runData: repetitionRunData.properties as LogicAppsV2.WorkflowRunAction }));
+      dispatch(
+        setRepetitionRunData({
+          nodeId: id,
+          runData: repetitionRunData.properties as LogicAppsV2.WorkflowRunAction,
+        })
+      );
     }
-  }, [dispatch, repetitionRunData, id, selfActionTrackingId]);
+  }, [dispatch, repetitionRunData, id, legacyTrackingId, loopRepetition]);
 
-  const actualToolRunIndex = isMcpClientSubgraph ? mcpToolRunIndex : toolRunIndex;
+  const actualToolRunIndex = isMcpClientSubgraph ? mcpToolRunIndex : scopedAgentRepetitionIdentity ? ownRunIndex : toolRunIndex;
+  const hasCurrentToolResults =
+    !scopedAgentRepetitionIdentity ||
+    (parentMetadata?.subgraphRunDataIdentity === scopedAgentRepetitionIdentity &&
+      toolMetadata?.agentRepetitionIdentity === scopedAgentRepetitionIdentity);
 
   useEffect(() => {
-    if (isWithinAgenticLoop && !isNullOrUndefined(actualToolRunIndex)) {
+    if (isWithinAgenticLoop && hasCurrentToolResults && !isNullOrUndefined(actualToolRunIndex)) {
       const subgraphRunData = parentSubgraphRunData?.[id]?.actionResults?.[actualToolRunIndex];
       if (subgraphRunData) {
         dispatch(
           setRepetitionRunData({
             nodeId: id,
             runData: subgraphRunData as LogicAppsV2.WorkflowRunAction,
+            ...(scopedAgentRepetitionIdentity && {
+              agentToolInvocation: { agentRepetitionIdentity: scopedAgentRepetitionIdentity, page: actualToolRunIndex },
+            }),
           })
         );
       }
     }
-  }, [isWithinAgenticLoop, id, dispatch, actualToolRunIndex, parentSubgraphRunData]);
+  }, [isWithinAgenticLoop, id, dispatch, actualToolRunIndex, parentSubgraphRunData, hasCurrentToolResults, scopedAgentRepetitionIdentity]);
 
   return null;
 };
@@ -172,13 +203,48 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   const nodeSelectCallbackOverride = useNodeSelectAdditionalCallback();
   const graphId = metadata?.graphId ?? '';
   const selfRunData = useRunData(id);
+  const runInstance = useRunInstance();
   const isA2AWorkflow = useIsA2AWorkflow();
+  const ownerParentNodeId = useParentNodeId(graphId);
+  const ownerParentRunData = useRunData(ownerParentNodeId ?? '');
+  const ownerRunIndex = useRunIndex(graphId);
+  const ownerRepetitionName = useMemo(() => getScopeRepetitionName(ownerRunIndex), [ownerRunIndex]);
   const [isRepetitionFetching, setIsRepetitionFetching] = useState(false);
 
   const parentActionMetadata = useActionMetadata(parentNodeId);
   const isAgentTool = parentActionMetadata?.type?.toLowerCase() === Constants.NODE.TYPE.AGENT;
-
-  const shouldShowPager = hasMcpToolPager(metadata, parentActionMetadata?.type, isMonitoringView);
+  // Actions inside a conditional tool also name the Agent as parent, but have their own repetition data.
+  const isDirectAgentTool = isAgentTool && graphId === parentNodeId;
+  const isMcpClientSubgraph = metadata?.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT;
+  const agentRepetitionIdentity = useMemo(
+    () =>
+      getAgentRepetitionIdentity({
+        runId: runInstance?.id,
+        ownerNodeId: graphId,
+        repetitionName: ownerRepetitionName,
+        repetitionIndex: ownerRunIndex,
+        parentStatus: ownerParentRunData?.status,
+      }),
+    [runInstance?.id, graphId, ownerRepetitionName, ownerRunIndex, ownerParentRunData?.status]
+  );
+  const useScopedToolMonitoringData =
+    shared && isMonitoringView && !isA2AWorkflow && !!agentRepetitionIdentity && (isDirectAgentTool || isMcpClientSubgraph);
+  const hasCurrentToolMonitoringData = !useScopedToolMonitoringData || metadata?.agentRepetitionIdentity === agentRepetitionIdentity;
+  const shouldShowPager =
+    hasMcpToolPager(metadata, parentActionMetadata?.type, isMonitoringView) &&
+    (!useScopedToolMonitoringData || hasCurrentToolMonitoringData);
+  // MCP's aggregate drives the pager, but only the selected invocation can supply card details.
+  const invocation = metadata?.agentToolInvocation;
+  const hasCurrentMcpInvocation =
+    invocation && invocation.agentRepetitionIdentity === agentRepetitionIdentity && invocation.page === metadata?.toolRunIndex;
+  let scopedRunData = selfRunData;
+  if (useScopedToolMonitoringData) {
+    if (!hasCurrentToolMonitoringData) {
+      scopedRunData = undefined;
+    } else if (isMcpClientSubgraph) {
+      scopedRunData = (hasCurrentMcpInvocation ? selfRunData : undefined) ?? metadata?.toolRunData;
+    }
+  }
 
   const { dependencies, loopSources } = useTokenDependencies(id);
 
@@ -369,17 +435,32 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
 
   const shouldFocus = useShouldNodeFocus(id);
   const staticResults = useParameterStaticResult(id);
+  const hasTestDataSchema = useHasSchema(operationInfo.connectorId, operationInfo.operationId);
+  const hiddenPanelTabs = usePanelTabHideKeys();
+  const canEditTestData =
+    shared &&
+    !isTrigger &&
+    !readOnly &&
+    !isMonitoringView &&
+    !suppressDefaultNodeSelect &&
+    hasTestDataSchema &&
+    !hiddenPanelTabs.some((tab) => tab === Constants.PANEL_TAB_NAMES.TESTING);
+  const openTesting = useCallback(() => {
+    // Use the same selected/pinned panel state as the existing Testing tab.
+    dispatch(changePanelNode(id));
+    dispatch((isPinned ? setPinnedPanelActiveTab : setSelectedPanelActiveTab)(Constants.PANEL_TAB_NAMES.TESTING));
+  }, [dispatch, id, isPinned]);
   const nodeComment = useNodeDescription(id);
   const isSecureInputsOutputs = useSecureInputsOutputs(id);
 
   const nodeIndex = useNodeIndex(id);
-  const isCardActive = isMonitoringView ? !isNullOrUndefined(selfRunData?.status) : true;
+  const isCardActive = isMonitoringView ? !isNullOrUndefined(scopedRunData?.status) : true;
   const handleAxis = data?.handleAxis === 'horizontal' ? 'horizontal' : 'vertical';
   const toolKind = data?.presentation
     ? data.presentation.toolKind
     : isMcpClient
       ? 'mcp'
-      : isAgentTool && graphId === parentNodeId
+      : isDirectAgentTool
         ? operationInfo.type.toLowerCase() === 'workflow'
           ? 'subWorkflow'
           : 'action'
@@ -411,14 +492,15 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
           isLoading={isLoading}
           isSelected={isSelected || isMultiSelected}
           isPinned={isPinned}
-          runData={selfRunData}
+          runData={scopedRunData}
           readOnly={readOnly}
           onClick={nodeClick}
           onContextMenu={onContextMenu}
-          onDeleteClick={deleteClick}
+          onDeleteClick={readOnly || isMonitoringView ? undefined : deleteClick}
           onCopyClick={copyClick}
           setFocus={shouldFocus}
           staticResultsEnabled={!!staticResults && staticResults.staticResultOptions === StaticResultOption.ENABLED}
+          onEditTestData={canEditTestData ? openTesting : undefined}
           comment={nodeComment}
           isSecureInputsOutputs={isSecureInputsOutputs}
           isLoadingDynamicData={isLoadingDynamicData}
@@ -448,6 +530,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
           graphId={graphId}
           parentNodeId={parentNodeId}
           isMcpClientSubgraph={metadata?.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT}
+          scopedAgentRepetitionIdentity={useScopedToolMonitoringData ? agentRepetitionIdentity : undefined}
           selfActionTrackingId={selfRunData?.correlation?.actionTrackingId}
           onFetchingChange={setIsRepetitionFetching}
         />

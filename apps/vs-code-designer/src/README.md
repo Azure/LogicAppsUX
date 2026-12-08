@@ -28,11 +28,11 @@ Starting with version 4.25.1, the Azure Logic Apps (Standard) extension for Visu
 
 .NET 10 custom code projects are class libraries loaded by the Logic Apps runtime, not standalone Functions applications. The template does not generate `Program.cs` or include ASP.NET Core HTTP integration or Application Insights worker-service packages.
 
-The template retains the Functions Worker and Worker SDK, uses Workflows SDK 1.4.1, and explicitly references the worker extensions abstractions for function attributes. Dependency copying and build-triggered publication into the sibling Logic App's `lib/custom/net10.0` folder are preserved. The unused output-directory and `net472` copy workaround targets have been removed.
+The template retains the Functions Worker and Worker SDK, uses the latest stable Workflows SDK 1.x version, and explicitly references the worker extensions abstractions for function attributes. Dependency copying and build-triggered publication into the sibling Logic App's `lib/custom/net10.0` folder are preserved. The unused output-directory and `net472` copy workaround targets have been removed.
 
 This template cleanup applies to newly created custom code projects. It does not modify existing projects or the separate codeful Logic App application templates.
 
-New regular Logic App projects default `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0` without requiring a framework selection. Custom code projects retain their selected .NET 8 or .NET 10 setting; .NET Framework, Rules Engine, codeful, existing regular projects, and package imports do not receive this default. `FUNCTIONS_INPROC_NET8_ENABLED` remains unchanged.
+Logic App project types default `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0`, except .NET Framework custom-code projects, which omit the setting. New-project creation and project-consistency repair use the same canonical local-settings generator. A detected custom-code `.csproj` selects `net8`, `net10.0`, or no setting for .NET Framework. `FUNCTIONS_INPROC_NET8_ENABLED` remains unchanged.
 
 Adding a .NET 10 custom code project to an existing Logic App also sets `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0` in that Logic App's `local.settings.json`, replacing an older value if present. Existing workflows and unrelated app settings are preserved.
 

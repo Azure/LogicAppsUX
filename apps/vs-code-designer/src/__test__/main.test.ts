@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import * as binaries from '../app/utils/binaries';
+import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsistency';
+import { ensureVSCodeFiles } from '../app/projectConsistency/vscodeConsistency';
 import { isDevContainerWorkspace } from '../app/utils/devContainerUtils';
-import { getWorkspaceSetting, shouldValidateAndInstallRuntimeDependencies, updateGlobalSetting } from '../app/utils/vsCodeConfig/settings';
+import {
+  getWorkspaceSetting,
+  isProjectConsistencyCheckEnabled,
+  shouldValidateAndInstallRuntimeDependencies,
+  updateGlobalSetting,
+} from '../app/utils/vsCodeConfig/settings';
 import { autoStartDesignTimeSetting, extensionCommand } from '../constants';
 import { ext } from '../extensionVariables';
 import { activate } from '../main';
@@ -10,6 +17,7 @@ import { activate } from '../main';
 const mocks = vi.hoisted(() => ({
   callWithTelemetryAndErrorHandling: vi.fn(),
   codefulProjectsExist: vi.fn(),
+  createAzureSubscriptionProvider: vi.fn(),
   createAzExtOutputChannel: vi.fn(),
   downloadExtensionBundle: vi.fn(),
   getAzureResourcesExtensionApi: vi.fn(),
@@ -17,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   getWorkspaceLogicAppRoots: vi.fn(),
   isAutoStartDesignTimeNotificationSuppressed: vi.fn(),
   isManagedIdentityAuthNotificationSuppressed: vi.fn(),
+  ensureProjectFiles: vi.fn(),
+  ensureVSCodeFiles: vi.fn(),
   scheduleStartAllDesignTimeApis: vi.fn(),
   startDesignTimeApi: vi.fn(),
 }));
@@ -61,6 +71,7 @@ vi.mock('../app/utils/vsCodeConfig/settings', () => ({
   getWorkspaceSetting: vi.fn(),
   isManagedIdentityAuthEnabled: vi.fn(() => true),
   shouldParameterizeConnections: vi.fn(() => false),
+  isProjectConsistencyCheckEnabled: vi.fn(() => true),
   updateGlobalSetting: vi.fn(),
   shouldValidateAndInstallRuntimeDependencies: vi.fn(),
 }));
@@ -94,11 +105,11 @@ vi.mock('../app/languageServer/languageClient', () => ({
 }));
 
 vi.mock('../app/projectConsistency/projectFilesConsistency', () => ({
-  ensureProjectFiles: vi.fn(),
+  ensureProjectFiles: mocks.ensureProjectFiles,
 }));
 
 vi.mock('../app/projectConsistency/vscodeConsistency', () => ({
-  ensureVSCodeFiles: vi.fn(),
+  ensureVSCodeFiles: mocks.ensureVSCodeFiles,
 }));
 
 vi.mock('../app/resourcesExtension/getExtensionApi', () => ({
@@ -155,7 +166,7 @@ vi.mock('../app/utils/managedIdentity', () => ({
 }));
 
 vi.mock('../app/utils/services/VSCodeAzureSubscriptionProvider', () => ({
-  createVSCodeAzureSubscriptionProvider: vi.fn(() => ({})),
+  createAzureSubscriptionProvider: mocks.createAzureSubscriptionProvider,
 }));
 
 vi.mock('../app/utils/strictDependencyValidation', () => ({
@@ -255,6 +266,7 @@ describe('activate design-time startup', () => {
       appendLog: vi.fn(),
       dispose: vi.fn(),
     });
+    mocks.createAzureSubscriptionProvider.mockResolvedValue({});
     mocks.downloadExtensionBundle.mockResolvedValue(undefined);
     mocks.getAzureResourcesExtensionApi.mockResolvedValue({});
     mocks.getResourceGroupsApi.mockResolvedValue({
@@ -270,10 +282,42 @@ describe('activate design-time startup', () => {
     mocks.startDesignTimeApi.mockResolvedValue(undefined);
     vi.mocked(isDevContainerWorkspace).mockResolvedValue(false);
     vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(false);
+    vi.mocked(isProjectConsistencyCheckEnabled).mockReturnValue(true);
     vi.mocked(getWorkspaceSetting).mockReturnValue(false);
     vi.mocked(updateGlobalSetting).mockResolvedValue(undefined);
 
     ext.designTimeInstances.clear();
+  });
+
+  it('awaits asynchronous subscription provider creation and assigns the resolved provider', async () => {
+    const provider = { isSignedIn: vi.fn() };
+    let resolveProvider!: (value: typeof provider) => void;
+    mocks.createAzureSubscriptionProvider.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveProvider = resolve;
+      })
+    );
+    ext.subscriptionProvider = undefined as any;
+    let activationCompleted = false;
+
+    const activation = activate(createExtensionContext()).then(() => {
+      activationCompleted = true;
+    });
+    await flushPromises();
+
+    expect(activationCompleted).toBe(false);
+    resolveProvider(provider);
+    await activation;
+
+    expect(ext.subscriptionProvider).toBe(provider);
+    expect(mocks.createAzureSubscriptionProvider).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates subscription provider creation failures', async () => {
+    const failure = new Error('provider creation failed');
+    mocks.createAzureSubscriptionProvider.mockRejectedValueOnce(failure);
+
+    await expect(activate(createExtensionContext())).rejects.toBe(failure);
   });
 
   it('does not block activation while the auto-start prompt is unanswered', async () => {
@@ -297,6 +341,20 @@ describe('activate design-time startup', () => {
     resolvePrompt(undefined);
     await flushPromises();
     await Promise.all(backgroundOperations);
+  });
+
+  it('skips startup project consistency checks when the setting is disabled', async () => {
+    (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' }, name: 'workspace', index: 0 }];
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    vi.mocked(isProjectConsistencyCheckEnabled).mockReturnValue(false);
+    mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(true);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(ensureProjectFiles).not.toHaveBeenCalled();
+    expect(ensureVSCodeFiles).not.toHaveBeenCalled();
   });
 
   it('starts all workspace projects before waiting for any startup to finish', async () => {

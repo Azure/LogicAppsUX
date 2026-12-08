@@ -141,7 +141,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         workflowName: 'RulesWorkflow',
         workflowType: 'Stateful',
         functionFolderName: 'RulesFunctions',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
       } as any;
 
       await createWorkspaceFiles(options);
@@ -394,10 +394,10 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       [ProjectType.logicApp, undefined, 'Stateful', 'net10.0'],
       [ProjectType.logicApp, 'net8', 'Stateless', 'net10.0'],
       [ProjectType.logicApp, 'net10.0', 'Stateful', 'net10.0'],
-      [ProjectType.rulesEngine, 'net10.0', 'Stateful', undefined],
-      [ProjectType.rulesEngine, undefined, 'Stateful', undefined],
-      [ProjectType.codeful, 'net10.0', WorkflowType.statefulCodeful, undefined],
-      [ProjectType.codeful, undefined, WorkflowType.statefulCodeful, undefined],
+      [ProjectType.rulesEngine, 'net472', 'Stateful', undefined],
+      [ProjectType.rulesEngine, undefined, 'Stateful', 'net10.0'],
+      [ProjectType.codeful, 'net10.0', WorkflowType.statefulCodeful, 'net10.0'],
+      [ProjectType.codeful, undefined, WorkflowType.statefulCodeful, 'net10.0'],
     ])('scaffolds type=%s framework=%s workflow=%s with version=%s', async (logicAppType, targetFramework, workflowType, version) => {
       vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
         get: vi.fn(),
@@ -583,7 +583,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe('net10.0');
     });
 
-    it('does not write LOGIC_APPS_CUSTOMCODE_DOTNETVERSION for a NetFx custom code workspace', async () => {
+    it('omits LOGIC_APPS_CUSTOMCODE_DOTNETVERSION for a NetFx custom code workspace', async () => {
       const localSettings = await runWorkspaceCreation('NetFxWorkspaceSetting', 'NetFxWorkspaceApp', 'net472');
 
       expect(localSettings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBeUndefined();
@@ -1231,7 +1231,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         workflowName: 'RulesWorkflow',
         workflowType: 'Stateful',
         functionFolderName: 'RulesFunctions',
-        targetFramework: 'net8',
+        targetFramework: TargetFramework.NetFx,
         isDevContainerProject: true,
       } as any;
 

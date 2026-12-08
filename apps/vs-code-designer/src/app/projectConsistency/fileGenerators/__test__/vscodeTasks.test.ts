@@ -102,23 +102,23 @@ describe('generateTasksJson', () => {
     });
   });
 
-  describe('customCode project', () => {
-    it('should generate same structure as codeless', () => {
+  describe('custom-code-shaped bundle projects', () => {
+    it.each([ProjectType.customCode, ProjectType.rulesEngine])('should generate the codeless task structure for %s', (projectType) => {
       const codeless = generateTasksJson({
         projectType: ProjectType.logicApp,
         projectPackageType: ProjectPackageType.Bundle,
         hasFuncBinaries: true,
       });
-      const customCode = generateTasksJson({
-        projectType: ProjectType.customCode,
+      const generated = generateTasksJson({
+        projectType,
         projectPackageType: ProjectPackageType.Bundle,
         hasFuncBinaries: true,
       });
 
-      expect(customCode.tasks).toHaveLength(codeless.tasks.length);
-      expect(customCode.tasks[0].label).toBe('generateDebugSymbols');
-      expect(customCode.tasks[1].label).toBe('func: host start');
-      expect(customCode.tasks[1].group).toEqual({ kind: 'build', isDefault: true });
+      expect(generated.tasks).toHaveLength(codeless.tasks.length);
+      expect(generated.tasks[0].label).toBe('generateDebugSymbols');
+      expect(generated.tasks[1].label).toBe('func: host start');
+      expect(generated.tasks[1].group).toEqual({ kind: 'build', isDefault: true });
     });
   });
 
@@ -130,12 +130,12 @@ describe('generateTasksJson', () => {
       targetFramework: TargetFramework.Net8,
     };
 
-    it('should generate dotnet tasks with generateDebugSymbols', () => {
+    it('should generate dotnet tasks without the bundle-based debug symbol task', () => {
       const result = generateTasksJson(baseConfig);
 
-      expect(result.tasks).toHaveLength(6);
+      expect(result.tasks).toHaveLength(5);
       const labels = result.tasks.map((t) => t.label);
-      expect(labels).toEqual(['generateDebugSymbols', 'clean', 'build', 'clean release', 'publish', 'func: host start']);
+      expect(labels).toEqual(['clean', 'build', 'clean release', 'publish', 'func: host start']);
     });
 
     it('should have correct clean release args with clean subcommand', () => {
@@ -192,21 +192,8 @@ describe('generateTasksJson', () => {
         targetFramework: 'net8.0' as TargetFramework,
       });
 
-      expect(result.tasks.map((task) => task.label)).toEqual([
-        'generateDebugSymbols',
-        'clean',
-        'build',
-        'clean release',
-        'publish',
-        'func: host start',
-      ]);
-      expect(result.inputs).toEqual([
-        {
-          id: 'getDebugSymbolDll',
-          type: 'command',
-          command: 'azureLogicAppsStandard.getDebugSymbolDll',
-        },
-      ]);
+      expect(result.tasks.map((task) => task.label)).toEqual(['clean', 'build', 'clean release', 'publish', 'func: host start']);
+      expect(result.inputs).toBeUndefined();
       const funcTask = result.tasks.find((task) => task.label === 'func: host start');
       expect(funcTask).toMatchObject({
         type: 'shell',
@@ -241,11 +228,11 @@ describe('generateTasksJson', () => {
       });
     });
 
-    it('should include inputs with getDebugSymbolDll', () => {
+    it('should rely on the NuGet package build target for debug symbols', () => {
       const result = generateTasksJson(baseConfig);
 
-      expect(result.inputs).toHaveLength(1);
-      expect(result.inputs[0].id).toBe('getDebugSymbolDll');
+      expect(result.tasks.some((task) => task.label === 'generateDebugSymbols')).toBe(false);
+      expect(result.inputs).toBeUndefined();
     });
   });
 
