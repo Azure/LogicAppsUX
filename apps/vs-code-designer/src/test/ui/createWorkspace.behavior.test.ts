@@ -2719,7 +2719,7 @@ describe('Create Workspace Tests', function () {
         throw new Error(`[${label}] Review page did not show codeful project type`);
       }
 
-      await clickCreateWorkspaceButton(driver, webview);
+      await clickCreateWorkspaceButton(driver, webview, { parentDir: tempDir, wsName });
 
       deepVerifyWorkspace(tempDir, {
         wsName,

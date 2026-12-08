@@ -1090,8 +1090,8 @@ export async function clickCreateWorkspaceButton(
         '"Create workspace" button did not become enabled on review'
       );
 
-      console.log(`[clickCreateWorkspace] Clicking "Create workspace" button (attempt ${attempt}/3)...`);
-      await buttonClick(driver, createButton);
+      console.log(`[clickCreateWorkspace] Activating "Create workspace" button (attempt ${attempt}/3)...`);
+      await createButton.sendKeys(Key.ENTER);
 
       // Wait for the extension to process: create files on disk + dispose panel.
       // The extension also calls vscode.openFolder which may reload the window.
