@@ -11,65 +11,79 @@ import { getBundleVersionNumber, getExtensionBundleFolder } from './bundleFeed';
 import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
 
+let debugActivationReady: Promise<void> = Promise.resolve();
+const debugActivationTimeoutMs = 30_000;
+
+export function setDebugActivationReady(promise: Promise<void>): void {
+  debugActivationReady = promise;
+}
+
+async function waitForDebugActivation(): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    await Promise.race([
+      debugActivationReady,
+      new Promise<void>((_, reject) => {
+        timeout = setTimeout(() => {
+          reject(
+            new Error(
+              localize(
+                'debugActivationTimeout',
+                'Logic Apps debug prerequisites did not finish within {0} seconds.',
+                debugActivationTimeoutMs / 1000
+              )
+            )
+          );
+        }, debugActivationTimeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
+}
+
+export async function startLogicAppDebugging(
+  folder: vscode.WorkspaceFolder | undefined,
+  debugConfig: vscode.DebugConfiguration
+): Promise<boolean> {
+  if (!debugConfig.funcRuntime) {
+    debugConfig.funcRuntime = 'coreclr';
+  }
+
+  const debugConfigName = debugConfig.name ?? folder?.name ?? 'logic app';
+  ext.outputChannel?.appendLog(
+    localize(
+      'resolveDebugConfigurationStart',
+      'Resolving logic app debug configuration "{0}" for workspace "{1}". funcRuntime={2}, customCodeRuntime={3}.',
+      debugConfigName,
+      folder?.uri.fsPath ?? 'unknown workspace',
+      debugConfig.funcRuntime,
+      debugConfig.customCodeRuntime ?? 'none'
+    )
+  );
+
+  try {
+    await waitForDebugActivation();
+    const started = await vscode.commands.executeCommand<boolean>(extensionCommand.debugLogicApp, debugConfig, folder);
+    if (!started) {
+      throw new Error(localize('logicAppDebuggerStartFailed', 'Failed to start logic app debug configuration "{0}".', debugConfigName));
+    }
+    return true;
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    ext.outputChannel?.appendLog(
+      localize('resolveDebugConfigurationFailed', 'Logic app debug configuration "{0}" failed. Error: {1}', debugConfigName, errorMessage)
+    );
+    throw error;
+  }
+}
+
 export const logicAppDebugConfigProvider: DebugConfigurationProvider = {
   resolveDebugConfiguration: async (folder, debugConfig) => {
-    const logDebugAttach = (message: string) => {
-      ext.outputChannel?.appendLog(message);
-    };
-
-    if (!debugConfig.funcRuntime) {
-      debugConfig.funcRuntime = 'coreclr';
-    }
-
-    const maxRetries = 3;
-    const delayMs = 5000;
-    const debugConfigName = debugConfig.name ?? folder?.name ?? 'logic app';
-    logDebugAttach(
-      localize(
-        'resolveDebugConfigurationStart',
-        'Resolving logic app debug configuration "{0}" for workspace "{1}". funcRuntime={2}, customCodeRuntime={3}.',
-        debugConfigName,
-        folder?.uri.fsPath ?? 'unknown workspace',
-        debugConfig.funcRuntime,
-        debugConfig.customCodeRuntime ?? 'none'
-      )
-    );
-
-    for (let i = 0; i < maxRetries; i++) {
-      try {
-        await vscode.commands.executeCommand(extensionCommand.debugLogicApp, debugConfig, folder);
-        logDebugAttach(
-          localize(
-            'resolveDebugConfigurationSucceeded',
-            'Logic app debug configuration "{0}" resolved on attempt {1}/{2}.',
-            debugConfigName,
-            i + 1,
-            maxRetries
-          )
-        );
-        break;
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        logDebugAttach(
-          localize(
-            'resolveDebugConfigurationFailed',
-            'Logic app debug configuration "{0}" failed on attempt {1}/{2}. Error: {3}',
-            debugConfigName,
-            i + 1,
-            maxRetries,
-            errorMessage
-          )
-        );
-        if (i === maxRetries - 1) {
-          throw error;
-        }
-
-        logDebugAttach(
-          localize('resolveDebugConfigurationRetry', 'Retrying logic app debug configuration "{0}" in {1} ms.', debugConfigName, delayMs)
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
+    await startLogicAppDebugging(folder, debugConfig);
     return undefined;
   },
 };

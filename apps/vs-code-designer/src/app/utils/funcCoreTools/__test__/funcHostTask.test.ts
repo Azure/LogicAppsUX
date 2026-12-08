@@ -14,7 +14,7 @@ vi.mock('@microsoft/vscode-azext-utils', () => ({
   registerEvent: registerEventMock,
 }));
 
-import { isFuncHostTask, registerFuncHostTaskEvents, runningFuncTaskMap } from '../funcHostTask';
+import { getRunningFuncTaskForProject, isFuncHostTask, registerFuncHostTaskEvents, runningFuncTaskMap } from '../funcHostTask';
 
 function createShellTask(command: string, scope?: vscode.WorkspaceFolder | vscode.TaskScope): vscode.Task {
   return {
@@ -163,14 +163,38 @@ describe('funcHostTask', () => {
       expect(runningFuncTaskMap.get(workspaceFolder)).toEqual({
         startTime: expect.any(Number),
         processId: 1234,
+        runtimeInstanceId: expect.any(String),
       });
+    });
+
+    it('returns only the runtime registered for the requested project', () => {
+      const taskInfo = {
+        processId: 1234,
+        startTime: 1000,
+        projectPath: 'D:\\test\\logicapp',
+        port: 7071,
+        runtimeInstanceId: 'runtime-instance-id',
+      };
+      runningFuncTaskMap.set(workspaceFolder, taskInfo);
+
+      expect(getRunningFuncTaskForProject('D:\\test\\logicapp')).toBe(taskInfo);
+      if (process.platform === 'win32') {
+        expect(getRunningFuncTaskForProject('d:\\test\\logicapp')).toBe(taskInfo);
+      } else {
+        expect(getRunningFuncTaskForProject('d:\\test\\logicapp')).toBeUndefined();
+      }
+      expect(getRunningFuncTaskForProject('D:\\test\\other')).toBeUndefined();
     });
 
     it('clears the cached workflow runtime port when a func host task ends', async () => {
       registerFuncHostTaskEvents();
       const endHandler = registerEventMock.mock.calls.find((call) => call[0] === 'azureLogicAppsStandard.onDidEndTask')?.[2];
       const task = createProcessTask('func start --port 7072', workspaceFolder);
-      runningFuncTaskMap.set(workspaceFolder, { processId: 5678, startTime: Date.now() });
+      runningFuncTaskMap.set(workspaceFolder, {
+        processId: 5678,
+        startTime: Date.now(),
+        runtimeInstanceId: 'runtime-instance-id',
+      });
 
       await endHandler(
         { errorHandling: {}, telemetry: {} },

@@ -5,10 +5,11 @@
 import type { DebugConfiguration, WorkspaceConfiguration, WorkspaceFolder } from 'vscode';
 import { workspace } from 'vscode';
 import { localize } from '../../../localize';
-import { UserCancelledError, type IActionContext } from '@microsoft/vscode-azext-utils';
+import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { getContainingWorkspaceFolder } from '../workspace';
 import { isNullOrUndefined } from '@microsoft/logic-apps-shared';
 import * as vscode from 'vscode';
+import { startLogicAppDebugging } from '../debug';
 
 const configurationsKey = 'configurations';
 const launchKey = 'launch';
@@ -23,8 +24,24 @@ const versionKey = 'version';
 export async function launchProjectDebugger(context: IActionContext, projectPath: string): Promise<void> {
   const workspaceFolder = getContainingWorkspaceFolder(projectPath);
   const debugConfig = await getDebugConfig(context, workspaceFolder);
-  if (!isNullOrUndefined(debugConfig)) {
-    await vscode.debug.startDebugging(workspaceFolder, debugConfig);
+  if (isNullOrUndefined(debugConfig)) {
+    throw new Error(
+      localize(
+        'debugConfigurationUnavailable',
+        'Unable to start debugging because no debug configuration is available for project "{0}".',
+        projectPath
+      )
+    );
+  }
+
+  // NOTE(aeldridge): logicapp debug config delegates to debugLogicApp command which handles the actual debugging process.
+  if (debugConfig.type === 'logicapp') {
+    await startLogicAppDebugging(workspaceFolder, debugConfig);
+    return;
+  }
+
+  if (!(await vscode.debug.startDebugging(workspaceFolder, debugConfig))) {
+    throw new Error(localize('debuggerStartFailed', 'Failed to start debugging for project "{0}".', projectPath));
   }
 }
 
@@ -122,15 +139,8 @@ async function promptSelectDebugConfig(
   }));
 
   const placeHolder = localize('selectDebugConfig', 'Select the debug configuration for your logic app project.');
-  try {
-    const selectedItem = await context.ui.showQuickPick(debugConfigPicks, { placeHolder });
-    return selectedItem?.data;
-  } catch (err) {
-    if (err instanceof UserCancelledError) {
-      return undefined;
-    }
-    throw err;
-  }
+  const selectedItem = await context.ui.showQuickPick(debugConfigPicks, { placeHolder });
+  return selectedItem?.data;
 }
 
 /**
