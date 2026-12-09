@@ -82,6 +82,8 @@ Please note that this feature is currently in private preview and is only availa
 
 For known issues, see [GitHub issues - Azure Logic Apps](https://github.com/Azure/LogicAppsUX/issues).
 
+New codeless conversions to NuGet pin `Microsoft.Azure.Workflows.WebJobs.Extension` to `1.170.91` to keep workflow debug symbol generation compatible with the .NET 8 SDK. The extension does not rewrite existing package references.
+
 ## Local SMB file system connections
 
 Creating a local file system connection to an SMB share requires Windows. The extension runs `net.exe use` directly, without a shell, and returns the existing UNC `mountPath` on success. No PowerShell adapter or additional runtime dependency is required.
