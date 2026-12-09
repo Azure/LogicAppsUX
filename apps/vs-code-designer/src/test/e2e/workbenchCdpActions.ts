@@ -518,9 +518,6 @@ export async function command(cdp: CdpEvaluator, title: string, deadline: number
         deadline,
         { operation: 'command-palette-visible', parentOperation: span.id }
       );
-      for (const type of ['keyDown', 'keyUp']) {
-        await cdp.send('Input.dispatchKeyEvent', { type, key: 'A', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
-      }
       await cdp.send('Input.insertText', { text: title });
       const state = await poll(
         () =>

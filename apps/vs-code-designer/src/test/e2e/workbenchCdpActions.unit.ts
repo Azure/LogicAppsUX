@@ -629,7 +629,7 @@ test('owned reload sends one command and continues the same target with a change
 
   const reloaded = await reloadOwnedRegularWorkbench(fake, expectation, Date.now() + 5000);
   assert.deepEqual(queries, ['Developer: Reload Window']);
-  assert.equal(keys.length, 4);
+  assert.equal(keys.length, 2);
   assert.equal(reloaded.targetId, 'unit-window');
   assert.equal(reloaded.before.timeOrigin, 1);
   assert.equal(reloaded.after.timeOrigin, 2);
