@@ -1,5 +1,32 @@
-import { escapeString, idDisplayCase, labelCase, canStringBeConverted, unescapeString, toPascalCase } from '../stringFunctions';
+import {
+  escapeString,
+  idDisplayCase,
+  labelCase,
+  canStringBeConverted,
+  unescapeString,
+  toPascalCase,
+  splitFileName,
+} from '../stringFunctions';
 import { describe, it, expect } from 'vitest';
+
+describe('splitFileName', () => {
+  it('preserves a filename without an extension', () => {
+    expect(splitFileName('README')).toEqual(['README', '']);
+  });
+
+  it('returns empty filename and extension for empty input', () => {
+    expect(splitFileName('')).toEqual(['', '']);
+  });
+
+  it('splits a filename with an ordinary extension', () => {
+    expect(splitFileName('workflow.json')).toEqual(['workflow', '.json']);
+  });
+
+  it('splits a multi-dot filename at the final dot', () => {
+    expect(splitFileName('archive.tar.gz')).toEqual(['archive.tar', '.gz']);
+  });
+});
+
 describe('label_case', () => {
   it('should replace _ with spaces', () => {
     expect(labelCase('Test_Test2')).toEqual('Test Test2');

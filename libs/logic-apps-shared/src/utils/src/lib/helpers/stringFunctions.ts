@@ -38,8 +38,13 @@ export const cleanConnectorId = (id: string) => id.replace(/[()]/g, '');
 export const prettifyJsonString = (json: string) => JSON.stringify(JSON.parse(json), null, 4);
 
 export const splitFileName = (fileName: string) => {
-  const splitFileName = fileName.lastIndexOf('.');
-  return [fileName.slice(0, splitFileName), fileName.slice(splitFileName)];
+  const finalDotIndex = fileName.lastIndexOf('.');
+
+  if (finalDotIndex === -1) {
+    return [fileName, ''];
+  }
+
+  return [fileName.slice(0, finalDotIndex), fileName.slice(finalDotIndex)];
 };
 
 export const canStringBeConverted = (s: string): boolean => {
