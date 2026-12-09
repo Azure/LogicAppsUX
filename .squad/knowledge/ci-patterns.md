@@ -57,7 +57,6 @@ Curated CI, E2E, and workflow-failure learnings. Add entries through `session-kn
 - GitHub Actions failure triage, branch protection, required checks
 - Workflow shard matrices, `workflow_dispatch:` fallbacks, path-filter coalescing
 - pnpm/npm authentication, registry setup, sibling-repo CI migrations
-- PR coverage gate (`pr-coverage.yml`), `COVERED_PACKAGES`, `files_ignore`
 - Parallel-worktree merge strategies, stacked PRs across forks
 
 ## Parallel-worktree merge strategy (PR #9164)
@@ -119,11 +118,8 @@ Curated CI, E2E, and workflow-failure learnings. Add entries through `session-kn
 - Applies to: `pr-orchestrator`, `chief-engineer`, `release-scribe`.
 - Status: verified.
 
-## PR coverage gate: `pr-coverage.yml` requires ≥80% whole-file line coverage on changed sources
+## PR coverage gate (retired)
 
-- Learning: `.github/workflows/pr-coverage.yml` enforces ≥80% whole-file line coverage for changed non-test TypeScript source files in `COVERED_PACKAGES` (line 219), which includes `apps/vs-code-designer` and `apps/vs-code-react`. The workflow has a `files_ignore:` list (line 66) with pre-existing exclusions (e.g. `getAuthorizationToken.ts`, `startStreamingLogs.ts`).
-- Extension-only files (those importing `vscode` or `@microsoft/vscode-azext-*` at module load) cannot be unit-tested in vitest's node environment without prohibitive mocking. Add such files to `files_ignore:` with an inline justification matching the existing pattern. **Do not** weaken the coverage threshold.
-- Pure-function helpers (e.g. `apps/vs-code-designer/src/app/utils/codeless/funcHostTaskEnv.ts`) **can** be vitest-tested — keep them factored out of VS Code-API-bound modules so they stay testable. This is what unlocked the platform-keyed PATH fix in PR #9164 commit `b1b094abd`.
-- Source: `.github/workflows/pr-coverage.yml:66` (`files_ignore`), `:219` (`COVERED_PACKAGES`), `:244` (per-package loop); PR #9164 `funcHostTaskEnv.spec.ts` coverage.
-- Applies to: `vscode`, `test`, `vscode-test-specialist`, `senior-swe-reviewer`, `ci-sentinel`, `shared-services`.
-- Status: verified.
+- Historical note: `.github/workflows/pr-coverage.yml` was retired during the GitHub Actions workflow cleanup to remove redundant full install+build+test runs on PRs (`test.yml` already runs `test:lib`, `test:extension-unit`, and `test:iframe-app`).
+- Testing practice retained: keep pure-function helpers (e.g. `apps/vs-code-designer/src/app/utils/codeless/funcHostTaskEnv.ts`) factored out of VS Code-API-bound modules so they remain unit-testable in vitest.
+- Status: retired.

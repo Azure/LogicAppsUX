@@ -36,7 +36,8 @@ import type { IFunctionWizardContext, IWebviewProjectContext, StandardApp } from
 import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import { createDevContainerContents, createLogicAppVsCodeContents } from './CreateLogicAppVSCodeContents';
 import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '../../../utils/cloudToLocalUtils';
-import { addCustomCodeDotNetVersionSetting } from '../../../utils/appSettings/localSettings';
+import { getLocalSettingsProjectConfig } from '../../../utils/appSettings/localSettings';
+import { ensureLocalSettingsFile } from '../../../projectConsistency/projectFilesConsistency';
 
 export async function createRulesFiles(context: IFunctionWizardContext): Promise<void> {
   if (context.projectType === ProjectType.rulesEngine) {
@@ -160,7 +161,7 @@ export async function createLocalConfigurationFiles(
   webviewProjectContext: IWebviewProjectContext,
   logicAppFolderPath: string
 ): Promise<void> {
-  const { logicAppType } = webviewProjectContext;
+  const { logicAppType, targetFramework } = webviewProjectContext;
   const funcignore: string[] = [
     '__blobstorage__',
     '__queuestorage__',
@@ -171,7 +172,12 @@ export async function createLocalConfigurationFiles(
     '.debug',
     'workflow-designtime',
   ];
-  const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, logicAppType);
+  const detectedConfig = await getLocalSettingsProjectConfig(logicAppFolderPath);
+  const localSettingsJson = generateLocalSettingsJson(logicAppFolderPath, {
+    ...detectedConfig,
+    customCodeTargetFramework: targetFramework ?? detectedConfig.customCodeTargetFramework,
+    projectType: logicAppType,
+  });
 
   if (logicAppType !== ProjectType.logicApp) {
     funcignore.push('global.json');
@@ -348,20 +354,13 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
 
   if (fromPackage) {
     await logicAppPackageProcessing(mySubContext);
+    await ensureLocalSettingsFile(context, logicAppFolderPath, webviewProjectContext.logicAppType);
     ext.outputChannel.appendLog(localize('finishedExtractingPackage', 'Finished extracting package into a logic app workspace.'));
   } else {
     if (webviewProjectContext.logicAppType === ProjectType.customCode || webviewProjectContext.logicAppType === ProjectType.rulesEngine) {
       const createFunctionAppFilesStep = new CreateFunctionAppFiles();
       await createFunctionAppFilesStep.setup(mySubContext);
     }
-
-    await addCustomCodeDotNetVersionSetting(
-      context,
-      mySubContext.projectPath,
-      mySubContext.projectType,
-      mySubContext.targetFramework,
-      true
-    );
 
     ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));
   }

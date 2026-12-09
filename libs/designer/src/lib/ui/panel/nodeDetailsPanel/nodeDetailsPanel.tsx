@@ -19,19 +19,12 @@ import { CommentMenuItem } from '../../menuItems/commentMenuItem';
 import { DeleteMenuItem } from '../../menuItems/deleteMenuItem';
 import { PinMenuItem } from '../../menuItems/pinMenuItem';
 import { usePanelNodeData } from './usePanelNodeData';
+import { getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { useChildWorkflowRunName } from './useChildWorkflowRunName';
 import type { CommonPanelProps, PageActionTelemetryData } from '@microsoft/designer-ui';
 import { PanelContainer, PanelScope } from '@microsoft/designer-ui';
-import {
-  equals,
-  getObjectPropertyValue,
-  getRecordEntry,
-  HostService,
-  isNullOrEmpty,
-  isNullOrUndefined,
-  SUBGRAPH_TYPES,
-  WorkflowService,
-} from '@microsoft/logic-apps-shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { equals, getRecordEntry, HostService, isNullOrUndefined, SUBGRAPH_TYPES, WorkflowService } from '@microsoft/logic-apps-shared';
+import { useCallback, useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useIntl } from 'react-intl';
 
@@ -197,30 +190,10 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
     isResizeable,
   };
 
-  const getChildRunNameFromOutputs = (outputs: any): string | undefined => {
-    if (!isNullOrEmpty(outputs)) {
-      return getObjectPropertyValue(outputs, ['headers', 'value', 'x-ms-workflow-run-id']);
-    }
-    return undefined;
-  };
+  const isWorkflowNode = equals(nodeType, constants.NODE.TYPE.WORKFLOW);
+  const runName = useChildWorkflowRunName(selectedNode, isWorkflowNode && !collapsed);
 
-  const getChildWorkflowIdFromInputs = (childWorkflowInputs: any): string | undefined => {
-    if (!isNullOrEmpty(childWorkflowInputs)) {
-      const workflow = getObjectPropertyValue(childWorkflowInputs, ['host.workflow.id']);
-      if (!isNullOrEmpty(workflow)) {
-        return workflow.value;
-      }
-    }
-    return undefined;
-  };
-
-  const runName = useMemo(() => {
-    return getChildRunNameFromOutputs(runData?.outputs);
-  }, [runData?.outputs]);
-
-  const canShowLogicAppRun = useMemo(() => {
-    return equals(nodeType, constants.NODE.TYPE.WORKFLOW) && !!runName && !!HostService() && !!HostService()?.openMonitorView;
-  }, [nodeType, runName]);
+  const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(runData?.inputs);

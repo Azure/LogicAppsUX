@@ -6,6 +6,7 @@ import { getWorkspaceLogicAppRoots } from '../workspace';
 import { describe, it, expect, vi, beforeEach, beforeAll, type Mock } from 'vitest';
 import {
   CustomCodeFunctionsProjectMetadata,
+  detectCustomCodeTargetFramework,
   getCustomCodeFunctionsProjectMetadata,
   getEligibleLogicAppFoldersForCustomCode,
   isCustomCodeFunctionsProject,
@@ -402,6 +403,39 @@ describe('customCodeUtils', () => {
 
       const result = await tryGetLogicAppCustomCodeFunctionsProjects(testLogicAppFolder);
       expect(result).toEqual([path.join(testBaseFolder, testPeerProject)]);
+    });
+  });
+
+  describe('detectCustomCodeTargetFramework', () => {
+    const testLogicAppFolder = path.join('test', 'LogicApp');
+    const testBaseFolder = path.dirname(testLogicAppFolder);
+    const testPeerProject = 'PeerProject';
+    const testPeerProjectPath = path.join(testBaseFolder, testPeerProject);
+    const testPeerProjectCsproj = 'PeerProject.csproj';
+
+    it.each([
+      [TargetFramework.Net8, () => validNet8CsprojContent],
+      [TargetFramework.Net10, () => validNet10CsprojContent],
+      [TargetFramework.NetFx, () => validNetFxCsprojContent],
+    ])('reads %s directly from the linked sibling csproj without requiring a source file', async (targetFramework, getCsprojContent) => {
+      vi.spyOn(verifyProjectUtils, 'isLogicAppProject').mockResolvedValue(true);
+      vi.spyOn(fse, 'readdir').mockImplementation(async (p: string) => {
+        if (p === testBaseFolder) {
+          return [testPeerProject];
+        }
+        if (p === testPeerProjectPath) {
+          return [testPeerProjectCsproj];
+        }
+        return [];
+      });
+      vi.spyOn(fse, 'statSync').mockImplementation((p: string) => ({
+        isDirectory: () => p === testPeerProjectPath,
+      }));
+      vi.spyOn(fse, 'readFile').mockImplementation(async (p: string) =>
+        p === path.join(testPeerProjectPath, testPeerProjectCsproj) ? getCsprojContent() : ''
+      );
+
+      expect(await detectCustomCodeTargetFramework(testLogicAppFolder)).toBe(targetFramework);
     });
   });
 

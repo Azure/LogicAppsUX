@@ -1,18 +1,13 @@
 name: Reconcile Standalone Ephemeral
 
 on:
-  workflow_run:
-    workflows: [Build Standalone Ephemeral]
-    types: [completed]
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, labeled, unlabeled, closed]
+  # Automatic workflow_run, pull_request_target, and scheduled triggers are paused while Entra
+  # Conditional Access (AADSTS53003) blocks Azure logins from GitHub-hosted runners.
   workflow_dispatch:
     inputs:
       pr_number:
         description: 'PR number, or leave empty to reconcile all previews'
         type: string
-  # Scheduled sweep is paused because Entra Conditional Access (AADSTS53003) blocks scheduled Azure logins.
 
 permissions: {}
 

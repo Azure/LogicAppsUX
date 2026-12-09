@@ -15,6 +15,7 @@ export interface OverviewPropertiesProps {
   kind?: string;
   triggerName?: string;
   definition?: LogicAppsV2.WorkflowDefinition;
+  isCallbackUrlSupported?: boolean;
   agentUrl?: string;
   agentApiKey?: string;
   isWorkflowRuntimeRunning?: boolean;
@@ -27,6 +28,7 @@ export const OverviewProperties: React.FC<OverviewPropertiesProps> = ({
   statelessRunMode,
   stateType,
   definition,
+  isCallbackUrlSupported,
   agentUrl,
   agentApiKey,
   isWorkflowRuntimeRunning,
@@ -34,9 +36,9 @@ export const OverviewProperties: React.FC<OverviewPropertiesProps> = ({
   const intl = useIntl();
   const styles = useOverviewStyles();
   const callbackUrl = useMemo(() => {
-    const { isCallbackUrlSupported = false } = definition ? getIsCallbackUrlSupported(definition) : {};
-    return isCallbackUrlSupported ? getCallbackUrl(callbackInfo) : undefined;
-  }, [callbackInfo, definition]);
+    const callbackSupported = isCallbackUrlSupported ?? (definition ? getIsCallbackUrlSupported(definition).isCallbackUrlSupported : false);
+    return callbackSupported ? getCallbackUrl(callbackInfo) : undefined;
+  }, [callbackInfo, definition, isCallbackUrlSupported]);
 
   const Resources = {
     CALLBACK_URL: intl.formatMessage({

@@ -18,6 +18,8 @@ export interface IRunService {
   getMoreRuns(continuationToken: string): Promise<Runs>;
   getRun(runId: string): Promise<Run | RunError>;
   getRuns(filters?: RunFilterOptions): Promise<Runs>;
+  /** Finds a child workflow run by the parent action's client tracking ID; resolves undefined unless exactly one run matches. */
+  findChildWorkflowRun?(workflowName: string, clientTrackingId: string, startTimeFrom?: string): Promise<Run | undefined>;
   runTrigger(callbackInfo: CallbackInfo, options?: any): Promise<any>;
   getActionLinks(action: any, nodeId: string): Promise<any>;
   getScopeRepetitions(

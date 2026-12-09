@@ -27,13 +27,15 @@ import {
   startDesignTimeProcess,
   waitForDesignTimeStartUp,
 } from '../../../utils/codeless/startDesignTimeApi';
-import { reserveFreePort } from '../../../utils/portReservation';
+import { releaseReservedPort, reserveFreePort } from '../../../utils/portReservation';
 import { useNodeDesignTimeWorker } from '../../../utils/vsCodeConfig/settings';
 import { addOrUpdateLocalAppSettings } from '../../../utils/appSettings/localSettings';
 import { generateDesignTimeLocalSettingsJson } from '../../../projectConsistency/fileGenerators';
 import { getFunctionsCommand } from '../../../utils/funcCoreTools/funcVersion';
 import { backendRuntimeBaseUrl } from '../extensionConfig';
 import { getExperimentalBundleRuntime } from '../../../utils/bundleFeed';
+import { resetDesignTimeProcessControllers } from '../../../utils/codeless/designTimeProcessController';
+import { getDesignTimeProcessController } from '../../../utils/codeless/designTimeProcessController';
 
 vi.mock('../../../utils/bundleFeed', () => ({
   getExperimentalBundleRuntime: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock('../../../utils/codeless/startDesignTimeApi', () => ({
 }));
 
 vi.mock('../../../utils/portReservation', () => ({
+  releaseReservedPort: vi.fn(),
   reserveFreePort: vi.fn(),
 }));
 
@@ -83,6 +86,7 @@ describe('startBackendRuntime', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    resetDesignTimeProcessControllers();
     vi.mocked(getExperimentalBundleRuntime).mockReset();
     ext.designTimeInstances.clear();
 
@@ -105,7 +109,7 @@ describe('startBackendRuntime', () => {
     expect(ext.designTimeInstances.get(projectPath)?.port).toBe(7071);
 
     const expectedUrl = `${backendRuntimeBaseUrl}7071${designerStartApi}`;
-    expect(isDesignTimeUp).toHaveBeenCalledWith(expectedUrl);
+    expect(isDesignTimeUp).toHaveBeenCalledWith(expectedUrl, expect.anything());
 
     // Design-time settings are built for the dotnet worker (useNodeWorker === false).
     expect(generateDesignTimeLocalSettingsJson).toHaveBeenCalledWith(projectPath, 'logicApp', false);
@@ -135,7 +139,7 @@ describe('startBackendRuntime', () => {
       ['host', 'start', '--port 7071'],
       undefined
     );
-    expect(waitForDesignTimeStartUp).toHaveBeenCalledWith(context, projectPath, expectedUrl, true);
+    expect(waitForDesignTimeStartUp).toHaveBeenCalledWith(context, projectPath, expectedUrl, true, expect.anything());
   });
 
   it('starts the runtime with the node worker and omits the in-process .NET 8 flag', async () => {
@@ -179,7 +183,7 @@ describe('startBackendRuntime', () => {
     await startBackendRuntime(context, projectPath);
 
     expect(reserveFreePort).not.toHaveBeenCalled();
-    expect(isDesignTimeUp).toHaveBeenCalledWith(`${backendRuntimeBaseUrl}9999${designerStartApi}`);
+    expect(isDesignTimeUp).toHaveBeenCalledWith(`${backendRuntimeBaseUrl}9999${designerStartApi}`, expect.anything());
     expect(startDesignTimeProcess).toHaveBeenCalledWith(
       ext.outputChannel,
       designTimeDir.fsPath,
@@ -196,7 +200,26 @@ describe('startBackendRuntime', () => {
 
     expect(reserveFreePort).toHaveBeenCalledTimes(1);
     expect(ext.designTimeInstances.get(projectPath)?.port).toBe(7071);
-    expect(isDesignTimeUp).toHaveBeenCalledWith(`${backendRuntimeBaseUrl}7071${designerStartApi}`);
+    expect(isDesignTimeUp).toHaveBeenCalledWith(`${backendRuntimeBaseUrl}7071${designerStartApi}`, expect.anything());
+  });
+
+  it('does not commit a reserved port after the project is stopped', async () => {
+    let resolvePort!: (port: number) => void;
+    vi.mocked(reserveFreePort).mockReturnValue(
+      new Promise<number>((resolve) => {
+        resolvePort = resolve;
+      })
+    );
+
+    const starting = startBackendRuntime(context, projectPath);
+    await vi.waitFor(() => expect(reserveFreePort).toHaveBeenCalled());
+    await getDesignTimeProcessController(projectPath).stop();
+    resolvePort(7071);
+    await expect(starting).rejects.toBeInstanceOf(Error);
+
+    expect(ext.designTimeInstances.has(projectPath)).toBe(false);
+    expect(releaseReservedPort).toHaveBeenCalledWith(7071);
+    expect(startDesignTimeProcess).not.toHaveBeenCalled();
   });
 
   it('passes the shared experimental binding to the backend host', async () => {
@@ -232,36 +255,37 @@ describe('startBackendRuntime', () => {
     expect(createJsonFile).not.toHaveBeenCalled();
   });
 
-  it('logs a failure and does not start a process when the design-time directory is missing', async () => {
+  it('rejects and logs when the design-time directory is missing', async () => {
     vi.mocked(getOrCreateDesignTimeDirectory).mockResolvedValue(undefined);
 
-    await startBackendRuntime(context, projectPath);
+    await expect(startBackendRuntime(context, projectPath)).rejects.toThrow("Workflow folder doesn't exist");
 
     expect(mockedAppendLine).toHaveBeenCalledWith('Backend runtime failed to start. Error: "Workflow folder doesn\'t exist".');
     expect(createJsonFile).not.toHaveBeenCalled();
     expect(startDesignTimeProcess).not.toHaveBeenCalled();
   });
 
-  it('logs the error message when startup throws an Error', async () => {
+  it('logs and rejects when startup throws an Error', async () => {
     vi.mocked(waitForDesignTimeStartUp).mockRejectedValue(new Error('boom'));
 
-    await startBackendRuntime(context, projectPath);
+    await expect(startBackendRuntime(context, projectPath)).rejects.toThrow('boom');
 
     expect(mockedAppendLine).toHaveBeenCalledWith('Backend runtime failed to start. Error: "boom".');
   });
 
-  it('logs the raw string when a non-Error string is thrown', async () => {
+  it('logs and rejects the raw string when a non-Error string is thrown', async () => {
     vi.mocked(waitForDesignTimeStartUp).mockRejectedValue('string failure');
 
-    await startBackendRuntime(context, projectPath);
+    await expect(startBackendRuntime(context, projectPath)).rejects.toBe('string failure');
 
     expect(mockedAppendLine).toHaveBeenCalledWith('Backend runtime failed to start. Error: "string failure".');
   });
 
-  it('logs "Unknown error" when a non-Error, non-string value is thrown', async () => {
-    vi.mocked(waitForDesignTimeStartUp).mockRejectedValue({ unexpected: true });
+  it('logs "Unknown error" and rejects when a non-Error, non-string value is thrown', async () => {
+    const failure = { unexpected: true };
+    vi.mocked(waitForDesignTimeStartUp).mockRejectedValue(failure);
 
-    await startBackendRuntime(context, projectPath);
+    await expect(startBackendRuntime(context, projectPath)).rejects.toBe(failure);
 
     expect(mockedAppendLine).toHaveBeenCalledWith('Backend runtime failed to start. Error: "Unknown error".');
   });

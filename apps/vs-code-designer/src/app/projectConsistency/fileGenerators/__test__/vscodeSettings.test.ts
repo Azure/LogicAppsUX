@@ -74,6 +74,27 @@ describe('generateSettingsJson', () => {
     });
   });
 
+  describe('custom-code-shaped bundle projects', () => {
+    it.each([ProjectType.customCode, ProjectType.rulesEngine])(
+      'should generate base settings without a deploy subpath for %s',
+      (projectType) => {
+        const result = generateSettingsJson({
+          projectType,
+          projectPackageType: ProjectPackageType.Bundle,
+          hasFuncBinaries: true,
+        });
+
+        expect(result).toEqual({
+          'azureLogicAppsStandard.projectLanguage': ProjectLanguage.JavaScript,
+          'azureLogicAppsStandard.projectRuntime': '~4',
+          'debug.internalConsoleOptions': 'neverOpen',
+          'azureFunctions.suppressProject': true,
+        });
+        expect(result).not.toHaveProperty('azureLogicAppsStandard.deploySubpath');
+      }
+    );
+  });
+
   describe('nuget project', () => {
     it('should add deploySubpath and preDeployTask without OmniSharp', () => {
       const config: VSCodeProjectConfig = {

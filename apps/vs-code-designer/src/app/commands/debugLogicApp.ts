@@ -15,7 +15,7 @@ export async function debugLogicApp(
   context: IActionContext,
   debugConfig: vscode.DebugConfiguration,
   workspaceFolder: vscode.WorkspaceFolder | undefined
-): Promise<void> {
+): Promise<boolean> {
   const workspacePath = workspaceFolder?.uri?.fsPath ?? 'unknown workspace';
   const projectPath: string | undefined = await tryGetLogicAppProjectRoot(context, workspaceFolder);
   if (!projectPath) {
@@ -77,16 +77,22 @@ export async function debugLogicApp(
       String(workflowAttachStarted)
     )
   );
+  if (!workflowAttachStarted) {
+    return false;
+  }
 
   let functionLaunchConfig: vscode.DebugConfiguration | undefined;
   if (debugConfig.customCodeRuntime) {
     context.telemetry.properties.lastStep = 'pickCustomCodeProcess';
     if (debugConfig.customCodeRuntime === 'coreclr') {
-      const customCodeNetHostProcessId = await callWithTelemetryAndErrorHandling('debugLogicApp.pickCustomCodeNetHostProcess', async (actionContext: IActionContext) => {
-        actionContext.errorHandling.rethrow = true;
-        actionContext.errorHandling.suppressDisplay = true;
-        return await pickCustomCodeNetHostProcessInternal(actionContext, resolvedWorkspaceFolder, projectPath, debugConfig.isCodeless);
-      });
+      const customCodeNetHostProcessId = await callWithTelemetryAndErrorHandling(
+        'debugLogicApp.pickCustomCodeNetHostProcess',
+        async (actionContext: IActionContext) => {
+          actionContext.errorHandling.rethrow = true;
+          actionContext.errorHandling.suppressDisplay = true;
+          return await pickCustomCodeNetHostProcessInternal(actionContext, resolvedWorkspaceFolder, projectPath, debugConfig.isCodeless);
+        }
+      );
       functionLaunchConfig = {
         name: localize('attachToCustomCodeFunc', 'Debug local function'),
         type: debugConfig.customCodeRuntime,
@@ -94,11 +100,14 @@ export async function debugLogicApp(
         processId: customCodeNetHostProcessId,
       };
     } else if (debugConfig.customCodeRuntime === 'clr') {
-      const customCodeNetFxWorkerProcessId = await callWithTelemetryAndErrorHandling('debugLogicApp.pickCustomCodeNetFxWorkerProcess', async (actionContext: IActionContext) => {
-        actionContext.errorHandling.rethrow = true;
-        actionContext.errorHandling.suppressDisplay = true;
-        return await pickCustomCodeNetFxWorkerProcessInternal(actionContext, resolvedWorkspaceFolder, projectPath);
-      });
+      const customCodeNetFxWorkerProcessId = await callWithTelemetryAndErrorHandling(
+        'debugLogicApp.pickCustomCodeNetFxWorkerProcess',
+        async (actionContext: IActionContext) => {
+          actionContext.errorHandling.rethrow = true;
+          actionContext.errorHandling.suppressDisplay = true;
+          return await pickCustomCodeNetFxWorkerProcessInternal(actionContext, resolvedWorkspaceFolder, projectPath);
+        }
+      );
       functionLaunchConfig = {
         name: localize('attachToFunc', 'Debug local function'),
         type: debugConfig.customCodeRuntime,
@@ -132,7 +141,10 @@ export async function debugLogicApp(
         String(customCodeAttachStarted)
       )
     );
-  } else if (debugConfig.customCodeRuntime) {
+    return customCodeAttachStarted;
+  }
+
+  if (debugConfig.customCodeRuntime) {
     ext.outputChannel.appendLog(
       localize(
         'customCodeDebugAttachSkipped',
@@ -141,4 +153,6 @@ export async function debugLogicApp(
       )
     );
   }
+
+  return true;
 }

@@ -297,6 +297,71 @@ describe('StandardRunService', () => {
     });
   });
 
+  describe('findChildWorkflowRun', () => {
+    const makeRun = (name: string, startTime: string) => ({ id: `/runs/${name}`, name, type: 'runs', properties: { startTime } }) as any;
+    const actionStartTime = '2026-12-08T17:35:07.527Z';
+
+    it('should query the child workflow runs filtered by client tracking ID', async () => {
+      vi.mocked(mockHttpClient.get).mockResolvedValue({ value: [makeRun('child-run', '2026-12-08T17:35:07.600Z')] });
+
+      const result = await runService.findChildWorkflowRun('Child Workflow', "tracking'id", actionStartTime);
+
+      expect(result?.name).toBe('child-run');
+      const filter = encodeURIComponent("ClientTrackingId eq 'tracking''id'");
+      expect(mockHttpClient.get).toHaveBeenCalledWith({
+        uri: `${mockOptions.baseUrl}/workflows/Child%20Workflow/runs?api-version=${mockOptions.apiVersion}&$filter=${filter}`,
+      });
+    });
+
+    it('should use the last segment of a path-like workflow ID', async () => {
+      vi.mocked(mockHttpClient.get).mockResolvedValue({ value: [] });
+
+      await runService.findChildWorkflowRun('/workflows/child/', 'tracking-id');
+
+      expect(vi.mocked(mockHttpClient.get).mock.calls[0][0].uri).toContain('/workflows/child/runs?');
+    });
+
+    it('should ignore runs that started before the parent action', async () => {
+      vi.mocked(mockHttpClient.get).mockResolvedValue({
+        value: [makeRun('earlier-run', '2026-12-08T17:30:00.000Z'), makeRun('child-run', '2026-12-08T17:35:08.000Z')],
+      });
+
+      const result = await runService.findChildWorkflowRun('child', 'tracking-id', actionStartTime);
+
+      expect(result?.name).toBe('child-run');
+    });
+
+    it('should return the single matching run when no start-time bound is given', async () => {
+      vi.mocked(mockHttpClient.get).mockResolvedValue({ value: [makeRun('child-run', '2026-12-08T17:30:00.000Z')] });
+
+      const result = await runService.findChildWorkflowRun('child', 'tracking-id');
+
+      expect(result?.name).toBe('child-run');
+    });
+
+    it.each([
+      ['no runs match', { value: [] }],
+      ['several runs match', { value: [makeRun('a', '2026-12-08T17:35:08.000Z'), makeRun('b', '2026-12-08T17:35:09.000Z')] }],
+      ['more pages exist', { value: [makeRun('a', '2026-12-08T17:35:08.000Z')], nextLink: 'https://next' }],
+    ])('should return undefined when %s', async (_, response) => {
+      vi.mocked(mockHttpClient.get).mockResolvedValue(response);
+
+      expect(await runService.findChildWorkflowRun('child', 'tracking-id', actionStartTime)).toBeUndefined();
+    });
+
+    it('should not call the API without a workflow name or tracking ID', async () => {
+      expect(await runService.findChildWorkflowRun('', 'tracking-id')).toBeUndefined();
+      expect(await runService.findChildWorkflowRun('child', '')).toBeUndefined();
+      expect(mockHttpClient.get).not.toHaveBeenCalled();
+    });
+
+    it('should propagate request failures', async () => {
+      vi.mocked(mockHttpClient.get).mockRejectedValue(new Error('Forbidden'));
+
+      await expect(runService.findChildWorkflowRun('child', 'tracking-id')).rejects.toThrow('Forbidden');
+    });
+  });
+
   describe('getMoreScopeRepetitions', () => {
     test('should fetch more scope repetitions using continuation token', async () => {
       const mockResponse = {

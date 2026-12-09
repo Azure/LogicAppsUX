@@ -17,7 +17,6 @@ Read this first on **every** task. Open any file whose triggers match the task d
 | `func: host start` task env, `InlineCodeDependencyGeneratorFailure`, PATH propagation, `languageWorkers__node__defaultExecutablePath` | [vscode-task-env-propagation.md](vscode-task-env-propagation.md) |
 | Portal local testing, Azure Portal, local designer packages, `portal:local`, `--portal-root`, `build-hybrid:dev`, Portal worktrees | [portal-local-testing.md](portal-local-testing.md) |
 | Unit tests, Vitest, coverage strategy, mocking | [unit-testing.md](unit-testing.md) |
-| PR coverage gate (`pr-coverage.yml`), `COVERED_PACKAGES`, `files_ignore` justification | [ci-patterns.md](ci-patterns.md) ("PR coverage gate") |
 | Customer-reported issues, repro environments, sanitized artifacts | [customer-repro.md](customer-repro.md) |
 | Any non-trivial change | the relevant file(s) above **plus** `.squad/team.md`, `.squad/routing.md`, the owning package's `docs/ai-setup/packages/<name>.md`, and the relevant `libs/<lib>/src/graphify-out/GRAPH_REPORT.md` |
 

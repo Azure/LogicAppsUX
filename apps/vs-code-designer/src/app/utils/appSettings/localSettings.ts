@@ -8,14 +8,21 @@ import {
   appKindSetting,
   azureWebJobsSecretStorageTypeKey,
   azureStorageTypeSetting,
+  connectionsFileName,
   customCodeDotNetVersionSettingKey,
+  parametersFileName,
+  workflowFileName,
 } from '../../../constants';
 import { localize } from '../../../localize';
 import { decryptLocalSettings } from '../../commands/appSettings/decryptLocalSettings';
 import { encryptLocalSettings } from '../../commands/appSettings/encryptLocalSettings';
 import { writeFormattedJson } from '../fs';
 import { parseJson } from '../parseJson';
-import { generateDesignTimeLocalSettingsJson, generateLocalSettingsJson } from '../../projectConsistency/fileGenerators';
+import {
+  generateDesignTimeLocalSettingsJson,
+  generateLocalSettingsJson,
+  type LocalSettingsProjectConfig,
+} from '../../projectConsistency/fileGenerators';
 import { DialogResponses, parseError } from '@microsoft/vscode-azext-utils';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { MismatchBehavior, ProjectType, TargetFramework, type ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
@@ -24,6 +31,10 @@ import * as path from 'path';
 import { Uri } from 'vscode';
 import { useNodeDesignTimeWorker } from '../vsCodeConfig/settings';
 import { detectProjectType } from '../project';
+import { detectCustomCodeTargetFramework } from '../customCodeUtils';
+import { hasJdbcDriverJars } from '../java/jdbcConnector';
+
+const appSettingReferenceRegex = /appsetting\(\s*['"]([^'"]+)['"]\s*\)/g;
 
 /**
  * Updates local.settings.json file.
@@ -38,66 +49,42 @@ export async function addOrUpdateLocalAppSettings(
   settingsToAdd: Record<string, string>,
   isDesignTime = false
 ): Promise<void> {
-  const localSettingsPath: string = path.join(projectPath, localSettingsFileName);
-  const existingContent = fse.existsSync(localSettingsPath) ? (await fse.readFile(localSettingsPath)).toString() : '';
-  let wasEncrypted = false;
-  if (/[^\s]/.test(existingContent)) {
-    try {
-      wasEncrypted = Boolean((parseJson(existingContent) as ILocalSettingsJson | undefined)?.IsEncrypted);
-    } catch {
-      // getLocalSettingsJson reports the repository-standard localized parse error below.
+  const result = await readLocalSettings(context, projectPath, isDesignTime, false);
+  try {
+    result.settings.Values = {
+      ...result.settings.Values,
+      ...settingsToAdd,
+    };
+    await writeFormattedJson(result.localSettingsPath, result.settings);
+  } finally {
+    if (result.wasEncrypted) {
+      await encryptLocalSettings(result.localSettingsUri);
     }
-  }
-  const settings: ILocalSettingsJson = await getLocalSettingsJson(context, projectPath, isDesignTime);
-
-  settings.Values = settings.Values || {};
-  settings.Values = {
-    ...settings.Values,
-    ...settingsToAdd,
-  };
-
-  await writeFormattedJson(localSettingsPath, settings);
-  if (wasEncrypted) {
-    await encryptLocalSettings(Uri.file(localSettingsPath));
   }
 }
 
 /**
- * Adds/updates the `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` app setting in the Logic App's local.settings.json
- * so the runtime knows which .NET version to use to resolve custom code assemblies. New regular Logic App
- * and codeful projects default to .NET 10 regardless of a framework selection (the codeful template targets
- * `net10.0`). Custom-code projects use their selected .NET 8 (`net8`) or .NET 10 (`net10.0`) framework.
- * Existing regular and codeful projects, rules engine, and custom-code projects targeting other frameworks
- * (e.g. .NET Framework) are unchanged.
+ * Adds/updates the `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` app setting when custom code is added to an
+ * existing Logic App. New-project settings are generated completely by `generateLocalSettingsJson`.
  * Reuses {@link addOrUpdateLocalAppSettings} so unrelated existing settings and encrypted-settings behavior
  * are preserved.
  * @param {IActionContext} context - Command context.
  * @param {string} projectPath - The authoritative Logic App project path (i.e. `context.projectPath`).
  * @param {ProjectType} [projectType] - The project type of the logic app.
  * @param {TargetFramework} [targetFramework] - The target framework of the associated custom code functions project.
- * @param {boolean} [isNewProject] - Whether a new Logic App is being scaffolded, excluding imports and existing projects.
  */
 export async function addCustomCodeDotNetVersionSetting(
   context: IActionContext,
   projectPath: string,
   projectType?: ProjectType,
-  targetFramework?: TargetFramework,
-  isNewProject = false
+  targetFramework?: TargetFramework
 ): Promise<void> {
-  let customCodeDotNetVersion: TargetFramework;
-  if ((projectType === ProjectType.logicApp || projectType === ProjectType.codeful) && isNewProject) {
-    customCodeDotNetVersion = TargetFramework.Net10;
-  } else if (
-    projectType === ProjectType.customCode &&
-    (targetFramework === TargetFramework.Net8 || targetFramework === TargetFramework.Net10)
-  ) {
-    customCodeDotNetVersion = targetFramework;
-  } else {
+  if (projectType !== ProjectType.customCode || (targetFramework !== TargetFramework.Net8 && targetFramework !== TargetFramework.Net10)) {
     return;
   }
 
   await addOrUpdateLocalAppSettings(context, projectPath, {
-    [customCodeDotNetVersionSettingKey]: customCodeDotNetVersion,
+    [customCodeDotNetVersionSettingKey]: targetFramework,
   });
 }
 
@@ -113,23 +100,100 @@ export async function getLocalSettingsJson(
   projectPath: string,
   isDesignTime = false
 ): Promise<ILocalSettingsJson> {
+  return (await readLocalSettings(context, projectPath, isDesignTime, true)).settings;
+}
+
+export async function getLocalSettingsProjectConfig(projectPath: string): Promise<LocalSettingsProjectConfig> {
+  const [projectType, hasJdbcDriverJarsValue, referencedAppSettings] = await Promise.all([
+    detectProjectType(projectPath),
+    hasJdbcDriverJars(projectPath),
+    getReferencedAppSettings(projectPath),
+  ]);
+  return {
+    projectType,
+    customCodeTargetFramework: projectType === ProjectType.customCode ? await detectCustomCodeTargetFramework(projectPath) : undefined,
+    hasJdbcDriverJars: hasJdbcDriverJarsValue,
+    referencedAppSettings,
+  };
+}
+
+export async function getReferencedAppSettings(projectPath: string): Promise<string[]> {
+  const keys = new Set<string>();
+  const addReferences = (content: string): void => {
+    for (const key of extractAppSettingReferences(content)) {
+      keys.add(key);
+    }
+  };
+
+  addReferences(await readFileTextSafe(path.join(projectPath, connectionsFileName)));
+  addReferences(await readFileTextSafe(path.join(projectPath, parametersFileName)));
+
+  try {
+    const subPaths: string[] = await fse.readdir(projectPath);
+    for (const subPath of subPaths) {
+      const workflowFilePath = path.join(projectPath, subPath, workflowFileName);
+      if (await fse.pathExists(workflowFilePath)) {
+        addReferences(await readFileTextSafe(workflowFilePath));
+      }
+    }
+  } catch {
+    // If the project cannot be enumerated, use any connections/parameters references found above.
+  }
+
+  return Array.from(keys);
+}
+
+export function extractAppSettingReferences(content: string): string[] {
+  if (!content) {
+    return [];
+  }
+
+  const keys = new Set<string>();
+  appSettingReferenceRegex.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = appSettingReferenceRegex.exec(content)) !== null) {
+    if (match[1]) {
+      keys.add(match[1]);
+    }
+  }
+  return Array.from(keys);
+}
+
+interface LocalSettingsReadResult {
+  localSettingsPath: string;
+  localSettingsUri: Uri;
+  settings: ILocalSettingsJson;
+  wasEncrypted: boolean;
+}
+
+async function readLocalSettings(
+  context: IActionContext,
+  projectPath: string,
+  isDesignTime: boolean,
+  restoreEncryptionAfterRead: boolean
+): Promise<LocalSettingsReadResult> {
   const localSettingsPath = path.join(projectPath, localSettingsFileName);
-  if (fse.existsSync(localSettingsPath)) {
+  const localSettingsUri = Uri.file(localSettingsPath);
+  const fileExisted = fse.existsSync(localSettingsPath);
+  let wasEncrypted = false;
+  if (fileExisted) {
     const data: string = (await fse.readFile(localSettingsPath)).toString();
-    const localSettingsUri: Uri = Uri.file(localSettingsPath);
 
     if (/[^\s]/.test(data)) {
       try {
         const localSettings = parseJson(data) as ILocalSettingsJson;
         localSettings.Values = localSettings.Values || {};
-        const decryptedlocalSettings = await getDecryptedLocalSettings(context, localSettings, localSettingsUri, localSettingsPath);
-        decryptedlocalSettings.Values ??= {};
+        wasEncrypted = Boolean(localSettings.IsEncrypted);
+        const resolvedSettings = wasEncrypted
+          ? await readDecryptedLocalSettings(localSettingsUri, localSettingsPath, restoreEncryptionAfterRead)
+          : localSettings;
+        resolvedSettings.Values ??= {};
 
         if (isDesignTime) {
-          decryptedlocalSettings.Values![azureWebJobsSecretStorageTypeKey] = azureStorageTypeSetting;
-          delete decryptedlocalSettings.Values![azureWebJobsStorageKey];
+          resolvedSettings.Values[azureWebJobsSecretStorageTypeKey] = azureStorageTypeSetting;
+          delete resolvedSettings.Values[azureWebJobsStorageKey];
         }
-        return decryptedlocalSettings;
+        return { localSettingsPath, localSettingsUri, settings: resolvedSettings, wasEncrypted };
       } catch (error) {
         const message: string = localize('failedToParse', 'Failed to parse "{0}": {1}.', localSettingsFileName, parseError(error).message);
         throw new Error(message);
@@ -137,36 +201,43 @@ export async function getLocalSettingsJson(
     }
   }
 
-  const projectType = await detectProjectType(projectPath);
+  const config = await getLocalSettingsProjectConfig(projectPath);
   const useNodeWorker = useNodeDesignTimeWorker(projectPath);
-  return isDesignTime
-    ? generateDesignTimeLocalSettingsJson(projectPath, projectType, useNodeWorker)
-    : generateLocalSettingsJson(projectPath, projectType);
+  const settings = isDesignTime
+    ? generateDesignTimeLocalSettingsJson(projectPath, config.projectType, useNodeWorker)
+    : generateLocalSettingsJson(projectPath, config);
+  return { localSettingsPath, localSettingsUri, settings, wasEncrypted };
 }
 
-/**
- * Gets decrypted local.settings.
- * @param {IActionContext} context - Command context.
- * @param {ILocalSettingsJson} localSettings - Parsed local settings.
- * @param {Uri} localSettingsUri - File Uri.
- * @param {string} localSettingsPath - File path.
- * @returns {Promise<ILocalSettingsJson>} local.setting.json file.
- */
-async function getDecryptedLocalSettings(
-  context: IActionContext,
-  localSettings: ILocalSettingsJson,
+async function readDecryptedLocalSettings(
   localSettingsUri: Uri,
-  localSettingsPath: string
+  localSettingsPath: string,
+  restoreEncryptionAfterRead: boolean
 ): Promise<ILocalSettingsJson> {
-  if (localSettings.IsEncrypted) {
-    await decryptLocalSettings(localSettingsUri);
-    try {
-      return (await fse.readJson(localSettingsPath)) as ILocalSettingsJson;
-    } finally {
+  await decryptLocalSettings(localSettingsUri);
+  try {
+    return (await fse.readJson(localSettingsPath)) as ILocalSettingsJson;
+  } catch (error) {
+    if (!restoreEncryptionAfterRead) {
+      await encryptLocalSettings(localSettingsUri);
+    }
+    throw error;
+  } finally {
+    if (restoreEncryptionAfterRead) {
       await encryptLocalSettings(localSettingsUri);
     }
   }
-  return localSettings;
+}
+
+async function readFileTextSafe(filePath: string): Promise<string> {
+  try {
+    if (await fse.pathExists(filePath)) {
+      return (await fse.readFile(filePath)).toString();
+    }
+  } catch {
+    // Missing or unreadable project files do not contribute referenced settings.
+  }
+  return '';
 }
 
 /**
