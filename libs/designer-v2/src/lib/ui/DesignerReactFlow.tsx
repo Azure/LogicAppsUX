@@ -320,7 +320,7 @@ const DesignerReactFlow = (props: any) => {
         return;
       }
 
-      if ((parentId && compareNodes[parentId]?.status === 'removed') || (targetId && compareNodes[targetId]?.status === 'removed')) {
+      if ((parentId && compareNodes?.[parentId]?.status === 'removed') || (targetId && compareNodes?.[targetId]?.status === 'removed')) {
         return;
       }
 
@@ -399,7 +399,7 @@ const DesignerReactFlow = (props: any) => {
       if (sourceId === targetId) {
         return false;
       }
-      if (compareNodes[sourceId]?.status === 'removed' || compareNodes[targetId]?.status === 'removed') {
+      if (compareNodes?.[sourceId]?.status === 'removed' || compareNodes?.[targetId]?.status === 'removed') {
         return false;
       }
       // Edge already exists

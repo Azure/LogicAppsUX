@@ -1085,7 +1085,15 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               </div>
               {!isCodeView && (
                 <div style={{ flexGrow: 1, display: 'inherit' }}>
-                  <Designer />
+                  <Designer
+                    compareActions={[
+                      {
+                        id: 'close',
+                        label: 'Close',
+                        onClick: showDesignerView,
+                      },
+                    ]}
+                  />
                   {!isCompareView && (
                     <FloatingRunButton
                       siteResourceId={siteResourceId}

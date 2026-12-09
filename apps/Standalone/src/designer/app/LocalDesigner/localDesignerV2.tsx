@@ -39,6 +39,9 @@ import {
   Designer,
   CombineInitializeVariableDialog,
   TriggerDescriptionDialog,
+  serializeBJSWorkflow,
+  store as DesignerStore,
+  type CompareDisplayAction,
   type Workflow,
 } from '@microsoft/logic-apps-designer-v2';
 import { useDispatch, useSelector } from 'react-redux';
@@ -366,6 +369,29 @@ export const LocalDesigner = () => {
   const activeWorkflow = isCompareDemo ? (draftSnapshot ?? compareDraftWorkflow) : (draftSnapshot ?? baselineWorkflow);
   const activeCompareWorkflow = isCompareView ? (isCompareDemo ? compareProdWorkflow : effectiveBaseline) : undefined;
 
+  const handleCloseCompare = useCallback(async () => {
+    try {
+      const serialized = await serializeBJSWorkflow(DesignerStore.getState(), {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      handleToggleCompare(serialized);
+    } catch {
+      handleToggleCompare();
+    }
+  }, [handleToggleCompare]);
+
+  const compareActions = useMemo<CompareDisplayAction[]>(
+    () => [
+      {
+        id: 'close',
+        label: 'Close',
+        onClick: handleCloseCompare,
+      },
+    ],
+    [handleCloseCompare]
+  );
+
   return (
     <DesignerProvider locale={language} options={{ ...designerProviderProps }}>
       {workflowLoadError ? <div role="alert">{workflowLoadError}</div> : null}
@@ -384,7 +410,7 @@ export const LocalDesigner = () => {
             onToggleCompare={handleToggleCompare}
             onToggleCompareDemo={handleToggleCompareDemo}
           />
-          <Designer />
+          <Designer compareActions={compareActions} />
           <CombineInitializeVariableDialog />
           <TriggerDescriptionDialog workflowId={'local'} />
         </BJSWorkflowProvider>

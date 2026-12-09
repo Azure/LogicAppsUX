@@ -213,4 +213,47 @@ describe('CompareDisplay', () => {
     expect(mockDispatch.mock.calls[0][0].payload).toEqual({ panelMode: 'WorkflowParameters' });
     expect(mockDispatch.mock.calls[1][0].payload).toEqual({ panelMode: 'Connection' });
   });
+
+  it('renders custom footer action buttons with divider when actions are provided, including with zero changes', () => {
+    mockState.isCompareView = true;
+    mockState.summary = { added: 0, modified: 0, removed: 0, unchanged: 2, edgeChanges: 0 };
+    const onClose = vi.fn();
+    const onPromote = vi.fn();
+
+    const { container, rerender } = render(
+      <CompareDisplay
+        actions={[
+          { id: 'close', label: 'Close', onClick: onClose },
+          {
+            id: 'promote',
+            label: 'Promote',
+            appearance: 'primary',
+            onClick: onPromote,
+            disabled: true,
+            tooltip: 'Publish draft to production',
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('compare-display-actions')).toBeInTheDocument();
+    expect(container.querySelectorAll('[role="separator"]')).toHaveLength(1);
+
+    const closeBtn = screen.getByTestId('compare-action-close');
+    const promoteBtn = screen.getByTestId('compare-action-promote');
+    expect(closeBtn).toHaveTextContent('Close');
+    expect(closeBtn).not.toBeDisabled();
+    expect(promoteBtn).toHaveTextContent('Promote');
+    expect(promoteBtn).toBeDisabled();
+
+    fireEvent.click(closeBtn);
+    fireEvent.click(promoteBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onPromote).not.toHaveBeenCalled();
+
+    // Omitting actions removes the footer row and divider
+    rerender(<CompareDisplay actions={[]} />);
+    expect(screen.queryByTestId('compare-display-actions')).not.toBeInTheDocument();
+    expect(container.querySelectorAll('[role="separator"]')).toHaveLength(0);
+  });
 });

@@ -1,4 +1,15 @@
-import { Badge, Button, Card, Divider, makeStyles, mergeClasses, Text, tokens, Tooltip } from '@fluentui/react-components';
+import {
+  Badge,
+  Button,
+  type ButtonProps,
+  Card,
+  Divider,
+  makeStyles,
+  mergeClasses,
+  Text,
+  tokens,
+  Tooltip,
+} from '@fluentui/react-components';
 import { ChevronLeft16Regular, ChevronRight16Regular, PlugConnected16Regular, Settings16Regular } from '@fluentui/react-icons';
 import { removeIdTag } from '@microsoft/logic-apps-shared';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -170,9 +181,30 @@ const useCompareDisplayStyles = makeStyles({
     fontSize: tokens.fontSizeBase200,
     color: tokens.colorNeutralForeground3,
   },
+  actionsRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: '8px',
+    flexWrap: 'wrap',
+  },
 });
 
-export const CompareDisplay = () => {
+export interface CompareDisplayAction {
+  id: string;
+  label: string;
+  onClick: () => void | Promise<void>;
+  appearance?: ButtonProps['appearance'];
+  icon?: ButtonProps['icon'];
+  disabled?: boolean;
+  tooltip?: string;
+}
+
+export interface CompareDisplayProps {
+  actions?: CompareDisplayAction[];
+}
+
+export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
   const isCompareView = useIsCompareView();
   const { beforeLabel, afterLabel } = useCompareLabels();
   const summary = useCompareSummary();
@@ -505,6 +537,35 @@ export const CompareDisplay = () => {
                 </div>
               </>
             )}
+          </>
+        )}
+        {actions && actions.length > 0 && (
+          <>
+            <Divider />
+            <div className={styles.actionsRow} data-testid="compare-display-actions">
+              {actions.map((action) => {
+                const button = (
+                  <Button
+                    key={action.id}
+                    size="small"
+                    appearance={action.appearance ?? 'secondary'}
+                    icon={action.icon}
+                    disabled={action.disabled}
+                    onClick={action.onClick}
+                    data-testid={`compare-action-${action.id}`}
+                  >
+                    {action.label}
+                  </Button>
+                );
+                return action.tooltip ? (
+                  <Tooltip key={action.id} content={action.tooltip} relationship="description">
+                    {button}
+                  </Tooltip>
+                ) : (
+                  button
+                );
+              })}
+            </div>
           </>
         )}
       </Card>

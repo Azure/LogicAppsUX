@@ -51,8 +51,8 @@ export const usePanelTabs = ({ nodeId }: { nodeId: string }) => {
   const nodeCompareData = useNodeCompareData(nodeId);
   const beforeInputParameters = useBeforeInputParameters(nodeId);
   const beforeSettings = useBeforeSettings(nodeId);
-  const nodeInputParameters = useSelector((state: RootState) => getRecordEntry(state.operations.inputParameters, nodeId));
-  const nodeSettings = useSelector((state: RootState) => getRecordEntry(state.operations.settings, nodeId));
+  const nodeInputParameters = useSelector((state: RootState) => getRecordEntry(state.operations?.inputParameters, nodeId));
+  const nodeSettings = useSelector((state: RootState) => getRecordEntry(state.operations?.settings, nodeId));
 
   const isModifiedInCompare = nodeCompareData?.status === 'modified';
 

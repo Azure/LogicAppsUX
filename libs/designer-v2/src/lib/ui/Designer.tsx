@@ -45,7 +45,7 @@ import DesignerReactFlow from './DesignerReactFlow';
 import { RunHistoryPanel } from './panel';
 import { useDesignerStyles } from './Designer.styles';
 import { RunDisplay } from './RunDisplay';
-import { CompareDisplay } from './CompareDisplay';
+import { CompareDisplay, type CompareDisplayAction } from './CompareDisplay';
 import { KindChangeDialog } from './common/KindChangeDialog/KindChangeDialog';
 import { WorkflowExtractionDialog } from './panel/multiSelectPanel/workflowExtraction';
 import { designerUiTokens } from '@microsoft/designer-ui-v2';
@@ -55,6 +55,7 @@ export interface DesignerProps {
   panelLocation?: PanelLocation;
   customPanelLocations?: CustomPanelLocation[];
   displayRuntimeInfo?: boolean;
+  compareActions?: CompareDisplayAction[];
 }
 
 export const SearchPreloader = () => {
@@ -64,7 +65,7 @@ export const SearchPreloader = () => {
 };
 
 export const Designer = (props: DesignerProps) => {
-  const { backgroundProps, panelLocation = PanelLocation.Right, customPanelLocations } = props;
+  const { backgroundProps, panelLocation = PanelLocation.Right, customPanelLocations, compareActions } = props;
 
   const isVSCode = useIsVSCode();
   const readOnly = useReadOnly();
@@ -290,7 +291,7 @@ export const Designer = (props: DesignerProps) => {
                 <DesignerContextualMenu />
                 <EdgeContextualMenu />
                 <RunDisplay />
-                <CompareDisplay />
+                <CompareDisplay actions={compareActions} />
                 <div className={css('msla-designer-tools', panelLocation === PanelLocation.Left && 'left-panel')}>
                   <Controls canvasRef={canvasRef} />
                   <Minimap />
