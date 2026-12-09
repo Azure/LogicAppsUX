@@ -13,7 +13,7 @@ import {
   TagGroup,
   Text,
 } from '@fluentui/react-components';
-import { useAllRuns, useRunsInfiniteQuery } from '../../../core/queries/runs';
+import { useAllRuns, useRunsByIds, useRunsInfiniteQuery } from '../../../core/queries/runs';
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useIntl } from 'react-intl';
 import { parseErrorMessage } from '@microsoft/logic-apps-shared';
@@ -42,12 +42,12 @@ export const RunHistoryPanelInstance = (props: RunHistoryPanelProps) => {
 
   // FILTERING
   const [filters, setFilters] = useState<Partial<Record<FilterTypes, string | null>>>({});
+  const runId = filters['runId'];
+  const runsByIdsQuery = useRunsByIds(runId ? [runId] : []);
   const filteredRuns = useMemo(() => {
+    const source = runId ? runsByIdsQuery.data : runs;
     return (
-      runs?.filter((run) => {
-        if (filters?.['runId'] && run.name !== filters['runId']) {
-          return false;
-        }
+      source?.filter((run) => {
         if (filters?.['workflowVersion'] && (run.properties.workflow as any)?.name !== filters['workflowVersion']) {
           return false;
         }
@@ -57,7 +57,10 @@ export const RunHistoryPanelInstance = (props: RunHistoryPanelProps) => {
         return true;
       }) ?? []
     );
-  }, [filters, runs]);
+  }, [filters, runId, runs, runsByIdsQuery.data]);
+
+  const isRunsFetching = runId ? runsByIdsQuery.isFetching : runsQuery.isFetching;
+  const isRunsLoading = runId ? runsByIdsQuery.isFetching : runsQuery.isLoading || runsQuery.isFetchingNextPage;
 
   const filtersWithoutRunId = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -189,7 +192,7 @@ export const RunHistoryPanelInstance = (props: RunHistoryPanelProps) => {
 
       <DrawerBody>
         <div style={{ margin: '4px -16px' }}>
-          {!runsQuery.isFetching && filteredRuns?.length === 0 ? (
+          {!isRunsFetching && filteredRuns.length === 0 ? (
             <Text className={styles.noRunsText} align={'center'}>
               {noRunsText}
             </Text>
@@ -204,7 +207,7 @@ export const RunHistoryPanelInstance = (props: RunHistoryPanelProps) => {
                   addFilterCallback={addFilterCallback}
                 />
               ))}
-              {!runsQuery.isFetching && runsQuery.hasNextPage && (
+              {!runId && !runsQuery.isFetching && runsQuery.hasNextPage && (
                 <Button
                   onClick={() => runsQuery.fetchNextPage()}
                   appearance="subtle"
@@ -218,7 +221,7 @@ export const RunHistoryPanelInstance = (props: RunHistoryPanelProps) => {
               )}
             </>
           )}
-          {(runsQuery.isLoading || runsQuery.isFetchingNextPage) && <Spinner style={{ padding: '16px' }} />}
+          {isRunsLoading && <Spinner style={{ padding: '16px' }} />}
         </div>
       </DrawerBody>
     </Drawer>
