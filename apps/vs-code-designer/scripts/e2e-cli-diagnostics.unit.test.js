@@ -377,6 +377,7 @@ test('owning spawn retains one non-blocking birth hook and startup receipt aroun
   const controller = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessController.ts'), 'utf8');
   assert.equal((controller.match(/startDesignTimeDiagnostic\('design-time-startup'/g) || []).length, 1);
   assert.equal((controller.match(/finishDesignTimeDiagnostic\(/g) || []).length, 1);
+  assert.equal((controller.match(/physicalDesignTimeDiagnosticPath\(this\.projectPath\)/g) || []).length, 2);
   for (const field of ['settled: true', 'processPresent:', 'pid:', 'startupPromisePresent:', 'childFuncPid:']) {
     assert.ok(controller.includes(field), `Startup receipt must retain ${field}`);
   }

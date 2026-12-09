@@ -5,6 +5,11 @@ import {
   type DiagnosticSpan,
 } from '../../../../scripts/e2e-cli-diagnostics';
 import type { ChildProcess } from 'node:child_process';
+import * as fs from 'node:fs';
+
+export function physicalDesignTimeDiagnosticPath(project: string): string {
+  return fs.realpathSync.native(project);
+}
 
 // Bounded test-only original birth capture plus a supplemental asynchronous
 // observer; neither capture may change the owning product verdict.

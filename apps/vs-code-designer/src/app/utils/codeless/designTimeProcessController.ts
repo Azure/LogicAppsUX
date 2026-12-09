@@ -6,7 +6,7 @@ import { ext, type FuncInstance } from '../../../extensionVariables';
 import { releaseReservedPort, reserveFreePort } from '../portReservation';
 import * as os from 'os';
 import type * as cp from 'child_process';
-import { finishDesignTimeDiagnostic, startDesignTimeDiagnostic } from './designTimeDiagnostics';
+import { finishDesignTimeDiagnostic, physicalDesignTimeDiagnosticPath, startDesignTimeDiagnostic } from './designTimeDiagnostics';
 import { spawnDesignTimeProcess, stopDesignTimeProcess } from './designTimeProcessLifecycle';
 
 export class DesignTimeStartCancelledError extends Error {
@@ -271,7 +271,7 @@ export class DesignTimeProcessController {
 
   private async runStartAttempt(attempt: StartAttempt, operation: DesignTimeStartOperation): Promise<void> {
     const diagnostic = startDesignTimeDiagnostic('design-time-startup', () => ({
-      project: this.projectPath,
+      project: physicalDesignTimeDiagnosticPath(this.projectPath),
       processPresent: !!attempt.instance.process,
       childFuncPid: attempt.instance.childFuncPid,
     }));
@@ -314,7 +314,7 @@ export class DesignTimeProcessController {
         finishDesignTimeDiagnostic(
           diagnostic,
           () => ({
-            project: this.projectPath,
+            project: physicalDesignTimeDiagnosticPath(this.projectPath),
             settled: true,
             processPresent: !!attempt.instance.process,
             pid: attempt.instance.process?.pid,
