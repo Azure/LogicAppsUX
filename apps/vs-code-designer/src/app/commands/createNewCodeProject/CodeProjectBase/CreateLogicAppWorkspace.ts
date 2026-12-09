@@ -334,10 +334,11 @@ const validateSelectedProjects = async (
     const stateful = workflowType === WorkflowType.stateful || workflowType === 'Stateful';
     const stateless = workflowType === WorkflowType.stateless || workflowType === 'Stateless';
     if (options.logicAppType === ProjectType.codeful) {
-      if (!stateful && options.workflowType !== WorkflowType.statefulCodeful) {
-        throw new Error('Codeful projects currently support only the Stateful workflow template.');
+      if (selected.customCode) {
+        throw new Error('Codeful Logic Apps cannot be combined with Custom Code or Rules Engine.');
       }
-      normalized.workflowType = WorkflowType.statefulCodeful;
+      normalized.workflowType = stateful ? WorkflowType.statefulCodeful : stateless ? WorkflowType.statelessCodeful : options.workflowType;
+      getCodefulWorkflowTemplateFileName(normalized.workflowType);
       if (!isCsharpNamespace(options.logicAppName)) {
         throw new Error('Codeful logicAppName must be a valid C# namespace.');
       }

@@ -276,7 +276,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         expect(fse.existsSync(path.join(codePath, 'CalculateOrder.csproj'))).toBe(true);
         return false;
       });
-      const options = makeOptions({ logicApp: false, customCode: true });
+      const options = { ...makeOptions({ logicApp: false, customCode: true }), logicAppType: ProjectType.codeful };
       try {
         await expect(
           CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, tempDir, workspaceFile, hostPath)
@@ -604,42 +604,34 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect((await fse.readJson(getWorkspaceFilePath(options.workspaceName))).folders).toEqual([{ name: 'Orders', path: './Orders' }]);
     });
 
-    it.each([false, true])('keeps codeful tasks on .NET 10 independently of net472 Custom Code: customCode=%s', async (customCode) => {
+    it.each([
+      [WorkflowType.statefulCodeful, ['CreateStatefulWorkflow("ReceiveOrder", workflow)', 'WorkflowActions.BuiltIn.Response(']],
+      [WorkflowType.statelessCodeful, ['CreateStatelessWorkflow("ReceiveOrder", workflow)']],
+      [WorkflowType.agenticCodeful, ['CreateHttpTrigger()', 'WorkflowActions.BuiltIn.Agent(']],
+      [WorkflowType.agentCodeful, ['CreateAgentWorkflow("ReceiveOrder", workflow)', 'CreateConversationalAgentTrigger()']],
+    ])('scaffolds the %s template in its own Codeful project', async (workflowType, markers) => {
       vi.mocked(binariesExistSync).mockReturnValue(true);
       const options = {
-        ...makeOptions({ logicApp: true, customCode }),
+        ...makeOptions({ logicApp: true, customCode: false }),
         logicAppType: ProjectType.codeful,
-        workflowType: WorkflowType.stateful,
+        workflowType,
+        logicAppFolderName: 'codeful-src',
         targetFramework: TargetFramework.NetFx,
       };
       await createLogicAppWorkspace(mockContext, options, false);
-      const root = getWorkspaceRootFolder(options.workspaceName);
-      const tasks = await fse.readJson(path.join(root, 'Orders', '.vscode', 'tasks.json'));
+      const appRoot = path.join(getWorkspaceRootFolder(options.workspaceName), 'codeful-src');
+      const tasks = await fse.readJson(path.join(appRoot, '.vscode', 'tasks.json'));
       expect(tasks.tasks.find((task: { label: string }) => task.label === 'func: host start')).toMatchObject({
         dependsOn: 'build',
         options: { cwd: `\${workspaceFolder}/bin/Debug/${TargetFramework.Net10}` },
       });
       expect(JSON.stringify(tasks)).not.toContain('net472');
-      if (customCode) {
-        const csproj = await fse.readFile(path.join(root, 'custom-code', 'CalculateOrder.csproj'), 'utf8');
-        expect(csproj).toContain('<TargetFramework>net472</TargetFramework>');
-      }
-      expect(options.targetFramework).toBe(TargetFramework.NetFx);
-    });
-
-    it('creates a codeful Stateful project from the existing templates in its separate folder', async () => {
-      const options = {
-        ...makeOptions({ logicApp: true, customCode: false }),
-        logicAppType: ProjectType.codeful,
-        workflowType: WorkflowType.stateful,
-        logicAppFolderName: 'codeful-src',
-      };
-      await createLogicAppWorkspace(mockContext, options, false);
-      const appRoot = path.join(getWorkspaceRootFolder(options.workspaceName), 'codeful-src');
       const workflow = await fse.readFile(path.join(appRoot, 'ReceiveOrder.cs'), 'utf8');
       expect(workflow).toContain('namespace Orders');
       expect(workflow).toContain('public class ReceiveOrder : IWorkflowProvider');
-      expect(workflow).toContain('WorkflowFactory.CreateStatefulWorkflow("ReceiveOrder", workflow)');
+      for (const marker of markers) {
+        expect(workflow).toContain(marker);
+      }
       const csproj = await fse.readFile(path.join(appRoot, 'Orders.csproj'), 'utf8');
       expect(csproj).toContain('<TargetFramework>net10.0</TargetFramework>');
       expect(csproj).toContain(`<PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="${CodefulSdkVersion.WorkflowsSDK}"/>`);

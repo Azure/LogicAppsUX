@@ -19,11 +19,12 @@ import type { RootState } from '../../state/store';
 import { VSCodeContext } from '../../webviewCommunication';
 import { useCreateWorkspaceStyles } from './createWorkspaceStyles';
 import { isWorkspaceDescendantOfCurrentFolder, joinPath, nameValidation, validateWorkflowName } from './utils/validation';
+import { translateWorkflowType } from './utils/workflowType';
 
 type ProjectKey = 'logicApp' | 'customCode';
 type Step = 'workspace' | ProjectKey | 'review';
 interface ProjectForm {
-  logicAppType: string;
+  logicAppType: typeof ProjectType.logicApp | typeof ProjectType.codeful;
   logicAppName: string;
   workflowName: string;
   workflowType: string;
@@ -61,20 +62,20 @@ export const WorkspaceWizard = () => {
   const submitted = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
-  const [form, setForm] = useState<ProjectForm>({
-    logicAppType: state.logicAppType === ProjectType.codeful ? ProjectType.codeful : ProjectType.logicApp,
-    logicAppName: state.logicAppName || 'LogicApp',
-    workflowName: state.workflowName || 'Workflow',
-    workflowType: [WorkflowType.stateful, WorkflowType.stateless, WorkflowType.agentic, WorkflowType.agent].some(
-      (type) => type === state.workflowType
-    )
-      ? state.workflowType
-      : WorkflowType.stateful,
-    customCodeType: ProjectType.customCode,
-    targetFramework: TargetFramework.Net10,
-    functionFolderName: state.functionFolderName || 'custom-code',
-    functionNamespace: state.functionNamespace || 'Contoso.Functions',
-    functionName: state.functionName || 'GetWeather',
+  const [form, setForm] = useState<ProjectForm>(() => {
+    const logicAppType = !selected.customCode && state.logicAppType === ProjectType.codeful ? ProjectType.codeful : ProjectType.logicApp;
+    const workflowType = Object.values(WorkflowType).find((type) => type === state.workflowType) ?? WorkflowType.stateful;
+    return {
+      logicAppType,
+      logicAppName: state.logicAppName || 'LogicApp',
+      workflowName: state.workflowName || 'Workflow',
+      workflowType: translateWorkflowType(workflowType, logicAppType),
+      customCodeType: ProjectType.customCode,
+      targetFramework: TargetFramework.Net10,
+      functionFolderName: state.functionFolderName || 'custom-code',
+      functionNamespace: state.functionNamespace || 'Contoso.Functions',
+      functionName: state.functionName || 'GetWeather',
+    };
   });
   const projectKeys: ProjectKey[] = projectCreationMode === 'customCode' ? ['customCode', 'logicApp'] : ['logicApp', 'customCode'];
   const isRulesEngine = form.customCodeType === ProjectType.rulesEngine;
@@ -103,12 +104,12 @@ export const WorkspaceWizard = () => {
     logicApp: text.LOGIC_APP_DESCRIPTION,
     customCode: text.CUSTOM_CODE_PROJECT_DESCRIPTION,
   };
-  const workflowTypes: Record<string, string> = {
+  const workflowTypes = Object.entries({
     [WorkflowType.stateful]: legacy.STATEFUL_TITLE,
     [WorkflowType.stateless]: legacy.STATELESS_TITLE,
     [WorkflowType.agentic]: legacy.AUTONOMOUS_TITLE,
     [WorkflowType.agent]: legacy.AGENT_TITLE,
-  };
+  }).map(([type, label]) => ({ value: translateWorkflowType(type, form.logicAppType), label }));
   const targetFrameworkOptions = [
     ...(platform === Platform.windows
       ? [{ value: TargetFramework.NetFx, label: legacy.DOTNET_FRAMEWORK_OPTION, description: legacy.DOTNET_FRAMEWORK_DESCRIPTION }]
@@ -161,6 +162,14 @@ export const WorkspaceWizard = () => {
   function updateForm<Key extends keyof ProjectForm>(key: Key, value: ProjectForm[Key]) {
     setForm((previous) => ({ ...previous, [key]: value }));
   }
+
+  const changeLogicAppType = (logicAppType: ProjectForm['logicAppType']) => {
+    setForm((previous) => ({
+      ...previous,
+      logicAppType,
+      workflowType: translateWorkflowType(previous.workflowType, logicAppType),
+    }));
+  };
 
   const folders = [...(selected.logicApp ? [form.logicAppName] : []), ...(selected.customCode ? [form.functionFolderName] : [])].map(
     (folder) => folder.toLowerCase()
@@ -446,12 +455,16 @@ export const WorkspaceWizard = () => {
                         disabled={isLoading}
                         onChange={(event) => {
                           const checked = event.target.checked;
-                          setSelected((previous) => ({
-                            ...previous,
+                          const next = {
+                            ...selected,
                             [key]: checked,
                             ...(!state.hasExistingLogicApp && key === 'customCode' && checked ? { logicApp: true } : {}),
                             ...(!state.hasExistingLogicApp && key === 'logicApp' && !checked ? { customCode: false } : {}),
-                          }));
+                          };
+                          if (next.logicApp && next.customCode && form.logicAppType === ProjectType.codeful) {
+                            changeLogicAppType(ProjectType.logicApp);
+                          }
+                          setSelected(next);
                         }}
                       />
                       <span>
@@ -468,7 +481,7 @@ export const WorkspaceWizard = () => {
                 )}
               </>
             )}
-            {!projectCreationMode && !currentWorkspace && notice(text.PROJECTS_INFO)}
+            {!projectCreationMode && (selected.customCode ? notice(text.CODEFUL_LIMIT) : !currentWorkspace && notice(text.PROJECTS_INFO))}
             {!currentWorkspace && parentPath && workspaceName && !workspaceNameError && !workspaceValid && notice(text.CHECKING)}
             {!currentWorkspace && (
               <div className={`${styles.wizardPath} ${styles.wizardMuted}`}>
@@ -485,10 +498,12 @@ export const WorkspaceWizard = () => {
                   <section className={styles.wizardSection}>
                     <h3>{text.LOGIC_APP_PROJECT}</h3>
                     <div role="radiogroup" aria-label={text.LOGIC_APP_PROJECT} className={styles.wizardChoices}>
-                      {[
-                        { value: ProjectType.logicApp, label: text.STANDARD, description: text.STANDARD_DESCRIPTION },
-                        { value: ProjectType.codeful, label: text.CODEFUL, description: text.CODEFUL_DESCRIPTION },
-                      ].map((option) => (
+                      {(
+                        [
+                          { value: ProjectType.logicApp, label: text.STANDARD, description: text.STANDARD_DESCRIPTION },
+                          { value: ProjectType.codeful, label: text.CODEFUL, description: text.CODEFUL_DESCRIPTION },
+                        ] as const
+                      ).map((option) => (
                         <label key={option.value}>
                           <input
                             type="radio"
@@ -496,13 +511,8 @@ export const WorkspaceWizard = () => {
                             value={option.value}
                             aria-label={option.label}
                             checked={form.logicAppType === option.value}
-                            disabled={isLoading}
-                            onChange={() => {
-                              updateForm('logicAppType', option.value);
-                              if (option.value === ProjectType.codeful) {
-                                updateForm('workflowType', WorkflowType.stateful);
-                              }
-                            }}
+                            disabled={isLoading || (option.value === ProjectType.codeful && selected.customCode)}
+                            onChange={() => changeLogicAppType(option.value)}
                           />
                           <span>
                             <strong>{option.label}</strong>
@@ -511,6 +521,7 @@ export const WorkspaceWizard = () => {
                         </label>
                       ))}
                     </div>
+                    {(selected.customCode || form.logicAppType === ProjectType.codeful) && notice(text.CODEFUL_LIMIT)}
                     {textField('logicAppName', text.LOGIC_APP_NAME)}
                   </section>
                   <section className={styles.wizardSection}>
@@ -522,20 +533,17 @@ export const WorkspaceWizard = () => {
                           aria-label={legacy.WORKFLOW_TYPE}
                           className={styles.wizardSelect}
                           value={form.workflowType}
-                          disabled={isLoading || form.logicAppType === ProjectType.codeful}
+                          disabled={isLoading}
                           onChange={(event) => updateForm('workflowType', event.target.value)}
                         >
-                          {Object.entries(workflowTypes)
-                            .filter(([value]) => form.logicAppType !== ProjectType.codeful || value === WorkflowType.stateful)
-                            .map(([value, label]) => (
-                              <option key={value} value={value}>
-                                {label}
-                              </option>
-                            ))}
+                          {workflowTypes.map(({ value, label }) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
                         </select>
                       </Field>
                     </div>
-                    {form.logicAppType === ProjectType.codeful && notice(text.CODEFUL_LIMIT)}
                   </section>
                 </>
               )}
@@ -629,7 +637,7 @@ export const WorkspaceWizard = () => {
                             {form.logicAppName}/ · {form.logicAppType === ProjectType.codeful ? text.CODEFUL : text.STANDARD}
                           </p>
                           <p className={styles.wizardMuted}>
-                            {form.workflowName} · {workflowTypes[form.workflowType]}
+                            {form.workflowName} · {workflowTypes.find(({ value }) => value === form.workflowType)?.label}
                           </p>
                         </>
                       )}

@@ -346,8 +346,8 @@ export const workspaceWizardMessages = defineMessages({
     description: 'Text for checking in the Logic Apps workspace creation wizard.',
   },
   CODEFUL_LIMIT: {
-    id: 'PtJlWk',
-    defaultMessage: 'Codeful projects require the configured runtime dependencies and use the Stateful HTTP template.',
+    id: '7Fv8C9',
+    defaultMessage: 'Codeful Logic Apps cannot be combined with Custom Code or Rules Engine.',
     description: 'Text for codeful limit in the Logic Apps workspace creation wizard.',
   },
   RULES_LIMIT: {

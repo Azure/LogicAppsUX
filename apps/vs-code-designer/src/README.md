@@ -8,6 +8,8 @@ In Visual Studio Code, you can use the Azure Logic Apps (Standard) extension to 
 
 The new workspace creation wizard provides a single experience for configuring Logic App and custom-code projects. Choose the projects to include, configure each project, and review your selections before creating the workspace.
 
+Codeful Logic App projects support Stateful, Stateless, Autonomous agent, and Conversational agent workflows. To add Custom Code or Rules Engine, use a Standard (codeless) Logic App instead.
+
 You can also add projects to an existing workspace by using dedicated project wizards. In the Azure **Workspace** view, open the **Azure Logic Apps** menu and select **Create Project**, then choose **Add Logic App** or **Add custom code**. Each option opens the configuration steps for that project type without showing the project-selection page. Select **Open wizard** to choose a combination of projects instead.
 
 To choose where the new project files are created in a multi-root workspace, right-click the destination root in Explorer and use **Create Project** there.

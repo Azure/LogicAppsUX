@@ -492,39 +492,110 @@ describe('CreateWorkspace', () => {
       );
     });
 
-    it.each([false, true])('supports Standard stateless and forces stateful when codeful=%s', (codeful) => {
-      renderWithStore();
+    it.each([
+      [WorkflowType.statefulCodeful, WorkflowType.stateful, 'Stateful'],
+      [WorkflowType.statelessCodeful, WorkflowType.stateless, 'Stateless'],
+      [WorkflowType.agenticCodeful, WorkflowType.agentic, 'Autonomous agents (Preview)'],
+      [WorkflowType.agentCodeful, WorkflowType.agent, 'Conversational agents (Preview)'],
+    ])('preserves and submits Codeful workflow type %s', (codeful, standard, label) => {
+      renderWithStore({ workflowType: WorkflowType.stateless });
       nextWizardStep('Logic App');
+      fireEvent.click(screen.getByRole('radio', { name: 'Codeful' }));
       const workflowType = screen.getByRole('combobox', { name: 'Workflow type' });
-      expect(workflowType).toHaveAccessibleName('Workflow type');
       expect(screen.getByRole('heading', { name: 'Workflow details' })).toBeInTheDocument();
       expect(screen.queryByRole('combobox', { name: 'Initial trigger' })).not.toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: /^Logic App folder name/i })).not.toBeInTheDocument();
       expect(workflowType).toBeEnabled();
-      fireEvent.change(workflowType, { target: { value: WorkflowType.stateless } });
-      expect(workflowType).toHaveValue(WorkflowType.stateless);
-      if (codeful) {
-        fireEvent.click(screen.getByRole('radio', { name: 'Codeful' }));
-        changeText(/^Logic App project name/i, 'Contoso.Orders');
-        changeText(/^Workflow name/i, 'RunOrder');
-        expect(workflowType).toBeDisabled();
-        expect(workflowType).toHaveValue(WorkflowType.stateful);
-        expect(screen.queryByRole('option', { name: 'Stateless' })).not.toBeInTheDocument();
-        changeText(/^Workflow name/i, 'Bad-Method');
-        expect(screen.getByRole('button', { name: 'Next: Review' })).toBeDisabled();
-        changeText(/^Workflow name/i, 'RunOrder');
-      }
+      expect(workflowType).toHaveValue(WorkflowType.statelessCodeful);
+      expect(within(workflowType).getByRole('option', { name: label })).toHaveValue(codeful);
+      fireEvent.change(workflowType, { target: { value: codeful } });
+      fireEvent.click(screen.getByRole('radio', { name: 'Standard' }));
+      expect(workflowType).toHaveValue(standard);
+      fireEvent.click(screen.getByRole('radio', { name: 'Codeful' }));
+      expect(workflowType).toHaveValue(codeful);
+      changeText(/^Logic App project name/i, 'Contoso.Orders');
+      changeText(/^Workflow name/i, 'Bad-Method');
+      expect(screen.getByRole('button', { name: 'Next: Review' })).toBeDisabled();
+      changeText(/^Workflow name/i, 'RunOrder');
       nextWizardStep('Review');
       const summary = screen.getByRole('region', { name: 'Logic App' });
-      expect(summary).toHaveTextContent(codeful ? 'Codeful' : 'Standard');
-      expect(summary).toHaveTextContent(codeful ? 'Stateful' : 'Stateless');
+      expect(summary).toHaveTextContent('Codeful');
+      expect(summary).toHaveTextContent(`RunOrder · ${label}`);
+      fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+      expect(mockPostMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: ExtensionCommand.createWorkspace,
+          data: expect.objectContaining({ logicAppType: ProjectType.codeful, workflowType: codeful }),
+        })
+      );
+    });
+
+    it('preserves a preselected Codeful workflow in the dedicated Add Logic App flow', () => {
+      renderWithStore({
+        currentWorkspace: true,
+        projectCreationMode: 'logicApp',
+        logicAppType: ProjectType.codeful,
+        logicAppName: 'Contoso.Orders',
+        workflowName: 'RunOrder',
+        workflowType: WorkflowType.agentCodeful,
+      });
+      expect(screen.getByRole('combobox', { name: 'Workflow type' })).toHaveValue(WorkflowType.agentCodeful);
+      nextWizardStep('Review');
+      fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+      expect(mockPostMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: ExtensionCommand.addProject,
+          data: expect.objectContaining({ logicAppType: ProjectType.codeful, workflowType: WorkflowType.agentCodeful }),
+        })
+      );
+    });
+
+    it('switches the Logic App to Standard when Custom Code is selected after Codeful', () => {
+      renderWithStore({ workflowType: WorkflowType.stateless });
+      nextWizardStep('Logic App');
+      fireEvent.click(screen.getByRole('radio', { name: 'Codeful' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      selectProjects(projectLabels);
+      nextWizardStep('Logic App');
+      expect(screen.getByRole('radio', { name: 'Standard' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: 'Codeful' })).toBeDisabled();
+      expect(screen.getByRole('combobox', { name: 'Workflow type' })).toHaveValue(WorkflowType.stateless);
+      expect(screen.getByText('Codeful Logic Apps cannot be combined with Custom Code or Rules Engine.')).toBeInTheDocument();
+      nextWizardStep('Custom Code');
+      nextWizardStep('Review');
       fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
       expect(mockPostMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           command: ExtensionCommand.createWorkspace,
           data: expect.objectContaining({
-            logicAppType: codeful ? ProjectType.codeful : ProjectType.logicApp,
-            workflowType: codeful ? WorkflowType.stateful : WorkflowType.stateless,
+            selectedProjects: { logicApp: true, customCode: true },
+            logicAppType: ProjectType.logicApp,
+            workflowType: WorkflowType.stateless,
+          }),
+        })
+      );
+    });
+
+    it('requires a Standard host when the dedicated Add Custom Code flow creates a Rules Engine project', () => {
+      renderWithStore({
+        currentWorkspace: true,
+        projectCreationMode: 'customCode',
+        platform: Platform.windows,
+        logicAppType: ProjectType.codeful,
+      });
+      fireEvent.click(screen.getByRole('radio', { name: 'Rules Engine' }));
+      nextWizardStep('Logic App');
+      expect(screen.getByRole('radio', { name: 'Standard' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: 'Codeful' })).toBeDisabled();
+      nextWizardStep('Review');
+      fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+      expect(mockPostMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: ExtensionCommand.addProject,
+          data: expect.objectContaining({
+            selectedProjects: { logicApp: true, customCode: true },
+            logicAppType: ProjectType.logicApp,
+            customCodeType: ProjectType.rulesEngine,
           }),
         })
       );

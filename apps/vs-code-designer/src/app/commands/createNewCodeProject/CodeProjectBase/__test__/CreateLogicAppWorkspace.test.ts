@@ -1008,9 +1008,27 @@ describe('createLogicAppWorkspace', () => {
       [{ workflowName: 'Artifacts' }, 'reserved project folder'],
       [{ workflowType: 'unsupported-workflow-type' }, 'Select a Stateful'],
       [{ logicAppType: ProjectType.customCode }, 'logicAppType'],
-      [{ logicAppType: ProjectType.codeful, workflowType: WorkflowType.statelessCodeful }, 'only the Stateful'],
-      [{ logicAppType: ProjectType.codeful, workflowName: 'Program' }, 'other than Program'],
-      [{ logicAppType: ProjectType.codeful, logicAppName: 'invalid-name' }, 'C# namespace'],
+      [{ logicAppType: ProjectType.codeful }, 'cannot be combined with Custom Code or Rules Engine'],
+      [
+        { logicAppType: ProjectType.codeful, customCodeType: ProjectType.rulesEngine, targetFramework: TargetFramework.NetFx },
+        'cannot be combined with Custom Code or Rules Engine',
+      ],
+      [
+        {
+          selectedProjects: { logicApp: true, customCode: false },
+          logicAppType: ProjectType.codeful,
+          workflowType: 'unsupported-workflow-type',
+        },
+        'Unsupported codeful workflow type',
+      ],
+      [
+        { selectedProjects: { logicApp: true, customCode: false }, logicAppType: ProjectType.codeful, workflowName: 'Program' },
+        'other than Program',
+      ],
+      [
+        { selectedProjects: { logicApp: true, customCode: false }, logicAppType: ProjectType.codeful, logicAppName: 'invalid-name' },
+        'C# namespace',
+      ],
       [{ openBehavior: OpenBehavior.addToWorkspace }, 'openBehavior'],
       [{ isDevContainerProject: true }, 'Dev containers'],
       [{ workspaceProjectPath: { fsPath: 'relative/path' } }, 'absolute local'],
@@ -1053,26 +1071,26 @@ describe('createLogicAppWorkspace', () => {
       expect(fse.writeJson).not.toHaveBeenCalled();
     });
 
-    it.each([WorkflowType.stateful, WorkflowType.statefulCodeful, 'Stateful'])(
-      'normalizes codeful Stateful choice %s without requiring a configured SDK path',
-      async (workflowType) => {
-        await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
-          mockContext,
-          {
-            ...selectedOptions({ logicApp: true, customCode: false }),
-            logicAppType: ProjectType.codeful,
-            workflowType,
-          },
-          false
-        );
-        expect(fse.readFile).toHaveBeenCalledWith(expect.stringContaining('StatefulCodefulWorkflow'), 'utf-8');
-        expect(fse.readFile).not.toHaveBeenCalledWith(expect.stringContaining('AgentCodefulWorkflow'), 'utf-8');
-        expect(fse.writeFile).toHaveBeenCalledWith(expect.stringContaining('TestWorkflow.cs'), expect.any(String));
-        expect(fse.writeFile).not.toHaveBeenCalledWith(expect.stringContaining('nuget.config'), expect.anything());
-        expect(vscodeConfigModule.getGlobalSetting).not.toHaveBeenCalled();
-        expect(fsUtils.writeFormattedJson).not.toHaveBeenCalledWith(expect.stringContaining('workflow.json'), expect.anything());
-      }
-    );
+    it.each([
+      [WorkflowType.stateful, 'StatefulCodefulWorkflow'],
+      ['Stateful', 'StatefulCodefulWorkflow'],
+      ['Stateless', 'StatelessCodefulWorkflow'],
+    ])('normalizes legacy Codeful workflow choice %s without requiring a configured SDK path', async (workflowType, template) => {
+      await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
+        mockContext,
+        {
+          ...selectedOptions({ logicApp: true, customCode: false }),
+          logicAppType: ProjectType.codeful,
+          workflowType,
+        },
+        false
+      );
+      expect(fse.readFile).toHaveBeenCalledWith(expect.stringContaining(template), 'utf-8');
+      expect(fse.writeFile).toHaveBeenCalledWith(expect.stringContaining('TestWorkflow.cs'), expect.any(String));
+      expect(fse.writeFile).not.toHaveBeenCalledWith(expect.stringContaining('nuget.config'), expect.anything());
+      expect(vscodeConfigModule.getGlobalSetting).not.toHaveBeenCalled();
+      expect(fsUtils.writeFormattedJson).not.toHaveBeenCalledWith(expect.stringContaining('workflow.json'), expect.anything());
+    });
 
     it('keeps the legacy package route even if new selection fields are present', async () => {
       await CreateLogicAppWorkspaceModule.createLogicAppWorkspace(
