@@ -205,20 +205,21 @@ describe('ui/panel/panelContainer', () => {
     expect(panel.props.surfaceMotion.children).toBe(motion);
   });
 
-  it('anchors content to the canvas-facing edge and retains content while closing', () => {
+  it('anchors content to the canvas-facing edge and unmounts live content immediately while closing', () => {
     renderer.render(<PanelContainer {...minimal} panelLocation={PanelLocation.Right} />);
     expect(renderer.getRenderOutput().props.style.alignItems).toBe('flex-start');
 
     renderer.render(<PanelContainer {...minimal} panelLocation={PanelLocation.Left} />);
     expect(renderer.getRenderOutput().props.style.alignItems).toBe('flex-end');
 
-    // Closing clears the selected node, but the last open content stays rendered until the drawer unmounts.
+    // Closing unmounts live header/content immediately (preserving focus restoration and avoiding
+    // stale-Redux renders on delete) while retaining the drawer width for the exit animation.
     renderer.render(<PanelContainer {...minimal} isCollapsed={true} node={undefined} />);
     const closingPanel = renderer.getRenderOutput();
     expect(closingPanel.props.open).toBe(false);
     expect(closingPanel.props.style.pointerEvents).toBe('none');
-    expect(findPanelHeaders(closingPanel)).toHaveLength(1);
-    expect(findPanelHeaders(closingPanel)[0].props.nodeData.nodeId).toBe('nodeId');
+    expect(closingPanel.props.style['--msla-panel-width']).toBe('480px');
+    expect(findPanelHeaders(closingPanel)).toHaveLength(0);
   });
 
   it('caps dual-view and single-pane width to narrow viewports/hosts', () => {

@@ -7,10 +7,13 @@ import { useDispatch } from 'react-redux';
 import { ControlButton, Controls, useReactFlow } from '@xyflow/react';
 import CollapseExpandControl from './common/controls/collapseExpandControl';
 import { ZoomInRegular, ZoomOutRegular, MapFilled, MapRegular, SearchRegular, ZoomFitRegular } from '@fluentui/react-icons';
-import type { RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
 import { useLayout } from '../core/graphlayout';
 import { fitNativeDesignerViewport, fitSharedDesignerViewport } from './designerViewport';
 import { useSharedNodeUi } from '../core/state/designerOptions/designerOptionsSelectors';
+
+const ZOOM_STEP = 1.2;
+const ZOOM_ANIMATION_DURATION = 250;
 
 export const searchControlId = 'control-search-button';
 export const minimapControlId = 'control-minimap-button';
@@ -26,6 +29,7 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
 
   const flow = useReactFlow();
   const { zoomIn, zoomOut } = flow;
+  const pendingZoomRef = useRef<{ target: number; expiresAt: number } | null>(null);
   const [nodes, , flowSize] = useLayout();
   const sharedOption = useSharedNodeUi();
   const minimapToggleClick = () => {
@@ -75,7 +79,8 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
   });
 
   const zoomFitClick = () => {
-    const options = { duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 };
+    pendingZoomRef.current = null;
+    const options = { duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ZOOM_ANIMATION_DURATION };
     LoggerService().log({
       area: 'CustomControls:onFitWindowClick',
       level: LogEntryLevel.Verbose,
@@ -95,13 +100,35 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
     }
   };
 
+  const applyZoomStep = (factor: number, fallback: (options: { duration: number }) => void) => {
+    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ZOOM_ANIMATION_DURATION;
+    if (duration === 0) {
+      pendingZoomRef.current = null;
+      fallback({ duration: 0 });
+      return;
+    }
+
+    const now = Date.now();
+    if (pendingZoomRef.current && now < pendingZoomRef.current.expiresAt && typeof flow.zoomTo === 'function') {
+      const target = pendingZoomRef.current.target * factor;
+      pendingZoomRef.current = { target, expiresAt: now + duration };
+      flow.zoomTo(target, { duration });
+      return;
+    }
+
+    if (typeof flow.getZoom === 'function') {
+      pendingZoomRef.current = { target: flow.getZoom() * factor, expiresAt: now + duration };
+    }
+    fallback({ duration });
+  };
+
   const zoomInClick = () => {
     LoggerService().log({
       area: 'CustomControls:onZoomInClick',
       level: LogEntryLevel.Verbose,
       message: 'Canvas control clicked.',
     });
-    zoomIn({ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 });
+    applyZoomStep(ZOOM_STEP, zoomIn);
   };
 
   const zoomOutClick = () => {
@@ -110,7 +137,7 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
       level: LogEntryLevel.Verbose,
       message: 'Canvas control clicked.',
     });
-    zoomOut({ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 });
+    applyZoomStep(1 / ZOOM_STEP, zoomOut);
   };
 
   return (

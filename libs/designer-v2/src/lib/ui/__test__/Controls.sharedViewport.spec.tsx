@@ -66,6 +66,24 @@ describe('shared fit command wiring', () => {
       openPanel({ panelMode: 'NodeSearch', focusReturnElementId: 'control-search-button' }),
     ]);
   });
+  it('compounds rapid consecutive zoom clicks onto the pending target zoom', () => {
+    const getZoom = vi.fn(() => 0.4);
+    const zoomTo = vi.fn();
+    Object.assign(controls.flow, { getZoom, zoomTo });
+    try {
+      render(<CustomControls />);
+      const zoomInButton = screen.getByRole('button', { name: 'Zoom in' });
+      fireEvent.click(zoomInButton);
+      fireEvent.click(zoomInButton);
+      expect(controls.flow.zoomIn).toHaveBeenCalledTimes(1);
+      expect(zoomTo).toHaveBeenCalledTimes(1);
+      expect(zoomTo.mock.calls[0][0]).toBeCloseTo(0.4 * 1.2 * 1.2, 5);
+      expect(zoomTo.mock.calls[0][1]).toEqual({ duration: 250 });
+    } finally {
+      delete (controls.flow as Record<string, unknown>).getZoom;
+      delete (controls.flow as Record<string, unknown>).zoomTo;
+    }
+  });
   it('fits all accepted native bounds rather than limiting the command to DOM-measured nodes', () => {
     controls.shared = true;
     controls.accepted = false;

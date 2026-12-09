@@ -194,32 +194,15 @@ export const PanelContainer = ({
     return `${Math.min(480, maxAvailableWidth)}px`;
   }, [canResize, overrideWidth, isDualView, viewportWidth, hostWidth]);
 
-  const lastOpenContent = useRef({
-    width: drawerWidth,
-    node,
-    alternateSelectedNode,
-    customContent,
-    isDualView,
-  });
+  const lastOpenWidth = useRef(drawerWidth);
   if (open) {
-    lastOpenContent.current = {
-      width: drawerWidth,
-      node,
-      alternateSelectedNode,
-      customContent,
-      isDualView,
-    };
+    lastOpenWidth.current = drawerWidth;
   }
-
-  const displayedNode = open ? node : lastOpenContent.current.node;
-  const displayedAlternateNode = open ? alternateSelectedNode : lastOpenContent.current.alternateSelectedNode;
-  const displayedCustomContent = open ? customContent : lastOpenContent.current.customContent;
-  const displayedIsDualView = open ? isDualView : lastOpenContent.current.isDualView;
 
   const renderHeader = useCallback(
     (headerNode: PanelNodeData): JSX.Element => {
       const { nodeId } = headerNode;
-      const isAlternateNode = !!displayedAlternateNode && displayedAlternateNode.nodeId === nodeId;
+      const isAlternateNode = !!alternateSelectedNode && alternateSelectedNode.nodeId === nodeId;
       const canUnpin = !!onUnpinAction && isAlternateNode && alternateSelectedNodePersistence === 'pinned';
 
       return (
@@ -251,7 +234,7 @@ export const PanelContainer = ({
     },
     [
       enableNodeNavigation,
-      displayedAlternateNode,
+      alternateSelectedNode,
       onUnpinAction,
       alternateSelectedNodePersistence,
       alternateSelectedNodeHeaderItems,
@@ -352,14 +335,14 @@ export const PanelContainer = ({
     ]
   );
 
-  const minWidth = displayedIsDualView ? Number.parseInt(PanelSize.DualView, 10) : undefined;
+  const minWidth = isDualView ? Number.parseInt(PanelSize.DualView, 10) : undefined;
 
   if (suppressDefaultNodeSelectFunctionality) {
     // Used in cases like BPT where we do not want to show the panel during node selection
     return null;
   }
 
-  const targetWidth = open ? drawerWidth : lastOpenContent.current.width;
+  const targetWidth = open ? drawerWidth : lastOpenWidth.current;
   const drawerStyle: CSSProperties & { '--msla-panel-width': string } = {
     '--msla-panel-width': targetWidth,
     position: 'relative',
@@ -377,7 +360,7 @@ export const PanelContainer = ({
 
   return (
     <Drawer
-      aria-label={displayedCustomContent ? (customAriaLabel ?? panelLabel) : panelLabel}
+      aria-label={customContent ? (customAriaLabel ?? panelLabel) : panelLabel}
       className="msla-panel-container"
       type="inline"
       modalType="non-modal"
@@ -391,37 +374,39 @@ export const PanelContainer = ({
       position={isRight ? 'end' : 'start'}
       style={drawerStyle}
     >
-      {displayedCustomContent ? (
-        displayedCustomContent
-      ) : (
-        <div
-          className={mergeClasses(
-            'msla-panel-container-nested',
-            `msla-panel-container-nested-${panelLocation.toLowerCase()}`,
-            displayedIsDualView && 'msla-panel-container-nested-dual'
-          )}
-        >
-          {displayedNode ? renderPanelContents(displayedNode, 'selected', false) : null}
-          {displayedAlternateNode ? (
-            <>
-              {displayedNode ? <Divider vertical={true} /> : null}
-              {renderPanelContents(displayedAlternateNode, alternateSelectedNodePersistence, true)}
-              {open && shouldDisplayPopup && targetElement ? (
-                <TeachingPopup
-                  targetElement={targetElement}
-                  title={toolBranchTitle}
-                  message={toolBranchMessage}
-                  withArrow={true}
-                  handlePopupPrimaryOnClick={() => {
-                    localStorage.setItem(constants.TEACHING_POPOVER_ID.agentToolPanel, 'true');
-                    setShouldDisplayPopup(false);
-                  }}
-                />
-              ) : null}
-            </>
-          ) : null}
-        </div>
-      )}
+      {open ? (
+        customContent ? (
+          customContent
+        ) : (
+          <div
+            className={mergeClasses(
+              'msla-panel-container-nested',
+              `msla-panel-container-nested-${panelLocation.toLowerCase()}`,
+              isDualView && 'msla-panel-container-nested-dual'
+            )}
+          >
+            {node ? renderPanelContents(node, 'selected', false) : null}
+            {alternateSelectedNode ? (
+              <>
+                {node ? <Divider vertical={true} /> : null}
+                {renderPanelContents(alternateSelectedNode, alternateSelectedNodePersistence, true)}
+                {shouldDisplayPopup && targetElement ? (
+                  <TeachingPopup
+                    targetElement={targetElement}
+                    title={toolBranchTitle}
+                    message={toolBranchMessage}
+                    withArrow={true}
+                    handlePopupPrimaryOnClick={() => {
+                      localStorage.setItem(constants.TEACHING_POPOVER_ID.agentToolPanel, 'true');
+                      setShouldDisplayPopup(false);
+                    }}
+                  />
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        )
+      ) : null}
       {open && canResize ? <PanelResizer minWidth={minWidth} panelRef={panelRef} updatePanelWidth={setOverrideWidth} /> : null}
     </Drawer>
   );

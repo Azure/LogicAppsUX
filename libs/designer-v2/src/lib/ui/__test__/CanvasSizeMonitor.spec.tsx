@@ -120,7 +120,7 @@ describe('CanvasSizeMonitor', () => {
     expect(state.setViewport).not.toHaveBeenCalled();
   });
 
-  it('keeps the view stationary on screen for a left-side panel and only shifts when it would cover the selected node', () => {
+  it('keeps the workflow clear of a left-side panel without shifting nodes under it', () => {
     state.viewport = { x: 200, y: 0, zoom: 1 };
     state.selectedNodeId = 'HTTP';
     state.nodes.set('HTTP', {
@@ -131,16 +131,12 @@ describe('CanvasSizeMonitor', () => {
 
     mount();
     act(() => {
-      // Left panel grows to 150px: node stays at screen x = 200 (canvas x = 50 >= 24).
-      resize(1050, 800, 150);
-    });
-    expect(state.viewport.x).toBe(50);
-
-    act(() => {
-      // Left panel grows to 300px: canvas x would be -100 < 24, so shift right to canvas x = 24.
+      // Left panel opens (canvas shrinks to 900px and shifts right in flex layout):
+      // node stays at canvas x = 200..400 (clear of both edges), so viewport does not shift left under the drawer.
       resize(900, 800, 300);
     });
-    expect(state.viewport.x).toBe(24);
+    expect(state.setViewport).not.toHaveBeenCalled();
+    expect(state.viewport.x).toBe(200);
   });
 
   it('resolves scope header cards and respects zoom when checking coverage', () => {
