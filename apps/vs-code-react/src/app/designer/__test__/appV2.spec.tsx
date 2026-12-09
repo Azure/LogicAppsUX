@@ -171,7 +171,6 @@ const createTestStore = (standardApp: Record<string, any>, customCodeData: Recor
           apiVersion2: undefined,
           isMonitoringView: false,
           runId: '',
-          runSelectionVersion: 0,
           hostVersion: '',
           oauthRedirectUrl: '',
         },
@@ -182,7 +181,9 @@ const createTestStore = (standardApp: Record<string, any>, customCodeData: Recor
           selectRun: (state, action) => {
             state.runId = action.payload;
             state.isMonitoringView = true;
-            state.runSelectionVersion += 1;
+          },
+          acknowledgeRunSelection: (state) => {
+            state.runId = '';
           },
         },
       }).reducer,
@@ -246,6 +247,7 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
 
     mockCodeValue.value = JSON.stringify({ definition: { actions: {} }, kind: 'stateful' });
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
     await expectView('Workflow');
     expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({});
@@ -304,6 +306,43 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     });
   });
 
+  it('preserves an unsaved Workflow draft when panel metadata refreshes during Monitoring', async () => {
+    const persistedWorkflow = {
+      definition: { actions: { Compose: { type: 'Compose' } } },
+      kind: 'stateful',
+    };
+    const refreshedWorkflow = {
+      definition: { actions: { Response: { type: 'Response' } } },
+      kind: 'stateful',
+    };
+    const store = createTestStore(persistedWorkflow);
+    renderDesigner(store);
+
+    mockDesignerDefinition.value = { actions: {} };
+    fireEvent.click(screen.getByRole('button', { name: 'Monitoring' }));
+    await expectView('Monitoring');
+    act(() => {
+      store.dispatch({
+        type: 'designer/refreshPanelMetadata',
+        payload: {
+          ...store.getState().designer.panelMetaData,
+          standardApp: refreshedWorkflow,
+        },
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    await expectView('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition.actions).toEqual({});
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => {
+      expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow).toEqual(
+        expect.objectContaining({ definition: refreshedWorkflow.definition })
+      );
+    });
+  });
+
   it('updates the persisted snapshot after a Designer save', async () => {
     const store = createTestStore({
       definition: { actions: { Compose: { type: 'Compose' } } },
@@ -320,7 +359,9 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
       connectionReferences: { connection: { connectionName: 'connection' } },
       customCodeData: { 'script.csx': 'updated code' },
     });
+    mockDesignerDefinition.value = { actions: {} };
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition.actions).toEqual({});
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
@@ -371,6 +412,7 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     renderDesigner(store);
 
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
     await waitFor(() => {
       expect(mockPostMessage).toHaveBeenCalledTimes(1);
@@ -409,6 +451,7 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     expect(mockPostMessage).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile.definition).toEqual(updatedDefinition);
   });
 
@@ -423,6 +466,7 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     renderDesigner(store);
 
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     fireEvent.click(screen.getByRole('button', { name: 'Save code' }));
     await waitFor(() => {
       expect(mockResetCodeChanges).toHaveBeenCalledTimes(1);
@@ -452,6 +496,7 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     renderDesigner(store);
 
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     expect(mockCodeViewEditor.mock.lastCall?.[0].workflowFile).toEqual(initialWorkflow);
     act(() => {
       store.dispatch({
@@ -476,6 +521,38 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     });
   });
 
+  it('adopts a genuine metadata refresh when mounted Code has no locally owned definition', async () => {
+    const initialWorkflow = {
+      definition: { actions: { Compose: { type: 'Compose' } } },
+      kind: 'stateful',
+    };
+    const refreshedWorkflow = {
+      definition: { actions: { Response: { type: 'Response' } } },
+      kind: 'stateful',
+    };
+    const store = createTestStore(initialWorkflow);
+    mockDesignerDefinition.value = initialWorkflow.definition;
+    mockCodeValue.value = JSON.stringify(initialWorkflow);
+    renderDesigner(store);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
+    act(() => {
+      store.dispatch({
+        type: 'designer/refreshPanelMetadata',
+        payload: {
+          ...store.getState().designer.panelMetaData,
+          standardApp: refreshedWorkflow,
+        },
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+    await expectView('Workflow');
+    expect(mockBJSWorkflowProvider.mock.lastCall?.[0].workflow.definition).toEqual(refreshedWorkflow.definition);
+    expect(mockPostMessage).not.toHaveBeenCalled();
+  });
+
   it('keeps invalid Code open for both UI and host-driven Monitoring transitions', async () => {
     const store = createTestStore({
       definition: { actions: { Compose: { type: 'Compose' } } },
@@ -487,6 +564,7 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     renderDesigner(store);
 
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     fireEvent.click(screen.getByRole('button', { name: 'Monitoring' }));
     await waitFor(() => {
       expect(alertSpy).toHaveBeenCalledTimes(1);
@@ -521,6 +599,7 @@ describe('vs-code-react appV2 DesignerApp (Standard designer/monitoring host)', 
     renderDesigner(store);
 
     fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    await expectView('Code');
     fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
     await expectView('Workflow');
 

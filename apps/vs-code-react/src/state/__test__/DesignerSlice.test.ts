@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { designerSlice, initializeDesigner, selectRun } from '../DesignerSlice';
+import { acknowledgeRunSelection, designerSlice, initializeDesigner, selectRun } from '../DesignerSlice';
 
 const reducer = designerSlice.reducer;
 
@@ -9,13 +9,11 @@ describe('DesignerSlice', () => {
       const initialState = reducer(undefined, { type: '@@INIT' });
       expect(initialState.runId).toBe('');
       expect(initialState.isMonitoringView).toBe(false);
-      expect(initialState.runSelectionVersion).toBe(0);
 
       const nextState = reducer(initialState, selectRun('08585123456789012345678901234CU01'));
 
       expect(nextState.runId).toBe('08585123456789012345678901234CU01');
       expect(nextState.isMonitoringView).toBe(true);
-      expect(nextState.runSelectionVersion).toBe(1);
     });
 
     it('updates runId when called multiple times', () => {
@@ -25,16 +23,16 @@ describe('DesignerSlice', () => {
 
       expect(state2.runId).toBe('run-2');
       expect(state2.isMonitoringView).toBe(true);
-      expect(state2.runSelectionVersion).toBe(2);
     });
 
-    it('increments the selection version when the same run is selected again', () => {
+    it('allows the same run to be selected again after the pending request is acknowledged', () => {
       const initialState = reducer(undefined, { type: '@@INIT' });
       const state1 = reducer(initialState, selectRun('run-1'));
-      const state2 = reducer(state1, selectRun('run-1'));
+      const acknowledged = reducer(state1, acknowledgeRunSelection());
+      const state2 = reducer(acknowledged, selectRun('run-1'));
 
+      expect(acknowledged.runId).toBe('');
       expect(state2.runId).toBe('run-1');
-      expect(state2.runSelectionVersion).toBe(2);
     });
 
     it('preserves other state when selecting a run', () => {
