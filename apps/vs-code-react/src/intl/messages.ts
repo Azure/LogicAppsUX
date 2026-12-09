@@ -93,11 +93,6 @@ export const workspaceWizardMessages = defineMessages({
     defaultMessage: 'Workspace details',
     description: 'Text for workspace details in the Logic Apps workspace creation wizard.',
   },
-  WORKSPACE_NAME: {
-    id: 'R6l0Lf',
-    defaultMessage: 'Workspace name',
-    description: 'Text for workspace name in the Logic Apps workspace creation wizard.',
-  },
   WORKSPACE_NAME_HINT: {
     id: '+ZrMJc',
     defaultMessage: 'Creates a folder with this name.',
@@ -196,18 +191,6 @@ export const workspaceWizardMessages = defineMessages({
     defaultMessage: 'Workflow details',
     description: 'Text for initial workflow in the Logic Apps workspace creation wizard.',
   },
-  WORKFLOW_NAME: {
-    id: 'yta8z4',
-    defaultMessage: 'Workflow name',
-    description: 'Text for workflow name in the Logic Apps workspace creation wizard.',
-  },
-  WORKFLOW_TYPE: {
-    id: '3sYK0B',
-    defaultMessage: 'Workflow type',
-    description: 'Text for workflow type in the Logic Apps workspace creation wizard.',
-  },
-  STATEFUL: { id: 'GO+YhP', defaultMessage: 'Stateful', description: 'Text for stateful in the Logic Apps workspace creation wizard.' },
-  STATELESS: { id: 'hlT1ec', defaultMessage: 'Stateless', description: 'Text for stateless in the Logic Apps workspace creation wizard.' },
   INITIAL_TRIGGER: {
     id: 'Es5qTk',
     defaultMessage: 'Initial trigger',
@@ -250,21 +233,6 @@ export const workspaceWizardMessages = defineMessages({
     defaultMessage: 'Evaluate business rules',
     description: 'Text for rules description in the Logic Apps workspace creation wizard.',
   },
-  CODE_CONFIG: {
-    id: 'iRbyY6',
-    defaultMessage: 'Custom code configuration',
-    description: 'Text for code config in the Logic Apps workspace creation wizard.',
-  },
-  RULES_CONFIG: {
-    id: '4EHN8a',
-    defaultMessage: 'Rules engine configuration',
-    description: 'Text for rules config in the Logic Apps workspace creation wizard.',
-  },
-  RULES_FOLDER: {
-    id: 'jCLxAS',
-    defaultMessage: 'Rules engine folder name',
-    description: 'Text for rules folder in the Logic Apps workspace creation wizard.',
-  },
   NET_VERSION: {
     id: 'PqQDI5',
     defaultMessage: '.NET version',
@@ -276,25 +244,10 @@ export const workspaceWizardMessages = defineMessages({
     defaultMessage: '.NET Framework 4.7.2',
     description: 'Text for netfx in the Logic Apps workspace creation wizard.',
   },
-  CODE_FOLDER: {
-    id: 'cyUG8h',
-    defaultMessage: 'Custom code folder name',
-    description: 'Text for code folder in the Logic Apps workspace creation wizard.',
-  },
-  NAMESPACE: {
-    id: 'ogG11Z',
-    defaultMessage: 'Function namespace',
-    description: 'Text for namespace in the Logic Apps workspace creation wizard.',
-  },
   NAMESPACE_HINT: {
     id: 'UcM+R3',
     defaultMessage: 'The namespace used by the generated function class.',
     description: 'Text for namespace hint in the Logic Apps workspace creation wizard.',
-  },
-  FUNCTION: {
-    id: 'kWyXb9',
-    defaultMessage: 'Function name',
-    description: 'Text for function in the Logic Apps workspace creation wizard.',
   },
   GENERATED_FUNCTION: {
     id: 'oFheA5',
@@ -342,7 +295,6 @@ export const workspaceWizardMessages = defineMessages({
     defaultMessage: '* Required fields',
     description: 'Text for required in the Logic Apps workspace creation wizard.',
   },
-  CREATE: { id: 'xrYrZI', defaultMessage: 'Create workspace', description: 'Text for create in the Logic Apps workspace creation wizard.' },
   CREATING: {
     id: 'G6zwWs',
     defaultMessage: 'Creating workspace...',

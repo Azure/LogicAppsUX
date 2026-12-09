@@ -401,7 +401,7 @@ export const WorkspaceWizard = () => {
                 <h3>{text.WORKSPACE_DETAILS}</h3>
                 <div className={styles.wizardLocationFields}>
                   <Field
-                    label={text.WORKSPACE_NAME}
+                    label={legacy.WORKSPACE_NAME}
                     hint={text.WORKSPACE_NAME_HINT}
                     required
                     validationState={touched.includes('workspaceName') && workspaceNameError ? 'error' : 'none'}
@@ -514,11 +514,11 @@ export const WorkspaceWizard = () => {
                   </section>
                   <section className={styles.wizardSection}>
                     <h3>{text.INITIAL_WORKFLOW}</h3>
-                    {textField('workflowName', text.WORKFLOW_NAME)}
+                    {textField('workflowName', legacy.WORKFLOW_NAME)}
                     <div className={styles.wizardFields} style={{ marginTop: 16 }}>
-                      <Field label={text.WORKFLOW_TYPE} required>
+                      <Field label={legacy.WORKFLOW_TYPE} required>
                         <select
-                          aria-label={text.WORKFLOW_TYPE}
+                          aria-label={legacy.WORKFLOW_TYPE}
                           className={styles.wizardSelect}
                           value={form.workflowType}
                           disabled={isLoading || form.logicAppType === ProjectType.codeful}
@@ -569,7 +569,7 @@ export const WorkspaceWizard = () => {
                       </label>
                     ))}
                   </div>
-                  <h3>{isRulesEngine ? text.RULES_CONFIG : text.CODE_CONFIG}</h3>
+                  <h3>{isRulesEngine ? legacy.RULES_ENGINE_CONFIGURATION : legacy.CUSTOM_CODE_CONFIGURATION}</h3>
                   <div className={styles.wizardFields} style={isRulesEngine ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined}>
                     {!isRulesEngine && (
                       <Field
@@ -593,9 +593,9 @@ export const WorkspaceWizard = () => {
                         </select>
                       </Field>
                     )}
-                    {textField('functionFolderName', isRulesEngine ? text.RULES_FOLDER : text.CODE_FOLDER)}
-                    {textField('functionNamespace', text.NAMESPACE, isRulesEngine ? text.NAMESPACE_HINT : undefined)}
-                    {textField('functionName', text.FUNCTION)}
+                    {textField('functionFolderName', isRulesEngine ? legacy.RULES_ENGINE_FOLDER_NAME : legacy.CUSTOM_CODE_FOLDER_NAME)}
+                    {textField('functionNamespace', legacy.FUNCTION_NAMESPACE, isRulesEngine ? text.NAMESPACE_HINT : undefined)}
+                    {textField('functionName', legacy.FUNCTION_NAME)}
                   </div>
                   {form.customCodeType === ProjectType.rulesEngine && notice(text.RULES_LIMIT)}
                   <div className={styles.wizardPath}>
@@ -692,7 +692,7 @@ export const WorkspaceWizard = () => {
               ) : currentWorkspace ? (
                 legacy.CREATE_PROJECT_BUTTON
               ) : (
-                text.CREATE
+                legacy.CREATE_WORKSPACE_BUTTON
               )}
             </Button>
           ) : (

@@ -329,6 +329,7 @@ export const WebViewCommunication: React.FC<{ children: ReactNode }> = ({ childr
       case ProjectName.createWorkspaceStructure: {
         switch (message.command) {
           case ExtensionCommand.createWorkspace: {
+            // The wizard handles the host's creation error in its own listener so the form can be retried.
             break;
           }
           case ExtensionCommand.initialize_frame: {
