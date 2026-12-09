@@ -62,5 +62,6 @@ const fitBoundsInUsableViewport = (
   if (!usableHeight) {
     return;
   }
-  return instance.setViewport(getViewportForBounds(bounds, rect.width, usableHeight, DESIGNER_MIN_ZOOM, 2, 0.1), options);
+  const viewport = getViewportForBounds(bounds, rect.width, usableHeight, DESIGNER_MIN_ZOOM, 2, 0.1);
+  return options ? instance.setViewport(viewport, options) : instance.setViewport(viewport);
 };

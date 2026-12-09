@@ -24,5 +24,6 @@ export const fitDesignerViewport = (instance: ReactFlowInstance, canvas: HTMLEle
   if (!usableHeight) {
     return;
   }
-  return instance.setViewport(getViewportForBounds(instance.getNodesBounds(nodes), rect.width, usableHeight, 0.05, 2, 0.1), options);
+  const viewport = getViewportForBounds(instance.getNodesBounds(nodes), rect.width, usableHeight, 0.05, 2, 0.1);
+  return options ? instance.setViewport(viewport, options) : instance.setViewport(viewport);
 };
