@@ -233,6 +233,7 @@ export const extensionContext = {
   hasProject: 'azureLogicAppsStandard.hasProject',
   logicAppProjectFolders: 'azureLogicAppsStandard.logicAppProjectFolders',
   isCodeful: 'azureLogicAppsStandard.isCodeful',
+  codefulLogicAppFolders: 'azureLogicAppsStandard.codefulLogicAppFolders',
   customCodeFunctionsFolders: 'azureLogicAppsStandard.customCode.functionsFolders',
   customCodeEligibleLogicAppFolders: 'azureLogicAppsStandard.customCode.eligibleLogicAppFolders',
   dataMapSupportedDataMapDefinitionFileExts: 'azureLogicAppsStandard.dataMap.supportedDataMapDefinitionFileExts',

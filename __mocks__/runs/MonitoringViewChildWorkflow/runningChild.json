@@ -1,0 +1,83 @@
+{
+  "properties": {
+    "waitEndTime": "2026-12-08T17:35:07.4000000Z",
+    "startTime": "2026-12-08T17:35:07.4000000Z",
+    "status": "Running",
+    "correlation": {
+      "clientTrackingId": "08584048555792236902463552060CU00"
+    },
+    "workflow": {
+      "id": "/workflows/MonitoringViewChildWorkflow/versions/08584048568000000000000000000",
+      "name": "08584048568000000000000000000",
+      "type": "workflows/versions"
+    },
+    "trigger": {
+      "name": "When_a_HTTP_request_is_received",
+      "inputsLink": {
+        "uri": "testLink",
+        "contentSize": 69
+      },
+      "outputsLink": {
+        "uri": "testLink",
+        "contentSize": 512
+      },
+      "startTime": "2026-12-08T17:35:07.4500000Z",
+      "endTime": "2026-12-08T17:35:07.4500000Z",
+      "originHistoryName": "08584048555792236902463552060CU00",
+      "correlation": {
+        "clientTrackingId": "08584048555792236902463552060CU00"
+      },
+      "status": "Succeeded"
+    },
+    "actions": {
+      "Call_running_child": {
+        "inputsLink": {
+          "uri": "testLink",
+          "contentSize": 44
+        },
+        "startTime": "2026-12-08T17:35:07.5270000Z",
+        "correlation": {
+          "actionTrackingId": "9c74e837-0000-4000-8000-000000000001",
+          "clientTrackingId": "08584048555792236902463552060CU00"
+        },
+        "status": "Running",
+        "code": "Accepted"
+      },
+      "Call_completed_child": {
+        "inputsLink": {
+          "uri": "testLink",
+          "contentSize": 53
+        },
+        "outputsLink": {
+          "uri": "testLink",
+          "contentSize": 420
+        },
+        "startTime": "2026-12-08T17:35:07.5300000Z",
+        "endTime": "2026-12-08T17:35:09.1000000Z",
+        "correlation": {
+          "actionTrackingId": "9c74e837-0000-4000-8000-000000000002",
+          "clientTrackingId": "08584048555792236902463552060CU00"
+        },
+        "status": "Succeeded",
+        "code": "OK"
+      },
+      "Call_looped_child": {
+        "inputsLink": {
+          "uri": "testLink",
+          "contentSize": 50
+        },
+        "startTime": "2026-12-08T17:35:07.5310000Z",
+        "correlation": {
+          "actionTrackingId": "9c74e837-0000-4000-8000-000000000003",
+          "clientTrackingId": "08584048555792236902463552060CU00"
+        },
+        "status": "Running",
+        "code": "Accepted"
+      }
+    },
+    "outputs": {}
+  },
+  "id": "/workflows/MonitoringViewChildWorkflow/runs/08584048555792236902463552060CU00",
+  "name": "08584048555792236902463552060CU00",
+  "type": "workflows/runs"
+}

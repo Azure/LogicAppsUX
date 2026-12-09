@@ -263,11 +263,12 @@ describe('registerCommands', () => {
         'azureLogicAppsStandard.switchToDotnetProject',
         'azureLogicAppsStandard.useSQLStorage',
       ]);
-      expect(
-        folderActions.every(
-          (entry) => entry.when === 'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders'
-        )
-      ).toBe(true);
+      expect(folderActions.map((entry) => entry.when)).toEqual([
+        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders',
+        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders',
+        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.codefulLogicAppFolders',
+        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders',
+      ]);
     });
 
     it('offers deployment on workspace roots and Logic App folders', () => {

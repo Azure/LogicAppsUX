@@ -1,17 +1,18 @@
 import { extensionContext, logicAppsStandardExtensionId } from '../../../constants';
+import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as vscode from 'vscode';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExtensionVersion, initializeCustomExtensionContext, updateLogicAppsContext } from '../extension';
-import { getWorkspaceLogicAppRoots, getWorkspaceCustomCodeFunctionsProjectRoots } from '../workspace';
-import { getEligibleLogicAppFoldersForCustomCode } from '../customCodeUtils';
+import { detectProjectType } from '../project';
+import { getWorkspaceCustomCodeFunctionsProjectRoots, getWorkspaceLogicAppRoots } from '../workspace';
 
 vi.mock('../workspace', () => ({
   getWorkspaceLogicAppRoots: vi.fn().mockResolvedValue([]),
   getWorkspaceCustomCodeFunctionsProjectRoots: vi.fn().mockResolvedValue([]),
 }));
 
-vi.mock('../customCodeUtils', () => ({
-  getEligibleLogicAppFoldersForCustomCode: vi.fn().mockResolvedValue([]),
+vi.mock('../project', () => ({
+  detectProjectType: vi.fn(),
 }));
 
 describe('extension utilities', () => {
@@ -23,6 +24,9 @@ describe('extension utilities', () => {
     (vscode.workspace as any).workspaceFolders = [];
     (vscode.workspace as any).findFiles = vi.fn().mockResolvedValue([]);
     (vscode.workspace as any).openTextDocument = vi.fn();
+    vi.mocked(getWorkspaceLogicAppRoots).mockResolvedValue([]);
+    vi.mocked(getWorkspaceCustomCodeFunctionsProjectRoots).mockResolvedValue([]);
+    vi.mocked(detectProjectType).mockResolvedValue(ProjectType.logicApp);
   });
 
   it('returns the installed extension version when package metadata is available', () => {
@@ -45,14 +49,60 @@ describe('extension utilities', () => {
   });
 
   it('updates project context when a Logic Apps project is present', async () => {
-    const workspaceFolder = { uri: { fsPath: 'D:\\workspace' } };
-    (vscode.workspace as any).workspaceFolders = [workspaceFolder];
-    vi.mocked(getWorkspaceLogicAppRoots).mockResolvedValue(['D:\\workspace']);
+    const projectPath = 'D:\\workspace\\Project';
+    (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' } }];
+    vi.mocked(getWorkspaceLogicAppRoots).mockResolvedValue([projectPath]);
 
     await updateLogicAppsContext();
 
-    expect(getWorkspaceLogicAppRoots).toHaveBeenCalled();
+    expect(getWorkspaceLogicAppRoots).toHaveBeenCalledOnce();
+    expect(detectProjectType).toHaveBeenCalledOnce();
+    expect(detectProjectType).toHaveBeenCalledWith(projectPath);
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'azureLogicAppsStandard.hasProject', true);
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', extensionContext.customCodeEligibleLogicAppFolders, [
+      vscode.Uri.file(projectPath).fsPath,
+    ]);
+  });
+
+  it('derives project-scoped contexts from one classification pass', async () => {
+    const codelessProject = 'D:\\workspace\\Codeless';
+    const codefulProject = 'D:\\workspace\\Codeful';
+    const customCodeProject = 'D:\\workspace\\CustomCode';
+    const functionsProject = 'D:\\workspace\\CustomCodeFunctions';
+    (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' } }];
+    vi.mocked(getWorkspaceLogicAppRoots).mockResolvedValue([codelessProject, codefulProject, customCodeProject]);
+    vi.mocked(getWorkspaceCustomCodeFunctionsProjectRoots).mockResolvedValue([functionsProject]);
+    vi.mocked(detectProjectType).mockImplementation(async (projectPath) => {
+      if (projectPath === codefulProject) {
+        return ProjectType.codeful;
+      }
+      if (projectPath === customCodeProject) {
+        return ProjectType.customCode;
+      }
+      return ProjectType.logicApp;
+    });
+
+    await updateLogicAppsContext();
+
+    expect(getWorkspaceLogicAppRoots).toHaveBeenCalledOnce();
+    expect(detectProjectType).toHaveBeenCalledTimes(3);
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', extensionContext.codefulLogicAppFolders, [
+      vscode.Uri.file(codefulProject).fsPath,
+    ]);
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', extensionContext.customCodeFunctionsFolders, [
+      functionsProject,
+    ]);
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', extensionContext.customCodeEligibleLogicAppFolders, [
+      vscode.Uri.file(codelessProject).fsPath,
+    ]);
+  });
+
+  it('clears codeful Logic App project context when no workspace is open', async () => {
+    await updateLogicAppsContext();
+
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', extensionContext.codefulLogicAppFolders, []);
+    expect(getWorkspaceLogicAppRoots).not.toHaveBeenCalled();
+    expect(detectProjectType).not.toHaveBeenCalled();
   });
 
   it('refreshes project contexts when workflow and project markers change', async () => {
@@ -87,6 +137,7 @@ describe('extension utilities', () => {
     await updateLogicAppsContext();
     for (const key of [
       extensionContext.logicAppProjectFolders,
+      extensionContext.codefulLogicAppFolders,
       extensionContext.customCodeFunctionsFolders,
       extensionContext.customCodeEligibleLogicAppFolders,
     ]) {
@@ -105,7 +156,6 @@ describe('extension utilities', () => {
         })
     );
     vi.mocked(getWorkspaceCustomCodeFunctionsProjectRoots).mockResolvedValue([]);
-    vi.mocked(getEligibleLogicAppFoldersForCustomCode).mockResolvedValue([]);
     const pending = updateLogicAppsContext();
     (vscode.workspace as any).workspaceFolders = [];
     await updateLogicAppsContext();

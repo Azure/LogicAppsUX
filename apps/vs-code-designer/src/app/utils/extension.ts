@@ -3,14 +3,15 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { extensionContext, logicAppsStandardExtensionId } from '../../constants';
+import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as vscode from 'vscode';
 import {
   supportedDataMapDefinitionFileExts,
   supportedDataMapperFolders,
   supportedSchemaFileExts,
 } from '../commands/dataMapper/extensionConfig';
+import { detectProjectType } from './project';
 import { getWorkspaceCustomCodeFunctionsProjectRoots, getWorkspaceLogicAppRoots } from './workspace';
-import { getEligibleLogicAppFoldersForCustomCode } from './customCodeUtils';
 
 /**
  * Gets extension version from the package.json version.
@@ -57,24 +58,36 @@ export const initializeCustomExtensionContext = (context?: vscode.ExtensionConte
 
 let projectContextRevision = 0;
 
+async function getWorkspaceLogicAppProjects(): Promise<{ projectPath: string; projectType: ProjectType }[]> {
+  const projectPaths = await getWorkspaceLogicAppRoots();
+  return Promise.all(
+    projectPaths.map(async (projectPath) => ({
+      projectPath,
+      projectType: await detectProjectType(projectPath),
+    }))
+  );
+}
+
 export async function updateLogicAppsContext() {
   const revision = ++projectContextRevision;
-  const [logicAppRoots, customCodeRoots, eligibleRoots] = vscode.workspace.workspaceFolders?.length
-    ? await Promise.all([
-        getWorkspaceLogicAppRoots(),
-        getWorkspaceCustomCodeFunctionsProjectRoots(),
-        getEligibleLogicAppFoldersForCustomCode(),
-      ])
-    : [[], [], []];
+  const [logicAppProjects, customCodeRoots] = vscode.workspace.workspaceFolders?.length
+    ? await Promise.all([getWorkspaceLogicAppProjects(), getWorkspaceCustomCodeFunctionsProjectRoots()])
+    : [[], []];
   if (revision !== projectContextRevision) {
     return;
   }
+  const getProjectPaths = (projectType?: ProjectType) => [
+    ...new Set(
+      logicAppProjects
+        .filter((project) => projectType === undefined || project.projectType === projectType)
+        .map(({ projectPath }) => vscode.Uri.file(projectPath).fsPath)
+    ),
+  ];
   await Promise.all([
-    vscode.commands.executeCommand('setContext', extensionContext.hasProject, logicAppRoots.length > 0),
-    vscode.commands.executeCommand('setContext', extensionContext.logicAppProjectFolders, [
-      ...new Set(logicAppRoots.map((root) => vscode.Uri.file(root).fsPath)),
-    ]),
+    vscode.commands.executeCommand('setContext', extensionContext.hasProject, logicAppProjects.length > 0),
+    vscode.commands.executeCommand('setContext', extensionContext.logicAppProjectFolders, getProjectPaths()),
+    vscode.commands.executeCommand('setContext', extensionContext.codefulLogicAppFolders, getProjectPaths(ProjectType.codeful)),
     vscode.commands.executeCommand('setContext', extensionContext.customCodeFunctionsFolders, customCodeRoots),
-    vscode.commands.executeCommand('setContext', extensionContext.customCodeEligibleLogicAppFolders, eligibleRoots),
+    vscode.commands.executeCommand('setContext', extensionContext.customCodeEligibleLogicAppFolders, getProjectPaths(ProjectType.logicApp)),
   ]);
 }

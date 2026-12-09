@@ -82,6 +82,7 @@ const fileOptions = [
   { key: 'MonitoringViewHeader', text: 'Monitoring view scenarios', itemType: DropdownMenuItemType.Header },
   { key: 'MonitoringViewConditional.json', text: 'Monitoring view conditional' },
   { key: 'LoopsPager.json', text: 'Loops pager' },
+  { key: 'MonitoringViewChildWorkflow.json', text: 'Monitoring view child workflow' },
 ];
 
 export const LocalLogicAppSelector: React.FC = () => {

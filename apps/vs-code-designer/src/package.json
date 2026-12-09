@@ -761,7 +761,7 @@
         },
         {
           "command": "azureLogicAppsStandard.switchToDotnetProject",
-          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders",
+          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.codefulLogicAppFolders",
           "group": "zzz_LogicAppsProject@3"
         },
         {
