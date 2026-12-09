@@ -165,10 +165,15 @@ describe('native V1 usable viewport fitting', () => {
 });
 
 describe('CustomControls', () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     vi.clearAllMocks();
     mockNodes = [];
     mockEdges = [];
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false }))
+    );
   });
 
   it('fits public adopted bounds without waiting for every virtualized node to mount', () => {
@@ -176,10 +181,23 @@ describe('CustomControls', () => {
     fireEvent.click(screen.getByTestId('control-zoom-fit-button'));
     expect(flow.fitView).not.toHaveBeenCalled();
     expect(flow.getNodesBounds).toHaveBeenCalledWith(flow.getNodes());
-    expect(flow.fitBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 200, height: 44 });
+    expect(flow.fitBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 200, height: 44 }, { duration: 250 });
   });
 
-  it('uses the canvas viewport when fitting from the toolbar', () => {
+  it.each([false, true])('animates toolbar zoom and respects reduced motion (%s)', (reducedMotion) => {
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: reducedMotion } as MediaQueryList);
+    render(<CustomControls />);
+    fireEvent.click(screen.getByTestId('control-zoom-in-button'));
+    fireEvent.click(screen.getByTestId('control-zoom-out-button'));
+    fireEvent.click(screen.getByTestId('control-zoom-fit-button'));
+    const options = { duration: reducedMotion ? 0 : 250 };
+    expect(flow.zoomIn).toHaveBeenCalledWith(options);
+    expect(flow.zoomOut).toHaveBeenCalledWith(options);
+    expect(flow.fitBounds).toHaveBeenCalledWith(expect.anything(), options);
+  });
+
+  it.each([false, true])('uses the canvas viewport and honors reduced motion (%s) when fitting from the toolbar', (reducedMotion) => {
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: reducedMotion } as MediaQueryList);
     const canvas = document.createElement('div');
     canvas.getBoundingClientRect = () => ({
       x: 0,
@@ -197,6 +215,7 @@ describe('CustomControls', () => {
     fireEvent.click(screen.getByTestId('control-zoom-fit-button'));
 
     expect(flow.setViewport).toHaveBeenCalledOnce();
+    expect(flow.setViewport).toHaveBeenCalledWith(expect.anything(), { duration: reducedMotion ? 0 : 250 });
     expect(flow.fitBounds).not.toHaveBeenCalled();
   });
 

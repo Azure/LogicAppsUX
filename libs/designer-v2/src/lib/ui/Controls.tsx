@@ -75,6 +75,7 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
   });
 
   const zoomFitClick = () => {
+    const options = { duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 };
     LoggerService().log({
       area: 'CustomControls:onFitWindowClick',
       level: LogEntryLevel.Verbose,
@@ -82,14 +83,14 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
     });
     const shared = nodes.length ? nodes.some((node) => (node.data.presentation as { shared?: boolean } | undefined)?.shared) : sharedOption;
     if (canvasRef?.current && shared) {
-      fitSharedDesignerViewport(flow, canvasRef.current, flowSize);
+      fitSharedDesignerViewport(flow, canvasRef.current, flowSize, options);
     } else if (canvasRef?.current) {
-      fitNativeDesignerViewport(flow, canvasRef.current);
+      fitNativeDesignerViewport(flow, canvasRef.current, options);
     } else {
       // fitView ignores unmeasured, culled nodes; public bounds also include their initial dimensions.
       const visibleNodes = flow.getNodes().filter((node) => !node.hidden);
       if (visibleNodes.length) {
-        flow.fitBounds(flow.getNodesBounds(visibleNodes));
+        flow.fitBounds(flow.getNodesBounds(visibleNodes), options);
       }
     }
   };
@@ -100,7 +101,7 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
       level: LogEntryLevel.Verbose,
       message: 'Canvas control clicked.',
     });
-    zoomIn();
+    zoomIn({ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 });
   };
 
   const zoomOutClick = () => {
@@ -109,7 +110,7 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
       level: LogEntryLevel.Verbose,
       message: 'Canvas control clicked.',
     });
-    zoomOut();
+    zoomOut({ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 });
   };
 
   return (

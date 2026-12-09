@@ -1,7 +1,7 @@
-import { getViewportForBounds, type ReactFlowInstance } from '@xyflow/react';
+import { getViewportForBounds, type ReactFlowInstance, type ViewportHelperFunctionOptions } from '@xyflow/react';
 
 /** Fit adopted public bounds, even while virtualization leaves some nodes unmeasured. */
-export const fitDesignerViewport = (instance: ReactFlowInstance, canvas: HTMLElement) => {
+export const fitDesignerViewport = (instance: ReactFlowInstance, canvas: HTMLElement, options?: ViewportHelperFunctionOptions) => {
   const nodes = instance.getNodes().filter((node) => !node.hidden);
   const rect = canvas.getBoundingClientRect();
   if (!nodes.length || !rect.width || !rect.height) {
@@ -24,5 +24,5 @@ export const fitDesignerViewport = (instance: ReactFlowInstance, canvas: HTMLEle
   if (!usableHeight) {
     return;
   }
-  return instance.setViewport(getViewportForBounds(instance.getNodesBounds(nodes), rect.width, usableHeight, 0.05, 2, 0.1));
+  return instance.setViewport(getViewportForBounds(instance.getNodesBounds(nodes), rect.width, usableHeight, 0.05, 2, 0.1), options);
 };

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CustomControls from '../Controls';
 import { toggleMinimap } from '../../core/state/designerView/designerViewSlice';
 import { openPanel } from '../../core/state/panel/panelSlice';
@@ -41,7 +41,16 @@ vi.mock('@xyflow/react', async (importOriginal) => ({
   Controls: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
   ControlButton: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
 }));
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches: false }))
+  );
+});
 
 describe('shared fit command wiring', () => {
   it('keeps zoom, minimap and search commands on their existing host actions', () => {
@@ -50,8 +59,8 @@ describe('shared fit command wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
     fireEvent.click(screen.getByRole('button', { name: 'Toggle minimap' }));
     fireEvent.click(screen.getByRole('button', { name: 'Search workflow actions' }));
-    expect(controls.flow.zoomIn).toHaveBeenCalledOnce();
-    expect(controls.flow.zoomOut).toHaveBeenCalledOnce();
+    expect(controls.flow.zoomIn).toHaveBeenCalledWith({ duration: 250 });
+    expect(controls.flow.zoomOut).toHaveBeenCalledWith({ duration: 250 });
     expect(controls.dispatch.mock.calls.map(([action]) => action)).toEqual([
       toggleMinimap(),
       openPanel({ panelMode: 'NodeSearch', focusReturnElementId: 'control-search-button' }),
@@ -64,7 +73,7 @@ describe('shared fit command wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zoom view to fit' }));
     expect(controls.flow.fitView).not.toHaveBeenCalled();
     expect(controls.flow.getNodesBounds).toHaveBeenCalledWith([expect.objectContaining({ id: 'visible' })]);
-    expect(controls.flow.fitBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 232, height: 600 });
+    expect(controls.flow.fitBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 232, height: 600 }, { duration: 250 });
     expect(controls.flow.setViewport).not.toHaveBeenCalled();
   });
   it('leaves the viewport unchanged when there are no native nodes to fit', () => {
@@ -99,6 +108,25 @@ describe('shared fit command wiring', () => {
     const expected = getViewportForBounds({ x: 0, y: 0, width: 272, height: 640 }, 1280, 720, DESIGNER_MIN_ZOOM, 2, 0.1);
     expect(Object.values(expected).every(Number.isFinite)).toBe(true);
     expect(expected).not.toEqual(getViewportForBounds({ x: 0, y: 0, width: 232, height: 600 }, 1280, 720, DESIGNER_MIN_ZOOM, 2, 0.1));
-    expect(controls.flow.setViewport).toHaveBeenCalledWith(expected);
+    expect(controls.flow.setViewport).toHaveBeenCalledWith(expected, { duration: 250 });
+  });
+  it('disables zoom and fit animations when reduced motion is requested', () => {
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList);
+    render(<CustomControls />);
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom view to fit' }));
+    expect(controls.flow.zoomIn).toHaveBeenCalledWith({ duration: 0 });
+    expect(controls.flow.zoomOut).toHaveBeenCalledWith({ duration: 0 });
+    expect(controls.flow.fitBounds).toHaveBeenCalledWith(expect.anything(), { duration: 0 });
+  });
+  it('passes reduced-motion options through native canvas fitting', () => {
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList);
+    controls.accepted = false;
+    const canvas = document.createElement('div');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ width: 1280, height: 720 } as DOMRect);
+    render(<CustomControls canvasRef={{ current: canvas }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom view to fit' }));
+    expect(controls.flow.setViewport).toHaveBeenCalledWith(expect.anything(), { duration: 0 });
   });
 });

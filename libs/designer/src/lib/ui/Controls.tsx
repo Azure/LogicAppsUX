@@ -84,17 +84,18 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
   });
 
   const zoomFitClick = () => {
+    const options = { duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 };
     LoggerService().log({
       area: 'CustomControls:onFitWindowClick',
       level: LogEntryLevel.Verbose,
       message: 'Canvas control clicked.',
     });
     if (canvasRef?.current) {
-      fitDesignerViewport(flow, canvasRef.current);
+      fitDesignerViewport(flow, canvasRef.current, options);
     } else {
       const nodes = flow.getNodes().filter((node) => !node.hidden);
       if (nodes.length) {
-        flow.fitBounds(flow.getNodesBounds(nodes));
+        flow.fitBounds(flow.getNodesBounds(nodes), options);
       }
     }
   };
@@ -105,7 +106,7 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
       level: LogEntryLevel.Verbose,
       message: 'Canvas control clicked.',
     });
-    zoomIn();
+    zoomIn({ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 });
   };
 
   const zoomOutClick = () => {
@@ -114,7 +115,7 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
       level: LogEntryLevel.Verbose,
       message: 'Canvas control clicked.',
     });
-    zoomOut();
+    zoomOut({ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 });
   };
 
   return (

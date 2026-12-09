@@ -1,9 +1,14 @@
-import { getViewportForBounds, type ReactFlowInstance, type Rect } from '@xyflow/react';
+import { getViewportForBounds, type ReactFlowInstance, type Rect, type ViewportHelperFunctionOptions } from '@xyflow/react';
 
 export const DESIGNER_MIN_ZOOM = 0.05;
 
 /** Fit actual accepted root padding/terminals and notes inside the host's usable canvas. */
-export const fitSharedDesignerViewport = (instance: ReactFlowInstance, canvas: HTMLElement, flowSize: readonly number[]) => {
+export const fitSharedDesignerViewport = (
+  instance: ReactFlowInstance,
+  canvas: HTMLElement,
+  flowSize: readonly number[],
+  options?: ViewportHelperFunctionOptions
+) => {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) {
     return;
@@ -17,19 +22,24 @@ export const fitSharedDesignerViewport = (instance: ReactFlowInstance, canvas: H
     width: Math.max(flowSize[0] ?? 0, nodeBounds.x + nodeBounds.width) - x,
     height: Math.max(flowSize[1] ?? 0, nodeBounds.y + nodeBounds.height) - y,
   };
-  return fitBoundsInUsableViewport(instance, canvas, bounds);
+  return fitBoundsInUsableViewport(instance, canvas, bounds, options);
 };
 
 /** Native fitting must include culled nodes and avoid the same registered host overlays as shared fitting. */
-export const fitNativeDesignerViewport = (instance: ReactFlowInstance, canvas: HTMLElement) => {
+export const fitNativeDesignerViewport = (instance: ReactFlowInstance, canvas: HTMLElement, options?: ViewportHelperFunctionOptions) => {
   const nodes = instance.getNodes().filter((node) => !node.hidden);
   if (!nodes.length) {
     return;
   }
-  return fitBoundsInUsableViewport(instance, canvas, instance.getNodesBounds(nodes));
+  return fitBoundsInUsableViewport(instance, canvas, instance.getNodesBounds(nodes), options);
 };
 
-const fitBoundsInUsableViewport = (instance: ReactFlowInstance, canvas: HTMLElement, bounds: Rect) => {
+const fitBoundsInUsableViewport = (
+  instance: ReactFlowInstance,
+  canvas: HTMLElement,
+  bounds: Rect,
+  options?: ViewportHelperFunctionOptions
+) => {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) {
     return;
@@ -52,5 +62,5 @@ const fitBoundsInUsableViewport = (instance: ReactFlowInstance, canvas: HTMLElem
   if (!usableHeight) {
     return;
   }
-  return instance.setViewport(getViewportForBounds(bounds, rect.width, usableHeight, DESIGNER_MIN_ZOOM, 2, 0.1));
+  return instance.setViewport(getViewportForBounds(bounds, rect.width, usableHeight, DESIGNER_MIN_ZOOM, 2, 0.1), options);
 };

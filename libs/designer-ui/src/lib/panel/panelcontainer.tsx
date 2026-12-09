@@ -1,5 +1,18 @@
 import type { ILayerProps } from '@fluentui/react';
-import { Divider, mergeClasses, MessageBar, MessageBarBody, Text, Drawer, Spinner, MessageBarTitle } from '@fluentui/react-components';
+import {
+  Divider,
+  mergeClasses,
+  MessageBar,
+  MessageBarBody,
+  Text,
+  Drawer,
+  Spinner,
+  MessageBarTitle,
+  createPresenceComponent,
+  motionTokens,
+} from '@fluentui/react-components';
+import type { DrawerProps } from '@fluentui/react-components';
+import type { CSSProperties } from 'react';
 import { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import { useIntl } from 'react-intl';
 import type { PageActionTelemetryData } from '../telemetry/models';
@@ -13,6 +26,19 @@ import type { PanelNodeData } from './types';
 import { equals, guid, SUBGRAPH_TYPES } from '@microsoft/logic-apps-shared';
 import constants from '../constants';
 import { TeachingPopup } from '../teachingPopup';
+
+// Animate layout width, not just the surface transform, so the canvas follows the drawer.
+const PanelWidthMotion = createPresenceComponent(() => {
+  const keyframes = [{ width: '0px' }, { width: 'var(--msla-panel-width)' }];
+  return {
+    enter: { keyframes, duration: motionTokens.durationFast, easing: motionTokens.curveDecelerateMid },
+    exit: { keyframes: [...keyframes].reverse(), duration: motionTokens.durationFast, easing: motionTokens.curveDecelerateMid },
+  };
+});
+
+const panelSurfaceMotion: DrawerProps['surfaceMotion'] = {
+  children: (_Component, motionProps) => <PanelWidthMotion {...motionProps} appear />,
+};
 
 export type PanelContainerProps = {
   enableNodeNavigation?: boolean;
@@ -124,10 +150,6 @@ export const PanelContainer = ({
 
   // Calculate panel width: use manual resize if set, otherwise pick a default based on panel type.
   const drawerWidth = useMemo(() => {
-    if (isCollapsed) {
-      return PanelSize.Auto;
-    }
-
     // If the user has manually resized, honour that width (capped to viewport).
     if (canResize && overrideWidth) {
       const numericWidth = Number.parseInt(overrideWidth, 10);
@@ -142,12 +164,35 @@ export const PanelContainer = ({
 
     // Single-node or multi-select → 480px
     return '480px';
-  }, [isCollapsed, canResize, overrideWidth, isDualView, viewportWidth]);
+  }, [canResize, overrideWidth, isDualView, viewportWidth]);
+
+  const open = !isCollapsed && !!(customContent || node || alternateSelectedNode);
+  const lastOpenContent = useRef({
+    width: drawerWidth,
+    node,
+    alternateSelectedNode,
+    customContent,
+    isDualView,
+  });
+  if (open) {
+    lastOpenContent.current = {
+      width: drawerWidth,
+      node,
+      alternateSelectedNode,
+      customContent,
+      isDualView,
+    };
+  }
+
+  const displayedNode = open ? node : lastOpenContent.current.node;
+  const displayedAlternateNode = open ? alternateSelectedNode : lastOpenContent.current.alternateSelectedNode;
+  const displayedCustomContent = open ? customContent : lastOpenContent.current.customContent;
+  const displayedIsDualView = open ? isDualView : lastOpenContent.current.isDualView;
 
   const renderHeader = useCallback(
     (headerNode: PanelNodeData): JSX.Element => {
       const { nodeId } = headerNode;
-      const isAlternateNode = !!alternateSelectedNode && alternateSelectedNode.nodeId === nodeId;
+      const isAlternateNode = !!displayedAlternateNode && displayedAlternateNode.nodeId === nodeId;
       const canUnpin = !!onUnpinAction && isAlternateNode && alternateSelectedNodePersistence === 'pinned';
 
       return (
@@ -179,7 +224,7 @@ export const PanelContainer = ({
     },
     [
       enableNodeNavigation,
-      alternateSelectedNode,
+      displayedAlternateNode,
       onUnpinAction,
       alternateSelectedNodePersistence,
       alternateSelectedNodeHeaderItems,
@@ -240,7 +285,7 @@ export const PanelContainer = ({
           className={mergeClasses('msla-panel-layout', `msla-panel-border-${type}`, isAlternateSelectedNode && 'msla-panel-layout-pinned')}
           id={isAlternateSelectedNode ? alternateSelectedNodeContainerId : undefined}
         >
-          {renderNodeObserver?.(nodeId)}
+          {open ? renderNodeObserver?.(nodeId) : null}
           {renderHeader(contentsNode)}
           <div className={`${isError ? 'msla-panel-contents--error' : 'msla-panel-contents'}`}>
             {isLoading ? (
@@ -269,6 +314,7 @@ export const PanelContainer = ({
       );
     },
     [
+      open,
       renderHeader,
       renderNodeObserver,
       panelErrorMessage,
@@ -279,25 +325,32 @@ export const PanelContainer = ({
     ]
   );
 
-  const minWidth = isDualView ? Number.parseInt(PanelSize.DualView, 10) : undefined;
+  const minWidth = displayedIsDualView ? Number.parseInt(PanelSize.DualView, 10) : undefined;
 
   if (suppressDefaultNodeSelectFunctionality) {
     // Used in cases like BPT where we do not want to show the panel during node selection
     return null;
   }
 
-  if (isCollapsed) {
-    return null;
-  }
-
-  // Render when there is custom content, a selected node, or a pinned/alternate node on its own.
-  if (!customContent && !node && !alternateSelectedNode) {
-    return null;
-  }
+  const targetWidth = open ? drawerWidth : lastOpenContent.current.width;
+  const drawerStyle: CSSProperties & { '--msla-panel-width': string } = {
+    '--msla-panel-width': targetWidth,
+    position: 'relative',
+    maxWidth: '100%',
+    minWidth: 0,
+    flexShrink: 0,
+    // Anchor content to the canvas-facing edge and use clip (not hidden) so focus inside the
+    // opening panel cannot scroll the drawer horizontally and cause a wipe effect.
+    alignItems: isRight ? 'flex-start' : 'flex-end',
+    overflow: 'clip',
+    pointerEvents: open ? undefined : 'none',
+    width: targetWidth,
+    height: '100%',
+  };
 
   return (
     <Drawer
-      aria-label={customContent ? (customAriaLabel ?? panelLabel) : panelLabel}
+      aria-label={displayedCustomContent ? (customAriaLabel ?? panelLabel) : panelLabel}
       className="msla-panel-container"
       type="inline"
       modalType="non-modal"
@@ -305,32 +358,28 @@ export const PanelContainer = ({
         className: 'msla-panel-host-container',
         element: mountNode,
       }}
-      open={true}
+      open={open}
+      surfaceMotion={panelSurfaceMotion}
       ref={panelRef}
       position={isRight ? 'end' : 'start'}
-      style={{
-        position: 'relative',
-        maxWidth: '100%',
-        width: drawerWidth,
-        height: '100%',
-      }}
+      style={drawerStyle}
     >
-      {customContent ? (
-        customContent
+      {displayedCustomContent ? (
+        displayedCustomContent
       ) : (
         <div
           className={mergeClasses(
             'msla-panel-container-nested',
             `msla-panel-container-nested-${panelLocation.toLowerCase()}`,
-            isDualView && 'msla-panel-container-nested-dual'
+            displayedIsDualView && 'msla-panel-container-nested-dual'
           )}
         >
-          {node ? renderPanelContents(node, 'selected', false) : null}
-          {alternateSelectedNode ? (
+          {displayedNode ? renderPanelContents(displayedNode, 'selected', false) : null}
+          {displayedAlternateNode ? (
             <>
-              {node ? <Divider vertical={true} /> : null}
-              {renderPanelContents(alternateSelectedNode, alternateSelectedNodePersistence, true)}
-              {shouldDisplayPopup && targetElement ? (
+              {displayedNode ? <Divider vertical={true} /> : null}
+              {renderPanelContents(displayedAlternateNode, alternateSelectedNodePersistence, true)}
+              {open && shouldDisplayPopup && targetElement ? (
                 <TeachingPopup
                   targetElement={targetElement}
                   title={toolBranchTitle}
@@ -346,7 +395,7 @@ export const PanelContainer = ({
           ) : null}
         </div>
       )}
-      {canResize ? <PanelResizer minWidth={minWidth} panelRef={panelRef} updatePanelWidth={setOverrideWidth} /> : null}
+      {open && canResize ? <PanelResizer minWidth={minWidth} panelRef={panelRef} updatePanelWidth={setOverrideWidth} /> : null}
     </Drawer>
   );
 };

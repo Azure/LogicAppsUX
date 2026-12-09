@@ -2,13 +2,23 @@ import React from 'react';
 import { useResizeObserver } from '@react-hookz/web';
 import { useReactFlow } from '@xyflow/react';
 import { useLayout } from '../core/graphlayout';
+import { useIsPanelCollapsed, useOperationPanelSelectedNodeId } from '../core/state/panel/panelSelectors';
 import { DEFAULT_NODE_SIZE } from '../core/utils/graph';
 import { clamp } from '@microsoft/logic-apps-shared';
+
+const PANEL_CLEARANCE = 24;
 
 interface Size {
   width: number;
   height: number;
   zoom?: number;
+}
+
+interface CanvasRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 interface CanvasSizeMonitorProps {
@@ -18,9 +28,22 @@ interface CanvasSizeMonitorProps {
 export const CanvasSizeMonitor = (props: CanvasSizeMonitorProps) => {
   const { canvasRef } = props;
 
-  const { getViewport, setViewport } = useReactFlow();
+  const { getViewport, setViewport, getInternalNode } = useReactFlow();
   const [_nodes, _edges, flowSize] = useLayout();
-  const [prevSize, setPrevSize] = React.useState(canvasRef.current?.getBoundingClientRect() ?? { width: 0, height: 0 });
+  const selectedNodeId = useOperationPanelSelectedNodeId();
+  const isPanelCollapsed = useIsPanelCollapsed();
+
+  const selectedNodeIdRef = React.useRef(selectedNodeId);
+  selectedNodeIdRef.current = selectedNodeId;
+  const isPanelCollapsedRef = React.useRef(isPanelCollapsed);
+  isPanelCollapsedRef.current = isPanelCollapsed;
+
+  const initialRect = canvasRef.current?.getBoundingClientRect();
+  const prevRect = React.useRef<CanvasRect | null>(
+    initialRect && (initialRect.width > 0 || initialRect.height > 0)
+      ? { left: initialRect.left, top: initialRect.top, width: initialRect.width, height: initialRect.height }
+      : null
+  );
 
   const getTranslateExtent = React.useCallback(
     ({
@@ -50,21 +73,57 @@ export const CanvasSizeMonitor = (props: CanvasSizeMonitorProps) => {
 
   const updateCanvas = React.useCallback(
     ({ width, height }: Size) => {
+      const currentRect = canvasRef.current?.getBoundingClientRect();
+      const left = currentRect?.left ?? prevRect.current?.left ?? 0;
+      const top = currentRect?.top ?? prevRect.current?.top ?? 0;
+
+      if (!prevRect.current) {
+        prevRect.current = { left, top, width, height };
+        return;
+      }
+
+      const prev = prevRect.current;
+      const leftDiff = left - prev.left;
+      const topDiff = top - prev.top;
+      const widthShrank = width < prev.width;
+      prevRect.current = { left, top, width, height };
+
       const v = getViewport();
-      const xDiff = width - prevSize.width;
-      const yDiff = height - prevSize.height;
-      v.x += xDiff / 2;
-      v.y += yDiff / 2;
+      // Keep the graph stationary in screen space when the canvas origin moves (e.g. a left-side panel).
+      let nextX = v.x - leftDiff;
+      let nextY = v.y - topDiff;
+
+      const nodeId = selectedNodeIdRef.current;
+      if (widthShrank && !isPanelCollapsedRef.current && nodeId) {
+        const targetNode = getInternalNode(`${nodeId}-#scope`) ?? getInternalNode(`${nodeId}-#subgraph`) ?? getInternalNode(nodeId);
+        if (targetNode) {
+          const nodeX = targetNode.internals?.positionAbsolute?.x ?? targetNode.position.x;
+          const nodeWidth = targetNode.measured?.width ?? DEFAULT_NODE_SIZE.width;
+          const nodeLeft = nodeX * v.zoom + nextX;
+          const nodeRight = (nodeX + nodeWidth) * v.zoom + nextX;
+
+          if (leftDiff > 0) {
+            // Left edge moved inward: shift right only if the left panel would cover the selected node.
+            if (nodeLeft < PANEL_CLEARANCE && nodeRight < width - PANEL_CLEARANCE) {
+              nextX += Math.min(PANEL_CLEARANCE - nodeLeft, width - PANEL_CLEARANCE - nodeRight);
+            }
+          } else if (nodeRight > width - PANEL_CLEARANCE && nodeLeft > PANEL_CLEARANCE) {
+            // Right edge moved inward: shift left only if the right panel would cover the selected node.
+            nextX += Math.max(width - PANEL_CLEARANCE - nodeRight, PANEL_CLEARANCE - nodeLeft);
+          }
+        }
+      }
 
       const translateExtent = getTranslateExtent({ width, height, zoom: v.zoom });
 
-      v.x = clamp(v.x, translateExtent.x.min, translateExtent.x.max);
-      v.y = clamp(v.y, translateExtent.y.min, translateExtent.y.max);
+      nextX = clamp(nextX, translateExtent.x.min, translateExtent.x.max);
+      nextY = clamp(nextY, translateExtent.y.min, translateExtent.y.max);
 
-      setViewport(v);
-      setPrevSize({ width, height });
+      if (nextX !== v.x || nextY !== v.y) {
+        setViewport({ ...v, x: nextX, y: nextY });
+      }
     },
-    [getViewport, prevSize, setViewport, getTranslateExtent]
+    [canvasRef, getViewport, setViewport, getInternalNode, getTranslateExtent]
   );
 
   useResizeObserver(canvasRef, (el) => updateCanvas(el.contentRect));

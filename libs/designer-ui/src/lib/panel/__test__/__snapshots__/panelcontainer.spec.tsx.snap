@@ -15,10 +15,21 @@ exports[`ui/panel/panelContainer > should construct 1`] = `
   position="end"
   style={
     {
+      "--msla-panel-width": "480px",
+      "alignItems": "flex-start",
+      "flexShrink": 0,
       "height": "100%",
       "maxWidth": "100%",
+      "minWidth": 0,
+      "overflow": "clip",
+      "pointerEvents": undefined,
       "position": "relative",
       "width": "480px",
+    }
+  }
+  surfaceMotion={
+    {
+      "children": [Function],
     }
   }
   type="inline"
