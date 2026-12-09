@@ -15,6 +15,7 @@ import {
   FloatingRunButton,
   useRun,
   serializeBJSWorkflow,
+  setIsWorkflowDirty,
   store as DesignerStore,
 } from '@microsoft/logic-apps-designer-v2';
 import { BundleVersionRequirements, guid, isEmptyString, isVersionSupported, Theme } from '@microsoft/logic-apps-shared';
@@ -28,7 +29,19 @@ import { commonMessages, useIntlMessages } from '../../intl';
 import { useAppStyles } from './appStyles';
 import { DesignerViewType } from './constants';
 import CodeViewEditor, { type CodeViewEditorRef } from './CodeViewEditor';
-import { createDesignerViewSession, designerViewSessionReducer } from './designerViewSession';
+import { createDesignerViewSession, designerViewSessionReducer, type DesignerSessionWorkflow } from './designerViewSession';
+
+const getDesignerChangeCount = (designerState: ReturnType<typeof DesignerStore.getState>): number =>
+  (designerState.workflow?.changeCount ?? 0) +
+  (designerState.workflowParameters?.changeCount ?? 0) +
+  (designerState.notes?.changeCount ?? 0);
+
+interface CodeViewValidationResult {
+  workflow: DesignerSessionWorkflow | undefined;
+  applyWorking: boolean;
+  ownsDefinition: boolean;
+  saved: boolean;
+}
 
 export const DesignerApp = () => {
   const vscode = useContext(VSCodeContext);
@@ -50,18 +63,36 @@ export const DesignerApp = () => {
     workflowRuntimeBaseUrl,
   } = vscodeState;
 
+  const connectionReferences: ConnectionReferences = useMemo(() => {
+    return convertConnectionsDataToReferences(connectionData);
+  }, [connectionData]);
+  const hostWorkflow = useMemo<DesignerSessionWorkflow | undefined>(
+    () =>
+      panelMetaData?.standardApp
+        ? {
+            ...panelMetaData.standardApp,
+            connectionReferences,
+            parameters: panelMetaData.parametersData,
+          }
+        : undefined,
+    [connectionReferences, panelMetaData?.parametersData, panelMetaData?.standardApp]
+  );
   const [session, sessionDispatch] = useReducer(designerViewSessionReducer, undefined, () =>
-    createDesignerViewSession(panelMetaData?.standardApp, _isMonitoringView, _runId)
+    createDesignerViewSession(hostWorkflow, _isMonitoringView, _runId)
   );
   const isDesignerView = session.view === DesignerViewType.Workflow;
   const isCodeView = session.view === DesignerViewType.Code;
   const isMonitoringView = session.view === DesignerViewType.Monitoring;
   const transitionRequestRef = useRef(0);
+  const monitoringDraftDirtyRef = useRef(false);
+  const restoreWorkflowDirtyRef = useRef(false);
   const [customCode, setCustomCode] = useState<Record<string, string> | undefined>(panelMetaData?.customCodeData);
   const isCodefulWorkflow = panelMetaData?.localSettings?.WORKFLOW_CODEFUL_ENABLED === 'true';
 
   const [designerID, setDesignerID] = useState(guid());
   const [workflowDefinitionId, setWorkflowDefinitionId] = useState<string>(guid());
+  const [providerResetVersion, setProviderResetVersion] = useState(0);
+  const [providerWorkflow, setProviderWorkflow] = useState<DesignerSessionWorkflow | undefined>(hostWorkflow);
 
   const codeEditorRef = useRef<CodeViewEditorRef>(null);
   const [theme, setTheme] = useState<Theme>(getTheme(document.body));
@@ -83,9 +114,10 @@ export const DesignerApp = () => {
 
   const discardAllChanges = useCallback(() => {
     transitionRequestRef.current += 1;
+    setProviderWorkflow(session.saved);
     sessionDispatch({ type: 'discard' });
     setDesignerID(guid());
-  }, []);
+  }, [session.saved]);
 
   const services = useMemo(() => {
     const fileSystemConnectionCreate = async (
@@ -134,10 +166,6 @@ export const DesignerApp = () => {
     sendMsgToVsix,
   ]);
 
-  const connectionReferences: ConnectionReferences = useMemo(() => {
-    return convertConnectionsDataToReferences(connectionData);
-  }, [connectionData]);
-
   const isMultiVariableSupportEnabled = useMemo(
     () => isVersionSupported(panelMetaData?.extensionBundleVersion ?? '', BundleVersionRequirements.MULTI_VARIABLE),
     [panelMetaData?.extensionBundleVersion]
@@ -151,35 +179,50 @@ export const DesignerApp = () => {
   const { data: runInstance, isError: isErrorRunInstance } = useRun(session.runId);
   const workflow = useMemo(() => {
     if (!isMonitoringView || !runInstance) {
-      return session.working;
+      return providerWorkflow;
     }
     return {
       ...session.working,
       definition: (runInstance.properties.workflow as any).properties.definition,
     } as StandardApp;
-  }, [isMonitoringView, runInstance, session.working]);
+  }, [isMonitoringView, providerWorkflow, runInstance, session.working]);
+
+  const hostWorkflowChanged = JSON.stringify(hostWorkflow) !== JSON.stringify(session.saved);
+  const designerState = DesignerStore.getState();
+  const isDesignerDirty = designerState.workflow?.isDirty || designerState.workflowParameters?.isDirty || designerState.notes?.isDirty;
+  const hasLocalWorkingDraft = JSON.stringify(session.working) !== JSON.stringify(session.saved);
+  const hostRefreshUpdatesWorking =
+    hostWorkflowChanged && ((isMonitoringView && !hasLocalWorkingDraft) || (isDesignerView && !isDesignerDirty));
 
   useEffect(() => {
-    const refreshedWorkflow = panelMetaData?.standardApp;
-    if (JSON.stringify(refreshedWorkflow) === JSON.stringify(session.saved)) {
+    const refreshedWorkflow = hostWorkflow;
+    if (!hostWorkflowChanged) {
       return;
     }
 
-    const designerState = DesignerStore.getState();
-    const isDesignerDirty = designerState.workflow?.isDirty || designerState.workflowParameters?.isDirty || designerState.notes?.isDirty;
-    const hasLocalWorkingDraft = JSON.stringify(session.working) !== JSON.stringify(session.saved);
+    if (hostRefreshUpdatesWorking) {
+      transitionRequestRef.current += 1;
+      setProviderWorkflow(refreshedWorkflow);
+    }
     sessionDispatch({
       type: 'hostRefresh',
       workflow: refreshedWorkflow,
-      updateWorking: (isMonitoringView && !hasLocalWorkingDraft) || (isDesignerView && !isDesignerDirty),
+      updateWorking: hostRefreshUpdatesWorking,
     });
     // Host refreshes are owned by panel metadata changes. Local optimistic saves
     // must not reprocess the last host snapshot before the extension confirms them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [panelMetaData?.standardApp]);
+  }, [hostWorkflow]);
 
   useEffect(() => {
+    if (DesignerStore.getState().workflow?.isDirty) {
+      restoreWorkflowDirtyRef.current = true;
+      setProviderResetVersion((version) => version + 1);
+    }
+    setProviderWorkflow(hostRefreshUpdatesWorking ? hostWorkflow : session.working);
     setCustomCode(panelMetaData?.customCodeData);
+    // Apply custom-code host refreshes without rehydrating from a stale workflow snapshot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panelMetaData?.customCodeData]);
 
   useEffect(() => {
@@ -187,6 +230,13 @@ export const DesignerApp = () => {
       setWorkflowDefinitionId(guid());
     }
   }, [runInstance]);
+
+  useEffect(() => {
+    if (restoreWorkflowDirtyRef.current) {
+      restoreWorkflowDirtyRef.current = false;
+      DesignerStore.dispatch(setIsWorkflowDirty(true));
+    }
+  }, [providerResetVersion, workflowDefinitionId]);
 
   /////////////////////////////////////////////////////////////////////////////
   // Saving
@@ -204,7 +254,11 @@ export const DesignerApp = () => {
       const newWorkflow = {
         ...session.working,
         definition,
-      } as StandardApp;
+        connectionReferences,
+        notes: workflowToSave.notes,
+        parameters,
+      } as DesignerSessionWorkflow;
+      setProviderWorkflow(newWorkflow);
       sessionDispatch({ type: 'save', workflow: newWorkflow });
       // clearDirtyState is intentionally NOT called here — the extension host
       // sends resetDesignerDirtyState after a successful file write, which
@@ -220,34 +274,43 @@ export const DesignerApp = () => {
   );
 
   const validateAndSaveCodeView = useCallback(
-    async (clearDirtyState?: () => void) => {
+    async (clearDirtyState?: () => void): Promise<CodeViewValidationResult | undefined> => {
       try {
         const hasChanges = codeEditorRef.current?.hasChanges() ?? false;
         const code = codeEditorRef.current?.getValue();
         if (code === undefined) {
-          return session.working;
+          return { workflow: session.working, applyWorking: false, ownsDefinition: false, saved: false };
         }
         const codeToConvert = JSON.parse(code);
-        const { definition, parameters, connectionReferences } = codeToConvert;
+        const { definition } = codeToConvert;
         const ownsDefinition = hasChanges || JSON.stringify(definition) !== JSON.stringify(session.code?.baselineDefinition);
+        const ownsWorkingDraft = session.code?.ownsWorkingDraft ?? false;
         const newWorkflow = {
           ...(session.saved ?? session.working),
+          ...(ownsWorkingDraft ? session.working : {}),
           definition: ownsDefinition ? definition : (session.saved?.definition ?? definition),
-        } as StandardApp;
-        sessionDispatch({ type: 'commitCode', workflow: newWorkflow, saved: hasChanges });
-        if (!hasChanges) {
-          return newWorkflow;
+        } as DesignerSessionWorkflow;
+        const shouldSave = hasChanges || (clearDirtyState !== undefined && JSON.stringify(newWorkflow) !== JSON.stringify(session.saved));
+        const applyWorking = shouldSave || !ownsDefinition;
+        if (applyWorking) {
+          if (hasChanges || !ownsDefinition) {
+            setProviderWorkflow(newWorkflow);
+          }
+          sessionDispatch({ type: 'commitCode', workflow: newWorkflow, saved: shouldSave });
+        }
+        if (!shouldSave) {
+          return { workflow: newWorkflow, applyWorking, ownsDefinition, saved: false };
         }
         // code view editor cannot add/remove connections, parameters, settings, or customcode
         vscode.postMessage({
           command: ExtensionCommand.save,
-          definition,
-          parameters,
-          connectionReferences,
+          definition: newWorkflow.definition,
+          parameters: newWorkflow.parameters,
+          connectionReferences: newWorkflow.connectionReferences,
         });
         clearDirtyState?.();
         codeEditorRef.current?.resetChanges();
-        return newWorkflow;
+        return { workflow: newWorkflow, applyWorking, ownsDefinition, saved: true };
       } catch (error: any) {
         if (error.status !== 404) {
           alert(`Error converting code to workflow ${error}`);
@@ -262,14 +325,25 @@ export const DesignerApp = () => {
   // View Switching
 
   const getDesignerWorkflowSnapshot = useCallback(async () => {
-    const serializedWorkflow = await serializeBJSWorkflow(DesignerStore.getState(), {
+    const designerState = DesignerStore.getState();
+    if (!designerState.workflow?.graph) {
+      return session.working;
+    }
+    const changeCount = getDesignerChangeCount(designerState);
+    const serializedWorkflow = await serializeBJSWorkflow(designerState, {
       skipValidation: true,
       ignoreNonCriticalErrors: true,
     });
+    if (getDesignerChangeCount(DesignerStore.getState()) !== changeCount) {
+      return undefined;
+    }
     const workflowSnapshot = {
       ...session.working,
       definition: serializedWorkflow.definition,
-    } as StandardApp;
+      connectionReferences: serializedWorkflow.connectionReferences ?? session.working?.connectionReferences,
+      notes: serializedWorkflow.notes ?? session.working?.notes,
+      parameters: serializedWorkflow.parameters ?? session.working?.parameters,
+    } as DesignerSessionWorkflow;
     return workflowSnapshot;
   }, [session.working]);
 
@@ -284,9 +358,17 @@ export const DesignerApp = () => {
 
       const requestId = ++transitionRequestRef.current;
       const sourceView = session.view;
-      let workflowToRestore: StandardApp | undefined;
+      const designerState = DesignerStore.getState();
+      const wasWorkflowDirty = Boolean(designerState.workflow?.isDirty);
+      let workflowToRestore: DesignerSessionWorkflow | undefined;
+      let codeResult: CodeViewValidationResult | undefined;
       try {
-        workflowToRestore = sourceView === DesignerViewType.Code ? await validateAndSaveCodeView() : await getDesignerWorkflowSnapshot();
+        if (sourceView === DesignerViewType.Code) {
+          codeResult = await validateAndSaveCodeView();
+          workflowToRestore = codeResult?.workflow;
+        } else {
+          workflowToRestore = await getDesignerWorkflowSnapshot();
+        }
       } catch (error) {
         console.error('Error preparing workflow for monitoring:', error);
         return;
@@ -295,6 +377,9 @@ export const DesignerApp = () => {
         return;
       }
 
+      monitoringDraftDirtyRef.current =
+        wasWorkflowDirty && (sourceView === DesignerViewType.Workflow || Boolean(codeResult?.ownsDefinition && !codeResult.saved));
+      setProviderWorkflow(workflowToRestore);
       sessionDispatch({ type: 'enterMonitoring', workflow: workflowToRestore, runId: nextRunId });
     },
     [getDesignerWorkflowSnapshot, isMonitoringView, session.view, validateAndSaveCodeView]
@@ -313,13 +398,14 @@ export const DesignerApp = () => {
     }
     if (isCodeView) {
       const requestId = ++transitionRequestRef.current;
-      const savedWorkflow = await validateAndSaveCodeView();
-      if (!savedWorkflow || requestId !== transitionRequestRef.current) {
+      const result = await validateAndSaveCodeView();
+      if (!result?.workflow || requestId !== transitionRequestRef.current) {
         return;
       }
-      sessionDispatch({ type: 'enterWorkflow', workflow: savedWorkflow });
+      sessionDispatch({ type: 'enterWorkflow', workflow: result.applyWorking ? result.workflow : undefined });
     }
     if (isMonitoringView) {
+      restoreWorkflowDirtyRef.current = monitoringDraftDirtyRef.current;
       sessionDispatch({ type: 'enterWorkflow' });
       setWorkflowDefinitionId(guid());
     }
@@ -333,12 +419,13 @@ export const DesignerApp = () => {
     if (isDesignerView) {
       const requestId = ++transitionRequestRef.current;
       const workflowSnapshot = await getDesignerWorkflowSnapshot();
-      if (requestId !== transitionRequestRef.current) {
+      if (!workflowSnapshot || requestId !== transitionRequestRef.current) {
         return;
       }
       sessionDispatch({ type: 'enterCode', workflow: workflowSnapshot });
     }
     if (isMonitoringView) {
+      restoreWorkflowDirtyRef.current = monitoringDraftDirtyRef.current;
       sessionDispatch({ type: 'enterCode', workflow: session.working });
       setWorkflowDefinitionId(guid());
     }
@@ -377,8 +464,9 @@ export const DesignerApp = () => {
           <BJSWorkflowProvider
             workflow={{
               definition: workflow.definition,
-              connectionReferences,
-              parameters: panelMetaData?.parametersData,
+              connectionReferences: workflow.connectionReferences ?? connectionReferences,
+              notes: workflow.notes,
+              parameters: workflow.parameters ?? panelMetaData?.parametersData,
               kind: workflow.kind,
             }}
             workflowId={workflowDefinitionId}

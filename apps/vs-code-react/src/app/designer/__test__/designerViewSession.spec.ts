@@ -36,6 +36,8 @@ describe('designerViewSessionReducer', () => {
     state = designerViewSessionReducer(state, { type: 'enterCode', workflow: codeDraft });
     expect(state.code?.seed).toEqual(codeDraft);
     expect(state.code?.baselineDefinition).toEqual(initial.definition);
+    expect(state.code?.ownsWorkingDraft).toBe(true);
+    expect(state.working).toEqual(codeDraft);
 
     state = designerViewSessionReducer(state, { type: 'hostRefresh', workflow: refreshed, updateWorking: false });
     expect(state.saved).toEqual(refreshed);
@@ -46,6 +48,7 @@ describe('designerViewSessionReducer', () => {
     expect(state.working).toEqual(savedCode);
     expect(state.code?.seed).toEqual(codeDraft);
     expect(state.code?.baselineDefinition).toEqual(savedCode.definition);
+    expect(state.code?.ownsWorkingDraft).toBe(false);
   });
 
   it('resets the mounted Code seed to the latest saved baseline on Discard', () => {
@@ -61,5 +64,6 @@ describe('designerViewSessionReducer', () => {
     expect(state.working).toEqual(refreshed);
     expect(state.code?.seed).toEqual(refreshed);
     expect(state.code?.baselineDefinition).toEqual(refreshed.definition);
+    expect(state.code?.ownsWorkingDraft).toBe(false);
   });
 });

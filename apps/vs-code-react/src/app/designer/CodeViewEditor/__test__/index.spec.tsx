@@ -75,4 +75,22 @@ describe('CodeViewEditor', () => {
     expect(ref.current?.getValue()).toBe(edited);
     expect(ref.current?.hasChanges()).toBe(false);
   });
+
+  it('only exposes definition and kind from a complete Designer session snapshot', () => {
+    const ref = createRef<CodeViewEditorRef>();
+    renderEditor(
+      {
+        definition: { actions: { Compose: {} } },
+        kind: 'stateful',
+        parameters: { draftParameter: { type: 'String' } },
+        notes: { note: { content: 'draft note' } },
+      },
+      ref
+    );
+
+    expect(JSON.parse(editorProps.value.value)).toEqual({
+      definition: { actions: { Compose: {} } },
+      kind: 'stateful',
+    });
+  });
 });

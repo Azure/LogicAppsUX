@@ -20,6 +20,7 @@ jobs:
 
     strategy:
       matrix:
+        # Run supported LTS Node versions (dropping EOL 20.x); check names are `build (22.x)` and `build (24.x)`.
         node-version: [22.x, 24.x]
 
     steps:
@@ -50,12 +51,13 @@ jobs:
               args: [--frozen-lockfile, --strict-peer-dependencies]
             
       # - run: npx nx affected --target=lint --parallel
-      - name: Check shared UI boundaries
+      - name: Check shared UI boundaries and workflow guards
         env:
           POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           node scripts/check-designer-ui-policy.js "$POLICY_BASE"
           node --test scripts/check-designer-ui-policy.test.js
+          node --test scripts/playwright-workflow.test.mjs
           pnpm exec eslint libs/designer-ui-v2/src
       - run: pnpm turbo run build --cache-dir=.turbo
       - run: pnpm turbo run test:lib --cache-dir=.turbo

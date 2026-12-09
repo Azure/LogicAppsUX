@@ -18,14 +18,15 @@ import { isOperationNameValid, isTriggerNode } from '../../../core/utils/graph';
 import { CommentMenuItem } from '../../menuItems/commentMenuItem';
 import { DeleteMenuItem } from '../../menuItems/deleteMenuItem';
 import { PinMenuItem } from '../../menuItems/pinMenuItem';
-import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { useChildWorkflowRunName } from './useChildWorkflowRunName';
 import { useRawInputsOutputs } from './useRawInputsOutputs';
 import { usePanelNodeData } from './usePanelNodeData';
 import { PanelLoopRunData } from './PanelLoopRunData';
 import type { CommonPanelProps, PageActionTelemetryData } from '@microsoft/designer-ui';
 import { PanelContainer, PanelScope } from '@microsoft/designer-ui';
 import { equals, getRecordEntry, HostService, isNullOrUndefined, SUBGRAPH_TYPES, WorkflowService } from '@microsoft/logic-apps-shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useIntl } from 'react-intl';
 
@@ -197,13 +198,10 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   // before ManifestOutputsBinder drops properties not in the operation manifest schema.
   const { data: rawInputsOutputs } = useRawInputsOutputs(selectedNode);
 
-  const runName = useMemo(() => {
-    return getChildRunNameFromOutputs(rawInputsOutputs?.outputs);
-  }, [rawInputsOutputs?.outputs]);
+  const isWorkflowNode = equals(nodeType, constants.NODE.TYPE.WORKFLOW);
+  const runName = useChildWorkflowRunName(selectedNode, rawInputsOutputs, isWorkflowNode && !collapsed);
 
-  const canShowLogicAppRun = useMemo(() => {
-    return equals(nodeType, constants.NODE.TYPE.WORKFLOW) && !!runName && !!HostService() && !!HostService()?.openMonitorView;
-  }, [nodeType, runName]);
+  const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(rawInputsOutputs?.inputs);

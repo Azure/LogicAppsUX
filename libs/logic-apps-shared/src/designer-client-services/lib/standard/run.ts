@@ -181,9 +181,41 @@ export class StandardRunService implements IRunService {
    * @returns {Promise<Runs>} Workflow runs.
    */
   async getRuns(filters?: RunFilterOptions): Promise<Runs> {
-    const { apiVersion, baseUrl, workflowName, httpClient } = this.options;
+    return this.listWorkflowRuns(this.options.workflowName, this.buildFilterString(filters));
+  }
 
-    const filterString = this.buildFilterString(filters);
+  /**
+   * Finds the run of a child workflow invoked by a parent Workflow action that has not yet
+   * written its outputs (for example, while the child is still running).
+   * The child run inherits the parent's client tracking ID, so runs are matched on it.
+   * @param {string} workflowName - The child workflow name.
+   * @param {string} clientTrackingId - The parent action's client tracking ID.
+   * @param {string} startTimeFrom - Optional lower bound for the child run start time.
+   * @returns {Promise<Run | undefined>} The child run when exactly one run matches; otherwise undefined.
+   */
+  async findChildWorkflowRun(workflowName: string, clientTrackingId: string, startTimeFrom?: string): Promise<Run | undefined> {
+    const childWorkflowName = workflowName.split('/').filter(Boolean).pop();
+    if (!childWorkflowName || !clientTrackingId) {
+      return undefined;
+    }
+
+    const filterString = `ClientTrackingId eq '${clientTrackingId.replace(/'/g, "''")}'`;
+    const { runs, nextLink } = await this.listWorkflowRuns(encodeURIComponent(childWorkflowName), filterString);
+    if (nextLink) {
+      return undefined;
+    }
+
+    const minStartTime = startTimeFrom ? Date.parse(startTimeFrom) : Number.NaN;
+    const candidates = (runs ?? []).filter(
+      (run) => Number.isNaN(minStartTime) || Date.parse(run.properties?.startTime ?? '') >= minStartTime
+    );
+    // Several candidates (loops, parallel calls, shared tracking IDs) cannot be attributed safely.
+    return candidates.length === 1 ? candidates[0] : undefined;
+  }
+
+  private async listWorkflowRuns(workflowName: string, filterString: string): Promise<Runs> {
+    const { apiVersion, baseUrl, httpClient } = this.options;
+
     const filterParam = filterString ? `&$filter=${encodeURIComponent(filterString)}` : '';
     const uri = `${baseUrl}/workflows/${workflowName}/runs?api-version=${apiVersion}${filterParam}`;
     try {

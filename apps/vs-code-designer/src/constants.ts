@@ -230,6 +230,7 @@ export type extensionEvent = (typeof extensionEvent)[keyof typeof extensionEvent
 export const extensionContext = {
   hasProject: 'azureLogicAppsStandard.hasProject',
   isCodeful: 'azureLogicAppsStandard.isCodeful',
+  codefulLogicAppFolders: 'azureLogicAppsStandard.codefulLogicAppFolders',
   customCodeFunctionsFolders: 'azureLogicAppsStandard.customCode.functionsFolders',
   customCodeEligibleLogicAppFolders: 'azureLogicAppsStandard.customCode.eligibleLogicAppFolders',
   dataMapSupportedDataMapDefinitionFileExts: 'azureLogicAppsStandard.dataMap.supportedDataMapDefinitionFileExts',
