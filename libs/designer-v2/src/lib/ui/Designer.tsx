@@ -21,6 +21,7 @@ import DeleteModal from './common/DeleteModal/DeleteModal';
 import { MultiSelectDeleteModal } from './common/DeleteModal/MultiSelectDeleteModal';
 import { DesignerDialog } from './DesignerDialog';
 import { PanelRoot } from './panel/panelRoot';
+import { tokens } from '@fluentui/react-components';
 import { css, setLayerHostSelector } from '@fluentui/react';
 import { mergeClasses, PanelLocation, MultiTriggerUnsupportedMessage } from '@microsoft/designer-ui';
 import type { CustomPanelLocation } from '@microsoft/designer-ui';
@@ -275,7 +276,7 @@ export const Designer = (props: DesignerProps) => {
                   <Background bgColor={designerUiTokens.canvasBackground} />
                 ) : (
                   <Background
-                    bgColor={isReadOnly ? '#80808010' : undefined}
+                    bgColor={isDarkMode ? (isReadOnly ? '#80808010' : undefined) : tokens.colorNeutralBackground2}
                     color={isReadOnly ? '#00000000' : '#80808080'}
                     size={2}
                     // gap={[19.9, 20.3333]} // I don't know why, but it renders not exact by default

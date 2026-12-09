@@ -16,7 +16,7 @@ import {
   revertCompareWorkflowParameter,
 } from '../compareRevert';
 import { serializeWorkflow } from '../serializer';
-import compareReducer, { setCompareState } from '../../../state/compare/compareSlice';
+import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
 import workflowReducer from '../../../state/workflow/workflowSlice';
 import { initializeGraphState } from '../../../parsers/ParseReduxAction';
 import operationsReducer, {
@@ -406,11 +406,14 @@ describe('compareRevert & Draft-only serialization', () => {
         Step_Legacy: ['Succeeded'],
       });
       expect(store.getState().compare.revertVersion).toBeGreaterThan(0);
+      // Restoring a removed ghost node should not push a misleading undo snapshot
+      expect(store.getState().undoRedo.past).toHaveLength(0);
     });
 
-    it('reverts a modified node runAfter back to live baseline predecessors', async () => {
+    it('reverts a modified node runAfter back to live baseline predecessors and saves an undo snapshot', async () => {
       const store = buildTestStore(draftWorkflow, prodWorkflow);
       expect(store.getState().compare.nodes.Step_End.status).toBe('modified');
+      expect(store.getState().undoRedo.past).toHaveLength(0);
 
       // Because Step_Legacy is still removed, resolving baseline runAfter walks up to Step_A: ['Succeeded']
       await store.dispatch(revertCompareRunAfter({ nodeId: 'Step_End' }) as any);
@@ -418,6 +421,20 @@ describe('compareRevert & Draft-only serialization', () => {
         Step_A: ['Succeeded'],
       });
       expect(store.getState().compare.revertVersion).toBeGreaterThan(0);
+      expect(store.getState().undoRedo.past).toHaveLength(1);
+    });
+
+    it('discards stale in-flight recomputeCompareDiff results if compare view exits mid-flight', async () => {
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      expect(store.getState().compare.isCompareView).toBe(true);
+
+      const inFlight = store.dispatch(recomputeCompareDiff() as any);
+      // Exit compare view before serializeWorkflow resolves
+      store.dispatch(clearCompareState());
+      await inFlight;
+
+      expect(store.getState().compare.isCompareView).toBe(false);
+      expect(store.getState().compare.nodes).toEqual({});
     });
   });
 

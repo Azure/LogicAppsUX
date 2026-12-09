@@ -4,7 +4,7 @@ import { WorkflowparameterField } from './workflowparametersField';
 import { useWorkflowParameterStyles } from './styles';
 import { Badge, Button, mergeClasses, Tooltip } from '@fluentui/react-components';
 import {
-  AddFilled,
+  Add12Filled,
   ArrowUndo16Regular,
   bundleIcon,
   ChevronRight24Regular,
@@ -14,7 +14,7 @@ import {
   Delete24Filled,
   Delete24Regular,
   EditFilled,
-  SubtractFilled,
+  Subtract12Filled,
 } from '@fluentui/react-icons';
 import { RUN_AFTER_COLORS } from '@microsoft/logic-apps-shared';
 import { useEffect, useState } from 'react';
@@ -150,7 +150,7 @@ export function WorkflowParameter({
           appearance="tint"
           color="success"
           size="large"
-          icon={<AddFilled fontSize={13} />}
+          icon={<Add12Filled style={{ width: 13, height: 13 }} />}
           data-testid={`workflow-parameter-compare-badge-${definition.id}`}
           data-compare-status="added"
         >
@@ -187,7 +187,7 @@ export function WorkflowParameter({
         appearance="tint"
         color="danger"
         size="large"
-        icon={<SubtractFilled fontSize={13} />}
+        icon={<Subtract12Filled style={{ width: 13, height: 13 }} />}
         data-testid={`workflow-parameter-compare-badge-${definition.id}`}
         data-compare-status="removed"
       >

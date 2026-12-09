@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useIntl } from 'react-intl';
-import { mergeClasses, Tooltip } from '@fluentui/react-components';
-import { AddFilled, EditFilled, SubtractFilled } from '@fluentui/react-icons';
+import { Badge, mergeClasses, Tooltip } from '@fluentui/react-components';
+import { Add12Filled, EditFilled, Subtract12Filled } from '@fluentui/react-icons';
 import { useCompareLabels } from '../../../../core/state/compare';
 import type { CompareStatus } from '../../../../core/utils/compare';
 import { useCardStyles } from './card.styles';
@@ -16,12 +16,60 @@ export interface CompareStatusIconProps {
 export const CompareStatusIcon: React.FC<CompareStatusIconProps> = ({ status, size = 12 }) => {
   switch (status) {
     case 'added':
-      return <AddFilled fontSize={size} aria-hidden="true" data-compare-icon="add" />;
+      return <Add12Filled style={{ width: size, height: size }} aria-hidden="true" data-compare-icon="add" />;
     case 'modified':
       return <EditFilled fontSize={size} aria-hidden="true" data-compare-icon="edit" />;
     case 'removed':
-      return <SubtractFilled fontSize={size} aria-hidden="true" data-compare-icon="subtract" />;
+      return <Subtract12Filled style={{ width: size, height: size }} aria-hidden="true" data-compare-icon="subtract" />;
   }
+};
+
+export interface CompareStatusBadgeProps {
+  status: ActiveCompareStatus;
+  style?: React.CSSProperties;
+}
+
+export const CompareStatusBadge: React.FC<CompareStatusBadgeProps> = ({ status, style }) => {
+  const intl = useIntl();
+
+  const label = React.useMemo(() => {
+    switch (status) {
+      case 'added':
+        return intl.formatMessage({
+          defaultMessage: 'Added',
+          id: 'mzarvn',
+          description: 'Panel header badge label for an added node in compare view',
+        });
+      case 'modified':
+        return intl.formatMessage({
+          defaultMessage: 'Modified',
+          id: 'jPbqRg',
+          description: 'Panel header badge label for a modified node in compare view',
+        });
+      case 'removed':
+        return intl.formatMessage({
+          defaultMessage: 'Removed',
+          id: 'eGt//I',
+          description: 'Panel header badge label for a removed node in compare view',
+        });
+    }
+  }, [intl, status]);
+
+  const color = status === 'added' ? 'success' : status === 'modified' ? 'brand' : 'danger';
+
+  return (
+    <Badge
+      appearance="tint"
+      color={color}
+      size="large"
+      icon={<CompareStatusIcon status={status} size={13} />}
+      style={{ flexShrink: 0, ...style }}
+      data-automation-id="msla-panel-header-compare-badge"
+      data-compare-status={status}
+    >
+      {label}
+    </Badge>
+  );
 };
 
 export interface CardCompareStatusBadgeProps {

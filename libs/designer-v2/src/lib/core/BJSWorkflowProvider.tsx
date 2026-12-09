@@ -60,6 +60,97 @@ export interface BJSWorkflowProviderProps {
   externallyAppliedWorkflow?: Workflow;
 }
 
+const CompareEditWatcher: React.FC = () => {
+  const dispatch = useDispatch<AppDispatch>();
+  const workflowChangeCount = useSelector((state: RootState) => state.workflow.changeCount);
+  const workflowOperations = useSelector((state: RootState) => state.workflow.operations);
+  const workflowIdReplacements = useSelector((state: RootState) => state.workflow.idReplacements);
+  const operationsInputParameters = useSelector((state: RootState) => state.operations.inputParameters);
+  const operationsSettings = useSelector((state: RootState) => state.operations.settings);
+  const operationsStaticResults = useSelector((state: RootState) => state.operations.staticResults);
+  const workflowParametersChangeCount = useSelector((state: RootState) => state.workflowParameters.changeCount);
+  const notesState = useSelector((state: RootState) => state.notes.notes);
+  const connectionsMapping = useSelector((state: RootState) => state.connections.connectionsMapping);
+  const connectionReferences = useSelector((state: RootState) => state.connections.connectionReferences);
+  const customCodeFiles = useSelector((state: RootState) => state.customCode.files);
+  const lastSnapshotRef = useRef<{
+    workflowChangeCount: number;
+    workflowOperations: RootState['workflow']['operations'];
+    workflowIdReplacements: RootState['workflow']['idReplacements'];
+    operationsInputParameters: RootState['operations']['inputParameters'];
+    operationsSettings: RootState['operations']['settings'];
+    operationsStaticResults: RootState['operations']['staticResults'];
+    workflowParametersChangeCount: number;
+    notesState: RootState['notes']['notes'];
+    connectionsMapping: RootState['connections']['connectionsMapping'];
+    connectionReferences: RootState['connections']['connectionReferences'];
+    customCodeFiles: RootState['customCode']['files'];
+  } | null>(null);
+
+  useEffect(() => {
+    const currentSnapshot = {
+      workflowChangeCount,
+      workflowOperations,
+      workflowIdReplacements,
+      operationsInputParameters,
+      operationsSettings,
+      operationsStaticResults,
+      workflowParametersChangeCount,
+      notesState,
+      connectionsMapping,
+      connectionReferences,
+      customCodeFiles,
+    };
+
+    if (!lastSnapshotRef.current) {
+      lastSnapshotRef.current = currentSnapshot;
+      return;
+    }
+
+    const prev = lastSnapshotRef.current;
+    const hasChanged =
+      prev.workflowChangeCount !== currentSnapshot.workflowChangeCount ||
+      prev.workflowOperations !== currentSnapshot.workflowOperations ||
+      prev.workflowIdReplacements !== currentSnapshot.workflowIdReplacements ||
+      prev.operationsInputParameters !== currentSnapshot.operationsInputParameters ||
+      prev.operationsSettings !== currentSnapshot.operationsSettings ||
+      prev.operationsStaticResults !== currentSnapshot.operationsStaticResults ||
+      prev.workflowParametersChangeCount !== currentSnapshot.workflowParametersChangeCount ||
+      prev.notesState !== currentSnapshot.notesState ||
+      prev.connectionsMapping !== currentSnapshot.connectionsMapping ||
+      prev.connectionReferences !== currentSnapshot.connectionReferences ||
+      prev.customCodeFiles !== currentSnapshot.customCodeFiles;
+
+    if (!hasChanged) {
+      return;
+    }
+
+    lastSnapshotRef.current = currentSnapshot;
+    const timer = window.setTimeout(() => {
+      dispatch(recomputeCompareDiff());
+    }, 100);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    dispatch,
+    workflowChangeCount,
+    workflowOperations,
+    workflowIdReplacements,
+    operationsInputParameters,
+    operationsSettings,
+    operationsStaticResults,
+    workflowParametersChangeCount,
+    notesState,
+    connectionsMapping,
+    connectionReferences,
+    customCodeFiles,
+  ]);
+
+  return null;
+};
+
 const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   workflowId,
   workflow,
@@ -199,98 +290,6 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
 
   const isCompareEditable = useIsCompareEditable();
   const nodesInitialized = useNodesInitialized();
-  const workflowChangeCount = useSelector((state: RootState) => state.workflow.changeCount);
-  const workflowOperations = useSelector((state: RootState) => state.workflow.operations);
-  const workflowIdReplacements = useSelector((state: RootState) => state.workflow.idReplacements);
-  const operationsInputParameters = useSelector((state: RootState) => state.operations.inputParameters);
-  const operationsSettings = useSelector((state: RootState) => state.operations.settings);
-  const operationsStaticResults = useSelector((state: RootState) => state.operations.staticResults);
-  const workflowParametersChangeCount = useSelector((state: RootState) => state.workflowParameters.changeCount);
-  const notesState = useSelector((state: RootState) => state.notes.notes);
-  const connectionsMapping = useSelector((state: RootState) => state.connections.connectionsMapping);
-  const connectionReferences = useSelector((state: RootState) => state.connections.connectionReferences);
-  const customCodeFiles = useSelector((state: RootState) => state.customCode.files);
-  const lastCompareEditSnapshotRef = useRef<{
-    workflowChangeCount: number;
-    workflowOperations: RootState['workflow']['operations'];
-    workflowIdReplacements: RootState['workflow']['idReplacements'];
-    operationsInputParameters: RootState['operations']['inputParameters'];
-    operationsSettings: RootState['operations']['settings'];
-    operationsStaticResults: RootState['operations']['staticResults'];
-    workflowParametersChangeCount: number;
-    notesState: RootState['notes']['notes'];
-    connectionsMapping: RootState['connections']['connectionsMapping'];
-    connectionReferences: RootState['connections']['connectionReferences'];
-    customCodeFiles: RootState['customCode']['files'];
-  } | null>(null);
-
-  useEffect(() => {
-    if (!isCompareEditable || !nodesInitialized) {
-      lastCompareEditSnapshotRef.current = null;
-      return;
-    }
-
-    const currentSnapshot = {
-      workflowChangeCount,
-      workflowOperations,
-      workflowIdReplacements,
-      operationsInputParameters,
-      operationsSettings,
-      operationsStaticResults,
-      workflowParametersChangeCount,
-      notesState,
-      connectionsMapping,
-      connectionReferences,
-      customCodeFiles,
-    };
-
-    if (!lastCompareEditSnapshotRef.current) {
-      lastCompareEditSnapshotRef.current = currentSnapshot;
-      return;
-    }
-
-    const prev = lastCompareEditSnapshotRef.current;
-    const hasChanged =
-      prev.workflowChangeCount !== currentSnapshot.workflowChangeCount ||
-      prev.workflowOperations !== currentSnapshot.workflowOperations ||
-      prev.workflowIdReplacements !== currentSnapshot.workflowIdReplacements ||
-      prev.operationsInputParameters !== currentSnapshot.operationsInputParameters ||
-      prev.operationsSettings !== currentSnapshot.operationsSettings ||
-      prev.operationsStaticResults !== currentSnapshot.operationsStaticResults ||
-      prev.workflowParametersChangeCount !== currentSnapshot.workflowParametersChangeCount ||
-      prev.notesState !== currentSnapshot.notesState ||
-      prev.connectionsMapping !== currentSnapshot.connectionsMapping ||
-      prev.connectionReferences !== currentSnapshot.connectionReferences ||
-      prev.customCodeFiles !== currentSnapshot.customCodeFiles;
-
-    if (!hasChanged) {
-      return;
-    }
-
-    lastCompareEditSnapshotRef.current = currentSnapshot;
-    const timer = window.setTimeout(() => {
-      dispatch(recomputeCompareDiff());
-    }, 100);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [
-    dispatch,
-    isCompareEditable,
-    nodesInitialized,
-    workflowChangeCount,
-    workflowOperations,
-    workflowIdReplacements,
-    operationsInputParameters,
-    operationsSettings,
-    operationsStaticResults,
-    workflowParametersChangeCount,
-    notesState,
-    connectionsMapping,
-    connectionReferences,
-    customCodeFiles,
-  ]);
 
   // Store app settings in query to access outside of functional components
   useQuery({
@@ -301,7 +300,12 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
     },
   });
 
-  return <MultiTriggerContext.Provider value={isUnsupportedMultipleTriggers}>{children}</MultiTriggerContext.Provider>;
+  return (
+    <MultiTriggerContext.Provider value={isUnsupportedMultipleTriggers}>
+      {isCompareEditable && nodesInitialized ? <CompareEditWatcher /> : null}
+      {children}
+    </MultiTriggerContext.Provider>
+  );
 };
 
 export const BJSWorkflowProvider: React.FC<BJSWorkflowProviderProps> = (props) => {

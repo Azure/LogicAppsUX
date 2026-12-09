@@ -1,5 +1,6 @@
 import type { Workflow, WorkflowParameter } from '../../../common/models/workflow';
 import type { WorkflowNode } from '../../parsers/models/workflowNode';
+import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import { buildConnectionReferencesFromConnectionsParameter, initializeGraphState } from '../../parsers/ParseReduxAction';
 import {
@@ -16,12 +17,22 @@ import type { WorkflowKind } from '../../state/workflow/workflowInterfaces';
 import { replaceOperationDefinition, setIsWorkflowDirty } from '../../state/workflow/workflowSlice';
 import { replaceParameter, type WorkflowParameterDefinition } from '../../state/workflowparameters/workflowparametersSlice';
 import type { AppDispatch, RootState } from '../../store';
-import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../utils/compare';
+import {
+  diffNonWorkflowData,
+  getRemovedCompareNodeIds,
+  isConnectionReferenceRemovedInCompare,
+  isNodeRemovedInCompare,
+  isNoteRemovedInCompare,
+  isWorkflowParameterRemovedInCompare,
+  mergeDeserializedWorkflows,
+  SCOPE_CHILD_KEYS,
+} from '../../utils/compare';
 import { getCustomCodeFilesWithData } from '../../utils/parameters/helper';
 import { deleteGraphNode, deleteOperation, deleteWorkflowParameter } from './delete';
 import { updateAllUpstreamNodes } from './initialize';
 import { deserializeCompareBaselineMetadata } from './operationdeserializer';
 import { getWorkflowParameters, serializeOperation, serializeWorkflow } from './serializer';
+import { storeStateToUndoRedoHistory } from './undoRedo';
 import { updateNodeFromCodeView } from './updateNodeFromCodeView';
 import {
   clone,
@@ -177,49 +188,45 @@ const collectSubtreeNodeIds = (node: WorkflowNode | undefined, acc: string[] = [
   return acc;
 };
 
+const baselineDeserializedCache = new WeakMap<LogicAppsV2.WorkflowDefinition, { kind?: string; deserialized: DeserializedWorkflow }>();
+
+const getCachedDeserializedBaseline = (definition: LogicAppsV2.WorkflowDefinition, kind?: string): DeserializedWorkflow => {
+  const cached = baselineDeserializedCache.get(definition);
+  if (cached && cached.kind === kind) {
+    return cached.deserialized;
+  }
+  const deserialized = BJSDeserialize(definition, null, false, kind);
+  baselineDeserializedCache.set(definition, { kind, deserialized });
+  return deserialized;
+};
+
+let latestRecomputeSeq = 0;
+
 const extractLiveDraftNonWorkflowData = (rootState: RootState) => {
   const compare = rootState.compare;
-  const removedNoteIds = new Set(
-    Object.entries(compare.notes)
-      .filter(([, data]) => data.status === 'removed')
-      .map(([id]) => id)
-  );
-  const removedParamKeys = new Set(
-    Object.entries(compare.workflowParameters)
-      .filter(([, data]) => data.status === 'removed')
-      .map(([key]) => key)
-  );
-  const removedConnKeys = new Set(
-    Object.entries(compare.connectionReferences)
-      .filter(([, data]) => data.status === 'removed')
-      .map(([key]) => key)
-  );
-  const removedNodeIds = new Set(
-    Object.entries(compare.nodes)
-      .filter(([, data]) => data.status === 'removed')
-      .map(([id]) => id)
-  );
-
   const liveMappedConnKeys = new Set<string>();
   for (const [nodeId, mapping] of Object.entries(rootState.connections.connectionsMapping ?? {})) {
-    if (!removedNodeIds.has(nodeId) && typeof mapping === 'string' && mapping) {
+    if (!isNodeRemovedInCompare(compare, nodeId) && typeof mapping === 'string' && mapping) {
       liveMappedConnKeys.add(mapping);
     }
   }
 
-  const draftNotes = filterRecord(rootState.notes.notes, (id, note) => !removedNoteIds.has(id) && !isNullOrEmpty(note?.content));
+  const draftNotes = filterRecord(
+    rootState.notes.notes,
+    (id, note) => !isNoteRemovedInCompare(compare, id) && !isNullOrEmpty(note?.content)
+  );
 
   const draftParameters =
     getWorkflowParameters(
       filterRecord(
         rootState.workflowParameters.definitions,
-        (key, def) => key !== '' && !removedParamKeys.has(key) && (!def?.name || !removedParamKeys.has(def.name))
+        (key, def) => key !== '' && !isWorkflowParameterRemovedInCompare(compare, key, def?.name)
       )
     ) ?? {};
 
   const draftConnectionReferences = filterRecord(
     rootState.connections.connectionReferences,
-    (key) => !removedConnKeys.has(key) || liveMappedConnKeys.has(key)
+    (key) => !isConnectionReferenceRemovedInCompare(compare, key) || liveMappedConnKeys.has(key)
   );
 
   return { draftNotes, draftParameters, draftConnectionReferences };
@@ -244,17 +251,26 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
     return;
   }
 
+  const seq = ++latestRecomputeSeq;
   const baselineWorkflow = compare.baselineWorkflow;
+  const isStale = (state: RootState) =>
+    seq !== latestRecomputeSeq || !state.compare?.isCompareView || state.compare.baselineWorkflow !== baselineWorkflow;
+
   const currentDraft = await serializeWorkflow(rootState, {
     skipValidation: true,
     ignoreNonCriticalErrors: true,
   });
 
+  const postSerializeState = getState() as RootState;
+  if (isStale(postSerializeState)) {
+    return;
+  }
+
   const draftDeserialized = BJSDeserialize(currentDraft.definition, null, false, currentDraft.kind);
-  const prodDeserialized = BJSDeserialize(baselineWorkflow.definition, null, false, baselineWorkflow.kind ?? currentDraft.kind);
+  const prodDeserialized = getCachedDeserializedBaseline(baselineWorkflow.definition, baselineWorkflow.kind ?? currentDraft.kind);
   const { diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
 
-  const { draftNotes, draftParameters, draftConnectionReferences } = extractLiveDraftNonWorkflowData(rootState);
+  const { draftNotes, draftParameters, draftConnectionReferences } = extractLiveDraftNonWorkflowData(postSerializeState);
   const prodConnectionReferences = getBaselineConnectionReferences(baselineWorkflow);
 
   const nonWorkflowDiff = diffNonWorkflowData({
@@ -268,9 +284,8 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
 
   // Check if the user manually deleted a baseline node from the draft canvas — if so, it's now
   // missing from `workflow.operations` and we need to re-merge so it appears as a Removed ghost node.
-  const latestState = getState() as RootState;
   const hasMissingRemovedNode = Object.values(diff.nodes).some(
-    (node) => node.status === 'removed' && !getRecordEntry(latestState.workflow.operations, node.nodeId)
+    (node) => node.status === 'removed' && !getRecordEntry(postSerializeState.workflow.operations, node.nodeId)
   );
 
   if (hasMissingRemovedNode) {
@@ -285,17 +300,19 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
         workflowDefinition: mergedDraftForReload,
         runInstance: null,
         compareWorkflow: baselineWorkflow,
-        compareLabels: latestState.compare.labels,
+        compareLabels: postSerializeState.compare.labels,
       })
     );
-    dispatch(setIsWorkflowDirty(true));
+    if (!isStale(getState() as RootState)) {
+      dispatch(setIsWorkflowDirty(true));
+    }
     return;
   }
 
   // Lazily hydrate baseline input parameters / settings for any node that transitioned into
   // 'modified' without pre-populated baseline metadata (e.g. originally unchanged nodes whose
   // baseline wasn't captured during initialization).
-  const latestCompare = latestState.compare;
+  const latestCompare = postSerializeState.compare;
   const missingBaselineNodeIds = new Set<string>();
   for (const nodeDiff of Object.values(diff.nodes)) {
     if (nodeDiff.status !== 'modified') {
@@ -316,10 +333,10 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
 
   if (missingBaselineNodeIds.size > 0) {
     try {
-      const customCodeWithData = getCustomCodeFilesWithData(latestState.customCode);
+      const customCodeWithData = getCustomCodeFilesWithData(postSerializeState.customCode);
       const baselineRefs = {
         ...prodConnectionReferences,
-        ...latestState.connections.connectionReferences,
+        ...postSerializeState.connections.connectionReferences,
       };
       const hydratedBaseline = await deserializeCompareBaselineMetadata(
         prodDeserialized,
@@ -327,14 +344,21 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
         baselineRefs,
         baselineWorkflow.parameters ?? {},
         customCodeWithData,
-        (baselineWorkflow.kind as WorkflowKind) ?? latestState.workflow.workflowKind
+        (baselineWorkflow.kind as WorkflowKind) ?? postSerializeState.workflow.workflowKind
       );
+      if (isStale(getState() as RootState)) {
+        return;
+      }
       if (Object.keys(hydratedBaseline.beforeInputParameters).length > 0 || Object.keys(hydratedBaseline.beforeSettings).length > 0) {
         dispatch(mergeCompareBaselineData(hydratedBaseline));
       }
     } catch {
       // Best-effort lazy baseline hydration; still publish the updated diff below.
     }
+  }
+
+  if (isStale(getState() as RootState)) {
+    return;
   }
 
   dispatch(updateCompareDiff({ diff, nonWorkflowDiff }));
@@ -390,6 +414,7 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
   const baselineWorkflow = compare.baselineWorkflow;
 
   if (nodeCompare.status === 'added') {
+    await dispatch(storeStateToUndoRedoHistory({ type: revertCompareNode.pending.type }));
     const workflowNode = getWorkflowNodeFromGraphState(rootState.workflow, nodeId);
     const isTrigger = getRecordEntry(rootState.workflow.nodesMetadata, nodeId)?.isTrigger ?? false;
     if (workflowNode && (workflowNode.type === WORKFLOW_NODE_TYPES.GRAPH_NODE || workflowNode.type === WORKFLOW_NODE_TYPES.SUBGRAPH_NODE)) {
@@ -408,19 +433,19 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
       return;
     }
 
+    await dispatch(storeStateToUndoRedoHistory({ type: revertCompareNode.pending.type }));
     const baselineOp = clone(found.operation) as any;
 
     // For scopes/composite actions, preserve live draft child operations while reverting
     // the scope's own properties (expression, foreach, limit, settings, description, runAfter).
-    const childKeys = ['actions', 'else', 'cases', 'default', 'tools'];
-    const hasScopeChildren = childKeys.some((key) => key in baselineOp);
+    const hasScopeChildren = SCOPE_CHILD_KEYS.some((key) => key in baselineOp);
     if (hasScopeChildren) {
       const currentSerialized = (await serializeOperation(rootState, nodeId, {
         skipValidation: true,
         ignoreNonCriticalErrors: true,
       })) as any;
       if (currentSerialized) {
-        for (const key of childKeys) {
+        for (const key of SCOPE_CHILD_KEYS) {
           if (key in currentSerialized) {
             baselineOp[key] = currentSerialized[key];
           } else {
@@ -431,11 +456,7 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
     }
 
     if (!found.isTrigger && 'runAfter' in baselineOp) {
-      const removedNodeIds = new Set(
-        Object.entries(compare.nodes)
-          .filter(([, data]) => data.status === 'removed')
-          .map(([id]) => id)
-      );
+      const removedNodeIds = getRemovedCompareNodeIds(compare);
       const liveNodeIds = new Set(Object.keys(rootState.workflow.operations).filter((id) => !removedNodeIds.has(id)));
       baselineOp.runAfter = resolveLiveRunAfter(baselineOp.runAfter, found.siblingActions, removedNodeIds, liveNodeIds);
     }
@@ -455,12 +476,11 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
       return;
     }
 
+    // Removed-node ghost status lives in the compare slice outside undo history, so skip
+    // pushing a snapshot that Ctrl+Z would not be able to roll back cleanly.
     const workflowNode = getWorkflowNodeFromGraphState(rootState.workflow, nodeId);
     const subtreeIds = workflowNode ? collectSubtreeNodeIds(workflowNode) : [nodeId];
-    const removedSubtreeIds = subtreeIds.filter((id) => {
-      const data = compare.nodes[id] ?? compare.nodes[removeIdTag(id)];
-      return data?.status === 'removed';
-    });
+    const removedSubtreeIds = subtreeIds.filter((id) => isNodeRemovedInCompare(compare, id));
     const restoredIds = removedSubtreeIds.length > 0 ? removedSubtreeIds : [nodeId];
 
     // Restore connection references for every restored node
@@ -473,11 +493,7 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
     dispatch(restoreCompareRemovedNodes(restoredIds));
 
     const afterRestoreState = getState() as RootState;
-    const stillRemovedNodeIds = new Set(
-      Object.entries(afterRestoreState.compare.nodes)
-        .filter(([, data]) => data.status === 'removed')
-        .map(([id]) => id)
-    );
+    const stillRemovedNodeIds = getRemovedCompareNodeIds(afterRestoreState.compare);
     const liveNodeIds = new Set(Object.keys(afterRestoreState.workflow.operations).filter((id) => !stillRemovedNodeIds.has(id)));
 
     // Update the restored node's own runAfter so it points cleanly to live draft predecessors
@@ -564,11 +580,9 @@ export const revertCompareRunAfter = createAsyncThunk(
       return;
     }
 
-    const removedNodeIds = new Set(
-      Object.entries(compare.nodes)
-        .filter(([, data]) => data.status === 'removed')
-        .map(([id]) => id)
-    );
+    await dispatch(storeStateToUndoRedoHistory({ type: revertCompareRunAfter.pending.type }));
+
+    const removedNodeIds = getRemovedCompareNodeIds(compare);
     const liveNodeIds = new Set(Object.keys(rootState.workflow.operations).filter((id) => !removedNodeIds.has(id)));
     const resolvedRunAfter = resolveLiveRunAfter(
       (found.operation as LogicAppsV2.ActionDefinition).runAfter,
@@ -624,6 +638,7 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
     }
 
     if (compareData.status === 'added') {
+      await dispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
       await dispatch(deleteWorkflowParameter(parameterId));
       await dispatch(recomputeCompareDiff());
       return;
@@ -635,7 +650,10 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
     }
 
     if (compareData.status === 'removed') {
+      // Removed-parameter ghost status lives in the compare slice outside undo history.
       dispatch(restoreCompareRemovedWorkflowParameter(paramName));
+    } else {
+      await dispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
     }
 
     const nextDefinition: WorkflowParameterDefinition =

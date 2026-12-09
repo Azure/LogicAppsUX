@@ -52,7 +52,8 @@ const EdgeContent = (props: EdgeContentProps) => (
         left: props.x + (props.sharedPresentation ? (edgeContentWidth - nodeMetrics.edgeControl.hitTargetSize) / 2 : 0),
         top: props.y - (props.sharedPresentation ? (nodeMetrics.edgeControl.hitTargetSize - edgeContentHeight) / 2 : 0),
         pointerEvents: 'all',
-        zIndex: 100,
+        // Stay above React Flow's elevated edges (1000 + nesting depth) when a connected nested node is selected.
+        zIndex: 1100,
       }}
     >
       <DropZone

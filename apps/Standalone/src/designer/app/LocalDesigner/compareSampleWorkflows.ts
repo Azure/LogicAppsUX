@@ -137,35 +137,6 @@ export const compareProdWorkflow: Workflow = {
       description: 'Target deployment environment',
     },
   },
-  notes: {
-    'note-approval-policy': {
-      color: '#FFFBCC',
-      content: '**Approval Policy**\nOrders over **$100** require Manager review.',
-      metadata: {
-        position: { x: 680, y: 20 },
-        width: 250,
-        height: 185,
-      },
-    },
-    'note-legacy-validation': {
-      color: '#FFCCCC',
-      content: '**Legacy v1 Validation**\nValidates incoming v1 schema fields before routing.',
-      metadata: {
-        position: { x: 680, y: 320 },
-        width: 250,
-        height: 135,
-      },
-    },
-    'note-sla': {
-      color: '#FFFBCC',
-      content: '**SLA Target**\nRespond to HTTP callers within 2 seconds.',
-      metadata: {
-        position: { x: 680, y: 640 },
-        width: 250,
-        height: 120,
-      },
-    },
-  },
   kind: 'Stateful',
 };
 
@@ -322,35 +293,6 @@ export const compareDraftWorkflow: Workflow = {
       type: 'String',
       value: 'production',
       description: 'Target deployment environment',
-    },
-  },
-  notes: {
-    'note-approval-policy': {
-      color: '#CCE5FF',
-      content: '**Approval Policy (v2)**\nOrders of **$250+** now require Director review after VIP discount.',
-      metadata: {
-        position: { x: 680, y: 20 },
-        width: 250,
-        height: 185,
-      },
-    },
-    'note-vip-discount': {
-      color: '#CCFFCC',
-      content: '**VIP Discount**\nApplies a 15% discount to qualifying orders before approval.',
-      metadata: {
-        position: { x: 680, y: 480 },
-        width: 250,
-        height: 135,
-      },
-    },
-    'note-sla': {
-      color: '#FFFBCC',
-      content: '**SLA Target**\nRespond to HTTP callers within 2 seconds.',
-      metadata: {
-        position: { x: 680, y: 640 },
-        width: 250,
-        height: 120,
-      },
     },
   },
   kind: 'Stateful',

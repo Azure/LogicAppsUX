@@ -155,7 +155,6 @@ describe('CodeViewTab', () => {
       status: 'modified',
       before,
       after,
-      propertyDiffs: [],
     });
 
     renderTab();
@@ -177,7 +176,6 @@ describe('CodeViewTab', () => {
       nodeId: 'Compose',
       status: 'added',
       after: added,
-      propertyDiffs: [],
     });
 
     const { rerender } = renderTab();
@@ -193,7 +191,6 @@ describe('CodeViewTab', () => {
       nodeId: 'Compose',
       status: 'removed',
       before: removed,
-      propertyDiffs: [],
     });
 
     const store = {
@@ -226,7 +223,6 @@ describe('CodeViewTab', () => {
       status: 'modified',
       before: { type: 'Compose', inputs: { amount: 1 } },
       after: { type: 'Compose', inputs: { amount: 2 } },
-      propertyDiffs: [],
     });
 
     renderTab();
@@ -242,7 +238,6 @@ describe('CodeViewTab', () => {
       status: 'unchanged',
       before: originalDefinition,
       after: originalDefinition,
-      propertyDiffs: [],
     });
 
     renderTab();

@@ -744,6 +744,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             definition: updatedDraft.definition,
             kind: updatedDraft.kind ?? prevState?.kind,
           }));
+          if (updatedDraft.parameters) {
+            setCurrentParameters(updatedDraft.parameters as unknown as ParametersData);
+          }
+          if (updatedDraft.notes) {
+            setCurrentNotes(updatedDraft.notes);
+          }
         }
       } catch (error) {
         console.error('Error serializing draft before exiting compare:', error);
@@ -794,6 +800,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             definition: updatedDraft.definition,
             kind: updatedDraft.kind ?? prevState?.kind,
           }));
+          if (updatedDraft.parameters) {
+            setCurrentParameters(updatedDraft.parameters as unknown as ParametersData);
+          }
+          if (updatedDraft.notes) {
+            setCurrentNotes(updatedDraft.notes);
+          }
         }
       } catch (error) {
         console.error('Error serializing draft before compare:', error);

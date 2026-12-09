@@ -19,6 +19,12 @@ import { DynamicLoadStatus, ErrorLevel } from '../../state/operation/operationMe
 import { getOperationInputParameters } from '../../state/operation/operationSelector';
 import type { WorkflowParameterDefinition } from '../../state/workflowparameters/workflowparametersSlice';
 import type { RootState } from '../../store';
+import {
+  isConnectionReferenceRemovedInCompare,
+  isNodeRemovedInCompare,
+  isNoteRemovedInCompare,
+  isWorkflowParameterRemovedInCompare,
+} from '../../utils/compare';
 import { getNode, getTriggerNodeId, isRootNode, isTriggerNode } from '../../utils/graph';
 import {
   encodePathValue,
@@ -67,7 +73,6 @@ import {
   filterRecord,
   excludePathValueFromTarget,
   getRecordEntry,
-  removeIdTag,
   RunAfterType,
 } from '@microsoft/logic-apps-shared';
 import type { ParameterInfo } from '@microsoft/designer-ui';
@@ -82,37 +87,6 @@ export interface SerializeOptions {
   ignoreNonCriticalErrors?: boolean;
 }
 
-const isNodeRemovedInCompare = (rootState: RootState, nodeId: string): boolean => {
-  if (!rootState.compare?.isCompareView) {
-    return false;
-  }
-  const nodeData = rootState.compare.nodes?.[nodeId] ?? rootState.compare.nodes?.[removeIdTag(nodeId)];
-  return nodeData?.status === 'removed';
-};
-
-const isWorkflowParameterRemovedInCompare = (rootState: RootState, key: string, name?: string): boolean => {
-  if (!rootState.compare?.isCompareView) {
-    return false;
-  }
-  const byKey = rootState.compare.workflowParameters?.[key];
-  const byName = name ? rootState.compare.workflowParameters?.[name] : undefined;
-  return (byName ?? byKey)?.status === 'removed';
-};
-
-const isNoteRemovedInCompare = (rootState: RootState, noteId: string): boolean => {
-  if (!rootState.compare?.isCompareView) {
-    return false;
-  }
-  return rootState.compare.notes?.[noteId]?.status === 'removed';
-};
-
-const isConnectionReferenceRemovedInCompare = (rootState: RootState, referenceKey: string): boolean => {
-  if (!rootState.compare?.isCompareView) {
-    return false;
-  }
-  return rootState.compare.connectionReferences?.[referenceKey]?.status === 'removed';
-};
-
 export const serializeWorkflow = async (rootState: RootState, options?: SerializeOptions): Promise<Workflow> => {
   if (!options?.skipValidation) {
     const intl = getIntl();
@@ -120,14 +94,14 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
     const operationsWithConnectionErrors = Object.entries(rootState.operations.errors)
       .filter(
         ([id, errors]) =>
-          !isNodeRemovedInCompare(rootState, id) &&
+          !isNodeRemovedInCompare(rootState.compare, id) &&
           !isExpressionConnectionMapping(rootState.connections.connectionsMapping[id]) &&
           !!errors[ErrorLevel.Connection]
       )
       .map(([id]) => id);
     for (const [id, mapping] of Object.entries(rootState.connections.connectionsMapping)) {
       if (
-        !isNodeRemovedInCompare(rootState, id) &&
+        !isNodeRemovedInCompare(rootState.compare, id) &&
         isExpressionConnectionMapping(mapping) &&
         !isConnectionExpressionValid(mapping.expression)
       ) {
@@ -153,7 +127,7 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
     }
 
     const operationsWithSettingsErrors = (Object.entries(rootState.settings.validationErrors) ?? []).filter(
-      ([id, errorArr]) => !isNodeRemovedInCompare(rootState, id) && errorArr.length > 0
+      ([id, errorArr]) => !isNodeRemovedInCompare(rootState.compare, id) && errorArr.length > 0
     );
     if (operationsWithSettingsErrors.length > 0) {
       const invalidNodes = operationsWithSettingsErrors.map(([id, _errorArr]) => id).join(', ');
@@ -175,7 +149,7 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
 
     const operationsWithParameterErrors = (Object.entries(rootState.operations.inputParameters) ?? []).filter(
       ([id, nodeInputs]: [id: string, i: NodeInputs]) =>
-        !isNodeRemovedInCompare(rootState, id) &&
+        !isNodeRemovedInCompare(rootState.compare, id) &&
         Object.values(nodeInputs.parameterGroups).some((parameterGroup: ParameterGroup) =>
           parameterGroup.parameters.some((parameter: ParameterInfo) => (parameter?.validationErrors?.length ?? 0) > 0)
         )
@@ -201,12 +175,13 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
 
   const { connectionsMapping, connectionReferences: referencesObject } = rootState.connections;
   const activeConnectionsMapping = rootState.compare?.isCompareView
-    ? filterRecord(connectionsMapping ?? {}, (nodeId) => !isNodeRemovedInCompare(rootState, nodeId))
+    ? filterRecord(connectionsMapping ?? {}, (nodeId) => !isNodeRemovedInCompare(rootState.compare, nodeId))
     : (connectionsMapping ?? {});
   const preservedReferences = Object.values(activeConnectionsMapping).some(isExpressionConnectionMapping)
     ? filterRecord(
         referencesObject,
-        (key, reference) => !isConnectionReferenceRemovedInCompare(rootState, key) && /(^|\/)serviceProviders\//i.test(reference.api.id)
+        (key, reference) =>
+          !isConnectionReferenceRemovedInCompare(rootState.compare, key) && /(^|\/)serviceProviders\//i.test(reference.api.id)
       )
     : {};
   const connectionReferences = Object.keys(activeConnectionsMapping).reduce((references: ConnectionReferences, nodeId: string) => {
@@ -242,14 +217,17 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
     getWorkflowParameters(
       filterRecord(
         rootState.workflowParameters.definitions,
-        (key, param) => key !== '' && !isWorkflowParameterRemovedInCompare(rootState, key, param?.name)
+        (key, param) => key !== '' && !isWorkflowParameterRemovedInCompare(rootState.compare, key, param?.name)
       )
     ) ?? {};
 
-  const notes = filterRecord(rootState.notes.notes, (key, note) => !isNoteRemovedInCompare(rootState, key) && !isNullOrEmpty(note.content));
+  const notes = filterRecord(
+    rootState.notes.notes,
+    (key, note) => !isNoteRemovedInCompare(rootState.compare, key) && !isNullOrEmpty(note.content)
+  );
 
   const filteredStaticResults = rootState.compare?.isCompareView
-    ? filterRecord(rootState?.staticResults?.properties ?? {}, (key) => !isNodeRemovedInCompare(rootState, key))
+    ? filterRecord(rootState?.staticResults?.properties ?? {}, (key) => !isNodeRemovedInCompare(rootState.compare, key))
     : (rootState?.staticResults?.properties ?? {});
 
   const serializedWorkflow: Workflow = {
@@ -282,7 +260,7 @@ const getActions = async (rootState: RootState, options?: SerializeOptions): Pro
   const idReplacements = rootState.workflow.idReplacements;
   const rootGraph = rootState.workflow.graph as WorkflowNode;
   const actionsInRootGraph = (rootGraph.children?.filter(
-    (child) => !isTriggerNode(child.id, rootState.workflow.nodesMetadata) && !isNodeRemovedInCompare(rootState, child.id)
+    (child) => !isTriggerNode(child.id, rootState.workflow.nodesMetadata) && !isNodeRemovedInCompare(rootState.compare, child.id)
   ) ?? []) as WorkflowNode[];
   const promises: Promise<LogicAppsV2.ActionDefinition | null>[] = [];
 
@@ -305,9 +283,9 @@ const getActions = async (rootState: RootState, options?: SerializeOptions): Pro
 const getTrigger = async (rootState: RootState, options?: SerializeOptions): Promise<LogicAppsV2.Triggers> => {
   const rootGraph = rootState.workflow.graph as WorkflowNode;
   let rootNodeId = getTriggerNodeId(rootState.workflow);
-  if (rootNodeId && isNodeRemovedInCompare(rootState, rootNodeId)) {
+  if (rootNodeId && isNodeRemovedInCompare(rootState.compare, rootNodeId)) {
     const activeTrigger = rootGraph?.children?.find(
-      (child) => isTriggerNode(child.id, rootState.workflow.nodesMetadata) && !isNodeRemovedInCompare(rootState, child.id)
+      (child) => isTriggerNode(child.id, rootState.workflow.nodesMetadata) && !isNodeRemovedInCompare(rootState.compare, child.id)
     );
     rootNodeId = activeTrigger?.id ?? '';
   }
@@ -831,7 +809,7 @@ const getRunAfter = (
     return {};
   }
   return Object.entries(operation.runAfter).reduce((acc: LogicAppsV2.RunAfter, [key, value]) => {
-    if (rootState && isNodeRemovedInCompare(rootState, key)) {
+    if (rootState && isNodeRemovedInCompare(rootState.compare, key)) {
       return acc;
     }
     acc[getRecordEntry(idReplacements, key) ?? key] = value;
@@ -1283,11 +1261,13 @@ const serializeNestedOperations = async (
 
   if (subGraphDetails) {
     const subGraphNodes =
-      node.children?.filter((child) => child.type === WORKFLOW_NODE_TYPES.SUBGRAPH_NODE && !isNodeRemovedInCompare(rootState, child.id)) ??
-      [];
+      node.children?.filter(
+        (child) => child.type === WORKFLOW_NODE_TYPES.SUBGRAPH_NODE && !isNodeRemovedInCompare(rootState.compare, child.id)
+      ) ?? [];
     const operationNodes =
-      node.children?.filter((child) => child.type === WORKFLOW_NODE_TYPES.OPERATION_NODE && !isNodeRemovedInCompare(rootState, child.id)) ??
-      [];
+      node.children?.filter(
+        (child) => child.type === WORKFLOW_NODE_TYPES.OPERATION_NODE && !isNodeRemovedInCompare(rootState.compare, child.id)
+      ) ?? [];
     for (const subGraphLocation of Object.keys(subGraphDetails)) {
       const subGraphDetail = getRecordEntry(subGraphDetails, subGraphLocation);
       const subGraphs = subGraphNodes.filter((graph) => graph.subGraphLocation === subGraphLocation);
@@ -1360,7 +1340,8 @@ const serializeSubGraph = async (
   const { id: graphId, children } = graph;
   const result: Partial<LogicAppsV2.Action> = {};
 
-  const nestedNodes = children?.filter((child) => isWorkflowOperationNode(child) && !isNodeRemovedInCompare(rootState, child.id)) ?? [];
+  const nestedNodes =
+    children?.filter((child) => isWorkflowOperationNode(child) && !isNodeRemovedInCompare(rootState.compare, child.id)) ?? [];
   const nestedActionsPromises = nestedNodes.map((nestedNode) =>
     serializeOperation(rootState, nestedNode.id)
   ) as Promise<LogicAppsV2.OperationDefinition>[];

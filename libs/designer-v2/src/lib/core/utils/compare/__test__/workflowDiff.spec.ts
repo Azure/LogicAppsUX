@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { Deserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
-import { computePropertyDiffs, getOrderedChangedNodeIds, mergeDeserializedWorkflows, stripScopeChildren } from '../workflowDiff';
+import { getOrderedChangedNodeIds, mergeDeserializedWorkflows, stripScopeChildren } from '../workflowDiff';
+import {
+  getRemovedCompareNodeIds,
+  isConnectionReferenceRemovedInCompare,
+  isNodeRemovedInCompare,
+  isNoteRemovedInCompare,
+  isWorkflowParameterRemovedInCompare,
+} from '../compareFilters';
 import { getEdgeCompareKey } from '../types';
 
 const buildDefinition = (
@@ -91,16 +98,6 @@ describe('workflowDiff', () => {
     expect(diff.summary.removed).toBe(1);
     expect(diff.summary.unchanged).toBe(1);
     expect(diff.summary.edgeChanges).toBe(0);
-
-    // Property diffs on modified node
-    const statusProp = diff.nodes.Respond.propertyDiffs.find((p) => p.path === 'inputs.statusCode');
-    expect(statusProp).toEqual({
-      path: 'inputs.statusCode',
-      label: 'Inputs › statusCode',
-      changeType: 'modified',
-      before: 200,
-      after: 202,
-    });
   });
 
   it('marks edges as modified when runAfter statuses change on an existing edge', () => {
@@ -210,24 +207,52 @@ describe('workflowDiff', () => {
     expect(mergedWorkflow.graph.children?.some((c) => c.id === 'manual')).toBe(true);
   });
 
-  it('computes nested property diffs and strips scope child containers', () => {
+  it('strips scope child containers and ignores undefined values', () => {
     const stripped = stripScopeChildren({
       type: 'If',
       expression: { equals: [1, 1] },
+      description: undefined,
       actions: { A: { type: 'Compose' } },
       else: { actions: { B: { type: 'Compose' } } },
     });
     expect(stripped).toEqual({ type: 'If', expression: { equals: [1, 1] } });
+  });
 
-    const diffs = computePropertyDiffs(
-      { inputs: { a: 1, removedKey: 'x' }, runAfter: {} },
-      { inputs: { a: 2, addedKey: 'y' }, runAfter: {} }
-    );
-    expect(diffs).toEqual([
-      { path: 'inputs.a', label: 'Inputs › a', changeType: 'modified', before: 1, after: 2 },
-      { path: 'inputs.addedKey', label: 'Inputs › addedKey', changeType: 'added', after: 'y' },
-      { path: 'inputs.removedKey', label: 'Inputs › removedKey', changeType: 'removed', before: 'x' },
-    ]);
+  it('provides centralized ghost-filtering predicates for removed compare entities', () => {
+    const compare = {
+      isCompareView: true,
+      nodes: {
+        Removed_Node: { status: 'removed' as const },
+        Live_Node: { status: 'modified' as const },
+      },
+      workflowParameters: {
+        Removed_Param: { status: 'removed' as const },
+        Live_Param: { status: 'added' as const },
+      },
+      notes: {
+        note_removed: { status: 'removed' as const },
+      },
+      connectionReferences: {
+        conn_removed: { status: 'removed' as const },
+      },
+    };
+
+    expect(isNodeRemovedInCompare(compare, 'Removed_Node')).toBe(true);
+    expect(isNodeRemovedInCompare(compare, 'Removed_Node-#scope')).toBe(true);
+    expect(isNodeRemovedInCompare(compare, 'Live_Node')).toBe(false);
+    expect(isNodeRemovedInCompare({ ...compare, isCompareView: false }, 'Removed_Node')).toBe(false);
+    expect(getRemovedCompareNodeIds(compare)).toEqual(new Set(['Removed_Node']));
+    expect(getRemovedCompareNodeIds({ ...compare, isCompareView: false })).toEqual(new Set());
+
+    expect(isWorkflowParameterRemovedInCompare(compare, 'param-id', 'Removed_Param')).toBe(true);
+    expect(isWorkflowParameterRemovedInCompare(compare, 'Removed_Param')).toBe(true);
+    expect(isWorkflowParameterRemovedInCompare(compare, 'Live_Param')).toBe(false);
+
+    expect(isNoteRemovedInCompare(compare, 'note_removed')).toBe(true);
+    expect(isNoteRemovedInCompare(compare, 'note_other')).toBe(false);
+
+    expect(isConnectionReferenceRemovedInCompare(compare, 'conn_removed')).toBe(true);
+    expect(isConnectionReferenceRemovedInCompare(compare, 'conn_live')).toBe(false);
   });
 
   it('treats empty runAfter ({}) and omitted runAfter as equivalent without false-positive modification', () => {

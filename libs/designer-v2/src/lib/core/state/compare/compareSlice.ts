@@ -129,7 +129,6 @@ export const compareSlice = createSlice({
             ...existing,
             status: 'unchanged',
             after: existing.before,
-            propertyDiffs: [],
           };
         }
       }

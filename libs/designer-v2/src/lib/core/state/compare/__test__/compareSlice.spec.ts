@@ -58,7 +58,6 @@ describe('compareSlice', () => {
             nodeId: 'Action_1',
             status: 'added' as const,
             after: { type: 'Compose' },
-            propertyDiffs: [],
           },
         },
         edges: {

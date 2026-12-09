@@ -1,5 +1,5 @@
 export * from './types';
-export * from './lineDiff';
+export * from './compareFilters';
 export * from './nonWorkflowDiff';
 export * from './parameterDiff';
 export * from './settingsDiff';

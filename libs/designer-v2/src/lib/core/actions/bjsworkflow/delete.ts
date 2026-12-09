@@ -12,6 +12,7 @@ import { deinitializeStaticResultProperty } from '../../state/staticresultschema
 import { deinitializeTokensAndVariables } from '../../state/tokens/tokensSlice';
 import { clearFocusNode, deleteMcpServer, deleteNode } from '../../state/workflow/workflowSlice';
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName } from '../../utils/parameters/helper';
 import { updateAllUpstreamNodes } from './initialize';
 import { WORKFLOW_NODE_TYPES, getRecordEntry } from '@microsoft/logic-apps-shared';
@@ -189,7 +190,7 @@ export const deleteOperations = createAsyncThunk(
 
     for (const nodeId of nodeIds) {
       const state = getState() as RootState;
-      if (state.compare?.isCompareView && state.compare.nodes[nodeId]?.status === 'removed') {
+      if (isNodeRemovedInCompare(state.compare, nodeId)) {
         continue;
       }
       const workflowNode = getWorkflowNodeFromGraphState(state.workflow, nodeId);

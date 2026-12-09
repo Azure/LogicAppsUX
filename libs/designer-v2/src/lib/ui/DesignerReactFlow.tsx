@@ -10,6 +10,7 @@ import type {
   XYPosition,
   OnSelectionChangeParams,
 } from '@xyflow/react';
+import { tokens } from '@fluentui/react-components';
 import { ReactFlow, SelectionMode, useUpdateNodeInternals } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -690,7 +691,13 @@ const DesignerReactFlow = (props: any) => {
         colorMode={isDarkMode ? 'dark' : 'light'}
         // The flow root, xy variable and <Background> share one canvas role so the pane never shows two tones;
         // outside DesignerUiScope the role falls back to Background1.
-        style={sharedOption ? { backgroundColor: designerUiTokens.canvasBackground } : undefined}
+        style={
+          sharedOption
+            ? { backgroundColor: designerUiTokens.canvasBackground }
+            : isDarkMode
+              ? undefined
+              : { backgroundColor: tokens.colorNeutralBackground2 }
+        }
         ref={canvasRef}
         {...loopGroupHover}
         onPointerMoveCapture={

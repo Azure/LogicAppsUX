@@ -2,7 +2,7 @@ import type { AppDispatch } from '../../../core';
 import { useNodeDisplayName, useNodeMetadata } from '../../../core';
 import { ErrorLevel } from '../../../core/state/operation/operationMetadataSlice';
 import { useIconUri, useOperationErrorInfo } from '../../../core/state/operation/operationSelector';
-import { useIsCompareView } from '../../../core/state/compare';
+import { useIsCompareView, useNodeCompareStatus } from '../../../core/state/compare';
 import { useSharedNodeUi as useSharedNodeUiSelector } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { setPinnedPanelActiveTab, setSelectedPanelActiveTab } from '../../../core/state/panel/panelSlice';
 import {
@@ -15,7 +15,9 @@ import { useActionMetadata, useNodeDescription, useRunData } from '../../../core
 import { usePanelTabs } from './usePanelTabs';
 import type { PanelNodeData } from '@microsoft/designer-ui';
 import { isBuiltInAgentTool } from '@microsoft/logic-apps-shared';
+import { createElement } from 'react';
 import { useDispatch } from 'react-redux';
+import { CompareStatusBadge } from '../../CustomNodes/components/card/cardCompareStatusBadge';
 import { getPanelOperationGlyph } from '../../sharedNodeGlyph';
 
 // SVG icon for built-in agent tools (code brackets icon: </>)
@@ -39,6 +41,7 @@ export const usePanelNodeData = (nodeId: string | undefined): PanelNodeData | un
   const tabs = usePanelTabs({ nodeId: nonNullNodeId });
   const sharedNodeUi = useSharedNodeUiSelector();
   const isCompareView = useIsCompareView();
+  const compareStatus = useNodeCompareStatus(nonNullNodeId);
 
   const opQuery = useOperationQuery(nonNullNodeId);
 
@@ -69,8 +72,17 @@ export const usePanelNodeData = (nodeId: string | undefined): PanelNodeData | un
       ? getPanelOperationGlyph(operationType, operationKind, nodeMetadata?.isTrigger ? 'trigger' : 'action')
       : undefined;
 
+  const headerBadge =
+    isCompareView && compareStatus && compareStatus !== 'unchanged'
+      ? createElement(CompareStatusBadge, {
+          status: compareStatus,
+          style: { marginLeft: '4px', marginRight: '4px' },
+        })
+      : undefined;
+
   return {
     comment,
+    headerBadge,
     operationIcon,
     displayName,
     errorMessage: errorInfo?.message,

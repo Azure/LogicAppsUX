@@ -17,6 +17,8 @@ export interface PanelNodeData {
   tabs: PanelTab[];
   /** Optional icon for a loaded operation; pending and error states use the existing header artwork. */
   operationIcon?: ReactNode;
+  /** Optional status badge rendered in the panel header to the left of action buttons (e.g. compare status). */
+  headerBadge?: ReactNode;
 }
 
 export type SearchResultSortOption = 'unsorted' | 'ascending' | 'descending';

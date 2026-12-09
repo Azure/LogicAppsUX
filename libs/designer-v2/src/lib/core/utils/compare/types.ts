@@ -41,20 +41,11 @@ export interface NonWorkflowCompareDiff {
   };
 }
 
-export interface PropertyDiff {
-  path: string;
-  label: string;
-  before?: unknown;
-  after?: unknown;
-  changeType: 'added' | 'modified' | 'removed';
-}
-
 export interface NodeCompareData {
   nodeId: string;
   status: CompareStatus;
   before?: Record<string, any>;
   after?: Record<string, any>;
-  propertyDiffs: PropertyDiff[];
   isTrigger?: boolean;
   isSubgraph?: boolean;
   movedFromParent?: string;

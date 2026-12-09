@@ -4,10 +4,9 @@ import type { WorkflowEdge, WorkflowNode } from '../../parsers/models/workflowNo
 import type { NodesMetadata, Operations } from '../../state/workflow/workflowInterfaces';
 import { SUBGRAPH_TYPES, WORKFLOW_EDGE_TYPES, WORKFLOW_NODE_TYPES, containsIdTag, removeIdTag } from '@microsoft/logic-apps-shared';
 import isEqual from 'lodash.isequal';
-import type { CompareDiffResult, CompareStatus, CompareSummary, EdgeCompareData, NodeCompareData, PropertyDiff } from './types';
+import type { CompareDiffResult, CompareStatus, CompareSummary, EdgeCompareData, NodeCompareData } from './types';
 import { getEdgeCompareKey } from './types';
-
-const SCOPE_CHILD_KEYS = new Set(['actions', 'else', 'cases', 'default', 'tools']);
+import { SCOPE_CHILD_KEY_SET } from './compareFilters';
 
 const STRUCTURAL_SUBGRAPH_TYPES = new Set<string>([
   SUBGRAPH_TYPES.CONDITIONAL_TRUE,
@@ -32,7 +31,7 @@ export const stripScopeChildren = (operation: Record<string, any> | undefined): 
   }
   const result: Record<string, any> = {};
   for (const [key, value] of Object.entries(operation)) {
-    if (SCOPE_CHILD_KEYS.has(key)) {
+    if (SCOPE_CHILD_KEY_SET.has(key) || value === undefined) {
       continue;
     }
     // Empty runAfter ({}) is semantically identical to omitting runAfter on root/first actions
@@ -43,79 +42,6 @@ export const stripScopeChildren = (operation: Record<string, any> | undefined): 
     result[key] = value;
   }
   return result;
-};
-
-const formatPropertyLabel = (path: string): string => {
-  const parts = path.split('.');
-  return parts
-    .map((part) => {
-      if (part === 'runAfter') {
-        return 'Run after';
-      }
-      if (part === 'inputs') {
-        return 'Inputs';
-      }
-      if (part === 'runtimeConfiguration') {
-        return 'Settings';
-      }
-      if (part === 'trackedProperties') {
-        return 'Tracked properties';
-      }
-      return part;
-    })
-    .join(' › ');
-};
-
-const collectPropertyDiffs = (
-  before: Record<string, any>,
-  after: Record<string, any>,
-  prefix: string,
-  depth: number,
-  out: PropertyDiff[]
-): void => {
-  const keys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)])).sort();
-  for (const key of keys) {
-    const bVal = before[key];
-    const aVal = after[key];
-    if (isEqual(bVal, aVal)) {
-      continue;
-    }
-    const path = prefix ? `${prefix}.${key}` : key;
-    if (bVal === undefined) {
-      out.push({
-        path,
-        label: formatPropertyLabel(path),
-        after: aVal,
-        changeType: 'added',
-      });
-    } else if (aVal === undefined) {
-      out.push({
-        path,
-        label: formatPropertyLabel(path),
-        before: bVal,
-        changeType: 'removed',
-      });
-    } else if (isPlainObject(bVal) && isPlainObject(aVal) && depth < 3) {
-      collectPropertyDiffs(bVal, aVal, path, depth + 1, out);
-    } else {
-      out.push({
-        path,
-        label: formatPropertyLabel(path),
-        before: bVal,
-        after: aVal,
-        changeType: 'modified',
-      });
-    }
-  }
-};
-
-export const computePropertyDiffs = (before: Record<string, any> | undefined, after: Record<string, any> | undefined): PropertyDiff[] => {
-  if (!before && !after) {
-    return [];
-  }
-  const diffs: PropertyDiff[] = [];
-  collectPropertyDiffs(before ?? {}, after ?? {}, '', 0, diffs);
-  return diffs;
 };
 
 const normalizeRunAfterStatuses = (statuses: string[] | undefined): string[] => {
@@ -197,7 +123,6 @@ const markSubtreeNodes = (
       nodeId: node.id,
       status,
       ...(status === 'added' ? { after: op } : { before: op }),
-      propertyDiffs: [],
       isTrigger: Boolean(meta?.isTrigger),
       isSubgraph: Boolean(meta?.subgraphType),
     };
@@ -281,15 +206,13 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
         if (isTrackableNode(draftChild, draft.nodesMetadata)) {
           const before = getComparableOperation(draftChild.id, prod.nodesMetadata, prod.actionData);
           const after = getComparableOperation(draftChild.id, draft.nodesMetadata, draft.actionData);
-          const propertyDiffs = computePropertyDiffs(before, after);
-          const status: CompareStatus = propertyDiffs.length > 0 ? 'modified' : 'unchanged';
+          const status: CompareStatus = isEqual(before, after) ? 'unchanged' : 'modified';
           const meta = draft.nodesMetadata[draftChild.id];
           nodesDiff[draftChild.id] = {
             nodeId: draftChild.id,
             status,
             before,
             after,
-            propertyDiffs,
             isTrigger: Boolean(meta?.isTrigger),
             isSubgraph: Boolean(meta?.subgraphType),
           };
@@ -303,7 +226,6 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
         if (isTrackableNode(draftChild, draft.nodesMetadata)) {
           const before = getComparableOperation(draftChild.id, prod.nodesMetadata, prod.actionData);
           const after = getComparableOperation(draftChild.id, draft.nodesMetadata, draft.actionData);
-          const propertyDiffs = computePropertyDiffs(before, after);
           const movedFromParent = prod.nodesMetadata[draftChild.id]?.graphId;
           const movedToParent = draft.nodesMetadata[draftChild.id]?.graphId;
           const meta = draft.nodesMetadata[draftChild.id];
@@ -312,7 +234,6 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
             status: 'modified',
             before,
             after,
-            propertyDiffs,
             isTrigger: Boolean(meta?.isTrigger),
             isSubgraph: Boolean(meta?.subgraphType),
             movedFromParent,

@@ -58,6 +58,8 @@ export const useCompareRevertVersion = (): number => {
   return useSelector((state: RootState) => state.compare?.revertVersion ?? 0);
 };
 
+// Uses ReactReduxContext + useSyncExternalStore so components rendered outside a Redux Provider
+// (e.g. unit tests or standalone previews) safely fall back to DEFAULT_COMPARE_LABELS.
 export const useCompareLabels = (): ResolvedCompareLabels => {
   const reduxContext = useContext(ReactReduxContext);
   const store = reduxContext?.store;

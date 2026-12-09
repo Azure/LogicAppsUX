@@ -7,11 +7,13 @@ import { compareSlice, setCompareState } from '../../../../../core/state/compare
 import { CardCompareStatusBadge } from '../cardCompareStatusBadge';
 
 describe('CardCompareStatusBadge', () => {
-  it('renders AddFilled icon badge for added status', () => {
+  it('renders Add12Filled icon badge for added status', () => {
     render(<CardCompareStatusBadge status="added" />);
     const badge = screen.getByLabelText('Added in Draft');
     expect(badge).toHaveAttribute('data-compare-badge', 'added');
-    expect(badge.querySelector('[data-compare-icon="add"]')).toBeInTheDocument();
+    const icon = badge.querySelector('[data-compare-icon="add"]');
+    expect(icon).toBeInTheDocument();
+    expect(icon).toHaveAttribute('data-icon-name', 'Add12Filled');
   });
 
   it('renders EditFilled icon badge for modified status', () => {
@@ -21,11 +23,13 @@ describe('CardCompareStatusBadge', () => {
     expect(badge.querySelector('[data-compare-icon="edit"]')).toBeInTheDocument();
   });
 
-  it('renders SubtractFilled icon badge for removed status', () => {
+  it('renders Subtract12Filled icon badge for removed status', () => {
     render(<CardCompareStatusBadge status="removed" />);
     const badge = screen.getByLabelText('Removed from Draft');
     expect(badge).toHaveAttribute('data-compare-badge', 'removed');
-    expect(badge.querySelector('[data-compare-icon="subtract"]')).toBeInTheDocument();
+    const icon = badge.querySelector('[data-compare-icon="subtract"]');
+    expect(icon).toBeInTheDocument();
+    expect(icon).toHaveAttribute('data-icon-name', 'Subtract12Filled');
   });
 
   it('uses configured afterLabel from compare state when rendered inside Redux Provider', () => {

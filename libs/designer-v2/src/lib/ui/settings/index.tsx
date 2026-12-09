@@ -353,156 +353,67 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
 
   const noopUpdateSettings = () => undefined;
 
+  const renderCompareAwareSection = (
+    sectionName: keyof typeof sectionTitles,
+    sectionProps: ReturnType<typeof getPropsBasedOnSection>,
+    renderSection: (props: SettingSectionProps) => React.ReactNode
+  ) => {
+    const updateSectionSettings: SettingSectionProps['updateSettings'] = (settings, validateSetting) =>
+      handleUpdateSettings(settings, sectionName, validateSetting);
+
+    if (changedCompareSections.has(sectionName) && compareBeforeBaseProps) {
+      return (
+        <CompareSettingsDiffSection
+          title={sectionTitles[sectionName]}
+          sectionName={sectionName}
+          expanded={sectionProps.isExpanded}
+          onHeaderClick={expandSettingSection}
+          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(sectionName) : undefined}
+          beforeContent={renderSection({
+            ...compareBeforeBaseProps,
+            updateSettings: noopUpdateSettings,
+            isExpanded: true,
+            validationErrors: [],
+          })}
+          afterContent={renderSection({
+            ...compareAfterBaseProps,
+            updateSettings: updateSectionSettings,
+            isExpanded: true,
+            validationErrors: sectionProps.validationErrors,
+          })}
+        />
+      );
+    }
+
+    return renderSection({
+      ...baseSettingProps,
+      updateSettings: updateSectionSettings,
+      ...sectionProps,
+    });
+  };
+
   return (
     <div key={`${selectedNode} settings`}>
-      {changedCompareSections.has(SettingSectionName.DATAHANDLING) && compareBeforeBaseProps ? (
-        <CompareSettingsDiffSection
-          title={sectionTitles[SettingSectionName.DATAHANDLING]}
-          sectionName={SettingSectionName.DATAHANDLING}
-          expanded={dataHandlingProps.isExpanded}
-          onHeaderClick={expandSettingSection}
-          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.DATAHANDLING) : undefined}
-          beforeContent={
-            <DataHandlingSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
-          }
-          afterContent={
-            <DataHandlingSettings
-              {...compareAfterBaseProps}
-              updateSettings={(settings, validateSetting) =>
-                handleUpdateSettings(settings, SettingSectionName.DATAHANDLING, validateSetting)
-              }
-              isExpanded={true}
-              validationErrors={dataHandlingProps.validationErrors}
-            />
-          }
-        />
-      ) : (
-        <DataHandlingSettings
-          {...baseSettingProps}
-          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.DATAHANDLING, validateSetting)}
-          {...dataHandlingProps}
-        />
-      )}
-      {changedCompareSections.has(SettingSectionName.GENERAL) && compareBeforeBaseProps ? (
-        <CompareSettingsDiffSection
-          title={sectionTitles[SettingSectionName.GENERAL]}
-          sectionName={SettingSectionName.GENERAL}
-          expanded={generalProps.isExpanded}
-          onHeaderClick={expandSettingSection}
-          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.GENERAL) : undefined}
-          beforeContent={
-            <GeneralSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
-          }
-          afterContent={
-            <GeneralSettings
-              {...compareAfterBaseProps}
-              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.GENERAL, validateSetting)}
-              isExpanded={true}
-              validationErrors={generalProps.validationErrors}
-            />
-          }
-        />
-      ) : (
-        <GeneralSettings
-          {...baseSettingProps}
-          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.GENERAL, validateSetting)}
-          {...generalProps}
-        />
-      )}
-      {changedCompareSections.has(SettingSectionName.NETWORKING) && compareBeforeBaseProps ? (
-        <CompareSettingsDiffSection
-          title={sectionTitles[SettingSectionName.NETWORKING]}
-          sectionName={SettingSectionName.NETWORKING}
-          expanded={networkingProps.isExpanded}
-          onHeaderClick={expandSettingSection}
-          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.NETWORKING) : undefined}
-          beforeContent={
-            <NetworkingSettings
-              {...compareBeforeBaseProps}
-              uploadChunkMetadata={uploadChunkMetadata}
-              downloadChunkMetadata={downloadChunkMetadata}
-              updateSettings={noopUpdateSettings}
-              isExpanded={true}
-              validationErrors={[]}
-            />
-          }
-          afterContent={
-            <NetworkingSettings
-              {...compareAfterBaseProps}
-              uploadChunkMetadata={uploadChunkMetadata}
-              downloadChunkMetadata={downloadChunkMetadata}
-              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.NETWORKING, validateSetting)}
-              isExpanded={true}
-              validationErrors={networkingProps.validationErrors}
-            />
-          }
-        />
-      ) : (
-        <NetworkingSettings
-          {...baseSettingProps}
-          uploadChunkMetadata={uploadChunkMetadata}
-          downloadChunkMetadata={downloadChunkMetadata}
-          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.NETWORKING, validateSetting)}
-          {...networkingProps}
-        />
-      )}
+      {renderCompareAwareSection(SettingSectionName.DATAHANDLING, dataHandlingProps, (props) => (
+        <DataHandlingSettings {...props} />
+      ))}
+      {renderCompareAwareSection(SettingSectionName.GENERAL, generalProps, (props) => (
+        <GeneralSettings {...props} />
+      ))}
+      {renderCompareAwareSection(SettingSectionName.NETWORKING, networkingProps, (props) => (
+        <NetworkingSettings {...props} uploadChunkMetadata={uploadChunkMetadata} downloadChunkMetadata={downloadChunkMetadata} />
+      ))}
       <RunAfterSettings
         {...baseSettingProps}
         updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.RUNAFTER, validateSetting)}
         {...runAfterProps}
       />
-      {changedCompareSections.has(SettingSectionName.SECURITY) && compareBeforeBaseProps ? (
-        <CompareSettingsDiffSection
-          title={sectionTitles[SettingSectionName.SECURITY]}
-          sectionName={SettingSectionName.SECURITY}
-          expanded={securityProps.isExpanded}
-          onHeaderClick={expandSettingSection}
-          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.SECURITY) : undefined}
-          beforeContent={
-            <SecuritySettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
-          }
-          afterContent={
-            <SecuritySettings
-              {...compareAfterBaseProps}
-              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.SECURITY, validateSetting)}
-              isExpanded={true}
-              validationErrors={securityProps.validationErrors}
-            />
-          }
-        />
-      ) : (
-        <SecuritySettings
-          {...baseSettingProps}
-          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.SECURITY, validateSetting)}
-          {...securityProps}
-        />
-      )}
-      {changedCompareSections.has(SettingSectionName.TRACKING) && compareBeforeBaseProps ? (
-        <CompareSettingsDiffSection
-          title={sectionTitles[SettingSectionName.TRACKING]}
-          sectionName={SettingSectionName.TRACKING}
-          expanded={trackingProps.isExpanded}
-          onHeaderClick={expandSettingSection}
-          onRevert={isCompareEditable && !effectiveReadOnly ? () => handleRevertSettingSection(SettingSectionName.TRACKING) : undefined}
-          beforeContent={
-            <TrackingSettings {...compareBeforeBaseProps} updateSettings={noopUpdateSettings} isExpanded={true} validationErrors={[]} />
-          }
-          afterContent={
-            <TrackingSettings
-              {...compareAfterBaseProps}
-              updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.TRACKING, validateSetting)}
-              isExpanded={true}
-              validationErrors={trackingProps.validationErrors}
-            />
-          }
-        />
-      ) : (
-        <TrackingSettings
-          {...baseSettingProps}
-          updateSettings={(settings, validateSetting) => handleUpdateSettings(settings, SettingSectionName.TRACKING, validateSetting)}
-          {...trackingProps}
-        />
-      )}
+      {renderCompareAwareSection(SettingSectionName.SECURITY, securityProps, (props) => (
+        <SecuritySettings {...props} />
+      ))}
+      {renderCompareAwareSection(SettingSectionName.TRACKING, trackingProps, (props) => (
+        <TrackingSettings {...props} />
+      ))}
       {nodeSettings.hostSettings && Object.keys(nodeSettings.hostSettings).length > 0 && (
         <HostSettings
           nodeId={selectedNode}

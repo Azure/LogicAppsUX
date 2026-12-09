@@ -8,7 +8,7 @@ import { css } from '@fluentui/react';
 import { Badge, Button, Spinner, Text, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
 import { useConnectionContainerStyles } from '@microsoft/designer-ui';
 import {
-  AddFilled,
+  Add12Filled,
   Open24Filled,
   ArrowSwap24Filled,
   CheckmarkCircle24Filled,
@@ -16,7 +16,7 @@ import {
   ErrorCircle24Filled,
   PlugDisconnected24Filled,
   LinkMultiple24Regular,
-  SubtractFilled,
+  Subtract12Filled,
 } from '@fluentui/react-icons';
 import { HostService, cleanResourceId, getConnectionErrors } from '@microsoft/logic-apps-shared';
 import { useCallback, useMemo } from 'react';
@@ -278,7 +278,7 @@ export const ConnectionEntry = ({
           appearance="tint"
           color="success"
           size="large"
-          icon={<AddFilled fontSize={13} />}
+          icon={<Add12Filled style={{ width: 13, height: 13 }} />}
           className={compareStyles.compareBadge}
           data-testid={`connection-compare-badge-${refId ?? connectorId}`}
           data-compare-status="added"
@@ -315,7 +315,7 @@ export const ConnectionEntry = ({
         appearance="tint"
         color="danger"
         size="large"
-        icon={<SubtractFilled fontSize={13} />}
+        icon={<Subtract12Filled style={{ width: 13, height: 13 }} />}
         className={compareStyles.compareBadge}
         data-testid={`connection-compare-badge-${refId ?? connectorId}`}
         data-compare-status="removed"

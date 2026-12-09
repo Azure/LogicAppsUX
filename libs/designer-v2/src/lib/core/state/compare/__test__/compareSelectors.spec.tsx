@@ -37,7 +37,6 @@ const createWrapper = (isCompareView: boolean, labels?: { beforeLabel?: string; 
               status: 'modified',
               before: { type: 'Compose', inputs: 'old' },
               after: { type: 'Compose', inputs: 'new' },
-              propertyDiffs: [],
             },
           },
           edges: {

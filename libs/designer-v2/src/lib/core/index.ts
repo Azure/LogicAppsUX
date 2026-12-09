@@ -131,5 +131,35 @@ export { setLocation, setSubscription, setResourceGroup } from './state/template
 export { getConsumptionWorkflowPayloadForCreate } from './templates/utils/createhelper';
 export * from './state/modal/modalSelectors';
 export * from './state/modal/modalSlice';
-export * from './state/compare';
-export * from './utils/compare';
+export {
+  DEFAULT_COMPARE_LABELS,
+  clearCompareState,
+  setCompareState,
+  useCompareLabels,
+  useCompareSummary,
+  useEdgeCompareStatus,
+  useIsCompareEditable,
+  useIsCompareView,
+  useNodeCompareData,
+  useNodeCompareStatus,
+  useOrderedChangedNodeIds,
+  type CompareLabels,
+  type CompareState,
+  type ResolvedCompareLabels,
+} from './state/compare';
+export {
+  diffNonWorkflowData,
+  getEdgeCompareKey,
+  mergeDeserializedWorkflows,
+  type CategoryCompareCounts,
+  type CompareDiffResult,
+  type CompareStatus,
+  type CompareSummary,
+  type ConnectionReferenceCompareData,
+  type EdgeCompareData,
+  type MergedCompareWorkflowResult,
+  type NodeCompareData,
+  type NonWorkflowCompareDiff,
+  type NoteCompareData,
+  type WorkflowParameterCompareData,
+} from './utils/compare';
