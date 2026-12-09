@@ -141,7 +141,7 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
       {
         settingType: 'RunAfter',
         settingProp: {
-          items: buildRunAfterItems(hasRunAfterDiff ? afterRunAfter : nodeData?.runAfter, effectiveReadOnly),
+          items: buildRunAfterItems(effectiveReadOnly && hasRunAfterDiff ? afterRunAfter : nodeData?.runAfter, effectiveReadOnly),
           readOnly: effectiveReadOnly,
           onEdgeAddition: (parentNode: string) => {
             dispatch(
