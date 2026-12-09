@@ -3,15 +3,15 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { extensionContext, logicAppsStandardExtensionId } from '../../constants';
+import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as vscode from 'vscode';
 import {
   supportedDataMapDefinitionFileExts,
   supportedDataMapperFolders,
   supportedSchemaFileExts,
 } from '../commands/dataMapper/extensionConfig';
-import { getWorkspaceCustomCodeFunctionsProjectRoots, getWorkspaceFolderWithoutPrompting } from './workspace';
-import { isLogicAppProjectInRoot } from './verifyIsProject';
-import { getEligibleLogicAppFoldersForCustomCode } from './customCodeUtils';
+import { detectProjectType } from './project';
+import { getWorkspaceCustomCodeFunctionsProjectRoots, getWorkspaceLogicAppRoots } from './workspace';
 
 /**
  * Gets extension version from the package.json version.
@@ -34,20 +34,50 @@ export const getExtensionVersion = (): string => {
 
 export const initializeCustomExtensionContext = () => {
   // Data Mapper context
-  vscode.commands.executeCommand('setContext', extensionContext.dataMapSupportedDataMapDefinitionFileExts, supportedDataMapDefinitionFileExts);
+  vscode.commands.executeCommand(
+    'setContext',
+    extensionContext.dataMapSupportedDataMapDefinitionFileExts,
+    supportedDataMapDefinitionFileExts
+  );
   vscode.commands.executeCommand('setContext', extensionContext.dataMapSupportedSchemaFileExts, supportedSchemaFileExts);
-  vscode.commands.executeCommand('setContext', extensionContext.dataMapSupportedFileExts, [...supportedDataMapDefinitionFileExts, ...supportedSchemaFileExts]);
+  vscode.commands.executeCommand('setContext', extensionContext.dataMapSupportedFileExts, [
+    ...supportedDataMapDefinitionFileExts,
+    ...supportedSchemaFileExts,
+  ]);
   vscode.commands.executeCommand('setContext', extensionContext.dataMapDmFolders, supportedDataMapperFolders);
 };
+
+async function getWorkspaceLogicAppProjects(): Promise<{ projectPath: string; projectType: ProjectType }[]> {
+  const projectPaths = await getWorkspaceLogicAppRoots();
+  return Promise.all(
+    projectPaths.map(async (projectPath) => ({
+      projectPath,
+      projectType: await detectProjectType(projectPath),
+    }))
+  );
+}
 
 export async function updateLogicAppsContext() {
   if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
     await vscode.commands.executeCommand('setContext', extensionContext.hasProject, false);
+    await vscode.commands.executeCommand('setContext', extensionContext.codefulLogicAppFolders, []);
   } else {
-    const workspaceFolder = await getWorkspaceFolderWithoutPrompting();
-    const logicAppOpened = await isLogicAppProjectInRoot(workspaceFolder);
-    await vscode.commands.executeCommand('setContext', extensionContext.hasProject, logicAppOpened);
-    await vscode.commands.executeCommand('setContext', extensionContext.customCodeFunctionsFolders, await getWorkspaceCustomCodeFunctionsProjectRoots());
-    await vscode.commands.executeCommand('setContext', extensionContext.customCodeEligibleLogicAppFolders, await getEligibleLogicAppFoldersForCustomCode());
+    const [logicAppProjects, customCodeFunctionsFolders] = await Promise.all([
+      getWorkspaceLogicAppProjects(),
+      getWorkspaceCustomCodeFunctionsProjectRoots(),
+    ]);
+    const codefulLogicAppFolders = logicAppProjects
+      .filter(({ projectType }) => projectType === ProjectType.codeful)
+      .map(({ projectPath }) => projectPath);
+    const customCodeEligibleLogicAppFolders = logicAppProjects
+      .filter(({ projectType }) => projectType === ProjectType.logicApp)
+      .map(({ projectPath }) => projectPath);
+
+    await Promise.all([
+      vscode.commands.executeCommand('setContext', extensionContext.hasProject, logicAppProjects.length > 0),
+      vscode.commands.executeCommand('setContext', extensionContext.codefulLogicAppFolders, codefulLogicAppFolders),
+      vscode.commands.executeCommand('setContext', extensionContext.customCodeFunctionsFolders, customCodeFunctionsFolders),
+      vscode.commands.executeCommand('setContext', extensionContext.customCodeEligibleLogicAppFolders, customCodeEligibleLogicAppFolders),
+    ]);
   }
 }
