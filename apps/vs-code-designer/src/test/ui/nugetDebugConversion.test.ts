@@ -375,7 +375,12 @@ function getExpectedConvertedNugetTasksJson(): TasksJson {
       {
         label: 'build',
         command: '${config:azureLogicAppsStandard.dotnetBinaryPath}',
-        args: ['build', '/property:GenerateFullPaths=true', '/consoleloggerparameters:NoSummary'],
+        args: [
+          'build',
+          '/property:GenerateFullPaths=true',
+          '/consoleloggerparameters:NoSummary',
+          '/property:EnableProjectDataOnBuild=false',
+        ],
         type: 'process',
         dependsOn: 'clean',
         group: {
