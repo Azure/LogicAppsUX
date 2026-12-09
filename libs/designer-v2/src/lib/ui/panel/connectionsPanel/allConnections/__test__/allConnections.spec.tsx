@@ -43,10 +43,14 @@ const mocks = vi.hoisted(() => ({
 
 const openPanel = (payload: unknown) => ({ type: 'panel/openPanel', payload });
 
-vi.mock('react-redux', () => ({
-  useDispatch: () => mocks.dispatch,
-  useSelector: (selector: (state: SelectorState) => unknown) => selector(mocks.state),
-}));
+vi.mock('react-redux', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-redux')>();
+  return {
+    ...actual,
+    useDispatch: () => mocks.dispatch,
+    useSelector: (selector: (state: SelectorState) => unknown) => selector(mocks.state),
+  };
+});
 
 vi.mock('../../../../../core', () => ({
   useConnectionMapping: () => mocks.mapping,
