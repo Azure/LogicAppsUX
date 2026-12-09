@@ -45,8 +45,8 @@ export async function createProject(
     panelName,
     panelGroupKey: ext.webViewKey.createLogicApp,
     panelCacheKey: JSON.stringify([panelName, workspaceRootFolder]),
-    projectName: ProjectName.createWorkspace,
-    createCommand: ExtensionCommand.createWorkspace,
+    projectName: ProjectName.addProject,
+    createCommand: ExtensionCommand.addProject,
     createHandler: async (data: IWebviewProjectContext) => {
       // Preserve the project creation telemetry ID independently of the wizard message.
       await callWithTelemetryAndErrorHandling(ExtensionCommand.createLogicApp, async (actionContext: IActionContext) => {

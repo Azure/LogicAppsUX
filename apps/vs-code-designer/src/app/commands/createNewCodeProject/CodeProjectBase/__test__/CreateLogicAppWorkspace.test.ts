@@ -893,10 +893,16 @@ describe('createLogicAppWorkspace', () => {
       const workflowWrites = vi.mocked(fsUtils.writeFormattedJson).mock.calls.filter(([file]) => String(file).endsWith('workflow.json'));
       expect(workflowWrites).toHaveLength(logicApp ? 1 : 0);
       if (logicApp) {
-        expect(workflowWrites[0][1]).toMatchObject({
-          kind: 'Stateful',
-          definition: { actions: {}, triggers: { When_a_HTTP_request_is_received: { type: 'Request', kind: 'Http' } } },
-        });
+        const workflow = workflowWrites[0][1];
+        expect(workflow).toHaveProperty('kind', 'Stateful');
+        if (customCode) {
+          expect(workflow).toHaveProperty(
+            'definition.triggers.When_a_HTTP_request_is_received',
+            expect.objectContaining({ type: 'Request', kind: 'Http' })
+          );
+        } else {
+          expect(workflow).toHaveProperty('definition.triggers', {});
+        }
       } else {
         expect(CreateLogicAppVSCodeContentsModule.createLogicAppVsCodeContents).not.toHaveBeenCalled();
         expect(fsUtils.writeFormattedJson).not.toHaveBeenCalled();

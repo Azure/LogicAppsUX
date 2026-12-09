@@ -47,6 +47,7 @@ export const WorkspaceWizard = () => {
   const { workspaceName, workspaceProjectPath, separator, platform, pathValidationResults, workspaceExistenceResults, isLoading, error } =
     state;
   const currentWorkspace = state.currentWorkspace;
+  const createCommand = currentWorkspace ? ExtensionCommand.addProject : ExtensionCommand.createWorkspace;
   const projectCreationMode = state.projectCreationMode;
   const [selected, setSelected] = useState({
     logicApp:
@@ -147,7 +148,7 @@ export const WorkspaceWizard = () => {
 
   useEffect(() => {
     const receiveMessage = (event: MessageEvent) => {
-      if (event.data?.command === ExtensionCommand.createWorkspace && typeof event.data.error === 'string') {
+      if (event.data?.command === createCommand && typeof event.data.error === 'string') {
         submitted.current = false;
         dispatch(setLoading(false));
         dispatch(setError(event.data.error));
@@ -155,7 +156,7 @@ export const WorkspaceWizard = () => {
     };
     window.addEventListener('message', receiveMessage);
     return () => window.removeEventListener('message', receiveMessage);
-  }, [dispatch]);
+  }, [createCommand, dispatch]);
 
   function updateForm<Key extends keyof ProjectForm>(key: Key, value: ProjectForm[Key]) {
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -310,7 +311,7 @@ export const WorkspaceWizard = () => {
     dispatch(setError(undefined));
     dispatch(setLoading(true));
     vscode.postMessage({
-      command: ExtensionCommand.createWorkspace,
+      command: createCommand,
       data: {
         workspaceProjectPath,
         workspaceName,

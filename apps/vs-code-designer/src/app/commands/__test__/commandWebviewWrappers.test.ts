@@ -133,8 +133,8 @@ describe('workspace webview command wrappers', () => {
     expect(config).toMatchObject({
       panelName: 'Add new project',
       panelGroupKey: ext.webViewKey.createLogicApp,
-      projectName: ProjectName.createWorkspace,
-      createCommand: ExtensionCommand.createWorkspace,
+      projectName: ProjectName.addProject,
+      createCommand: ExtensionCommand.addProject,
     });
     expect(config.extraInitializeData).toMatchObject({
       currentWorkspace: true,

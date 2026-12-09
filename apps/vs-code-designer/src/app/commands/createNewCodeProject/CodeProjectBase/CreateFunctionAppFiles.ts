@@ -25,7 +25,7 @@ export class CreateFunctionAppFiles {
    * Sets up an Azure Function project by creating all necessary files.
    * @param context The project wizard context.
    */
-  public async setup(context: IProjectWizardContext & { logicAppHostPath?: string }): Promise<void> {
+  public async setup(context: IProjectWizardContext): Promise<void> {
     const { functionAppName, functionAppNamespace: namespace, targetFramework, projectType, logicAppHostPath } = context;
     const logicAppName = context.logicAppName || 'LogicApp';
     const functionFolderPath = path.join(context.workspacePath, context.functionFolderName);

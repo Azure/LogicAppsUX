@@ -383,10 +383,11 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
             type: 'InvokeFunction',
             inputs: { functionName: options.functionName },
           });
+          expect(workflow.definition.triggers.When_a_HTTP_request_is_received).toMatchObject({ type: 'Request', kind: 'Http' });
         } else {
           expect(workflow.definition.actions).toEqual({});
+          expect(workflow.definition.triggers).toEqual({});
         }
-        expect(workflow.definition.triggers.When_a_HTTP_request_is_received).toMatchObject({ type: 'Request', kind: 'Http' });
         const settings = await fse.readJson(path.join(root, 'Orders', 'local.settings.json'));
         expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(customCode ? TargetFramework.Net8 : TargetFramework.Net10);
         expect(settings.Values.APP_KIND).toBe('workflowapp');
@@ -422,6 +423,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         type: 'InvokeFunction',
         inputs: { functionName: options.functionName },
       });
+      expect(workflow.definition.triggers.When_a_HTTP_request_is_received).toMatchObject({ type: 'Request', kind: 'Http' });
     });
 
     it.each([

@@ -602,37 +602,46 @@ describe('CreateWorkspace', () => {
       }
     );
 
-    it('suppresses duplicate submissions while loading and permits retry after a host error', () => {
-      const { store } = renderWithStore();
-      goToReview();
-      const create = screen.getByRole('button', { name: 'Create workspace' });
-      mockPostMessage.mockClear();
-      fireEvent.click(create);
-      fireEvent.click(create);
-      expect(mockPostMessage).toHaveBeenCalledTimes(1);
-      const firstMessage = mockPostMessage.mock.calls[0][0];
-      expect(store.getState().createWorkspace.isLoading).toBe(true);
-      for (const button of screen.getAllByRole('button')) {
-        expect(button).toBeDisabled();
+    it.each([
+      [false, 'Create workspace', ExtensionCommand.createWorkspace],
+      [true, 'Create project', ExtensionCommand.addProject],
+    ])(
+      '%s current workspace: suppresses duplicate submissions and permits retry after a host error',
+      (currentWorkspace, label, command) => {
+        const { store } = renderWithStore({ currentWorkspace });
+        goToReview();
+        const create = screen.getByRole('button', { name: label });
+        mockPostMessage.mockClear();
+        fireEvent.click(create);
+        fireEvent.click(create);
+        expect(mockPostMessage).toHaveBeenCalledTimes(1);
+        const firstMessage = mockPostMessage.mock.calls[0][0];
+        expect(firstMessage).toMatchObject({ command });
+        expect(store.getState().createWorkspace.isLoading).toBe(true);
+        for (const button of screen.getAllByRole('button')) {
+          expect(button).toBeDisabled();
+        }
+        if (!currentWorkspace) {
+          expect(screen.getByRole('checkbox', { name: 'Open workspace in a new window after creation' })).toBeDisabled();
+        }
+        act(() => {
+          window.dispatchEvent(
+            new MessageEvent('message', {
+              data: { command, error: 'Unable to create local files' },
+            })
+          );
+        });
+        expect(screen.getByRole('alert')).toHaveTextContent('Unable to create local files');
+        expect(store.getState().createWorkspace.isLoading).toBe(false);
+        const retry = screen.getByRole('button', { name: label });
+        expect(retry).toBeEnabled();
+        fireEvent.click(retry);
+        expect(mockPostMessage).toHaveBeenCalledTimes(2);
+        expect(mockPostMessage.mock.calls[1][0]).toEqual(firstMessage);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(store.getState().createWorkspace.isLoading).toBe(true);
       }
-      expect(screen.getByRole('checkbox', { name: 'Open workspace in a new window after creation' })).toBeDisabled();
-      act(() => {
-        window.dispatchEvent(
-          new MessageEvent('message', {
-            data: { command: ExtensionCommand.createWorkspace, error: 'Unable to create local files' },
-          })
-        );
-      });
-      expect(screen.getByRole('alert')).toHaveTextContent('Unable to create local files');
-      expect(store.getState().createWorkspace.isLoading).toBe(false);
-      const retry = screen.getByRole('button', { name: 'Create workspace' });
-      expect(retry).toBeEnabled();
-      fireEvent.click(retry);
-      expect(mockPostMessage).toHaveBeenCalledTimes(2);
-      expect(mockPostMessage.mock.calls[1][0]).toEqual(firstMessage);
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(store.getState().createWorkspace.isLoading).toBe(true);
-    });
+    );
   });
 
   describe('step rendering', () => {

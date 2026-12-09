@@ -84,16 +84,6 @@ export async function createLogicAppAndWorkflow(
   } else {
     const codelessWorkflowType = workflowType ?? WorkflowType.stateful;
     const codelessDefinition: StandardApp = getCodelessWorkflowTemplate(logicAppType, codelessWorkflowType, functionName);
-    if (
-      webviewProjectContext.selectedProjects &&
-      codelessWorkflowType !== WorkflowType.agentic &&
-      codelessWorkflowType !== WorkflowType.agent
-    ) {
-      codelessDefinition.definition.triggers = getCodelessWorkflowTemplate(
-        ProjectType.customCode,
-        codelessWorkflowType
-      ).definition.triggers;
-    }
     const logicAppWorkflowFolderPath = path.join(logicAppFolderPath, workflowName);
     await fse.ensureDir(logicAppWorkflowFolderPath);
 
@@ -512,7 +502,7 @@ const createSelectedProjectsWorkspace = async (
     const logicAppFolderPath = path.join(workspaceFolder, normalized.logicAppFolderName);
     const existingLogicAppPath = normalized.selectedProjects.logicApp ? undefined : currentWorkspace?.existingLogicAppPath;
     const logicAppHostPath = normalized.selectedProjects.logicApp ? logicAppFolderPath : existingLogicAppPath;
-    const functionContext: IFunctionWizardContext & { logicAppHostPath?: string } = {
+    const functionContext: IFunctionWizardContext = {
       ...context,
       version: FuncVersion.v4,
       workspaceFolder: undefined,
