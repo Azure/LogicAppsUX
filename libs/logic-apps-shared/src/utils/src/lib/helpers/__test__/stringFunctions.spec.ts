@@ -1,5 +1,20 @@
-import { escapeString, idDisplayCase, labelCase, canStringBeConverted, unescapeString, toPascalCase } from '../stringFunctions';
+import {
+  areApiIdsEqual,
+  escapeString,
+  idDisplayCase,
+  labelCase,
+  canStringBeConverted,
+  unescapeString,
+  toPascalCase,
+} from '../stringFunctions';
 import { describe, it, expect } from 'vitest';
+
+describe('areApiIdsEqual', () => {
+  it('should remove all whitespace before comparing API IDs', () => {
+    expect(areApiIdsEqual('/a b/c d', '/ab/cd')).toBe(true);
+  });
+});
+
 describe('label_case', () => {
   it('should replace _ with spaces', () => {
     expect(labelCase('Test_Test2')).toEqual('Test Test2');
