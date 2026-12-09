@@ -136,8 +136,11 @@ export const PanelContainer = ({
   );
   const panelRef = useRef<HTMLDivElement>(null);
 
-  // Viewport-aware panel width
+  const open = !isCollapsed && !!(customContent || node || alternateSelectedNode);
+
+  // Viewport- and host-aware panel width so narrow embedded hosts don't clip outer controls.
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  const [hostWidth, setHostWidth] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     const handleResize = () => {
@@ -148,25 +151,49 @@ export const PanelContainer = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  useEffect(() => {
+    const host = panelRef.current?.parentElement;
+    if (!host) {
+      return;
+    }
+
+    const updateHostWidth = () => {
+      const width = host.clientWidth;
+      if (width > 0) {
+        setHostWidth(width);
+      }
+    };
+
+    updateHostWidth();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(updateHostWidth);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [open]);
+
   // Calculate panel width: use manual resize if set, otherwise pick a default based on panel type.
   const drawerWidth = useMemo(() => {
-    // If the user has manually resized, honour that width (capped to viewport).
+    const maxAvailableWidth = hostWidth ? Math.min(hostWidth, viewportWidth) : viewportWidth;
+
+    // If the user has manually resized, honour that width (capped to viewport and host).
     if (canResize && overrideWidth) {
       const numericWidth = Number.parseInt(overrideWidth, 10);
-      const maxWidth = viewportWidth * 0.9;
+      const maxWidth = Math.min(viewportWidth * 0.9, maxAvailableWidth);
       return `${Math.min(numericWidth, maxWidth)}px`;
     }
 
     // Dual-view (pinned / alternate selected node) → 680px
     if (isDualView) {
-      return PanelSize.DualView;
+      return `${Math.min(Number.parseInt(PanelSize.DualView, 10), maxAvailableWidth)}px`;
     }
 
     // Single-node or multi-select → 480px
-    return '480px';
-  }, [canResize, overrideWidth, isDualView, viewportWidth]);
+    return `${Math.min(480, maxAvailableWidth)}px`;
+  }, [canResize, overrideWidth, isDualView, viewportWidth, hostWidth]);
 
-  const open = !isCollapsed && !!(customContent || node || alternateSelectedNode);
   const lastOpenContent = useRef({
     width: drawerWidth,
     node,

@@ -220,4 +220,24 @@ describe('ui/panel/panelContainer', () => {
     expect(findPanelHeaders(closingPanel)).toHaveLength(1);
     expect(findPanelHeaders(closingPanel)[0].props.nodeData.nodeId).toBe('nodeId');
   });
+
+  it('caps dual-view and single-pane width to narrow viewports/hosts', () => {
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 600 });
+    try {
+      renderer.render(
+        <PanelContainer
+          {...minimal}
+          alternateSelectedNode={makeNode('altNodeId')}
+          alternateSelectedNodePersistence="pinned"
+          onUnpinAction={vi.fn()}
+        />
+      );
+      const panel = renderer.getRenderOutput();
+      expect(panel.props.style.width).toBe('600px');
+      expect(panel.props.style['--msla-panel-width']).toBe('600px');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
+    }
+  });
 });
