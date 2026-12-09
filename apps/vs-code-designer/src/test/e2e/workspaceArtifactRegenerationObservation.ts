@@ -715,7 +715,7 @@ export const retainedNotificationRevealScript = (appDir: string, semanticIdentit
   return { marker: 'retained-target-reveal-v1', centerCount: 1, visibleTargetCount: 1, matchingTargetCount: 1, yesCount: yes.length, snapshotMatch: true, scrolled: true };
 })()`;
 
-class NotificationCenterInspectionUnavailable extends Error {
+export class NotificationCenterInspectionUnavailable extends Error {
   constructor(readonly reason: NotificationCenterInspectionReason) {
     super(reason);
   }
@@ -1226,15 +1226,13 @@ export async function inspectRegenerationNotificationCenter(options: {
     }
     return { ...result, availability: 'available', target: 'unknown', reason: 'inspected', truncated: true };
   } catch (error) {
-    return unavailable(
-      options.input.uncertain || options.input.pending > 0
-        ? 'uncertain-input'
-        : error instanceof NotificationCenterInspectionUnavailable
-          ? error.reason
-          : now() >= options.deadline
-            ? 'inspection-timeout'
-            : 'identity-unavailable'
-    );
+    if (options.input.uncertain || options.input.pending > 0) {
+      return unavailable('uncertain-input');
+    }
+    if (error instanceof NotificationCenterInspectionUnavailable) {
+      return unavailable(error.reason);
+    }
+    throw error;
   }
 }
 
@@ -1333,6 +1331,9 @@ export async function activateRetainedRegenerationInitialization(
     if (inspection.availability !== 'available' || inspection.target === 'unknown') {
       if (safeAbsenceObserved && inspection.reason === 'inspection-timeout' && now() >= options.deadline) {
         break;
+      }
+      if (inspection.reason === 'identity-unavailable') {
+        throw new NotificationCenterInspectionUnavailable(inspection.reason);
       }
       throw new Error(`Retained initialization warning could not be activated safely: ${inspection.reason}`);
     }

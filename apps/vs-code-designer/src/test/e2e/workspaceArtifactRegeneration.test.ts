@@ -32,6 +32,7 @@ import {
   initialNotificationCenterInspection,
   activateRetainedRegenerationInitialization,
   inspectRegenerationNotificationCenter,
+  NotificationCenterInspectionUnavailable,
   RegenerationInputTracker,
   RegenerationObservation,
   regenerationForegroundPromptDomScript,
@@ -931,19 +932,27 @@ export async function runWorkspaceArtifactRegeneration(
               const expectedContextGeneration = cdp.contextGeneration;
               const pinnedPaths = await pinPhysicalWorkspacePaths({ workspaceFilePath, rootPaths: [appDir] });
               remainingRegenerationBudget(phase);
-              await activateRetainedRegenerationInitialization({
-                cdp,
-                input,
-                expectation: { workspaceFilePath, rootPaths: [appDir] },
-                appDir,
-                deadline: phase.deadline,
-                expectedTargetId,
-                expectedTimeOrigin,
-                expectedContextGeneration,
-                admittedDocument,
-                pinnedPaths,
-                capture: () => captureRegenerationEvidence(cdp, context, phase, `workspace-regeneration-${entry.name}-before-yes`),
-              });
+              try {
+                await activateRetainedRegenerationInitialization({
+                  cdp,
+                  input,
+                  expectation: { workspaceFilePath, rootPaths: [appDir] },
+                  appDir,
+                  deadline: phase.deadline,
+                  expectedTargetId,
+                  expectedTimeOrigin,
+                  expectedContextGeneration,
+                  admittedDocument,
+                  pinnedPaths,
+                  capture: () => captureRegenerationEvidence(cdp, context, phase, `workspace-regeneration-${entry.name}-before-yes`),
+                });
+                return true;
+              } catch (error) {
+                if (error instanceof NotificationCenterInspectionUnavailable && error.reason === 'identity-unavailable') {
+                  return false;
+                }
+                throw error;
+              }
             },
             click: (point) => clickPoint(bounded, point),
           });

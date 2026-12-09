@@ -1474,7 +1474,7 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
         mainFrameChanged.invalidated = true;
       },
     }),
-    /could not be activated safely: identity-unavailable/
+    /identity-unavailable/
   );
   assert.deepStrictEqual(mainFrameEvents, [], 'Main-document invalidation must never be rebound for input');
 
@@ -1488,7 +1488,7 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
         (cdp as unknown as { targetId: string }).targetId = 'foreign-target';
       },
     }),
-    /could not be activated safely: identity-unavailable/
+    /identity-unavailable/
   );
   assert.deepStrictEqual(targetChangedEvents, [], 'Target replacement must fail before every input event');
 
@@ -1501,7 +1501,7 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
         throw new Error('physical workspace continuity rejected');
       },
     }),
-    /could not be activated safely: identity-unavailable/
+    /physical workspace continuity rejected/
   );
   assert.deepStrictEqual(physicalChangedEvents, [], 'Physical workspace rejection must not be bypassed by context reacquisition');
 

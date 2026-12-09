@@ -350,7 +350,7 @@ async function requireRegenerationYesObservation(
   expectedTimeOrigin?: number,
   revealBlocked?: () => Promise<void>,
   stablePointReads = 1,
-  activateRetained?: (expectedTimeOrigin: number) => Promise<void>
+  activateRetained?: (expectedTimeOrigin: number) => Promise<boolean>
 ): Promise<
   | { source: 'foreground'; observation: RegenerationPromptObservation; selection: WorkbenchPromptSelection }
   | { source: 'retained'; observation: RegenerationPromptObservation }
@@ -360,6 +360,7 @@ async function requireRegenerationYesObservation(
   let previousPoint: { x: number; y: number } | undefined;
   let stableReads = 0;
   let firstOwnedReadyWithoutPromptAt: number | undefined;
+  let retainedActivation = activateRetained;
   while (clock.now() < phase.deadline) {
     remainingRegenerationBudget(phase, clock.now());
     const observation = await read();
@@ -395,7 +396,7 @@ async function requireRegenerationYesObservation(
     } else {
       previousPoint = undefined;
       stableReads = 0;
-      if (activateRetained && observation.ready) {
+      if (retainedActivation && observation.ready) {
         const initializationProjects = observation.containers
           .map((container) => initializationPromptProjectPath(container.text))
           .filter((project): project is string => project !== undefined);
@@ -411,9 +412,13 @@ async function requireRegenerationYesObservation(
         firstOwnedReadyWithoutPromptAt ??= clock.now();
         const fallbackAt = Math.min(phase.deadline, firstOwnedReadyWithoutPromptAt + retainedFallbackForegroundObservationMs);
         if (clock.now() >= fallbackAt && fallbackAt < phase.deadline) {
-          await activateRetained(observation.timeOrigin);
+          const activated = await retainedActivation(observation.timeOrigin);
           remainingRegenerationBudget(phase, clock.now());
-          return { source: 'retained', observation };
+          if (activated) {
+            return { source: 'retained', observation };
+          }
+          retainedActivation = undefined;
+          firstOwnedReadyWithoutPromptAt = undefined;
         }
       }
     }
@@ -458,7 +463,7 @@ export async function confirmRegenerationPromptSequence(options: {
   capture: (kind: 'initialize' | 'overwrite') => Promise<void>;
   click: (point: { x: number; y: number }) => Promise<void>;
   revealBlocked?: () => Promise<void>;
-  activateRetained?: (expectedTimeOrigin: number) => Promise<void>;
+  activateRetained?: (expectedTimeOrigin: number) => Promise<boolean>;
   clock?: { now: () => number; poll: (remainingMs: number) => Promise<void> };
 }): Promise<{ initializationYesCount: number; overwriteYesCount: number }> {
   const clock = options.clock ?? {

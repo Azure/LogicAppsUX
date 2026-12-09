@@ -165,6 +165,7 @@ async function main(): Promise<void> {
       },
       activateRetained: async () => {
         foregroundFallbackCalls++;
+        return true;
       },
     };
     assert.deepStrictEqual(await confirmRegenerationPromptSequence(sequenceOptions), { initializationYesCount: 1, overwriteYesCount: 1 });
@@ -195,6 +196,7 @@ async function main(): Promise<void> {
         }),
         activateRetained: async () => {
           delayedForegroundFallbackCalls++;
+          return true;
         },
         assertBeforeOverwrite: () => {
           assert.ok(delayedForegroundClicks.length < 2);
@@ -240,6 +242,7 @@ async function main(): Promise<void> {
           );
           retainedCaptures.push('initialize');
           retainedActivated = true;
+          return true;
         },
         capture: async (kind) => {
           retainedCaptures.push(kind);
@@ -262,6 +265,47 @@ async function main(): Promise<void> {
     assert.deepStrictEqual(retainedClicks, [{ x: 30, y: 40 }], 'The fallback owns initialization Yes and leaves overwrite Yes unchanged');
     assert.strictEqual(retainedFallbackForegroundObservationMs, 15000);
 
+    const identityUnavailableClock = fakeClock();
+    const identityUnavailableClicks: Array<{ x: number; y: number }> = [];
+    let identityUnavailableFallbackCalls = 0;
+    assert.deepStrictEqual(
+      await confirmRegenerationPromptSequence({
+        ...sequenceOptions,
+        clock: identityUnavailableClock,
+        phase: regenerationDeadline('retained-identity-unavailable', 0),
+        read: async () => ({
+          ready: true,
+          timeOrigin: 1,
+          containers:
+            identityUnavailableClicks.length > 0
+              ? [overwrite]
+              : identityUnavailableClock.now() >= retainedFallbackForegroundObservationMs + 1000
+                ? [prompt]
+                : [],
+        }),
+        activateRetained: async () => {
+          identityUnavailableFallbackCalls++;
+          return false;
+        },
+        assertBeforeOverwrite: () => {
+          assert.ok(identityUnavailableClicks.length < 2);
+        },
+        click: async (point) => {
+          identityUnavailableClicks.push(point);
+        },
+      }),
+      { initializationYesCount: 1, overwriteYesCount: 1 }
+    );
+    assert.strictEqual(identityUnavailableFallbackCalls, 1, 'Identity-unavailable retained inspection must be disabled after one attempt');
+    assert.ok(
+      identityUnavailableClock.now() >= retainedFallbackForegroundObservationMs + 1000,
+      'Foreground observation must continue after retained identity is unavailable'
+    );
+    assert.deepStrictEqual(identityUnavailableClicks, [
+      { x: 10, y: 20 },
+      { x: 30, y: 40 },
+    ]);
+
     const shortPhaseClock = fakeClock();
     let shortPhaseFallbackCalls = 0;
     await assert.rejects(
@@ -272,6 +316,7 @@ async function main(): Promise<void> {
         read: async () => ({ ready: true, timeOrigin: 1, containers: [] }),
         activateRetained: async () => {
           shortPhaseFallbackCalls++;
+          return true;
         },
       }),
       /required initialization prompt\/real Yes was absent before the original deadline/
@@ -292,6 +337,7 @@ async function main(): Promise<void> {
         }),
         activateRetained: async () => {
           wrongProjectFallbackCalls++;
+          return true;
         },
       }),
       /different project/
@@ -307,6 +353,7 @@ async function main(): Promise<void> {
         read: async () => ({ ready: true, timeOrigin: 1, containers: [] }),
         activateRetained: async () => {
           retainedExpiryClock.advance(120000 - retainedExpiryClock.now());
+          return true;
         },
       }),
       /deadline expired/
