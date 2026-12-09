@@ -57,7 +57,7 @@ import {
   type WorkbenchState,
 } from './workspaceMultiRootWorkbench';
 import { contextMenuDom, workbenchDomFixture } from './workbenchDomFixture';
-import { getFieldState, selectRadioOption } from './cdpFormHelpers';
+import { getFieldState, selectRadioOption, type CdpEvaluator } from './cdpFormHelpers';
 import type { CdpConnection } from './cdpClient';
 import { createDiagnosticProducer } from '../../../scripts/e2e-cli-diagnostics';
 import { createPopulationDiagnostics } from './workspaceMultiRootPopulationDiagnostics';
@@ -474,7 +474,7 @@ test('Create project completion fails closed for a retained hidden owner or reta
   }
 });
 
-function folderMenuFixture(options: { loseFocus?: boolean; noMenu?: boolean } = {}) {
+function folderMenuFixture(options: { ignoreFirstClick?: boolean; loseFocus?: boolean; noMenu?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-menu-unit-'));
   const folder = path.join(root, 'physical-first');
   fs.mkdirSync(folder);
@@ -506,7 +506,12 @@ function folderMenuFixture(options: { loseFocus?: boolean; noMenu?: boolean } = 
   });
   const list = document.querySelector('.monaco-list');
   const row = list.querySelector('.monaco-list-row');
+  let rootClickCount = 0;
   row.addEventListener('mousedown', () => {
+    rootClickCount++;
+    if (options.ignoreFirstClick && rootClickCount === 1) {
+      return;
+    }
     row.setAttribute('aria-selected', 'true');
     list.setAttribute('aria-activedescendant', row.id);
     if (!options.loseFocus) {
@@ -730,6 +735,58 @@ test('root menu uses exact persisted root alias, focused-tree context gesture, o
     );
     assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Exact root and actual menu item clicks');
   } finally {
+    fixture.dispose();
+  }
+});
+
+test('root menu retries one fresh exact point when the first root click does not establish focus', async () => {
+  const fixture = folderMenuFixture({ ignoreFirstClick: true });
+  const checkpoints: FolderMenuCheckpoint[] = [];
+  try {
+    await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 7000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      checkpoint: async (stage) => {
+        checkpoints.push(stage);
+      },
+    });
+    assert.deepEqual(checkpoints, ['root-selected', 'menu-open', 'menu-invoked']);
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 3, 'Two root clicks plus the menu item');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('root menu rejects a focused result returned after the retry deadline and re-clicks a fresh point', async () => {
+  const fixture = folderMenuFixture();
+  const originalNow = Date.now;
+  let now = 1000;
+  let advanced = false;
+  const cdp: CdpEvaluator = {
+    diagnosticCdp: fixture.cdp,
+    async evaluate<T>(contextId: number | undefined, expression: string, options?: { timeoutMs?: number }): Promise<T> {
+      const value = await fixture.cdp.evaluate<T>(contextId, expression, options);
+      if (
+        !advanced &&
+        expression.includes('.explorer-folders-view .monaco-list-row') &&
+        fixture.sent.filter((entry) => entry.params.type === 'mouseReleased').length === 1
+      ) {
+        advanced = true;
+        now += 5001;
+      }
+      return value;
+    },
+    send: (method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }) => fixture.cdp.send(method, params, options),
+  };
+  try {
+    Date.now = () => now;
+    await folderCreateNewProject(cdp, fixture.folder, now + 7000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      checkpoint: async () => undefined,
+    });
+    assert.equal(advanced, true);
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 3, 'Late focus requires a fresh root click');
+  } finally {
+    Date.now = originalNow;
     fixture.dispose();
   }
 });

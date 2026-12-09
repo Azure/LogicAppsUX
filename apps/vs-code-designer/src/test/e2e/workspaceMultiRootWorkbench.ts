@@ -168,8 +168,8 @@ export async function folderCreateNewProject(
   const label = matches[0].label;
   const menuSpan = trace.start('multi-root-folder-create', { text: label, matches: matches.length });
   const expectedLabels = roots.map((root) => root.label).sort();
-  const rootState = () =>
-    cdp.evaluate<{ point: Point | null; selected: boolean; focused: boolean; roots: string[] }>(
+  const rootState = (reader: CdpEvaluator = cdp) =>
+    reader.evaluate<{ point: Point | null; selected: boolean; focused: boolean; roots: string[] }>(
       undefined,
       `(() => { ${visibleScript}
         const rows=Array.from(document.querySelectorAll('.explorer-folders-view .monaco-list-row[aria-level="1"]')).filter(visible);
@@ -199,6 +199,36 @@ export async function folderCreateNewProject(
     });
     assert.ok(state.point);
     await clickPoint(cdp, state.point);
+    const initialFocusDeadline = Math.min(deadline, Date.now() + 5000);
+    const initialFocusCdp = boundedCdp(cdp, initialFocusDeadline);
+    let initiallyFocused = false;
+    while (Date.now() < initialFocusDeadline) {
+      let current: Awaited<ReturnType<typeof rootState>>;
+      try {
+        current = await rootState(initialFocusCdp);
+      } catch (error) {
+        if (Date.now() >= initialFocusDeadline) {
+          break;
+        }
+        throw error;
+      }
+      if (Date.now() > initialFocusDeadline) {
+        break;
+      }
+      if (current.selected && current.focused && exactRoots(current.roots)) {
+        initiallyFocused = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, initialFocusDeadline - Date.now())));
+    }
+    if (!initiallyFocused) {
+      const fresh = await poll(rootState, (value) => !!value.point && exactRoots(value.roots), deadline, {
+        operation: 'explorer-root-rematch',
+        parentOperation: menuSpan.id,
+      });
+      assert.ok(fresh.point);
+      await clickPoint(cdp, fresh.point);
+    }
     await poll(rootState, (value) => value.selected && value.focused && exactRoots(value.roots), deadline, {
       operation: 'explorer-root-focus',
       parentOperation: menuSpan.id,
