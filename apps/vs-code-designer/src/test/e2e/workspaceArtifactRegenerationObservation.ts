@@ -202,6 +202,9 @@ export const regenerationForegroundPromptDomScript = `(() => {
     if (!visible(container) ||
       (container.classList.contains('quick-input-widget') &&
         (container.inert || container.classList.contains('quick-input-widget-closing')))) return false;
+    const nestedBlockingUi = (container.classList.contains('monaco-dialog-box') || container.getAttribute('role') === 'dialog') &&
+      !!container.closest('.notification-list-item');
+    if (nestedBlockingUi) return true;
     const center = container.closest('.notifications-center');
     return !center || !(
       container.classList.contains('notification-list-item') ||

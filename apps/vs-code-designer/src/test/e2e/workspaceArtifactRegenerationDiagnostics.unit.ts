@@ -831,6 +831,29 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
   } finally {
     foregroundDom.window.close();
   }
+  const nestedForegroundDialog = new JSDOM(
+    `<html><body><div class="notifications-center"><div class="notification-list-item">
+      <div class="monaco-dialog-box" role="dialog">${prompt(appDir)}<button>Yes</button></div>
+    </div></div></body></html>`,
+    { runScripts: 'outside-only' }
+  );
+  try {
+    nestedForegroundDialog.window.eval(
+      'HTMLElement.prototype.getBoundingClientRect = () => ({left: 0, top: 0, right: 20, bottom: 20, width: 20, height: 20})'
+    );
+    nestedForegroundDialog.window.eval("document.elementFromPoint = () => document.querySelector('.monaco-dialog-box button')");
+    const foreground = JSON.parse(JSON.stringify(nestedForegroundDialog.window.eval(regenerationForegroundPromptDomScript))) as Array<{
+      kind: string;
+      text: string;
+      buttons: Array<{ text: string; point?: { x: number; y: number } }>;
+    }>;
+    assert.strictEqual(foreground.length, 1, 'The nested blocking dialog must remain foreground-selectable');
+    assert.strictEqual(foreground[0].kind, 'dialog');
+    assert.ok(foreground[0].text.includes('Detected an Azure Logic App project'));
+    assert.deepStrictEqual(foreground[0].buttons, [{ text: 'Yes', point: { x: 10, y: 10 } }]);
+  } finally {
+    nestedForegroundDialog.window.close();
+  }
   assert.strictEqual(domState(retainedYes).candidates[0]?.retained, true);
   assert.strictEqual(retainedState.centerVisible, true);
   assert.strictEqual(retainedState.retainedCount, 2);
