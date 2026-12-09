@@ -129,6 +129,8 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(templateContent).toContain('public class <%= flowNameClass %> : IWorkflowProvider');
       expect(templateContent).toContain('WorkflowTriggers.BuiltIn.CreateConversationalAgentTrigger()');
       expect(templateContent).toContain('WorkflowActions.BuiltIn.Agent(');
+      expect(templateContent).toContain('messages: new AgentPromptMessage[]');
+      expect(templateContent).toContain('Content = () => "You are an agent to respond the weather to the user and send an email"');
       expect(templateContent).toContain('WorkflowFactory.CreateAgentWorkflow(<%= flowName %>, workflow)');
       expect(templateContent).toContain('WorkflowActions.Managed.Office365("outlook").SendEmail');
       expect(templateContent).toContain('using Microsoft.Azure.Workflows.Sdk.Connectors.Office365;');
@@ -140,6 +142,8 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(templateContent).not.toContain('CreateAgentTrigger');
       expect(templateContent).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
       expect(templateContent).not.toContain('AddWorkflow()');
+      expect(templateContent).not.toContain('messages: () => new AgentPromptMessage[]');
+      expect(templateContent).not.toContain('Content = "You are an agent to respond the weather to the user and send an email"');
     });
   });
 
@@ -153,6 +157,11 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(templateContent).toContain('public class <%= flowNameClass %> : IWorkflowProvider');
       expect(templateContent).toContain('WorkflowTriggers.BuiltIn.CreateHttpTrigger()');
       expect(templateContent).toContain('WorkflowActions.BuiltIn.Agent(');
+      expect(templateContent).toContain('messages: new AgentPromptMessage[]');
+      expect(templateContent).toContain('Content = () => "You are an agent to respond the weather to the user and send an email"');
+      expect(templateContent).toContain(
+        'Content = () => "What\'s the weather like in Seattle? And send an email to john.doe@example.com about today\'s weather."'
+      );
       expect(templateContent).toContain('WorkflowFactory.CreateStatefulWorkflow(<%= flowName %>, workflow)');
       expect(templateContent).toContain('MessageRole.User');
       expect(templateContent).toContain('WorkflowActions.Managed.Office365("outlook").SendEmail');
@@ -165,6 +174,8 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(templateContent).not.toContain('CreateAgentTrigger');
       expect(templateContent).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
       expect(templateContent).not.toContain('AddWorkflow()');
+      expect(templateContent).not.toContain('messages: () => new AgentPromptMessage[]');
+      expect(templateContent).not.toContain('Content = "You are an agent to respond the weather to the user and send an email"');
     });
   });
 
@@ -221,11 +232,14 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       const workflowWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes(`${testWorkflowName}.cs`));
       expect(workflowWriteCall?.[1]).toContain(`public class ${testWorkflowName} : IWorkflowProvider`);
       expect(workflowWriteCall?.[1]).toContain('WorkflowActions.BuiltIn.Agent(');
+      expect(workflowWriteCall?.[1]).toContain('messages: new AgentPromptMessage[]');
+      expect(workflowWriteCall?.[1]).toContain('Content = () => "You are an agent to respond the weather to the user and send an email"');
       expect(workflowWriteCall?.[1]).toContain(`WorkflowFactory.CreateAgentWorkflow("${testWorkflowName}", workflow)`);
       expect(workflowWriteCall?.[1]).not.toContain('AgentBuilder');
       expect(workflowWriteCall?.[1]).not.toContain('.Builder');
       expect(workflowWriteCall?.[1]).not.toContain('CreateAgentTrigger');
       expect(workflowWriteCall?.[1]).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
+      expect(workflowWriteCall?.[1]).not.toContain('messages: () => new AgentPromptMessage[]');
 
       const programWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes('Program.cs'));
       expect(programWriteCall?.[1]).toContain(`namespace ${testProjectName}`);
@@ -268,11 +282,17 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       const workflowWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes(`${testWorkflowName}.cs`));
       expect(workflowWriteCall?.[1]).toContain(`public class ${testWorkflowName} : IWorkflowProvider`);
       expect(workflowWriteCall?.[1]).toContain('WorkflowActions.BuiltIn.Agent(');
+      expect(workflowWriteCall?.[1]).toContain('messages: new AgentPromptMessage[]');
+      expect(workflowWriteCall?.[1]).toContain('Content = () => "You are an agent to respond the weather to the user and send an email"');
+      expect(workflowWriteCall?.[1]).toContain(
+        'Content = () => "What\'s the weather like in Seattle? And send an email to john.doe@example.com about today\'s weather."'
+      );
       expect(workflowWriteCall?.[1]).toContain(`WorkflowFactory.CreateStatefulWorkflow("${testWorkflowName}", workflow)`);
       expect(workflowWriteCall?.[1]).not.toContain('AgentBuilder');
       expect(workflowWriteCall?.[1]).not.toContain('.Builder');
       expect(workflowWriteCall?.[1]).not.toContain('CreateAgentTrigger');
       expect(workflowWriteCall?.[1]).not.toContain('WorkflowBuilderFactory.CreateConversationalAgent');
+      expect(workflowWriteCall?.[1]).not.toContain('messages: () => new AgentPromptMessage[]');
 
       const programWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes('Program.cs'));
       expect(programWriteCall?.[1]).not.toContain(`${testWorkflowName}.AddWorkflow()`);

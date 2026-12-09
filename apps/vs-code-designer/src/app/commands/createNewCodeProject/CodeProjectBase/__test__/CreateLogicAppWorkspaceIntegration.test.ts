@@ -433,6 +433,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         expect(csproj).toContain('<PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.0.7" />');
         expect(csproj).not.toContain('Microsoft.Azure.Functions.Worker.Core');
         expect(csproj).toContain(`<PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="${CodefulSdkVersion.WorkflowsSDK}"/>`);
+        expect(csproj).toContain('<PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="1.0.0-preview.4"/>');
         expect(csproj).not.toContain('<%= codefulSdkPackageVersion %>');
       }
     });
