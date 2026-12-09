@@ -25,6 +25,14 @@ describe('splitFileName', () => {
   it('splits a multi-dot filename at the final dot', () => {
     expect(splitFileName('archive.tar.gz')).toEqual(['archive.tar', '.gz']);
   });
+
+  it('preserves final-dot slicing for a leading dot', () => {
+    expect(splitFileName('.gitignore')).toEqual(['', '.gitignore']);
+  });
+
+  it('preserves final-dot slicing for a trailing dot', () => {
+    expect(splitFileName('filename.')).toEqual(['filename', '.']);
+  });
 });
 
 describe('label_case', () => {
