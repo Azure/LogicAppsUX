@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   resubmitWorkflow: vi.fn(),
   openMonitorView: vi.fn(),
   shouldDisplayRunAfter: vi.fn(() => false),
-  getChildRunNameFromOutputs: vi.fn(() => undefined as string | undefined),
+  useChildWorkflowRunName: vi.fn((..._args: unknown[]) => undefined as string | undefined),
   getChildWorkflowIdFromInputs: vi.fn(() => undefined as string | undefined),
   rawInputsOutputs: { data: { inputs: {}, outputs: {} } } as { data?: { inputs?: unknown; outputs?: unknown } },
   copyOperation: vi.fn(({ nodeId }: { nodeId: string }) => ({ type: 'test/copyOperation', payload: { nodeId } })),
@@ -118,8 +118,11 @@ vi.mock('../../../../ui/CustomNodes/helpers', () => ({
 }));
 
 vi.mock('../../../panel/nodeDetailsPanel/childWorkflowHelpers', () => ({
-  getChildRunNameFromOutputs: mocks.getChildRunNameFromOutputs,
   getChildWorkflowIdFromInputs: mocks.getChildWorkflowIdFromInputs,
+}));
+
+vi.mock('../../../panel/nodeDetailsPanel/useChildWorkflowRunName', () => ({
+  useChildWorkflowRunName: mocks.useChildWorkflowRunName,
 }));
 
 vi.mock('../../../panel/nodeDetailsPanel/useRawInputsOutputs', () => ({
@@ -323,7 +326,7 @@ describe('DesignerContextualMenu', () => {
     mocks.isUiInteractionsServiceEnabled.mockReturnValue(true);
     mocks.getNodeContextMenuItems.mockReturnValue([{ priority: 50, text: 'Host command' }]);
     mocks.shouldDisplayRunAfter.mockReturnValue(true);
-    mocks.getChildRunNameFromOutputs.mockReturnValue('child-run');
+    mocks.useChildWorkflowRunName.mockReturnValue('child-run');
     mocks.getChildWorkflowIdFromInputs.mockReturnValue('/workflows/child');
     mocks.rawInputsOutputs = { data: { inputs: { host: true }, outputs: { headers: true } } };
     vi.spyOn(workflowSelectors, 'useRunData').mockReturnValue({ canResubmit: true } as any);
@@ -341,8 +344,13 @@ describe('DesignerContextualMenu', () => {
     click(tree.root.findByProps({ 'data-testid': 'resubmit-menu-item' }));
     expect(mocks.resubmitWorkflow).toHaveBeenCalledWith('parent-run', ['test-node']);
 
+    expect(mocks.useChildWorkflowRunName).toHaveBeenCalledWith('test-node', mocks.rawInputsOutputs.data, true);
     click(tree.root.findByProps({ 'data-testid': 'show-logic-app-run-menu-item' }));
     expect(mocks.openMonitorView).toHaveBeenCalledWith('/workflows/child', 'child-run');
+
+    mocks.useChildWorkflowRunName.mockClear();
+    click(tree.root.findByProps({ 'data-testid': 'close-context-menu' }));
+    expect(mocks.useChildWorkflowRunName).toHaveBeenLastCalledWith('test-node', mocks.rawInputsOutputs.data, false);
 
     click(tree.root.findByProps({ 'data-testid': 'run-after-menu-item' }));
     expect(nodeSelectCallback).toHaveBeenCalledWith('test-node');
