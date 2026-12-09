@@ -24,7 +24,7 @@ import {
   isUiInteractionsServiceEnabled,
 } from '@microsoft/logic-apps-shared';
 
-import { useNodeContextMenuData } from '../../../core/state/designerView/designerViewSelectors';
+import { useIsStatelessWorkflow, useNodeContextMenuData } from '../../../core/state/designerView/designerViewSelectors';
 import { DeleteMenuItem, CopyMenuItem, ResubmitMenuItem, ExpandCollapseMenuItem, CollapseMenuItem } from '../../../ui/menuItems';
 import { ShowLogicAppRunMenuItem } from '../../../ui/menuItems/showLogicAppRunMenuItem';
 import { PinMenuItem } from '../../../ui/menuItems/pinMenuItem';
@@ -85,6 +85,12 @@ export const DesignerContextualMenu = () => {
 
   const dispatch = useDispatch<AppDispatch>();
   const intl = useIntl();
+  const isStatelessWorkflow = useIsStatelessWorkflow();
+  const statelessRetryDisabledTooltip = intl.formatMessage({
+    defaultMessage: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+    description: 'Tooltip shown when retry is disabled for stateless workflows',
+    id: 'ZFkH2i',
+  });
 
   const rootState = useSelector((state: RootState) => state);
   const editLocked = isWorkflowEditLocked(rootState.designerOptions);
@@ -227,7 +233,14 @@ export const DesignerContextualMenu = () => {
         ? [
             {
               priority: NodeMenuPriorities.Resubmit,
-              renderCustomComponent: () => <ResubmitMenuItem key={'resubmit'} onClick={resubmitClick} />,
+              renderCustomComponent: () => (
+                <ResubmitMenuItem
+                  key={'resubmit'}
+                  disabled={isStatelessWorkflow}
+                  tooltip={isStatelessWorkflow ? statelessRetryDisabledTooltip : undefined}
+                  onClick={resubmitClick}
+                />
+              ),
             },
           ]
         : []),
@@ -254,6 +267,8 @@ export const DesignerContextualMenu = () => {
     metadata?.graphId,
     nodeId,
     runData?.canResubmit,
+    isStatelessWorkflow,
+    statelessRetryDisabledTooltip,
     runAfter,
     isTrigger,
     isAgentOperation,

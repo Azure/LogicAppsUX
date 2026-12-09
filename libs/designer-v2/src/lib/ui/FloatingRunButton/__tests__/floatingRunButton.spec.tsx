@@ -31,6 +31,7 @@ vi.mock('../../../core/state/designerView/designerViewSelectors', async (importO
   return {
     ...original,
     useIsA2AWorkflow: vi.fn(),
+    useIsStatelessWorkflow: vi.fn(),
   };
 });
 
@@ -129,6 +130,7 @@ describe('FloatingRunButton', () => {
 
     (LogicAppsShared.canRunBeInvokedWithPayload as Mock).mockReturnValue(false);
     (DesignerViewSelectors.useIsA2AWorkflow as Mock).mockReturnValue(false);
+    (DesignerViewSelectors.useIsStatelessWorkflow as Mock).mockReturnValue(false);
 
     queryClient = new QueryClient({
       defaultOptions: {
@@ -179,6 +181,45 @@ describe('FloatingRunButton', () => {
     it('should render with custom tooltip override', () => {
       renderWithProviders({ ...defaultProps, tooltipOverride: 'Custom tooltip text' });
       expect(screen.getByText('Run')).toBeInTheDocument();
+    });
+  });
+
+  describe('Stateless Workflows in Draft Mode', () => {
+    it('disables Run draft button and shows stateless tooltip when in draft mode', async () => {
+      (DesignerViewSelectors.useIsStatelessWorkflow as Mock).mockReturnValue(true);
+      renderWithProviders({ ...defaultProps, isDraftMode: true });
+
+      const runButton = screen.getByText('Run draft').closest('button');
+      expect(runButton).toBeDisabled();
+
+      fireEvent.mouseEnter(runButton!.parentElement!);
+      await waitFor(() => {
+        expect(
+          screen.getByText(
+            'Running from draft is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.'
+          )
+        ).toBeInTheDocument();
+      });
+    });
+
+    it('disables Run draft split button and menu button when payload is supported for stateless workflows', () => {
+      (DesignerViewSelectors.useIsStatelessWorkflow as Mock).mockReturnValue(true);
+      (LogicAppsShared.canRunBeInvokedWithPayload as Mock).mockReturnValue(true);
+      renderWithProviders({ ...defaultProps, isDraftMode: true });
+
+      const buttons = screen.getAllByRole('button');
+      expect(buttons.length).toBeGreaterThanOrEqual(2);
+      for (const button of buttons) {
+        expect(button).toBeDisabled();
+      }
+    });
+
+    it('keeps Run button enabled for stateless workflows when not in draft mode', () => {
+      (DesignerViewSelectors.useIsStatelessWorkflow as Mock).mockReturnValue(true);
+      renderWithProviders({ ...defaultProps, isDraftMode: false });
+
+      const runButton = screen.getByText('Run').closest('button');
+      expect(runButton).toBeEnabled();
     });
   });
 

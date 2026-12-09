@@ -69,7 +69,7 @@ import {
   CopyRegular,
 } from '@fluentui/react-icons';
 import { RunTreeView } from '../runTreeView';
-import { useWorkflowHasAgentLoop } from '../../../core/state/designerView/designerViewSelectors';
+import { useIsStatelessWorkflow, useWorkflowHasAgentLoop } from '../../../core/state/designerView/designerViewSelectors';
 import { AgentChatContent } from './agentChatContent';
 import { RunHistoryEntryInfo } from './runHistoryEntryInfo';
 import { RunMenu } from './runMenu';
@@ -414,6 +414,12 @@ export const RunHistoryPanel = () => {
     id: 'oKxHWW',
   });
 
+  const statelessRetryDisabledTooltip = intl.formatMessage({
+    defaultMessage: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+    description: 'Tooltip shown when retry is disabled for stateless workflows',
+    id: 'ZFkH2i',
+  });
+
   const cancelSelectedText = intl.formatMessage({
     defaultMessage: 'Cancel',
     description: 'Cancel selected runs button text',
@@ -564,8 +570,11 @@ export const RunHistoryPanel = () => {
     { count: selectedRunDetails.cancellableCount, total: selectedRunDetails.total }
   );
 
-  const retryTooltip =
-    selectedRunDetails.resubmittableCount > 0 && selectedRunDetails.resubmittableCount < selectedRunDetails.total
+  const isStatelessWorkflow = useIsStatelessWorkflow();
+
+  const retryTooltip = isStatelessWorkflow
+    ? statelessRetryDisabledTooltip
+    : selectedRunDetails.resubmittableCount > 0 && selectedRunDetails.resubmittableCount < selectedRunDetails.total
       ? retryPartialWarning
       : retrySelectedText;
 
@@ -585,6 +594,9 @@ export const RunHistoryPanel = () => {
   }, [multiSelectedIds]);
 
   const onBulkRetry = useCallback(async () => {
+    if (isStatelessWorkflow) {
+      return;
+    }
     setIsBulkActionInProgress(true);
     const selectedRuns = filteredRuns.filter((r) => multiSelectedIds.has(r.id) && !equals((r.properties?.workflow as any)?.mode, 'Draft'));
     for (const run of selectedRuns) {
@@ -605,7 +617,7 @@ export const RunHistoryPanel = () => {
       level: LogEntryLevel.Verbose,
       message: `Retried ${selectedRuns.length} runs.`,
     });
-  }, [filteredRuns, multiSelectedIds, queryClient]);
+  }, [filteredRuns, isStatelessWorkflow, multiSelectedIds, queryClient]);
 
   const onBulkCancel = useCallback(async () => {
     setIsBulkActionInProgress(true);
@@ -1036,14 +1048,16 @@ export const RunHistoryPanel = () => {
                     />
                   </Tooltip>
                   <Tooltip content={retryTooltip} relationship="label">
-                    <Button
-                      appearance="subtle"
-                      icon={<ResubmitIcon />}
-                      size="small"
-                      onClick={onBulkRetry}
-                      disabled={selectedRunDetails.resubmittableCount === 0 || isBulkActionInProgress}
-                      aria-label={retryTooltip}
-                    />
+                    <span style={{ display: 'inline-flex' }}>
+                      <Button
+                        appearance="subtle"
+                        icon={<ResubmitIcon />}
+                        size="small"
+                        onClick={onBulkRetry}
+                        disabled={isStatelessWorkflow || selectedRunDetails.resubmittableCount === 0 || isBulkActionInProgress}
+                        aria-label={retryTooltip}
+                      />
+                    </span>
                   </Tooltip>
                   <Tooltip content={cancelTooltip} relationship="label">
                     <Button

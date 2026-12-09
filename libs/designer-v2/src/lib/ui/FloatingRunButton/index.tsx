@@ -26,7 +26,7 @@ import {
 } from '../../core';
 import { serializeBJSWorkflow } from '../..';
 import { PayloadPopover } from './payloadPopover';
-import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
+import { useIsA2AWorkflow, useIsStatelessWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { ChatButton } from './chat';
 import constants from './../../common/constants';
 import { useFloatingRunButtonStyles } from './styles';
@@ -147,6 +147,8 @@ export const FloatingRunButton = ({
 
   const dispatch = useDispatch();
   const isA2AWorkflow = useIsA2AWorkflow();
+  const isStatelessWorkflow = useIsStatelessWorkflow();
+  const isDraftDisabledForStateless = Boolean(isDraftMode && isStatelessWorkflow);
   const { operations: operationState, workflow } = useSelector((state: RootState) => state);
   const triggerId = useMemo(() => getTriggerNodeId(workflow), [workflow]);
 
@@ -316,7 +318,7 @@ export const FloatingRunButton = ({
     appearance: 'primary',
     shape: 'circular',
     size: 'large',
-    disabled: isDisabled || runIsLoading || !isAllowedTriggerType,
+    disabled: isDisabled || runIsLoading || !isAllowedTriggerType || isDraftDisabledForStateless,
   };
 
   const strings = useMemo(
@@ -330,6 +332,11 @@ export const FloatingRunButton = ({
         defaultMessage: 'Run draft workflow',
         id: 'opvqoT',
         description: 'Tooltip for Run button when draft workflow is shown',
+      }),
+      STATELESS_DRAFT_RUN_DISABLED_TOOLTIP: intl.formatMessage({
+        defaultMessage: 'Running from draft is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+        id: 'djOX00',
+        description: 'Tooltip shown when the Run draft button is disabled for stateless workflows',
       }),
       RUN_TEXT: intl.formatMessage({
         defaultMessage: 'Run',
@@ -377,8 +384,12 @@ export const FloatingRunButton = ({
     ) : null;
 
   const tooltipText = useMemo(
-    () => tooltipOverride ?? runStatusMessage ?? (isDraftMode ? strings.NEUTRAL_TOOLTIP_DRAFT : strings.NEUTRAL_TOOLTIP_PUBLISHED),
-    [tooltipOverride, runStatusMessage, isDraftMode, strings]
+    () =>
+      tooltipOverride ??
+      (isDraftDisabledForStateless
+        ? strings.STATELESS_DRAFT_RUN_DISABLED_TOOLTIP
+        : (runStatusMessage ?? (isDraftMode ? strings.NEUTRAL_TOOLTIP_DRAFT : strings.NEUTRAL_TOOLTIP_PUBLISHED))),
+    [tooltipOverride, isDraftDisabledForStateless, runStatusMessage, isDraftMode, strings]
   );
 
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -394,7 +405,9 @@ export const FloatingRunButton = ({
           workflowName={workflowName}
           saveWorkflow={saveWorkflow}
           disabled={buttonCommonProps.disabled || chatProps?.disabled}
-          tooltipText={tooltipOverride ?? chatProps?.tooltipText}
+          tooltipText={
+            tooltipOverride ?? (isDraftDisabledForStateless ? strings.STATELESS_DRAFT_RUN_DISABLED_TOOLTIP : chatProps?.tooltipText)
+          }
         />
       </div>
     );
@@ -411,13 +424,13 @@ export const FloatingRunButton = ({
               onClick: () => {
                 runMutate(undefined);
               },
-              disabled: isDisabled || runIsLoading || !isAllowedTriggerType || !triggerId,
+              disabled: isDisabled || runIsLoading || !isAllowedTriggerType || !triggerId || isDraftDisabledForStateless,
             }}
             menuButton={{
               icon: runIsLoading && runHasPayload ? <Spinner size="tiny" /> : <RunWithPayloadIcon />,
               onClick: () => setPopoverOpen(true),
               ref: payloadButtonRef,
-              disabled: isDisabled || runIsLoading || !canBeRunWithPayload || !triggerId,
+              disabled: isDisabled || runIsLoading || !canBeRunWithPayload || !triggerId || isDraftDisabledForStateless,
             }}
           >
             {isDraftMode ? strings.RUN_DRAFT_TEXT : strings.RUN_TEXT}
@@ -438,9 +451,11 @@ export const FloatingRunButton = ({
   return (
     <div className={styles.container}>
       <Tooltip withArrow content={tooltipText} relationship="description">
-        <Button {...buttonCommonProps} icon={runIsLoading ? <Spinner size="tiny" /> : <RunIcon />} onClick={runMutate}>
-          {isDraftMode ? strings.RUN_DRAFT_TEXT : strings.RUN_TEXT}
-        </Button>
+        <span style={{ display: 'inline-flex' }}>
+          <Button {...buttonCommonProps} icon={runIsLoading ? <Spinner size="tiny" /> : <RunIcon />} onClick={runMutate}>
+            {isDraftMode ? strings.RUN_DRAFT_TEXT : strings.RUN_TEXT}
+          </Button>
+        </span>
       </Tooltip>
       <ErrorBadge />
     </div>

@@ -51,6 +51,8 @@ export interface PanelHeaderProps {
   readOnlyMode?: boolean;
   renameTitleDisabled?: boolean;
   canResubmit?: boolean;
+  resubmitDisabled?: boolean;
+  resubmitDisabledTooltip?: string;
   resubmitOperation?: () => void;
   onUnpinAction?: () => void;
   commentChange(newValue?: string): void;
@@ -165,6 +167,8 @@ export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
     readOnlyMode,
     renameTitleDisabled,
     canResubmit,
+    resubmitDisabled,
+    resubmitDisabledTooltip,
     resubmitOperation,
     onUnpinAction,
     commentChange,
@@ -297,9 +301,19 @@ export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
       {canResubmit || canShowLogicAppRun ? (
         <div className="msla-panel-header-buttons">
           {canResubmit ? (
-            <Button icon={<ResubmitIcon />} onClick={() => resubmitOperation?.()}>
-              {resubmitButtonText}
-            </Button>
+            resubmitDisabled && resubmitDisabledTooltip ? (
+              <Tooltip content={resubmitDisabledTooltip} relationship="description" withArrow>
+                <span style={{ display: 'inline-flex' }}>
+                  <Button icon={<ResubmitIcon />} disabled onClick={() => resubmitOperation?.()}>
+                    {resubmitButtonText}
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Button icon={<ResubmitIcon />} disabled={resubmitDisabled} onClick={() => resubmitOperation?.()}>
+                {resubmitButtonText}
+              </Button>
+            )
           ) : null}
           {canShowLogicAppRun ? (
             <Button iconPosition="after" icon={<ChevronRightIcon />} onClick={() => showLogicAppRun?.()}>

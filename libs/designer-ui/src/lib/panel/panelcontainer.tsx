@@ -29,6 +29,8 @@ export type PanelContainerProps = {
   renderNodeObserver?: (nodeId: string) => React.ReactNode;
   layerProps?: ILayerProps;
   canResubmit?: boolean;
+  resubmitDisabled?: boolean;
+  resubmitDisabledTooltip?: string;
   overrideWidth?: string;
   resubmitOperation?: (nodeId: string) => void;
   onUnpinAction?: () => void;
@@ -56,6 +58,8 @@ export const PanelContainer = ({
   panelScope,
   suppressDefaultNodeSelectFunctionality,
   canResubmit,
+  resubmitDisabled,
+  resubmitDisabledTooltip,
   resubmitOperation,
   onUnpinAction,
   readOnlyMode,
@@ -160,6 +164,8 @@ export const PanelContainer = ({
           suppressDefaultNodeSelectFunctionality={suppressDefaultNodeSelectFunctionality}
           readOnlyMode={readOnlyMode}
           canResubmit={canResubmit}
+          resubmitDisabled={resubmitDisabled}
+          resubmitDisabledTooltip={resubmitDisabledTooltip}
           canShowLogicAppRun={canShowLogicAppRun}
           showLogicAppRun={showLogicAppRun}
           onUnpinAction={canUnpin ? onUnpinAction : undefined}
@@ -189,6 +195,8 @@ export const PanelContainer = ({
       suppressDefaultNodeSelectFunctionality,
       readOnlyMode,
       canResubmit,
+      resubmitDisabled,
+      resubmitDisabledTooltip,
       canShowLogicAppRun,
       showLogicAppRun,
       onClose,
