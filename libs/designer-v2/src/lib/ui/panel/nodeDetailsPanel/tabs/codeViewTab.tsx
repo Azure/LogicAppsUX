@@ -28,6 +28,8 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   const { beforeLabel, afterLabel } = useCompareLabels();
   const nodeCompareData = useNodeCompareData(nodeId);
   const baselineWorkflow = useSelector((state: RootState) => state.compare?.baselineWorkflow);
+  const compareDiffRevision = useSelector((state: RootState) => state.compare?.diffRevision ?? 0);
+  const workflowChangeCount = useSelector((state: RootState) => state.workflow?.changeCount ?? 0);
   const showCompareDiff = Boolean(isCompareView && nodeCompareData && nodeCompareData.status !== 'unchanged');
   const isRemovedInCompare = showCompareDiff && nodeCompareData?.status === 'removed';
   const nodeMetaData = useActionMetadata(nodeId) as any;
@@ -35,7 +37,15 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   // save—reflects the latest state rather than a snapshot captured at render time.
   const store = useStore<RootState>();
   const queryData = useQuery(
-    ['serialization', { nodeId, compareAfter: showCompareDiff ? nodeCompareData?.after : undefined }],
+    [
+      'serialization',
+      {
+        nodeId,
+        compareAfter: showCompareDiff ? nodeCompareData?.after : undefined,
+        compareDiffRevision: showCompareDiff ? compareDiffRevision : undefined,
+        workflowChangeCount: showCompareDiff ? workflowChangeCount : undefined,
+      },
+    ],
     () => serializeOperation(store.getState(), nodeId),
     {
       enabled: !isRemovedInCompare,

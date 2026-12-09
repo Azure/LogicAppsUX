@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionReferences, Note, WorkflowParameter } from '../../../../common/models/workflow';
 import { diffConnectionReferences, diffNonWorkflowData, diffNotes, diffWorkflowParameters, mergeCompareNotes } from '../nonWorkflowDiff';
+import { isWorkflowParameterRemovedInCompare } from '../compareFilters';
 
 const makeNote = (content: string, color = '#FFFBCC', x = 100, y = 100): Note => ({
   content,
@@ -144,6 +145,23 @@ describe('nonWorkflowDiff', () => {
       expect(populated.counts.notes.added).toBe(1);
       expect(populated.counts.workflowParameters.added).toBe(1);
       expect(populated.counts.connectionReferences.removed).toBe(1);
+    });
+  });
+
+  describe('isWorkflowParameterRemovedInCompare', () => {
+    it('does not fall back to stale Redux key after repeated renames (foo -> bar -> baz)', () => {
+      const compareState = {
+        isCompareView: true,
+        workflowParameters: {
+          foo: { status: 'removed' as const },
+          bar: { status: 'added' as const },
+        },
+      };
+      // Live parameter originally keyed at 'foo' is now named 'baz' before next recompute.
+      expect(isWorkflowParameterRemovedInCompare(compareState, 'foo', 'baz')).toBe(false);
+      // Unrenamed removed parameter still resolves as removed.
+      expect(isWorkflowParameterRemovedInCompare(compareState, 'foo', 'foo')).toBe(true);
+      expect(isWorkflowParameterRemovedInCompare(compareState, 'foo')).toBe(true);
     });
   });
 });

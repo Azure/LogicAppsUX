@@ -285,9 +285,21 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
 
   // Check if the user manually deleted a baseline node from the draft canvas — if so, it's now
   // missing from `workflow.operations` and we need to re-merge so it appears as a Removed ghost node.
-  const hasMissingRemovedNode = Object.values(diff.nodes).some(
-    (node) => node.status === 'removed' && !getRecordEntry(postSerializeState.workflow.operations, node.nodeId)
-  );
+  // Also re-merge when a renamed action (`idReplacements[storeId] = newName`) collides with a
+  // removed baseline ID or an existing store slot (e.g., renaming baseline action A -> B would
+  // otherwise keep live action B at store ID A and misclassify it as removed ghost A).
+  const idReplacements = postSerializeState.workflow.idReplacements ?? {};
+  const hasRenameCollision = Object.entries(idReplacements).some(([storeId, newName]) => {
+    if (!newName || storeId === newName) {
+      return false;
+    }
+    return diff.nodes[storeId]?.status === 'removed' || Boolean(getRecordEntry(postSerializeState.workflow.operations, newName));
+  });
+  const hasMissingRemovedNode =
+    hasRenameCollision ||
+    Object.values(diff.nodes).some(
+      (node) => node.status === 'removed' && !getRecordEntry(postSerializeState.workflow.operations, node.nodeId)
+    );
 
   if (hasMissingRemovedNode) {
     const mergedDraftForReload: Workflow = {
@@ -308,6 +320,31 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
       dispatch(setIsWorkflowDirty(true));
     }
     return;
+  }
+
+  // Reconcile non-colliding action renames (e.g. an Added action X renamed to Y) so diff.nodes
+  // and diff.edges remain keyed by the stable Redux store ID X rather than the serialized name Y.
+  const serializedNameToStoreId: Record<string, string> = {};
+  for (const [storeId, newName] of Object.entries(idReplacements)) {
+    if (newName && storeId !== newName) {
+      serializedNameToStoreId[newName] = storeId;
+    }
+  }
+  if (Object.keys(serializedNameToStoreId).length > 0) {
+    const remappedNodes: typeof diff.nodes = {};
+    for (const [nodeId, nodeDiff] of Object.entries(diff.nodes)) {
+      const mappedId = serializedNameToStoreId[nodeId] ?? nodeId;
+      remappedNodes[mappedId] = mappedId === nodeId ? nodeDiff : { ...nodeDiff, nodeId: mappedId };
+    }
+    const remappedEdges: typeof diff.edges = {};
+    for (const edgeDiff of Object.values(diff.edges)) {
+      const source = serializedNameToStoreId[edgeDiff.source] ?? edgeDiff.source;
+      const target = serializedNameToStoreId[edgeDiff.target] ?? edgeDiff.target;
+      const key = `${source}->${target}`;
+      remappedEdges[key] = source === edgeDiff.source && target === edgeDiff.target ? edgeDiff : { ...edgeDiff, source, target };
+    }
+    diff.nodes = remappedNodes;
+    diff.edges = remappedEdges;
   }
 
   // Lazily hydrate baseline input parameters / settings for any node that transitioned into

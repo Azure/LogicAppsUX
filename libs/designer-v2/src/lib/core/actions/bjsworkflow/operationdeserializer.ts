@@ -286,7 +286,13 @@ export const deserializeCompareBaselineMetadata = async (
     return { beforeInputParameters: {}, beforeSettings: {} };
   }
 
-  const noopDispatch = (() => undefined) as unknown as Dispatch;
+  const capturedActions: Parameters<typeof operationMetadataReducer>[1][] = [];
+  const captureDispatch = ((action: Parameters<typeof operationMetadataReducer>[1]) => {
+    if (action && typeof action === 'object' && 'type' in action) {
+      capturedActions.push(action);
+    }
+    return action;
+  }) as unknown as Dispatch;
   const promises: Promise<NodeDataWithOperationMetadata[] | undefined>[] = [];
   const { actionData: operations, nodesMetadata } = prodWorkflow;
   const operationManifestService = OperationManifestService();
@@ -305,18 +311,32 @@ export const deserializeCompareBaselineMetadata = async (
 
     let operationPromise: Promise<NodeDataWithOperationMetadata[] | undefined>;
     if (isManagedMcpOperation(operation)) {
-      operationPromise = initializeOperationDetailsForManagedMcpServer(operationId, operation, references, workflowKind, noopDispatch);
+      operationPromise = initializeOperationDetailsForManagedMcpServer(operationId, operation, references, workflowKind, captureDispatch);
     } else if (operation.type === Constants.NODE.TYPE.CONNECTOR) {
       operationPromise = initializeConnectorOperationDetails(
         operationId,
         operation as LogicAppsV2.ConnectorAction,
         workflowKind,
-        noopDispatch
+        captureDispatch
       );
     } else if (operationManifestService.isSupported(operation.type, operation.kind)) {
-      operationPromise = initializeOperationDetailsForManifest(operationId, operation, customCode, !!isTrigger, workflowKind, noopDispatch);
+      operationPromise = initializeOperationDetailsForManifest(
+        operationId,
+        operation,
+        customCode,
+        !!isTrigger,
+        workflowKind,
+        captureDispatch
+      );
     } else {
-      operationPromise = initializeOperationDetailsForSwagger(operationId, operation, references, !!isTrigger, workflowKind, noopDispatch);
+      operationPromise = initializeOperationDetailsForSwagger(
+        operationId,
+        operation,
+        references,
+        !!isTrigger,
+        workflowKind,
+        captureDispatch
+      );
     }
 
     promises.push(operationPromise);
@@ -352,6 +372,9 @@ export const deserializeCompareBaselineMetadata = async (
   // in an isolated operations reducer against the Production baseline so Before parameters
   // match the hydrated After parameters without mutating the live Redux store.
   let isolatedOperationsState = operationMetadataReducer(undefined, { type: '@@INIT' });
+  for (const action of capturedActions) {
+    isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, action);
+  }
   isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, initializeNodes({ nodes: allNodeData }));
   try {
     const connectionsMapping = await getConnectionsMappingForNodes(prodWorkflow).catch(() => ({}));

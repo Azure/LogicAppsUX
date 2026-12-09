@@ -24,9 +24,8 @@ export const isWorkflowParameterRemovedInCompare = (compare: CompareFilterState 
   if (!compare?.isCompareView) {
     return false;
   }
-  const byKey = compare.workflowParameters?.[key];
-  const byName = name ? compare.workflowParameters?.[name] : undefined;
-  return (byName ?? byKey)?.status === 'removed';
+  const lookupKey = name || key;
+  return compare.workflowParameters?.[lookupKey]?.status === 'removed';
 };
 
 export const isNoteRemovedInCompare = (compare: CompareFilterState | undefined, noteId: string): boolean => {

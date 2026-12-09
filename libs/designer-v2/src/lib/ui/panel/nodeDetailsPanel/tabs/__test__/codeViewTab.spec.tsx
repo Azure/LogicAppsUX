@@ -286,6 +286,64 @@ describe('CodeViewTab', () => {
     });
   });
 
+  test('refetches scope code preview when compare diffRevision increments', async () => {
+    const beforeScope = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v1' } }, runAfter: {} };
+    const afterScopeV1 = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v2' } }, runAfter: {} };
+    const afterScopeV2 = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v3' } }, runAfter: {} };
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'modified',
+      before: { type: 'Scope', runAfter: {} },
+      after: { type: 'Scope', runAfter: {} },
+    });
+    mockSerialize.mockResolvedValueOnce(afterScopeV1 as any).mockResolvedValueOnce(afterScopeV2 as any);
+
+    const listeners = new Set<() => void>();
+    let currentState: any = {
+      compare: {
+        diffRevision: 1,
+        baselineWorkflow: {
+          definition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { Compose: beforeScope } },
+        },
+      },
+      workflow: { changeCount: 1 },
+    };
+    const store = {
+      getState: () => currentState,
+      dispatch: vi.fn(),
+      subscribe: (fn: () => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      replaceReducer: () => undefined,
+    } as any;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <Provider store={store}>
+        <QueryClientProvider client={queryClient}>
+          <CodeViewTab nodeId="Compose" {...({} as any)} />
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(afterScopeV1, null, 2));
+    });
+
+    currentState = {
+      ...currentState,
+      compare: { ...currentState.compare, diffRevision: 2 },
+    };
+    for (const fn of listeners) {
+      fn();
+    }
+
+    await waitFor(() => {
+      expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(afterScopeV2, null, 2));
+    });
+  });
+
   test('falls back to read-only peek for unchanged nodes in compare mode', async () => {
     vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
     vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({

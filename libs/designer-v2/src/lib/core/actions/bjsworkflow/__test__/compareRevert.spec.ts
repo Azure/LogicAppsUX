@@ -628,5 +628,62 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('modified');
       store.dispatch(endHistoryTransaction());
     });
+
+    it('reconciles non-colliding idReplacements back to the stable Redux store ID during recomputeCompareDiff', async () => {
+      const addedDraft: Workflow = {
+        ...baseWorkflow,
+        definition: {
+          ...baseWorkflow.definition,
+          actions: {
+            ...baseWorkflow.definition.actions,
+            Step_Added: { type: 'Compose', inputs: 'fresh', runAfter: { Step_Unchanged: ['Succeeded'] } },
+          },
+        },
+      };
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'compose',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn().mockResolvedValue({
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'compose',
+        }),
+        getOperationManifest: vi.fn().mockResolvedValue(composeManifest),
+        getOperation: vi.fn(),
+        isAliasingSupported: () => false,
+      } as any);
+
+      const store = buildTestStore(addedDraft, baseWorkflow);
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'Step_Unchanged',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_Added',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo([
+          { id: 'Step_Unchanged', connectorId: 'connectionProviders/dataOperationNew', operationId: 'compose' },
+          { id: 'Step_Added', connectorId: 'connectionProviders/dataOperationNew', operationId: 'compose' },
+        ])
+      );
+      // Rename the added action in-place (Redux id remains Step_Added, serialized name becomes Step_Added_Renamed)
+      store.dispatch({ type: 'workflow/replaceId', payload: { originalId: 'Step_Added', newId: 'Step_Added_Renamed' } });
+      await store.dispatch(recomputeCompareDiff() as any);
+
+      expect(store.getState().compare.nodes.Step_Added?.status).toBe('added');
+    });
   });
 });

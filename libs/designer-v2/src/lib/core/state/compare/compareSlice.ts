@@ -46,6 +46,8 @@ export interface CompareState {
   beforeSettings: Record<string, Settings>;
   /** Incremented after compare revert actions so uncontrolled editors remount with baseline values. */
   revertVersion: number;
+  /** Monotonically incremented whenever the compare diff updates so pinned subtree previews refresh. */
+  diffRevision: number;
 }
 
 const emptySummary: CompareSummary = {
@@ -70,6 +72,7 @@ export const initialCompareState: CompareState = {
   beforeInputParameters: {},
   beforeSettings: {},
   revertVersion: 0,
+  diffRevision: 0,
 };
 
 export const compareSlice = createSlice({
@@ -101,6 +104,7 @@ export const compareSlice = createSlice({
       state.nonWorkflowCounts = action.payload.nonWorkflowDiff?.counts ?? emptyNonWorkflowCounts();
       state.beforeInputParameters = {};
       state.beforeSettings = {};
+      state.diffRevision += 1;
     },
     updateCompareDiff: (
       state,
@@ -121,6 +125,7 @@ export const compareSlice = createSlice({
         state.connectionReferences = action.payload.nonWorkflowDiff.connectionReferences;
         state.nonWorkflowCounts = action.payload.nonWorkflowDiff.counts;
       }
+      state.diffRevision += 1;
     },
     restoreCompareRemovedNodes: (state, action: PayloadAction<string[]>) => {
       for (const nodeId of action.payload) {
