@@ -93,10 +93,14 @@ export const DesignerContextualMenu = () => {
 
   const rootState = useSelector((state: RootState) => state);
   const editLocked = isWorkflowEditLocked(rootState.designerOptions);
+  const metadata = useNodeMetadata(nodeId);
   const isCompareEditable = useIsCompareEditable();
   const compareStatus = useNodeCompareStatus(nodeId);
   const canRevertNode =
-    isCompareEditable && !editLocked && (compareStatus === 'added' || compareStatus === 'modified' || compareStatus === 'removed');
+    isCompareEditable &&
+    !editLocked &&
+    !metadata?.subgraphType &&
+    (compareStatus === 'added' || compareStatus === 'modified' || compareStatus === 'removed');
   const isRemovedGhost = compareStatus === 'removed';
   const alternateSelectedNodeId = useOperationAlternateSelectedNodeId();
 
@@ -156,7 +160,6 @@ export const DesignerContextualMenu = () => {
   }, [nodeId, dispatch]);
 
   const operationFromWorkflow = getRecordEntry(rootState.workflow.operations, nodeId) as LogicAppsV2.OperationDefinition;
-  const metadata = useNodeMetadata(nodeId);
   const isTrigger = useMemo(() => metadata?.isTrigger ?? false, [metadata]);
   const operationInfo = useOperationInfo(nodeId);
   const isScopeNode = useMemo(() => isScopeOperation(operationInfo?.type), [operationInfo?.type]);

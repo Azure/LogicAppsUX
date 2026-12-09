@@ -472,7 +472,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   return (
     <>
       <div className="nopan" ref={ref as any}>
-        <EdgeDrawTargetHandle axis={handleAxis} />
+        <EdgeDrawTargetHandle axis={handleAxis} readOnly={effectiveReadOnly} />
         <OperationNodeCard
           id={id}
           sharedPresentation={data?.presentation?.shared}
@@ -514,7 +514,9 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
           copilotModified={copilotModified}
         />
         {showCopyCallout ? <CopyTooltip id={id} targetRef={ref} hideTooltip={clearCopyTooltip} /> : null}
-        {!isMcpClient && <EdgeDrawSourceHandle axis={handleAxis} highlighted={isSelected || isMultiSelected} />}
+        {!isMcpClient && (
+          <EdgeDrawSourceHandle axis={handleAxis} highlighted={isSelected || isMultiSelected} readOnly={effectiveReadOnly} />
+        )}
       </div>
       {showLeafComponents && initialMountSettled ? (
         <div className={'edge-drop-zone-container'} style={shared && handleAxis === 'horizontal' ? horizontalTerminalStyle : undefined}>

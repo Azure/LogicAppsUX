@@ -9,7 +9,10 @@ export const useNoteNodeStyles = makeStyles({
     },
   },
   compareUnchanged: {
-    opacity: 0.45,
+    '& .fui-Card': {
+      border: `1px solid ${tokens.colorNeutralStroke2}`,
+      boxShadow: 'none',
+    },
   },
   noteCard: {
     position: 'relative',

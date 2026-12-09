@@ -72,6 +72,17 @@ const markBlockedByHistoryTransaction = <TAction>(action: TAction): TAction => {
   } as TAction;
 };
 
+const ALLOWED_HISTORY_TRANSACTION_COMPARE_ACTIONS = new Set([
+  'compare/setCompareState',
+  'compare/updateCompareDiff',
+  'compare/setCompareBaselineData',
+  'compare/mergeCompareBaselineData',
+  'compare/clearCompareState',
+  'compare/recomputeDiff/pending',
+  'compare/recomputeDiff/fulfilled',
+  'compare/recomputeDiff/rejected',
+]);
+
 // Non-mutating host/lifecycle and workflow-load actions that must remain allowed while a history
 // transaction awaits async metadata (for example host read-only/monitoring locks, workflow reloads,
 // and RTK lifecycle wrappers whose bodies already guard on activeHistoryTransactions).
@@ -88,7 +99,7 @@ const isAllowedDuringHistoryTransaction = (type: unknown): boolean =>
     type.startsWith('initializeGraphState/') ||
     type.startsWith('designerOptions/') ||
     type.startsWith('designerView/') ||
-    type.startsWith('compare/') ||
+    ALLOWED_HISTORY_TRANSACTION_COMPARE_ACTIONS.has(type) ||
     type.startsWith('dev/') ||
     type.startsWith('onUndoClick/') ||
     type.startsWith('onRedoClick/') ||

@@ -208,39 +208,50 @@ export const compareSlice = createSlice({
       if (!state.isCompareView) {
         return;
       }
-      // Undo/redo restores workflow, parameter, note, and connection slices while compareSlice
-      // is excluded from history. Clear stale 'removed' markers for any item restored in the
-      // undo/redo snapshot so immediate serialization and recomputeCompareDiff treat them as live.
-      const restoredOps = action.payload.workflow?.operations ?? {};
-      for (const nodeId of Object.keys(restoredOps)) {
-        const entry = state.nodes[nodeId];
-        if (entry?.status === 'removed') {
+      const snapshotRemoved = action.payload.compareRemovedMembership;
+      if (!snapshotRemoved) {
+        return;
+      }
+      // Restore exact compare removed-membership from the undo/redo snapshot so undoing an
+      // unrelated edit keeps baseline-only removed ghosts excluded from the draft, while
+      // undoing a restore/delete accurately flips items between removed and live.
+      const removedNodeIds = new Set(snapshotRemoved.nodeIds);
+      for (const [nodeId, entry] of Object.entries(state.nodes)) {
+        if (removedNodeIds.has(nodeId)) {
+          if (entry.status !== 'removed') {
+            state.nodes[nodeId] = { ...entry, status: 'removed' };
+          }
+        } else if (entry.status === 'removed') {
           state.nodes[nodeId] = { ...entry, status: 'unchanged' };
         }
       }
-      const restoredParams = action.payload.workflowParameters?.definitions ?? {};
-      const restoredParamNames = new Set(
-        Object.values(restoredParams)
-          .map((param) => param?.name)
-          .filter(Boolean)
-      );
-      for (const paramName of restoredParamNames) {
-        const entry = state.workflowParameters[paramName];
-        if (entry?.status === 'removed') {
+      const removedParamNames = new Set(snapshotRemoved.workflowParameterNames);
+      for (const [paramName, entry] of Object.entries(state.workflowParameters)) {
+        if (removedParamNames.has(paramName)) {
+          if (entry.status !== 'removed') {
+            state.workflowParameters[paramName] = { ...entry, status: 'removed' };
+          }
+        } else if (entry.status === 'removed') {
           state.workflowParameters[paramName] = { ...entry, status: 'unchanged' };
         }
       }
-      const restoredNotes = action.payload.notes?.notes ?? {};
-      for (const noteId of Object.keys(restoredNotes)) {
-        const entry = state.notes[noteId];
-        if (entry?.status === 'removed') {
+      const removedNoteIds = new Set(snapshotRemoved.noteIds);
+      for (const [noteId, entry] of Object.entries(state.notes)) {
+        if (removedNoteIds.has(noteId)) {
+          if (entry.status !== 'removed') {
+            state.notes[noteId] = { ...entry, status: 'removed' };
+          }
+        } else if (entry.status === 'removed') {
           state.notes[noteId] = { ...entry, status: 'unchanged' };
         }
       }
-      const restoredConnRefs = action.payload.connections?.connectionReferences ?? {};
-      for (const refKey of Object.keys(restoredConnRefs)) {
-        const entry = state.connectionReferences[refKey];
-        if (entry?.status === 'removed') {
+      const removedConnRefKeys = new Set(snapshotRemoved.connectionReferenceKeys);
+      for (const [refKey, entry] of Object.entries(state.connectionReferences)) {
+        if (removedConnRefKeys.has(refKey)) {
+          if (entry.status !== 'removed') {
+            state.connectionReferences[refKey] = { ...entry, status: 'removed' };
+          }
+        } else if (entry.status === 'removed') {
           state.connectionReferences[refKey] = { ...entry, status: 'unchanged' };
         }
       }

@@ -58,7 +58,9 @@ export const useCardStyles = makeStyles({
     border: `2px solid ${colors.danger}`,
   },
   compareUnchanged: {
-    opacity: 0.45,
+    backgroundColor: tokens.colorNeutralBackground3,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    boxShadow: 'none',
   },
   icon: {
     ...workflowCardStyles.icon,

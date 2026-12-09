@@ -4,6 +4,7 @@ import { default as CONSTANTS } from '../../../common/constants';
 import { setStateAfterUndoRedo } from '../../state/global';
 import { changePanelNode, setSelectedPanelActiveTab } from '../../state/panel/panelSlice';
 import { saveStateToHistory, updateStateHistoryOnRedoClick, updateStateHistoryOnUndoClick } from '../../state/undoRedo/undoRedoSlice';
+import type { CompareRemovedMembership } from '../../state/undoRedo/undoRedoTypes';
 import type { RootState } from '../../store';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
 import {
@@ -13,6 +14,27 @@ import {
   getRootStateFromCompressedSlices,
   shouldSkipSavingStateToHistory,
 } from '../../utils/undoredo';
+
+const getCompareRemovedMembership = (rootState: RootState): CompareRemovedMembership | undefined => {
+  const compare = rootState.compare;
+  if (!compare?.isCompareView) {
+    return undefined;
+  }
+  return {
+    nodeIds: Object.entries(compare.nodes)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([id]) => id),
+    workflowParameterNames: Object.entries(compare.workflowParameters)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([name]) => name),
+    noteIds: Object.entries(compare.notes)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([id]) => id),
+    connectionReferenceKeys: Object.entries(compare.connectionReferences)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([key]) => key),
+  };
+};
 
 export const storeStateToUndoRedoHistory = createAsyncThunk(
   'storeStateToUndoRedoHistory',
@@ -29,9 +51,15 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
       const editedPanelTab = getEditedPanelTab(action.type);
       const editedPanelNode = getEditedPanelNode(action.type, rootState);
       const compressedSlices = getCompressedSlicesFromRootState(rootState);
+      const compareRemovedMembership = getCompareRemovedMembership(rootState);
       dispatch(
         saveStateToHistory({
-          stateHistoryItem: { compressedSlices, editedPanelTab, editedPanelNode },
+          stateHistoryItem: {
+            compressedSlices,
+            ...(compareRemovedMembership ? { compareRemovedMembership } : {}),
+            editedPanelTab,
+            editedPanelNode,
+          },
           limit: stateHistoryLimit,
         })
       );
@@ -65,14 +93,22 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
   const previousStateHistoryItem = undoRedoState.past[undoRedoState.past.length - 1];
   const previousDecompressedState = getRootStateFromCompressedSlices(previousStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
+  const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
 
   // Change current state to previous state
-  dispatch(setStateAfterUndoRedo(previousDecompressedState));
+  dispatch(
+    setStateAfterUndoRedo(
+      previousStateHistoryItem.compareRemovedMembership
+        ? { ...previousDecompressedState, compareRemovedMembership: previousStateHistoryItem.compareRemovedMembership }
+        : previousDecompressedState
+    )
+  );
 
   // Store current state to state history
   dispatch(
     updateStateHistoryOnUndoClick({
       compressedSlices: currentCompressedSlices,
+      ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
     })
   );
 
@@ -106,14 +142,22 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
   const nextStateHistoryItem = undoRedoState.future[0];
   const nextDecompressedState = getRootStateFromCompressedSlices(nextStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
+  const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
 
   // Change current state to next state
-  dispatch(setStateAfterUndoRedo(nextDecompressedState));
+  dispatch(
+    setStateAfterUndoRedo(
+      nextStateHistoryItem.compareRemovedMembership
+        ? { ...nextDecompressedState, compareRemovedMembership: nextStateHistoryItem.compareRemovedMembership }
+        : nextDecompressedState
+    )
+  );
 
   // Store current state to state history
   dispatch(
     updateStateHistoryOnRedoClick({
       compressedSlices: currentCompressedSlices,
+      ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
     })
   );
 

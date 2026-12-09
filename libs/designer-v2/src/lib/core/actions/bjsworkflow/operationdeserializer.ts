@@ -17,13 +17,14 @@ import type {
   NodeOperation,
   NodeOutputs,
 } from '../../state/operation/operationMetadataSlice';
-import {
+import operationMetadataReducer, {
   ErrorLevel,
   updateErrorDetails,
   initializeOperationInfo,
   initializeNodes,
   updateDynamicDataLoadStatus,
 } from '../../state/operation/operationMetadataSlice';
+import { getConnectionsMappingForNodes } from './connections';
 import { addResultSchema } from '../../state/staticresultschema/staticresultsSlice';
 import type { NodeTokens, VariableDeclaration } from '../../state/tokens/tokensSlice';
 import { initializeTokensAndVariables } from '../../state/tokens/tokensSlice';
@@ -347,14 +348,48 @@ export const deserializeCompareBaselineMetadata = async (
     }
   }
 
+  // Hydrate dynamic inputs (e.g. Swagger/OpenAPI connector dynamic schemas and values)
+  // in an isolated operations reducer against the Production baseline so Before parameters
+  // match the hydrated After parameters without mutating the live Redux store.
+  let isolatedOperationsState = operationMetadataReducer(undefined, { type: '@@INIT' });
+  isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, initializeNodes({ nodes: allNodeData }));
+  try {
+    const connectionsMapping = await getConnectionsMappingForNodes(prodWorkflow).catch(() => ({}));
+    const variables = initializeVariables(operations, allNodeData);
+    const outputTokens = initializeOutputTokensForOperations(allNodeData, operations, prodWorkflow.graph, nodesMetadata);
+    const workflowParameterDefinitions = Object.entries(workflowParameters).reduce<Record<string, WorkflowParameter & { name: string }>>(
+      (acc, [name, param]) => {
+        acc[name] = { ...param, name };
+        return acc;
+      },
+      {}
+    );
+    const getIsolatedState = () =>
+      ({
+        operations: isolatedOperationsState,
+        workflow: { operations, nodesMetadata, workflowKind, idReplacements: {} },
+        connections: { connectionsMapping, connectionReferences: references },
+        tokens: { variables, outputTokens },
+        workflowParameters: { definitions: workflowParameterDefinitions },
+      }) as unknown as RootState;
+    const isolatedDispatch: Dispatch = (action) => {
+      isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, action);
+      return action;
+    };
+    await initializeDynamicDataInNodes(getIsolatedState, isolatedDispatch, Array.from(modifiedNodeIds));
+  } catch {
+    // Fall back to static deserialized inputs when dynamic hydration services are unavailable.
+  }
+
   const beforeInputParameters: Record<string, NodeInputs> = {};
   const beforeSettings: Record<string, Settings> = {};
   for (const data of allNodeData) {
     if (!modifiedNodeIds.has(data.id)) {
       continue;
     }
-    if (data.nodeInputs) {
-      beforeInputParameters[data.id] = data.nodeInputs;
+    const hydratedInputs = isolatedOperationsState.inputParameters[data.id] ?? data.nodeInputs;
+    if (hydratedInputs) {
+      beforeInputParameters[data.id] = hydratedInputs;
     }
     if (data.settings) {
       beforeSettings[data.id] = data.settings;

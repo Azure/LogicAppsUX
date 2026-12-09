@@ -315,6 +315,12 @@ export const LocalDesigner = () => {
     setDraftSnapshot(startInDemo ? compareDraftWorkflow : undefined);
   }, [isCompareDemoParam, resourcePath]);
 
+  useEffect(() => {
+    if (appliedWorkflow && !isCompareDemo) {
+      setDraftSnapshot(undefined);
+    }
+  }, [appliedWorkflow, isCompareDemo]);
+
   const baselineWorkflow: Workflow | undefined = useMemo(
     () =>
       workflowDefinition

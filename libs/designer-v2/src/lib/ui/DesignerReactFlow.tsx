@@ -25,6 +25,7 @@ import {
   type WorkflowNodeType,
 } from '@microsoft/logic-apps-shared';
 import { useDispatch } from 'react-redux';
+import { useCompareNodes } from '../core/state/compare';
 import { useDebouncedEffect, useResizeObserver } from '@react-hookz/web';
 import { useIntl } from 'react-intl';
 
@@ -300,6 +301,7 @@ const DesignerReactFlow = (props: any) => {
 
   const isA2AWorkflow = useIsA2AWorkflow();
   const allAgentIds = useAllAgentIds();
+  const compareNodes = useCompareNodes();
 
   const [isDraggingConnection, setIsDraggingConnection] = useState(false);
 
@@ -315,6 +317,10 @@ const DesignerReactFlow = (props: any) => {
 
       if (parentId === targetId) {
         // Prevent self-connection
+        return;
+      }
+
+      if ((parentId && compareNodes[parentId]?.status === 'removed') || (targetId && compareNodes[targetId]?.status === 'removed')) {
         return;
       }
 
@@ -378,7 +384,7 @@ const DesignerReactFlow = (props: any) => {
         }
       }
     },
-    [nodesMetadata, dispatch, isA2AWorkflow, allAgentIds]
+    [nodesMetadata, dispatch, isA2AWorkflow, allAgentIds, compareNodes]
   );
 
   const isValidConnection = useCallback(
@@ -393,13 +399,16 @@ const DesignerReactFlow = (props: any) => {
       if (sourceId === targetId) {
         return false;
       }
+      if (compareNodes[sourceId]?.status === 'removed' || compareNodes[targetId]?.status === 'removed') {
+        return false;
+      }
       // Edge already exists
       if (edges.some((edge) => edge.source === sourceId && edge.target === targetId)) {
         return false;
       }
       return true;
     },
-    [edges]
+    [edges, compareNodes]
   );
 
   const intl = useIntl();

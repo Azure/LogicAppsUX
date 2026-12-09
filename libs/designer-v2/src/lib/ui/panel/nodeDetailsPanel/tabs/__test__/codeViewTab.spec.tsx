@@ -231,6 +231,61 @@ describe('CodeViewTab', () => {
     expect(screen.getByText('+ v2.0')).toBeInTheDocument();
   });
 
+  test('uses full baseline and serialized scope definitions in compare mode', async () => {
+    const beforeScope = {
+      type: 'Scope',
+      actions: { Child_A: { type: 'Compose', inputs: 'before' } },
+      runAfter: {},
+    };
+    const afterScope = {
+      type: 'Scope',
+      actions: { Child_A: { type: 'Compose', inputs: 'after' }, Child_B: { type: 'Compose', inputs: 'new' } },
+      runAfter: {},
+    };
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'modified',
+      // Stripped top-level representation without nested actions
+      before: { type: 'Scope', runAfter: {} },
+      after: { type: 'Scope', runAfter: {} },
+    });
+    mockSerialize.mockResolvedValue(afterScope as any);
+
+    const state = {
+      compare: {
+        baselineWorkflow: {
+          definition: {
+            $schema: '',
+            contentVersion: '1.0.0.0',
+            triggers: {},
+            actions: { Compose: beforeScope },
+          },
+        },
+      },
+    };
+    const store = {
+      getState: () => state,
+      dispatch: vi.fn(),
+      subscribe: () => () => undefined,
+      replaceReducer: () => undefined,
+    } as any;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <Provider store={store}>
+        <QueryClientProvider client={queryClient}>
+          <CodeViewTab nodeId="Compose" {...({} as any)} />
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    await waitFor(() => {
+      const peek = screen.getByTestId('peek');
+      expect(peek).toHaveAttribute('data-original-value', JSON.stringify(beforeScope, null, 2));
+      expect(peek.textContent).toBe(JSON.stringify(afterScope, null, 2));
+    });
+  });
+
   test('falls back to read-only peek for unchanged nodes in compare mode', async () => {
     vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
     vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({

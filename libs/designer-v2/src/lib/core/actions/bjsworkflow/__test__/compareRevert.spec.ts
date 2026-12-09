@@ -37,7 +37,7 @@ import panelReducer from '../../../state/panel/panelSlice';
 import tokensReducer from '../../../state/tokens/tokensSlice';
 import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
 import customCodeReducer from '../../../state/customcode/customcodeSlice';
-import undoRedoReducer from '../../../state/undoRedo/undoRedoSlice';
+import undoRedoReducer, { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import settingsReducer from '../../../state/setting/settingSlice';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
@@ -601,6 +601,32 @@ describe('compareRevert & Draft-only serialization', () => {
 
       expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('modified');
       expect(store.getState().compare.beforeSettings.Step_Unchanged).toBeDefined();
+    });
+
+    it('ignores revertCompareNode while a history transaction is active', async () => {
+      const store = initStoreForUnchangedCompose();
+      store.dispatch(
+        updateNodeParameters({
+          nodeId: 'Step_Unchanged',
+          parameters: [
+            {
+              groupId: 'default',
+              parameterId: 'inputs',
+              propertiesToUpdate: {
+                value: [{ id: 'seg-edited', type: ValueSegmentType.LITERAL, value: 'edited-during-tx' }],
+              },
+            },
+          ],
+        })
+      );
+      await store.dispatch(recomputeCompareDiff() as any);
+      expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('modified');
+
+      store.dispatch(beginHistoryTransaction());
+      await store.dispatch(revertCompareNode({ nodeId: 'Step_Unchanged' }) as any);
+      // Should be a no-op while history transaction is active
+      expect(store.getState().compare.nodes.Step_Unchanged.status).toBe('modified');
+      store.dispatch(endHistoryTransaction());
     });
   });
 });

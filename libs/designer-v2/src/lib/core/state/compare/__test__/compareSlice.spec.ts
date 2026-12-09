@@ -206,7 +206,7 @@ describe('compareSlice', () => {
     expect(cleared.nonWorkflowCounts.connectionReferences.removed).toBe(0);
   });
 
-  it('clears stale removed status on restored items when setStateAfterUndoRedo fires in compare view', () => {
+  it('restores exact removed membership from compareRemovedMembership on setStateAfterUndoRedo', () => {
     const activeState = compareSlice.reducer(
       undefined,
       setCompareState({
@@ -231,20 +231,33 @@ describe('compareSlice', () => {
           },
           counts: {
             notes: { added: 0, modified: 0, removed: 1, unchanged: 0 },
-            workflowParameters: { added: 0, modified: 0, removed: 1, unchanged: 0 },
+            workflowParameters: { added: 0, modified: 1, removed: 1, unchanged: 0 },
             connectionReferences: { added: 0, modified: 0, removed: 1, unchanged: 0 },
           },
         },
       })
     );
 
+    // Action_2 stays in compareRemovedMembership even though its ghost operation is still in workflow.operations.
+    // Action_1, p1, n1, and c1 are no longer in compareRemovedMembership (e.g., undone back into the draft).
     const restored = compareSlice.reducer(
       activeState,
       setStateAfterUndoRedo({
-        workflow: { operations: { Action_1: { type: 'Compose', inputs: 'a' } } },
+        workflow: {
+          operations: {
+            Action_1: { type: 'Compose', inputs: 'a' },
+            Action_2: { type: 'Compose', inputs: 'b' },
+          },
+        },
         workflowParameters: { definitions: { p1: { name: 'p1', type: 'String', value: 'v1' } } },
         notes: { notes: { n1: { content: 'old' } } },
         connections: { connectionReferences: { c1: { api: { id: '/a' }, connection: { id: '/c' } } } },
+        compareRemovedMembership: {
+          nodeIds: ['Action_2'],
+          workflowParameterNames: [],
+          noteIds: [],
+          connectionReferenceKeys: [],
+        },
       } as any)
     );
 
@@ -253,5 +266,30 @@ describe('compareSlice', () => {
     expect(restored.workflowParameters.p1.status).toBe('unchanged');
     expect(restored.notes.n1.status).toBe('unchanged');
     expect(restored.connectionReferences.c1.status).toBe('unchanged');
+
+    // Undoing back to a state where Action_1 was removed re-marks it as removed.
+    const reRemoved = compareSlice.reducer(
+      restored,
+      setStateAfterUndoRedo({
+        workflow: {
+          operations: {
+            Action_1: { type: 'Compose', inputs: 'a' },
+            Action_2: { type: 'Compose', inputs: 'b' },
+          },
+        },
+        compareRemovedMembership: {
+          nodeIds: ['Action_1', 'Action_2'],
+          workflowParameterNames: ['p1'],
+          noteIds: ['n1'],
+          connectionReferenceKeys: ['c1'],
+        },
+      } as any)
+    );
+
+    expect(reRemoved.nodes.Action_1.status).toBe('removed');
+    expect(reRemoved.nodes.Action_2.status).toBe('removed');
+    expect(reRemoved.workflowParameters.p1.status).toBe('removed');
+    expect(reRemoved.notes.n1.status).toBe('removed');
+    expect(reRemoved.connectionReferences.c1.status).toBe('removed');
   });
 });

@@ -70,27 +70,35 @@ export const PseudoCommandBar = () => {
 export const PseudoCommandBarV2 = ({ isCompareView, isCompareDemo, onToggleCompare, onToggleCompareDemo }: PseudoCommandBarV2Props) => {
   const state = useSelector((state: DesignerV2.RootState) => state);
   const dispatch = useDispatch<DesignerV2.AppDispatch>();
-  const serializeCurrentDraft = async (): Promise<DesignerV2.Workflow | undefined> => {
+  const serializeCurrentDraft = async (): Promise<{ ok: true; workflow: DesignerV2.Workflow } | { ok: false }> => {
     try {
-      return await DesignerV2.serializeBJSWorkflow(state, {
+      const workflow = await DesignerV2.serializeBJSWorkflow(state, {
         skipValidation: true,
         ignoreNonCriticalErrors: true,
       });
-    } catch {
-      return undefined;
+      return { ok: true, workflow };
+    } catch (error) {
+      console.error('Failed to serialize draft workflow before toggling compare view:', error);
+      return { ok: false };
     }
   };
   const handleToggleCompare = onToggleCompare
     ? async () => {
-        const serialized = await serializeCurrentDraft();
-        onToggleCompare(serialized);
+        const result = await serializeCurrentDraft();
+        if (!result.ok) {
+          return;
+        }
+        onToggleCompare(result.workflow);
       }
     : undefined;
   const handleToggleCompareDemo = onToggleCompareDemo
     ? async () => {
         if (isCompareDemo) {
-          const serialized = await serializeCurrentDraft();
-          onToggleCompareDemo(serialized);
+          const result = await serializeCurrentDraft();
+          if (!result.ok) {
+            return;
+          }
+          onToggleCompareDemo(result.workflow);
           return;
         }
         onToggleCompareDemo();

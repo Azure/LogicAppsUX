@@ -1,4 +1,5 @@
 import constants from '../../../../common/constants';
+import { findOperationInDefinition } from '../../../../core/actions/bjsworkflow/compareRevert';
 import { serializeOperation } from '../../../../core/actions/bjsworkflow/serializer';
 import { updateNodeFromCodeView } from '../../../../core/actions/bjsworkflow/updateNodeFromCodeView';
 import { useCompareLabels, useIsCompareView, useNodeCompareData } from '../../../../core/state/compare';
@@ -14,7 +15,7 @@ import { isNullOrEmpty } from '@microsoft/logic-apps-shared';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch, useStore } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 
 export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId } = props;
@@ -26,19 +27,25 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   const isCompareView = useIsCompareView();
   const { beforeLabel, afterLabel } = useCompareLabels();
   const nodeCompareData = useNodeCompareData(nodeId);
+  const baselineWorkflow = useSelector((state: RootState) => state.compare?.baselineWorkflow);
   const showCompareDiff = Boolean(isCompareView && nodeCompareData && nodeCompareData.status !== 'unchanged');
+  const isRemovedInCompare = showCompareDiff && nodeCompareData?.status === 'removed';
   const nodeMetaData = useActionMetadata(nodeId) as any;
   // Read the store directly so that each (re)serialization—including the refetch after a
   // save—reflects the latest state rather than a snapshot captured at render time.
   const store = useStore<RootState>();
-  const queryData = useQuery(['serialization', { nodeId }], () => serializeOperation(store.getState(), nodeId), {
-    enabled: !showCompareDiff,
-    retry: false,
-    cacheTime: 0,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
+  const queryData = useQuery(
+    ['serialization', { nodeId, compareAfter: showCompareDiff ? nodeCompareData?.after : undefined }],
+    () => serializeOperation(store.getState(), nodeId),
+    {
+      enabled: !isRemovedInCompare,
+      retry: false,
+      cacheTime: 0,
+      refetchOnMount: false,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    }
+  );
 
   const serializedContent = useMemo(
     () => JSON.stringify(isNullOrEmpty(queryData.data) ? { inputs: nodeMetaData?.inputs ?? {} } : queryData.data, null, 2),
@@ -49,11 +56,18 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     if (!showCompareDiff || !nodeCompareData) {
       return { compareBeforeText: '', compareAfterText: '' };
     }
+    // Resolve complete definitions (preserving nested scope actions/cases/else/tools)
+    // instead of the stripped comparison summaries stored on nodeCompareData.
+    const fullBefore =
+      baselineWorkflow?.definition && nodeCompareData.before
+        ? (findOperationInDefinition(baselineWorkflow.definition, nodeId)?.operation ?? nodeCompareData.before)
+        : nodeCompareData.before;
+    const fullAfter = !isRemovedInCompare && !isNullOrEmpty(queryData.data) ? queryData.data : nodeCompareData.after;
     return {
-      compareBeforeText: nodeCompareData.before ? JSON.stringify(nodeCompareData.before, null, 2) : '',
-      compareAfterText: nodeCompareData.after ? JSON.stringify(nodeCompareData.after, null, 2) : '',
+      compareBeforeText: fullBefore ? JSON.stringify(fullBefore, null, 2) : '',
+      compareAfterText: fullAfter ? JSON.stringify(fullAfter, null, 2) : '',
     };
-  }, [nodeCompareData, showCompareDiff]);
+  }, [baselineWorkflow?.definition, isRemovedInCompare, nodeCompareData, nodeId, queryData.data, showCompareDiff]);
 
   const [editedContent, setEditedContent] = useState<string>(serializedContent);
   const [isSaving, setIsSaving] = useState(false);

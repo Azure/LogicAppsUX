@@ -146,8 +146,9 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
       // Removing the 'add a description' button for subgraph nodes
       const isSubgraphContainer = nodeData?.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE;
+      const isSubgraphNode = Boolean(nodeData?.subgraphType);
       const headerMenuItems: JSX.Element[] = [];
-      if (isCompareEditable && nodeCompareStatus && nodeCompareStatus !== 'unchanged') {
+      if (isCompareEditable && !isSubgraphNode && nodeCompareStatus && nodeCompareStatus !== 'unchanged') {
         headerMenuItems.push(
           <MenuItem
             key={'revert'}

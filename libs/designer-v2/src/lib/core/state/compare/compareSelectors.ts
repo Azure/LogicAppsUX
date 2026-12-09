@@ -72,6 +72,12 @@ export const useCompareSummary = (): CompareSummary => {
   return useSelector((state: RootState) => state.compare?.summary ?? emptySummary);
 };
 
+const EMPTY_NODES: Record<string, NodeCompareData> = {};
+
+export const useCompareNodes = (): Record<string, NodeCompareData> => {
+  return useSelector((state: RootState) => state.compare?.nodes ?? EMPTY_NODES);
+};
+
 export const useNodeCompareData = (nodeId: string | undefined): NodeCompareData | undefined => {
   return useSelector((state: RootState) => {
     if (!state.compare?.isCompareView || !nodeId) {

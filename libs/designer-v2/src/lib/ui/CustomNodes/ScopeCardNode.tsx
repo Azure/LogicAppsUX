@@ -644,9 +644,9 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
   const takenOutput = showConditionOutcome
     ? getConditionTakenOutput(normalizedType, inlineResult ?? getExpressionResultFromOutputs(linkedOutputs), node, branchPorts)
     : undefined;
-  const inputSlot = <EdgeDrawTargetHandle contained axis={handleAxis} />;
+  const inputSlot = <EdgeDrawTargetHandle contained axis={handleAxis} readOnly={effectiveReadOnly} />;
   const sourceSlot = isFooter ? (
-    <EdgeDrawSourceHandle axis={handleAxis} contained highlighted={selected || isMultiSelected} />
+    <EdgeDrawSourceHandle axis={handleAxis} contained highlighted={selected || isMultiSelected} readOnly={effectiveReadOnly} />
   ) : (
     <DefaultHandle axis={handleAxis} contained type="source" />
   );
@@ -657,7 +657,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
     <>
       <div className="msla-scope-card nopan" ref={ref as any} style={shared ? { width: presentation.size?.width } : undefined}>
         <div ref={rootRef}>
-          {!shared || presentation.family === 'scope' ? <EdgeDrawTargetHandle axis={handleAxis} /> : null}
+          {!shared || presentation.family === 'scope' ? <EdgeDrawTargetHandle axis={handleAxis} readOnly={effectiveReadOnly} /> : null}
           <Card
             family={presentation.family}
             handleAxis={handleAxis}
@@ -708,7 +708,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
           {shouldShowPager && !shared ? renderLoopsPager : null}
           {!shared || presentation.family === 'scope' ? (
             isFooter ? (
-              <EdgeDrawSourceHandle axis={handleAxis} highlighted={selected || isMultiSelected} />
+              <EdgeDrawSourceHandle axis={handleAxis} highlighted={selected || isMultiSelected} readOnly={effectiveReadOnly} />
             ) : (
               <DefaultHandle axis={handleAxis} type="source" />
             )

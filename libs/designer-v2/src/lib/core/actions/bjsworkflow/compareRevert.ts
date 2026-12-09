@@ -401,8 +401,14 @@ const ensureBaselineConnectionRef = (
  */
 export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({ nodeId }: { nodeId: string }, { getState, dispatch }) => {
   const rootState = getState() as RootState;
-  const { compare, designerOptions } = rootState;
-  if (!compare?.isCompareView || !compare.baselineWorkflow || designerOptions.readOnly || designerOptions.isMonitoringView) {
+  const { compare, designerOptions, undoRedo } = rootState;
+  if (
+    !compare?.isCompareView ||
+    !compare.baselineWorkflow ||
+    designerOptions.readOnly ||
+    designerOptions.isMonitoringView ||
+    (undoRedo.activeHistoryTransactions ?? 0) > 0
+  ) {
     return;
   }
 
@@ -566,8 +572,14 @@ export const revertCompareRunAfter = createAsyncThunk(
   'compare/revertRunAfter',
   async ({ nodeId }: { nodeId: string }, { getState, dispatch }) => {
     const rootState = getState() as RootState;
-    const { compare, designerOptions } = rootState;
-    if (!compare?.isCompareView || !compare.baselineWorkflow || designerOptions.readOnly || designerOptions.isMonitoringView) {
+    const { compare, designerOptions, undoRedo } = rootState;
+    if (
+      !compare?.isCompareView ||
+      !compare.baselineWorkflow ||
+      designerOptions.readOnly ||
+      designerOptions.isMonitoringView ||
+      (undoRedo.activeHistoryTransactions ?? 0) > 0
+    ) {
       return;
     }
 
@@ -631,8 +643,13 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
     { getState, dispatch }
   ) => {
     const rootState = getState() as RootState;
-    const { compare, designerOptions } = rootState;
-    if (!compare?.isCompareView || designerOptions.readOnly || designerOptions.isMonitoringView) {
+    const { compare, designerOptions, undoRedo } = rootState;
+    if (
+      !compare?.isCompareView ||
+      designerOptions.readOnly ||
+      designerOptions.isMonitoringView ||
+      (undoRedo.activeHistoryTransactions ?? 0) > 0
+    ) {
       return;
     }
 
