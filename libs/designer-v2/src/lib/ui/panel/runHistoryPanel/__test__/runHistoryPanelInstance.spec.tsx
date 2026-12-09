@@ -156,6 +156,20 @@ describe('RunHistoryPanelInstance', () => {
     expect(screen.queryByTestId('run-entry-' + secondRunId)).not.toBeInTheDocument();
   });
 
+  it('displays an exact run id regardless of active list filters', () => {
+    const olderRun = createRun(validRunId, 'Failed', 'v3');
+    setRunsByIdsQuery({ data: [olderRun] });
+    render(<RunHistoryPanelInstance />);
+
+    fireEvent.click(screen.getByText('filter status ' + validRunId));
+    expect(screen.queryByTestId('run-entry-' + secondRunId)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: validRunId } });
+
+    expect(screen.getByTestId('run-entry-' + validRunId)).toBeInTheDocument();
+    expect(screen.queryByTestId('run-entry-' + secondRunId)).not.toBeInTheDocument();
+  });
+
   it('suppresses the empty state while an exact lookup is pending', () => {
     setRunsByIdsQuery({ isFetching: true });
     render(<RunHistoryPanelInstance />);

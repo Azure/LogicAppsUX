@@ -42,12 +42,15 @@ export const RunHistoryPanelInstance = (props: RunHistoryPanelProps) => {
 
   // FILTERING
   const [filters, setFilters] = useState<Partial<Record<FilterTypes, string | null>>>({});
-  const runId = filters['runId'];
+  const runId = filters['runId'] ?? undefined;
   const runsByIdsQuery = useRunsByIds(runId ? [runId] : []);
   const filteredRuns = useMemo(() => {
-    const source = runId ? runsByIdsQuery.data : runs;
+    if (runId) {
+      return runsByIdsQuery.data;
+    }
+
     return (
-      source?.filter((run) => {
+      runs?.filter((run) => {
         if (filters?.['workflowVersion'] && (run.properties.workflow as any)?.name !== filters['workflowVersion']) {
           return false;
         }
