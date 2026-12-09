@@ -1,32 +1,36 @@
 import { DesignerViewType } from './constants';
+import type { Workflow } from '@microsoft/logic-apps-shared';
 import type { StandardApp } from '@microsoft/vscode-extension-logic-apps';
 
+export type DesignerSessionWorkflow = StandardApp & Partial<Pick<Workflow, 'connectionReferences' | 'notes' | 'parameters'>>;
+
 export interface CodeSession {
-  seed: StandardApp | undefined;
-  baselineDefinition: StandardApp['definition'] | undefined;
+  seed: DesignerSessionWorkflow | undefined;
+  baselineDefinition: DesignerSessionWorkflow['definition'] | undefined;
+  ownsWorkingDraft: boolean;
 }
 
 export interface DesignerViewSession {
   view: DesignerViewType;
-  saved: StandardApp | undefined;
-  working: StandardApp | undefined;
+  saved: DesignerSessionWorkflow | undefined;
+  working: DesignerSessionWorkflow | undefined;
   code: CodeSession | undefined;
   runId: string;
 }
 
 export type DesignerViewSessionAction =
-  | { type: 'hostRefresh'; workflow: StandardApp | undefined; updateWorking: boolean }
-  | { type: 'save'; workflow: StandardApp }
-  | { type: 'setWorking'; workflow: StandardApp | undefined }
-  | { type: 'enterCode'; workflow: StandardApp | undefined }
-  | { type: 'commitCode'; workflow: StandardApp; saved: boolean }
-  | { type: 'enterMonitoring'; workflow: StandardApp | undefined; runId?: string }
+  | { type: 'hostRefresh'; workflow: DesignerSessionWorkflow | undefined; updateWorking: boolean }
+  | { type: 'save'; workflow: DesignerSessionWorkflow }
+  | { type: 'setWorking'; workflow: DesignerSessionWorkflow | undefined }
+  | { type: 'enterCode'; workflow: DesignerSessionWorkflow | undefined }
+  | { type: 'commitCode'; workflow: DesignerSessionWorkflow; saved: boolean }
+  | { type: 'enterMonitoring'; workflow: DesignerSessionWorkflow | undefined; runId?: string }
   | { type: 'setRunId'; runId: string }
   | { type: 'enterWorkflow'; workflow?: StandardApp | undefined }
   | { type: 'discard' };
 
 export const createDesignerViewSession = (
-  workflow: StandardApp | undefined,
+  workflow: DesignerSessionWorkflow | undefined,
   isMonitoringView: boolean,
   runId: string
 ): DesignerViewSession => ({
@@ -62,6 +66,7 @@ export const designerViewSessionReducer = (state: DesignerViewSession, action: D
         code: {
           seed: action.workflow,
           baselineDefinition: state.saved?.definition,
+          ownsWorkingDraft: JSON.stringify(action.workflow) !== JSON.stringify(state.saved),
         },
         runId: '',
       };
@@ -74,6 +79,7 @@ export const designerViewSessionReducer = (state: DesignerViewSession, action: D
           ? {
               ...state.code,
               baselineDefinition: action.saved ? action.workflow.definition : state.code.baselineDefinition,
+              ownsWorkingDraft: action.saved ? false : state.code.ownsWorkingDraft,
             }
           : undefined,
       };
@@ -104,6 +110,7 @@ export const designerViewSessionReducer = (state: DesignerViewSession, action: D
             ? {
                 seed: state.saved,
                 baselineDefinition: state.saved?.definition,
+                ownsWorkingDraft: false,
               }
             : undefined,
         runId: '',

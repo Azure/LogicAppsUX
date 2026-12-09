@@ -24,7 +24,11 @@ const CodeViewEditor = forwardRef<CodeViewEditorRef, CodeViewProps>(({ workflowF
   const [changesMade, setChangesMade] = useState(false);
 
   useEffect(() => {
-    setCode(JSON.stringify(workflowFile, null, 2));
+    setCode(
+      isNullOrUndefined(workflowFile)
+        ? undefined
+        : JSON.stringify({ definition: workflowFile.definition, kind: workflowFile.kind }, null, 2)
+    );
     setChangesMade(false);
   }, [workflowFile]);
 
