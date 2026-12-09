@@ -410,8 +410,10 @@ describe('workflow trust wiring', () => {
 
   it('keeps PR builds secretless, with read-only permissions and no cached publish state', () => {
     expect(build).not.toMatch(/secrets\.|id-token:|: write|azure\/login|actions\/cache/);
+    expect(build).not.toMatch(/^\s*pull_request:/m);
+    expect(build).toContain('workflow_dispatch:');
     expect(build).toContain('persist-credentials: false');
-    expect(build).toContain('ref: ${{ github.event.pull_request.head.sha }}');
+    expect(build).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
     expect(build).toContain('build:ephemeral --filter=standalone');
   });
 
@@ -419,9 +421,8 @@ describe('workflow trust wiring', () => {
     expect(trusted).toContain('group: standalone-ephemeral-pr-${{ matrix.pr }}');
     expect(trusted).toContain('cancel-in-progress: false');
     expect(trusted).toContain('fail-fast: false');
-    expect(trusted).toContain('unlabeled, closed');
     expect(trusted).toContain('workflow_dispatch:');
-    expect(trusted).not.toMatch(/^\s*schedule:/m);
+    expect(trusted).not.toMatch(/^\s*(?:pull_request_target|workflow_run|schedule):/m);
     expect(trusted).toContain("if: always() && steps.prepare.outputs.deploy == 'true'");
   });
 });

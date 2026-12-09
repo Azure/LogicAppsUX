@@ -62,7 +62,8 @@ import type { DropdownMenuCustomNode } from '@microsoft/logic-apps-shared/src/ut
 import { toggleCollapsedActionId } from '../../../core/state/workflow/workflowSlice';
 import { addNote } from '../../../core/state/notes/notesSlice';
 import { useReactFlow } from '@xyflow/react';
-import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from '../../panel/nodeDetailsPanel/childWorkflowHelpers';
+import { getChildWorkflowIdFromInputs } from '../../panel/nodeDetailsPanel/childWorkflowHelpers';
+import { useChildWorkflowRunName } from '../../panel/nodeDetailsPanel/useChildWorkflowRunName';
 import { useRawInputsOutputs } from '../../panel/nodeDetailsPanel/useRawInputsOutputs';
 import { WorkflowExtractionAction } from '../../panel/multiSelectPanel/workflowExtraction';
 import { isWorkflowEditLocked } from '../../../core/state/designerOptions/workflowEditLock';
@@ -150,9 +151,9 @@ export const DesignerContextualMenu = () => {
   const isWorkflowNode = equals(operationInfo?.type, 'workflow');
   const { data: rawInputsOutputs } = useRawInputsOutputs(nodeId, { enabled: isWorkflowNode });
 
-  const runName = useMemo(() => getChildRunNameFromOutputs(rawInputsOutputs?.outputs), [rawInputsOutputs?.outputs]);
+  const runName = useChildWorkflowRunName(nodeId, rawInputsOutputs, isWorkflowNode && open);
 
-  const canShowLogicAppRun = useMemo(() => isWorkflowNode && !!runName && !!HostService()?.openMonitorView, [isWorkflowNode, runName]);
+  const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(rawInputsOutputs?.inputs);

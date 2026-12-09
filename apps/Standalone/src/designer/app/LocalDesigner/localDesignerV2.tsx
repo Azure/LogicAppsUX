@@ -13,7 +13,7 @@ import {
   selectWorkflowConnectorService,
 } from './localWorkflowManifest';
 import { localWorkflowPrefix, localWorkflowRegistry } from './localWorkflowRegistry';
-import { LocalOperationManifestService } from './localOperationManifestService';
+import { LocalOperationManifestService, offlineComposeOperation, offlineWorkflowOperation } from './localOperationManifestService';
 import {
   StandardConnectionService,
   StandardSearchService,
@@ -74,11 +74,14 @@ const connectionServiceConsumption = new ConsumptionConnectionService({
   httpClient,
 });
 
-const operationManifestServiceStandard = new LocalOperationManifestService({
-  apiVersion: '2018-11-01',
-  baseUrl: '/url',
-  httpClient,
-});
+const operationManifestServiceStandard = new LocalOperationManifestService(
+  {
+    apiVersion: '2018-11-01',
+    baseUrl: '/url',
+    httpClient,
+  },
+  [offlineComposeOperation, offlineWorkflowOperation]
+);
 const operationManifestServiceLocal = new LocalWorkflowManifestService(
   {
     apiVersion: '2018-11-01',
@@ -210,6 +213,7 @@ const hostService = {
   fetchAndDisplayContent: (title: string, url: string, type: ContentType) => console.log(title, url, type),
   openWorkflowParametersBlade: () => console.log('openWorkflowParametersBlade'),
   openConnectionResource: (connectionId: string) => console.log('openConnectionResource:', connectionId),
+  openMonitorView: (workflowId: string, runName: string) => console.log('openMonitorView:', workflowId, runName),
 };
 const editorService = new CustomEditorService();
 

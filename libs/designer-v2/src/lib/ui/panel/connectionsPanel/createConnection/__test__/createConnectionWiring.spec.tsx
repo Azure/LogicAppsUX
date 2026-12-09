@@ -358,6 +358,52 @@ describe('CreateConnectionInternal parameter and resource wiring', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  describe('service principal connection created with an error status', () => {
+    const erroredConnection = {
+      ...newConnection,
+      properties: {
+        ...newConnection.properties,
+        statuses: [
+          { status: 'Error', target: 'token', error: { code: 'Unauthorized', message: 'AADSTS7000215: Invalid client secret provided.' } },
+        ],
+      },
+    };
+    const servicePrincipalValues = {
+      'token:clientId': 'client-id',
+      'token:clientSecret': 'invalid-secret',
+      'token:TenantId': 'tenant-id',
+      'token:grantType': 'client_credentials',
+    };
+
+    it('shows the status error and keeps the form open instead of applying the connection', async () => {
+      const props = renderInternal();
+      mocks.createConnection.mockResolvedValueOnce(erroredConnection);
+
+      await act(async () => {
+        await mocks.formProps?.createConnectionCallback?.('ARM service principal', undefined, { ...servicePrincipalValues });
+      });
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Failed to create connection: AADSTS7000215: Invalid client secret provided.');
+      expect(screen.getByRole('button', { name: 'Create connection' })).toBeEnabled();
+      expect(props.onCreatingChange.mock.calls).toEqual([[true], [false]]);
+      expect(mocks.updateCache).not.toHaveBeenCalled();
+      expect(props.updateConnectionInState).not.toHaveBeenCalled();
+      expect(props.onConnectionCreated).not.toHaveBeenCalled();
+    });
+
+    it('still applies an errored connection that does not use service principal credentials', async () => {
+      const props = renderInternal();
+      mocks.createConnection.mockResolvedValueOnce(erroredConnection);
+
+      await act(async () => {
+        await mocks.formProps?.createConnectionCallback?.('ARM', undefined, { ...servicePrincipalValues, 'token:grantType': 'code' });
+      });
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(props.onConnectionCreated).toHaveBeenCalledExactlyOnceWith(erroredConnection);
+    });
+  });
+
   it('renders the loading state until connector properties exist without starting creation', () => {
     mocks.connector = undefined;
     const props = renderInternal();
