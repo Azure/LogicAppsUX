@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { callWithTelemetryAndErrorHandling, type IActionContext, UserCancelledError } from '@microsoft/vscode-azext-utils';
-import { ExtensionCommand, ProjectName } from '@microsoft/vscode-extension-logic-apps';
+import { ExtensionCommand, type IWebviewProjectContext, ProjectName } from '@microsoft/vscode-extension-logic-apps';
 import { createWorkspace, type ProjectCreationMode, projectCreationTitles } from '../createWorkspace/createWorkspace';
 import { localize } from '../../../localize';
 import { ext } from '../../../extensionVariables';
@@ -14,26 +14,42 @@ import path from 'path';
 import { addProjectsToWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
 import { getEligibleLogicAppFoldersForCustomCode } from '../../utils/customCodeUtils';
 
-export async function createProject(_context: IActionContext, projectCreationMode?: ProjectCreationMode): Promise<void> {
+export async function createProject(
+  context: IActionContext,
+  projectCreationMode?: ProjectCreationMode,
+  resource?: vscode.Uri
+): Promise<void> {
   const workspaceFile = vscode.workspace.workspaceFile;
-  const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
-  if (!workspaceFile && !folder) {
-    await createWorkspace(_context, projectCreationMode);
+  const workspaceFolders = vscode.workspace.workspaceFolders;
+  const firstFolder = workspaceFolders?.[0]?.uri;
+  if (!resource && !workspaceFile && !firstFolder) {
+    await createWorkspace(context, projectCreationMode);
     return;
   }
-  if (workspaceFile?.scheme !== 'file' && ((workspaceFile && workspaceFile.scheme !== 'untitled') || folder?.scheme !== 'file')) {
+  const clickedFolder =
+    resource?.scheme === 'file' && workspaceFolders?.find(({ uri }) => uri.scheme === 'file' && uri.fsPath === resource.fsPath);
+  const localWorkspaceFile = workspaceFile?.scheme === 'file';
+  const defaultRoot = localWorkspaceFile
+    ? path.dirname(workspaceFile.fsPath)
+    : firstFolder?.scheme === 'file'
+      ? firstFolder.fsPath
+      : undefined;
+  const workspaceRootFolder = resource ? clickedFolder && clickedFolder.uri.fsPath : defaultRoot;
+  if (!workspaceRootFolder || (workspaceFile && !localWorkspaceFile && workspaceFile.scheme !== 'untitled')) {
     throw new Error('Add new project requires a local workspace or an open local folder.');
   }
-  const workspaceRootFolder = workspaceFile?.scheme === 'file' ? path.dirname(workspaceFile.fsPath) : folder.fsPath;
   const hasExistingLogicApp = projectCreationMode !== 'logicApp' && (await getEligibleLogicAppFoldersForCustomCode()).length > 0;
+  const panelName = projectCreationMode ? projectCreationTitles[projectCreationMode] : localize('addNewProject', 'Add new project');
 
   await createWorkspaceWebviewCommandHandler({
-    panelName: projectCreationMode ? projectCreationTitles[projectCreationMode] : localize('addNewProject', 'Add new project'),
+    panelName,
     panelGroupKey: ext.webViewKey.createLogicApp,
+    panelCacheKey: JSON.stringify([panelName, workspaceRootFolder]),
     projectName: ProjectName.createWorkspace,
     createCommand: ExtensionCommand.createWorkspace,
-    createHandler: async (data: any) => {
-      await callWithTelemetryAndErrorHandling(ExtensionCommand.createWorkspace, async (actionContext: IActionContext) => {
+    createHandler: async (data: IWebviewProjectContext) => {
+      // Preserve the project creation telemetry ID independently of the wizard message.
+      await callWithTelemetryAndErrorHandling(ExtensionCommand.createLogicApp, async (actionContext: IActionContext) => {
         actionContext.errorHandling.rethrow = true;
         let existingLogicAppPath: string | undefined;
         if (data.selectedProjects?.customCode && !data.selectedProjects.logicApp) {

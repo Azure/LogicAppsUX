@@ -31,8 +31,9 @@ import { writeFormattedJson } from '../../../utils/fs';
 import { generateHostJson, generateLocalSettingsJson } from '../../../projectConsistency/fileGenerators';
 import { getCodelessWorkflowTemplate } from '../../../utils/codeless/templates';
 import { CreateFunctionAppFiles } from './CreateFunctionAppFiles';
-import type { IFunctionWizardContext, IWebviewProjectContext, StandardApp } from '@microsoft/vscode-extension-logic-apps';
+import type { IFunctionWizardContext, ITargetDirectory, IWebviewProjectContext, StandardApp } from '@microsoft/vscode-extension-logic-apps';
 import {
+  FuncVersion,
   OpenBehavior,
   ProjectType,
   TargetFramework,
@@ -51,7 +52,7 @@ export async function createRulesFiles(context: IFunctionWizardContext): Promise
     const sampleRuleSetPath = getRuleSetTemplatePath('SampleRuleSet');
     const sampleRuleSetXMLPath = path.join(context.projectPath, artifactsDirectory, rulesDirectory, 'SampleRuleSet.xml');
     const sampleRuleSetXMLContent = await fse.readFile(sampleRuleSetPath, 'utf-8');
-    const sampleRuleSetXMLFileContent = sampleRuleSetXMLContent.replace(/<%= methodName %>/g, context.functionAppName);
+    const sampleRuleSetXMLFileContent = sampleRuleSetXMLContent.replace(/<%= methodName %>/g, String(context.functionAppName));
     await fse.writeFile(sampleRuleSetXMLPath, sampleRuleSetXMLFileContent);
 
     // SchemaUser.xsd
@@ -81,9 +82,17 @@ export async function createLogicAppAndWorkflow(
   if (logicAppType === ProjectType.codeful) {
     await createCodefulWorkflowFile(logicAppFolderPath, logicAppName, workflowName, workflowType);
   } else {
-    const codelessDefinition: StandardApp = getCodelessWorkflowTemplate(logicAppType, workflowType, functionName);
-    if (webviewProjectContext.selectedProjects && workflowType !== WorkflowType.agentic && workflowType !== WorkflowType.agent) {
-      codelessDefinition.definition.triggers = getCodelessWorkflowTemplate(ProjectType.customCode, workflowType).definition.triggers;
+    const codelessWorkflowType = workflowType ?? WorkflowType.stateful;
+    const codelessDefinition: StandardApp = getCodelessWorkflowTemplate(logicAppType, codelessWorkflowType, functionName);
+    if (
+      webviewProjectContext.selectedProjects &&
+      codelessWorkflowType !== WorkflowType.agentic &&
+      codelessWorkflowType !== WorkflowType.agent
+    ) {
+      codelessDefinition.definition.triggers = getCodelessWorkflowTemplate(
+        ProjectType.customCode,
+        codelessWorkflowType
+      ).definition.triggers;
     }
     const logicAppWorkflowFolderPath = path.join(logicAppFolderPath, workflowName);
     await fse.ensureDir(logicAppWorkflowFolderPath);
@@ -109,7 +118,7 @@ export const repairCodefulProgramFile = async (programFilePath: string): Promise
   await fse.writeFile(programFilePath, updatedContent);
 };
 
-const getCodefulWorkflowTemplateFileName = (workflowType: WorkflowType): string => {
+const getCodefulWorkflowTemplateFileName = (workflowType: WorkflowType | undefined): string => {
   switch (workflowType) {
     case WorkflowType.statefulCodeful:
       return 'StatefulCodefulWorkflow';
@@ -128,7 +137,7 @@ export const createCodefulWorkflowFile = async (
   logicAppFolderPath: string,
   logicAppName: string,
   workflowName: string,
-  workflowType: WorkflowType
+  workflowType: WorkflowType | undefined
 ) => {
   const workflowTemplateFileName = getCodefulWorkflowTemplateFileName(workflowType);
 
@@ -235,7 +244,7 @@ export async function createWorkspaceFiles(webviewProjectContext: IWebviewProjec
     const workspaceFolder = path.join(options.workspaceProjectPath.fsPath, options.workspaceName);
     await fse.mkdir(workspaceFolder);
     try {
-      await writeSelectedProjectsWorkspaceFile(options);
+      await writeSelectedProjectsWorkspaceFile(options, workspaceFolder);
     } catch (error) {
       await fse.remove(workspaceFolder);
       throw error;
@@ -268,7 +277,7 @@ export async function createWorkspaceFiles(webviewProjectContext: IWebviewProjec
   await fse.writeJson(workspaceFilePath, workspaceData, { spaces: 2 });
 }
 
-const validateProjectSegment = (value: string, field: string): void => {
+const validateProjectSegment: (value: unknown, field: string) => asserts value is string = (value, field) => {
   if (
     typeof value !== 'string' ||
     value.length > 240 ||
@@ -280,14 +289,23 @@ const validateProjectSegment = (value: string, field: string): void => {
   }
 };
 
+type SelectedProjectOptions = IWebviewProjectContext & {
+  selectedProjects: NonNullable<IWebviewProjectContext['selectedProjects']>;
+  logicAppFolderName: string;
+  functionFolderName: string;
+  customCodeType: NonNullable<IWebviewProjectContext['customCodeType']>;
+  openBehavior: OpenBehavior;
+};
+
 const validateSelectedProjects = async (
   options: IWebviewProjectContext,
   currentWorkspaceRoot?: string
-): Promise<IWebviewProjectContext> => {
+): Promise<SelectedProjectOptions> => {
   const selected = options.selectedProjects;
   if (
     !selected ||
-    !['logicApp', 'customCode'].every((key) => typeof selected[key] === 'boolean') ||
+    typeof selected.logicApp !== 'boolean' ||
+    typeof selected.customCode !== 'boolean' ||
     !(selected.logicApp || selected.customCode)
   ) {
     throw new Error('Select at least one project, with boolean logicApp and customCode selections.');
@@ -299,8 +317,9 @@ const validateSelectedProjects = async (
   if (typeof options.workspaceProjectPath?.fsPath !== 'string' || !path.isAbsolute(options.workspaceProjectPath.fsPath)) {
     throw new Error('workspaceProjectPath must be an absolute local directory path.');
   }
-  const normalized = {
+  const normalized: SelectedProjectOptions = {
     ...options,
+    selectedProjects: selected,
     logicAppFolderName: selected.logicApp ? (options.logicAppFolderName ?? options.logicAppName) : 'logic-app',
     functionFolderName: selected.customCode ? (options.functionFolderName ?? 'custom-code') : 'custom-code',
     customCodeType: selected.customCode ? (options.customCodeType ?? ProjectType.customCode) : ProjectType.customCode,
@@ -321,7 +340,7 @@ const validateSelectedProjects = async (
     if (options.logicAppType !== ProjectType.logicApp && options.logicAppType !== ProjectType.codeful) {
       throw new Error('logicAppType must be logicApp or codeful.');
     }
-    const workflowType: string = options.workflowType;
+    const workflowType: string | undefined = options.workflowType;
     const stateful = workflowType === WorkflowType.stateful || workflowType === 'Stateful';
     const stateless = workflowType === WorkflowType.stateless || workflowType === 'Stateless';
     if (options.logicAppType === ProjectType.codeful) {
@@ -352,7 +371,7 @@ const validateSelectedProjects = async (
     if (normalized.customCodeType !== ProjectType.customCode && normalized.customCodeType !== ProjectType.rulesEngine) {
       throw new Error('Select customCode or rulesEngine.');
     }
-    if (!Object.values(TargetFramework).includes(options.targetFramework)) {
+    if (options.targetFramework === undefined || !Object.values(TargetFramework).includes(options.targetFramework)) {
       throw new Error('Unsupported targetFramework.');
     }
     if (normalized.customCodeType === ProjectType.rulesEngine && options.targetFramework !== TargetFramework.NetFx) {
@@ -365,7 +384,7 @@ const validateSelectedProjects = async (
     if (normalized.customCodeType === ProjectType.customCode && options.functionName === 'Run') {
       throw new Error('functionName must not be Run because it collides with the generated Run method.');
     }
-    if (!isCsharpNamespace(options.functionNamespace)) {
+    if (typeof options.functionNamespace !== 'string' || !isCsharpNamespace(options.functionNamespace)) {
       throw new Error('functionNamespace must be a valid C# namespace.');
     }
     if (normalized.customCodeType === ProjectType.rulesEngine && options.functionName.toLowerCase() === 'contosopurchase') {
@@ -374,12 +393,7 @@ const validateSelectedProjects = async (
   }
   const uniqueFolders = new Set(folders.map((folder) => folder.toLowerCase()));
   const workspaceFile = `${options.workspaceName}.code-workspace`.toLowerCase();
-  const overlappingFolders = [...uniqueFolders].some(
-    (folder) =>
-      folder.split('/')[0] === workspaceFile ||
-      [...uniqueFolders].some((otherFolder) => folder !== otherFolder && folder.startsWith(`${otherFolder}/`))
-  );
-  if (uniqueFolders.size !== folders.length || overlappingFolders) {
+  if (uniqueFolders.size !== folders.length || (!currentWorkspaceRoot && uniqueFolders.has(workspaceFile))) {
     throw new Error('Selected project folders must be distinct and cannot collide with the workspace file.');
   }
   if (!(await fse.stat(options.workspaceProjectPath.fsPath)).isDirectory()) {
@@ -391,8 +405,7 @@ const validateSelectedProjects = async (
   return normalized;
 };
 
-const writeSelectedProjectsWorkspaceFile = async (options: IWebviewProjectContext): Promise<void> => {
-  const workspaceFolder = path.join(options.workspaceProjectPath.fsPath, options.workspaceName);
+const writeSelectedProjectsWorkspaceFile = async (options: SelectedProjectOptions, workspaceFolder: string): Promise<void> => {
   const folders = [];
   if (options.selectedProjects.logicApp) {
     folders.push({ name: options.logicAppName, path: `./${options.logicAppFolderName}` });
@@ -401,6 +414,11 @@ const writeSelectedProjectsWorkspaceFile = async (options: IWebviewProjectContex
     folders.push({ name: options.functionFolderName, path: `./${options.functionFolderName}` });
   }
   await fse.writeJson(path.join(workspaceFolder, `${options.workspaceName}.code-workspace`), { folders }, { spaces: 2 });
+};
+
+const normalizeWorkspacePath = (fsPath: string): string => {
+  const resolved = path.resolve(fsPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 };
 
 export async function addProjectsToWorkspace(
@@ -412,8 +430,12 @@ export async function addProjectsToWorkspace(
 ): Promise<void> {
   const assertCurrentWorkspace = () => {
     const activeFile = vscode.workspace.workspaceFile;
-    const activeRoot = activeFile?.scheme === 'file' ? path.dirname(activeFile.fsPath) : vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (activeFile?.toString() !== workspaceFile?.toString() || activeRoot !== workspaceRoot) {
+    const root = normalizeWorkspacePath(workspaceRoot);
+    const isWorkspaceFileDirectory = activeFile?.scheme === 'file' && normalizeWorkspacePath(path.dirname(activeFile.fsPath)) === root;
+    const isWorkspaceFolder = vscode.workspace.workspaceFolders?.some(
+      ({ uri }) => uri.scheme === 'file' && normalizeWorkspacePath(uri.fsPath) === root
+    );
+    if (activeFile?.toString() !== workspaceFile?.toString() || (!isWorkspaceFileDirectory && !isWorkspaceFolder)) {
       throw new Error('The current workspace changed. Reopen Add new project.');
     }
   };
@@ -433,6 +455,19 @@ export async function addProjectsToWorkspace(
   );
 }
 
+const snapshotLocalSettings = async (projectPath: string): Promise<() => Promise<void>> => {
+  const settingsPath = path.join(projectPath, localSettingsFileName);
+  try {
+    const original = await fse.readFile(settingsPath);
+    return () => fse.writeFile(settingsPath, original);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return () => fse.remove(settingsPath);
+    }
+    throw error;
+  }
+};
+
 const createSelectedProjectsWorkspace = async (
   context: IActionContext,
   options: IWebviewProjectContext,
@@ -441,71 +476,47 @@ const createSelectedProjectsWorkspace = async (
   const normalized = await validateSelectedProjects(options, currentWorkspace?.root);
   const workspaceFolder = currentWorkspace?.root ?? path.join(normalized.workspaceProjectPath.fsPath, normalized.workspaceName);
   const projectFolders = [
-    ...(normalized.selectedProjects.logicApp ? [{ name: normalized.logicAppName, path: normalized.logicAppFolderName }] : []),
-    ...(normalized.selectedProjects.customCode ? [{ name: normalized.functionFolderName, path: normalized.functionFolderName }] : []),
+    ...(normalized.selectedProjects.logicApp ? [{ name: normalized.logicAppName, folderName: normalized.logicAppFolderName }] : []),
+    ...(normalized.selectedProjects.customCode ? [{ name: normalized.functionFolderName, folderName: normalized.functionFolderName }] : []),
   ];
   const createdDirectories: string[] = [];
-  if (currentWorkspace) {
-    for (const project of projectFolders) {
-      const destination = path.join(workspaceFolder, project.path).toLowerCase();
-      for (const folder of vscode.workspace.workspaceFolders ?? []) {
-        const existing = path.resolve(folder.uri.fsPath).toLowerCase();
-        if (
-          folder.name.toLowerCase() === project.name.toLowerCase() ||
-          destination === existing ||
-          (existing !== path.resolve(workspaceFolder).toLowerCase() && destination.startsWith(`${existing}${path.sep}`)) ||
-          existing.startsWith(`${destination}${path.sep}`)
-        ) {
-          throw new Error(`Project folder ${project.path} conflicts with an existing workspace folder.`);
-        }
-      }
-      let parent = workspaceFolder;
-      const segments = project.path.split('/');
-      for (const [index, segment] of segments.entries()) {
-        const match = (await fse.readdir(parent)).find((entry) => entry.toLowerCase() === segment.toLowerCase());
-        if (!match) {
-          break;
-        }
-        const candidate = path.join(parent, match);
-        const stat = await fse.lstat(candidate);
-        if (index === segments.length - 1 || !stat.isDirectory() || stat.isSymbolicLink() || match !== segment) {
-          throw new Error(`Project folder ${project.path} conflicts with an existing file or directory.`);
-        }
-        parent = candidate;
-      }
-    }
-  } else {
-    await fse.mkdir(workspaceFolder);
-    createdDirectories.push(workspaceFolder);
-  }
+  let restoreLocalSettings: (() => Promise<void>) | undefined;
   try {
     if (currentWorkspace) {
+      const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
       for (const project of projectFolders) {
-        let parent = workspaceFolder;
-        const segments = project.path.split('/');
-        for (const [index, segment] of segments.entries()) {
-          const directory = path.join(parent, segment);
-          const match = (await fse.readdir(parent)).find((entry) => entry.toLowerCase() === segment.toLowerCase());
-          if (match) {
-            const stat = await fse.lstat(path.join(parent, match));
-            if (index === segments.length - 1 || match !== segment || !stat.isDirectory() || stat.isSymbolicLink()) {
-              throw new Error(`Project folder ${project.path} conflicts with an existing file or directory.`);
-            }
-          } else {
-            await fse.mkdir(directory);
-            createdDirectories.push(directory);
-          }
-          parent = directory;
+        const directory = path.join(workspaceFolder, project.folderName);
+        const destination = directory.toLowerCase();
+        if (
+          workspaceFolders.some(({ name, uri }) => {
+            const existing = path.resolve(uri.fsPath).toLowerCase();
+            return (
+              name.toLowerCase() === project.name.toLowerCase() ||
+              (uri.scheme === 'file' && (destination === existing || existing.startsWith(`${destination}${path.sep}`)))
+            );
+          })
+        ) {
+          throw new Error(`Project folder ${project.folderName} conflicts with an existing workspace folder.`);
         }
+        if ((await fse.readdir(workspaceFolder)).some((entry) => entry.toLowerCase() === project.folderName.toLowerCase())) {
+          throw new Error(`Project folder ${project.folderName} conflicts with an existing file or directory.`);
+        }
+        await fse.mkdir(directory);
+        createdDirectories.push(directory);
       }
     } else {
-      await writeSelectedProjectsWorkspaceFile(normalized);
+      await fse.mkdir(workspaceFolder);
+      createdDirectories.push(workspaceFolder);
+      await writeSelectedProjectsWorkspaceFile(normalized, workspaceFolder);
     }
     const logicAppFolderPath = path.join(workspaceFolder, normalized.logicAppFolderName);
-    const logicAppHostPath =
-      currentWorkspace?.existingLogicAppPath ?? (normalized.selectedProjects.logicApp ? logicAppFolderPath : undefined);
-    const functionContext = {
+    const existingLogicAppPath = normalized.selectedProjects.logicApp ? undefined : currentWorkspace?.existingLogicAppPath;
+    const logicAppHostPath = normalized.selectedProjects.logicApp ? logicAppFolderPath : existingLogicAppPath;
+    const functionContext: IFunctionWizardContext & { logicAppHostPath?: string } = {
       ...context,
+      version: FuncVersion.v4,
+      workspaceFolder: undefined,
+      projectTemplateKey: undefined,
       workspacePath: workspaceFolder,
       projectPath: logicAppHostPath ?? path.join(workspaceFolder, normalized.functionFolderName),
       logicAppHostPath,
@@ -515,7 +526,7 @@ const createSelectedProjectsWorkspace = async (
       functionAppName: normalized.functionName,
       functionAppNamespace: normalized.functionNamespace,
       targetFramework: normalized.targetFramework,
-    } as IFunctionWizardContext;
+    };
 
     if (normalized.selectedProjects.logicApp) {
       const useCustomCodeWorkflowTemplate =
@@ -546,24 +557,27 @@ const createSelectedProjectsWorkspace = async (
 
     if (normalized.selectedProjects.customCode) {
       await new CreateFunctionAppFiles().setup(functionContext);
-      if (currentWorkspace?.existingLogicAppPath) {
-        await addCustomCodeDotNetVersionSetting(
-          context,
-          currentWorkspace.existingLogicAppPath,
-          normalized.customCodeType,
-          normalized.targetFramework
-        );
+      if (
+        currentWorkspace &&
+        existingLogicAppPath &&
+        normalized.customCodeType === ProjectType.customCode &&
+        (normalized.targetFramework === TargetFramework.Net8 || normalized.targetFramework === TargetFramework.Net10)
+      ) {
+        currentWorkspace.assertCurrentWorkspace();
+        restoreLocalSettings = await snapshotLocalSettings(existingLogicAppPath);
+        await addCustomCodeDotNetVersionSetting(context, existingLogicAppPath, normalized.customCodeType, normalized.targetFramework);
       }
     }
 
     if (currentWorkspace) {
       currentWorkspace.assertCurrentWorkspace();
       // VS Code promotes an open folder to a multi-root workspace and migrates its window settings.
+      // It writes paths relative to the workspace file for an existing multi-root workspace.
       if (
         !vscode.workspace.updateWorkspaceFolders(
           vscode.workspace.workspaceFolders?.length ?? 0,
           0,
-          ...projectFolders.map((project) => ({ name: project.name, uri: vscode.Uri.file(path.join(workspaceFolder, project.path)) }))
+          ...projectFolders.map(({ name, folderName }) => ({ name, uri: vscode.Uri.file(path.join(workspaceFolder, folderName)) }))
         )
       ) {
         throw new Error('Could not add the new project folders to the current workspace.');
@@ -572,8 +586,13 @@ const createSelectedProjectsWorkspace = async (
       await gitInit(workspaceFolder);
     }
   } catch (error) {
-    for (const directory of createdDirectories.reverse()) {
-      await fse.remove(directory);
+    const rollback = await Promise.allSettled([
+      ...(restoreLocalSettings ? [restoreLocalSettings()] : []),
+      ...createdDirectories.map((directory) => fse.remove(directory)),
+    ]);
+    const rollbackErrors = rollback.filter((result) => result.status === 'rejected').map((result) => result.reason);
+    if (rollbackErrors.length) {
+      throw new AggregateError([error, ...rollbackErrors], 'Project generation failed and could not be fully rolled back.');
     }
     throw error;
   }
@@ -613,7 +632,11 @@ export async function updateWorkspaceFile(context: IWebviewProjectContext) {
   await fse.writeJson(context.workspaceFilePath, workspaceContent, { spaces: 2 });
 }
 
-export async function createLogicAppWorkspace(context: IActionContext, options: any, fromPackage: boolean): Promise<void> {
+export async function createLogicAppWorkspace(
+  context: IActionContext,
+  options: IWebviewProjectContext & { packagePath?: ITargetDirectory },
+  fromPackage: boolean
+): Promise<void> {
   addLocalFuncTelemetry(context);
 
   const webviewProjectContext: IWebviewProjectContext = options;
@@ -625,7 +648,7 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
   context.telemetry.properties.receivedOptionsKeys = Object.keys(options || {}).join(',');
 
   // Validate that workspaceProjectPath exists and has required properties
-  if (!webviewProjectContext.workspaceProjectPath || !webviewProjectContext.workspaceProjectPath.fsPath) {
+  if (typeof webviewProjectContext.workspaceProjectPath?.fsPath !== 'string' || !webviewProjectContext.workspaceProjectPath.fsPath) {
     // Log the received options for debugging
     const debugInfo = {
       hasWorkspaceProjectPath: !!webviewProjectContext.workspaceProjectPath,
@@ -633,7 +656,6 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
       workspaceProjectPathValue: webviewProjectContext.workspaceProjectPath,
       optionsKeys: Object.keys(options || {}),
       fromPackage,
-      fullOptionsSnapshot: JSON.stringify(options, null, 2),
     };
     const errorMessage = `[CreateLogicAppWorkspace] Invalid workspaceProjectPath received: ${JSON.stringify(debugInfo, null, 2)}`;
     ext.outputChannel.appendLog(errorMessage);
@@ -648,6 +670,11 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
     return;
   }
 
+  const packagePath = options.packagePath?.fsPath;
+  if (fromPackage && (typeof packagePath !== 'string' || !packagePath)) {
+    throw new Error('packagePath is required and must have an fsPath property when creating workspace from package');
+  }
+
   if (webviewProjectContext.logicAppType === ProjectType.codeful) {
     webviewProjectContext.targetFramework = TargetFramework.Net10;
   }
@@ -660,23 +687,24 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
   const logicAppFolderPath = path.join(workspaceFolder, webviewProjectContext.logicAppName);
   const workspaceFilePath = path.join(workspaceFolder, `${webviewProjectContext.workspaceName}.code-workspace`);
 
-  const mySubContext: IFunctionWizardContext = context as IFunctionWizardContext;
-  mySubContext.logicAppName = options.logicAppName;
-  mySubContext.projectPath = logicAppFolderPath;
-  mySubContext.projectType = webviewProjectContext.logicAppType;
-  mySubContext.functionFolderName = options.functionFolderName;
-  mySubContext.functionAppName = options.functionName;
-  mySubContext.functionAppNamespace = options.functionNamespace;
-  mySubContext.targetFramework = webviewProjectContext.targetFramework;
-  mySubContext.workspacePath = workspaceFolder;
+  const projectContext: IFunctionWizardContext = {
+    ...context,
+    version: FuncVersion.v4,
+    workspaceFolder: undefined,
+    projectTemplateKey: undefined,
+    logicAppName: webviewProjectContext.logicAppName,
+    projectPath: logicAppFolderPath,
+    projectType: webviewProjectContext.logicAppType,
+    functionFolderName: webviewProjectContext.functionFolderName,
+    functionAppName: webviewProjectContext.functionName,
+    functionAppNamespace: webviewProjectContext.functionNamespace,
+    targetFramework: webviewProjectContext.targetFramework,
+    workspacePath: workspaceFolder,
+    packagePath,
+  };
 
   if (fromPackage) {
-    // Validate that packagePath exists and has required properties
-    if (!options.packagePath || !options.packagePath.fsPath) {
-      throw new Error('packagePath is required and must have an fsPath property when creating workspace from package');
-    }
-    mySubContext.packagePath = options.packagePath.fsPath;
-    await unzipLogicAppPackageIntoWorkspace(mySubContext);
+    await unzipLogicAppPackageIntoWorkspace(projectContext);
   } else {
     await createLogicAppAndWorkflow(webviewProjectContext, logicAppFolderPath, context);
   }
@@ -692,18 +720,18 @@ export async function createLogicAppWorkspace(context: IActionContext, options: 
     await gitInit(workspaceFolder);
   }
 
-  await createArtifactsFolder(mySubContext);
-  await createRulesFiles(mySubContext);
-  await createLibFolder(mySubContext);
+  await createArtifactsFolder(projectContext);
+  await createRulesFiles(projectContext);
+  await createLibFolder(projectContext);
 
   if (fromPackage) {
-    await logicAppPackageProcessing(mySubContext);
+    await logicAppPackageProcessing(projectContext);
     await ensureLocalSettingsFile(context, logicAppFolderPath, webviewProjectContext.logicAppType);
     ext.outputChannel.appendLog(localize('finishedExtractingPackage', 'Finished extracting package into a logic app workspace.'));
   } else {
     if (webviewProjectContext.logicAppType === ProjectType.customCode || webviewProjectContext.logicAppType === ProjectType.rulesEngine) {
       const createFunctionAppFilesStep = new CreateFunctionAppFiles();
-      await createFunctionAppFilesStep.setup(mySubContext);
+      await createFunctionAppFilesStep.setup(projectContext);
     }
 
     ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));

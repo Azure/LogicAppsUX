@@ -1084,7 +1084,7 @@ export async function clickCreateWorkspaceButton(
               return button;
             }
           }
-          return false;
+          return undefined;
         },
         ELEMENT_TIMEOUT,
         '"Create workspace" button did not become enabled on review'

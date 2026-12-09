@@ -10,6 +10,8 @@ The new workspace creation wizard provides a single experience for configuring L
 
 You can also add projects to an existing workspace by using dedicated project wizards. In the Azure **Workspace** view, open the **Azure Logic Apps** menu and select **Create Project**, then choose **Add Logic App** or **Add custom code**. Each option opens the configuration steps for that project type without showing the project-selection page. Select **Open wizard** to choose a combination of projects instead.
 
+To choose where the new project files are created in a multi-root workspace, right-click the destination root in Explorer and use **Create Project** there.
+
 If you start from a single open folder, VS Code adds the generated projects as workspace roots and keeps the original folder and its configuration. When you add custom code without creating a new Logic App, the wizard links it to an eligible Logic App already in the workspace. If more than one app is eligible, choose which one to use.
 
 > Sign up today for your free Azure account and receive 12 months of free popular services, $200 free credit and 25+ always free services 👉 [Start Free](https://azure.microsoft.com/free/open-source).

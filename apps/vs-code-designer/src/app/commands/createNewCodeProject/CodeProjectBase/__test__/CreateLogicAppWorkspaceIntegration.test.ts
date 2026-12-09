@@ -216,6 +216,103 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       }
     });
 
+    it('adds a project under the selected workspace root outside the workspace file directory', async () => {
+      const workspaceFile = { ...vscode.Uri.file(path.join(tempDir, 'config', 'Test.code-workspace')), scheme: 'file' };
+      const firstRoot = path.join(tempDir, 'first');
+      const clickedRoot = path.join(tempDir, 'selected');
+      await fse.ensureDir(clickedRoot);
+      const workspaceFolders = [firstRoot, clickedRoot].map((root, index) => ({
+        uri: { ...vscode.Uri.file(root), scheme: 'file' },
+        name: path.basename(root),
+        index,
+      }));
+      Object.assign(vscode.workspace, { workspaceFile, workspaceFolders });
+      const updateFolders = vi.mocked(vscode.workspace.updateWorkspaceFolders).mockReturnValue(true);
+      const options = makeOptions({ logicApp: true, customCode: false });
+      try {
+        await CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, clickedRoot, workspaceFile);
+        expect(updateFolders).toHaveBeenCalledExactlyOnceWith(2, 0, {
+          name: 'Orders',
+          uri: expect.objectContaining({ fsPath: path.join(clickedRoot, 'Orders') }),
+        });
+        expect(await fse.pathExists(path.join(clickedRoot, 'Orders', 'host.json'))).toBe(true);
+        expect(await fse.pathExists(path.join(path.dirname(workspaceFile.fsPath), 'Orders'))).toBe(false);
+
+        Object.assign(vscode.workspace, { workspaceFolders: workspaceFolders.slice(0, 1) });
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, clickedRoot, workspaceFile)
+        ).rejects.toThrow('The current workspace changed');
+
+        const differentFile = { ...vscode.Uri.file(path.join(path.dirname(workspaceFile.fsPath), 'Other.code-workspace')), scheme: 'file' };
+        Object.assign(vscode.workspace, { workspaceFile: differentFile, workspaceFolders });
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, clickedRoot, workspaceFile)
+        ).rejects.toThrow('The current workspace changed');
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFile: undefined, workspaceFolders: [] });
+      }
+    });
+
+    it.each([true, false])('rolls back a rejected workspace update with existing settings=%s', async (settingsExist) => {
+      vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+        get: vi.fn(),
+        has: vi.fn(),
+        inspect: vi.fn(),
+        update: vi.fn(),
+      });
+      const workspaceFile = { ...vscode.Uri.file(path.join(tempDir, 'Test.code-workspace')), scheme: 'file' };
+      const hostPath = path.join(tempDir, 'Host');
+      const settingsPath = path.join(hostPath, 'local.settings.json');
+      const codePath = path.join(tempDir, 'custom-code');
+      const originalSettings = '{\r\n  "IsEncrypted": false, "Values": { "KeepMe": "1" }\r\n}\r\n';
+      await fse.ensureDir(hostPath);
+      if (settingsExist) {
+        await fse.writeFile(settingsPath, originalSettings);
+      }
+      const workspaceFolders = [{ uri: { ...vscode.Uri.file(hostPath), scheme: 'file' }, name: 'Host', index: 0 }];
+      Object.assign(vscode.workspace, { workspaceFile, workspaceFolders });
+      const updateFolders = vi.mocked(vscode.workspace.updateWorkspaceFolders).mockImplementationOnce(() => {
+        expect(fse.readJsonSync(settingsPath).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(TargetFramework.Net8);
+        expect(fse.existsSync(path.join(codePath, 'CalculateOrder.csproj'))).toBe(true);
+        return false;
+      });
+      const options = makeOptions({ logicApp: false, customCode: true });
+      try {
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, tempDir, workspaceFile, hostPath)
+        ).rejects.toThrow('Could not add the new project folders');
+        expect(await fse.pathExists(codePath)).toBe(false);
+        if (settingsExist) {
+          expect(await fse.readFile(settingsPath, 'utf8')).toBe(originalSettings);
+        } else {
+          expect(await fse.pathExists(settingsPath)).toBe(false);
+        }
+
+        updateFolders.mockReturnValueOnce(true);
+        await CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, tempDir, workspaceFile, hostPath);
+        expect((await fse.readJson(settingsPath)).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(TargetFramework.Net8);
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFile: undefined, workspaceFolders: [] });
+      }
+    });
+
+    it('rolls back an earlier project reservation when the other folder conflicts', async () => {
+      const conflictingPath = path.join(tempDir, 'CUSTOM-CODE', 'keep.txt');
+      await fse.outputFile(conflictingPath, 'unchanged');
+      const workspaceFolders = [{ uri: { ...vscode.Uri.file(tempDir), scheme: 'file' }, name: 'Existing', index: 0 }];
+      Object.assign(vscode.workspace, { workspaceFolders });
+      try {
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, makeOptions({ logicApp: true, customCode: true }), tempDir)
+        ).rejects.toThrow('conflicts with an existing file or directory');
+        expect(await fse.pathExists(path.join(tempDir, 'Orders'))).toBe(false);
+        expect(await fse.readFile(conflictingPath, 'utf8')).toBe('unchanged');
+        expect(vscode.workspace.updateWorkspaceFolders).not.toHaveBeenCalled();
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFolders: [] });
+      }
+    });
+
     it.each([TargetFramework.Net8, TargetFramework.NetFx])(
       'links a %s project in a separate workspace root to its exact host',
       async (targetFramework) => {

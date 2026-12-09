@@ -142,6 +142,8 @@ vi.mock('../setDataMapperVersion', () => ({ switchToDataMapperV2: vi.fn() }));
 vi.mock('../../utils/reportAnIssue', () => ({ reportAnIssue: vi.fn() }));
 vi.mock('../enableDevContainer/enableDevContainer', () => ({ enableDevContainer: vi.fn() }));
 
+import { extensionCommand } from '../../../constants';
+import { createProject } from '../createProject/createProject';
 import { registerCommands } from '../registerCommands';
 
 describe('registerCommands', () => {
@@ -204,6 +206,20 @@ describe('registerCommands', () => {
 
   describe('workspace entry points', () => {
     const explorerMenu = extensionManifest.contributes.menus['explorer/context'] as { command?: string; submenu?: string; when?: string }[];
+
+    it.each([
+      [extensionCommand.createProject, undefined],
+      [extensionCommand.createCustomCodeProject, 'customCode'],
+      [extensionCommand.createLogicAppProject, 'logicApp'],
+    ])('forwards the Explorer resource for %s', async (command, mode) => {
+      registerCommands();
+      const context = {};
+      const resource = { scheme: 'file', fsPath: 'root' };
+      const registration = mockRegisterCommand.mock.calls.find(([id]) => id === command);
+      expect(registration).toBeDefined();
+      await registration?.[1](context, resource);
+      expect(createProject).toHaveBeenCalledWith(context, mode, resource);
+    });
 
     it('contributes workspace creation, project creation, and deployment actions in Workspace Actions', () => {
       expect(

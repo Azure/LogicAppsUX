@@ -4,7 +4,7 @@ import { registerCommands } from './app/commands/registerCommands';
 import { getResourceGroupsApi } from './app/resourcesExtension/getExtensionApi';
 import type { AzureAccountTreeItemWithProjects } from './app/tree/AzureAccountTreeItemWithProjects';
 import { downloadExtensionBundle } from './app/utils/bundleFeed';
-import { scheduleStartAllDesignTimeApis, stopAllDesignTimeApis, startDesignTimeApi } from './app/utils/codeless/startDesignTimeApi';
+import { stopAllDesignTimeApis, startDesignTimeApi } from './app/utils/codeless/startDesignTimeApi';
 import { UriHandler } from './app/utils/codeless/urihandler';
 import { getExtensionVersion, initializeCustomExtensionContext, updateLogicAppsContext } from './app/utils/extension';
 import { registerFuncHostTaskEvents } from './app/utils/funcCoreTools/funcHostTask';
@@ -40,7 +40,7 @@ import { registerAzureUtilsExtensionVariables } from '@microsoft/vscode-azext-az
 import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
 import { startLogicAppsLanguageClient } from './app/languageServer/languageClient';
 import { runPostExtractStepsFromCache } from './app/utils/cloudToLocalUtils';
-import { codefulProjectsExist } from './app/utils/codeful';
+import { hasCodefulWorkflowSetting } from './app/utils/codeful';
 import { logicAppDebugConfigProvider, setDebugActivationReady } from './app/utils/debug';
 import { enableLocalManagedIdentityAuth } from './app/utils/managedIdentity';
 import { localize } from './localize';
@@ -70,7 +70,11 @@ import { getWorkspaceLogicAppRoots } from './app/utils/workspace';
 const telemetryString = 'setInGitHubBuild';
 interface RuntimeInitializationState {
   cancelled: boolean;
-  started: boolean;
+  onboardingStarted: boolean;
+  isDevContainer?: boolean;
+  languageClientStarted: boolean;
+  scheduledDesignTimeProjects: Set<string>;
+  designTimePrompt?: Promise<boolean> | null;
   resolveDebugActivation: () => void;
   rejectDebugActivation: (reason?: unknown) => void;
 }
@@ -217,7 +221,14 @@ function createRuntimeInitializationState(): RuntimeInitializationState {
   });
   debugActivationReady.catch(() => undefined);
   setDebugActivationReady(debugActivationReady);
-  return { cancelled: false, started: false, resolveDebugActivation, rejectDebugActivation };
+  return {
+    cancelled: false,
+    onboardingStarted: false,
+    languageClientStarted: false,
+    scheduledDesignTimeProjects: new Set(),
+    resolveDebugActivation,
+    rejectDebugActivation,
+  };
 }
 
 function cancelRuntimeInitialization(initialization: RuntimeInitializationState | undefined): void {
@@ -236,14 +247,21 @@ async function refreshWorkspaceProjects(initialization: RuntimeInitializationSta
 }
 
 async function initializeRuntimeForWorkspace(initialization: RuntimeInitializationState, inlineContext?: IActionContext): Promise<void> {
-  if (initialization.started || initialization.cancelled || !(await getWorkspaceLogicAppRoots()).length) {
+  if (initialization.cancelled) {
+    return;
+  }
+  if (initialization.isDevContainer !== undefined) {
+    await startWorkspaceProjectServices(initialization, initialization.isDevContainer);
+    return;
+  }
+  if (initialization.onboardingStarted || !(await getWorkspaceLogicAppRoots()).length) {
     return;
   }
   // Discovery yields; another workspace event may have started initialization.
-  if (initialization.started || initialization.cancelled) {
+  if (initialization.onboardingStarted || initialization.cancelled) {
     return;
   }
-  initialization.started = true;
+  initialization.onboardingStarted = true;
   if (inlineContext && shouldRequireStrictDependencyValidation()) {
     await initializeRuntime(inlineContext, initialization);
   } else {
@@ -286,17 +304,40 @@ async function initializeRuntime(runtimeContext: IActionContext, initialization:
   if (initialization.cancelled) {
     return;
   }
+  initialization.isDevContainer = isDevContainer;
   initialization.resolveDebugActivation();
 
-  runtimeContext.telemetry.properties.lastStep = 'startDesignTime';
+  await startWorkspaceProjectServices(initialization, isDevContainer, runtimeContext);
+}
+
+async function startWorkspaceProjectServices(
+  initialization: RuntimeInitializationState,
+  isDevContainer: boolean,
+  runtimeContext?: IActionContext
+): Promise<void> {
+  // Discover again after onboarding so changes that occurred while it was running are included.
+  const projectPaths = [...new Set(await getWorkspaceLogicAppRoots())];
+  if (initialization.cancelled || projectPaths.length === 0) {
+    return;
+  }
+
+  if (runtimeContext) {
+    runtimeContext.telemetry.properties.lastStep = 'startDesignTime';
+  }
   callWithTelemetryAndErrorHandling('activate.startDesignTime', async (actionContext: IActionContext) => {
     actionContext.telemetry.properties.isActivationEvent = 'true';
-    await startWorkspaceDesignTimeApis(actionContext, initialization, isDevContainer);
+    await startWorkspaceDesignTimeApis(actionContext, initialization, isDevContainer, projectPaths);
   });
 
-  runtimeContext.telemetry.properties.lastStep = 'startLogicAppsLanguageClient';
-  const hasCodefulProjects = await codefulProjectsExist();
-  if (hasCodefulProjects && !initialization.cancelled) {
+  if (initialization.languageClientStarted) {
+    return;
+  }
+  if (runtimeContext) {
+    runtimeContext.telemetry.properties.lastStep = 'startLogicAppsLanguageClient';
+  }
+  const codefulProjects = await Promise.all(projectPaths.map(hasCodefulWorkflowSetting));
+  if (codefulProjects.some(Boolean) && !initialization.cancelled && !initialization.languageClientStarted) {
+    initialization.languageClientStarted = true;
     startLogicAppsLanguageClient();
   }
 }
@@ -304,34 +345,45 @@ async function initializeRuntime(runtimeContext: IActionContext, initialization:
 async function startWorkspaceDesignTimeApis(
   actionContext: IActionContext,
   initialization: RuntimeInitializationState,
-  isDevContainer: boolean
+  isDevContainer: boolean,
+  projectPaths: string[]
 ): Promise<void> {
   if (initialization.cancelled) {
+    return;
+  }
+  const pendingProjects = projectPaths.filter((projectPath) => !initialization.scheduledDesignTimeProjects.has(projectPath));
+  if (pendingProjects.length === 0) {
     return;
   }
   if (isDevContainer) {
     actionContext.telemetry.properties.designTimeStartupMode = 'devContainerAutoStart';
     actionContext.telemetry.properties.designTimeStartupState = 'scheduled';
-    scheduleStartAllDesignTimeApis();
-    return;
+  } else if (!getWorkspaceSetting<boolean>(autoStartDesignTimeSetting)) {
+    // Share the startup prompt across refreshes, but honor later changes to the setting.
+    if (initialization.designTimePrompt === undefined) {
+      initialization.designTimePrompt = promptShouldAutoStartDesignTime(pendingProjects).finally(() => {
+        initialization.designTimePrompt = null;
+      });
+    }
+    if (!(await initialization.designTimePrompt) || initialization.cancelled) {
+      return;
+    }
   }
-  const projectPaths = await getWorkspaceLogicAppRoots();
-  if (initialization.cancelled) {
-    return;
-  }
-  const shouldStart = await promptShouldAutoStartDesignTime(projectPaths);
-  if (shouldStart && !initialization.cancelled) {
-    await Promise.all(
-      projectPaths.map(async (projectPath) =>
-        callWithTelemetryAndErrorHandling('activate.startDesignTimeApi', async (innerActionContext: IActionContext) => {
-          innerActionContext.telemetry.properties.isActivationEvent = 'true';
-          if (!initialization.cancelled) {
-            await startDesignTimeApi(innerActionContext, projectPath);
-          }
-        })
-      )
-    );
-  }
+
+  await Promise.all(
+    pendingProjects.map(async (projectPath) => {
+      if (initialization.scheduledDesignTimeProjects.has(projectPath)) {
+        return;
+      }
+      initialization.scheduledDesignTimeProjects.add(projectPath);
+      await callWithTelemetryAndErrorHandling('activate.startDesignTimeApi', async (innerActionContext: IActionContext) => {
+        innerActionContext.telemetry.properties.isActivationEvent = 'true';
+        if (!initialization.cancelled) {
+          await startDesignTimeApi(innerActionContext, projectPath);
+        }
+      });
+    })
+  );
 }
 
 async function promptShouldParameterizeConnections(context: IActionContext): Promise<boolean> {
@@ -452,15 +504,6 @@ async function ensureBinaries(activateContext: IActionContext, isDevContainer: b
  * @returns {Promise<boolean>} A promise that resolves to a value indicating whether the design-time API should be automatically started.
  */
 async function promptShouldAutoStartDesignTime(projectPaths: string[]): Promise<boolean> {
-  if (!projectPaths || projectPaths.length === 0) {
-    return false;
-  }
-
-  const autoStartDesignTime = !!getWorkspaceSetting<boolean>(autoStartDesignTimeSetting);
-  if (autoStartDesignTime) {
-    return true;
-  }
-
   ext.outputChannel.appendLog(
     localize(
       'detectedLogicAppFolders',

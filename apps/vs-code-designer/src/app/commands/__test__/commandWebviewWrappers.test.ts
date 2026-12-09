@@ -1,3 +1,4 @@
+import { callWithTelemetryAndErrorHandling } from '@microsoft/vscode-azext-utils';
 import { ExtensionCommand, ProjectName, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -96,6 +97,7 @@ describe('workspace webview command wrappers', () => {
     await config.createHandler(data);
 
     expect(createLogicAppWorkspace).toHaveBeenCalledWith(expect.any(Object), data, false);
+    expect(callWithTelemetryAndErrorHandling).toHaveBeenCalledWith(ExtensionCommand.createWorkspace, expect.any(Function));
   });
 
   it('cloudToLocal passes package config and invokes createLogicAppWorkspace for package import', async () => {
@@ -143,6 +145,7 @@ describe('workspace webview command wrappers', () => {
     await config.createHandler(data);
 
     expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.any(Object), data, workspaceRoot, workspaceFile, logicAppRoot);
+    expect(callWithTelemetryAndErrorHandling).toHaveBeenCalledWith(ExtensionCommand.createLogicApp, expect.any(Function));
   });
 
   it('createProject targets the open local folder when there is no workspace file', async () => {

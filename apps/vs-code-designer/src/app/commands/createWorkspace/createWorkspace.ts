@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { callWithTelemetryAndErrorHandling, type IActionContext } from '@microsoft/vscode-azext-utils';
-import { ExtensionCommand, ProjectName } from '@microsoft/vscode-extension-logic-apps';
+import { ExtensionCommand, type IWebviewProjectContext, ProjectName } from '@microsoft/vscode-extension-logic-apps';
 import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
 import { createLogicAppWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
@@ -24,7 +24,7 @@ export async function createWorkspace(_context: IActionContext, projectCreationM
     panelGroupKey: ext.webViewKey.createWorkspace,
     projectName: ProjectName.createWorkspace,
     createCommand: ExtensionCommand.createWorkspace,
-    createHandler: async (data: any) => {
+    createHandler: async (data: IWebviewProjectContext) => {
       // NOTE(aeldridge): In order to avoid collision in telemetry with registered command events, createHandler scopes use the createCommand as callbackId.
       await callWithTelemetryAndErrorHandling(ExtensionCommand.createWorkspace, async (actionContext: IActionContext) => {
         actionContext.errorHandling.rethrow = true;
