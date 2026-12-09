@@ -1,6 +1,7 @@
 import type { Workflow } from '../../../common/models/workflow';
 import type { Settings } from '../../actions/bjsworkflow/settings';
-import { resetWorkflowState } from '../global';
+import { resetWorkflowState, setStateAfterUndoRedo } from '../global';
+import type { UndoRedoPartialRootState } from '../undoRedo/undoRedoTypes';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
 import {
   emptyNonWorkflowCounts,
@@ -203,6 +204,47 @@ export const compareSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder.addCase(resetWorkflowState, () => initialCompareState);
+    builder.addCase(setStateAfterUndoRedo, (state, action: PayloadAction<UndoRedoPartialRootState>) => {
+      if (!state.isCompareView) {
+        return;
+      }
+      // Undo/redo restores workflow, parameter, note, and connection slices while compareSlice
+      // is excluded from history. Clear stale 'removed' markers for any item restored in the
+      // undo/redo snapshot so immediate serialization and recomputeCompareDiff treat them as live.
+      const restoredOps = action.payload.workflow?.operations ?? {};
+      for (const nodeId of Object.keys(restoredOps)) {
+        const entry = state.nodes[nodeId];
+        if (entry?.status === 'removed') {
+          state.nodes[nodeId] = { ...entry, status: 'unchanged' };
+        }
+      }
+      const restoredParams = action.payload.workflowParameters?.definitions ?? {};
+      const restoredParamNames = new Set(
+        Object.values(restoredParams)
+          .map((param) => param?.name)
+          .filter(Boolean)
+      );
+      for (const paramName of restoredParamNames) {
+        const entry = state.workflowParameters[paramName];
+        if (entry?.status === 'removed') {
+          state.workflowParameters[paramName] = { ...entry, status: 'unchanged' };
+        }
+      }
+      const restoredNotes = action.payload.notes?.notes ?? {};
+      for (const noteId of Object.keys(restoredNotes)) {
+        const entry = state.notes[noteId];
+        if (entry?.status === 'removed') {
+          state.notes[noteId] = { ...entry, status: 'unchanged' };
+        }
+      }
+      const restoredConnRefs = action.payload.connections?.connectionReferences ?? {};
+      for (const refKey of Object.keys(restoredConnRefs)) {
+        const entry = state.connectionReferences[refKey];
+        if (entry?.status === 'removed') {
+          state.connectionReferences[refKey] = { ...entry, status: 'unchanged' };
+        }
+      }
+    });
   },
 });
 

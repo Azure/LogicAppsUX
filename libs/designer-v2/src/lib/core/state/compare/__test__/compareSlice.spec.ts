@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setStateAfterUndoRedo } from '../../global';
 import { compareSlice, clearCompareState, mergeCompareBaselineData, setCompareBaselineData, setCompareState } from '../compareSlice';
 import { getEdgeCompareKey } from '../../../utils/compare';
 
@@ -203,5 +204,54 @@ describe('compareSlice', () => {
     expect(cleared.nonWorkflowCounts.notes.added).toBe(0);
     expect(cleared.nonWorkflowCounts.workflowParameters.modified).toBe(0);
     expect(cleared.nonWorkflowCounts.connectionReferences.removed).toBe(0);
+  });
+
+  it('clears stale removed status on restored items when setStateAfterUndoRedo fires in compare view', () => {
+    const activeState = compareSlice.reducer(
+      undefined,
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: {
+            Action_1: { nodeId: 'Action_1', status: 'removed', before: { type: 'Compose', inputs: 'a' } },
+            Action_2: { nodeId: 'Action_2', status: 'removed', before: { type: 'Compose', inputs: 'b' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 2, unchanged: 0, edgeChanges: 0 },
+        },
+        nonWorkflowDiff: {
+          notes: {
+            n1: { noteId: 'n1', status: 'removed', before: { content: 'old', color: '#fff', metadata: {} as any } },
+          },
+          workflowParameters: {
+            p1: { name: 'p1', status: 'removed', before: { type: 'String', value: 'v1' } },
+          },
+          connectionReferences: {
+            c1: { referenceKey: 'c1', status: 'removed', before: { api: { id: '/a' }, connection: { id: '/c' } } },
+          },
+          counts: {
+            notes: { added: 0, modified: 0, removed: 1, unchanged: 0 },
+            workflowParameters: { added: 0, modified: 0, removed: 1, unchanged: 0 },
+            connectionReferences: { added: 0, modified: 0, removed: 1, unchanged: 0 },
+          },
+        },
+      })
+    );
+
+    const restored = compareSlice.reducer(
+      activeState,
+      setStateAfterUndoRedo({
+        workflow: { operations: { Action_1: { type: 'Compose', inputs: 'a' } } },
+        workflowParameters: { definitions: { p1: { name: 'p1', type: 'String', value: 'v1' } } },
+        notes: { notes: { n1: { content: 'old' } } },
+        connections: { connectionReferences: { c1: { api: { id: '/a' }, connection: { id: '/c' } } } },
+      } as any)
+    );
+
+    expect(restored.nodes.Action_1.status).toBe('unchanged');
+    expect(restored.nodes.Action_2.status).toBe('removed');
+    expect(restored.workflowParameters.p1.status).toBe('unchanged');
+    expect(restored.notes.n1.status).toBe('unchanged');
+    expect(restored.connectionReferences.c1.status).toBe('unchanged');
   });
 });

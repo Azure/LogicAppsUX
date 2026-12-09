@@ -39,4 +39,24 @@ describe('settingsDiff', () => {
     expect(areRunAfterMapsEqual({ A: ['Succeeded', 'Failed'] }, { A: ['Failed', 'Succeeded'] })).toBe(true);
     expect(areRunAfterMapsEqual({ A: ['Succeeded'] }, { B: ['Succeeded'] })).toBe(false);
   });
+
+  it('detects changes in raw Settings properties (splitOnConfiguration and singleInstance)', () => {
+    const beforeSettings: Settings = {
+      splitOnConfiguration: { correlation: { clientTrackingId: 'old-id' } },
+      singleInstance: { isSupported: true, value: false } as any,
+    };
+    const sameAfterSettings: Settings = {
+      splitOnConfiguration: { correlation: { clientTrackingId: 'old-id' } },
+      singleInstance: { isSupported: true, value: false } as any,
+    };
+    const changedSplitOnConfig: Settings = {
+      splitOnConfiguration: { correlation: { clientTrackingId: 'new-id' } },
+      singleInstance: { isSupported: true, value: false } as any,
+    };
+
+    expect(hasNodeSettingsChanges(beforeSettings, sameAfterSettings, undefined, undefined)).toBe(false);
+    const changedSections = getChangedSettingSections(beforeSettings, changedSplitOnConfig, undefined, undefined);
+    expect(changedSections.has(SettingSectionName.GENERAL)).toBe(true);
+    expect(hasNodeSettingsChanges(beforeSettings, changedSplitOnConfig, undefined, undefined)).toBe(true);
+  });
 });

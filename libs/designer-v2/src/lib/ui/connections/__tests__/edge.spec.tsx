@@ -33,6 +33,7 @@ vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
 
 vi.mock('../../../core/state/compare', () => ({
   useEdgeCompareStatus: (...args: any[]) => mockUseEdgeCompareStatus(...args),
+  useNodeCompareStatus: vi.fn().mockReturnValue(undefined),
 }));
 
 const mockUseIsNodeSelectedInOperationPanel = vi.fn().mockReturnValue(false);

@@ -360,9 +360,29 @@ describe('compareRevert & Draft-only serialization', () => {
       const store = buildTestStore(draftWorkflow, prodWorkflow);
       expect(store.getState().compare.workflowParameters.legacyParam.status).toBe('removed');
 
-      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'legacyParam' }) as any);
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: '__compare_removed__:legacyParam' }) as any);
       expect(store.getState().workflowParameters.definitions.legacyParam.value).toBe('v1');
       expect(store.getState().compare.workflowParameters.legacyParam.status).toBe('unchanged');
+    });
+
+    it('revalidates when reverting a single field leaves an invalid type/value combination', async () => {
+      const invalidDraft: Workflow = {
+        ...draftWorkflow,
+        parameters: {
+          env: { type: 'String', value: 'not-a-number' },
+        },
+      };
+      const intProd: Workflow = {
+        ...prodWorkflow,
+        parameters: {
+          env: { type: 'Int', value: 42 },
+        },
+      };
+      const store = buildTestStore(invalidDraft, intProd);
+      // Revert only the type back to Int while value stays 'not-a-number'
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'env', field: 'type' }) as any);
+      expect(store.getState().workflowParameters.definitions.env.type).toBe('Int');
+      expect(store.getState().workflowParameters.validationErrors.env?.value).toBeDefined();
     });
   });
 

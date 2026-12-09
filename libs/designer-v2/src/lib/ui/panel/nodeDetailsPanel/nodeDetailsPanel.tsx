@@ -3,7 +3,7 @@ import constants from '../../../common/constants';
 import type { AppDispatch, RootState } from '../../../core';
 import { clearPanel, collapsePanel, updateParameterValidation, validateParameter } from '../../../core';
 import { revertCompareNode } from '../../../core/actions/bjsworkflow/compareRevert';
-import { useCompareRevertVersion, useIsCompareEditable, useIsNodeCompareRemoved } from '../../../core/state/compare/compareSelectors';
+import { useCompareRevertVersion, useIsCompareEditable } from '../../../core/state/compare/compareSelectors';
 import { useReadOnly, useSuppressDefaultNodeSelectFunctionality } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { setShowDeleteModalNodeId } from '../../../core/state/designerView/designerViewSlice';
 import { useIsA2AWorkflow } from '../../../core/state/designerView/designerViewSelectors';
@@ -52,10 +52,8 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   const alternateSelectedNodePersistence = alternateSelectedNode?.persistence ?? 'selected';
 
   const selectedNode = useOperationPanelSelectedNodeId();
-  const isSelectedNodeRemoved = useIsNodeCompareRemoved(selectedNode);
   const compareRevertVersion = useCompareRevertVersion();
   const compareNodes = useSelector((state: RootState) => state.compare?.nodes ?? {});
-  const effectiveReadOnly = readOnly || isSelectedNodeRemoved;
 
   const runMode = useRunMode();
   const runData = useRunData(selectedNode);
@@ -93,9 +91,12 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const handleDeleteClick = useCallback(
     (nodeId: string) => {
+      if (readOnly || compareNodes[nodeId]?.status === 'removed') {
+        return;
+      }
       dispatch(setShowDeleteModalNodeId(nodeId));
     },
-    [dispatch]
+    [compareNodes, dispatch, readOnly]
   );
 
   const handlePinClick = useCallback(
@@ -107,6 +108,9 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const handleCommentMenuClick = useCallback(
     (nodeId: string): void => {
+      if (readOnly || compareNodes[nodeId]?.status === 'removed') {
+        return;
+      }
       const nodeData = nodeId === alternateSelectedNodeId ? alternateSelectedNodeData : selectedNodeData;
       const comment = nodeData?.comment;
       const showCommentBox = !isNullOrUndefined(comment);
@@ -117,7 +121,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
         })
       );
     },
-    [dispatch, alternateSelectedNodeId, alternateSelectedNodeData, selectedNodeData]
+    [compareNodes, dispatch, alternateSelectedNodeId, alternateSelectedNodeData, readOnly, selectedNodeData]
   );
 
   const revertMenuText = intl.formatMessage({
@@ -198,10 +202,16 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   };
 
   const handleTitleUpdate = (originalId: string, newId: string) => {
+    if (readOnly || compareNodes[originalId]?.status === 'removed') {
+      return;
+    }
     dispatch(replaceId({ originalId, newId }));
   };
 
   const onCommentChange = (nodeId: string, newDescription?: string) => {
+    if (readOnly || compareNodes[nodeId]?.status === 'removed') {
+      return;
+    }
     dispatch(setNodeDescription({ nodeId, description: newDescription }));
   };
 
@@ -270,7 +280,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
       alternateSelectedNodePersistence={alternateSelectedNodePersistence}
       renderNodeObserver={(nodeId) => <PanelLoopRunData key={nodeId} nodeId={nodeId} />}
       alternateSelectedNodeHeaderItems={getHeaderMenuItems(alternateSelectedNodeId)}
-      readOnlyMode={effectiveReadOnly}
+      readOnlyMode={readOnly}
       canResubmit={(runData?.canResubmit ?? false) && runMode !== 'Draft'}
       canShowLogicAppRun={canShowLogicAppRun}
       showLogicAppRun={showLogicAppRunClick}

@@ -1,5 +1,5 @@
 import type { AppDispatch } from '../../../core/store';
-import { revertCompareWorkflowParameter } from '../../../core/actions/bjsworkflow/compareRevert';
+import { REMOVED_WORKFLOW_PARAM_ID_PREFIX, revertCompareWorkflowParameter } from '../../../core/actions/bjsworkflow/compareRevert';
 import { deleteWorkflowParameter } from '../../../core/actions/bjsworkflow/delete';
 import { useCompareLabels, useIsCompareEditable, useIsCompareView, useWorkflowParameterCompareMap } from '../../../core/state/compare';
 import { useLegacyWorkflowParameters, useReadOnly } from '../../../core/state/designerOptions/designerOptionsSelectors';
@@ -37,18 +37,21 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
   const parameterCompareMap = useWorkflowParameterCompareMap();
 
   const mappedWorkflowParameters = useMemo(() => {
-    const presentKeys = new Set<string>();
+    const presentNames = new Set<string>();
     const mapped = Object.entries(workflowParameters)
       .filter(([key]) => !(isCompareView && key === '$connections'))
       .map(([key, value]) => {
-        presentKeys.add(key);
         if (value.name) {
-          presentKeys.add(value.name);
+          presentNames.add(value.name);
         }
         if (!isCompareView) {
           return { id: key, ...value };
         }
-        const compareEntry = parameterCompareMap[key] ?? (value.name ? parameterCompareMap[value.name] : undefined);
+        // Match live parameters by their current name (not stale Redux key, which stays as the
+        // original name after a rename) so renaming foo -> bar shows bar as added and preserves
+        // the baseline ghost foo as removed.
+        const compareLookupKey = value.name || key;
+        const compareEntry = parameterCompareMap[compareLookupKey];
         const compareDiff: WorkflowParameterCompareInfo | undefined = compareEntry
           ? {
               status: compareEntry.status,
@@ -75,9 +78,9 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
 
     // Include baseline parameters removed during editable compare so they remain inspectable and revertible.
     for (const [paramName, compareEntry] of Object.entries(parameterCompareMap)) {
-      if (compareEntry.status === 'removed' && compareEntry.before && !presentKeys.has(paramName)) {
+      if (compareEntry.status === 'removed' && compareEntry.before && !presentNames.has(paramName)) {
         mapped.push({
-          id: paramName,
+          id: `${REMOVED_WORKFLOW_PARAM_ID_PREFIX}${paramName}`,
           name: paramName,
           type: compareEntry.before.type,
           value: stringifyCompareField(compareEntry.before.value),

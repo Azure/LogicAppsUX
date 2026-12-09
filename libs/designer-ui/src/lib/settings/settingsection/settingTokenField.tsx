@@ -128,7 +128,26 @@ export const SettingTokenField = ({ ...props }: SettingTokenFieldProps) => {
 
   return (
     <>
-      {!hideLabel && (
+      {hideLabel ? (
+        props.label ? (
+          <span
+            id={labelId}
+            style={{
+              position: 'absolute',
+              width: 1,
+              height: 1,
+              padding: 0,
+              margin: -1,
+              overflow: 'hidden',
+              clip: 'rect(0, 0, 0, 0)',
+              whiteSpace: 'nowrap',
+              border: 0,
+            }}
+          >
+            {props.label}
+          </span>
+        ) : null
+      ) : (
         <div className="msla-input-parameter-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
           <div className={styles.labelWithHelp}>
             <Label id={labelId} isRequiredField={props.required} text={props.label} />

@@ -65,6 +65,8 @@ export const areRunAfterMapsEqual = (a: Record<string, string[]> | undefined, b:
   });
 };
 
+const RAW_SETTING_KEYS = new Set<keyof Settings>(['splitOnConfiguration', 'singleInstance']);
+
 export const hasSectionSettingChanges = (
   beforeSettings: Settings | undefined,
   afterSettings: Settings | undefined,
@@ -74,6 +76,9 @@ export const hasSectionSettingChanges = (
     return false;
   }
   return keys.some((key) => {
+    if (RAW_SETTING_KEYS.has(key)) {
+      return JSON.stringify(canonicalizeSettingValue(beforeSettings[key])) !== JSON.stringify(canonicalizeSettingValue(afterSettings[key]));
+    }
     const beforeItem = beforeSettings[key] as { isSupported?: boolean; value?: unknown } | undefined;
     const afterItem = afterSettings[key] as { isSupported?: boolean; value?: unknown } | undefined;
     if (!beforeItem?.isSupported && !afterItem?.isSupported) {

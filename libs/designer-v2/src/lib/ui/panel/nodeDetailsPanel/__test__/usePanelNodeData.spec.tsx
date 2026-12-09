@@ -25,6 +25,7 @@ vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () =>
 
 vi.mock('../../../../core/state/compare', () => ({
   useIsCompareView: vi.fn(() => false),
+  useNodeCompareStatus: vi.fn(() => undefined),
 }));
 
 vi.mock('../../../../core/state/panel/panelSlice', () => ({

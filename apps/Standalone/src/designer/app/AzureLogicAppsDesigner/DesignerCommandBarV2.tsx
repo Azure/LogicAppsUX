@@ -383,7 +383,7 @@ export const DesignerCommandBar = ({
         appearance="primary"
         disabled={saveIsDisabled}
         onClick={() => {
-          if (isDesignerView) {
+          if (isDesignerView || isCompareView) {
             saveWorkflowMutate(false);
           } else {
             saveWorkflowFromCode(() => dispatch(resetDesignerDirtyState(undefined)));

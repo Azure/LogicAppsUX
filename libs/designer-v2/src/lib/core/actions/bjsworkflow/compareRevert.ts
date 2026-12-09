@@ -38,6 +38,7 @@ import {
   clone,
   filterRecord,
   getRecordEntry,
+  guid,
   isNullOrEmpty,
   removeIdTag,
   WORKFLOW_NODE_TYPES,
@@ -618,6 +619,11 @@ const formatParameterValueForStore = (param: WorkflowParameter | undefined, fiel
 /**
  * Reverts a workflow parameter (or a single modified field on a workflow parameter) back to baseline.
  */
+export const REMOVED_WORKFLOW_PARAM_ID_PREFIX = '__compare_removed__:';
+
+/**
+ * Reverts a workflow parameter (or a single field of a modified parameter) to its compare baseline.
+ */
 export const revertCompareWorkflowParameter = createAsyncThunk(
   'compare/revertWorkflowParameter',
   async (
@@ -630,9 +636,10 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
       return;
     }
 
-    const currentDef = rootState.workflowParameters.definitions[parameterId];
-    const paramName = currentDef?.name || parameterId;
-    const compareData = compare.workflowParameters[paramName] ?? compare.workflowParameters[parameterId];
+    const isRemovedGhost = parameterId.startsWith(REMOVED_WORKFLOW_PARAM_ID_PREFIX);
+    const currentDef = isRemovedGhost ? undefined : rootState.workflowParameters.definitions[parameterId];
+    const paramName = isRemovedGhost ? parameterId.slice(REMOVED_WORKFLOW_PARAM_ID_PREFIX.length) : currentDef?.name || parameterId;
+    const compareData = compare.workflowParameters[paramName] ?? (isRemovedGhost ? undefined : compare.workflowParameters[parameterId]);
     if (!compareData || compareData.status === 'unchanged') {
       return;
     }
@@ -656,6 +663,10 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
       await dispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
     }
 
+    // If a renamed live parameter still occupies `paramName` as its Redux key, allocate a fresh
+    // ID for the restored baseline parameter so we do not overwrite the renamed live parameter.
+    const targetId = isRemovedGhost ? (rootState.workflowParameters.definitions[paramName] ? guid() : paramName) : parameterId;
+
     const nextDefinition: WorkflowParameterDefinition =
       field && currentDef
         ? {
@@ -674,7 +685,13 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
             ...(beforeParam.description !== undefined ? { description: beforeParam.description } : {}),
           };
 
-    dispatch(replaceParameter({ id: parameterId, definition: nextDefinition }));
+    dispatch(
+      replaceParameter({
+        id: targetId,
+        definition: nextDefinition,
+        useLegacy: Boolean(designerOptions.useLegacyWorkflowParameters),
+      })
+    );
     await dispatch(recomputeCompareDiff());
   }
 );
