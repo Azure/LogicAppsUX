@@ -187,4 +187,69 @@ describe('WorkflowParameter compare view', () => {
     fireEvent.click(screen.getByTestId('workflow-parameter-compare-revert-legacyApiVersion'));
     expect(onRevert).toHaveBeenCalledWith({ id: 'legacyApiVersion' });
   });
+
+  it('masks SecureString and SecureObject values per version type in compare diffs', () => {
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <IntlProvider locale="en">
+          <WorkflowParameter
+            isReadOnly={true}
+            useLegacy={true}
+            definition={{
+              id: 'apiSecret',
+              name: 'apiSecret',
+              type: 'SecureString',
+              value: 'new-super-secret',
+              defaultValue: 'new-default-secret',
+              compareDiff: {
+                status: 'modified',
+                before: {
+                  type: 'SecureString',
+                  value: 'old-super-secret',
+                  defaultValue: 'old-default-secret',
+                },
+              },
+            }}
+          />
+          <WorkflowParameter
+            isReadOnly={true}
+            useLegacy={true}
+            definition={{
+              id: 'changedTypeParam',
+              name: 'changedTypeParam',
+              type: 'String',
+              value: 'now-public-value',
+              compareDiff: {
+                status: 'modified',
+                before: {
+                  type: 'SecureObject',
+                  value: '{"token":"top-secret"}',
+                },
+              },
+            }}
+          />
+        </IntlProvider>
+      </FluentProvider>
+    );
+
+    const secretBefore = screen.getByTestId('workflow-parameter-before-apiSecret-value');
+    const secretAfter = screen.getByTestId('workflow-parameter-after-apiSecret-value');
+    expect(secretBefore).toHaveTextContent('••••••••');
+    expect(secretAfter).toHaveTextContent('••••••••');
+    expect(secretBefore).not.toHaveTextContent('old-super-secret');
+    expect(secretAfter).not.toHaveTextContent('new-super-secret');
+
+    const defaultBefore = screen.getByTestId('workflow-parameter-before-apiSecret-defaultValue');
+    const defaultAfter = screen.getByTestId('workflow-parameter-after-apiSecret-defaultValue');
+    expect(defaultBefore).toHaveTextContent('••••••••');
+    expect(defaultAfter).toHaveTextContent('••••••••');
+    expect(defaultBefore).not.toHaveTextContent('old-default-secret');
+    expect(defaultAfter).not.toHaveTextContent('new-default-secret');
+
+    const typeChangeBefore = screen.getByTestId('workflow-parameter-before-changedTypeParam-value');
+    const typeChangeAfter = screen.getByTestId('workflow-parameter-after-changedTypeParam-value');
+    expect(typeChangeBefore).toHaveTextContent('••••••••');
+    expect(typeChangeBefore).not.toHaveTextContent('top-secret');
+    expect(typeChangeAfter).toHaveTextContent('now-public-value');
+  });
 });

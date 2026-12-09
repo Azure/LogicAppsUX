@@ -185,6 +185,10 @@ export const WorkflowparameterField = ({
   const isValueModified = isCompareModified && (compareBefore?.value ?? '') !== (value ?? '');
   const isDefaultValueModified = isCompareModified && (compareBefore?.defaultValue ?? '') !== (defaultValue ?? '');
 
+  const MASKED_SECURE_VALUE = '••••••••';
+  const maskIfSecure = (val: string | undefined, paramType: string | undefined): string | undefined =>
+    isSecureParameter(paramType) && val ? MASKED_SECURE_VALUE : val;
+
   const renderCompareFieldDiff = (
     fieldKey: string,
     beforeVal: string | undefined,
@@ -393,7 +397,7 @@ export const WorkflowparameterField = ({
           />
         );
 
-      default: // bool, int, float, etc.
+      default: // bool, int, float, securestring, secureobject, etc.
         return (
           <Input
             data-testid={fieldId}
@@ -404,6 +408,7 @@ export const WorkflowparameterField = ({
             value={fieldValue || ''}
             onChange={handleInputChange}
             disabled={isReadOnly}
+            type={!isDefault && isSecureParameter(type) ? 'password' : 'text'}
             size="medium"
             style={{ width: '100%' }}
           />
@@ -560,8 +565,8 @@ export const WorkflowparameterField = ({
               {isDefaultValueModified ? (
                 renderCompareFieldDiff(
                   DEFAULT_VALUE_KEY,
-                  compareBefore?.defaultValue,
-                  defaultValue,
+                  maskIfSecure(compareBefore?.defaultValue, compareBefore?.type),
+                  maskIfSecure(defaultValue, type),
                   isEditable ? (
                     <>
                       {renderValueInput(defaultValue || '', true, parameterDetails.value)}
@@ -577,7 +582,7 @@ export const WorkflowparameterField = ({
                   {defaultValueWarningMessage && renderWarning(defaultValueWarningMessage)}
                 </>
               ) : (
-                <Text className="msla-workflow-parameter-read-only">{defaultValue}</Text>
+                <Text className="msla-workflow-parameter-read-only">{maskIfSecure(defaultValue, type)}</Text>
               )}
             </div>
           </div>
@@ -592,7 +597,7 @@ export const WorkflowparameterField = ({
             )}
             <div className={styles.fieldEditor}>
               {isValueModified ? (
-                renderCompareFieldDiff(VALUE_KEY, compareBefore?.value, value)
+                renderCompareFieldDiff(VALUE_KEY, maskIfSecure(compareBefore?.value, compareBefore?.type), maskIfSecure(value, type))
               ) : getFieldBooleanValue(isEditable, VALUE_KEY) ? (
                 <Input
                   data-testid={parameterDetails.value}
@@ -605,7 +610,7 @@ export const WorkflowparameterField = ({
                   style={{ width: '100%' }}
                 />
               ) : (
-                <Text className="msla-workflow-parameter-read-only">{value}</Text>
+                <Text className="msla-workflow-parameter-read-only">{maskIfSecure(value, type)}</Text>
               )}
             </div>
           </div>
@@ -634,8 +639,8 @@ export const WorkflowparameterField = ({
             {isValueModified ? (
               renderCompareFieldDiff(
                 VALUE_KEY,
-                compareBefore?.value,
-                value,
+                maskIfSecure(compareBefore?.value, compareBefore?.type),
+                maskIfSecure(value, type),
                 getFieldBooleanValue(isEditable, VALUE_KEY) ? (
                   <>
                     {renderValueInput(value || '', false, parameterDetails.value)}
@@ -649,7 +654,7 @@ export const WorkflowparameterField = ({
                 {errors[VALUE_KEY] && <div className={styles.fieldError}>{errors[VALUE_KEY]}</div>}
               </>
             ) : (
-              <Text className="msla-workflow-parameter-read-only">{value}</Text>
+              <Text className="msla-workflow-parameter-read-only">{maskIfSecure(value, type)}</Text>
             )}
           </div>
         </div>
