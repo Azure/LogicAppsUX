@@ -182,7 +182,6 @@ if (process.env.E2E_VSCODE_VERSION && process.env.CODE_VERSION && process.env.E2
 const VSCODE_VERSION = process.env.E2E_VSCODE_VERSION || process.env.CODE_VERSION || DEFAULT_VSCODE_VERSION;
 process.env.CODE_VERSION = VSCODE_VERSION;
 const DOWNLOAD_RETRY_ATTEMPTS = 3;
-const CS_DEV_KIT_E2E_VERSION = '3.40.210';
 const EXTENSION_BUNDLE_ID = 'Microsoft.Azure.Functions.ExtensionBundle.Workflows';
 const EXTENSION_BUNDLE_ROOT = path.join(os.homedir(), '.azure-functions-core-tools', 'Functions', 'ExtensionBundles', EXTENSION_BUNDLE_ID);
 const PUBLIC_BUNDLE_BASE_URL = 'https://cdn.functions.azure.com/public';
@@ -536,7 +535,7 @@ function installExtensionWithCli(cliBase: string, dep: string, label: string = d
 }
 
 function getMarketplaceExtensionReference(dep: string): string {
-  return dep.toLowerCase() === 'ms-dotnettools.csdevkit' ? `${dep}@${CS_DEV_KIT_E2E_VERSION}` : dep;
+  return dep;
 }
 
 function getVsCodeCliProxyOptions(): { args: string; env: NodeJS.ProcessEnv } {
@@ -607,7 +606,7 @@ function downloadExtensionVsix(dep: string): string {
   const targetPlatform = getMarketplaceTargetPlatform();
   const vsixDir = path.join(os.tmpdir(), 'test-resources', 'vsix-cache');
   fs.mkdirSync(vsixDir, { recursive: true });
-  const versionSegment = dep.toLowerCase() === 'ms-dotnettools.csdevkit' ? CS_DEV_KIT_E2E_VERSION : 'latest';
+  const versionSegment = 'latest';
   const cacheName = versionSegment === 'latest' ? dep : `${dep}-${versionSegment}`;
   const candidates = [
     {
@@ -622,12 +621,9 @@ function downloadExtensionVsix(dep: string): string {
 
   let lastError: unknown;
   for (const candidate of candidates) {
-    if (isZipFile(candidate.path)) {
-      return candidate.path;
-    }
-    if (fs.existsSync(candidate.path)) {
-      fs.unlinkSync(candidate.path);
-    }
+    // `latest` is mutable. Never reuse a previous Marketplace response under
+    // the same cache name or the ExTester path can drift behind CLI preparation.
+    fs.rmSync(candidate.path, { force: true });
 
     try {
       execFileSync(
@@ -1105,6 +1101,13 @@ async function main(): Promise<void> {
     const depsToInstall: string[] = [];
     for (const dep of allE2eDependencies) {
       removeInvalidExtensionEntries(dep);
+      const refreshLatest = dep === 'ms-dotnettools.csharp' || dep === 'ms-dotnettools.csdevkit';
+      if (refreshLatest) {
+        for (const entry of getExtensionEntries(dep)) {
+          console.log(`  Removing cached latest dependency before refresh: ${entry}`);
+          fs.rmSync(path.join(extDir, entry), { recursive: true, force: true });
+        }
+      }
       const alreadyInstalled = !!findValidInstalledExtension(dep);
 
       if (alreadyInstalled) {

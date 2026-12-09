@@ -240,7 +240,7 @@ Every isolated CLI, Cancel, and regeneration profile must set
 `extensions.autoUpdate: false` and `extensions.autoCheckUpdates: false` before
 launch. `--disable-updates` and `update.mode: none` govern Code updates, not
 Marketplace extension updates. Otherwise a consumer can replace the verified,
-pinned Dev Kit cohort during execution. This matches the established UI runner
+prepared C#/Dev Kit cohort during execution. This matches the established UI runner
 policy; it does not disable C# or change the prepared extension inventory.
 C# and C# Dev Kit are declared Logic Apps activation dependencies even in
 codeless workspace families, and the stateless lifecycle uses the C# `coreclr`

@@ -7,12 +7,12 @@ const path = require('node:path');
 const { test } = require('node:test');
 const {
   CONTENT_MANIFEST_NAME,
-  CS_DEV_KIT_E2E_VERSION,
   createContentManifest,
   getTargetPlatform,
   readSourceContract,
   verify,
 } = require('./prepare-e2e-extension-dependencies');
+const TEST_CS_DEV_KIT_VERSION = '3.99.0';
 const {
   installedPayloadOwners,
   prepareLifecycleLaunch,
@@ -42,7 +42,7 @@ function payloadFixture(platform = process.platform) {
   const seed = path.join(root, 'seed');
   fs.mkdirSync(seed);
   for (const id of new Set([...readSourceContract().requiredDependencies, 'ms-dotnettools.vscode-dotnet-runtime'])) {
-    const version = id === 'ms-dotnettools.csdevkit' ? CS_DEV_KIT_E2E_VERSION : '1.0.0';
+    const version = id === 'ms-dotnettools.csdevkit' ? TEST_CS_DEV_KIT_VERSION : '1.0.0';
     const location = path.join(seed, `${id}-${version}`);
     fs.mkdirSync(location);
     const [publisher, name] = id.split('.');
@@ -175,7 +175,7 @@ test('normal dependency consumer preserves original seed while installed runtime
         platform,
       });
       for (const file of [
-        `ms-dotnettools.csdevkit-${CS_DEV_KIT_E2E_VERSION}/cache/discovery.json`,
+        `ms-dotnettools.csdevkit-${TEST_CS_DEV_KIT_VERSION}/cache/discovery.json`,
         'ms-dotnettools.csharp-1.0.0/.roslyn/cache/composition.cache',
         'ms-dotnettools.csharp-1.0.0/.debugger/install.complete',
       ]) {

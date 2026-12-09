@@ -7,7 +7,6 @@ const { spawnSync } = require('child_process');
 
 const CONTENT_MANIFEST_NAME = 'prepared-extensions-content-manifest.json';
 const CONTENT_MANIFEST_SCHEMA_VERSION = 2;
-const CS_DEV_KIT_E2E_VERSION = '3.40.210';
 const DOTNET_RUNTIME_EXTENSION = 'ms-dotnettools.vscode-dotnet-runtime';
 const FORBIDDEN_EXTENSION = 'ms-vscode-remote.remote-containers';
 const SOURCE_MANIFEST_PATH = path.resolve(__dirname, '..', 'src', 'package.json');
@@ -95,7 +94,7 @@ function orderDependencies(requiredDependencies) {
 }
 
 function getMarketplaceReference(extensionId) {
-  return extensionId === 'ms-dotnettools.csdevkit' ? `${extensionId}@${CS_DEV_KIT_E2E_VERSION}` : extensionId;
+  return extensionId;
 }
 
 function isZipFile(filePath) {
@@ -119,7 +118,7 @@ function downloadExtensionVsix(extensionId, options) {
     throw new Error(`Cannot derive Marketplace VSIX URL for '${extensionId}'.`);
   }
 
-  const version = extensionId === 'ms-dotnettools.csdevkit' ? CS_DEV_KIT_E2E_VERSION : 'latest';
+  const version = 'latest';
   const targetPlatform = getTargetPlatform(options.platform, options.arch);
   const candidates = [
     {
@@ -341,9 +340,6 @@ function validateInstalledSet(extensionsDir, sourceContract, options) {
   }
 
   const csDevKit = installedById.get('ms-dotnettools.csdevkit');
-  if (csDevKit.version !== CS_DEV_KIT_E2E_VERSION) {
-    throw new Error(`C# Dev Kit version mismatch. expected=${CS_DEV_KIT_E2E_VERSION} actual=${csDevKit.version}`);
-  }
   if (!hasExpectedCsDevKitPlatformPayload(extensionsDir, csDevKit, options.platform, options.arch)) {
     throw new Error(`C# Dev Kit is missing its ${expectedTargetPlatform} payload.`);
   }
@@ -686,7 +682,6 @@ if (require.main === module) {
 
 module.exports = {
   CONTENT_MANIFEST_NAME,
-  CS_DEV_KIT_E2E_VERSION,
   DOTNET_RUNTIME_EXTENSION,
   createContentManifest,
   getDownloadPlatform,

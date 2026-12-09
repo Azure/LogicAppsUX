@@ -20,7 +20,6 @@ const runner = require(runnerPath) as {
 };
 const dependencyProducer = require(path.resolve(__dirname, '..', '..', '..', 'scripts', 'prepare-e2e-extension-dependencies.js')) as {
   CONTENT_MANIFEST_NAME: string;
-  CS_DEV_KIT_E2E_VERSION: string;
   DOTNET_RUNTIME_EXTENSION: string;
   createContentManifest(
     extensionsDir: string,
@@ -40,6 +39,7 @@ const dependencyProducer = require(path.resolve(__dirname, '..', '..', '..', 'sc
     }>
   ): void;
 };
+const testCsDevKitVersion = '3.99.0';
 const suiteId = 'statelessVariablesLifecycle';
 const expected = ['runtimeDependencyBootstrap:bootstrap', `${suiteId}:create`, `${suiteId}:prepare`, `${suiteId}:reopen`];
 const unitAzureEnv = {
@@ -221,7 +221,7 @@ function createPreparedExtensionsSeed(seedDir: string): void {
   fs.mkdirSync(seedDir, { recursive: true });
   for (const extensionId of sourceContract.requiredDependencies) {
     const [publisher, name] = extensionId.split('.');
-    const version = extensionId === 'ms-dotnettools.csdevkit' ? dependencyProducer.CS_DEV_KIT_E2E_VERSION : '1.0.0';
+    const version = extensionId === 'ms-dotnettools.csdevkit' ? testCsDevKitVersion : '1.0.0';
     const extensionDir = path.join(seedDir, `${extensionId}-${version}`);
     fs.mkdirSync(extensionDir, { recursive: true });
     const extensionDependencies =

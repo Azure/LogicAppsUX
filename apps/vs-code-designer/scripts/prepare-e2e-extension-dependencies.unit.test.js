@@ -9,7 +9,6 @@ const test = require('node:test');
 const { buildDirectoryIntegrityManifest, prepareSuiteExtensionsDirectory } = require('./e2e-cli-batch');
 const {
   CONTENT_MANIFEST_NAME,
-  CS_DEV_KIT_E2E_VERSION,
   createContentManifest,
   getTargetPlatform,
   installMarketplaceDependencies,
@@ -19,6 +18,7 @@ const {
   verify,
 } = require('./prepare-e2e-extension-dependencies');
 
+const TEST_CS_DEV_KIT_VERSION = '3.99.0';
 const REQUIRED_DEPENDENCIES = [
   'azurite.azurite',
   'ms-azuretools.vscode-azureresourcegroups',
@@ -73,7 +73,7 @@ function createInstalledFixture(extensionsDir, platform = process.platform, arch
   writeExtension(extensionsDir, 'ms-dotnettools.csharp', '2.95.22', {
     extensionDependencies: ['ms-dotnettools.vscode-dotnet-runtime'],
   });
-  const csDevKit = writeExtension(extensionsDir, 'ms-dotnettools.csdevkit', CS_DEV_KIT_E2E_VERSION, {
+  const csDevKit = writeExtension(extensionsDir, 'ms-dotnettools.csdevkit', TEST_CS_DEV_KIT_VERSION, {
     extensionDependencies: ['ms-dotnettools.csharp'],
     __metadata: { targetPlatform: getTargetPlatform(platform, arch) },
   });
@@ -297,7 +297,7 @@ test('reads extension dependencies only from the extension source manifest', () 
   }
 });
 
-test('orders the runtime before C# and the pinned C# Dev Kit', () => {
+test('orders the runtime before C# and C# Dev Kit', () => {
   const ordered = orderDependencies([
     'ms-dotnettools.csdevkit',
     'azurite.azurite',
@@ -334,7 +334,7 @@ test('uses the supported VS Code CLI sequentially and falls back to a local VSIX
     const installs = commands.filter((args) => args.includes('--install-extension'));
     assert.deepStrictEqual(
       installs.slice(0, 3).map((args) => args[args.indexOf('--install-extension') + 1]),
-      ['ms-dotnettools.vscode-dotnet-runtime', 'ms-dotnettools.csharp', `ms-dotnettools.csdevkit@${CS_DEV_KIT_E2E_VERSION}`]
+      ['ms-dotnettools.vscode-dotnet-runtime', 'ms-dotnettools.csharp', 'ms-dotnettools.csdevkit']
     );
     assert.strictEqual(azuriteAttempts, 1);
     assert.ok(installs.some((args) => args.includes(path.join(root, 'azurite.azurite.vsix'))));

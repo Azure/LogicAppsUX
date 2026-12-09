@@ -90,13 +90,13 @@ const { assertSuccessfulMsnTerminal } = require('./e2e-cli-terminal');
 const { regenerationDiagnosticIdentity } = require('./regeneration-diagnostic-publication');
 const {
   CONTENT_MANIFEST_NAME,
-  CS_DEV_KIT_E2E_VERSION,
   DOTNET_RUNTIME_EXTENSION,
   createContentManifest,
   getTargetPlatform,
   readSourceContract,
   rebuildExtensionsJson,
 } = require('./prepare-e2e-extension-dependencies');
+const TEST_CS_DEV_KIT_VERSION = '3.99.0';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'run-e2e-cli-unit-'));
 
@@ -108,8 +108,7 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
 
   for (const extensionId of requiredIds) {
     const [publisher, name] = extensionId.split('.');
-    const version =
-      extensionId === 'ms-dotnettools.csdevkit' ? CS_DEV_KIT_E2E_VERSION : extensionId === 'ms-dotnettools.csharp' ? '1.0.0' : '1.0.0';
+    const version = extensionId === 'ms-dotnettools.csdevkit' ? TEST_CS_DEV_KIT_VERSION : '1.0.0';
     const extensionDir = path.join(seedDir, `${extensionId}-${version}`);
     const extensionDependencies =
       extensionId === 'ms-dotnettools.csharp'
