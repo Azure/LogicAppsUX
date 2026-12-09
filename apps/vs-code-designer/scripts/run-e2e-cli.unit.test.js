@@ -141,9 +141,12 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
       const platformPayloadDir =
         process.platform === 'win32'
           ? path.join(extensionDir, 'dist', 'native', expectedTargetPlatform)
-          : path.join(extensionDir, 'components', 'CPS', 'platforms', expectedTargetPlatform);
+          : path.join(extensionDir, 'components', 'server', 'ubuntu', process.arch === 'arm64' ? 'arm64' : 'x64');
       fs.mkdirSync(platformPayloadDir, { recursive: true });
       fs.writeFileSync(path.join(platformPayloadDir, process.platform === 'win32' ? 'NodeAddon.node' : 'payload'), 'platform payload');
+      if (process.platform !== 'win32') {
+        fs.writeFileSync(path.join(extensionDir, 'components', 'server', 'CSDevKit'), 'server');
+      }
     }
   }
 

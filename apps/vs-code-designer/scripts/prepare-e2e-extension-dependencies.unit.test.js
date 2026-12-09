@@ -82,9 +82,11 @@ function createInstalledFixture(extensionsDir, platform = process.platform, arch
     fs.mkdirSync(nativeRoot, { recursive: true });
     fs.writeFileSync(path.join(nativeRoot, 'NodeAddon.node'), 'native');
   } else if (platform === 'linux') {
-    const cpsRoot = path.join(csDevKit.extensionRoot, 'components', 'CPS', 'platforms', arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
-    fs.mkdirSync(cpsRoot, { recursive: true });
-    fs.writeFileSync(path.join(cpsRoot, 'payload'), 'native');
+    const serverRoot = path.join(csDevKit.extensionRoot, 'components', 'server');
+    const architectureRoot = path.join(serverRoot, 'ubuntu', arch === 'arm64' ? 'arm64' : 'x64');
+    fs.mkdirSync(architectureRoot, { recursive: true });
+    fs.writeFileSync(path.join(serverRoot, 'CSDevKit'), 'server');
+    fs.writeFileSync(path.join(architectureRoot, 'payload'), 'native');
   }
 }
 

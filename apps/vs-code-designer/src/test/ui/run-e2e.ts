@@ -483,8 +483,15 @@ function hasExpectedCsDevKitPlatformPayload(entry: string): boolean {
   }
 
   if (process.platform === 'linux') {
-    const architecture = process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64';
-    return fs.existsSync(path.join(extensionPath, 'components', 'CPS', 'platforms', architecture));
+    const architecture = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const serverExecutable = path.join(extensionPath, 'components', 'server', 'CSDevKit');
+    const architecturePayload = path.join(extensionPath, 'components', 'server', 'ubuntu', architecture);
+    return (
+      fs.existsSync(serverExecutable) &&
+      fs.statSync(serverExecutable).isFile() &&
+      fs.existsSync(architecturePayload) &&
+      fs.readdirSync(architecturePayload, { withFileTypes: true }).some((entry) => entry.isFile())
+    );
   }
 
   return true;

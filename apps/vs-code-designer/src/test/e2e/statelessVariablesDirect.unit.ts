@@ -247,9 +247,12 @@ function createPreparedExtensionsSeed(seedDir: string): void {
       const payloadDir =
         process.platform === 'win32'
           ? path.join(extensionDir, 'dist', 'native', targetPlatform)
-          : path.join(extensionDir, 'components', 'CPS', 'platforms', targetPlatform);
+          : path.join(extensionDir, 'components', 'server', 'ubuntu', process.arch === 'arm64' ? 'arm64' : 'x64');
       fs.mkdirSync(payloadDir, { recursive: true });
       fs.writeFileSync(path.join(payloadDir, process.platform === 'win32' ? 'NodeAddon.node' : 'payload'), 'native');
+      if (process.platform !== 'win32') {
+        fs.writeFileSync(path.join(extensionDir, 'components', 'server', 'CSDevKit'), 'server');
+      }
     }
   }
   const manifest = dependencyProducer.createContentManifest(seedDir, sourceContract, {

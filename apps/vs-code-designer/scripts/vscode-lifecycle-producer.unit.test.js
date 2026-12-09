@@ -60,9 +60,12 @@ function payloadFixture(platform = process.platform) {
       const native =
         platform === 'win32'
           ? path.join(location, 'dist', 'native', getTargetPlatform(platform, process.arch), 'NodeAddon.node')
-          : path.join(location, 'components', 'CPS', 'platforms', getTargetPlatform(platform, process.arch), 'payload');
+          : path.join(location, 'components', 'server', 'ubuntu', process.arch === 'arm64' ? 'arm64' : 'x64', 'payload');
       fs.mkdirSync(path.dirname(native), { recursive: true });
       fs.writeFileSync(native, 'synthetic native dependency bytes');
+      if (platform !== 'win32') {
+        fs.writeFileSync(path.join(location, 'components', 'server', 'CSDevKit'), 'synthetic server bytes');
+      }
     }
     if (id === 'ms-dotnettools.csharp') {
       const executable = path.join(location, '.roslyn', roslynName(platform));
