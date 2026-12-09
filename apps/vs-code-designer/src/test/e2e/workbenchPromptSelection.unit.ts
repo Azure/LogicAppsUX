@@ -196,6 +196,14 @@ async function revealsRetainedNotificationsOnlyAfterExactWorkbenchOwnership(): P
           roots: ['unit-app'],
         } as T;
       }
+      if (expression.includes('const quickInputVisible=')) {
+        assert.ok(expression.includes('Notifications: Show Notifications'));
+        return {
+          quickInputVisible: true,
+          point: { x: 10, y: 20 },
+          candidates: [{ text: 'Notifications: Show Notifications', enabled: true }],
+        } as T;
+      }
       if (expression.includes('.quick-input-widget input')) {
         return true as T;
       }
