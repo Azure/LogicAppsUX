@@ -2,9 +2,11 @@ import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import type { CdpConnection } from './cdpClient';
+import type { CdpEvaluator } from './cdpFormHelpers';
 import {
   clickContextMenuText,
   clickText,
+  command,
   connectToOwnedRegularWorkbench,
   dispatchContextMenu,
   ensureWorkbenchPanelClosed,
@@ -73,6 +75,63 @@ for (const label of ['Azure (Shift+Alt+A)', 'Azure (Ctrl+Shift+A)']) {
     }
   });
 }
+
+test('workbench command reopens a palette that closes before exact result selection', async () => {
+  let commandPaletteAttempts = 0;
+  let selectionReads = 0;
+  const insertedText: string[] = [];
+  const mouseEvents: string[] = [];
+  const cdp: CdpEvaluator = {
+    async evaluate<T>(_contextId: number | undefined, expression: string): Promise<T> {
+      if (expression.includes('const quickInputVisible=')) {
+        selectionReads++;
+        return (
+          selectionReads === 1
+            ? { quickInputVisible: false, point: null, candidates: [] }
+            : { quickInputVisible: true, point: { x: 20, y: 30 }, candidates: [{ text: 'Debug: Stop', enabled: true }] }
+        ) as T;
+      }
+      return true as T;
+    },
+    async send(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+      if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown' && params.key === 'P') {
+        commandPaletteAttempts++;
+      }
+      if (method === 'Input.insertText') {
+        insertedText.push(String(params.text));
+      }
+      if (method === 'Input.dispatchMouseEvent') {
+        mouseEvents.push(String(params.type));
+      }
+      return {};
+    },
+  };
+
+  await command(cdp, 'Debug: Stop', Date.now() + 1000);
+
+  assert.equal(commandPaletteAttempts, 2);
+  assert.deepEqual(insertedText, ['Debug: Stop', 'Debug: Stop']);
+  assert.deepEqual(mouseEvents, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+});
+
+test('workbench command never activates a disabled exact-match row', async () => {
+  const fixture = workbenchDomFixture(`
+    <div class="quick-input-widget">
+      <input data-box="0,0,200,20" />
+      <div class="quick-input-list">
+        <div class="monaco-list-row" aria-disabled="true" data-box="0,20,200,20">
+          <span class="label-name" data-box="0,20,200,20">Debug: Stop</span>
+        </div>
+      </div>
+    </div>
+  `);
+  try {
+    await assert.rejects(command(fixture.cdp, 'Debug: Stop', Date.now() + 200), /deadline exhausted/);
+    assert.equal(fixture.sent.filter((entry) => entry.method === 'Input.dispatchMouseEvent').length, 0);
+  } finally {
+    fixture.dispose();
+  }
+});
 
 test('workbench predicate preserves its primary assertion when operation telemetry fails', async () => {
   const original = console.log;
@@ -512,6 +571,9 @@ test('Explorer projection falls back to the idempotent command when an inactive 
       if (expression.includes('.activitybar .action-label')) {
         return { point: null, active: false } as T;
       }
+      if (expression.includes('const quickInputVisible=')) {
+        return { quickInputVisible: true, point: { x: 10, y: 20 }, candidates: [] } as T;
+      }
       return true as T;
     },
     async send(method: string, params?: Record<string, unknown>) {
@@ -549,6 +611,9 @@ test('owned reload sends one command and continues the same target with a change
           roots: current.roots,
         } as T;
       }
+      if (expression.includes('const quickInputVisible=')) {
+        return { quickInputVisible: true, point: { x: 10, y: 20 }, candidates: [] } as T;
+      }
       return (expression.includes('return found.length') ? { x: 10, y: 20 } : true) as T;
     },
     async send(method: string, params?: Record<string, unknown>) {
@@ -564,7 +629,7 @@ test('owned reload sends one command and continues the same target with a change
 
   const reloaded = await reloadOwnedRegularWorkbench(fake, expectation, Date.now() + 5000);
   assert.deepEqual(queries, ['Developer: Reload Window']);
-  assert.equal(keys.length, 2);
+  assert.equal(keys.length, 4);
   assert.equal(reloaded.targetId, 'unit-window');
   assert.equal(reloaded.before.timeOrigin, 1);
   assert.equal(reloaded.after.timeOrigin, 2);
@@ -588,6 +653,9 @@ test('closed owned reload connection fails instead of attaching to a replacement
           ready: current.ready,
           roots: current.roots,
         } as T;
+      }
+      if (expression.includes('const quickInputVisible=')) {
+        return { quickInputVisible: true, point: { x: 10, y: 20 }, candidates: [] } as T;
       }
       return (expression.includes('return found.length') ? { x: 10, y: 20 } : true) as T;
     },

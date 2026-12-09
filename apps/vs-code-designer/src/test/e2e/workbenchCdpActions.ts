@@ -501,25 +501,62 @@ export async function clickContextMenuText(cdp: CdpEvaluator, label: string, dea
 
 export async function command(cdp: CdpEvaluator, title: string, deadline: number): Promise<void> {
   const span = trace.start(title === 'View: Show Explorer' ? 'workbench.view.explorer' : 'workbench-command', { text: title });
+  let attempts = 0;
   try {
-    for (const type of ['keyDown', 'keyUp']) {
-      await cdp.send('Input.dispatchKeyEvent', { type, key: 'P', code: 'KeyP', modifiers: 10, windowsVirtualKeyCode: 80 });
+    while (remainingWorkbenchBudget(deadline)) {
+      attempts++;
+      for (const type of ['keyDown', 'keyUp']) {
+        await cdp.send('Input.dispatchKeyEvent', { type, key: 'P', code: 'KeyP', modifiers: 10, windowsVirtualKeyCode: 80 });
+      }
+      await poll(
+        () =>
+          cdp.evaluate<boolean>(
+            undefined,
+            `(() => { ${workbenchVisibleScript} return Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible); })()`
+          ),
+        Boolean,
+        deadline,
+        { operation: 'command-palette-visible', parentOperation: span.id }
+      );
+      for (const type of ['keyDown', 'keyUp']) {
+        await cdp.send('Input.dispatchKeyEvent', { type, key: 'A', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
+      }
+      await cdp.send('Input.insertText', { text: title });
+      const state = await poll(
+        () =>
+          cdp.evaluate<{ quickInputVisible: boolean; point: Point | null; candidates: Array<{ text: string; enabled: boolean }> }>(
+            undefined,
+            `(() => { ${workbenchVisibleScript}
+              const quickInputVisible=Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible);
+              const candidates=Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row .label-name'))
+                .filter(visible)
+                .map(e => {
+                  const row=e.closest('.monaco-list-row');
+                  return {element:row || e,text:text(e),enabled:!!row && !row.classList.contains('disabled') &&
+                    row.getAttribute('aria-disabled')!=='true',point:point(row || e)};
+                });
+              const matches=candidates.filter(entry => normalized(entry.text)===normalized(${JSON.stringify(title)}) && entry.enabled && entry.point);
+              return {
+                quickInputVisible,
+                point:matches.length===1 ? matches[0].point : null,
+                candidates:candidates.slice(0,20).map(({text,enabled}) => ({text,enabled})),
+              };
+            })()`
+          ),
+        (value) => value.point !== null || !value.quickInputVisible,
+        deadline,
+        { operation: 'command-result-or-palette-closed', parentOperation: span.id }
+      );
+      if (state.point) {
+        await clickPoint(cdp, state.point);
+        span.end({ attempts, state });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, remainingWorkbenchBudget(deadline))));
     }
-    await poll(
-      () =>
-        cdp.evaluate<boolean>(
-          undefined,
-          `(() => { ${workbenchVisibleScript} return Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible); })()`
-        ),
-      Boolean,
-      deadline,
-      { operation: 'command-palette-visible', parentOperation: span.id }
-    );
-    await cdp.send('Input.insertText', { text: title });
-    await clickText(cdp, '.quick-input-list .monaco-list-row .label-name', title, deadline);
-    span.end();
+    assert.fail(`Workbench command ${JSON.stringify(title)} was not selected before the deadline`);
   } catch (error) {
-    span.fail(error);
+    span.fail(error, { attempts });
     throw error;
   }
 }
