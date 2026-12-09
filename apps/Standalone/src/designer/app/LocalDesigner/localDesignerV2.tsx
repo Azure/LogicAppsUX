@@ -376,8 +376,8 @@ export const LocalDesigner = () => {
         ignoreNonCriticalErrors: true,
       });
       handleToggleCompare(serialized);
-    } catch {
-      handleToggleCompare();
+    } catch (error) {
+      console.error('Failed to serialize workflow before exiting compare view:', error);
     }
   }, [handleToggleCompare]);
 

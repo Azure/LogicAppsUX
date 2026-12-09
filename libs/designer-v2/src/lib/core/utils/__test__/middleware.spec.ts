@@ -186,6 +186,54 @@ describe('middleware utils', () => {
       })
     );
   });
+
+  it('captures compareRemovedMembership from preState when compare view is active', () => {
+    const beforeState = {
+      ...createMockState(),
+      compare: {
+        isCompareView: true,
+        nodes: {
+          removedAction: { status: 'removed' },
+          modifiedAction: { status: 'modified' },
+        },
+        workflowParameters: {
+          oldParam: { status: 'removed' },
+          keptParam: { status: 'unchanged' },
+        },
+        notes: {
+          removedNote: { status: 'removed' },
+        },
+        connectionReferences: {
+          removedConn: { status: 'removed' },
+        },
+      },
+    };
+    const compressedSlices = { workflow: new Uint8Array([4, 5, 6]) };
+    vi.spyOn(undoRedoUtils, 'getCompressedSlicesFromRootState').mockReturnValue(compressedSlices);
+    vi.spyOn(undoRedoUtils, 'shouldSkipSavingStateToHistory').mockReturnValue(false);
+    vi.spyOn(undoRedoUtils, 'getEditedPanelTab').mockReturnValue(undefined);
+    vi.spyOn(undoRedoUtils, 'getEditedPanelNode').mockReturnValue(undefined);
+    store.getState.mockReturnValue(beforeState);
+
+    invoke({ type: undoableActionTypes[0] });
+
+    expect(store.dispatch).toHaveBeenCalledExactlyOnceWith(
+      saveStateToHistory({
+        stateHistoryItem: {
+          compressedSlices,
+          compareRemovedMembership: {
+            nodeIds: ['removedAction'],
+            workflowParameterNames: ['oldParam'],
+            noteIds: ['removedNote'],
+            connectionReferenceKeys: ['removedConn'],
+          },
+          editedPanelTab: undefined,
+          editedPanelNode: undefined,
+        },
+        limit: CONSTANTS.DEFAULT_MAX_STATE_HISTORY_SIZE,
+      })
+    );
+  });
 });
 
 describe('monitoringDirtyGuardMiddleware', () => {

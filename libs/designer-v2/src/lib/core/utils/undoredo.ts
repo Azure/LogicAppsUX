@@ -3,6 +3,7 @@ import { deflate, inflate } from 'pako';
 import {
   UNDO_REDO_SLICE_NAMES,
   undoablePanelActionTypes,
+  type CompareRemovedMembership,
   type CompressedSliceMap,
   type UndoRedoPartialRootState,
   type UndoRedoSliceName,
@@ -197,6 +198,27 @@ export const getEditedPanelTab = (actionType: string): string | undefined => {
     default:
       return undefined;
   }
+};
+
+export const getCompareRemovedMembership = (rootState: RootState): CompareRemovedMembership | undefined => {
+  const compare = rootState.compare;
+  if (!compare?.isCompareView) {
+    return undefined;
+  }
+  return {
+    nodeIds: Object.entries(compare.nodes)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([id]) => id),
+    workflowParameterNames: Object.entries(compare.workflowParameters)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([name]) => name),
+    noteIds: Object.entries(compare.notes)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([id]) => id),
+    connectionReferenceKeys: Object.entries(compare.connectionReferences)
+      .filter(([, entry]) => entry.status === 'removed')
+      .map(([key]) => key),
+  };
 };
 
 export const getEditedPanelNode = (actionType: string, rootState: RootState): string | undefined => {

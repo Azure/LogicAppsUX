@@ -15,7 +15,13 @@ import {
 } from '../state/workflow/workflowSlice';
 import { setIsWorkflowParametersDirty } from '../state/workflowparameters/workflowparametersSlice';
 import type { RootState } from '../store';
-import { getCompressedSlicesFromRootState, getEditedPanelNode, getEditedPanelTab, shouldSkipSavingStateToHistory } from './undoredo';
+import {
+  getCompareRemovedMembership,
+  getCompressedSlicesFromRootState,
+  getEditedPanelNode,
+  getEditedPanelTab,
+  shouldSkipSavingStateToHistory,
+} from './undoredo';
 import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import type { Middleware } from '@reduxjs/toolkit';
 import { setWorkflowExtractionBusy } from '../state/designerView/designerViewSlice';
@@ -285,9 +291,15 @@ export const storeStateHistoryMiddleware: Middleware =
       const editedPanelTab = getEditedPanelTab(action.type);
       const editedPanelNode = getEditedPanelNode(action.type, preState);
       const compressedSlices = getCompressedSlicesFromRootState(preState);
+      const compareRemovedMembership = getCompareRemovedMembership(preState);
       dispatch(
         saveStateToHistory({
-          stateHistoryItem: { compressedSlices, editedPanelTab, editedPanelNode },
+          stateHistoryItem: {
+            compressedSlices,
+            ...(compareRemovedMembership ? { compareRemovedMembership } : {}),
+            editedPanelTab,
+            editedPanelNode,
+          },
           limit: stateHistoryLimit,
         })
       );

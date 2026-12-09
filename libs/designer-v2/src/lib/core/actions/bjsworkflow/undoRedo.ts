@@ -4,37 +4,16 @@ import { default as CONSTANTS } from '../../../common/constants';
 import { setStateAfterUndoRedo } from '../../state/global';
 import { changePanelNode, setSelectedPanelActiveTab } from '../../state/panel/panelSlice';
 import { saveStateToHistory, updateStateHistoryOnRedoClick, updateStateHistoryOnUndoClick } from '../../state/undoRedo/undoRedoSlice';
-import type { CompareRemovedMembership } from '../../state/undoRedo/undoRedoTypes';
 import type { RootState } from '../../store';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
 import {
+  getCompareRemovedMembership,
   getCompressedSlicesFromRootState,
   getEditedPanelNode,
   getEditedPanelTab,
   getRootStateFromCompressedSlices,
   shouldSkipSavingStateToHistory,
 } from '../../utils/undoredo';
-
-const getCompareRemovedMembership = (rootState: RootState): CompareRemovedMembership | undefined => {
-  const compare = rootState.compare;
-  if (!compare?.isCompareView) {
-    return undefined;
-  }
-  return {
-    nodeIds: Object.entries(compare.nodes)
-      .filter(([, entry]) => entry.status === 'removed')
-      .map(([id]) => id),
-    workflowParameterNames: Object.entries(compare.workflowParameters)
-      .filter(([, entry]) => entry.status === 'removed')
-      .map(([name]) => name),
-    noteIds: Object.entries(compare.notes)
-      .filter(([, entry]) => entry.status === 'removed')
-      .map(([id]) => id),
-    connectionReferenceKeys: Object.entries(compare.connectionReferences)
-      .filter(([, entry]) => entry.status === 'removed')
-      .map(([key]) => key),
-  };
-};
 
 export const storeStateToUndoRedoHistory = createAsyncThunk(
   'storeStateToUndoRedoHistory',
