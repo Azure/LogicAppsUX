@@ -1481,7 +1481,7 @@ async function testReadinessUnavailableRecordsLastSampleDiagnostics(
         expectation: { kind: 'designerCanvas', label: 'readiness-unavailable-last-sample' },
         timeoutMs: 25,
       }),
-      /Screenshot readiness failed|deadline/
+      /Screenshot readiness failed/
     );
   } finally {
     restore();

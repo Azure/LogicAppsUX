@@ -87,16 +87,8 @@ export function registerCommands(): void {
   registerCommandWithTreeNodeUnwrapping(extensionCommand.openDesigner, openDesigner);
   registerCommandWithTreeNodeUnwrapping(extensionCommand.openFile, openFile);
   registerCommandWithTreeNodeUnwrapping(extensionCommand.viewContent, viewContent);
-  registerCommand(extensionCommand.createProject, (context: IActionContext, resource?: vscode.Uri) =>
-    createProject(context, undefined, resource)
-  );
-  registerCommand(extensionCommand.createCustomCodeProject, (context: IActionContext, resource?: vscode.Uri) =>
-    createProject(context, 'customCode', resource)
-  );
-  registerCommand(extensionCommand.createLogicAppProject, (context: IActionContext, resource?: vscode.Uri) =>
-    createProject(context, 'logicApp', resource)
-  );
-  registerCommand(extensionCommand.createWorkspace, (context: IActionContext) => createWorkspace(context));
+  registerCommand(extensionCommand.createProject, createProject);
+  registerCommand(extensionCommand.createWorkspace, createWorkspace);
   registerCommand(extensionCommand.cloudToLocal, cloudToLocal);
   registerCommand(extensionCommand.createWorkflow, createWorkflow);
   registerCommandWithTreeNodeUnwrapping(extensionCommand.createLogicApp, createLogicApp);

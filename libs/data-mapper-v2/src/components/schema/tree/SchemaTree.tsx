@@ -36,12 +36,9 @@ export const SchemaTree = (props: SchemaTreeProps) => {
   const { panelNodeId, openKeys, isSourceSchema, schemaTreeData } = useSchema({
     id,
   });
-  const {
-    height: currentHeight,
-    width: currentWidth,
-    x: currentX,
-    y: currentY,
-  } = useSelector((state: RootState) => state.dataMap.present.curDataMapOperation.loadedMapMetadata?.canvasRect ?? emptyCanvasRect);
+  const { height: currentHeight } = useSelector(
+    (state: RootState) => state.dataMap.present.curDataMapOperation.loadedMapMetadata?.canvasRect ?? emptyCanvasRect
+  );
   const { nodesForScroll } = useSelector((state: RootState) => state.dataMap.present.curDataMapOperation);
   const updateNodeInternals = useUpdateNodeInternals();
 
@@ -121,31 +118,12 @@ export const SchemaTree = (props: SchemaTreeProps) => {
   }, [updateVisibleNodes]);
 
   useEffect(() => {
-    let disposed = false;
-    const frame = requestAnimationFrame(() => updateNodeInternals(panelNodeId));
-    const animations: Animation[] = [];
-    for (let element: HTMLElement | null = ref.current; element; element = element.parentElement) {
-      animations.push(...(element.getAnimations?.() ?? []));
-    }
-    if (animations.length > 0) {
-      Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
-        if (!disposed) {
-          updateNodeInternals(panelNodeId);
-        }
-      });
-    }
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(frame);
-    };
+    updateNodeInternals(panelNodeId);
   }, [
     panelNodeId,
     schemaTreeRoot,
     flattenedSchemaMap,
     currentHeight,
-    currentWidth,
-    currentX,
-    currentY,
     updateNodeInternals,
     openKeys,
     searchTerm,

@@ -26,7 +26,7 @@ export class CreateFunctionAppFiles {
    * @param context The project wizard context.
    */
   public async setup(context: IProjectWizardContext): Promise<void> {
-    const { functionAppName, functionAppNamespace: namespace, targetFramework, projectType, logicAppHostPath } = context;
+    const { functionAppName, functionAppNamespace: namespace, targetFramework, projectType } = context;
     const logicAppName = context.logicAppName || 'LogicApp';
     const functionFolderPath = path.join(context.workspacePath, context.functionFolderName);
     const assetsPath = getAssetsRoot();
@@ -38,7 +38,7 @@ export class CreateFunctionAppFiles {
       await createRulesFiles(assetsPath, functionFolderPath);
     }
 
-    await createCsprojFile(assetsPath, functionFolderPath, functionAppName, logicAppName, projectType, targetFramework, logicAppHostPath);
+    await createCsprojFile(assetsPath, functionFolderPath, functionAppName, logicAppName, projectType, targetFramework);
     await this.createVscodeConfigFiles(functionFolderPath, targetFramework);
   }
 

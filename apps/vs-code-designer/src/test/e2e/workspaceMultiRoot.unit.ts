@@ -524,20 +524,10 @@ function folderMenuFixture(options: { ignoreFirstClick?: boolean; loseFocus?: bo
     if (event.key !== 'ContextMenu' || list.getAttribute('aria-activedescendant') !== row.id || options.noMenu) {
       return;
     }
-    document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Create Project (New)' }]));
+    document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Create new project…' }]));
     const item = document.querySelector('.action-menu-item');
     item.focus();
-    item.addEventListener('click', () => {
-      document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Open wizard' }]));
-      const child = [...document.querySelectorAll('.action-menu-item')].at(-1);
-      assert.ok(child);
-      child.focus();
-      child.addEventListener('click', () => {
-        for (const menu of document.querySelectorAll('.context-view')) {
-          menu.remove();
-        }
-      });
-    });
+    item.addEventListener('click', () => document.querySelector('.context-view').remove());
   });
   return {
     ...fixture,
@@ -743,11 +733,7 @@ test('root menu uses exact persisted root alias, focused-tree context gesture, o
       '',
       'An already exact Explorer needs no palette input; Create Project still uses its real context menu'
     );
-    assert.equal(
-      fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length,
-      3,
-      'Exact root, project submenu, and wizard item clicks'
-    );
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Exact root and actual menu item clicks');
   } finally {
     fixture.dispose();
   }
@@ -764,11 +750,7 @@ test('root menu retries one fresh exact point when the first root click does not
       },
     });
     assert.deepEqual(checkpoints, ['root-selected', 'menu-open', 'menu-invoked']);
-    assert.equal(
-      fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length,
-      4,
-      'Two root clicks plus the project submenu and wizard item'
-    );
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 3, 'Two root clicks plus the menu item');
   } finally {
     fixture.dispose();
   }
@@ -802,7 +784,7 @@ test('root menu rejects a focused result returned after the retry deadline and r
       checkpoint: async () => undefined,
     });
     assert.equal(advanced, true);
-    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 4, 'Late focus requires a fresh root click');
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 3, 'Late focus requires a fresh root click');
   } finally {
     Date.now = originalNow;
     fixture.dispose();
@@ -846,7 +828,7 @@ test('root menu still opens Explorer through real palette input when its roots a
       fixture.sent.filter((entry) => entry.method === 'Input.insertText').map((entry) => entry.params.text),
       ['View: Show Explorer']
     );
-    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 4);
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 3);
   } finally {
     fixture.dispose();
   }
@@ -908,26 +890,16 @@ test('root menu fails closed on lost tree focus, missing menu or stale roots and
   }
 });
 
-test('product contributes the project wizard through the root Explorer Create Project submenu', () => {
+test('product contributes Create Project directly to the root Explorer menu, not a submenu', () => {
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../src/package.json'), 'utf8'));
   const command = manifest.contributes.commands.find(
     (entry: { command: string }) => entry.command === 'azureLogicAppsStandard.createProject'
   );
-  const submenu = manifest.contributes.submenus.find(
-    (entry: { id: string }) => entry.id === 'azureLogicAppsStandard.submenus.createProject'
-  );
-  const explorerEntries = manifest.contributes.menus['explorer/context'].filter(
-    (entry: { submenu?: string }) => entry.submenu === submenu.id
-  );
-  const submenuEntries = manifest.contributes.menus[submenu.id].filter((entry: { command?: string }) => entry.command === command.command);
-  assert.equal(command.title, 'Open wizard');
-  assert.equal(submenu.label, 'Create Project (New)');
-  assert.equal(explorerEntries.length, 1);
-  assert.equal(
-    explorerEntries[0].when,
-    '(!explorerResourceIsFolder && !resourceFilename) || (explorerResourceIsFolder && explorerResourceIsRoot)'
-  );
-  assert.equal(submenuEntries.length, 1);
+  const entries = manifest.contributes.menus['explorer/context'].filter((entry: { command?: string }) => entry.command === command.command);
+  assert.equal(command.title, 'Create new project...');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].when, 'azureLogicAppsStandard.hasProject && explorerResourceIsRoot == true');
+  assert.equal(entries[0].submenu, undefined);
 });
 
 const bytes = Buffer.from('unit-owned-func-fixture-not-an-executable');

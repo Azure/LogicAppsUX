@@ -1,15 +1,14 @@
 import * as fse from 'fs-extra';
 import * as path from 'path';
-import { parseString, parseStringPromise } from 'xml2js';
+import { parseString } from 'xml2js';
 import { isNullOrUndefined, isString } from '@microsoft/logic-apps-shared';
-import { type WorkspaceFolder, workspace } from 'vscode';
+import type { WorkspaceFolder } from 'vscode';
 import { isLogicAppProject } from './verifyIsProject';
 import { hasCodefulSdkReference } from './codeful';
 import { ext } from '../../extensionVariables';
 import { getWorkspaceLogicAppRoots } from './workspace';
 import { TargetFramework } from '@microsoft/vscode-extension-logic-apps';
 import { customDirectory, libDirectory } from '../../constants';
-import { isPathEqual } from './fs';
 
 export interface CustomCodeFunctionsProjectMetadata {
   projectPath: string;
@@ -298,58 +297,40 @@ export async function tryGetLogicAppCustomCodeFunctionsProjects(targetFolder: st
     return undefined;
   }
 
+  const logicAppName = path.basename(path.normalize(targetFolder));
   const parentFolder = path.dirname(targetFolder);
-  const candidates = (await fse.readdir(parentFolder)).map((name) => path.join(parentFolder, name));
-  for (const { uri } of workspace.workspaceFolders ?? []) {
-    if (
-      uri.scheme === 'file' &&
-      !candidates.some((candidate) => isPathEqual(candidate, uri.fsPath)) &&
-      (await fse.pathExists(uri.fsPath))
-    ) {
-      candidates.push(uri.fsPath);
-    }
-  }
-  const matches = await Promise.all(
-    candidates
-      .filter((candidate) => !isPathEqual(candidate, targetFolder))
-      .map(async (candidate) => ((await isCustomCodeFunctionsProjectForLogicApp(candidate, targetFolder)) ? candidate : undefined))
+  const subpaths: string[] = await fse.readdir(parentFolder);
+  const customCodeProjectPaths: string[] = [];
+  await Promise.all(
+    subpaths.map(async (s) => {
+      if (s === logicAppName) {
+        return;
+      }
+      const currPath = path.join(parentFolder, s);
+      if (await isCustomCodeFunctionsProjectForLogicApp(currPath, logicAppName)) {
+        customCodeProjectPaths.push(currPath);
+      }
+    })
   );
-  return matches.filter((candidate) => candidate !== undefined);
+
+  return customCodeProjectPaths;
 }
 
-async function isCustomCodeFunctionsProjectForLogicApp(folderPath: string, targetFolder: string): Promise<boolean> {
-  if (!fse.statSync(folderPath).isDirectory()) {
+async function isCustomCodeFunctionsProjectForLogicApp(folderPath: string, logicAppName: string): Promise<boolean> {
+  if (!(await isCustomCodeFunctionsProject(folderPath))) {
     return false;
   }
 
   const csprojFile = (await fse.readdir(folderPath)).find((file) => file.endsWith('.csproj'));
-  if (!csprojFile) {
-    return false;
-  }
   const csprojContent = await fse.readFile(path.join(folderPath, csprojFile), 'utf-8');
   const targetFramework = getCustomCodeTargetFramework(csprojContent);
-  if (!targetFramework) {
-    return false;
+  if (targetFramework && usesLogicAppFolderToPublish(targetFramework)) {
+    return csprojContent.includes(`<LogicAppFolderToPublish>$(MSBuildProjectDirectory)\\..\\${logicAppName}</LogicAppFolderToPublish>`);
   }
-  const usesPublishProperty = usesLogicAppFolderToPublish(targetFramework);
-  const propertyName = usesPublishProperty ? 'LogicAppFolderToPublish' : 'LogicAppFolder';
-  try {
-    const parsed = await parseStringPromise(csprojContent);
-    const value = parsed.Project?.PropertyGroup?.find((group) => group[propertyName])?.[propertyName][0];
-    if (typeof value !== 'string' || !value.trim()) {
-      return false;
-    }
-    const publishPath = value
-      .trim()
-      .replace(/^\$\(MSBuildProjectDirectory\)[\\/]/i, '')
-      .replace(/[\\/]/g, path.sep);
-    if (publishPath.includes('$(')) {
-      return false;
-    }
-    const baseFolder = usesPublishProperty ? folderPath : path.dirname(folderPath);
-    return isPathEqual(path.resolve(baseFolder, publishPath), targetFolder);
-  } catch (error) {
-    ext.outputChannel?.appendLog(`Error parsing csproj file in ${folderPath}: ${String(error)}`);
-    return false;
+  if (targetFramework === TargetFramework.NetFx) {
+    return csprojContent.includes(`<LogicAppFolder>${logicAppName}</LogicAppFolder>`);
   }
+
+  ext.outputChannel.appendLog(`The csproj file in ${folderPath} does not match the expected format for a custom code functions project.`);
+  return false;
 }
