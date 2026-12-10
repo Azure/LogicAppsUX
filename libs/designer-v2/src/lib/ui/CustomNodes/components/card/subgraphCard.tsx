@@ -185,6 +185,11 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
     [isLoading, data.iconUri]
   );
 
+  const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
+  const isCompareUnchanged = compareStatus === 'unchanged';
+  const compareStatusLabel = useCompareStatusLabel(activeCompareStatus);
+  const accessibleLabel = compareStatusLabel ? `${cardAltText}, ${compareStatusLabel}` : cardAltText;
+
   if (subgraphType === SUBGRAPH_TYPES['SWITCH_ADD_CASE'] || subgraphType === SUBGRAPH_TYPES['AGENT_ADD_CONDITON']) {
     if (readOnly) {
       return null;
@@ -203,11 +208,6 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
       </div>
     );
   }
-
-  const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
-  const isCompareUnchanged = compareStatus === 'unchanged';
-  const compareStatusLabel = useCompareStatusLabel(activeCompareStatus);
-  const accessibleLabel = compareStatusLabel ? `${cardAltText}, ${compareStatusLabel}` : cardAltText;
 
   if (data.size === 'large') {
     return (

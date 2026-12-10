@@ -9,8 +9,8 @@ import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInt
 import type { WorkflowParameterDefinition, WorkflowParametersState } from '../state/workflowparameters/workflowparametersSlice';
 import type { CompareState } from '../state/compare/compareSlice';
 import type { AppDispatch, RootState } from '../store';
-import { isEdgeRemovedInCompare, isNodeRemovedInCompare, isWorkflowParameterRemovedInCompare } from './compare';
-import { getAllNodesInsideNode, getTriggerNodeId, getUpstreamNodeIds } from './graph';
+import { isNodeRemovedInCompare, isWorkflowParameterRemovedInCompare } from './compare';
+import { getAllNodesInsideNode, getAllParentsForNode, getTriggerNodeId, getUpstreamNodeIds } from './graph';
 import {
   addForeachToNode,
   getForeachActionName,
@@ -52,7 +52,7 @@ import {
 } from '@microsoft/logic-apps-shared';
 import type { FunctionDefinition, OutputToken, Token, ValueSegment } from '@microsoft/designer-ui';
 import { UIConstants, TemplateFunctions, TokenType } from '@microsoft/designer-ui';
-import type { BuiltInOutput, OperationManifest } from '@microsoft/logic-apps-shared';
+import type { BuiltInOutput, LogicAppsV2, OperationManifest } from '@microsoft/logic-apps-shared';
 import { getAgentParameterTokens } from './agentParameters';
 
 export interface TokenGroup {
@@ -272,6 +272,87 @@ export const getExpressionTokenSections = (): TokenGroup[] => {
   });
 };
 
+const getDraftReachableUpstreamIds = (
+  nodeId: string,
+  workflowState: WorkflowState,
+  compareState: CompareState
+): Set<string> | undefined => {
+  if (!getRecordEntry(workflowState.operations, nodeId)) {
+    return undefined;
+  }
+
+  const canonicalIdByLower = new Map<string, string>();
+  for (const id of Object.keys(workflowState.nodesMetadata ?? {})) {
+    canonicalIdByLower.set(id.toLowerCase(), id);
+  }
+  for (const id of Object.keys(workflowState.operations ?? {})) {
+    if (!canonicalIdByLower.has(id.toLowerCase())) {
+      canonicalIdByLower.set(id.toLowerCase(), id);
+    }
+  }
+  const resolveCanonicalId = (rawId: string): string => canonicalIdByLower.get(rawId.toLowerCase()) ?? rawId;
+
+  const liveRootTriggerId = Object.entries(workflowState.nodesMetadata ?? {}).find(
+    ([id, meta]) => meta.isRoot && meta.graphId === 'root' && !isNodeRemovedInCompare(compareState, id)
+  )?.[0];
+
+  const getImmediateDraftParents = (targetId: string): string[] => {
+    const op = getRecordEntry(workflowState.operations, targetId) as LogicAppsV2.ActionDefinition | undefined;
+    const meta = getRecordEntry(workflowState.nodesMetadata, targetId);
+    if (!op || meta?.isRoot) {
+      return [];
+    }
+    const runAfterKeys = Object.keys(op.runAfter ?? {})
+      .map(resolveCanonicalId)
+      .filter((depId) => !isNodeRemovedInCompare(compareState, depId));
+    if (runAfterKeys.length > 0) {
+      return runAfterKeys;
+    }
+    if (meta?.graphId === 'root' && liveRootTriggerId && liveRootTriggerId !== targetId) {
+      return [liveRootTriggerId];
+    }
+    return [];
+  };
+
+  const visited = new Set<string>();
+  const queue: string[] = [...getImmediateDraftParents(nodeId)];
+
+  for (const parentNodeId of getAllParentsForNode(nodeId, workflowState.nodesMetadata ?? {})) {
+    if (!isNodeRemovedInCompare(compareState, parentNodeId)) {
+      visited.add(parentNodeId);
+      queue.push(...getImmediateDraftParents(parentNodeId));
+    }
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    if (visited.has(current) || isNodeRemovedInCompare(compareState, current)) {
+      continue;
+    }
+    visited.add(current);
+    if (workflowState.graph) {
+      for (const childId of getAllNodesInsideNode(current, workflowState.graph, workflowState.idReplacements)) {
+        if (!isNodeRemovedInCompare(compareState, childId)) {
+          visited.add(childId);
+        }
+      }
+    }
+    queue.push(...getImmediateDraftParents(current));
+  }
+
+  // Allow self (includeSelf repetition) and live descendants (selfReference e.g. Until)
+  visited.add(nodeId);
+  if (workflowState.graph) {
+    for (const childId of getAllNodesInsideNode(nodeId, workflowState.graph, workflowState.idReplacements)) {
+      if (!isNodeRemovedInCompare(compareState, childId)) {
+        visited.add(childId);
+      }
+    }
+  }
+
+  return visited;
+};
+
 export const getOutputTokenSections = (
   nodeId: string,
   nodeType: string,
@@ -317,22 +398,8 @@ export const getOutputTokenSections = (
 
   if (nodeTokens) {
     let liveUpstreamNodeIds = nodeTokens.upstreamNodeIds;
-    if (excludeRemovedCompareItems) {
-      let draftAllowedUpstreamIds: Set<string> | undefined;
-      if (workflowState.graph) {
-        const draftUpstreamIds = getUpstreamNodeIds(
-          nodeId,
-          workflowState.graph,
-          workflowState.nodesMetadata,
-          workflowState.idReplacements,
-          (source, target) => isEdgeRemovedInCompare(compareState, source, target)
-        );
-        draftAllowedUpstreamIds = new Set([
-          ...draftUpstreamIds,
-          nodeId,
-          ...getAllNodesInsideNode(nodeId, workflowState.graph, workflowState.idReplacements),
-        ]);
-      }
+    if (excludeRemovedCompareItems && compareState) {
+      const draftAllowedUpstreamIds = getDraftReachableUpstreamIds(nodeId, workflowState, compareState);
       liveUpstreamNodeIds = nodeTokens.upstreamNodeIds.filter(
         (upstreamNodeId) =>
           !isNodeRemovedInCompare(compareState, upstreamNodeId) && (!draftAllowedUpstreamIds || draftAllowedUpstreamIds.has(upstreamNodeId))

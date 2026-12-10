@@ -163,34 +163,55 @@ describe('getOutputTokenSections in compare mode (#5)', () => {
     expect(allTokenNames).toContain('renamedParam');
   });
 
-  it('excludes live nodes only reachable through removed production-only edges', () => {
-    // Production had LiveUpstream -> LiveAction, but Draft made them parallel (edge removed).
-    // Both nodes remain live, yet LiveAction must not see LiveUpstream's outputs or variables.
+  it('excludes live nodes only reachable through removed production-only edges or removed intermediate nodes', () => {
+    // Production had LiveUpstream -> RemovedUpstream -> LiveAction, while Draft removed
+    // RemovedUpstream and made LiveUpstream and LiveAction parallel (runAfter: {}).
+    // Even if merged display edges touching RemovedUpstream are marked unchanged,
+    // LiveAction must NOT see LiveUpstream's outputs or variables.
     const parallelCompareState: CompareState = {
       ...compareState,
       edges: {
-        'LiveUpstream->LiveAction': {
+        'LiveUpstream->RemovedUpstream': {
           source: 'LiveUpstream',
+          target: 'RemovedUpstream',
+          status: 'unchanged',
+        },
+        'RemovedUpstream->LiveAction': {
+          source: 'RemovedUpstream',
           target: 'LiveAction',
-          status: 'removed',
+          status: 'unchanged',
         },
       },
     };
     const parallelWorkflowState: any = {
       ...workflowState,
       idReplacements: {},
+      nodesMetadata: {
+        Trigger: { graphId: 'root', isRoot: true },
+        LiveUpstream: { graphId: 'root' },
+        RemovedUpstream: { graphId: 'root' },
+        LiveAction: { graphId: 'root' },
+      },
+      operations: {
+        Trigger: { type: 'Request', kind: 'Http' },
+        LiveUpstream: { type: 'Compose', inputs: 'a', runAfter: {} },
+        RemovedUpstream: { type: 'Compose', inputs: 'b', runAfter: { LiveUpstream: ['Succeeded'] } },
+        LiveAction: { type: 'Compose', inputs: 'c', runAfter: {} },
+      },
       graph: {
         id: 'root',
         type: 'GRAPH_NODE',
         children: [
           { id: 'Trigger', type: 'OPERATION_NODE' },
           { id: 'LiveUpstream', type: 'OPERATION_NODE' },
+          { id: 'RemovedUpstream', type: 'OPERATION_NODE' },
           { id: 'LiveAction', type: 'OPERATION_NODE' },
         ],
         edges: [
           { id: 'Trigger-LiveUpstream', source: 'Trigger', target: 'LiveUpstream' },
           { id: 'Trigger-LiveAction', source: 'Trigger', target: 'LiveAction' },
-          { id: 'LiveUpstream-LiveAction', source: 'LiveUpstream', target: 'LiveAction' },
+          { id: 'LiveUpstream-RemovedUpstream', source: 'LiveUpstream', target: 'RemovedUpstream' },
+          { id: 'RemovedUpstream-LiveAction', source: 'RemovedUpstream', target: 'LiveAction' },
         ],
       },
     };
@@ -209,5 +230,62 @@ describe('getOutputTokenSections in compare mode (#5)', () => {
     const allTokenNames = sections.flatMap((s) => s.tokens.map((t) => t.title));
     expect(allTokenNames).not.toContain('Live Body');
     expect(allTokenNames).not.toContain('liveVar');
+    expect(allTokenNames).not.toContain('Removed Body');
+    expect(allTokenNames).not.toContain('removedVar');
+  });
+
+  it('retains live upstream nodes connected via a Draft bypass around a removed intermediate node', () => {
+    // Production had LiveUpstream -> RemovedUpstream -> LiveAction; Draft removed
+    // RemovedUpstream and connected LiveAction directly after LiveUpstream.
+    // Even if the merged display graph routes through RemovedUpstream without a direct
+    // LiveUpstream -> LiveAction edge, LiveAction must still see LiveUpstream (and not RemovedUpstream).
+    const bypassWorkflowState: any = {
+      ...workflowState,
+      idReplacements: {},
+      nodesMetadata: {
+        Trigger: { graphId: 'root', isRoot: true },
+        LiveUpstream: { graphId: 'root' },
+        RemovedUpstream: { graphId: 'root' },
+        LiveAction: { graphId: 'root' },
+      },
+      operations: {
+        Trigger: { type: 'Request', kind: 'Http' },
+        LiveUpstream: { type: 'Compose', inputs: 'a', runAfter: {} },
+        RemovedUpstream: { type: 'Compose', inputs: 'b', runAfter: { LiveUpstream: ['Succeeded'] } },
+        LiveAction: { type: 'Compose', inputs: 'c', runAfter: { LiveUpstream: ['Succeeded'] } },
+      },
+      graph: {
+        id: 'root',
+        type: 'GRAPH_NODE',
+        children: [
+          { id: 'Trigger', type: 'OPERATION_NODE' },
+          { id: 'LiveUpstream', type: 'OPERATION_NODE' },
+          { id: 'RemovedUpstream', type: 'OPERATION_NODE' },
+          { id: 'LiveAction', type: 'OPERATION_NODE' },
+        ],
+        edges: [
+          { id: 'Trigger-LiveUpstream', source: 'Trigger', target: 'LiveUpstream' },
+          { id: 'LiveUpstream-RemovedUpstream', source: 'LiveUpstream', target: 'RemovedUpstream' },
+          { id: 'RemovedUpstream-LiveAction', source: 'RemovedUpstream', target: 'LiveAction' },
+        ],
+      },
+    };
+
+    const sections = getOutputTokenSections(
+      'LiveAction',
+      'action',
+      tokenState,
+      workflowParametersState,
+      bypassWorkflowState,
+      {},
+      false,
+      compareState
+    );
+
+    const allTokenNames = sections.flatMap((s) => s.tokens.map((t) => t.title));
+    expect(allTokenNames).toContain('Live Body');
+    expect(allTokenNames).toContain('liveVar');
+    expect(allTokenNames).not.toContain('Removed Body');
+    expect(allTokenNames).not.toContain('removedVar');
   });
 });

@@ -291,17 +291,16 @@ export const getUpstreamNodeIds = (
   nodeId: string,
   rootGraph: WorkflowNode,
   nodesMetadata: NodesMetadata,
-  operationMap: Record<string, string>,
-  isEdgeExcluded?: (source: string, target: string) => boolean
+  operationMap: Record<string, string>
 ): string[] => {
   const graph = getGraphNode(nodeId, rootGraph, nodesMetadata) as WorkflowNode;
-  const sourceNodeIds = isWorkflowGraph(graph) ? getAllSourceNodeIds(graph, nodeId, operationMap, isEdgeExcluded) : [];
+  const sourceNodeIds = isWorkflowGraph(graph) ? getAllSourceNodeIds(graph, nodeId, operationMap) : [];
   const allParentNodeIds = getAllParentsForNode(nodeId, nodesMetadata);
 
   for (const parentNodeId of allParentNodeIds) {
     const graphContainingNode = getGraphNode(parentNodeId, rootGraph, nodesMetadata);
     if (graphContainingNode) {
-      sourceNodeIds.push(...getAllSourceNodeIds(graphContainingNode, parentNodeId, operationMap, isEdgeExcluded), parentNodeId);
+      sourceNodeIds.push(...getAllSourceNodeIds(graphContainingNode, parentNodeId, operationMap), parentNodeId);
     }
   }
   return sourceNodeIds;
@@ -331,13 +330,9 @@ export const getGraphNode = (nodeId: string, node: WorkflowNode, nodesMetadata: 
   return getNode(nodeMetadata.graphId, node);
 };
 
-export const getImmediateSourceNodeIds = (
-  graph: WorkflowNode,
-  nodeId: string,
-  isEdgeExcluded?: (source: string, target: string) => boolean
-): string[] => {
+export const getImmediateSourceNodeIds = (graph: WorkflowNode, nodeId: string): string[] => {
   return (graph?.edges ?? [])
-    .filter((edge) => edge.target === nodeId && !/#(scope|subgraph|footer)/i.test(edge.id) && !isEdgeExcluded?.(edge.source, edge.target))
+    .filter((edge) => edge.target === nodeId && !/#(scope|subgraph|footer)/i.test(edge.id))
     .map((edge) => edge.source);
 };
 
@@ -352,21 +347,16 @@ export const getNewNodeId = (state: WorkflowState, nodeId: string): string => {
   return newNodeId;
 };
 
-const getAllSourceNodeIds = (
-  graph: WorkflowNode,
-  nodeId: string,
-  operationMap: Record<string, string>,
-  isEdgeExcluded?: (source: string, target: string) => boolean
-): string[] => {
+const getAllSourceNodeIds = (graph: WorkflowNode, nodeId: string, operationMap: Record<string, string>): string[] => {
   const visited: string[] = [];
-  const visit = [...getImmediateSourceNodeIds(graph, nodeId, isEdgeExcluded)];
+  const visit = [...getImmediateSourceNodeIds(graph, nodeId)];
 
   while (visit.length) {
     const current = visit.shift() as string;
     if (visited.indexOf(current) < 0) {
       visited.push(current);
       visited.push(...getAllNodesInsideNode(current, graph, operationMap));
-      visit.push(...getImmediateSourceNodeIds(graph, current, isEdgeExcluded));
+      visit.push(...getImmediateSourceNodeIds(graph, current));
     }
   }
   return visited;
