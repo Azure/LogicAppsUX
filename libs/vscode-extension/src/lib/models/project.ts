@@ -14,6 +14,7 @@ export const ProjectName = {
   dataMapper: 'dataMapper',
   connectionView: 'connectionView',
   createWorkspace: 'createWorkspace',
+  addProject: 'addProject',
   createWorkspaceFromPackage: 'createWorkspaceFromPackage',
   createLogicApp: 'createLogicApp',
   createWorkflow: 'createWorkflow',
@@ -87,6 +88,7 @@ export interface IProjectWizardContext extends IActionContext {
   shouldCreateLogicAppProject?: boolean;
   isWorkspaceWithFunctions?: boolean;
   logicAppName?: string;
+  logicAppHostPath?: string;
   packagePath?: string;
   deploymentScriptType?: DeploymentScriptType;
   MSIenabled?: boolean;
@@ -107,6 +109,13 @@ export interface IWebviewProjectContext extends IActionContext {
   functionNamespace?: string;
   shouldCreateLogicAppProject: boolean;
   isDevContainerProject: boolean;
+  selectedProjects?: {
+    logicApp: boolean;
+    customCode: boolean;
+  };
+  logicAppFolderName?: string;
+  customCodeType?: 'customCode' | 'rulesEngine';
+  openBehavior?: OpenBehavior;
 }
 
 export const OpenBehavior = {

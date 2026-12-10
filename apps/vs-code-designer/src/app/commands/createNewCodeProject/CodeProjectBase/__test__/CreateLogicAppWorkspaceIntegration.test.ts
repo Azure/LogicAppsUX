@@ -6,25 +6,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
-import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { OpenBehavior, ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-apps';
 import { CodefulSdkVersion, devContainerFolderName, devContainerFileName } from '../../../../../constants';
+import { binariesExistSync } from '../../../../utils/binaries';
+import { detectCustomCodeTargetFramework, tryGetLogicAppCustomCodeFunctionsProjects } from '../../../../utils/customCodeUtils';
 
-// Use real disk operations; resolve codeful templates from source rather than beside the compiled bundle.
 vi.mock('fs-extra', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('fs-extra')>();
-  const actualFs = (actual as any).default ?? actual;
-  return {
-    ...actualFs,
-    ...actual,
-    readFile: (filePath: string, ...args: any[]) =>
-      actualFs.readFile(
-        typeof filePath === 'string' && filePath.includes('CodefulProjectTemplate')
-          ? new URL(`../../../../../assets/CodefulProjectTemplate/${path.basename(filePath)}`, import.meta.url)
-          : filePath,
-        ...args
-      ),
-  };
+  const actual = await importOriginal<typeof import('fs-extra') & { default: typeof import('fs-extra') }>();
+  return { ...actual.default, ...actual };
 });
 
 // Mock binariesExistSync to avoid VS Code workspace API calls in test
@@ -33,7 +23,6 @@ vi.mock('../../../../utils/binaries', () => ({
   binariesExist: vi.fn().mockReturnValue(true),
 }));
 
-// Import fs-extra after unmocking
 import * as fse from 'fs-extra';
 import * as CreateLogicAppWorkspaceModule from '../CreateLogicAppWorkspace';
 
@@ -50,8 +39,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
 
   beforeEach(async () => {
     // Create real temp directory
-    const tmpBase = process.env.TEMP || process.env.TMP || process.cwd();
-    tempDir = await fse.mkdtemp(path.join(tmpBase, 'workspace-integration-'));
+    tempDir = await fse.mkdtemp(path.join(process.cwd(), 'workspace-integration-'));
 
     mockContext = {
       telemetry: { properties: {}, measurements: {} },
@@ -68,6 +56,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     if (tempDir) {
       await fse.remove(tempDir);
     }
@@ -177,6 +166,481 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       // Verify it's a directory
       const stats = await fse.stat(workspaceRootFolder);
       expect(stats.isDirectory()).toBe(true);
+    });
+  });
+
+  describe('Selected Projects Integration', () => {
+    beforeEach(() => {
+      (vscode as any).extensions = {
+        getExtension: vi.fn().mockReturnValue(undefined),
+      };
+      vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
+    });
+
+    const makeOptions = (selectedProjects: IWebviewProjectContext['selectedProjects']): IWebviewProjectContext => ({
+      workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,
+      workspaceName: 'SelectedWorkspace',
+      logicAppName: 'Orders',
+      logicAppType: ProjectType.logicApp,
+      workflowName: 'ReceiveOrder',
+      workflowType: WorkflowType.stateless,
+      functionName: 'CalculateOrder',
+      functionNamespace: 'Contoso.Orders',
+      targetFramework: TargetFramework.Net8,
+      selectedProjects,
+      openBehavior: OpenBehavior.dontOpen,
+      shouldCreateLogicAppProject: false,
+      isDevContainerProject: false,
+      workspaceFilePath: '',
+    });
+
+    it('adds generated roots through VS Code without replacing the original open folder or its configuration', async () => {
+      const uri = { ...vscode.Uri.file(tempDir), scheme: 'file' };
+      const workspaceFolders = [{ uri, name: 'Original', index: 0 }];
+      Object.assign(vscode.workspace, { workspaceFolders });
+      const updateFolders = vi.mocked(vscode.workspace.updateWorkspaceFolders).mockReturnValue(true);
+      const settingsPath = path.join(tempDir, '.vscode', 'settings.json');
+      await fse.outputFile(settingsPath, '{ "editor.tabSize": 2 }');
+      try {
+        await CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, makeOptions({ logicApp: true, customCode: true }), tempDir);
+        expect(updateFolders).toHaveBeenCalledWith(
+          1,
+          0,
+          { name: 'Orders', uri: expect.objectContaining({ fsPath: path.join(tempDir, 'Orders') }) },
+          { name: 'custom-code', uri: expect.objectContaining({ fsPath: path.join(tempDir, 'custom-code') }) }
+        );
+        expect(await fse.readFile(settingsPath, 'utf8')).toBe('{ "editor.tabSize": 2 }');
+        expect(await fse.pathExists(path.join(tempDir, 'Orders', '.vscode', 'tasks.json'))).toBe(true);
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFolders: [] });
+      }
+    });
+
+    it('adds a project under the selected workspace root outside the workspace file directory', async () => {
+      const workspaceFile = { ...vscode.Uri.file(path.join(tempDir, 'config', 'Test.code-workspace')), scheme: 'file' };
+      const firstRoot = path.join(tempDir, 'first');
+      const clickedRoot = path.join(tempDir, 'selected');
+      await fse.ensureDir(clickedRoot);
+      const workspaceFolders = [firstRoot, clickedRoot].map((root, index) => ({
+        uri: { ...vscode.Uri.file(root), scheme: 'file' },
+        name: path.basename(root),
+        index,
+      }));
+      Object.assign(vscode.workspace, { workspaceFile, workspaceFolders });
+      const updateFolders = vi.mocked(vscode.workspace.updateWorkspaceFolders).mockReturnValue(true);
+      const options = makeOptions({ logicApp: true, customCode: false });
+      try {
+        await CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, clickedRoot, workspaceFile);
+        expect(updateFolders).toHaveBeenCalledExactlyOnceWith(2, 0, {
+          name: 'Orders',
+          uri: expect.objectContaining({ fsPath: path.join(clickedRoot, 'Orders') }),
+        });
+        expect(await fse.pathExists(path.join(clickedRoot, 'Orders', 'host.json'))).toBe(true);
+        expect(await fse.pathExists(path.join(path.dirname(workspaceFile.fsPath), 'Orders'))).toBe(false);
+
+        Object.assign(vscode.workspace, { workspaceFolders: workspaceFolders.slice(0, 1) });
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, clickedRoot, workspaceFile)
+        ).rejects.toThrow('The current workspace changed');
+
+        const differentFile = { ...vscode.Uri.file(path.join(path.dirname(workspaceFile.fsPath), 'Other.code-workspace')), scheme: 'file' };
+        Object.assign(vscode.workspace, { workspaceFile: differentFile, workspaceFolders });
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, clickedRoot, workspaceFile)
+        ).rejects.toThrow('The current workspace changed');
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFile: undefined, workspaceFolders: [] });
+      }
+    });
+
+    it.each([true, false])('rolls back a rejected workspace update with existing settings=%s', async (settingsExist) => {
+      vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+        get: vi.fn(),
+        has: vi.fn(),
+        inspect: vi.fn(),
+        update: vi.fn(),
+      });
+      const workspaceFile = { ...vscode.Uri.file(path.join(tempDir, 'Test.code-workspace')), scheme: 'file' };
+      const hostPath = path.join(tempDir, 'Host');
+      const settingsPath = path.join(hostPath, 'local.settings.json');
+      const codePath = path.join(tempDir, 'custom-code');
+      const originalSettings = '{\r\n  "IsEncrypted": false, "Values": { "KeepMe": "1" }\r\n}\r\n';
+      await fse.ensureDir(hostPath);
+      if (settingsExist) {
+        await fse.writeFile(settingsPath, originalSettings);
+      }
+      const workspaceFolders = [{ uri: { ...vscode.Uri.file(hostPath), scheme: 'file' }, name: 'Host', index: 0 }];
+      Object.assign(vscode.workspace, { workspaceFile, workspaceFolders });
+      const updateFolders = vi.mocked(vscode.workspace.updateWorkspaceFolders).mockImplementationOnce(() => {
+        expect(fse.readJsonSync(settingsPath).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(TargetFramework.Net8);
+        expect(fse.existsSync(path.join(codePath, 'CalculateOrder.csproj'))).toBe(true);
+        return false;
+      });
+      const options = { ...makeOptions({ logicApp: false, customCode: true }), logicAppType: ProjectType.codeful };
+      try {
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, tempDir, workspaceFile, hostPath)
+        ).rejects.toThrow('Could not add the new project folders');
+        expect(await fse.pathExists(codePath)).toBe(false);
+        if (settingsExist) {
+          expect(await fse.readFile(settingsPath, 'utf8')).toBe(originalSettings);
+        } else {
+          expect(await fse.pathExists(settingsPath)).toBe(false);
+        }
+
+        updateFolders.mockReturnValueOnce(true);
+        await CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, tempDir, workspaceFile, hostPath);
+        expect((await fse.readJson(settingsPath)).Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(TargetFramework.Net8);
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFile: undefined, workspaceFolders: [] });
+      }
+    });
+
+    it('rolls back an earlier project reservation when the other folder conflicts', async () => {
+      const conflictingPath = path.join(tempDir, 'CUSTOM-CODE', 'keep.txt');
+      await fse.outputFile(conflictingPath, 'unchanged');
+      const workspaceFolders = [{ uri: { ...vscode.Uri.file(tempDir), scheme: 'file' }, name: 'Existing', index: 0 }];
+      Object.assign(vscode.workspace, { workspaceFolders });
+      try {
+        await expect(
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, makeOptions({ logicApp: true, customCode: true }), tempDir)
+        ).rejects.toThrow('conflicts with an existing file or directory');
+        expect(await fse.pathExists(path.join(tempDir, 'Orders'))).toBe(false);
+        expect(await fse.readFile(conflictingPath, 'utf8')).toBe('unchanged');
+        expect(vscode.workspace.updateWorkspaceFolders).not.toHaveBeenCalled();
+      } finally {
+        Object.assign(vscode.workspace, { workspaceFolders: [] });
+      }
+    });
+
+    it.each([TargetFramework.Net8, TargetFramework.NetFx])(
+      'links a %s project in a separate workspace root to its exact host',
+      async (targetFramework) => {
+        const hostOptions = { ...makeOptions({ logicApp: true, customCode: false }), workspaceName: 'HostProject' };
+        const hostPath = getLogicAppFolderPath('Host & Project', hostOptions.logicAppName);
+        const otherHostOptions = { ...hostOptions, workspaceName: 'OtherHost' };
+        const otherHostPath = getLogicAppFolderPath(otherHostOptions.workspaceName, otherHostOptions.logicAppName);
+        await createLogicAppWorkspace(mockContext, hostOptions, false);
+        await fse.rename(getWorkspaceRootFolder(hostOptions.workspaceName), path.dirname(hostPath));
+        await createLogicAppWorkspace(mockContext, otherHostOptions, false);
+        const root = path.join(tempDir, 'workspace-file-root');
+        await fse.ensureDir(root);
+        const workspaceFile = { ...vscode.Uri.file(path.join(root, 'Test.code-workspace')), scheme: 'file' };
+        const functionFolderName = 'functions';
+        const codePath = path.join(root, functionFolderName);
+        const workspaceFolder = (fsPath: string, index: number) => ({
+          uri: { ...vscode.Uri.file(fsPath), scheme: 'file' },
+          name: path.basename(fsPath),
+          index,
+        });
+        const workspaceFolders = [workspaceFolder(hostPath, 0), workspaceFolder(otherHostPath, 1)];
+        Object.assign(vscode.workspace, { workspaceFile, workspaceFolders });
+        const updateFolders = vi.mocked(vscode.workspace.updateWorkspaceFolders).mockReturnValue(true);
+        try {
+          const options = { ...makeOptions({ logicApp: false, customCode: true }), functionFolderName, targetFramework };
+          await CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, root, workspaceFile, hostPath);
+          expect(updateFolders).toHaveBeenCalledWith(2, 0, {
+            name: functionFolderName,
+            uri: expect.objectContaining({ fsPath: codePath }),
+          });
+          expect(await tryGetLogicAppCustomCodeFunctionsProjects(hostPath)).toEqual([]);
+          workspaceFolders.push(workspaceFolder(codePath, 2));
+          expect(await tryGetLogicAppCustomCodeFunctionsProjects(hostPath)).toEqual([codePath]);
+          expect(await tryGetLogicAppCustomCodeFunctionsProjects(otherHostPath)).toEqual([]);
+          expect(await detectCustomCodeTargetFramework(hostPath)).toBe(targetFramework);
+          if (targetFramework === TargetFramework.Net8) {
+            const settings = await fse.readJson(path.join(hostPath, 'local.settings.json'));
+            expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(TargetFramework.Net8);
+            expect(await fse.pathExists(path.join(codePath, 'local.settings.json'))).toBe(false);
+          }
+        } finally {
+          Object.assign(vscode.workspace, { workspaceFile: undefined, workspaceFolders: [] });
+        }
+      }
+    );
+
+    it.each([
+      [true, false],
+      [false, true],
+      [true, true],
+    ])('creates real independent projects: logicApp=%s customCode=%s', async (logicApp, customCode) => {
+      const options = makeOptions({ logicApp, customCode });
+      await createLogicAppWorkspace(mockContext, options, false);
+      const root = getWorkspaceRootFolder(options.workspaceName);
+      const manifest = await fse.readJson(getWorkspaceFilePath(options.workspaceName));
+      expect(manifest.folders).toEqual([
+        ...(logicApp ? [{ name: 'Orders', path: './Orders' }] : []),
+        ...(customCode ? [{ name: 'custom-code', path: './custom-code' }] : []),
+      ]);
+      expect(await fse.pathExists(path.join(root, 'Orders'))).toBe(logicApp);
+      expect(await fse.pathExists(path.join(root, 'logic-app'))).toBe(false);
+      expect(await fse.pathExists(path.join(root, 'custom-code'))).toBe(customCode);
+      if (logicApp) {
+        const workflow = await fse.readJson(path.join(root, 'Orders', 'ReceiveOrder', 'workflow.json'));
+        expect(workflow.kind).toBe('Stateless');
+        if (customCode) {
+          expect(workflow.definition.actions.Call_a_local_function_in_this_logic_app).toMatchObject({
+            type: 'InvokeFunction',
+            inputs: { functionName: options.functionName },
+          });
+          expect(workflow.definition.triggers.When_a_HTTP_request_is_received).toMatchObject({ type: 'Request', kind: 'Http' });
+        } else {
+          expect(workflow.definition.actions).toEqual({});
+          expect(workflow.definition.triggers).toEqual({});
+        }
+        const settings = await fse.readJson(path.join(root, 'Orders', 'local.settings.json'));
+        expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(customCode ? TargetFramework.Net8 : TargetFramework.Net10);
+        expect(settings.Values.APP_KIND).toBe('workflowapp');
+        expect(await fse.pathExists(path.join(root, 'Orders', '.vscode', 'tasks.json'))).toBe(true);
+      }
+      if (customCode) {
+        const csproj = await fse.readFile(path.join(root, 'custom-code', 'CalculateOrder.csproj'), 'utf8');
+        expect(csproj).toContain(
+          `<LogicAppFolderToPublish>$(MSBuildProjectDirectory)\\..\\${logicApp ? 'Orders' : 'custom-code'}</LogicAppFolderToPublish>`
+        );
+        const code = await fse.readFile(path.join(root, 'custom-code', 'CalculateOrder.cs'), 'utf8');
+        expect(code).toContain('Contoso.Orders');
+        expect(code).toContain('CalculateOrder');
+        expect(code).not.toContain('<%=');
+      }
+      expect(vscode.extensions.getExtension).not.toHaveBeenCalled();
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+      expect(options.logicAppFolderName).toBeUndefined();
+      expect(options.functionFolderName).toBeUndefined();
+    });
+
+    it('creates a starter workflow that calls the generated Rules Engine function', async () => {
+      const options = {
+        ...makeOptions({ logicApp: true, customCode: true }),
+        customCodeType: ProjectType.rulesEngine,
+        targetFramework: TargetFramework.NetFx,
+      };
+      await createLogicAppWorkspace(mockContext, options, false);
+      const workflow = await fse.readJson(
+        path.join(getWorkspaceRootFolder(options.workspaceName), 'Orders', 'ReceiveOrder', 'workflow.json')
+      );
+      expect(workflow.definition.actions.Call_a_local_rules_function_in_this_logic_app).toMatchObject({
+        type: 'InvokeFunction',
+        inputs: { functionName: options.functionName },
+      });
+      expect(workflow.definition.triggers.When_a_HTTP_request_is_received).toMatchObject({ type: 'Request', kind: 'Http' });
+    });
+
+    it.each([
+      [WorkflowType.agentic, false],
+      [WorkflowType.agentic, true],
+      [WorkflowType.agent, false],
+      [WorkflowType.agent, true],
+    ] as const)('creates selected-project %s workflows with customCode=%s', async (workflowType, customCode) => {
+      const options = { ...makeOptions({ logicApp: true, customCode }), workflowType };
+      await createLogicAppWorkspace(mockContext, options, false);
+      const workflow = await fse.readJson(
+        path.join(getWorkspaceRootFolder(options.workspaceName), 'Orders', 'ReceiveOrder', 'workflow.json')
+      );
+      expect(workflow.kind).toBe(workflowType === WorkflowType.agent ? 'Agent' : 'Stateful');
+      expect(workflow.definition.actions.Default_Agent.type).toBe('Agent');
+      expect(workflow.definition.triggers).not.toHaveProperty('When_a_HTTP_request_is_received');
+      if (workflowType === WorkflowType.agent) {
+        expect(workflow.definition.triggers.When_a_new_chat_session_starts).toMatchObject({ type: 'Request', kind: 'Agent' });
+        expect(workflow.definition.actions.Default_Agent.runAfter.When_a_new_chat_session_starts).toEqual(['Succeeded']);
+      } else {
+        expect(workflow.definition.triggers).toEqual({});
+      }
+    });
+
+    it.each([TargetFramework.NetFx, TargetFramework.Net8, TargetFramework.Net10])(
+      'preserves custom-code runtime configuration for %s with separate folder names',
+      async (targetFramework) => {
+        const options = {
+          ...makeOptions({ logicApp: true, customCode: true }),
+          logicAppFolderName: 'app-src',
+          functionFolderName: 'functions-src',
+          targetFramework,
+        };
+        await createLogicAppWorkspace(mockContext, options, false);
+        const root = getWorkspaceRootFolder(options.workspaceName);
+        const settings = await fse.readJson(path.join(root, 'app-src', 'local.settings.json'));
+        expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(
+          targetFramework === TargetFramework.NetFx ? undefined : targetFramework
+        );
+        const csproj = await fse.readFile(path.join(root, 'functions-src', 'CalculateOrder.csproj'), 'utf8');
+        expect(csproj).toContain(
+          targetFramework === TargetFramework.NetFx ? '<LogicAppFolder>app-src</LogicAppFolder>' : '\\..\\app-src</LogicAppFolderToPublish>'
+        );
+        expect(csproj).not.toContain('\\..\\Orders');
+      }
+    );
+
+    it.each([false, true])('creates Rules Engine independently: logicApp=%s', async (logicApp) => {
+      const options = {
+        ...makeOptions({ logicApp, customCode: true }),
+        customCodeType: ProjectType.rulesEngine,
+        targetFramework: TargetFramework.NetFx,
+      };
+      await createLogicAppWorkspace(mockContext, options, false);
+      const root = getWorkspaceRootFolder(options.workspaceName);
+      const csproj = await fse.readFile(path.join(root, 'custom-code', 'CalculateOrder.csproj'), 'utf8');
+      expect(csproj).toContain('Microsoft.Azure.Workflows.RulesEngine');
+      expect(csproj).toContain(`<LogicAppFolder>${logicApp ? 'Orders' : 'custom-code'}</LogicAppFolder>`);
+      expect(await fse.pathExists(path.join(root, 'custom-code', 'ContosoPurchase.cs'))).toBe(true);
+      expect(await fse.pathExists(path.join(root, 'Orders', 'Artifacts', 'Rules', 'SampleRuleSet.xml'))).toBe(logicApp);
+      expect(await fse.pathExists(path.join(root, 'Orders'))).toBe(logicApp);
+    });
+
+    it('does not overwrite an existing workspace or its files', async () => {
+      const options = makeOptions({ logicApp: true, customCode: true });
+      const root = getWorkspaceRootFolder(options.workspaceName);
+      await fse.ensureDir(root);
+      await fse.writeFile(path.join(root, 'keep.txt'), 'unchanged');
+      await expect(createLogicAppWorkspace(mockContext, options, false)).rejects.toThrow('already exists');
+      expect(await fse.readdir(root)).toEqual(['keep.txt']);
+      expect(await fse.readFile(path.join(root, 'keep.txt'), 'utf8')).toBe('unchanged');
+    });
+
+    it('removes a partially generated workspace and permits the same payload to retry', async () => {
+      const options = makeOptions({ logicApp: true, customCode: true });
+      const root = getWorkspaceRootFolder(options.workspaceName);
+      const sibling = path.join(tempDir, 'existing-sibling');
+      await fse.outputFile(path.join(sibling, 'keep.txt'), 'unchanged');
+      const ensureDir = fse.ensureDir;
+      const failure = new Error('injected directory failure');
+      const ensureDirSpy = vi.spyOn(fse, 'ensureDir').mockImplementation(async (directory) => {
+        if (directory === path.join(root, 'Orders', 'ReceiveOrder')) {
+          expect(await fse.pathExists(getWorkspaceFilePath(options.workspaceName))).toBe(true);
+          throw failure;
+        }
+        return ensureDir(directory);
+      });
+      await expect(createLogicAppWorkspace(mockContext, options, false)).rejects.toBe(failure);
+      expect(await fse.pathExists(root)).toBe(false);
+      expect(await fse.readFile(path.join(sibling, 'keep.txt'), 'utf8')).toBe('unchanged');
+      ensureDirSpy.mockRestore();
+
+      await createLogicAppWorkspace(mockContext, options, false);
+      expect((await fse.readJson(getWorkspaceFilePath(options.workspaceName))).folders).toHaveLength(2);
+      expect(await fse.pathExists(path.join(root, 'custom-code', 'CalculateOrder.csproj'))).toBe(true);
+    });
+
+    it('cleans up a failed manifest write and permits retry', async () => {
+      const options = makeOptions({ logicApp: true, customCode: false });
+      const root = getWorkspaceRootFolder(options.workspaceName);
+      const failure = new Error('injected partial manifest write');
+      const writeJsonSpy = vi.spyOn(fse, 'writeJson').mockImplementationOnce(async (file) => {
+        await fse.writeFile(file, '{');
+        throw failure;
+      });
+      await expect(createWorkspaceFiles(options)).rejects.toBe(failure);
+      expect(await fse.pathExists(root)).toBe(false);
+      writeJsonSpy.mockRestore();
+      await createLogicAppWorkspace(mockContext, options, false);
+      expect((await fse.readJson(getWorkspaceFilePath(options.workspaceName))).folders).toHaveLength(1);
+    });
+
+    it('does not remove or overwrite a destination created after preflight', async () => {
+      const options = makeOptions({ logicApp: true, customCode: false });
+      const root = getWorkspaceRootFolder(options.workspaceName);
+      const mkdir = fse.mkdir;
+      vi.spyOn(fse, 'mkdir').mockImplementationOnce(async (directory) => {
+        await mkdir(directory);
+        await fse.writeFile(path.join(root, 'keep.txt'), 'created by another attempt');
+        return mkdir(directory);
+      });
+      await expect(createLogicAppWorkspace(mockContext, options, false)).rejects.toMatchObject({ code: 'EEXIST' });
+      expect(await fse.readdir(root)).toEqual(['keep.txt']);
+      expect(await fse.readFile(path.join(root, 'keep.txt'), 'utf8')).toBe('created by another attempt');
+    });
+
+    it.each([new Error('injected openFolder failure'), Object.assign(new Error('Canceled'), { name: 'CanceledError' })])(
+      'preserves a generated workspace when opening rejects: %s',
+      async (failure) => {
+        const options = {
+          ...makeOptions({ logicApp: true, customCode: false }),
+          openBehavior: OpenBehavior.openInNewWindow,
+        };
+        vi.mocked(vscode.commands.executeCommand).mockRejectedValueOnce(failure);
+
+        await expect(createLogicAppWorkspace(mockContext, options, false)).rejects.toBe(failure);
+
+        expect((await fse.readJson(getWorkspaceFilePath(options.workspaceName))).folders).toEqual([{ name: 'Orders', path: './Orders' }]);
+        expect(
+          await fse.pathExists(path.join(getWorkspaceRootFolder(options.workspaceName), 'Orders', 'ReceiveOrder', 'workflow.json'))
+        ).toBe(true);
+      }
+    );
+
+    it.each([
+      [undefined, true],
+      [OpenBehavior.openInNewWindow, true],
+      [OpenBehavior.openInCurrentWindow, false],
+    ])('opens the generated workspace after creation: openBehavior=%s', async (openBehavior, forceNewWindow) => {
+      const options = { ...makeOptions({ logicApp: true, customCode: false }), openBehavior };
+
+      await createLogicAppWorkspace(mockContext, options, false);
+
+      expect(vscode.commands.executeCommand).toHaveBeenCalledExactlyOnceWith(
+        'vscode.openFolder',
+        expect.objectContaining({ fsPath: getWorkspaceFilePath(options.workspaceName) }),
+        forceNewWindow
+      );
+      expect(vscode.extensions.getExtension).not.toHaveBeenCalled();
+    });
+
+    it('does not look up other extensions for a Logic App-only workspace', async () => {
+      vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
+      const options = makeOptions({ logicApp: true, customCode: false });
+      await createLogicAppWorkspace(mockContext, options, false);
+      expect(vscode.extensions.getExtension).not.toHaveBeenCalled();
+      expect(await fse.pathExists(getWorkspaceFilePath(options.workspaceName))).toBe(true);
+    });
+
+    it('ignores stale unselected project inputs', async () => {
+      const options = {
+        ...makeOptions({ logicApp: true, customCode: false }),
+        functionFolderName: '..',
+        functionName: 'class',
+        customCodeType: 'old-type',
+      };
+      await createLogicAppWorkspace(mockContext, options, false);
+      expect((await fse.readJson(getWorkspaceFilePath(options.workspaceName))).folders).toEqual([{ name: 'Orders', path: './Orders' }]);
+    });
+
+    it.each([
+      [WorkflowType.statefulCodeful, ['CreateStatefulWorkflow("ReceiveOrder", workflow)', 'WorkflowActions.BuiltIn.Response(']],
+      [WorkflowType.statelessCodeful, ['CreateStatelessWorkflow("ReceiveOrder", workflow)']],
+      [WorkflowType.agenticCodeful, ['CreateHttpTrigger()', 'WorkflowActions.BuiltIn.Agent(']],
+      [WorkflowType.agentCodeful, ['CreateAgentWorkflow("ReceiveOrder", workflow)', 'CreateConversationalAgentTrigger()']],
+    ])('scaffolds the %s template in its own Codeful project', async (workflowType, markers) => {
+      vi.mocked(binariesExistSync).mockReturnValue(true);
+      const options = {
+        ...makeOptions({ logicApp: true, customCode: false }),
+        logicAppType: ProjectType.codeful,
+        workflowType,
+        logicAppFolderName: 'codeful-src',
+        targetFramework: TargetFramework.NetFx,
+      };
+      await createLogicAppWorkspace(mockContext, options, false);
+      const appRoot = path.join(getWorkspaceRootFolder(options.workspaceName), 'codeful-src');
+      const tasks = await fse.readJson(path.join(appRoot, '.vscode', 'tasks.json'));
+      expect(tasks.tasks.find((task: { label: string }) => task.label === 'func: host start')).toMatchObject({
+        dependsOn: 'build',
+        options: { cwd: `\${workspaceFolder}/bin/Debug/${TargetFramework.Net10}` },
+      });
+      expect(JSON.stringify(tasks)).not.toContain('net472');
+      const workflow = await fse.readFile(path.join(appRoot, 'ReceiveOrder.cs'), 'utf8');
+      expect(workflow).toContain('namespace Orders');
+      expect(workflow).toContain('public class ReceiveOrder : IWorkflowProvider');
+      for (const marker of markers) {
+        expect(workflow).toContain(marker);
+      }
+      const csproj = await fse.readFile(path.join(appRoot, 'Orders.csproj'), 'utf8');
+      expect(csproj).toContain('<TargetFramework>net10.0</TargetFramework>');
+      expect(csproj).toContain(`<PackageReference Include="Microsoft.Azure.Workflows.Sdk" Version="${CodefulSdkVersion.WorkflowsSDK}"/>`);
+      expect(csproj).not.toContain('<%= codefulSdkPackageVersion %>');
+      const settings = await fse.readJson(path.join(appRoot, 'local.settings.json'));
+      expect(settings.Values.LOGIC_APPS_CUSTOMCODE_DOTNETVERSION).toBe(TargetFramework.Net10);
+      expect(await fse.pathExists(path.join(appRoot, 'Program.cs'))).toBe(true);
+      expect(await fse.pathExists(path.join(appRoot, 'nuget.config'))).toBe(false);
+      expect(await fse.pathExists(path.join(appRoot, 'ReceiveOrder', 'workflow.json'))).toBe(false);
     });
   });
 
@@ -399,10 +863,6 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       [ProjectType.codeful, 'net10.0', WorkflowType.statefulCodeful, 'net10.0'],
       [ProjectType.codeful, undefined, WorkflowType.statefulCodeful, 'net10.0'],
     ])('scaffolds type=%s framework=%s workflow=%s with version=%s', async (logicAppType, targetFramework, workflowType, version) => {
-      vi.mocked(vscode.workspace.getConfiguration).mockReturnValue({
-        get: vi.fn(),
-        inspect: vi.fn().mockReturnValue({ globalValue: tempDir }),
-      } as any);
       const options = {
         workspaceProjectPath: { fsPath: tempDir } as vscode.Uri,
         workspaceName: 'SettingsWorkspace',

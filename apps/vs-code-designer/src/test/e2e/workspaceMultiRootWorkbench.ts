@@ -145,6 +145,23 @@ export function readWorkbench(cdp: CdpEvaluator): Promise<WorkbenchState> {
 
 export type FolderMenuCheckpoint = 'root-selected' | 'menu-open' | 'menu-invoked' | 'menu-failure';
 
+async function openContextSubmenu(cdp: CdpEvaluator, label: string, childLabel: string, deadline: number): Promise<void> {
+  const parent = await poll(
+    () => readContextMenuState(cdp, label),
+    (state) => !!state.point,
+    deadline,
+    { operation: 'context-submenu-parent-ready' }
+  );
+  assert.ok(parent.point);
+  await clickPoint(cdp, parent.point);
+  await poll(
+    () => readContextMenuState(cdp, childLabel),
+    (state) => state.menuCount > 1 && !!state.point,
+    deadline,
+    { operation: 'context-submenu-child-ready' }
+  );
+}
+
 export async function folderCreateNewProject(
   cdp: CdpEvaluator,
   folder: string,
@@ -239,12 +256,13 @@ export async function folderCreateNewProject(
     // the anchor. This is native UI input, not a command-service substitute.
     await trace.run('explorer-context-menu-dispatch', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
     await poll(
-      () => readContextMenuState(cdp, 'Create new project...'),
+      () => readContextMenuState(cdp, 'Create Project (New)'),
       (value) => value.menuCount > 0,
       Math.min(deadline, Date.now() + 10000)
     );
     await options.checkpoint('menu-open');
-    await clickContextMenuText(cdp, 'Create new project...', deadline);
+    await openContextSubmenu(cdp, 'Create Project (New)', 'Open wizard', deadline);
+    await clickContextMenuText(cdp, 'Open wizard', deadline);
     await options.checkpoint('menu-invoked');
     menuSpan.end();
   } catch (error) {
@@ -255,7 +273,7 @@ export async function folderCreateNewProject(
       console.error(
         `[multi-root-folder-menu] ${JSON.stringify({
           root: diagnosticState(await rootState()),
-          menu: diagnosticState(await readContextMenuState(cdp, 'Create new project...')),
+          menu: diagnosticState(await readContextMenuState(cdp, 'Open wizard')),
         })}`
       );
     } catch (diagnosticError) {

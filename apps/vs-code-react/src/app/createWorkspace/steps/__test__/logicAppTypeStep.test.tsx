@@ -5,7 +5,8 @@ import { Provider } from 'react-redux';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { createWorkspaceSlice, type CreateWorkspaceState } from '../../../../state/createWorkspaceSlice';
-import { LogicAppTypeStep, translateWorkflowType } from '../logicAppTypeStep';
+import { LogicAppTypeStep } from '../logicAppTypeStep';
+import { translateWorkflowType } from '../../utils/workflowType';
 
 vi.mock('../../createWorkspaceStyles', () => ({
   useCreateWorkspaceStyles: () =>

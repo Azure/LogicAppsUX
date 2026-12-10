@@ -605,7 +605,7 @@ async function clickEnabledButtonByText(driver: WebDriver, buttonTexts: string[]
 async function fillCreateWorkflowWebview(driver: WebDriver, newWorkflowName: string, expectedProjectName?: string): Promise<boolean> {
   let webview: WebView | undefined;
   try {
-    webview = await switchToWebviewFrame(driver);
+    webview = await switchToWebviewFrame(driver, 'workflow');
     console.log('[multiDesigner] Create workflow webview opened');
 
     // Verify the Project dropdown is visible and has the expected project pre-selected

@@ -61,6 +61,7 @@ export const ExtensionCommand = {
   insert_connection: 'insert-connection',
   pickProcess: 'pickProcess',
   createWorkspace: 'createWorkspace',
+  addProject: 'addProject',
   createWorkflow: 'createWorkflow',
   update_workspace_path: 'update-workspace-path',
   validatePath: 'validatePath',
