@@ -13,7 +13,7 @@ export const FeaturedConnectors = () => {
   const intl = useIntl();
   const texts = {
     LOADING: intl.formatMessage({
-      defaultMessage: 'Loading connectors ...',
+      defaultMessage: 'Loading connectors...',
       id: 'UuQh+g',
       description: 'Loading text',
     }),
