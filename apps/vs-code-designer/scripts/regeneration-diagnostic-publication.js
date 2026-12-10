@@ -35,6 +35,7 @@ const warningKinds = new Set(['initialization', 'outdated', 'overwrite']);
 const warningResults = new Set(['yes', 'dont-warn-again', 'undefined', 'other']);
 const ensureVSCodeFilesOrigins = new Set(['activation-initial', 'workspace-change', 'catch-up', 'explicit-consistency-command']);
 const diagnosticErrorKinds = new Set(['user-cancelled', 'error', 'non-error']);
+const regenerationPhaseDurationsMs = new Set([120000, 152000]);
 const productCollectionReasons = new Set([
   'invalid-host-binding',
   'unsafe-owned-root',
@@ -802,7 +803,7 @@ function projectDetectorEvent(value, binding) {
     if (
       !isTimestamp(value.phaseStartedAtUtc) ||
       !isTimestamp(value.acceptanceDeadlineUtc) ||
-      Date.parse(value.acceptanceDeadlineUtc) - Date.parse(value.phaseStartedAtUtc) !== 120000 ||
+      !regenerationPhaseDurationsMs.has(Date.parse(value.acceptanceDeadlineUtc) - Date.parse(value.phaseStartedAtUtc)) ||
       Date.parse(value.timestampUtc) < Date.parse(value.phaseStartedAtUtc)
     ) {
       return undefined;
@@ -906,7 +907,7 @@ function projectDetectorSummary(value, binding) {
     !isTimestamp(value.acceptanceDeadlineUtc) ||
     !isTimestamp(value.acceptanceCutoffUtc) ||
     !isTimestamp(value.decisionAtUtc) ||
-    Date.parse(value.acceptanceDeadlineUtc) - Date.parse(value.phaseStartedAtUtc) !== 120000 ||
+    !regenerationPhaseDurationsMs.has(Date.parse(value.acceptanceDeadlineUtc) - Date.parse(value.phaseStartedAtUtc)) ||
     Date.parse(value.decisionAtUtc) < Date.parse(value.phaseStartedAtUtc) ||
     Date.parse(value.acceptanceCutoffUtc) !== Math.min(Date.parse(value.acceptanceDeadlineUtc), Date.parse(value.decisionAtUtc)) ||
     !isObject(value.detector) ||

@@ -53,6 +53,8 @@ import {
   regenerationCases,
   regenerationDeadline,
   regenerationPhaseIds,
+  regenerationPostAdmissionSetupTimeoutMs,
+  regenerationPromptInteractionTimeoutMs,
   remainingRegenerationBudget,
   selectRegenerationOverwriteYes,
   selectRegenerationYes,
@@ -453,7 +455,8 @@ async function runFreshRegenerationHost(
     admittedDocument?: CdpMainDocumentIdentity
   ) => Promise<void>
 ): Promise<void> {
-  const phase = regenerationDeadline(phaseName);
+  const requiresPromptInteraction = regenerationCases.some((entry) => entry.name === phaseName && entry.interaction === 'prompted');
+  const phase = regenerationDeadline(phaseName, Date.now(), requiresPromptInteraction);
   setOperationDiagnosticScope({ suite: 'workspaceArtifactRegeneration', phase: phaseName });
   const host: RegenerationHostPhase = { phase: phaseName, close: null, observationPassed: false, errors: [] };
   result.hosts.push(host);
@@ -489,7 +492,9 @@ async function runFreshRegenerationHost(
         phase.deadline,
         { workspaceFilePath: handoff.workspace.workspaceFilePath, rootPaths: [handoff.workspace.appDir] },
         handoff.workspace.appDir,
-        pinnedPaths
+        pinnedPaths,
+        undefined,
+        phase.startedAt
       )
     : undefined;
   diagnostics?.boundary('phase-start');
@@ -621,6 +626,15 @@ async function runFreshRegenerationHostCore(
   }
   const profileSettingsPath = writeRegenerationRuntimeProfile(profile, handoff.runtimeSettings, context);
   remainingRegenerationBudget(phase);
+  const requiresPromptInteraction = regenerationCases.some((entry) => entry.name === phaseName && entry.interaction === 'prompted');
+  const admissionDeadline = requiresPromptInteraction
+    ? phase.deadline - regenerationPromptInteractionTimeoutMs - regenerationPostAdmissionSetupTimeoutMs
+    : phase.deadline;
+  const remainingAdmissionBudget = (): number => {
+    const remaining = admissionDeadline - Date.now();
+    assert.ok(remaining > 0, `Regeneration ${phase.phase} host admission deadline expired`);
+    return remaining;
+  };
   const previousPort = process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT;
   const trace = createDiagnosticProducer({
     producer: 'regeneration-owned-observer',
@@ -708,15 +722,15 @@ async function runFreshRegenerationHostCore(
   let observationSettled = false;
   try {
     diagnostics?.boundary('attach-start');
-    const cdpPort = await waitForDevToolsActivePort(profile, phase.deadline);
+    const cdpPort = await waitForDevToolsActivePort(profile, admissionDeadline);
     process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT = String(cdpPort);
     const ownedWorkbench = await connectToOwnedRegularWorkbench({
       expectation: {
         workspaceFilePath: handoff.workspace.workspaceFilePath,
         rootPaths: [handoff.workspace.appDir],
       },
-      deadline: phase.deadline,
-      connectionTimeoutMs: Math.min(15000, remainingRegenerationBudget(phase)),
+      deadline: admissionDeadline,
+      connectionTimeoutMs: Math.min(15000, remainingAdmissionBudget()),
       activate: false,
       onConnection: diagnostics ? (connection) => diagnostics.onConnection(connection) : undefined,
     });
@@ -724,9 +738,7 @@ async function runFreshRegenerationHostCore(
     admittedTimeOrigin = ownedWorkbench.state.timeOrigin;
     admittedContextGeneration = cdp.contextGeneration;
     admittedTargetId = cdp.targetId;
-    const requiresRetainedActivationAuthority = regenerationCases.some(
-      (entry) => entry.name === phaseName && entry.interaction === 'prompted'
-    );
+    const requiresRetainedActivationAuthority = requiresPromptInteraction;
     if (diagnostics || requiresRetainedActivationAuthority) {
       const admissionConnection = cdp;
       const admissionGeneration = admittedContextGeneration;
@@ -747,6 +759,12 @@ async function runFreshRegenerationHostCore(
     diagnostics?.start(cdp, admittedTimeOrigin);
     assertRegenerationRuntimeProfile(profileSettingsPath, handoff.runtimeSettings);
     const admittedDocument = await admittedDocumentPromise;
+    if (requiresPromptInteraction) {
+      assert.ok(
+        remainingRegenerationBudget(phase) >= regenerationPromptInteractionTimeoutMs,
+        `Regeneration ${phase.phase} completed post-admission setup without the required prompt interaction window`
+      );
+    }
     const observation = observe(cdp, phase, diagnostics, admittedDocument).finally(() => {
       observationSettled = true;
     });

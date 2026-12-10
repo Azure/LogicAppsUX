@@ -1524,6 +1524,7 @@ export class RegenerationObservation {
   private ownershipProvedAt: number | undefined;
   private ownershipGeneration: number | undefined;
   private attachAt: number | undefined;
+  private readonly startedAt: number;
   constructor(
     private readonly root: string,
     private readonly phase: string,
@@ -1532,8 +1533,10 @@ export class RegenerationObservation {
     private readonly expectation: RegularWorkbenchOwnershipExpectation,
     private readonly appDir: string,
     private readonly pinnedPaths?: readonly PhysicalPathIdentity[],
-    private sampler: RegenerationWorkbenchSampler = samplePhysicalRegenerationWorkbench
+    private sampler: RegenerationWorkbenchSampler = samplePhysicalRegenerationWorkbench,
+    startedAt = deadline - regenerationTimeoutMs
   ) {
+    this.startedAt = startedAt;
     const initial: CaptureStatus = {
       status: 'unavailable',
       reason: 'not-attempted',
@@ -1578,7 +1581,7 @@ export class RegenerationObservation {
       event,
       event === 'phase-start'
         ? {
-            phaseStartedAtUtc: new Date(this.deadline - regenerationTimeoutMs).toISOString(),
+            phaseStartedAtUtc: new Date(this.startedAt).toISOString(),
             acceptanceDeadlineUtc: new Date(this.deadline).toISOString(),
           }
         : {}
@@ -1926,7 +1929,7 @@ export class RegenerationObservation {
       suiteId: 'workspaceArtifactRegeneration',
       invocation: this.invocation,
       phase: this.phase,
-      phaseStartedAtUtc: new Date(this.deadline - regenerationTimeoutMs).toISOString(),
+      phaseStartedAtUtc: new Date(this.startedAt).toISOString(),
       acceptanceDeadlineUtc: new Date(this.deadline).toISOString(),
       acceptanceCutoffUtc: new Date(Math.min(this.deadline, decisionAt)).toISOString(),
       decisionAtUtc: new Date(decisionAt).toISOString(),

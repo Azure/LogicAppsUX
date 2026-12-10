@@ -93,11 +93,16 @@ export interface RegenerationDeadline {
   deadline: number;
 }
 
-export const regenerationTimeoutMs = 120000;
 export const retainedFallbackForegroundObservationMs = 15000;
+export const regenerationHostAdmissionTimeoutMs = 120000;
+export const regenerationPostAdmissionSetupTimeoutMs = 2000;
+export const regenerationPromptInteractionTimeoutMs = 30000;
+export const regenerationTimeoutMs = regenerationHostAdmissionTimeoutMs;
+export const regenerationPromptTimeoutMs =
+  regenerationHostAdmissionTimeoutMs + regenerationPostAdmissionSetupTimeoutMs + regenerationPromptInteractionTimeoutMs;
 
-export function regenerationDeadline(phase: string, now = Date.now()): RegenerationDeadline {
-  return { phase, startedAt: now, deadline: now + regenerationTimeoutMs };
+export function regenerationDeadline(phase: string, now = Date.now(), promptInteraction = false): RegenerationDeadline {
+  return { phase, startedAt: now, deadline: now + (promptInteraction ? regenerationPromptTimeoutMs : regenerationTimeoutMs) };
 }
 
 export function remainingRegenerationBudget(phase: RegenerationDeadline, now = Date.now()): number {

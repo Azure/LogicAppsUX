@@ -22,6 +22,9 @@ import {
   regenerationDeadline,
   regenerationPhaseIds,
   regenerationOverwriteMessage,
+  regenerationPromptInteractionTimeoutMs,
+  regenerationPromptTimeoutMs,
+  regenerationTimeoutMs,
   retainedFallbackForegroundObservationMs,
   remainingRegenerationBudget,
   requireRegenerationYes,
@@ -265,6 +268,31 @@ async function main(): Promise<void> {
     assert.deepStrictEqual(retainedClicks, [{ x: 30, y: 40 }], 'The fallback owns initialization Yes and leaves overwrite Yes unchanged');
     assert.strictEqual(retainedFallbackForegroundObservationMs, 15000);
 
+    const lateAdmissionClock = fakeClock();
+    lateAdmissionClock.advance(regenerationPromptTimeoutMs - regenerationPromptInteractionTimeoutMs);
+    let lateAdmissionActivated = false;
+    assert.deepStrictEqual(
+      await confirmRegenerationPromptSequence({
+        ...sequenceOptions,
+        clock: lateAdmissionClock,
+        phase: regenerationDeadline('late-admission-retained-fallback', 0, true),
+        read: async () => ({
+          ready: true,
+          timeOrigin: 1,
+          containers: lateAdmissionActivated ? [overwrite] : [],
+        }),
+        activateRetained: async () => {
+          lateAdmissionActivated = true;
+          return true;
+        },
+        assertBeforeOverwrite: () => undefined,
+        click: async () => undefined,
+      }),
+      { initializationYesCount: 1, overwriteYesCount: 1 }
+    );
+    assert.strictEqual(lateAdmissionActivated, true, 'The reserved interaction window must reach retained fallback after late admission');
+    assert.ok(lateAdmissionClock.now() < regenerationPromptTimeoutMs, 'Retained activation must occur before the immutable phase deadline');
+
     const identityUnavailableClock = fakeClock();
     const identityUnavailableClicks: Array<{ x: number; y: number }> = [];
     let identityUnavailableFallbackCalls = 0;
@@ -352,13 +380,13 @@ async function main(): Promise<void> {
         phase: regenerationDeadline('retained-expiry', 0),
         read: async () => ({ ready: true, timeOrigin: 1, containers: [] }),
         activateRetained: async () => {
-          retainedExpiryClock.advance(120000 - retainedExpiryClock.now());
+          retainedExpiryClock.advance(regenerationTimeoutMs - retainedExpiryClock.now());
           return true;
         },
       }),
       /deadline expired/
     );
-    assert.strictEqual(retainedExpiryClock.now(), 120000, 'Fallback cannot reset or extend the original phase deadline');
+    assert.strictEqual(retainedExpiryClock.now(), regenerationTimeoutMs, 'Fallback cannot reset or extend the original phase deadline');
     checks++;
 
     const rerenderClock = fakeClock();
@@ -442,7 +470,7 @@ async function main(): Promise<void> {
             if (kind === 'overwrite') {
               overwriteCaptured = true;
               if (failure === 'capture-expiry') {
-                failureClock.advance(120000);
+                failureClock.advance(regenerationTimeoutMs);
               }
             }
           },
@@ -784,9 +812,9 @@ async function main(): Promise<void> {
     checks++;
 
     const phase = regenerationDeadline('unit', 100);
-    assert.strictEqual(phase.deadline, 120100);
-    assert.strictEqual(remainingRegenerationBudget(phase, 120099), 1);
-    assert.throws(() => remainingRegenerationBudget(phase, 120100), /cannot be reset/);
+    assert.strictEqual(phase.deadline, regenerationTimeoutMs + 100);
+    assert.strictEqual(remainingRegenerationBudget(phase, regenerationTimeoutMs + 99), 1);
+    assert.throws(() => remainingRegenerationBudget(phase, regenerationTimeoutMs + 100), /cannot be reset/);
     checks++;
 
     assert.deepStrictEqual(selectRegenerationYes([prompt], appDir).point, { x: 10, y: 20 });
@@ -835,7 +863,7 @@ async function main(): Promise<void> {
         ),
         expected
       );
-      assert.strictEqual(clock.now(), 120000, 'Silent healing must not create a fresh deadline or fake Yes');
+      assert.strictEqual(clock.now(), regenerationTimeoutMs, 'Silent healing must not create a fresh deadline or fake Yes');
       checks++;
     }
     const clock = fakeClock();
@@ -885,7 +913,7 @@ async function main(): Promise<void> {
       ),
       /enabled, unobstructed Yes/
     );
-    assert.strictEqual(disabledClock.now(), 120000, 'A temporarily covered prompt must retain the original deadline');
+    assert.strictEqual(disabledClock.now(), regenerationTimeoutMs, 'A temporarily covered prompt must retain the original deadline');
     await assert.rejects(
       requireRegenerationYes(
         async () => {
@@ -902,7 +930,7 @@ async function main(): Promise<void> {
     await assert.rejects(
       requireRegenerationYes(
         async () => {
-          expiredClock.advance(120000);
+          expiredClock.advance(regenerationTimeoutMs);
           return observed;
         },
         appDir,
@@ -1374,10 +1402,11 @@ async function main(): Promise<void> {
       'utf8'
     );
     const spawnIndex = nativeHostSource.indexOf('const child = spawn(');
-    const discoverPortIndex = nativeHostSource.indexOf('const cdpPort = await waitForDevToolsActivePort(profile, phase.deadline)');
+    const discoverPortIndex = nativeHostSource.indexOf('const cdpPort = await waitForDevToolsActivePort(profile, admissionDeadline)');
     assert.ok(
       spawnIndex >= 0 &&
         discoverPortIndex > spawnIndex &&
+        nativeHostSource.includes('? phase.deadline - regenerationPromptInteractionTimeoutMs - regenerationPostAdmissionSetupTimeoutMs') &&
         nativeHostSource.includes("'--remote-debugging-port=0'") &&
         nativeHostSource.includes('process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT = String(cdpPort)'),
       'Every regeneration host must discover the exact launched profile CDP port without a released-port collision window'
