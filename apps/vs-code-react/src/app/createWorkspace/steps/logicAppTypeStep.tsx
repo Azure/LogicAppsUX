@@ -183,9 +183,9 @@ export const LogicAppTypeStep: React.FC = () => {
         <div>
           <RadioGroup value={logicAppType} onChange={handleLogicAppTypeChange} className={styles.radioGroup}>
             <div className={styles.radioOption}>
-              <Radio value={ProjectType.logicApp} label={intlText.LOGIC_APP_STANDARD} />
+              <Radio value={ProjectType.logicApp} label={intlText.LOGIC_APP_CODELESS} />
               <Text size={200} style={{ marginLeft: '24px', color: 'var(--colorNeutralForeground2)' }}>
-                {intlText.LOGIC_APP_STANDARD_DESCRIPTION}
+                {intlText.LOGIC_APP_CODELESS_DESCRIPTION}
               </Text>
             </div>
             <div className={styles.radioOption}>

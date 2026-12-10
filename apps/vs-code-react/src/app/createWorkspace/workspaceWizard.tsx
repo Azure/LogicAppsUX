@@ -54,8 +54,7 @@ export const WorkspaceWizard = () => {
   const createCommand = currentWorkspace ? ExtensionCommand.addProject : ExtensionCommand.createWorkspace;
   const projectCreationMode = state.projectCreationMode;
   const [selected, setSelected] = useState({
-    logicApp:
-      !projectCreationMode || projectCreationMode === 'logicApp' || (projectCreationMode === 'customCode' && !state.hasExistingLogicApp),
+    logicApp: !projectCreationMode || projectCreationMode === 'logicApp' || projectCreationMode === 'customCode',
     customCode: projectCreationMode === 'customCode',
     dataMap: projectCreationMode === 'dataMap',
   });
@@ -63,11 +62,13 @@ export const WorkspaceWizard = () => {
   const [openNewWindow, setOpenNewWindow] = useState(true);
   const [touched, setTouched] = useState<string[]>([]);
   const targetFrameworkHintId = useId();
+  const codefulHintId = useId();
   const submitted = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
+  const codefulDisabled = selected.customCode || selected.dataMap;
   const [form, setForm] = useState<ProjectForm>(() => {
-    const logicAppType = !selected.customCode && state.logicAppType === ProjectType.codeful ? ProjectType.codeful : ProjectType.logicApp;
+    const logicAppType = !codefulDisabled && state.logicAppType === ProjectType.codeful ? ProjectType.codeful : ProjectType.logicApp;
     const workflowType = Object.values(WorkflowType).find((type) => type === state.workflowType) ?? WorkflowType.stateful;
     return {
       logicAppType,
@@ -503,10 +504,10 @@ export const WorkspaceWizard = () => {
                           const next = {
                             ...selected,
                             [key]: checked,
-                            ...(!state.hasExistingLogicApp && key === 'customCode' && checked ? { logicApp: true } : {}),
-                            ...(!state.hasExistingLogicApp && key === 'logicApp' && !checked ? { customCode: false } : {}),
+                            ...(key === 'customCode' && checked ? { logicApp: true } : {}),
+                            ...(key === 'logicApp' && !checked ? { customCode: false } : {}),
                           };
-                          if (next.logicApp && next.customCode && form.logicAppType === ProjectType.codeful) {
+                          if (next.logicApp && (next.customCode || next.dataMap) && form.logicAppType === ProjectType.codeful) {
                             changeLogicAppType(ProjectType.logicApp);
                           }
                           setSelected(next);
@@ -526,7 +527,7 @@ export const WorkspaceWizard = () => {
                 )}
               </>
             )}
-            {!projectCreationMode && (selected.customCode ? notice(text.CODEFUL_LIMIT) : !currentWorkspace && notice(text.PROJECTS_INFO))}
+            {!projectCreationMode && (codefulDisabled ? notice(text.CODEFUL_LIMIT) : !currentWorkspace && notice(text.PROJECTS_INFO))}
             {!currentWorkspace && parentPath && workspaceName && !workspaceNameError && !workspaceValid && notice(text.CHECKING)}
             {!currentWorkspace && (
               <div className={`${styles.wizardPath} ${styles.wizardMuted}`}>
@@ -545,28 +546,37 @@ export const WorkspaceWizard = () => {
                     <div role="radiogroup" aria-label={text.LOGIC_APP_PROJECT} className={styles.wizardChoices}>
                       {(
                         [
-                          { value: ProjectType.logicApp, label: text.STANDARD, description: text.STANDARD_DESCRIPTION },
+                          { value: ProjectType.logicApp, label: text.CODELESS, description: text.CODELESS_DESCRIPTION },
                           { value: ProjectType.codeful, label: text.CODEFUL, description: text.CODEFUL_DESCRIPTION },
                         ] as const
-                      ).map((option) => (
-                        <label key={option.value}>
-                          <input
-                            type="radio"
-                            name="logicAppType"
-                            value={option.value}
-                            aria-label={option.label}
-                            checked={form.logicAppType === option.value}
-                            disabled={isLoading || (option.value === ProjectType.codeful && selected.customCode)}
-                            onChange={() => changeLogicAppType(option.value)}
-                          />
-                          <span>
-                            <strong>{option.label}</strong>
-                            <small>{option.description}</small>
-                          </span>
-                        </label>
-                      ))}
+                      ).map((option) => {
+                        const showCodefulHint = option.value === ProjectType.codeful && codefulDisabled;
+                        return (
+                          <label key={option.value}>
+                            <input
+                              type="radio"
+                              name="logicAppType"
+                              value={option.value}
+                              aria-label={option.label}
+                              aria-describedby={showCodefulHint ? codefulHintId : undefined}
+                              checked={form.logicAppType === option.value}
+                              disabled={isLoading || showCodefulHint}
+                              onChange={() => changeLogicAppType(option.value)}
+                            />
+                            <span>
+                              <strong>{option.label}</strong>
+                              <small>{option.description}</small>
+                              {showCodefulHint && (
+                                <span id={codefulHintId} className={styles.wizardChoiceHint}>
+                                  <InfoRegular aria-hidden="true" />
+                                  {text.CODEFUL_LIMIT}
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                        );
+                      })}
                     </div>
-                    {(selected.customCode || form.logicAppType === ProjectType.codeful) && notice(text.CODEFUL_LIMIT)}
                     {textField('logicAppName', text.LOGIC_APP_NAME)}
                   </section>
                   <section className={styles.wizardSection}>
@@ -692,7 +702,7 @@ export const WorkspaceWizard = () => {
                         'logicApp',
                         <>
                           <p>
-                            {form.logicAppName}/ · {form.logicAppType === ProjectType.codeful ? text.CODEFUL : text.STANDARD}
+                            {form.logicAppName}/ · {form.logicAppType === ProjectType.codeful ? text.CODEFUL : text.CODELESS}
                           </p>
                           <p className={styles.wizardMuted}>
                             {form.workflowName} · {workflowTypes.find(({ value }) => value === form.workflowType)?.label}

@@ -9,6 +9,7 @@ import { LmlRuntimeClient } from './lmlRuntimeClient';
 import { getLmlSchemaReferences } from './lmlImportPlanner';
 import { prepareLmlRuntimeWorkspace } from './runtimeWorkspace';
 import {
+  type LocalPublishProjectFilter,
   getPublishContext,
   listAzurePublishResources,
   parsePublishTarget,
@@ -113,9 +114,10 @@ export class LmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
   static register(
     context: vscode.ExtensionContext,
     runtimeManager: LmlDesignTimeRuntimeManager,
-    viewType = lmlEditorViewType
+    viewType = lmlEditorViewType,
+    isEligiblePublishProject?: LocalPublishProjectFilter
   ): vscode.Disposable {
-    const provider = new LmlEditorProvider(context, runtimeManager);
+    const provider = new LmlEditorProvider(context, runtimeManager, isEligiblePublishProject);
     return vscode.Disposable.from(
       vscode.window.registerCustomEditorProvider(viewType, provider, {
         webviewOptions: { retainContextWhenHidden: true },
@@ -136,7 +138,8 @@ export class LmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
 
   constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly runtimeManager: Pick<LmlDesignTimeRuntimeManager, 'ensureStarted'>
+    private readonly runtimeManager: Pick<LmlDesignTimeRuntimeManager, 'ensureStarted'>,
+    private readonly isEligiblePublishProject?: LocalPublishProjectFilter
   ) {
     this.changeListener = vscode.workspace.onDidChangeTextDocument((event) => {
       const state = this.editors.get(event.document.uri.toString());
@@ -461,7 +464,7 @@ export class LmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
       case 'getFunctionsManifest':
         return (await this.runtime(state, false)).getFunctionsManifest();
       case 'getPublishContext':
-        return getPublishContext(state.document);
+        return getPublishContext(state.document, this.isEligiblePublishProject);
       case 'selectAzurePublishTarget':
         return selectAzurePublishTarget();
       case 'listAzurePublishResources':
@@ -481,7 +484,7 @@ export class LmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
           schemaFiles.push({ relativePath, data: await fs.readFile(filename) });
         }
         this.revision(state, revision);
-        return publishMapArtifacts(state.document, xslt, target, [], schemaFiles);
+        return publishMapArtifacts(state.document, xslt, target, [], schemaFiles, this.isEligiblePublishProject);
       }
       case 'getSchemaFile': {
         const schemaName = text(params, 'schemaName');

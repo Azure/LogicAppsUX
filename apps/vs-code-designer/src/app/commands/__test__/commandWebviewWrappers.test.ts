@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { ext } from '../../../extensionVariables';
 import { hasCodefulWorkflowSetting } from '../../utils/codeful';
 import { getWorkspaceRoot } from '../../utils/workspace';
-import { getEligibleLogicAppFoldersForCustomCode } from '../../utils/customCodeUtils';
 import { tryGetLogicAppProjectRoot } from '../../utils/verifyIsProject';
 import { cloudToLocal } from '../cloudToLocal/cloudToLocal';
 import { addProjectsToWorkspace, createLogicAppWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
@@ -50,10 +49,6 @@ vi.mock('../../utils/workspace', () => ({
   getWorkspaceRoot: vi.fn(),
 }));
 
-vi.mock('../../utils/customCodeUtils', () => ({
-  getEligibleLogicAppFoldersForCustomCode: vi.fn(),
-}));
-
 vi.mock('../../utils/codeful', () => ({
   hasCodefulWorkflowSetting: vi.fn(),
 }));
@@ -79,7 +74,6 @@ describe('workspace webview command wrappers', () => {
     (getWorkspaceRoot as Mock).mockResolvedValue(workspaceRoot);
     (tryGetLogicAppProjectRoot as Mock).mockResolvedValue(logicAppRoot);
     (hasCodefulWorkflowSetting as Mock).mockResolvedValue(false);
-    (getEligibleLogicAppFoldersForCustomCode as Mock).mockResolvedValue([]);
   });
 
   it('createWorkspace passes workspace config and invokes createLogicAppWorkspace', async () => {
@@ -125,7 +119,6 @@ describe('workspace webview command wrappers', () => {
   it('createProject opens the project webview when a workspace is present', async () => {
     const workspaceFile = { scheme: 'file', fsPath: path.join(workspaceRoot, 'MyWorkspace.code-workspace') };
     (vscode.workspace as any).workspaceFile = workspaceFile;
-    (getEligibleLogicAppFoldersForCustomCode as Mock).mockResolvedValue([logicAppRoot]);
 
     await createProject(context);
 
@@ -139,12 +132,11 @@ describe('workspace webview command wrappers', () => {
     expect(config.extraInitializeData).toMatchObject({
       currentWorkspace: true,
       workspaceRootFolder: workspaceRoot,
-      hasExistingLogicApp: true,
     });
-    const data = { selectedProjects: { logicApp: false, customCode: true } };
+    const data = { selectedProjects: { logicApp: true, customCode: true, dataMap: false } };
     await config.createHandler(data);
 
-    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.any(Object), data, workspaceRoot, workspaceFile, logicAppRoot);
+    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.any(Object), data, workspaceRoot, workspaceFile);
     expect(callWithTelemetryAndErrorHandling).toHaveBeenCalledWith(ExtensionCommand.createLogicApp, expect.any(Function));
   });
 
@@ -157,7 +149,7 @@ describe('workspace webview command wrappers', () => {
     expect(config.extraInitializeData).toMatchObject({ currentWorkspace: true, workspaceRootFolder: workspaceRoot });
     const data = { selectedProjects: { logicApp: true, customCode: false } };
     await config.createHandler(data);
-    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.any(Object), data, workspaceRoot, undefined, undefined);
+    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.any(Object), data, workspaceRoot, undefined);
   });
 
   it('createProject opens the workspace wizard when neither a file nor a folder is open', async () => {

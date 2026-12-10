@@ -2,20 +2,17 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
-import { getEligibleLogicAppFoldersForCustomCode } from '../../../utils/customCodeUtils';
 import { addProjectsToWorkspace } from '../../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
 import { createWorkspaceWebviewCommandHandler } from '../../shared/workspaceWebviewCommandHandler';
 import { createProject } from '../createProject';
 
-vi.mock('../../../utils/customCodeUtils', () => ({ getEligibleLogicAppFoldersForCustomCode: vi.fn() }));
 vi.mock('../../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace', () => ({ addProjectsToWorkspace: vi.fn() }));
 vi.mock('../../shared/workspaceWebviewCommandHandler', () => ({ createWorkspaceWebviewCommandHandler: vi.fn() }));
 vi.mock('../../createWorkspace/createWorkspace', () => ({ createWorkspace: vi.fn(), projectCreationTitles: {} }));
 
 describe('createProject full workspace wizard', () => {
   const root = path.resolve('workspace');
-  const host = path.resolve('existing-host');
-  const data = { selectedProjects: { logicApp: false, customCode: true } };
+  const data = { selectedProjects: { logicApp: true, customCode: true, dataMap: false } };
   const workspaceFile = { ...vscode.Uri.file(path.join(root, 'Test.code-workspace')), scheme: 'file' };
 
   beforeEach(() => {
@@ -38,11 +35,10 @@ describe('createProject full workspace wizard', () => {
       workspaceFile: untitledFile,
       workspaceFolders: [{ uri: { ...vscode.Uri.file(root), scheme: 'file' }, name: 'Original', index: 0 }],
     });
-    vi.mocked(getEligibleLogicAppFoldersForCustomCode).mockResolvedValue([host]);
     const wizard = await openWizard();
     expect(wizard.extraInitializeData).toMatchObject({ workspaceRootFolder: root });
     await wizard.createHandler(data);
-    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.anything(), data, root, untitledFile, host);
+    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.anything(), data, root, untitledFile);
   });
 
   it.each(['file', 'untitled'])('targets the clicked root rather than the defaults in a %s workspace', async (scheme) => {
@@ -56,7 +52,6 @@ describe('createProject full workspace wizard', () => {
         { uri: clicked, name: 'Second', index: 1 },
       ],
     });
-    vi.mocked(getEligibleLogicAppFoldersForCustomCode).mockResolvedValue([host]);
     const defaultWizard = await openWizard();
 
     await createProject({} as IActionContext, undefined, clicked);
@@ -64,7 +59,7 @@ describe('createProject full workspace wizard', () => {
     expect(wizard.extraInitializeData).toMatchObject({ workspaceRootFolder: clicked.fsPath });
     expect(wizard.panelCacheKey).not.toBe(defaultWizard.panelCacheKey);
     await wizard.createHandler(data);
-    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.anything(), data, clicked.fsPath, activeFile, host);
+    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.anything(), data, clicked.fsPath, activeFile);
   });
 
   it('does not fall back to another root when the clicked folder is no longer in the workspace', async () => {
@@ -73,11 +68,13 @@ describe('createProject full workspace wizard', () => {
     expect(createWorkspaceWebviewCommandHandler).not.toHaveBeenCalled();
   });
 
-  it('refuses Custom Code-only submission when no existing host is available', async () => {
-    vi.mocked(getEligibleLogicAppFoldersForCustomCode).mockResolvedValue([]);
-    const wizard = await openWizard();
-    expect(wizard.extraInitializeData).toMatchObject({ hasExistingLogicApp: false });
-    await expect(wizard.createHandler(data)).rejects.toThrow('No existing Logic App');
+  it('refuses Custom Code-only submission instead of reusing an existing host', async () => {
+    await createProject({} as IActionContext, 'customCode');
+    const wizard = vi.mocked(createWorkspaceWebviewCommandHandler).mock.lastCall[0];
+    expect(wizard.extraInitializeData).toMatchObject({ projectCreationMode: 'customCode' });
+    await expect(wizard.createHandler({ selectedProjects: { logicApp: false, customCode: true, dataMap: false } })).rejects.toThrow(
+      'Select a new Logic App project'
+    );
     expect(addProjectsToWorkspace).not.toHaveBeenCalled();
   });
 });

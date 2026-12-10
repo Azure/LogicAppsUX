@@ -33,8 +33,8 @@ vi.mock('../../../../intl', () => ({
     LOGIC_APP_NAME_VALIDATION: 'Logic app name is invalid',
     LOGIC_APP_RULES_ENGINE: 'Rules engine',
     LOGIC_APP_RULES_ENGINE_DESCRIPTION: 'Add rules engine',
-    LOGIC_APP_STANDARD: 'Standard',
-    LOGIC_APP_STANDARD_DESCRIPTION: 'Create a standard project',
+    LOGIC_APP_CODELESS: 'Codeless',
+    LOGIC_APP_CODELESS_DESCRIPTION: 'Create a codeless project',
     PROJECT_NAME_EXISTS: 'Project already exists',
   }),
   workspaceMessages: {},
@@ -167,13 +167,13 @@ describe('LogicAppTypeStep', () => {
     expect(store.getState().createWorkspace.workflowType).toBe(WorkflowType.statefulCodeful);
   });
 
-  it('translates a codeful workflow type when Standard is selected', () => {
+  it('translates a codeful workflow type when Codeless is selected', () => {
     const store = renderLogicAppType({
       logicAppType: ProjectType.codeful,
       workflowType: WorkflowType.statelessCodeful,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Standard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Codeless' }));
 
     expect(store.getState().createWorkspace.logicAppType).toBe(ProjectType.logicApp);
     expect(store.getState().createWorkspace.workflowType).toBe(WorkflowType.stateless);
@@ -244,7 +244,7 @@ describe('LogicAppTypeStep', () => {
     });
 
     // Radio buttons should not be rendered because shouldShowLogicAppSection is false
-    expect(screen.queryByRole('button', { name: 'Standard' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Codeless' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Custom code' })).not.toBeInTheDocument();
   });
 });

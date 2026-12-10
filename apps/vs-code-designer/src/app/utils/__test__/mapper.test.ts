@@ -10,6 +10,7 @@ import {
 } from 'btm-data-mapper/embedded';
 import { ext } from '../../../extensionVariables';
 import { migrateLegacyDataMapperProjects } from '../legacyDataMapperMigration';
+import { hasCodefulSdkReference, hasCodefulWorkflowSetting } from '../codeful';
 import {
   createDataMapProject,
   dataMapperV2ViewType,
@@ -28,6 +29,11 @@ vi.mock('btm-data-mapper/embedded', () => ({
 }));
 
 vi.mock('fs-extra', () => ({ pathExists: vi.fn().mockResolvedValue(true) }));
+
+vi.mock('../codeful', () => ({
+  hasCodefulSdkReference: vi.fn().mockResolvedValue(false),
+  hasCodefulWorkflowSetting: vi.fn().mockResolvedValue(false),
+}));
 
 vi.mock('../legacyDataMapperMigration', () => ({
   migrateLegacyDataMapperProjects: vi.fn().mockResolvedValue(false),
@@ -91,6 +97,8 @@ describe('embedded Data Mapper v3 host', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(hasCodefulSdkReference).mockReset().mockResolvedValue(false);
+    vi.mocked(hasCodefulWorkflowSetting).mockReset().mockResolvedValue(false);
     pending.clear();
     vi.mocked(createWorkspaceMapperProject).mockReset();
     vi.mocked(registerEmbeddedMapper).mockReset().mockReturnValue({ dispose: vi.fn() });
@@ -124,6 +132,26 @@ describe('embedded Data Mapper v3 host', () => {
       subscription.dispose();
     }
     ext.context = originalContext;
+  });
+
+  it.each([
+    { setting: true, sdk: false, eligible: false },
+    { setting: false, sdk: true, eligible: false },
+    { setting: false, sdk: false, eligible: true },
+  ])('filters codeful Publish targets using existing project detection: %j', async ({ setting, sdk, eligible }) => {
+    vi.mocked(hasCodefulWorkflowSetting).mockResolvedValue(setting);
+    vi.mocked(hasCodefulSdkReference).mockResolvedValue(sdk);
+    registerDataMapperV3(context);
+    const filter = vi.mocked(registerEmbeddedMapper).mock.calls[0][4];
+    expect(filter).toBeTypeOf('function');
+    const projectPath = path.resolve('LogicApp');
+
+    await expect(filter?.(projectPath)).resolves.toBe(eligible);
+
+    expect(hasCodefulWorkflowSetting).toHaveBeenCalledWith(projectPath);
+    if (!setting) {
+      expect(hasCodefulSdkReference).toHaveBeenCalledWith(projectPath);
+    }
   });
 
   it.each(['Orders.btm', 'Orders.BTM'])('opens the clicked %s in the bundled visual editor', async (name) => {

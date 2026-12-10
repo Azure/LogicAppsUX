@@ -495,10 +495,11 @@ The `createWorkspace` command opens a webview with the React wizard. Understandi
 | Field | Type | Label | Placeholder | Notes |
 |-------|------|-------|-------------|-------|
 | Logic app name | Input | `Logic app name` | `Enter logic app name` | Required |
-| Logic app type | Radio group | (3 options) | — | Default: Standard |
+| Logic app type | Radio group | (4 options) | — | Default: Codeless |
 
 Radio options:
-- `Logic app (Standard)` → value `logicApp`
+- `Logic app (Codeless)` → value `logicApp`
+- `Logic app (Codeful)` → value `codeful`
 - `Logic app with custom code` → value `customCode`
 - `Logic app with rules engine` → value `rulesEngine`
 
@@ -1021,7 +1022,7 @@ buying CI minutes.
 
 ### Kind-specific things you must not get wrong
 
-- `fillStandardFormFields` takes the **display** label (`Logic app (codeful)`), not the
+- `fillStandardFormFields` takes the **display** label (`Logic app (Codeful)`), not the
   short manifest kind (`codeful`).
 - A codeful app has **no** `workflow.json`. Verify it with `deepVerifyWorkspace(...,
   { appType: ''codeful'' })`, which requires `<wfName>.cs`, `<appName>.csproj`,

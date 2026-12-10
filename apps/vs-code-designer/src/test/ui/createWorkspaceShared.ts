@@ -1463,7 +1463,7 @@ export async function fillStandardFormFields(
     additionalProject?: 'customCode' | 'rulesEngine';
   }
 ): Promise<void> {
-  const { wsName, appName, wfName, appType = 'Logic app (Standard)', wfType = 'Stateful', additionalProject } = opts;
+  const { wsName, appName, wfName, appType = 'Logic app (Codeless)', wfType = 'Stateful', additionalProject } = opts;
   const stepBased = await isStepBasedWorkspaceWizard(driver);
   if (stepBased) {
     await waitForWorkspaceStep(driver, 'Set up your workspace');
@@ -1482,7 +1482,7 @@ export async function fillStandardFormFields(
   const wsNameInput = await findInputByLabel(driver, 'Workspace name');
   await clearAndType(wsNameInput, wsName);
 
-  const codeful = appType === 'Logic app (codeful)';
+  const codeful = appType === 'Logic app (Codeful)';
   if (stepBased) {
     if (additionalProject) {
       await selectWizardChoice(driver, 'checkbox', 'Custom Code');
@@ -1490,7 +1490,7 @@ export async function fillStandardFormFields(
     // The enabled Next button is the wizard's positive acknowledgement of the
     // async parent path and workspace collision checks.
     await clickWizardNext(driver, 'Configure your Logic App');
-    await selectWizardChoice(driver, 'radio', codeful ? 'Codeful' : 'Standard');
+    await selectWizardChoice(driver, 'radio', codeful ? 'Codeful' : 'Codeless');
   } else {
     await selectRadioOption(
       driver,
