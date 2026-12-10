@@ -9,6 +9,7 @@ import {
   registerEmbeddedMapper,
 } from 'btm-data-mapper/embedded';
 import { ext } from '../../../extensionVariables';
+import { migrateLegacyDataMapperProjects } from '../legacyDataMapperMigration';
 import {
   createDataMapProject,
   dataMapperV2ViewType,
@@ -16,7 +17,7 @@ import {
   forgetDataMapToOpen,
   registerDataMapperV3,
   rememberDataMapToOpen,
-} from '../dataMapperV3';
+} from '../mapper';
 
 vi.mock('btm-data-mapper/embedded', () => ({
   addDataMap: vi.fn(),
@@ -28,8 +29,8 @@ vi.mock('btm-data-mapper/embedded', () => ({
 
 vi.mock('fs-extra', () => ({ pathExists: vi.fn().mockResolvedValue(true) }));
 
-vi.mock('../legacyDataMapperMigrationDialog', () => ({
-  migrateLegacyDataMapperProjects: vi.fn().mockResolvedValue(undefined),
+vi.mock('../legacyDataMapperMigration', () => ({
+  migrateLegacyDataMapperProjects: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock('vscode', () => {
@@ -96,6 +97,7 @@ describe('embedded Data Mapper v3 host', () => {
     vi.mocked(addDataMap).mockReset().mockResolvedValue(undefined);
     vi.mocked(importExistingMap).mockReset().mockResolvedValue(undefined);
     vi.mocked(findMapperProjects).mockReset().mockResolvedValue([]);
+    vi.mocked(migrateLegacyDataMapperProjects).mockReset().mockResolvedValue(false);
     vi.mocked(vscode.commands.executeCommand).mockReset().mockResolvedValue(undefined);
     vi.mocked(vscode.workspace.fs.stat).mockResolvedValue({ type: vscode.FileType.File } as vscode.FileStat);
     context = {
@@ -299,6 +301,32 @@ describe('embedded Data Mapper v3 host', () => {
     registerDataMapperV3(context);
     await flushStartup();
     expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('Cannot read mapper folders'));
+  });
+
+  it('awaits migration checks before refreshing and reports migration failures', async () => {
+    registerDataMapperV3(context);
+    await flushStartup();
+    vi.mocked(findMapperProjects).mockClear();
+
+    let finishMigration!: (migrated: boolean) => void;
+    vi.mocked(migrateLegacyDataMapperProjects).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishMigration = resolve;
+      })
+    );
+    const onWorkspaceChanged = vi.mocked(vscode.workspace.onDidChangeWorkspaceFolders).mock.calls[0][0];
+    const migration = onWorkspaceChanged({ added: [], removed: [] });
+
+    expect(findMapperProjects).not.toHaveBeenCalled();
+    finishMigration(false);
+    await migration;
+    await flushStartup();
+    expect(findMapperProjects).toHaveBeenCalledOnce();
+
+    vi.mocked(migrateLegacyDataMapperProjects).mockRejectedValueOnce(new Error('Migration scan failed'));
+    const onTrustGranted = vi.mocked(vscode.workspace.onDidGrantWorkspaceTrust).mock.calls[0][0];
+    await onTrustGranted();
+    expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('Migration scan failed'));
   });
 
   it('registers the embedded provider with the Logic Apps view type and an owned resource URI', async () => {

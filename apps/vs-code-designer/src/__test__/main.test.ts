@@ -7,7 +7,7 @@ import { runProjectConsistencyCheck } from '../app/commands/runProjectConsistenc
 import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsistency';
 import { ensureVSCodeFiles } from '../app/projectConsistency/vscodeConsistency';
 import * as binaries from '../app/utils/binaries';
-import { registerDataMapperV3 } from '../app/utils/dataMapperV3';
+import { registerDataMapperV3 } from '../app/utils/mapper';
 import { isDevContainerWorkspace } from '../app/utils/devContainerUtils';
 import { initializeCustomExtensionContext, updateLogicAppsContext } from '../app/utils/extension';
 import { enableLocalManagedIdentityAuth } from '../app/utils/managedIdentity';
@@ -79,7 +79,7 @@ vi.mock('../app/utils/devContainerUtils', () => ({
   isDevContainerWorkspace: vi.fn(),
 }));
 
-vi.mock('../app/utils/dataMapperV3', () => ({
+vi.mock('../app/utils/mapper', () => ({
   registerDataMapperV3: vi.fn(),
 }));
 

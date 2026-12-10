@@ -6,39 +6,27 @@ import {
   registerEmbeddedMapper,
 } from 'btm-data-mapper/embedded';
 import * as vscode from 'vscode';
-import { ext } from '../../extensionVariables';
+import { clearPendingDataMapToOpen, getPendingDataMapToOpen, setPendingDataMapToOpen } from '../state/mapper';
 import { localize } from '../../localize';
 import { migrateLegacyDataMapperProjects } from './legacyDataMapperMigration';
 
 export const dataMapperV3ViewType = 'azureLogicAppsStandard.dataMapperV3';
 export const dataMapperV2ViewType = 'azureLogicAppsStandard.dataMapperV2';
-const pendingDataMapKey = 'azureLogicAppsStandard.pendingDataMap';
-
-interface PendingDataMap {
-  workspaceFile: string;
-  mapUri: string;
-}
 
 export function createDataMapProject(rootUri: vscode.Uri, mapName: string): Promise<vscode.Uri> {
   return createWorkspaceMapperProject(rootUri, mapName);
 }
 
 export async function rememberDataMapToOpen(workspaceFile: vscode.Uri, mapUri: vscode.Uri): Promise<void> {
-  await ext.context.globalState.update(pendingDataMapKey, {
-    workspaceFile: workspaceFile.toString(),
-    mapUri: mapUri.toString(),
-  } satisfies PendingDataMap);
+  await setPendingDataMapToOpen(workspaceFile, mapUri);
 }
 
 export async function forgetDataMapToOpen(workspaceFile: vscode.Uri, mapUri: vscode.Uri): Promise<void> {
-  const pending = ext.context.globalState.get<PendingDataMap>(pendingDataMapKey);
-  if (pending?.workspaceFile === workspaceFile.toString() && pending.mapUri === mapUri.toString()) {
-    await ext.context.globalState.update(pendingDataMapKey, undefined);
-  }
+  await clearPendingDataMapToOpen(workspaceFile, mapUri);
 }
 
-async function openPendingDataMap(context: vscode.ExtensionContext): Promise<void> {
-  const pending = context.globalState.get<PendingDataMap>(pendingDataMapKey);
+async function openPendingDataMap(): Promise<void> {
+  const pending = getPendingDataMapToOpen();
   const workspaceFile = vscode.workspace.workspaceFile;
   if (!pending || !workspaceFile || workspaceFile.toString() !== pending.workspaceFile) {
     return;
@@ -69,21 +57,20 @@ export function registerDataMapperV3(context: vscode.ExtensionContext): void {
       vscode.window.showErrorMessage(localize('dataMapV3ContextError', 'Could not refresh Data Map project folders: {0}', String(error)));
     });
   };
-  const migrate = (): void => {
+  const migrate = async (): Promise<void> => {
     if (disposed) {
       return;
     }
-    migrateLegacyDataMapperProjects()
-      .then(() => {
-        if (!disposed) {
-          refresh();
-        }
-      })
-      .catch((error) => {
-        vscode.window.showErrorMessage(
-          localize('legacyMapperMigrationError', 'Could not convert legacy mapper elements: {0}', String(error))
-        );
-      });
+    try {
+      await migrateLegacyDataMapperProjects();
+      if (!disposed) {
+        refresh();
+      }
+    } catch (error) {
+      vscode.window.showErrorMessage(
+        localize('legacyMapperMigrationError', 'Could not convert legacy mapper elements: {0}', String(error))
+      );
+    }
   };
   const options = { viewType: dataMapperV3ViewType, lmlViewType: dataMapperV2ViewType, requireExistingProject: true };
   const watcher = vscode.workspace.createFileSystemWatcher('**/{*.[bB][tT][mM],*.[lL][mM][lL],Schemas,__generated}');
@@ -141,7 +128,7 @@ export function registerDataMapperV3(context: vscode.ExtensionContext): void {
       },
     }
   );
-  openPendingDataMap(context).catch((error) => {
+  openPendingDataMap().catch((error) => {
     vscode.window.showErrorMessage(localize('dataMapV3OpenError', 'Could not open the new Data Map: {0}', String(error)));
   });
   refresh();

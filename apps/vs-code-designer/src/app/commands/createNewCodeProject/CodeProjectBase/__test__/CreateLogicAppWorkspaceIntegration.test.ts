@@ -11,10 +11,10 @@ import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-a
 import { CodefulSdkVersion, devContainerFolderName, devContainerFileName } from '../../../../../constants';
 import { binariesExistSync } from '../../../../utils/binaries';
 import { detectCustomCodeTargetFramework, tryGetLogicAppCustomCodeFunctionsProjects } from '../../../../utils/customCodeUtils';
-import * as dataMapperV3 from '../../../../utils/dataMapperV3';
+import * as dataMapperV3 from '../../../../utils/mapper';
 import { BtmSerializer } from '../../../../../../../../libs/data-mapper-v3/src/schema/btmSerializer';
 
-vi.mock('../../../../utils/dataMapperV3', () => ({
+vi.mock('../../../../utils/mapper', () => ({
   dataMapperV3ViewType: 'azureLogicAppsStandard.dataMapperV3',
   createDataMapProject: vi.fn(),
   rememberDataMapToOpen: vi.fn(),

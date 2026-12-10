@@ -66,7 +66,7 @@ import { validateAndInstallBinaries } from './app/commands/binaries/validateAndI
 import { ensureProjectFiles } from './app/projectConsistency/projectFilesConsistency';
 import { runProjectConsistencyCheck } from './app/commands/runProjectConsistencyCheck';
 import { getWorkspaceLogicAppRoots } from './app/utils/workspace';
-import { registerDataMapperV3 } from './app/utils/dataMapperV3';
+import { registerDataMapperV3 } from './app/utils/mapper';
 import { migrateLegacyDataMapperProjects } from './app/utils/legacyDataMapperMigration';
 
 const telemetryString = 'setInGitHubBuild';

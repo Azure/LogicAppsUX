@@ -16,11 +16,11 @@ import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext } from '@microsoft/vscode-extension-logic-apps';
 import { ext } from '../../../../../extensionVariables';
-import * as dataMapperV3 from '../../../../utils/dataMapperV3';
+import * as dataMapperV3 from '../../../../utils/mapper';
 import * as localSettingsModule from '../../../../utils/appSettings/localSettings';
 import * as projectFilesConsistencyModule from '../../../../projectConsistency/projectFilesConsistency';
 
-vi.mock('../../../../utils/dataMapperV3', () => ({
+vi.mock('../../../../utils/mapper', () => ({
   createDataMapProject: vi.fn(),
   rememberDataMapToOpen: vi.fn(),
   forgetDataMapToOpen: vi.fn(),

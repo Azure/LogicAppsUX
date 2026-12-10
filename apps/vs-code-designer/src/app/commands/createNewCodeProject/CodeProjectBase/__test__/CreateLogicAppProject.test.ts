@@ -45,7 +45,7 @@ import { ext } from '../../../../../extensionVariables';
 vi.mock('../../../../utils/funcCoreTools/funcVersion');
 vi.mock('../../../../utils/git');
 vi.mock('../../../../utils/codeless/artifacts');
-vi.mock('../../../../utils/dataMapperV3', () => ({
+vi.mock('../../../../utils/mapper', () => ({
   createDataMapProject: vi.fn(),
   dataMapperV3ViewType: 'biztalkDataMapper.mapEditor',
   forgetDataMapToOpen: vi.fn(),

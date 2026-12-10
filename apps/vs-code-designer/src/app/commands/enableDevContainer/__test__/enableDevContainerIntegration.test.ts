@@ -20,7 +20,7 @@ import { createLogicAppWorkspace } from '../../createNewCodeProject/CodeProjectB
 import { createLogicAppProject } from '../../createNewCodeProject/CodeProjectBase/CreateLogicAppProjects';
 import { enableDevContainer } from '../enableDevContainer';
 
-vi.mock('../../../utils/dataMapperV3', () => ({
+vi.mock('../../../utils/mapper', () => ({
   createDataMapProject: vi.fn(),
 }));
 

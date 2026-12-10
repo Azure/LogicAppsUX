@@ -45,7 +45,7 @@ import { createDevContainerContents, createLogicAppVsCodeContents } from './Crea
 import { logicAppPackageProcessing, unzipLogicAppPackageIntoWorkspace } from '../../../utils/cloudToLocalUtils';
 import { addCustomCodeDotNetVersionSetting, getLocalSettingsProjectConfig } from '../../../utils/appSettings/localSettings';
 import { ensureLocalSettingsFile } from '../../../projectConsistency/projectFilesConsistency';
-import { createDataMapProject, dataMapperV3ViewType, forgetDataMapToOpen, rememberDataMapToOpen } from '../../../utils/dataMapperV3';
+import { createDataMapProject, dataMapperV3ViewType, forgetDataMapToOpen, rememberDataMapToOpen } from '../../../utils/mapper';
 
 export async function createRulesFiles(context: IFunctionWizardContext): Promise<void> {
   if (context.projectType === ProjectType.rulesEngine) {
