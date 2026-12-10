@@ -43,6 +43,10 @@ interface InitWorkflowPayload {
   originalDefinition: LogicAppsV2.WorkflowDefinition;
 }
 
+let activeGraphLoadGeneration = 0;
+
+export const getActiveGraphLoadGeneration = (): number => activeGraphLoadGeneration;
+
 export const initializeGraphState = createAsyncThunk<
   InitWorkflowPayload,
   {
@@ -68,6 +72,8 @@ export const initializeGraphState = createAsyncThunk<
     const { workflowDefinition, runInstance, isMultiVariableEnabled, compareWorkflow, compareLabels } = graphState;
     const { workflow, designerOptions } = getState() as RootState;
     const spec = workflow.workflowSpec;
+    const loadGeneration = ++activeGraphLoadGeneration;
+    const isStaleLoad = () => loadGeneration !== activeGraphLoadGeneration;
 
     if (spec === undefined) {
       throw new Error('Trying to import workflow without specifying the workflow type');
@@ -203,8 +209,19 @@ export const initializeGraphState = createAsyncThunk<
       const customCodeWithData = getCustomCodeFilesWithData(customCode);
 
       const asyncInitialize = async () => {
+        const guardedDispatch: typeof dispatch = ((action: any) => {
+          if (isStaleLoad()) {
+            return action;
+          }
+          return dispatch(action);
+        }) as typeof dispatch;
+
         batch(async () => {
           try {
+            if (isStaleLoad()) {
+              LoggerService().endTrace(traceId, { status: Status.Success });
+              return;
+            }
             await Promise.all([
               initializeOperationMetadata(
                 deserializedWorkflow,
@@ -212,10 +229,14 @@ export const initializeGraphState = createAsyncThunk<
                 mergedParameters,
                 customCodeWithData,
                 workflow.workflowKind,
-                dispatch
+                guardedDispatch
               ),
-              getConnectionsApiAndMapping(deserializedWorkflow, dispatch),
+              getConnectionsApiAndMapping(deserializedWorkflow, guardedDispatch),
             ]);
+            if (isStaleLoad()) {
+              LoggerService().endTrace(traceId, { status: Status.Success });
+              return;
+            }
             if (isCompareMode && prodDeserializedForCompare && baselineCompareNodeIds.size > 0) {
               const baselineData = await deserializeCompareBaselineMetadata(
                 prodDeserializedForCompare,
@@ -225,9 +246,17 @@ export const initializeGraphState = createAsyncThunk<
                 customCodeWithData,
                 workflow.workflowKind
               );
-              dispatch(setCompareBaselineData(baselineData));
+              if (isStaleLoad()) {
+                LoggerService().endTrace(traceId, { status: Status.Success });
+                return;
+              }
+              guardedDispatch(setCompareBaselineData(baselineData));
             }
-            await initializeDynamicDataInNodes(getState, dispatch);
+            await initializeDynamicDataInNodes(getState, guardedDispatch);
+            if (isStaleLoad()) {
+              LoggerService().endTrace(traceId, { status: Status.Success });
+              return;
+            }
             if (isCompareMode) {
               const postDynamicState = getState();
               if (postDynamicState.compare?.isCompareView && !postDynamicState.workflow.isDirty) {
@@ -247,7 +276,7 @@ export const initializeGraphState = createAsyncThunk<
                   }
                 }
                 if (Object.keys(refreshedBeforeInputs).length > 0 || Object.keys(refreshedBeforeSettings).length > 0) {
-                  dispatch(
+                  guardedDispatch(
                     mergeCompareBaselineData({
                       beforeInputParameters: refreshedBeforeInputs,
                       beforeSettings: refreshedBeforeSettings,

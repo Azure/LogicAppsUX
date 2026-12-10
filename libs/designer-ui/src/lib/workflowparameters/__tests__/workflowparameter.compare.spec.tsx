@@ -2,6 +2,7 @@
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import React from 'react';
 import { IntlProvider } from 'react-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkflowParameter } from '../workflowparameter';
@@ -251,5 +252,102 @@ describe('WorkflowParameter compare view', () => {
     expect(typeChangeBefore).toHaveTextContent('••••••••');
     expect(typeChangeBefore).not.toHaveTextContent('top-secret');
     expect(typeChangeAfter).toHaveTextContent('now-public-value');
+  });
+
+  it('masks removed Consumption SecureString and SecureObject defaultValue instead of rendering raw input', () => {
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <IntlProvider locale="en">
+          <WorkflowParameter
+            isReadOnly={false}
+            useLegacy={true}
+            definition={{
+              id: 'removedSecureStr',
+              name: 'removedSecureStr',
+              type: 'SecureString',
+              defaultValue: 'top-secret-default-str',
+              value: 'top-secret-val-str',
+              compareDiff: {
+                status: 'removed',
+                before: {
+                  type: 'SecureString',
+                  defaultValue: 'top-secret-default-str',
+                  value: 'top-secret-val-str',
+                },
+              },
+            }}
+          />
+          <WorkflowParameter
+            isReadOnly={false}
+            useLegacy={true}
+            definition={{
+              id: 'removedSecureObj',
+              name: 'removedSecureObj',
+              type: 'SecureObject',
+              defaultValue: '{"secret":"super-secret-obj"}',
+              compareDiff: {
+                status: 'removed',
+                before: {
+                  type: 'SecureObject',
+                  defaultValue: '{"secret":"super-secret-obj"}',
+                },
+              },
+            }}
+          />
+        </IntlProvider>
+      </FluentProvider>
+    );
+
+    expect(screen.queryByDisplayValue('top-secret-default-str')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('top-secret-val-str')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('{"secret":"super-secret-obj"}')).not.toBeInTheDocument();
+    expect(screen.queryByText(/top-secret-default-str/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/super-secret-obj/)).not.toBeInTheDocument();
+  });
+
+  it('preserves input DOM identity and focus when an editable compare field transitions from unchanged to modified', () => {
+    const Wrapper = () => {
+      const [val, setVal] = React.useState('prod-value');
+      return (
+        <FluentProvider theme={webLightTheme}>
+          <IntlProvider locale="en">
+            <WorkflowParameter
+              isReadOnly={false}
+              useLegacy={false}
+              definition={{
+                id: 'liveParam',
+                name: 'liveParam',
+                type: 'String',
+                value: val,
+                compareDiff: {
+                  status: val === 'prod-value' ? 'unchanged' : 'modified',
+                  before: { type: 'String', value: 'prod-value' },
+                  after: { type: 'String', value: val },
+                },
+              }}
+              onChange={(event) => {
+                setVal(event.newDefinition.value ?? '');
+              }}
+            />
+          </IntlProvider>
+        </FluentProvider>
+      );
+    };
+
+    render(<Wrapper />);
+    // Unchanged parameters start collapsed; expand it before focusing the live input.
+    fireEvent.click(screen.getByRole('button', { name: /liveParam/i }));
+    const inputBefore = screen.getByDisplayValue('prod-value') as HTMLInputElement;
+    inputBefore.focus();
+    expect(document.activeElement).toBe(inputBefore);
+
+    fireEvent.change(inputBefore, { target: { value: 'prod-value-edited' } });
+
+    const inputAfter = screen.getByDisplayValue('prod-value-edited') as HTMLInputElement;
+    // Same DOM node instance — did not remount when switching unchanged -> modified
+    expect(inputAfter).toBe(inputBefore);
+    expect(document.activeElement).toBe(inputBefore);
+    // Baseline Before preview appears alongside the live editor
+    expect(screen.getByTestId('workflow-parameter-before-liveParam-value')).toHaveTextContent('prod-value');
   });
 });

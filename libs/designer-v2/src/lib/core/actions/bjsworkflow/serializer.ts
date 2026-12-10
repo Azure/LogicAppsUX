@@ -226,8 +226,14 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
     (key, note) => !isNoteRemovedInCompare(rootState.compare, key) && !isNullOrEmpty(note.content)
   );
 
+  const serializedActions = await getActions(rootState, options);
+  const serializedTriggers = await getTrigger(rootState, options);
+
   const filteredStaticResults = rootState.compare?.isCompareView
-    ? filterRecord(rootState?.staticResults?.properties ?? {}, (key) => !isNodeRemovedInCompare(rootState.compare, key))
+    ? (() => {
+        const referencedNames = collectReferencedStaticResultNames(serializedActions);
+        return filterRecord(rootState?.staticResults?.properties ?? {}, (key) => referencedNames.has(key));
+      })()
     : (rootState?.staticResults?.properties ?? {});
 
   const serializedWorkflow: Workflow = {
@@ -235,9 +241,9 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
       ...rootState.workflow.originalDefinition,
       $schema:
         WorkflowService().getDefinitionSchema?.(unmap(rootState.operations.operationInfo)) ?? rootState.workflow.originalDefinition.$schema,
-      actions: await getActions(rootState, options),
+      actions: serializedActions,
       ...(Object.keys(filteredStaticResults).length > 0 ? { staticResults: filteredStaticResults } : {}),
-      triggers: await getTrigger(rootState, options),
+      triggers: serializedTriggers,
     },
     connectionReferences,
     parameters,
@@ -254,6 +260,49 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
   }
 
   return serializedWorkflow;
+};
+
+export const collectReferencedStaticResultNames = (
+  actions: LogicAppsV2.Actions | undefined,
+  names: Set<string> = new Set()
+): Set<string> => {
+  if (!actions) {
+    return names;
+  }
+  for (const action of Object.values(actions)) {
+    if (!action || typeof action !== 'object') {
+      continue;
+    }
+    const staticResultName = (action as any).runtimeConfiguration?.staticResult?.name;
+    if (typeof staticResultName === 'string' && staticResultName.length > 0) {
+      names.add(staticResultName);
+    }
+    const anyAction = action as Record<string, any>;
+    if (anyAction.actions && typeof anyAction.actions === 'object') {
+      collectReferencedStaticResultNames(anyAction.actions, names);
+    }
+    if (anyAction.else?.actions && typeof anyAction.else.actions === 'object') {
+      collectReferencedStaticResultNames(anyAction.else.actions, names);
+    }
+    if (anyAction.default?.actions && typeof anyAction.default.actions === 'object') {
+      collectReferencedStaticResultNames(anyAction.default.actions, names);
+    }
+    if (anyAction.cases && typeof anyAction.cases === 'object') {
+      for (const caseDef of Object.values(anyAction.cases)) {
+        if ((caseDef as any)?.actions) {
+          collectReferencedStaticResultNames((caseDef as any).actions, names);
+        }
+      }
+    }
+    if (anyAction.tools && typeof anyAction.tools === 'object') {
+      for (const toolDef of Object.values(anyAction.tools)) {
+        if ((toolDef as any)?.actions) {
+          collectReferencedStaticResultNames((toolDef as any).actions, names);
+        }
+      }
+    }
+  }
+  return names;
 };
 
 const getActions = async (rootState: RootState, options?: SerializeOptions): Promise<LogicAppsV2.Actions> => {
@@ -283,11 +332,15 @@ const getActions = async (rootState: RootState, options?: SerializeOptions): Pro
 const getTrigger = async (rootState: RootState, options?: SerializeOptions): Promise<LogicAppsV2.Triggers> => {
   const rootGraph = rootState.workflow.graph as WorkflowNode;
   let rootNodeId = getTriggerNodeId(rootState.workflow);
-  if (rootNodeId && isNodeRemovedInCompare(rootState.compare, rootNodeId)) {
+  if (rootNodeId && (isNodeRemovedInCompare(rootState.compare, rootNodeId) || rootNodeId === Constants.NODE.TYPE.PLACEHOLDER_TRIGGER)) {
     const activeTrigger = rootGraph?.children?.find(
-      (child) => isTriggerNode(child.id, rootState.workflow.nodesMetadata) && !isNodeRemovedInCompare(rootState.compare, child.id)
+      (child) =>
+        isTriggerNode(child.id, rootState.workflow.nodesMetadata) &&
+        child.id !== Constants.NODE.TYPE.PLACEHOLDER_TRIGGER &&
+        !isNodeRemovedInCompare(rootState.compare, child.id)
     );
-    rootNodeId = activeTrigger?.id ?? '';
+    rootNodeId =
+      activeTrigger?.id ?? (rootNodeId === Constants.NODE.TYPE.PLACEHOLDER_TRIGGER ? Constants.NODE.TYPE.PLACEHOLDER_TRIGGER : '');
   }
   if (rootNodeId === Constants.NODE.TYPE.PLACEHOLDER_TRIGGER) {
     return {}; // Placeholder trigger was found, return empty object

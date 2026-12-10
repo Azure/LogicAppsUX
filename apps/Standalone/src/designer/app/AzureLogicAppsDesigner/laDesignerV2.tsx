@@ -394,6 +394,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     parameters?: ParametersData;
     notes?: NotesData;
   } | null>(null);
+  const skipNextServerWorkflowSyncRef = useRef(false);
 
   const toggleMonitoringView = useCallback(() => {
     dispatch(setMonitoringView(!isMonitoringView));
@@ -423,6 +424,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       const savedCompareDraft = compareDraftSnapshotRef.current;
       if (savedCompareDraft) {
         compareDraftSnapshotRef.current = null;
+        skipNextServerWorkflowSyncRef.current = true;
         flushSync(() => {
           setWorkflow(savedCompareDraft.workflow);
           if (savedCompareDraft.parameters) {
@@ -517,8 +519,8 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     return { ...(settingsData?.properties ?? {}) };
   }, [settingsData?.properties]);
 
-  const originalParametersData: ParametersData = clone(currentParameters ?? {});
-  const originalNotesData: NotesData = clone(currentNotes ?? {});
+  const originalParametersData: ParametersData = useMemo(() => clone(parameters ?? {}), [parameters]);
+  const originalNotesData: NotesData = useMemo(() => clone(initialNotes ?? {}), [initialNotes]);
 
   const saveWorkflowFromDesigner = useCallback(
     async (
@@ -727,6 +729,23 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<boolean> => {
     try {
+      const storeState = store.getState();
+      const operations = storeState.workflow?.operations ?? {};
+      const operationInfo = storeState.operations?.operationInfo ?? {};
+      const hasUninitializedLiveOperation = Object.keys(operations).some((nodeId) => {
+        if (nodeId === 'PLACEHOLDER_TRIGGER' || storeState.compare?.nodes?.[nodeId]?.status === 'removed') {
+          return false;
+        }
+        const meta = storeState.workflow?.nodesMetadata?.[nodeId];
+        if (meta?.subgraphType) {
+          return false;
+        }
+        return !operationInfo[nodeId];
+      });
+      if (hasUninitializedLiveOperation && !storeState.workflow?.isDirty) {
+        return true;
+      }
+
       const updatedDraft = await getUpdatedWorkflow();
       if (updatedDraft?.definition) {
         const nextWorkflow: WorkflowJson = {
@@ -907,6 +926,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   useEffect(() => {
     if (isMonitoringView || customCodeLoading || artifactsLoading || !prodWorkflow) {
+      return;
+    }
+    if (skipNextServerWorkflowSyncRef.current) {
+      skipNextServerWorkflowSyncRef.current = false;
       return;
     }
 

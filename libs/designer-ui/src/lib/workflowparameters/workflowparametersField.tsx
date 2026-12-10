@@ -217,6 +217,39 @@ export const WorkflowparameterField = ({
     </div>
   );
 
+  const renderEditableCompareField = (
+    fieldKey: WorkflowParameterCompareField,
+    isModified: boolean,
+    beforeVal: string | undefined,
+    afterVal: string | undefined,
+    canEdit: boolean,
+    editorContent: JSX.Element,
+    readOnlyFallback: JSX.Element
+  ) => {
+    const showEditable = canEdit && !isReadOnly;
+    if (showEditable) {
+      return (
+        <div className={isModified ? styles.compareFieldStack : undefined}>
+          {isModified ? (
+            <div className={styles.compareBeforeBox} data-testid={`workflow-parameter-before-${definition.id}-${fieldKey}`}>
+              <span className={styles.compareBeforeLabel}>{beforeLabel}</span>
+              <Text className={styles.compareReadOnlyValue}>{beforeVal || emptyValueText}</Text>
+            </div>
+          ) : null}
+          <div
+            className={isModified ? styles.compareAfterBox : undefined}
+            data-testid={isModified ? `workflow-parameter-after-${definition.id}-${fieldKey}` : undefined}
+          >
+            {isModified ? <span className={styles.compareAfterLabel}>{afterLabel}</span> : null}
+            {editorContent}
+          </div>
+        </div>
+      );
+    }
+
+    return isModified ? renderCompareFieldDiff(fieldKey, beforeVal, afterVal) : readOnlyFallback;
+  };
+
   const renderModifiedPill = (fieldKey: WorkflowParameterCompareField) => (
     <div className={styles.compareBadgeGroup}>
       <Badge appearance="tint" color="brand" size="medium" icon={<EditFilled fontSize={12} />}>
@@ -407,7 +440,11 @@ export const WorkflowparameterField = ({
           />
         );
 
-      default: // bool, int, float, securestring, secureobject, etc.
+      default: {
+        // bool, int, float, securestring, secureobject, etc.
+        if (isReadOnly && isSecureParameter(type)) {
+          return <Text className="msla-workflow-parameter-read-only">{maskIfSecure(fieldValue, type)}</Text>;
+        }
         return (
           <Input
             data-testid={fieldId}
@@ -423,6 +460,7 @@ export const WorkflowparameterField = ({
             style={{ width: '100%' }}
           />
         );
+      }
     }
   };
 
@@ -477,35 +515,12 @@ export const WorkflowparameterField = ({
           />
         )}
         <div className={styles.fieldEditor}>
-          {isTypeModified ? (
-            renderCompareFieldDiff(
-              TYPE_KEY,
-              beforeTypeText,
-              afterTypeText,
-              getFieldBooleanValue(isEditable, TYPE_KEY) ? (
-                <>
-                  <Dropdown
-                    data-testid={parameterDetails.type}
-                    data-automation-id={parameterDetails.type}
-                    aria-label={typeTitle}
-                    placeholder={typeTitle}
-                    value={typeTexts[type] || type}
-                    selectedOptions={[type]}
-                    onOptionSelect={handleTypeChange}
-                    disabled={isReadOnly}
-                    style={{ width: '100%' }}
-                  >
-                    {typeOptions.map((option) => (
-                      <Option key={option} value={option}>
-                        {typeTexts[option]}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                  {errors[TYPE_KEY] && <div className={styles.fieldError}>{errors[TYPE_KEY]}</div>}
-                </>
-              ) : undefined
-            )
-          ) : getFieldBooleanValue(isEditable, TYPE_KEY) ? (
+          {renderEditableCompareField(
+            TYPE_KEY,
+            isTypeModified,
+            beforeTypeText,
+            afterTypeText,
+            getFieldBooleanValue(isEditable, TYPE_KEY),
             <>
               <Dropdown
                 data-testid={parameterDetails.type}
@@ -525,9 +540,31 @@ export const WorkflowparameterField = ({
                 ))}
               </Dropdown>
               {errors[TYPE_KEY] && <div className={styles.fieldError}>{errors[TYPE_KEY]}</div>}
-            </>
-          ) : (
-            <Text className="msla-workflow-parameter-read-only">{type}</Text>
+            </>,
+            getFieldBooleanValue(isEditable, TYPE_KEY) ? (
+              <>
+                <Dropdown
+                  data-testid={parameterDetails.type}
+                  data-automation-id={parameterDetails.type}
+                  aria-label={typeTitle}
+                  placeholder={typeTitle}
+                  value={typeTexts[type] || type}
+                  selectedOptions={[type]}
+                  onOptionSelect={handleTypeChange}
+                  disabled={isReadOnly}
+                  style={{ width: '100%' }}
+                >
+                  {typeOptions.map((option) => (
+                    <Option key={option} value={option}>
+                      {typeTexts[option]}
+                    </Option>
+                  ))}
+                </Dropdown>
+                {errors[TYPE_KEY] && <div className={styles.fieldError}>{errors[TYPE_KEY]}</div>}
+              </>
+            ) : (
+              <Text className="msla-workflow-parameter-read-only">{type}</Text>
+            )
           )}
         </div>
       </div>
@@ -572,27 +609,26 @@ export const WorkflowparameterField = ({
               />
             )}
             <div className={styles.fieldEditor}>
-              {isDefaultValueModified ? (
-                renderCompareFieldDiff(
-                  DEFAULT_VALUE_KEY,
-                  maskIfSecure(compareBefore?.defaultValue, compareBefore?.type),
-                  maskIfSecure(defaultValue, type),
-                  isEditable ? (
-                    <>
-                      {renderValueInput(defaultValue || '', true, parameterDetails.value)}
-                      {errors[DEFAULT_VALUE_KEY] && <div className={styles.fieldError}>{errors[DEFAULT_VALUE_KEY]}</div>}
-                      {defaultValueWarningMessage && renderWarning(defaultValueWarningMessage)}
-                    </>
-                  ) : undefined
-                )
-              ) : isEditable ? (
+              {renderEditableCompareField(
+                DEFAULT_VALUE_KEY,
+                isDefaultValueModified,
+                maskIfSecure(compareBefore?.defaultValue, compareBefore?.type),
+                maskIfSecure(defaultValue, type),
+                Boolean(isEditable),
                 <>
                   {renderValueInput(defaultValue || '', true, parameterDetails.value)}
                   {errors[DEFAULT_VALUE_KEY] && <div className={styles.fieldError}>{errors[DEFAULT_VALUE_KEY]}</div>}
                   {defaultValueWarningMessage && renderWarning(defaultValueWarningMessage)}
-                </>
-              ) : (
-                <Text className="msla-workflow-parameter-read-only">{maskIfSecure(defaultValue, type)}</Text>
+                </>,
+                isEditable && !isSecureParameter(type) ? (
+                  <>
+                    {renderValueInput(defaultValue || '', true, parameterDetails.value)}
+                    {errors[DEFAULT_VALUE_KEY] && <div className={styles.fieldError}>{errors[DEFAULT_VALUE_KEY]}</div>}
+                    {defaultValueWarningMessage && renderWarning(defaultValueWarningMessage)}
+                  </>
+                ) : (
+                  <Text className="msla-workflow-parameter-read-only">{maskIfSecure(defaultValue, type)}</Text>
+                )
               )}
             </div>
           </div>
@@ -608,14 +644,14 @@ export const WorkflowparameterField = ({
             <div className={styles.fieldEditor}>
               {isValueModified ? (
                 renderCompareFieldDiff(VALUE_KEY, maskIfSecure(compareBefore?.value, compareBefore?.type), maskIfSecure(value, type))
-              ) : getFieldBooleanValue(isEditable, VALUE_KEY) ? (
+              ) : getFieldBooleanValue(isEditable, VALUE_KEY) && !isSecureParameter(type) ? (
                 <Input
                   data-testid={parameterDetails.value}
                   id={parameterDetails.value}
                   aria-label={valueTitle}
                   value={value || ''}
                   disabled={true}
-                  type={isSecureParameter(type) ? 'password' : 'text'}
+                  type="text"
                   size="medium"
                   style={{ width: '100%' }}
                 />
@@ -646,25 +682,24 @@ export const WorkflowparameterField = ({
             />
           )}
           <div className={styles.fieldEditor}>
-            {isValueModified ? (
-              renderCompareFieldDiff(
-                VALUE_KEY,
-                maskIfSecure(compareBefore?.value, compareBefore?.type),
-                maskIfSecure(value, type),
-                getFieldBooleanValue(isEditable, VALUE_KEY) ? (
-                  <>
-                    {renderValueInput(value || '', false, parameterDetails.value)}
-                    {errors[VALUE_KEY] && <div className={styles.fieldError}>{errors[VALUE_KEY]}</div>}
-                  </>
-                ) : undefined
-              )
-            ) : getFieldBooleanValue(isEditable, VALUE_KEY) ? (
+            {renderEditableCompareField(
+              VALUE_KEY,
+              isValueModified,
+              maskIfSecure(compareBefore?.value, compareBefore?.type),
+              maskIfSecure(value, type),
+              getFieldBooleanValue(isEditable, VALUE_KEY),
               <>
                 {renderValueInput(value || '', false, parameterDetails.value)}
                 {errors[VALUE_KEY] && <div className={styles.fieldError}>{errors[VALUE_KEY]}</div>}
-              </>
-            ) : (
-              <Text className="msla-workflow-parameter-read-only">{maskIfSecure(value, type)}</Text>
+              </>,
+              getFieldBooleanValue(isEditable, VALUE_KEY) && !isSecureParameter(type) ? (
+                <>
+                  {renderValueInput(value || '', false, parameterDetails.value)}
+                  {errors[VALUE_KEY] && <div className={styles.fieldError}>{errors[VALUE_KEY]}</div>}
+                </>
+              ) : (
+                <Text className="msla-workflow-parameter-read-only">{maskIfSecure(value, type)}</Text>
+              )
             )}
           </div>
         </div>

@@ -10,12 +10,16 @@ import { deinitializeNodes, initializeNodeOperationInputsData } from '../../../.
 import { getAllNodeData } from '../../../../../core/configuretemplate/utils/helper';
 import { initializeOperationDetails } from '../../../../../core/templates/utils/parametershelper';
 import { setIsWorkflowParametersDirty } from '../../../../../core/state/workflowparameters/workflowparametersSlice';
-import { useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useReadOnly, useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useNodeCompareData } from '../../../../../core/state/compare';
 import { equals } from '@microsoft/logic-apps-shared';
 
 export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const dispatch = useDispatch<AppDispatch>();
+  const readOnly = useReadOnly();
+  const nodeCompareData = useNodeCompareData(selectedNodeId);
+  const effectiveReadOnly = Boolean(readOnly || nodeCompareData?.status === 'removed');
   const supportedChannels = useSupportedChannels(selectedNodeId);
   const channel = useMemo(() => (supportedChannels.length > 0 ? supportedChannels[0] : undefined), [supportedChannels]);
   const [isLoading, setIsLoading] = useState(false);
@@ -205,6 +209,9 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
 
   const onOptionChange = useCallback(
     (option: string) => {
+      if (effectiveReadOnly) {
+        return;
+      }
       if (option === 'none') {
         disableOperation({ input: true, output: true });
       } else if (option === 'input') {
@@ -214,7 +221,7 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
         initializeOperation({ input: true, output: true });
       }
     },
-    [disableOperation, initializeOperation]
+    [disableOperation, effectiveReadOnly, initializeOperation]
   );
 
   return (
@@ -245,7 +252,7 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
               value={inputChannelParameters && outputChannelParameters ? 'input-ouput' : inputChannelParameters ? 'input' : 'none'}
               className={'msla-channel-settings-radio-group'}
               required={true}
-              disabled={isLoading || channelEnabledForDifferentAgent}
+              disabled={isLoading || channelEnabledForDifferentAgent || effectiveReadOnly}
               onChange={(_e: any, option: RadioGroupOnChangeData) => onOptionChange(option.value)}
             >
               <Radio

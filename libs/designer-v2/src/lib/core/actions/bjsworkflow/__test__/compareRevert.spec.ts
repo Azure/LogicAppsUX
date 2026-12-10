@@ -8,14 +8,18 @@ import {
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
 import {
+  areLiveOperationsInitialized,
+  filterAcyclicRunAfter,
   findOperationInDefinition,
+  getLiveSiblingIdsInContainer,
   recomputeCompareDiff,
   resolveLiveRunAfter,
   revertCompareNode,
   revertCompareRunAfter,
   revertCompareWorkflowParameter,
+  wouldCreateRunAfterCycle,
 } from '../compareRevert';
-import { serializeWorkflow } from '../serializer';
+import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
 import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
 import workflowReducer from '../../../state/workflow/workflowSlice';
 import { initializeGraphState } from '../../../parsers/ParseReduxAction';
@@ -684,6 +688,102 @@ describe('compareRevert & Draft-only serialization', () => {
       await store.dispatch(recomputeCompareDiff() as any);
 
       expect(store.getState().compare.nodes.Step_Added?.status).toBe('added');
+    });
+  });
+
+  describe('sibling runAfter scoping and cycle prevention (#3)', () => {
+    it('restricts live siblings to the target container and drops cross-scope or cycle-forming predecessors', () => {
+      const rootState = {
+        workflow: {
+          operations: {
+            manual: { type: 'Request' },
+            A: { type: 'Compose', runAfter: { B: ['Succeeded'] } },
+            B: { type: 'Compose', runAfter: {} },
+            MyScope: { type: 'Scope', runAfter: {} },
+            InsideScope: { type: 'Compose', runAfter: {} },
+          },
+          nodesMetadata: {
+            manual: { graphId: 'root', isRoot: true, isTrigger: true },
+            A: { graphId: 'root' },
+            B: { graphId: 'root' },
+            MyScope: { graphId: 'root' },
+            InsideScope: { graphId: 'MyScope' },
+          },
+        },
+      } as any;
+
+      const rootSiblings = getLiveSiblingIdsInContainer(rootState, 'B', new Set());
+      expect(rootSiblings.has('A')).toBe(true);
+      expect(rootSiblings.has('B')).toBe(false);
+      expect(rootSiblings.has('manual')).toBe(false);
+      expect(rootSiblings.has('InsideScope')).toBe(false);
+
+      // Draft has A running after B; reverting B to run after A would create a cycle A -> B -> A
+      const operations = rootState.workflow.operations;
+      expect(wouldCreateRunAfterCycle('B', 'A', operations)).toBe(true);
+      expect(wouldCreateRunAfterCycle('A', 'B', operations)).toBe(false);
+
+      const filtered = filterAcyclicRunAfter('B', { A: ['Succeeded'], InsideScope: ['Succeeded'] }, operations, rootSiblings);
+      expect(filtered).toEqual({});
+    });
+  });
+
+  describe('staticResults filtering by referenced names (#6)', () => {
+    it('collects only staticResult names referenced by live actions across nested scopes', () => {
+      const actions: Record<string, any> = {
+        LiveStep: {
+          type: 'Compose',
+          inputs: 'ok',
+          runtimeConfiguration: { staticResult: { name: 'CustomStaticResultKey0', staticResultOptions: 'Enabled' } },
+        },
+        MyIf: {
+          type: 'If',
+          actions: {
+            NestedStep: {
+              type: 'Compose',
+              runtimeConfiguration: { staticResult: { name: 'NestedStaticKey0', staticResultOptions: 'Enabled' } },
+            },
+          },
+        },
+      };
+
+      const referenced = collectReferencedStaticResultNames(actions);
+      expect(referenced.has('CustomStaticResultKey0')).toBe(true);
+      expect(referenced.has('NestedStaticKey0')).toBe(true);
+      expect(referenced.has('RemovedStepStaticKey0')).toBe(false);
+    });
+  });
+
+  describe('operation metadata readiness guard (#8)', () => {
+    it('returns false when any live non-removed node lacks operationInfo and has no critical error', () => {
+      const partialState = {
+        workflow: {
+          operations: {
+            LiveA: { type: 'Compose' },
+            RemovedB: { type: 'Compose' },
+          },
+          nodesMetadata: {
+            LiveA: { graphId: 'root' },
+            RemovedB: { graphId: 'root' },
+          },
+        },
+        compare: {
+          isCompareView: true,
+          nodes: {
+            LiveA: { status: 'unchanged' },
+            RemovedB: { status: 'removed' },
+          },
+        },
+        operations: {
+          operationInfo: {},
+          errors: {},
+        },
+      } as any;
+
+      expect(areLiveOperationsInitialized(partialState)).toBe(false);
+
+      partialState.operations.operationInfo.LiveA = { connectorId: 'c', operationId: 'o' };
+      expect(areLiveOperationsInitialized(partialState)).toBe(true);
     });
   });
 });

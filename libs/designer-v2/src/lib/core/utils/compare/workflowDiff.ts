@@ -108,47 +108,6 @@ const isTrackableNode = (node: WorkflowNode, metadata: NodesMetadata): boolean =
   return true;
 };
 
-const markSubtreeNodes = (
-  node: WorkflowNode,
-  status: 'added' | 'removed',
-  sourceMetadata: NodesMetadata,
-  sourceActions: Operations,
-  nodesDiff: Record<string, NodeCompareData>,
-  edgesDiff: Record<string, EdgeCompareData>
-): void => {
-  if (isTrackableNode(node, sourceMetadata)) {
-    const op = getComparableOperation(node.id, sourceMetadata, sourceActions);
-    const meta = sourceMetadata[node.id];
-    nodesDiff[node.id] = {
-      nodeId: node.id,
-      status,
-      ...(status === 'added' ? { after: op } : { before: op }),
-      isTrigger: Boolean(meta?.isTrigger),
-      isSubgraph: Boolean(meta?.subgraphType),
-    };
-  }
-
-  for (const edge of node.edges ?? []) {
-    if (edge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
-      continue;
-    }
-    const rawSource = removeIdTag(edge.source);
-    const rawTarget = removeIdTag(edge.target);
-    const targetAction = sourceActions[rawTarget] as Record<string, any> | undefined;
-    const runAfter = targetAction?.runAfter?.[rawSource];
-    edgesDiff[getEdgeCompareKey(edge.source, edge.target)] = {
-      source: edge.source,
-      target: edge.target,
-      status: 'unchanged',
-      ...(status === 'added' ? { afterRunAfter: runAfter } : { beforeRunAfter: runAfter }),
-    };
-  }
-
-  for (const child of node.children ?? []) {
-    markSubtreeNodes(child, status, sourceMetadata, sourceActions, nodesDiff, edgesDiff);
-  }
-};
-
 const cloneWorkflowNode = (node: WorkflowNode): WorkflowNode => ({
   ...node,
   ...(node.children ? { children: node.children.map(cloneWorkflowNode) } : {}),
@@ -181,6 +140,137 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
       return false;
     }
     return isDraft ? prodHasRealTrigger : draftHasRealTrigger;
+  };
+
+  const recordMovedNodeDiff = (draftNode: WorkflowNode): void => {
+    if (!isTrackableNode(draftNode, draft.nodesMetadata)) {
+      return;
+    }
+    const before = getComparableOperation(draftNode.id, prod.nodesMetadata, prod.actionData);
+    const after = getComparableOperation(draftNode.id, draft.nodesMetadata, draft.actionData);
+    const movedFromParent = prod.nodesMetadata[draftNode.id]?.graphId;
+    const movedToParent = draft.nodesMetadata[draftNode.id]?.graphId;
+    const meta = draft.nodesMetadata[draftNode.id];
+    nodesDiff[draftNode.id] = {
+      nodeId: draftNode.id,
+      status: 'modified',
+      before,
+      after,
+      isTrigger: Boolean(meta?.isTrigger),
+      isSubgraph: Boolean(meta?.subgraphType),
+      movedFromParent,
+      movedToParent,
+    };
+  };
+
+  const processAddedSubtree = (draftNode: WorkflowNode): WorkflowNode => {
+    if (isTrackableNode(draftNode, draft.nodesMetadata)) {
+      const op = getComparableOperation(draftNode.id, draft.nodesMetadata, draft.actionData);
+      const meta = draft.nodesMetadata[draftNode.id];
+      nodesDiff[draftNode.id] = {
+        nodeId: draftNode.id,
+        status: 'added',
+        after: op,
+        isTrigger: Boolean(meta?.isTrigger),
+        isSubgraph: Boolean(meta?.subgraphType),
+      };
+    }
+
+    const processedChildren = draftNode.children
+      ? draftNode.children
+          .filter((child) => !shouldSkipPlaceholder(child, true))
+          .map((child) => {
+            if (!isStructuralNodeType(child.type) && prodAllNodes.has(child.id)) {
+              const movedProdNode = prodAllNodes.get(child.id)!;
+              const mergedMoved =
+                child.children || movedProdNode.children ? mergeContainer(child, movedProdNode) : cloneWorkflowNode(child);
+              recordMovedNodeDiff(child);
+              return mergedMoved;
+            }
+            return processAddedSubtree(child);
+          })
+      : undefined;
+
+    const childIdSet = processedChildren ? new Set(processedChildren.map((c) => c.id)) : undefined;
+    const processedEdges = draftNode.edges
+      ? draftNode.edges
+          .filter((edge) => !childIdSet || (childIdSet.has(edge.source) && childIdSet.has(edge.target)))
+          .map((edge) => ({ ...edge }))
+      : undefined;
+
+    for (const edge of processedEdges ?? []) {
+      if (edge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
+        continue;
+      }
+      const rawSource = removeIdTag(edge.source);
+      const rawTarget = removeIdTag(edge.target);
+      const targetAction = draft.actionData[rawTarget] as Record<string, any> | undefined;
+      const runAfter = targetAction?.runAfter?.[rawSource];
+      edgesDiff[getEdgeCompareKey(edge.source, edge.target)] = {
+        source: edge.source,
+        target: edge.target,
+        status: 'unchanged',
+        afterRunAfter: runAfter,
+      };
+    }
+
+    return {
+      ...draftNode,
+      ...(processedChildren ? { children: processedChildren } : {}),
+      ...(processedEdges ? { edges: processedEdges } : {}),
+    };
+  };
+
+  const processRemovedSubtree = (prodNode: WorkflowNode): WorkflowNode => {
+    if (isTrackableNode(prodNode, prod.nodesMetadata)) {
+      const op = getComparableOperation(prodNode.id, prod.nodesMetadata, prod.actionData);
+      const meta = prod.nodesMetadata[prodNode.id];
+      nodesDiff[prodNode.id] = {
+        nodeId: prodNode.id,
+        status: 'removed',
+        before: op,
+        isTrigger: Boolean(meta?.isTrigger),
+        isSubgraph: Boolean(meta?.subgraphType),
+      };
+    }
+
+    // Prune non-structural descendants that still exist in draft (moved out of this removed container)
+    // so they are never duplicated in mergedGraph or overwritten back to 'removed'.
+    const processedChildren = prodNode.children
+      ? prodNode.children
+          .filter((child) => !shouldSkipPlaceholder(child, false))
+          .filter((child) => isStructuralNodeType(child.type) || !draftAllNodes.has(child.id))
+          .map((child) => processRemovedSubtree(child))
+      : undefined;
+
+    const childIdSet = processedChildren ? new Set(processedChildren.map((c) => c.id)) : undefined;
+    const processedEdges = prodNode.edges
+      ? prodNode.edges
+          .filter((edge) => !childIdSet || (childIdSet.has(edge.source) && childIdSet.has(edge.target)))
+          .map((edge) => ({ ...edge }))
+      : undefined;
+
+    for (const edge of processedEdges ?? []) {
+      if (edge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
+        continue;
+      }
+      const rawSource = removeIdTag(edge.source);
+      const rawTarget = removeIdTag(edge.target);
+      const targetAction = prod.actionData[rawTarget] as Record<string, any> | undefined;
+      const runAfter = targetAction?.runAfter?.[rawSource];
+      edgesDiff[getEdgeCompareKey(edge.source, edge.target)] = {
+        source: edge.source,
+        target: edge.target,
+        status: 'unchanged',
+        beforeRunAfter: runAfter,
+      };
+    }
+
+    return {
+      ...prodNode,
+      ...(processedChildren ? { children: processedChildren } : {}),
+      ...(processedEdges ? { edges: processedEdges } : {}),
+    };
   };
 
   const mergeContainer = (draftContainer: WorkflowNode, prodContainer: WorkflowNode): WorkflowNode => {
@@ -222,28 +312,9 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
         const mergedMoved =
           draftChild.children || movedProdNode.children ? mergeContainer(draftChild, movedProdNode) : cloneWorkflowNode(draftChild);
         mergedChildren.push(mergedMoved);
-
-        if (isTrackableNode(draftChild, draft.nodesMetadata)) {
-          const before = getComparableOperation(draftChild.id, prod.nodesMetadata, prod.actionData);
-          const after = getComparableOperation(draftChild.id, draft.nodesMetadata, draft.actionData);
-          const movedFromParent = prod.nodesMetadata[draftChild.id]?.graphId;
-          const movedToParent = draft.nodesMetadata[draftChild.id]?.graphId;
-          const meta = draft.nodesMetadata[draftChild.id];
-          nodesDiff[draftChild.id] = {
-            nodeId: draftChild.id,
-            status: 'modified',
-            before,
-            after,
-            isTrigger: Boolean(meta?.isTrigger),
-            isSubgraph: Boolean(meta?.subgraphType),
-            movedFromParent,
-            movedToParent,
-          };
-        }
+        recordMovedNodeDiff(draftChild);
       } else {
-        const cloned = cloneWorkflowNode(draftChild);
-        mergedChildren.push(cloned);
-        markSubtreeNodes(cloned, 'added', draft.nodesMetadata, draft.actionData, nodesDiff, edgesDiff);
+        mergedChildren.push(processAddedSubtree(draftChild));
       }
     }
 
@@ -254,9 +325,7 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
       if (draftAllNodes.has(prodChild.id) && !isStructuralNodeType(prodChild.type)) {
         continue;
       }
-      const cloned = cloneWorkflowNode(prodChild);
-      mergedChildren.push(cloned);
-      markSubtreeNodes(cloned, 'removed', prod.nodesMetadata, prod.actionData, nodesDiff, edgesDiff);
+      mergedChildren.push(processRemovedSubtree(prodChild));
     }
 
     const mergedChildIdSet = new Set(mergedChildren.map((c) => c.id));

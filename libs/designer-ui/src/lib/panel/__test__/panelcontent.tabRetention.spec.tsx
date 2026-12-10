@@ -118,6 +118,23 @@ describe('PanelContent tab preference', () => {
     expect(props.selectTab).not.toHaveBeenCalled();
   });
 
+  it('renders error and compare change badges independently with accessible labels and non-color cues', () => {
+    const tabsWithBoth: PanelTab[] = [
+      { id: 'PARAMETERS', title: 'Parameters', visible: true, order: 0, hasErrors: true, hasChanges: true, content: <div>params</div> },
+      { id: 'SETTINGS', title: 'Settings', visible: true, order: 1, hasChanges: true, content: <div>settings</div> },
+    ];
+    render(<PanelContent {...props} tabs={tabsWithBoth} selectedTab="PARAMETERS" />, { wrapper });
+
+    const errorBadge = screen.getByTestId('panel-tab-errors-badge-PARAMETERS');
+    const changesBadge = screen.getByTestId('panel-tab-changes-badge-PARAMETERS');
+    expect(errorBadge).toBeVisible();
+    expect(errorBadge).toHaveAttribute('aria-label', 'Has validation errors');
+    expect(errorBadge).toHaveTextContent('!');
+    expect(changesBadge).toBeVisible();
+    expect(changesBadge).toHaveAttribute('aria-label', 'Has unsaved comparison changes');
+    expect(changesBadge).toHaveTextContent('~');
+  });
+
   it('handles an empty available-tab list and restores the preference when tabs return', () => {
     const { rerender, container } = render(<PanelContent {...props} />, { wrapper });
     rerender(<PanelContent {...props} nodeId="Empty" tabs={[]} />);
@@ -190,15 +207,18 @@ describe('PanelContent tab preference', () => {
     }
   });
 
-  it('renders a changes badge on tabs with hasChanges unless hasErrors takes precedence', () => {
+  it('renders error and compare change badges independently on tabs without hiding changes behind errors', () => {
     const tabs: PanelTab[] = [
       { id: 'PARAMETERS', title: 'Parameters', visible: true, order: 0, hasChanges: true, content: <div>params</div> },
       { id: 'SETTINGS', title: 'Settings', visible: true, order: 1, hasChanges: true, hasErrors: true, content: <div>settings</div> },
       { id: 'ABOUT', title: 'About', visible: true, order: 2, hasChanges: false, content: <div>about</div> },
     ];
     render(<PanelContent {...props} tabs={tabs} selectedTab="PARAMETERS" />, { wrapper });
-    expect(screen.getByTestId('panel-tab-changes-badge-PARAMETERS')).toBeInTheDocument();
-    expect(screen.queryByTestId('panel-tab-changes-badge-SETTINGS')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('panel-tab-changes-badge-PARAMETERS')[0]).toHaveAttribute('aria-label', 'Has unsaved comparison changes');
+    expect(screen.getAllByTestId('panel-tab-errors-badge-SETTINGS')[0]).toHaveAttribute('aria-label', 'Has validation errors');
+    expect(screen.getAllByTestId('panel-tab-errors-badge-SETTINGS')[0]).toHaveTextContent('!');
+    expect(screen.getAllByTestId('panel-tab-changes-badge-SETTINGS')[0]).toHaveAttribute('aria-label', 'Has unsaved comparison changes');
+    expect(screen.getAllByTestId('panel-tab-changes-badge-SETTINGS')[0]).toHaveTextContent('~');
     expect(screen.queryByTestId('panel-tab-changes-badge-ABOUT')).not.toBeInTheDocument();
   });
 });

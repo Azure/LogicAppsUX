@@ -414,4 +414,75 @@ describe('workflowDiff', () => {
 
     expect(ordered).toEqual(['Step_A', 'Step_Removed', 'Check', 'True_Added', 'True_Child', 'Final_Step']);
   });
+
+  it('pairs an action moved out of a removed scope without duplicating its ID or marking it removed', () => {
+    const prodDef = buildDefinition({
+      OldScope: {
+        type: 'Scope',
+        actions: {
+          MovedStep: { type: 'Compose', inputs: 'v1', runAfter: {} },
+          OnlyOldChild: { type: 'Compose', inputs: 'gone', runAfter: { MovedStep: ['Succeeded'] } },
+        },
+        runAfter: {},
+      },
+    });
+    const draftDef = buildDefinition({
+      MovedStep: { type: 'Compose', inputs: 'v2', runAfter: {} },
+    });
+
+    const { mergedWorkflow, diff } = deserializePair(draftDef, prodDef);
+
+    // MovedStep stays live as modified (not overwritten to removed)
+    expect(diff.nodes.MovedStep?.status).toBe('modified');
+    expect(diff.nodes.OldScope?.status).toBe('removed');
+    expect(diff.nodes.OnlyOldChild?.status).toBe('removed');
+
+    // Collect every node ID in mergedGraph and assert uniqueness
+    const visitedIds: string[] = [];
+    const walk = (node: typeof mergedWorkflow.graph) => {
+      visitedIds.push(node.id);
+      for (const child of node.children ?? []) {
+        walk(child);
+      }
+    };
+    walk(mergedWorkflow.graph);
+    const movedOccurrences = visitedIds.filter((id) => id === 'MovedStep');
+    expect(movedOccurrences).toHaveLength(1);
+    expect(new Set(visitedIds).size).toBe(visitedIds.length);
+  });
+
+  it('pairs a baseline action moved into a newly added scope with unique IDs', () => {
+    const prodDef = buildDefinition({
+      MovedStep: { type: 'Compose', inputs: 'v1', runAfter: {} },
+    });
+    const draftDef = buildDefinition({
+      NewScope: {
+        type: 'Scope',
+        actions: {
+          MovedStep: { type: 'Compose', inputs: 'v2', runAfter: {} },
+          FreshChild: { type: 'Compose', inputs: 'new', runAfter: { MovedStep: ['Succeeded'] } },
+        },
+        runAfter: {},
+      },
+    });
+
+    const { mergedWorkflow, diff } = deserializePair(draftDef, prodDef);
+
+    expect(diff.nodes.NewScope?.status).toBe('added');
+    expect(diff.nodes.FreshChild?.status).toBe('added');
+    expect(diff.nodes.MovedStep?.status).toBe('modified');
+    expect(diff.nodes.MovedStep?.before).toMatchObject({ type: 'Compose', inputs: 'v1' });
+    expect(diff.nodes.MovedStep?.after).toMatchObject({ type: 'Compose', inputs: 'v2' });
+
+    const visitedIds: string[] = [];
+    const walk = (node: typeof mergedWorkflow.graph) => {
+      visitedIds.push(node.id);
+      for (const child of node.children ?? []) {
+        walk(child);
+      }
+    };
+    walk(mergedWorkflow.graph);
+    expect(visitedIds.filter((id) => id === 'MovedStep')).toHaveLength(1);
+    expect(new Set(visitedIds).size).toBe(visitedIds.length);
+  });
 });

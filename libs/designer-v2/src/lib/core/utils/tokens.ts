@@ -7,7 +7,9 @@ import { updateRepetitionContext } from '../state/operation/operationMetadataSli
 import type { TokensState } from '../state/tokens/tokensSlice';
 import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInterfaces';
 import type { WorkflowParameterDefinition, WorkflowParametersState } from '../state/workflowparameters/workflowparametersSlice';
+import type { CompareState } from '../state/compare/compareSlice';
 import type { AppDispatch, RootState } from '../store';
+import { isNodeRemovedInCompare, isWorkflowParameterRemovedInCompare } from './compare';
 import { getAllNodesInsideNode, getTriggerNodeId, getUpstreamNodeIds } from './graph';
 import {
   addForeachToNode,
@@ -277,9 +279,18 @@ export const getOutputTokenSections = (
   workflowParametersState: WorkflowParametersState,
   workflowState: WorkflowState,
   replacementIds: Record<string, string>,
-  includeCurrentNodeTokens = false
+  includeCurrentNodeTokens = false,
+  compareState?: CompareState
 ): TokenGroup[] => {
-  const workflowParameters = filterRecord(workflowParametersState.definitions, (_, defintion) => defintion.name !== '');
+  const excludeRemovedCompareItems = Boolean(compareState?.isCompareView && !isNodeRemovedInCompare(compareState, nodeId));
+  const workflowParameters = filterRecord(
+    workflowParametersState.definitions,
+    (paramId, definition) =>
+      definition.name !== '' &&
+      (!excludeRemovedCompareItems ||
+        (!isWorkflowParameterRemovedInCompare(compareState, definition.name) &&
+          !isWorkflowParameterRemovedInCompare(compareState, paramId)))
+  );
   const { variables, outputTokens, agentParameters } = tokenState;
   const nodeTokens = getRecordEntry(outputTokens, nodeId);
   const tokenGroups: TokenGroup[] = [];
@@ -307,10 +318,15 @@ export const getOutputTokenSections = (
   }
 
   if (nodeTokens) {
+    const liveUpstreamNodeIds = excludeRemovedCompareItems
+      ? nodeTokens.upstreamNodeIds.filter((upstreamNodeId) => !isNodeRemovedInCompare(compareState, upstreamNodeId))
+      : nodeTokens.upstreamNodeIds;
+    const effectiveNodeTokens = excludeRemovedCompareItems ? { ...nodeTokens, upstreamNodeIds: liveUpstreamNodeIds } : nodeTokens;
+
     tokenGroups.push({
       id: TOKEN_PICKER_OUTPUT_SECTIONS.VARIABLES,
       label: intl.formatMessage({ description: 'Heading section for Variable tokens', defaultMessage: 'Variables', id: 'unMaeV' }),
-      tokens: getVariableTokens(variables, nodeTokens).map((token) => ({
+      tokens: getVariableTokens(variables, effectiveNodeTokens).map((token) => ({
         ...token,
         value: getTokenValue(token, nodeType, replacementIds),
       })),
@@ -320,7 +336,7 @@ export const getOutputTokenSections = (
       tokenGroups.push(getListCallbackUrlToken(nodeId));
     }
 
-    const outputTokenGroups = nodeTokens.upstreamNodeIds.map((upstreamNodeId) => {
+    const outputTokenGroups = liveUpstreamNodeIds.map((upstreamNodeId) => {
       let tokens = getRecordEntry(outputTokens, upstreamNodeId)?.tokens ?? [];
       tokens = tokens.map((token) => {
         return {

@@ -82,13 +82,66 @@ const useConnectionCompareStyles = makeStyles({
   },
 });
 
+const SENSITIVE_KEY_PATTERN =
+  /secret|password|passwd|token|apikey|api_key|privatekey|private_key|credential|sas|authorization|connectionstring|connection_string/i;
+const REDACTED_VALUE = '********';
+
+const redactSensitiveValues = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(redactSensitiveValues);
+  }
+  if (value !== null && typeof value === 'object') {
+    const sortedEntries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+    const result: Record<string, unknown> = {};
+    for (const [k, v] of sortedEntries) {
+      result[k] = SENSITIVE_KEY_PATTERN.test(k) && v !== undefined && v !== null && v !== '' ? REDACTED_VALUE : redactSensitiveValues(v);
+    }
+    return result;
+  }
+  return value;
+};
+
 const formatAuthDisplay = (auth: ConnectionReference['authentication']): string => {
   if (!auth) {
     return '';
   }
   const type = auth.type ?? '';
   const identity = auth.identity ? ` (${auth.identity})` : '';
-  return `${type}${identity}`.trim();
+  const base = `${type}${identity}`.trim();
+  const extraKeys = Object.keys(auth).filter((k) => k !== 'type' && k !== 'identity');
+  if (extraKeys.length === 0) {
+    return base;
+  }
+  const extraObj: Record<string, unknown> = {};
+  for (const key of extraKeys) {
+    extraObj[key] = (auth as unknown as Record<string, unknown>)[key];
+  }
+  const redactedExtra = JSON.stringify(redactSensitiveValues(extraObj));
+  return base ? `${base} ${redactedExtra}` : redactedExtra;
+};
+
+export const formatImpersonationDisplay = (impersonation: ConnectionReference['impersonation']): string => {
+  if (!impersonation) {
+    return '';
+  }
+  const parts: string[] = [];
+  if (impersonation.source) {
+    parts.push(impersonation.source);
+  }
+  if (impersonation.objectId) {
+    parts.push(`(${impersonation.objectId})`);
+  }
+  if (parts.length > 0) {
+    return parts.join(' ');
+  }
+  return Object.keys(impersonation).length > 0 ? JSON.stringify(redactSensitiveValues(impersonation)) : '';
+};
+
+export const formatConnectionPropertiesDisplay = (properties: ConnectionReference['connectionProperties']): string => {
+  if (!properties || Object.keys(properties).length === 0) {
+    return '';
+  }
+  return JSON.stringify(redactSensitiveValues(properties));
 };
 
 export interface ConnectionReferenceWithNodes extends ConnectionReference {
@@ -210,6 +263,26 @@ export const ConnectionEntry = ({
     defaultMessage: 'Authentication',
     id: 'u93P6t',
     description: 'Label for authentication field in compare diff',
+  });
+  const impersonationFieldLabel = intl.formatMessage({
+    defaultMessage: 'Impersonation',
+    id: 'jwiYhU',
+    description: 'Label for impersonation field in compare diff',
+  });
+  const connectionRuntimeUrlFieldLabel = intl.formatMessage({
+    defaultMessage: 'Connection runtime URL',
+    id: 'ZnufIw',
+    description: 'Label for connection runtime URL field in compare diff',
+  });
+  const connectionPropertiesFieldLabel = intl.formatMessage({
+    defaultMessage: 'Connection properties',
+    id: 'Kw37pY',
+    description: 'Label for connection properties field in compare diff',
+  });
+  const resourceIdFieldLabel = intl.formatMessage({
+    defaultMessage: 'Resource ID',
+    id: 'QykJnd',
+    description: 'Label for resource ID field in compare diff',
   });
   const apiIdFieldLabel = intl.formatMessage({
     defaultMessage: 'API ID',
@@ -335,7 +408,7 @@ export const ConnectionEntry = ({
     }
     const before = compareData.before;
     const after = compareData.after;
-    const candidates: Array<{ key: string; label: string; beforeVal: string; afterVal: string }> = [
+    const candidates: Array<{ key: string; label: string; beforeVal: string; afterVal: string; caseInsensitive?: boolean }> = [
       {
         key: 'connectionName',
         label: connectionNameFieldLabel,
@@ -345,8 +418,9 @@ export const ConnectionEntry = ({
       {
         key: 'connectionId',
         label: connectionIdFieldLabel,
-        beforeVal: before?.connection?.id ?? '',
-        afterVal: after?.connection?.id ?? '',
+        beforeVal: before?.connection?.id ?? before?.connectionId ?? '',
+        afterVal: after?.connection?.id ?? after?.connectionId ?? '',
+        caseInsensitive: true,
       },
       {
         key: 'authentication',
@@ -355,15 +429,43 @@ export const ConnectionEntry = ({
         afterVal: formatAuthDisplay(after?.authentication),
       },
       {
+        key: 'impersonation',
+        label: impersonationFieldLabel,
+        beforeVal: formatImpersonationDisplay(before?.impersonation),
+        afterVal: formatImpersonationDisplay(after?.impersonation),
+      },
+      {
+        key: 'connectionRuntimeUrl',
+        label: connectionRuntimeUrlFieldLabel,
+        beforeVal: before?.connectionRuntimeUrl ?? '',
+        afterVal: after?.connectionRuntimeUrl ?? '',
+      },
+      {
+        key: 'connectionProperties',
+        label: connectionPropertiesFieldLabel,
+        beforeVal: formatConnectionPropertiesDisplay(before?.connectionProperties),
+        afterVal: formatConnectionPropertiesDisplay(after?.connectionProperties),
+      },
+      {
+        key: 'resourceId',
+        label: resourceIdFieldLabel,
+        beforeVal: before?.resourceId ?? '',
+        afterVal: after?.resourceId ?? '',
+        caseInsensitive: true,
+      },
+      {
         key: 'apiId',
         label: apiIdFieldLabel,
         beforeVal: before?.api?.id ?? '',
         afterVal: after?.api?.id ?? '',
+        caseInsensitive: true,
       },
     ];
 
     if (compareStatus === 'modified') {
-      return candidates.filter((field) => field.beforeVal !== field.afterVal);
+      return candidates.filter((field) =>
+        field.caseInsensitive ? field.beforeVal.toLowerCase() !== field.afterVal.toLowerCase() : field.beforeVal !== field.afterVal
+      );
     }
     if (compareStatus === 'added') {
       return candidates.filter((field) => field.key !== 'apiId' && field.afterVal !== '');
@@ -376,7 +478,11 @@ export const ConnectionEntry = ({
     compareStatus,
     connectionIdFieldLabel,
     connectionNameFieldLabel,
+    connectionPropertiesFieldLabel,
+    connectionRuntimeUrlFieldLabel,
+    impersonationFieldLabel,
     isCompareChanged,
+    resourceIdFieldLabel,
   ]);
 
   // Only show the open connection button if the service method is supplied

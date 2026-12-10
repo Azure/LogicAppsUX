@@ -229,14 +229,21 @@ export const ConnectionExpressionEditor = ({ nodeId, value, label, labelId, read
   const nodeType = getRecordEntry(state.operations.operationInfo, nodeId)?.type ?? '';
   const tokenGroup = useMemo(
     () =>
-      getOutputTokenSections(nodeId, nodeType, state.tokens, state.workflowParameters, state.workflow, state.workflow.idReplacements).map(
-        (group) => ({
-          ...group,
-          // Array-property tokens require implicit loop binding. Use explicit items(...) expressions instead.
-          tokens: group.tokens.filter((token) => !token.outputInfo.arrayDetails),
-        })
-      ),
-    [nodeId, nodeType, state.tokens, state.workflowParameters, state.workflow]
+      getOutputTokenSections(
+        nodeId,
+        nodeType,
+        state.tokens,
+        state.workflowParameters,
+        state.workflow,
+        state.workflow.idReplacements,
+        false,
+        state.compare
+      ).map((group) => ({
+        ...group,
+        // Array-property tokens require implicit loop binding. Use explicit items(...) expressions instead.
+        tokens: group.tokens.filter((token) => !token.outputInfo.arrayDetails),
+      })),
+    [nodeId, nodeType, state.tokens, state.workflowParameters, state.workflow, state.compare]
   );
   const expressionGroup = useMemo(() => getExpressionTokenSections(), []);
   const parameter: ParameterInfo = {
