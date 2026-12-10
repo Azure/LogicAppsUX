@@ -38,6 +38,7 @@ import { RegenerationInputTracker } from './workspaceArtifactRegenerationObserva
 import {
   assertWorkspaceArtifactRegenerationEvidence,
   createPreInputRegenerationEvaluateReader,
+  formatRegenerationFailure,
   isPreInputRegenerationEvaluateTimeout,
   type RegenerationResult,
 } from './workspaceArtifactRegeneration.test';
@@ -850,6 +851,21 @@ async function main(): Promise<void> {
       false
     );
     assert.strictEqual(isPreInputRegenerationEvaluateTimeout(new Error('unrelated failure'), cleanInput), false);
+    const nestedFailure = new Error('outer failure', { cause: new Error('inner failure') });
+    const formattedFailure = formatRegenerationFailure(nestedFailure);
+    assert.match(formattedFailure, /outer failure/);
+    assert.match(formattedFailure, /Caused by: Error: inner failure/);
+    const formattedAggregate = formatRegenerationFailure(
+      new AggregateError(
+        Array.from({ length: 5 }, (_, index) => new Error(`nested ${index + 1}`)),
+        'aggregate failure',
+        {
+          cause: new Error('aggregate cause'),
+        }
+      )
+    );
+    assert.match(formattedAggregate, /nested 5/);
+    assert.match(formattedAggregate, /Caused by: Error: aggregate cause/);
     let readAttempts = 0;
     let continuityChecks = 0;
     let retryWaits = 0;

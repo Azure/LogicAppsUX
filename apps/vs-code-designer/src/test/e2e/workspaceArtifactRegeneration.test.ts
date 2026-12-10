@@ -132,6 +132,25 @@ export interface RegenerationResult {
   complete: boolean;
 }
 
+export function formatRegenerationFailure(error: unknown, depth = 0): string {
+  if (depth >= 4) {
+    return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  }
+  if (error instanceof AggregateError) {
+    const nested = Array.from(error.errors, (entry, index) => `\n  [${index + 1}] ${formatRegenerationFailure(entry, depth + 1)}`).join('');
+    const cause = (error as AggregateError & { cause?: unknown }).cause;
+    return `${error.stack ?? `${error.name}: ${error.message}`}${nested}${
+      cause === undefined ? '' : `\nCaused by: ${formatRegenerationFailure(cause, depth + 1)}`
+    }`;
+  }
+  if (error instanceof Error) {
+    const primary = error.stack ?? `${error.name}: ${error.message}`;
+    const cause = (error as Error & { cause?: unknown }).cause;
+    return cause === undefined ? primary : `${primary}\nCaused by: ${formatRegenerationFailure(cause, depth + 1)}`;
+  }
+  return String(error);
+}
+
 function boundedConnection(cdp: CdpConnection, phase: RegenerationDeadline, input?: RegenerationInputTracker) {
   return {
     targetId: cdp.targetId,
@@ -918,14 +937,17 @@ async function runFreshRegenerationHostCore(
   } catch (error) {
     errors.push(error);
   }
-  host.errors = errors.map(String);
+  host.errors = errors.map((error) => formatRegenerationFailure(error));
   if (previousPort === undefined) {
     delete process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT;
   } else {
     process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT = previousPort;
   }
   if (errors.length > 0) {
-    throw new AggregateError(errors, `Regeneration ${phaseName} failed: ${errors.map(String).join('; ')}`);
+    throw new AggregateError(
+      errors,
+      `Regeneration ${phaseName} failed: ${errors.map((error) => formatRegenerationFailure(error)).join('; ')}`
+    );
   }
 }
 
@@ -1172,8 +1194,9 @@ export async function runWorkspaceArtifactRegeneration(
     assert.strictEqual(result.observations.length, regenerationCases.length, 'No branch may fall through to success');
     result.observationPassed = true;
   } catch (error) {
-    result.errors.push(String(error));
-    console.error(`[workspace-regeneration] ${String(error)}`);
+    const formatted = formatRegenerationFailure(error);
+    result.errors.push(formatted);
+    console.error(`[workspace-regeneration] ${formatted}`);
   }
   fs.writeFileSync(context.resultPath, `${JSON.stringify(result, null, 2)}\n`);
   return result;
@@ -1186,7 +1209,7 @@ export function finalizeWorkspaceArtifactRegeneration(
   errors: unknown[]
 ): void {
   result.cleanup = { verified: cleanup.verified };
-  result.errors.push(...errors.map(String));
+  result.errors.push(...errors.map((error) => formatRegenerationFailure(error)));
   result.complete = false;
   fs.writeFileSync(context.resultPath, `${JSON.stringify(result, null, 2)}\n`);
   assertWorkspaceArtifactRegenerationEvidence(context, result);
@@ -1203,7 +1226,7 @@ export function assertWorkspaceArtifactRegenerationEvidence(
   assert.strictEqual(result.observationPassed, true, 'Every required regeneration and fresh-reopen phase must pass');
   assert.deepStrictEqual(result.originalCodeClose, { code: 0, signal: null }, 'Every regular Code host must close ordinarily');
   assert.deepStrictEqual(
-    [...result.errors, ...additionalErrors.map(String)],
+    [...result.errors, ...additionalErrors.map((error) => formatRegenerationFailure(error))],
     [],
     'Required observation, diagnostics and teardown errors must be retained'
   );
