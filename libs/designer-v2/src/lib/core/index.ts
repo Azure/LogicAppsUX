@@ -132,7 +132,6 @@ export { getConsumptionWorkflowPayloadForCreate } from './templates/utils/create
 export * from './state/modal/modalSelectors';
 export * from './state/modal/modalSlice';
 export {
-  DEFAULT_COMPARE_LABELS,
   clearCompareState,
   setCompareState,
   useCompareLabels,

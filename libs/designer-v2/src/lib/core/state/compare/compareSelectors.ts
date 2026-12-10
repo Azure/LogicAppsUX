@@ -1,6 +1,7 @@
-import { getRecordEntry, removeIdTag } from '@microsoft/logic-apps-shared';
+import { getIntl, getRecordEntry, removeIdTag } from '@microsoft/logic-apps-shared';
 import { createSelector } from '@reduxjs/toolkit';
-import { useContext, useSyncExternalStore } from 'react';
+import { useContext, useMemo, useSyncExternalStore } from 'react';
+import { IntlContext } from 'react-intl';
 import { ReactReduxContext, useSelector } from 'react-redux';
 import type { Settings } from '../../actions/bjsworkflow/settings';
 import type { RootState } from '../../store';
@@ -18,7 +19,7 @@ import {
   type WorkflowParameterCompareData,
 } from '../../utils/compare';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
-import { DEFAULT_COMPARE_LABELS, type ResolvedCompareLabels } from './compareSlice';
+import type { CompareLabels, ResolvedCompareLabels } from './compareSlice';
 
 const emptySummary: CompareSummary = {
   added: 0,
@@ -32,6 +33,7 @@ const defaultNonWorkflowCounts = emptyNonWorkflowCounts();
 const emptyNotesMap: Record<string, NoteCompareData> = {};
 const emptyParametersMap: Record<string, WorkflowParameterCompareData> = {};
 const emptyConnectionsMap: Record<string, ConnectionReferenceCompareData> = {};
+const emptyCompareLabels: CompareLabels = {};
 const noopSubscribe = () => () => undefined;
 
 export const useIsCompareView = (): boolean => {
@@ -58,14 +60,34 @@ export const useCompareRevertVersion = (): number => {
   return useSelector((state: RootState) => state.compare?.revertVersion ?? 0);
 };
 
-// Uses ReactReduxContext + useSyncExternalStore so components rendered outside a Redux Provider
-// (e.g. unit tests or standalone previews) safely fall back to DEFAULT_COMPARE_LABELS.
+// Uses ReactReduxContext + useSyncExternalStore and IntlContext ?? getIntl() so components
+// rendered outside a Redux Provider or IntlProvider (e.g. unit tests or standalone previews)
+// safely fall back to localized default labels while reacting to locale changes when mounted
+// inside IntlProvider.
 export const useCompareLabels = (): ResolvedCompareLabels => {
   const reduxContext = useContext(ReactReduxContext);
   const store = reduxContext?.store;
   const subscribe = store ? store.subscribe : noopSubscribe;
-  const getSnapshot = () => (store?.getState() as RootState | undefined)?.compare?.labels ?? DEFAULT_COMPARE_LABELS;
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const getSnapshot = () => (store?.getState() as RootState | undefined)?.compare?.labels ?? emptyCompareLabels;
+  const labelOverrides = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const intl = useContext(IntlContext) ?? getIntl();
+
+  return useMemo(() => {
+    const defaultBeforeLabel = intl.formatMessage({
+      defaultMessage: 'Production',
+      id: 'w1Zlwh',
+      description: 'Default label for the baseline (production) workflow in compare view',
+    });
+    const defaultAfterLabel = intl.formatMessage({
+      defaultMessage: 'Draft',
+      id: 'qpjV4A',
+      description: 'Default label for the target (draft) workflow in compare view',
+    });
+    return {
+      beforeLabel: labelOverrides.beforeLabel?.trim() || defaultBeforeLabel,
+      afterLabel: labelOverrides.afterLabel?.trim() || defaultAfterLabel,
+    };
+  }, [intl, labelOverrides.beforeLabel, labelOverrides.afterLabel]);
 };
 
 export const useCompareSummary = (): CompareSummary => {

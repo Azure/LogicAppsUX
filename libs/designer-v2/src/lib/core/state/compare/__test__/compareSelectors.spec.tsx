@@ -1,6 +1,7 @@
 import type React from 'react';
 import { configureStore } from '@reduxjs/toolkit';
 import { renderHook } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { Provider } from 'react-redux';
 import { describe, expect, it } from 'vitest';
 import { getEdgeCompareKey } from '../../../utils/compare';
@@ -100,5 +101,33 @@ describe('compareSelectors', () => {
     expect(renderHook(() => useBeforeInputParameters('Action_1-#scope'), { wrapper }).result.current?.default).toBeDefined();
     expect(renderHook(() => useBeforeSettings('Action_1-#scope'), { wrapper }).result.current?.timeout?.value).toBe('PT2M');
     expect(renderHook(() => useOrderedChangedNodeIds(), { wrapper }).result.current).toEqual(['Action_1']);
+  });
+
+  it('localizes default compare labels from IntlProvider and preserves partial custom overrides', () => {
+    const messages = {
+      w1Zlwh: 'Production (FR)',
+      qpjV4A: 'Brouillon',
+    };
+    const baseWrapper = createWrapper(true);
+    const localizedWrapper = ({ children }: { children: React.ReactNode }) => (
+      <IntlProvider locale="fr" messages={messages}>
+        {baseWrapper({ children })}
+      </IntlProvider>
+    );
+    expect(renderHook(() => useCompareLabels(), { wrapper: localizedWrapper }).result.current).toEqual({
+      beforeLabel: 'Production (FR)',
+      afterLabel: 'Brouillon',
+    });
+
+    const partialOverrideWrapper = createWrapper(true, { beforeLabel: 'Live v1' });
+    const localizedPartialWrapper = ({ children }: { children: React.ReactNode }) => (
+      <IntlProvider locale="fr" messages={messages}>
+        {partialOverrideWrapper({ children })}
+      </IntlProvider>
+    );
+    expect(renderHook(() => useCompareLabels(), { wrapper: localizedPartialWrapper }).result.current).toEqual({
+      beforeLabel: 'Live v1',
+      afterLabel: 'Brouillon',
+    });
   });
 });

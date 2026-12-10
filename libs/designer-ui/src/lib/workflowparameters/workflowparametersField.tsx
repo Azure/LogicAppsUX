@@ -142,8 +142,18 @@ export const WorkflowparameterField = ({
     id: 'ny75Ly',
     description: 'Parameter Field Value Placeholder Text',
   });
-  const compareBeforeLabel = compareLabels?.beforeLabel?.trim() || 'Production';
-  const compareAfterLabel = compareLabels?.afterLabel?.trim() || 'Draft';
+  const defaultCompareBeforeLabel = intl.formatMessage({
+    defaultMessage: 'Production',
+    id: 'w1Zlwh',
+    description: 'Default label for the baseline (production) workflow in compare view',
+  });
+  const defaultCompareAfterLabel = intl.formatMessage({
+    defaultMessage: 'Draft',
+    id: 'qpjV4A',
+    description: 'Default label for the target (draft) workflow in compare view',
+  });
+  const compareBeforeLabel = compareLabels?.beforeLabel?.trim() || defaultCompareBeforeLabel;
+  const compareAfterLabel = compareLabels?.afterLabel?.trim() || defaultCompareAfterLabel;
   const beforeLabel = intl.formatMessage(
     {
       defaultMessage: 'Before ({beforeLabel})',

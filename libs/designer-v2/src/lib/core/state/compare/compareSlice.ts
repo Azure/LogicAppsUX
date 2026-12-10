@@ -26,14 +26,9 @@ export interface ResolvedCompareLabels {
   afterLabel: string;
 }
 
-export const DEFAULT_COMPARE_LABELS: ResolvedCompareLabels = {
-  beforeLabel: 'Production',
-  afterLabel: 'Draft',
-};
-
 export interface CompareState {
   isCompareView: boolean;
-  labels: ResolvedCompareLabels;
+  labels: CompareLabels;
   baselineWorkflow?: Workflow;
   nodes: Record<string, NodeCompareData>;
   edges: Record<string, EdgeCompareData>;
@@ -60,7 +55,7 @@ const emptySummary: CompareSummary = {
 
 export const initialCompareState: CompareState = {
   isCompareView: false,
-  labels: DEFAULT_COMPARE_LABELS,
+  labels: {},
   baselineWorkflow: undefined,
   nodes: {},
   edges: {},
@@ -90,9 +85,11 @@ export const compareSlice = createSlice({
       }>
     ) => {
       state.isCompareView = action.payload.isCompareView;
+      const beforeLabel = action.payload.labels?.beforeLabel?.trim() || undefined;
+      const afterLabel = action.payload.labels?.afterLabel?.trim() || undefined;
       state.labels = {
-        beforeLabel: action.payload.labels?.beforeLabel?.trim() || DEFAULT_COMPARE_LABELS.beforeLabel,
-        afterLabel: action.payload.labels?.afterLabel?.trim() || DEFAULT_COMPARE_LABELS.afterLabel,
+        ...(beforeLabel ? { beforeLabel } : {}),
+        ...(afterLabel ? { afterLabel } : {}),
       };
       state.baselineWorkflow = action.payload.baselineWorkflow;
       state.nodes = action.payload.diff.nodes;

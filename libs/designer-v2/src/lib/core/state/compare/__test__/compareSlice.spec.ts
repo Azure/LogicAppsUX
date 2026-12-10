@@ -4,10 +4,10 @@ import { compareSlice, clearCompareState, mergeCompareBaselineData, setCompareBa
 import { getEdgeCompareKey } from '../../../utils/compare';
 
 describe('compareSlice', () => {
-  it('initializes with compare view disabled, default labels, and empty diffs', () => {
+  it('initializes with compare view disabled, empty label overrides, and empty diffs', () => {
     const state = compareSlice.reducer(undefined, { type: '@@INIT' });
     expect(state.isCompareView).toBe(false);
-    expect(state.labels).toEqual({ beforeLabel: 'Production', afterLabel: 'Draft' });
+    expect(state.labels).toEqual({});
     expect(state.nodes).toEqual({});
     expect(state.edges).toEqual({});
     expect(state.summary).toEqual({
@@ -19,7 +19,7 @@ describe('compareSlice', () => {
     });
   });
 
-  it('stores custom compareLabels with default fallback and resets them on clearCompareState', () => {
+  it('stores trimmed custom compareLabels overrides and resets them on clearCompareState', () => {
     const emptyDiff = {
       nodes: {},
       edges: {},
@@ -44,10 +44,10 @@ describe('compareSlice', () => {
         labels: { beforeLabel: '   ', afterLabel: 'Staging' },
       })
     );
-    expect(partial.labels).toEqual({ beforeLabel: 'Production', afterLabel: 'Staging' });
+    expect(partial.labels).toEqual({ afterLabel: 'Staging' });
 
     const cleared = compareSlice.reducer(custom, clearCompareState());
-    expect(cleared.labels).toEqual({ beforeLabel: 'Production', afterLabel: 'Draft' });
+    expect(cleared.labels).toEqual({});
   });
 
   it('populates compare state on setCompareState and resets on clearCompareState', () => {
