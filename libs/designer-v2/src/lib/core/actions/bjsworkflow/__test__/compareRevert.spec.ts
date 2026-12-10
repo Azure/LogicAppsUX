@@ -4,6 +4,7 @@ import {
   InitConnectionService,
   InitWorkflowService,
   InitLoggerService,
+  RUN_AFTER_STATUS,
   type LogicAppsV2,
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
@@ -21,7 +22,9 @@ import {
 } from '../compareRevert';
 import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
 import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
-import workflowReducer, { replaceOperationDefinition } from '../../../state/workflow/workflowSlice';
+import modalReducer from '../../../state/modal/modalSlice';
+import { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
+import workflowReducer, { replaceOperationDefinition, setWorkflowKind } from '../../../state/workflow/workflowSlice';
 import {
   getActiveGraphLoadGeneration,
   initializeGraphState,
@@ -80,6 +83,7 @@ const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow) => {
       customCode: customCodeReducer,
       undoRedo: undoRedoReducer,
       settings: settingsReducer,
+      modal: modalReducer,
     },
     middleware: (getDefaultMiddleware) => getDefaultMiddleware({ serializableCheck: false }),
   });
@@ -91,6 +95,9 @@ const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow) => {
       originalDefinition: draftWorkflow.definition,
     },
   });
+  if (draftWorkflow.kind) {
+    store.dispatch(setWorkflowKind(draftWorkflow.kind as WorkflowKind));
+  }
 
   for (const [nodeId, op] of Object.entries(mergedWorkflow.actionData)) {
     store.dispatch(
@@ -917,44 +924,245 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(Object.keys(serialized.definition.actions ?? {})).toEqual(['Compose']);
     });
 
-    it('remaps explicit trigger runAfter references (e.g. A2A / agent actions) onto the restored trigger (#3)', async () => {
+    it('remaps explicit trigger runAfter references on real A2A Agent actions onto the restored A2A trigger (#3)', async () => {
       const prodWorkflow: Workflow = {
-        kind: 'Stateful',
+        kind: WorkflowKind.AGENT,
         definition: {
           $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
           contentVersion: '1.0.0.0',
-          triggers: { Recurrence: { type: 'Recurrence', recurrence: { frequency: 'Minute', interval: 5 } } },
+          triggers: { Chat_Prod: { type: 'Request', kind: 'Agent' } },
           actions: {
-            Agent_1: { type: 'Compose', inputs: 'agent', runAfter: { Recurrence: ['Succeeded'] } },
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: { Chat_Prod: ['Succeeded'] } } as any,
           },
         },
       };
 
       const draftWorkflow: Workflow = {
-        kind: 'Stateful',
+        kind: WorkflowKind.AGENT,
         definition: {
           $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
           contentVersion: '1.0.0.0',
-          triggers: { Request: { type: 'Request', kind: 'Http' } },
+          triggers: { Chat_Draft: { type: 'Request', kind: 'Agent' } },
           actions: {
-            Agent_1: { type: 'Compose', inputs: 'agent', runAfter: { Request: ['Succeeded'] } },
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: { Chat_Draft: ['Succeeded'] } } as any,
           },
         },
       };
 
       const store = buildTestStore(draftWorkflow, prodWorkflow);
-      await store.dispatch(revertCompareNode({ nodeId: 'Recurrence' }) as any);
+      await store.dispatch(revertCompareNode({ nodeId: 'Chat_Prod' }) as any);
 
-      const agentOp = store.getState().workflow.operations.Agent_1 as LogicAppsV2.ActionDefinition;
-      expect(agentOp.runAfter).toEqual({ Recurrence: ['Succeeded'] });
+      const state = store.getState();
+      expect(state.workflow.workflowKind).toBe(WorkflowKind.AGENT);
+      const agentOp = state.workflow.operations.Agent_1 as LogicAppsV2.ActionDefinition;
+      expect(agentOp.runAfter).toEqual({ Chat_Prod: ['Succeeded'] });
 
-      const serialized = await serializeWorkflow(store.getState() as any, {
+      const serialized = await serializeWorkflow(state as any, {
         skipValidation: true,
         ignoreNonCriticalErrors: true,
       });
+      expect(Object.keys(serialized.definition.triggers ?? {})).toEqual(['Chat_Prod']);
       expect((serialized.definition.actions?.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
-        Recurrence: ['Succeeded'],
+        Chat_Prod: ['Succeeded'],
       });
+    });
+
+    it('transitions Stateful -> A2A when restoring an A2A trigger and adds trigger runAfter to root Agent actions', async () => {
+      const prodWorkflow: Workflow = {
+        kind: WorkflowKind.AGENT,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+          actions: {
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: { Chat_Trigger: ['Succeeded'] } } as any,
+          },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: WorkflowKind.STATEFUL,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Http_Trigger: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: {} } as any,
+          },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      await store.dispatch(revertCompareNode({ nodeId: 'Chat_Trigger' }) as any);
+
+      const state = store.getState();
+      expect(state.workflow.workflowKind).toBe(WorkflowKind.AGENT);
+      expect(state.modal.kindChangeDialogType).toBeUndefined();
+      expect((state.workflow.operations.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
+        Chat_Trigger: [RUN_AFTER_STATUS.SUCCEEDED],
+      });
+
+      const serialized = await serializeWorkflow(state as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      expect(Object.keys(serialized.definition.triggers ?? {})).toEqual(['Chat_Trigger']);
+      expect((serialized.definition.actions?.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
+        Chat_Trigger: [RUN_AFTER_STATUS.SUCCEEDED],
+      });
+    });
+
+    it('transitions A2A -> Stateful when restoring a non-A2A trigger and clears trigger runAfter from root Agent actions', async () => {
+      const prodWorkflow: Workflow = {
+        kind: WorkflowKind.STATEFUL,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Http_Trigger: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: {} } as any,
+          },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: WorkflowKind.AGENT,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+          actions: {
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: { Chat_Trigger: ['Succeeded'] } } as any,
+          },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      await store.dispatch(revertCompareNode({ nodeId: 'Http_Trigger' }) as any);
+
+      const state = store.getState();
+      expect(state.workflow.workflowKind).toBe(WorkflowKind.STATEFUL);
+      expect(state.modal.kindChangeDialogType).toBeUndefined();
+      expect((state.workflow.operations.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({});
+      expect(state.workflow.graph?.edges?.some((e) => e.source === 'Http_Trigger' && e.target === 'Agent_1')).toBe(true);
+
+      const serialized = await serializeWorkflow(state as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      expect(Object.keys(serialized.definition.triggers ?? {})).toEqual(['Http_Trigger']);
+      expect((serialized.definition.actions?.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({});
+    });
+
+    it('blocks incompatible trigger kind transitions and opens kindChangeDialog without mutating the workflow', async () => {
+      // 1. Stateless -> A2A ('fromStateless')
+      const statelessStore = buildTestStore(
+        {
+          kind: WorkflowKind.STATELESS,
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { Http_Trigger: { type: 'Request', kind: 'Http' } },
+            actions: {},
+          },
+        },
+        {
+          kind: WorkflowKind.AGENT,
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+            actions: {},
+          },
+        }
+      );
+      await statelessStore.dispatch(revertCompareNode({ nodeId: 'Chat_Trigger' }) as any);
+      expect(statelessStore.getState().modal.kindChangeDialogType).toBe('fromStateless');
+      expect(statelessStore.getState().workflow.operations.Http_Trigger).toBeDefined();
+      expect(statelessStore.getState().compare.nodes.Chat_Trigger.status).toBe('removed');
+
+      // 2. A2A with live handoffs -> Stateful ('toStateful')
+      const handoffStore = buildTestStore(
+        {
+          kind: WorkflowKind.AGENT,
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+            actions: {
+              Agent_1: {
+                type: 'Agent',
+                inputs: {},
+                tools: {
+                  Handoff_Tool: {
+                    description: 'handoff to agent 2',
+                    actions: {
+                      Handoff_Action: {
+                        type: 'AgentHandoff',
+                        inputs: { name: 'Agent_2' },
+                      },
+                    },
+                  },
+                },
+                runAfter: { Chat_Trigger: ['Succeeded'] },
+              } as any,
+              Agent_2: {
+                type: 'Agent',
+                inputs: {},
+                tools: {},
+                runAfter: {},
+              } as any,
+            },
+          },
+        },
+        {
+          kind: WorkflowKind.STATEFUL,
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { Http_Trigger: { type: 'Request', kind: 'Http' } },
+            actions: {
+              Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: {} } as any,
+              Agent_2: { type: 'Agent', inputs: {}, tools: {}, runAfter: {} } as any,
+            },
+          },
+        }
+      );
+      await handoffStore.dispatch(revertCompareNode({ nodeId: 'Http_Trigger' }) as any);
+      expect(handoffStore.getState().modal.kindChangeDialogType).toBe('toStateful');
+      expect(handoffStore.getState().workflow.operations.Chat_Trigger).toBeDefined();
+      expect(handoffStore.getState().compare.nodes.Http_Trigger.status).toBe('removed');
+
+      // 3. Stateful with live action running after an Agent -> A2A ('toA2A')
+      const afterAgentStore = buildTestStore(
+        {
+          kind: WorkflowKind.STATEFUL,
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { Http_Trigger: { type: 'Request', kind: 'Http' } },
+            actions: {
+              Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: {} } as any,
+              After_Agent: { type: 'Compose', inputs: 'post', runAfter: { Agent_1: ['Succeeded'] } },
+            },
+          },
+        },
+        {
+          kind: WorkflowKind.AGENT,
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+            actions: {
+              Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: { Chat_Trigger: ['Succeeded'] } } as any,
+            },
+          },
+        }
+      );
+      await afterAgentStore.dispatch(revertCompareNode({ nodeId: 'Chat_Trigger' }) as any);
+      expect(afterAgentStore.getState().modal.kindChangeDialogType).toBe('toA2A');
+      expect(afterAgentStore.getState().workflow.operations.Http_Trigger).toBeDefined();
+      expect(afterAgentStore.getState().compare.nodes.Chat_Trigger.status).toBe('removed');
     });
   });
 

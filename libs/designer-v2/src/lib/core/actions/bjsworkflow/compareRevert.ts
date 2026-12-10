@@ -1,3 +1,4 @@
+import constants from '../../../common/constants';
 import type { Workflow, WorkflowParameter } from '../../../common/models/workflow';
 import type { WorkflowNode } from '../../parsers/models/workflowNode';
 import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
@@ -18,10 +19,12 @@ import {
   updateCompareDiff,
 } from '../../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../../state/connection/connectionSlice';
+import { openKindChangeDialog } from '../../state/modal/modalSlice';
 import { updateStaticResultProperties } from '../../state/staticresultschema/staticresultsSlice';
+import { isA2AWorkflow } from '../../state/workflow/helper';
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
-import type { WorkflowKind } from '../../state/workflow/workflowInterfaces';
-import { replaceOperationDefinition, setIsWorkflowDirty } from '../../state/workflow/workflowSlice';
+import { WorkflowKind } from '../../state/workflow/workflowInterfaces';
+import { replaceOperationDefinition, setIsWorkflowDirty, setWorkflowKind } from '../../state/workflow/workflowSlice';
 import { replaceParameter, type WorkflowParameterDefinition } from '../../state/workflowparameters/workflowparametersSlice';
 import type { AppDispatch, RootState } from '../../store';
 import {
@@ -39,11 +42,13 @@ import { getCustomCodeFilesWithData } from '../../utils/parameters/helper';
 import { deleteGraphNode, deleteOperation, deleteWorkflowParameter, replaceTriggerOperation } from './delete';
 import { updateAllUpstreamNodes } from './initialize';
 import { deserializeCompareBaselineMetadata } from './operationdeserializer';
+import { addOperationRunAfter } from './runafter';
 import { getWorkflowParameters, serializeOperation, serializeWorkflow } from './serializer';
 import { storeStateToUndoRedoHistory } from './undoRedo';
 import { updateNodeFromCodeView } from './updateNodeFromCodeView';
 import {
   clone,
+  equals,
   filterRecord,
   getRecordEntry,
   guid,
@@ -53,7 +58,7 @@ import {
   type ConnectionReference,
   type LogicAppsV2,
 } from '@microsoft/logic-apps-shared';
-import { createAsyncThunk } from '@reduxjs/toolkit';
+import { createAsyncThunk, type AnyAction, type ThunkDispatch } from '@reduxjs/toolkit';
 
 interface FoundOperationLocation {
   operation: LogicAppsV2.OperationDefinition;
@@ -544,6 +549,123 @@ export const filterAcyclicRunAfter = (
   return safe;
 };
 
+const isA2ATriggerOperation = (operation: LogicAppsV2.OperationDefinition | undefined): boolean =>
+  Boolean(operation && equals(operation.type, 'Request') && equals((operation as LogicAppsV2.TriggerDefinition).kind, 'Agent'));
+
+const checkTriggerKindCompatibility = (
+  rootState: RootState,
+  baselineTrigger: LogicAppsV2.OperationDefinition,
+  dispatch: ThunkDispatch<unknown, unknown, AnyAction>
+): boolean => {
+  const { workflow: workflowState, compare } = rootState;
+  const isA2ATrigger = isA2ATriggerOperation(baselineTrigger);
+
+  if (equals(workflowState.workflowKind, WorkflowKind.STATELESS) && isA2ATrigger) {
+    dispatch(openKindChangeDialog({ type: 'fromStateless' }));
+    return false;
+  }
+
+  if (isA2AWorkflow(workflowState)) {
+    if (!isA2ATrigger) {
+      const workflowHasHandoffs = Object.entries(workflowState.nodesMetadata).some(
+        ([id, node]) => !isNodeRemovedInCompare(compare, id) && Object.values(node?.handoffs ?? {}).length > 0
+      );
+      if (workflowHasHandoffs) {
+        dispatch(openKindChangeDialog({ type: 'toStateful' }));
+        return false;
+      }
+    }
+  } else if (isA2ATrigger) {
+    const liveAgentIds = new Set(
+      Object.entries(workflowState.operations)
+        .filter(([id, op]) => !isNodeRemovedInCompare(compare, id) && equals(op?.type, constants.NODE.TYPE.AGENT))
+        .map(([id]) => id)
+    );
+    const workflowHasActionsAfterAgent = Object.entries(workflowState.operations).some(([id, node]) => {
+      if (isNodeRemovedInCompare(compare, id)) {
+        return false;
+      }
+      const runningAfter = Object.keys((node as LogicAppsV2.ActionDefinition)?.runAfter ?? {});
+      return runningAfter.some((predId) => liveAgentIds.has(predId));
+    });
+    if (workflowHasActionsAfterAgent) {
+      dispatch(openKindChangeDialog({ type: 'toA2A' }));
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const applyTriggerKindTransition = async (
+  wasA2A: boolean,
+  triggerId: string,
+  baselineTrigger: LogicAppsV2.OperationDefinition,
+  baselineWorkflow: Workflow,
+  getState: () => RootState,
+  dispatch: ThunkDispatch<unknown, unknown, AnyAction>
+): Promise<void> => {
+  const isA2ATrigger = isA2ATriggerOperation(baselineTrigger);
+  const currentState = getState();
+  const { workflow: workflowState, compare } = currentState;
+  const edges = workflowState.graph?.edges ?? [];
+  const liveRootAgentChildren = edges
+    .filter((edge) => edge.source === triggerId && !isNodeRemovedInCompare(compare, edge.target))
+    .map((edge) => edge.target)
+    .filter((targetId) => {
+      const childOp = getRecordEntry(workflowState.operations, targetId);
+      return Boolean(childOp && equals(childOp.type, constants.NODE.TYPE.AGENT));
+    });
+
+  if (wasA2A && !isA2ATrigger) {
+    const nextKind =
+      baselineWorkflow.kind && !equals(baselineWorkflow.kind, WorkflowKind.AGENT)
+        ? (baselineWorkflow.kind as WorkflowKind)
+        : WorkflowKind.STATEFUL;
+    dispatch(setWorkflowKind(nextKind));
+    for (const childId of liveRootAgentChildren) {
+      const childOp = getRecordEntry(getState().workflow.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
+      if (!childOp?.runAfter) {
+        continue;
+      }
+      const nextRunAfter: LogicAppsV2.RunAfter = {};
+      let removedAny = false;
+      for (const [parentId, statuses] of Object.entries(childOp.runAfter)) {
+        if (equals(parentId, triggerId)) {
+          removedAny = true;
+        } else {
+          nextRunAfter[parentId] = statuses;
+        }
+      }
+      if (removedAny) {
+        dispatch(
+          replaceOperationDefinition({
+            nodeId: childId,
+            operationDefinition: {
+              ...childOp,
+              runAfter: nextRunAfter,
+            },
+          })
+        );
+      }
+    }
+  } else if (!wasA2A && isA2ATrigger) {
+    dispatch(setWorkflowKind(WorkflowKind.AGENT));
+    for (const childId of liveRootAgentChildren) {
+      const childOp = getRecordEntry(getState().workflow.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
+      const alreadyRunsAfterTrigger = Object.keys(childOp?.runAfter ?? {}).some((parentId) => equals(parentId, triggerId));
+      if (!alreadyRunsAfterTrigger) {
+        await dispatch(
+          addOperationRunAfter({
+            parentOperationId: triggerId,
+            childOperationId: childId,
+          })
+        );
+      }
+    }
+  }
+};
+
 /**
  * Reverts a single node in editable Compare mode:
  * - `added`: deletes the added node (or scope subtree) from the draft.
@@ -591,6 +713,12 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
       return;
     }
 
+    const isTriggerRevert = found.isTrigger || isTriggerNode(nodeId, rootState.workflow.nodesMetadata);
+    if (isTriggerRevert && !checkTriggerKindCompatibility(rootState, found.operation, dispatch)) {
+      return;
+    }
+    const wasA2A = isA2AWorkflow(rootState.workflow);
+
     await dispatch(storeStateToUndoRedoHistory({ type: revertCompareNode.pending.type }));
     const baselineOp = clone(found.operation) as any;
 
@@ -624,6 +752,9 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
     ensureBaselineStaticResult(rootState, baselineWorkflow, baselineOp, dispatch);
 
     await dispatch(updateNodeFromCodeView({ nodeId, serializedOperation: baselineOp }));
+    if (isTriggerRevert) {
+      await applyTriggerKindTransition(wasA2A, nodeId, found.operation, baselineWorkflow, () => getState() as RootState, dispatch);
+    }
     dispatch(setIsWorkflowDirty(true));
     await dispatch(recomputeCompareDiff());
     dispatch(bumpCompareRevertVersion());
@@ -635,6 +766,11 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
     if (!found) {
       return;
     }
+
+    if (found.isTrigger && !checkTriggerKindCompatibility(rootState, found.operation, dispatch)) {
+      return;
+    }
+    const wasA2A = isA2AWorkflow(rootState.workflow);
 
     // Removed-node ghost status lives in the compare slice outside undo history, so skip
     // pushing a snapshot that Ctrl+Z would not be able to roll back cleanly.
@@ -737,6 +873,10 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
           );
         }
       }
+    }
+
+    if (found.isTrigger) {
+      await applyTriggerKindTransition(wasA2A, nodeId, found.operation, baselineWorkflow, () => getState() as RootState, dispatch);
     }
 
     updateAllUpstreamNodes(getState() as RootState, dispatch);

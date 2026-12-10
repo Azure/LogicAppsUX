@@ -731,49 +731,39 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<boolean> => {
     try {
-      const saveFallbackSnapshot = () => {
-        if (preserveSnapshotForMonitoring && workflow) {
-          compareDraftSnapshotRef.current = {
-            workflow,
-            parameters: currentParameters,
-            notes: currentNotes,
-          };
-        }
-      };
-
       if (!isActiveGraphMetadataReady(DesignerStore.getState())) {
-        saveFallbackSnapshot();
-        return true;
+        return false;
       }
 
       const loadGen = getActiveGraphLoadGeneration();
       const updatedDraft = await getUpdatedWorkflow();
-      if (getActiveGraphLoadGeneration() !== loadGen) {
-        saveFallbackSnapshot();
-        return true;
+      if (
+        getActiveGraphLoadGeneration() !== loadGen ||
+        !isActiveGraphMetadataReady(DesignerStore.getState()) ||
+        !updatedDraft?.definition
+      ) {
+        return false;
       }
-      if (updatedDraft?.definition) {
-        const nextWorkflow: WorkflowJson = {
-          ...workflow,
-          definition: updatedDraft.definition,
-          kind: updatedDraft.kind ?? workflow?.kind ?? 'Stateful',
+      const nextWorkflow: WorkflowJson = {
+        ...workflow,
+        definition: updatedDraft.definition,
+        kind: updatedDraft.kind ?? workflow?.kind ?? 'Stateful',
+      };
+      const nextParameters = updatedDraft.parameters as unknown as ParametersData | undefined;
+      const nextNotes = updatedDraft.notes as unknown as NotesData | undefined;
+      if (preserveSnapshotForMonitoring) {
+        compareDraftSnapshotRef.current = {
+          workflow: nextWorkflow,
+          parameters: nextParameters,
+          notes: nextNotes,
         };
-        const nextParameters = updatedDraft.parameters as unknown as ParametersData | undefined;
-        const nextNotes = updatedDraft.notes as unknown as NotesData | undefined;
-        if (preserveSnapshotForMonitoring) {
-          compareDraftSnapshotRef.current = {
-            workflow: nextWorkflow,
-            parameters: nextParameters,
-            notes: nextNotes,
-          };
-        }
-        setWorkflow(nextWorkflow);
-        if (nextParameters) {
-          setCurrentParameters(nextParameters);
-        }
-        if (nextNotes) {
-          setCurrentNotes(nextNotes);
-        }
+      }
+      setWorkflow(nextWorkflow);
+      if (nextParameters) {
+        setCurrentParameters(nextParameters);
+      }
+      if (nextNotes) {
+        setCurrentNotes(nextNotes);
       }
       return true;
     } catch (error) {
@@ -864,25 +854,34 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     }
 
-    if (isDesignerView && isActiveGraphMetadataReady(DesignerStore.getState())) {
+    if (isDesignerView) {
+      if (!isActiveGraphMetadataReady(DesignerStore.getState())) {
+        return;
+      }
       try {
         const loadGen = getActiveGraphLoadGeneration();
         const updatedDraft = await getUpdatedWorkflow();
-        if (getActiveGraphLoadGeneration() === loadGen && updatedDraft?.definition) {
-          setWorkflow((prevState) => ({
-            ...prevState,
-            definition: updatedDraft.definition,
-            kind: updatedDraft.kind ?? prevState?.kind ?? 'Stateful',
-          }));
-          if (updatedDraft.parameters) {
-            setCurrentParameters(updatedDraft.parameters as unknown as ParametersData);
-          }
-          if (updatedDraft.notes) {
-            setCurrentNotes(updatedDraft.notes);
-          }
+        if (
+          getActiveGraphLoadGeneration() !== loadGen ||
+          !isActiveGraphMetadataReady(DesignerStore.getState()) ||
+          !updatedDraft?.definition
+        ) {
+          return;
+        }
+        setWorkflow((prevState) => ({
+          ...prevState,
+          definition: updatedDraft.definition,
+          kind: updatedDraft.kind ?? prevState?.kind ?? 'Stateful',
+        }));
+        if (updatedDraft.parameters) {
+          setCurrentParameters(updatedDraft.parameters as unknown as ParametersData);
+        }
+        if (updatedDraft.notes) {
+          setCurrentNotes(updatedDraft.notes);
         }
       } catch (error) {
         console.error('Error serializing draft before compare:', error);
+        return;
       }
     }
 
