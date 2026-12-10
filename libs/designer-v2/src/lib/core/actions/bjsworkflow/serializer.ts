@@ -1492,7 +1492,7 @@ const getSerializedRuntimeConfiguration = (
 
   const isSecureInputsSet = settings.secureInputs?.value;
   const isSecureOutputsSet = settings.secureOutputs?.value;
-  const isSecureErrorResponseSet = settings.secureErrorResponse?.isSupported && settings.secureErrorResponse.value;
+  const isSecureErrorResponseSet = settings.secureErrorResponse?.value;
 
   if (isSecureInputsSet || isSecureOutputsSet || isSecureErrorResponseSet) {
     const secureData: LogicAppsV2.SecureData = {

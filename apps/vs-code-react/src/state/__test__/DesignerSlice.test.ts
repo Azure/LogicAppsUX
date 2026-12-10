@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { designerSlice, initializeDesigner, selectRun } from '../DesignerSlice';
+import { describe, expect, it } from 'vitest';
+import { acknowledgeRunSelection, designerSlice, initializeDesigner, selectRun } from '../DesignerSlice';
 
 const reducer = designerSlice.reducer;
 
@@ -23,6 +23,16 @@ describe('DesignerSlice', () => {
 
       expect(state2.runId).toBe('run-2');
       expect(state2.isMonitoringView).toBe(true);
+    });
+
+    it('allows the same run to be selected again after the pending request is acknowledged', () => {
+      const initialState = reducer(undefined, { type: '@@INIT' });
+      const state1 = reducer(initialState, selectRun('run-1'));
+      const acknowledged = reducer(state1, acknowledgeRunSelection());
+      const state2 = reducer(acknowledged, selectRun('run-1'));
+
+      expect(acknowledged.runId).toBe('');
+      expect(state2.runId).toBe('run-1');
     });
 
     it('preserves other state when selecting a run', () => {
