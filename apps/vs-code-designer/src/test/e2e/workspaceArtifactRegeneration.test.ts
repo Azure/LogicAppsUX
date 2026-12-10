@@ -13,7 +13,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { type CdpConnection, type CdpMainDocumentIdentity, waitForDevToolsActivePort } from './cdpClient';
 import { clickPoint, type CdpEvaluator } from './cdpFormHelpers';
-import { pinPhysicalWorkspacePaths, type PhysicalPathIdentity } from './physicalWorkspaceIdentity';
+import {
+  livePhysicalWorkspaceExpression,
+  physicalWorkspacePaths,
+  pinPhysicalWorkspacePaths,
+  type LivePhysicalWorkspace,
+  type PhysicalPathIdentity,
+} from './physicalWorkspaceIdentity';
 import { connectToOwnedRegularWorkbench, readRegularWorkbenchOwnership } from './workbenchCdpActions';
 import { revealWorkbenchPromptOption } from './workbenchPrompts';
 import {
@@ -386,6 +392,73 @@ async function readRegenerationWorkbench(cdp: CdpEvaluator, workspaceFile: strin
   };
 }
 
+export function isPreInputRegenerationEvaluateTimeout(error: unknown, input: RegenerationInputTracker): boolean {
+  return (
+    !input.uncertain &&
+    !input.pendingInvalid &&
+    !input.hasPendingInput() &&
+    error instanceof Error &&
+    /^Timed out waiting for CDP Runtime\.evaluate response after \d+ms$/.test(error.message)
+  );
+}
+
+export function createPreInputRegenerationEvaluateReader<T>(options: {
+  read: () => Promise<T>;
+  input: RegenerationInputTracker;
+  assertContinuity: () => Promise<void>;
+  waitBeforeRetry: () => Promise<void>;
+}): () => Promise<T> {
+  let retryUsed = false;
+  return async () => {
+    try {
+      return await options.read();
+    } catch (error) {
+      if (retryUsed || !isPreInputRegenerationEvaluateTimeout(error, options.input)) {
+        throw error;
+      }
+      retryUsed = true;
+      await options.assertContinuity();
+      await options.waitBeforeRetry();
+      return options.read();
+    }
+  };
+}
+
+async function assertRegenerationWorkbenchContinuity(options: {
+  cdp: CdpConnection;
+  evaluator: CdpEvaluator;
+  expectation: { workspaceFilePath: string; rootPaths: string[] };
+  expectedTargetId: string | undefined;
+  expectedContextGeneration: number;
+  expectedTimeOrigin: number;
+  admittedDocument: CdpMainDocumentIdentity | undefined;
+  pinnedPaths: readonly PhysicalPathIdentity[];
+}): Promise<void> {
+  assert.ok(
+    options.expectedTargetId &&
+      options.cdp.targetId === options.expectedTargetId &&
+      options.cdp.contextGeneration === options.expectedContextGeneration &&
+      options.admittedDocument?.targetId === options.expectedTargetId &&
+      options.admittedDocument.invalidated === false,
+    'Regeneration pre-input retry requires the unchanged admitted renderer identity'
+  );
+  const [ownership, physical] = await Promise.all([
+    readRegularWorkbenchOwnership(options.evaluator, options.expectation),
+    options.evaluator.evaluate<LivePhysicalWorkspace>(undefined, livePhysicalWorkspaceExpression),
+  ]);
+  assert.ok(
+    ownership.owned && ownership.timeOrigin === options.expectedTimeOrigin && physical.timeOrigin === options.expectedTimeOrigin,
+    'Regeneration pre-input retry requires the unchanged owned workbench'
+  );
+  await physicalWorkspacePaths(physical, options.expectation, options.pinnedPaths);
+  assert.ok(
+    options.cdp.targetId === options.expectedTargetId &&
+      options.cdp.contextGeneration === options.expectedContextGeneration &&
+      options.admittedDocument.invalidated === false,
+    'Regeneration renderer identity changed while re-proving a pre-input retry'
+  );
+}
+
 async function poll(phase: RegenerationDeadline): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, Math.min(100, remainingRegenerationBudget(phase))));
 }
@@ -452,7 +525,8 @@ async function runFreshRegenerationHost(
     cdp: CdpConnection,
     phase: RegenerationDeadline,
     diagnostics?: RegenerationObservation,
-    admittedDocument?: CdpMainDocumentIdentity
+    admittedDocument?: CdpMainDocumentIdentity,
+    admittedTimeOrigin?: number
   ) => Promise<void>
 ): Promise<void> {
   const requiresPromptInteraction = regenerationCases.some((entry) => entry.name === phaseName && entry.interaction === 'prompted');
@@ -602,7 +676,8 @@ async function runFreshRegenerationHostCore(
     cdp: CdpConnection,
     phase: RegenerationDeadline,
     diagnostics?: RegenerationObservation,
-    admittedDocument?: CdpMainDocumentIdentity
+    admittedDocument?: CdpMainDocumentIdentity,
+    admittedTimeOrigin?: number
   ) => Promise<void>,
   finalizeDiagnostics: (
     cdp: CdpConnection | undefined,
@@ -738,24 +813,21 @@ async function runFreshRegenerationHostCore(
     admittedTimeOrigin = ownedWorkbench.state.timeOrigin;
     admittedContextGeneration = cdp.contextGeneration;
     admittedTargetId = cdp.targetId;
-    const requiresRetainedActivationAuthority = requiresPromptInteraction;
-    if (diagnostics || requiresRetainedActivationAuthority) {
-      const admissionConnection = cdp;
-      const admissionGeneration = admittedContextGeneration;
-      admittedDocumentPromise = admissionConnection
-        .send('Page.getFrameTree', undefined, { timeoutMs: Math.min(1000, remainingRegenerationBudget(phase)) })
-        .then((response) => {
-          const document = admissionConnection.trackMainDocument(response.result?.frameTree, admissionGeneration);
-          if (!document) {
-            console.warn('[workspace-regeneration-diagnostics] main-document-tracking-unavailable');
-          }
-          return document;
-        })
-        .catch(() => {
+    const admissionConnection = cdp;
+    const admissionGeneration = admittedContextGeneration;
+    admittedDocumentPromise = admissionConnection
+      .send('Page.getFrameTree', undefined, { timeoutMs: Math.min(1000, remainingRegenerationBudget(phase)) })
+      .then((response) => {
+        const document = admissionConnection.trackMainDocument(response.result?.frameTree, admissionGeneration);
+        if (!document) {
           console.warn('[workspace-regeneration-diagnostics] main-document-tracking-unavailable');
-          return undefined;
-        });
-    }
+        }
+        return document;
+      })
+      .catch(() => {
+        console.warn('[workspace-regeneration-diagnostics] main-document-tracking-unavailable');
+        return undefined;
+      });
     diagnostics?.start(cdp, admittedTimeOrigin);
     assertRegenerationRuntimeProfile(profileSettingsPath, handoff.runtimeSettings);
     const admittedDocument = await admittedDocumentPromise;
@@ -765,7 +837,7 @@ async function runFreshRegenerationHostCore(
         `Regeneration ${phase.phase} completed post-admission setup without the required prompt interaction window`
       );
     }
-    const observation = observe(cdp, phase, diagnostics, admittedDocument).finally(() => {
+    const observation = observe(cdp, phase, diagnostics, admittedDocument, admittedTimeOrigin).finally(() => {
       observationSettled = true;
     });
     await Promise.race([
@@ -897,121 +969,146 @@ export async function runWorkspaceArtifactRegeneration(
       deleteRegenerationTargets(context.workspaceParent, workspaceDir, appDir, entry.targets, before);
       let after: RegenerationSnapshot | undefined;
       let prompts: { initializationYesCount: number; overwriteYesCount: number } | undefined;
-      await runFreshRegenerationHost(context, handoff, env, result, entry.name, async (cdp, phase, diagnostics, admittedDocument) => {
-        const input = diagnostics?.input ?? new RegenerationInputTracker();
-        const bounded = boundedConnection(cdp, phase, input);
-        const observationsPath = path.join(context.root, `${entry.name}-prompt-observations.jsonl`);
-        let previousPromptObservation: string | undefined;
-        const read = async () => {
-          const observation = await readRegenerationWorkbench(bounded, workspaceFilePath, appDir);
-          const missingTargets = entry.targets.filter((target) => !fs.existsSync(path.join(appDir, target)));
-          const promptObservation = JSON.stringify(
-            regenerationPromptObservationForLog(observation, appDir, missingTargets, Boolean(diagnostics))
-          );
-          if (promptObservation !== previousPromptObservation) {
-            fs.appendFileSync(
-              observationsPath,
-              `${JSON.stringify({ observedAt: new Date().toISOString(), ...JSON.parse(promptObservation) })}\n`
-            );
-            previousPromptObservation = promptObservation;
-          }
-          return observation;
-        };
-        const healed = () => entry.targets.every((target) => fs.existsSync(path.join(appDir, target)));
-        if (entry.interaction === 'prompted') {
-          prompts = await confirmRegenerationPromptSequence({
-            read,
-            appDir,
-            phase,
-            filesHealed: healed,
-            assertBeforeOverwrite: () =>
-              assertRegenerationNonTargets(
-                before,
-                captureRegenerationSnapshot(context.workspaceParent, workspaceDir),
-                workspaceDir,
-                appDir,
-                entry.targets,
-                false,
-                initializationFiles
-              ),
-            capture: (kind) =>
-              captureRegenerationEvidence(
+      await runFreshRegenerationHost(
+        context,
+        handoff,
+        env,
+        result,
+        entry.name,
+        async (cdp, phase, diagnostics, admittedDocument, admittedTimeOrigin) => {
+          const input = diagnostics?.input ?? new RegenerationInputTracker();
+          const bounded = boundedConnection(cdp, phase, input);
+          const expectation = { workspaceFilePath, rootPaths: [appDir] };
+          const expectedTargetId = cdp.targetId;
+          const expectedContextGeneration = cdp.contextGeneration;
+          assert.ok(admittedTimeOrigin !== undefined, 'Regeneration observation requires the admitted workbench time origin');
+          const pinnedPaths = await pinPhysicalWorkspacePaths(expectation);
+          const observationsPath = path.join(context.root, `${entry.name}-prompt-observations.jsonl`);
+          let previousPromptObservation: string | undefined;
+          const readWorkbench = createPreInputRegenerationEvaluateReader({
+            read: () => readRegenerationWorkbench(bounded, workspaceFilePath, appDir),
+            input,
+            assertContinuity: () =>
+              assertRegenerationWorkbenchContinuity({
                 cdp,
-                context,
-                phase,
-                `workspace-regeneration-${entry.name}-${kind === 'initialize' ? 'before-yes' : 'before-overwrite-yes'}`
-              ),
-            revealBlocked: () =>
-              revealWorkbenchPromptOption(bounded, `Detected an Azure Logic App project "${appDir}"`, ['Yes'], phase.deadline).then(
-                () => undefined
-              ),
-            activateRetained: async (expectedTimeOrigin) => {
-              const expectedTargetId = cdp.targetId;
-              const expectedContextGeneration = cdp.contextGeneration;
-              const pinnedPaths = await pinPhysicalWorkspacePaths({ workspaceFilePath, rootPaths: [appDir] });
-              remainingRegenerationBudget(phase);
-              try {
-                await activateRetainedRegenerationInitialization({
-                  cdp,
-                  input,
-                  expectation: { workspaceFilePath, rootPaths: [appDir] },
+                evaluator: bounded,
+                expectation,
+                expectedTargetId,
+                expectedContextGeneration,
+                expectedTimeOrigin: admittedTimeOrigin,
+                admittedDocument,
+                pinnedPaths,
+              }),
+            waitBeforeRetry: () => poll(phase),
+          });
+          const read = async () => {
+            const observation = await readWorkbench();
+            const missingTargets = entry.targets.filter((target) => !fs.existsSync(path.join(appDir, target)));
+            const promptObservation = JSON.stringify(
+              regenerationPromptObservationForLog(observation, appDir, missingTargets, Boolean(diagnostics))
+            );
+            if (promptObservation !== previousPromptObservation) {
+              fs.appendFileSync(
+                observationsPath,
+                `${JSON.stringify({ observedAt: new Date().toISOString(), ...JSON.parse(promptObservation) })}\n`
+              );
+              previousPromptObservation = promptObservation;
+            }
+            return observation;
+          };
+          const healed = () => entry.targets.every((target) => fs.existsSync(path.join(appDir, target)));
+          if (entry.interaction === 'prompted') {
+            prompts = await confirmRegenerationPromptSequence({
+              read,
+              appDir,
+              phase,
+              filesHealed: healed,
+              assertBeforeOverwrite: () =>
+                assertRegenerationNonTargets(
+                  before,
+                  captureRegenerationSnapshot(context.workspaceParent, workspaceDir),
+                  workspaceDir,
                   appDir,
-                  deadline: phase.deadline,
-                  expectedTargetId,
-                  expectedTimeOrigin,
-                  expectedContextGeneration,
-                  admittedDocument,
-                  pinnedPaths,
-                  capture: () => captureRegenerationEvidence(cdp, context, phase, `workspace-regeneration-${entry.name}-before-yes`),
-                });
-                return true;
-              } catch (error) {
-                if (error instanceof NotificationCenterInspectionUnavailable && error.reason === 'identity-unavailable') {
-                  return false;
+                  entry.targets,
+                  false,
+                  initializationFiles
+                ),
+              capture: (kind) =>
+                captureRegenerationEvidence(
+                  cdp,
+                  context,
+                  phase,
+                  `workspace-regeneration-${entry.name}-${kind === 'initialize' ? 'before-yes' : 'before-overwrite-yes'}`
+                ),
+              revealBlocked: () =>
+                revealWorkbenchPromptOption(bounded, `Detected an Azure Logic App project "${appDir}"`, ['Yes'], phase.deadline).then(
+                  () => undefined
+                ),
+              activateRetained: async (expectedTimeOrigin) => {
+                remainingRegenerationBudget(phase);
+                try {
+                  await activateRetainedRegenerationInitialization({
+                    cdp,
+                    input,
+                    expectation,
+                    appDir,
+                    deadline: phase.deadline,
+                    expectedTargetId,
+                    expectedTimeOrigin,
+                    expectedContextGeneration,
+                    admittedDocument,
+                    pinnedPaths,
+                    capture: () => captureRegenerationEvidence(cdp, context, phase, `workspace-regeneration-${entry.name}-before-yes`),
+                  });
+                  return true;
+                } catch (error) {
+                  if (error instanceof NotificationCenterInspectionUnavailable && error.reason === 'identity-unavailable') {
+                    return false;
+                  }
+                  throw error;
                 }
-                throw error;
+              },
+              click: (point) => clickPoint(bounded, point),
+            });
+            // Neither Yes is replayed or substituted with an API response. File writes
+            // must follow the distinct real overwrite modal, within this same deadline.
+            while (Date.now() < phase.deadline && !healed()) {
+              await poll(phase);
+            }
+          } else {
+            prompts = { initializationYesCount: 0, overwriteYesCount: 0 };
+            while (Date.now() < phase.deadline && !healed()) {
+              assertSilentRegenerationObservation(await read(), appDir);
+              await poll(phase);
+            }
+            assertSilentRegenerationObservation(await read(), appDir);
+          }
+          remainingRegenerationBudget(phase);
+          after = await waitForStableFiles(
+            bounded,
+            context,
+            handoff,
+            phase,
+            (snapshot) => {
+              assertTemplateContracts(appDir, template);
+              assertRegenerationNonTargets(before, snapshot, workspaceDir, appDir, entry.targets, true, initializationFiles);
+              for (const name of initializationFiles) {
+                assert.ok(snapshot.files[name], `${name} must be created by the real project-initialization path`);
               }
             },
-            click: (point) => clickPoint(bounded, point),
-          });
-          // Neither Yes is replayed or substituted with an API response. File writes
-          // must follow the distinct real overwrite modal, within this same deadline.
-          while (Date.now() < phase.deadline && !healed()) {
-            await poll(phase);
+            1500
+          );
+          for (const name of initializationFiles) {
+            JSON.parse(fs.readFileSync(path.join(workspaceDir, name), 'utf8'));
           }
-        } else {
-          prompts = { initializationYesCount: 0, overwriteYesCount: 0 };
-          while (Date.now() < phase.deadline && !healed()) {
-            assertSilentRegenerationObservation(await read(), appDir);
-            await poll(phase);
-          }
-          assertSilentRegenerationObservation(await read(), appDir);
+          await captureRegenerationEvidence(
+            cdp,
+            context,
+            phase,
+            `workspace-regeneration-${entry.name}-${entry.interaction === 'prompted' ? 'after-yes' : 'after-repair'}`
+          );
         }
-        remainingRegenerationBudget(phase);
-        after = await waitForStableFiles(
-          bounded,
-          context,
-          handoff,
-          phase,
-          (snapshot) => {
-            assertTemplateContracts(appDir, template);
-            assertRegenerationNonTargets(before, snapshot, workspaceDir, appDir, entry.targets, true, initializationFiles);
-            for (const name of initializationFiles) {
-              assert.ok(snapshot.files[name], `${name} must be created by the real project-initialization path`);
-            }
-          },
-          1500
-        );
-        for (const name of initializationFiles) {
-          JSON.parse(fs.readFileSync(path.join(workspaceDir, name), 'utf8'));
-        }
-        await captureRegenerationEvidence(
-          cdp,
-          context,
-          phase,
-          `workspace-regeneration-${entry.name}-${entry.interaction === 'prompted' ? 'after-yes' : 'after-repair'}`
-        );
-      });
+      );
       assert.ok(after, 'The product repair path must produce validated, durably written artifacts');
       const expectedYesCount = entry.interaction === 'prompted' ? 1 : 0;
       assert.deepStrictEqual(

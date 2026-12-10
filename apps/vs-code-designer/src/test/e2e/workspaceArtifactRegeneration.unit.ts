@@ -33,7 +33,13 @@ import {
   type RegenerationPromptObservation,
 } from './workspaceArtifactRegeneration';
 import type { WorkbenchPromptContainer } from './workbenchPromptSelection';
-import { assertWorkspaceArtifactRegenerationEvidence, type RegenerationResult } from './workspaceArtifactRegeneration.test';
+import { RegenerationInputTracker } from './workspaceArtifactRegenerationObservation';
+import {
+  assertWorkspaceArtifactRegenerationEvidence,
+  createPreInputRegenerationEvaluateReader,
+  isPreInputRegenerationEvaluateTimeout,
+  type RegenerationResult,
+} from './workspaceArtifactRegeneration.test';
 import {
   assertRegenerationRuntimeProfile,
   assertRegenerationRuntimeRoot,
@@ -817,6 +823,63 @@ async function main(): Promise<void> {
     assert.throws(() => remainingRegenerationBudget(phase, regenerationTimeoutMs + 100), /cannot be reset/);
     checks++;
 
+    const cleanInput = new RegenerationInputTracker();
+    assert.strictEqual(
+      isPreInputRegenerationEvaluateTimeout(new Error('Timed out waiting for CDP Runtime.evaluate response after 1500ms'), cleanInput),
+      true
+    );
+    const uncertainInput = new RegenerationInputTracker();
+    uncertainInput.uncertain = true;
+    assert.strictEqual(
+      isPreInputRegenerationEvaluateTimeout(new Error('Timed out waiting for CDP Runtime.evaluate response after 1500ms'), uncertainInput),
+      false
+    );
+    const pendingInput = new RegenerationInputTracker();
+    const pendingLogicalInput = pendingInput.beginLogicalInput();
+    assert.strictEqual(
+      isPreInputRegenerationEvaluateTimeout(new Error('Timed out waiting for CDP Runtime.evaluate response after 1500ms'), pendingInput),
+      false
+    );
+    pendingLogicalInput.complete();
+    const invalidInput = new RegenerationInputTracker();
+    invalidInput.pendingInvalid = true;
+    assert.strictEqual(
+      isPreInputRegenerationEvaluateTimeout(new Error('Timed out waiting for CDP Runtime.evaluate response after 1500ms'), invalidInput),
+      false
+    );
+    assert.strictEqual(isPreInputRegenerationEvaluateTimeout(new Error('unrelated failure'), cleanInput), false);
+    let readAttempts = 0;
+    let continuityChecks = 0;
+    let retryWaits = 0;
+    const silentRead = createPreInputRegenerationEvaluateReader({
+      input: cleanInput,
+      read: async () => {
+        readAttempts++;
+        if (readAttempts === 1) {
+          throw new Error('Timed out waiting for CDP Runtime.evaluate response after 1500ms');
+        }
+        return 'silent-observation';
+      },
+      assertContinuity: async () => {
+        continuityChecks++;
+      },
+      waitBeforeRetry: async () => {
+        retryWaits++;
+      },
+    });
+    assert.strictEqual(await silentRead(), 'silent-observation');
+    assert.deepStrictEqual({ readAttempts, continuityChecks, retryWaits }, { readAttempts: 2, continuityChecks: 1, retryWaits: 1 });
+    const repeatedTimeout = createPreInputRegenerationEvaluateReader({
+      input: cleanInput,
+      read: async () => {
+        throw new Error('Timed out waiting for CDP Runtime.evaluate response after 1500ms');
+      },
+      assertContinuity: async () => undefined,
+      waitBeforeRetry: async () => undefined,
+    });
+    await assert.rejects(repeatedTimeout(), /Timed out waiting for CDP Runtime\.evaluate response/);
+    checks++;
+
     assert.deepStrictEqual(selectRegenerationYes([prompt], appDir).point, { x: 10, y: 20 });
     assert.strictEqual(selectRegenerationYes([initializationPrompt(`${appDir}-other`)], appDir).visible, false);
     const windowsAppDir = 'D:\\a\\_work\\1\\s\\LogicApp';
@@ -1415,9 +1478,18 @@ async function main(): Promise<void> {
       !nativeHostSource.includes('await revealRetainedWorkbenchNotifications(') &&
         nativeHostSource.includes('activateRetainedRegenerationInitialization({') &&
         nativeHostSource.includes('activateRetained: async (expectedTimeOrigin) =>') &&
-        nativeHostSource.includes('diagnostics || requiresRetainedActivationAuthority') &&
+        !nativeHostSource.includes('diagnostics || requiresRetainedActivationAuthority') &&
         nativeHostSource.includes('const admittedDocument = await admittedDocumentPromise') &&
-        nativeHostSource.includes('pinPhysicalWorkspacePaths({ workspaceFilePath, rootPaths: [appDir] })') &&
+        nativeHostSource.includes("send('Page.getFrameTree'") &&
+        nativeHostSource.includes('const expectation = { workspaceFilePath, rootPaths: [appDir] }') &&
+        nativeHostSource.includes('pinPhysicalWorkspacePaths(expectation)') &&
+        nativeHostSource.includes('createPreInputRegenerationEvaluateReader({') &&
+        nativeHostSource.includes('if (retryUsed || !isPreInputRegenerationEvaluateTimeout(error, options.input))') &&
+        nativeHostSource.includes('retryUsed = true') &&
+        nativeHostSource.includes('assertRegenerationWorkbenchContinuity({') &&
+        nativeHostSource.includes('physicalWorkspacePaths(physical, options.expectation, options.pinnedPaths)') &&
+        nativeHostSource.includes('options.cdp.contextGeneration === options.expectedContextGeneration') &&
+        nativeHostSource.includes('options.admittedDocument.invalidated === false') &&
         nativeHostSource.includes('captureRegenerationEvidence(cdp, context, phase, `workspace-regeneration-${entry.name}-before-yes`)') &&
         nativeHostSource.includes('regenerationForegroundPromptDomScript') &&
         nativeHostSource.includes('readRegularWorkbenchOwnership(cdp, expectation)') &&
