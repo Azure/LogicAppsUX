@@ -128,7 +128,7 @@ const renderWithStore = (overrides: Partial<CreateWorkspaceState> = {}, ui: Reac
   };
 };
 
-const projectLabels = ['Logic App', 'Custom Code'] as const;
+const projectLabels = ['Logic App', 'Custom Code', 'Data Map'] as const;
 const selectProjects = (selectedLabels: readonly string[]) => {
   for (const label of projectLabels) {
     const checkbox = screen.getByRole('checkbox', { name: label });
@@ -189,9 +189,10 @@ describe('CreateWorkspace', () => {
         'Your workspace will be created inside this folder.'
       );
       for (const description of [
-        'Select at least one. Custom Code requires a Logic App.',
+        'Select at least one. Custom Code requires a Logic App. Data Map can be included independently.',
         'Workflows and connections. Choose Codeless or Codeful in the next step.',
         'Add a Logic Apps project with custom code.',
+        'Map data between source and target schemas.',
         'Your path is based on the selected projects. Logic App is configured first because Codeful can restrict optional projects.',
       ]) {
         expect(screen.getByText(description)).toBeInTheDocument();
@@ -207,7 +208,7 @@ describe('CreateWorkspace', () => {
 
     it('auto-selects Logic App for Custom Code and preserves Logic App when Custom Code is unchecked', () => {
       renderWithStore();
-      selectProjects([]);
+      selectProjects(['Data Map']);
       fireEvent.click(screen.getByRole('checkbox', { name: 'Custom Code' }));
       expect(screen.getByRole('checkbox', { name: 'Logic App' })).toBeChecked();
       expect(screen.getByRole('checkbox', { name: 'Custom Code' })).toBeChecked();
@@ -219,14 +220,16 @@ describe('CreateWorkspace', () => {
       expect(screen.getByRole('checkbox', { name: 'Logic App' })).toBeChecked();
       expect(within(nav).getByRole('button', { name: '2 Logic App' })).toBeInTheDocument();
       expect(within(nav).queryByRole('button', { name: /Custom Code/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Data Map' })).toBeChecked();
       fireEvent.click(screen.getByRole('checkbox', { name: 'Custom Code' }));
       fireEvent.click(screen.getByRole('checkbox', { name: 'Logic App' }));
       expect(screen.getByRole('checkbox', { name: 'Custom Code' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Data Map' })).toBeChecked();
       expect(within(nav).queryByRole('button', { name: /Logic App|Custom Code/ })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Next: Review' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Next: Data Map' })).toBeEnabled();
     });
 
-    const selections = Array.from({ length: 3 }, (_, index) => {
+    const selections = Array.from({ length: 7 }, (_, index) => {
       const mask = index + 1;
       return projectLabels.filter((_label, bit) => (mask & (1 << bit)) !== 0);
     }).filter((labels) => !labels.includes('Custom Code') || labels.includes('Logic App'));
@@ -272,6 +275,7 @@ describe('CreateWorkspace', () => {
             selectedProjects: {
               logicApp: selectedLabels.includes('Logic App'),
               customCode: selectedLabels.includes('Custom Code'),
+              dataMap: selectedLabels.includes('Data Map'),
             },
             openBehavior: openNewWindow ? OpenBehavior.openInNewWindow : OpenBehavior.openInCurrentWindow,
             isDevContainerProject: false,
@@ -293,6 +297,7 @@ describe('CreateWorkspace', () => {
                   functionName: 'MyFunction',
                 }
               : {}),
+            ...(selectedLabels.includes('Data Map') ? { dataMapName: 'DataMap', dataMapFolderName: 'data-map' } : {}),
           },
         });
       });
@@ -331,6 +336,8 @@ describe('CreateWorkspace', () => {
       ['Custom Code', /^Custom code folder name/i, 'AUX', 'custom-functions'],
       ['Custom Code', /^Function namespace/i, 'My..Namespace', 'Contoso.Functions'],
       ['Custom Code', /^Function name$/i, 'Bad-Function', 'RunOrder'],
+      ['Data Map', /^Map name/i, '', 'OrderMap'],
+      ['Data Map', /^Project name/i, '../outside', 'maps'],
     ] as const)('validates %s field %s before allowing review', (project, label, invalid, valid) => {
       renderWithStore();
       selectProjects([project]);
@@ -379,6 +386,17 @@ describe('CreateWorkspace', () => {
       }
     );
 
+    it('rejects renaming a Logic App to an included mapper project folder', () => {
+      renderWithStore();
+      selectProjects(['Logic App', 'Data Map']);
+      nextWizardStep('Logic App');
+      changeText(/^Logic App project name/i, 'data-map');
+      expect(screen.getByText('Each selected project must have a different folder name.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next: Data Map' })).toBeDisabled();
+      changeText(/^Logic App project name/i, 'Orders');
+      expect(screen.getByRole('button', { name: 'Next: Data Map' })).toBeEnabled();
+    });
+
     it('blocks case-insensitive collisions between selected project folders and clears them when deselected', () => {
       renderWithStore();
       selectProjects(projectLabels);
@@ -386,11 +404,19 @@ describe('CreateWorkspace', () => {
       nextWizardStep('Custom Code');
       changeText(/^Custom code folder name/i, 'MY-LOGIC-APP');
       expect(screen.getByText('Each selected project must have a different folder name.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next: Data Map' })).toBeDisabled();
+      changeText(/^Custom code folder name/i, 'functions');
+      nextWizardStep('Data Map');
+      changeText(/^Project name/i, 'FUNCTIONS');
+      expect(screen.getByText('Each selected project must have a different folder name.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Next: Review' })).toBeDisabled();
       fireEvent.click(screen.getByRole('button', { name: 'Back' }));
       fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-      selectProjects(['Logic App']);
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      selectProjects(['Logic App', 'Data Map']);
       nextWizardStep('Logic App');
+      nextWizardStep('Data Map');
+      expect(screen.getByRole('textbox', { name: /^Project name/i })).toHaveValue('FUNCTIONS');
       expect(screen.queryByText('Each selected project must have a different folder name.')).not.toBeInTheDocument();
       nextWizardStep('Review');
       expect(screen.queryByRole('region', { name: 'Custom Code' })).not.toBeInTheDocument();
@@ -441,27 +467,76 @@ describe('CreateWorkspace', () => {
       changeText(/^Custom code folder name/i, 'order-functions');
       changeText(/^Function namespace/i, 'Contoso.Orders');
       changeText(/^Function name$/i, 'ProcessOrder');
+      nextWizardStep('Data Map');
+      changeText(/^Map name/i, 'OrderMap');
+      changeText(/^Project name/i, 'order-maps');
       fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-      nextWizardStep('Custom Code');
       expect(screen.getByRole('textbox', { name: /^Function namespace/i })).toHaveValue('Contoso.Orders');
       expect(screen.getByRole('textbox', { name: /^Function name$/i })).toHaveValue('ProcessOrder');
       expect(screen.getByRole('textbox', { name: /^Custom code folder name/i })).toHaveValue('order-functions');
+      nextWizardStep('Data Map');
+      expect(screen.getByRole('textbox', { name: /^Map name/i })).toHaveValue('OrderMap');
+      expect(screen.getByRole('textbox', { name: /^Project name/i })).toHaveValue('order-maps');
       nextWizardStep('Review');
       fireEvent.click(screen.getByRole('button', { name: 'Edit Logic App' }));
       expect(screen.getByRole('textbox', { name: /^Logic App project name/i })).toHaveValue('Orders');
       expect(screen.getByRole('textbox', { name: /^Workflow name/i })).toHaveValue('ReceiveOrder');
       changeText(/^Workflow name/i, 'ReceiveUpdatedOrder');
-      fireEvent.click(screen.getByRole('button', { name: '4 Review' }));
+      fireEvent.click(screen.getByRole('button', { name: '5 Review' }));
       expect(screen.getByRole('region', { name: 'Logic App' })).toHaveTextContent('ReceiveUpdatedOrder');
       expect(screen.getByRole('region', { name: 'Custom Code' })).toHaveTextContent('Contoso.Orders.ProcessOrder');
+      expect(screen.getByRole('region', { name: 'Data Map' })).toHaveTextContent('OrderMap');
       fireEvent.click(screen.getByRole('button', { name: 'Edit workspace' }));
       expect(screen.getByRole('textbox', { name: 'Workspace name' })).toHaveValue('my-workspace');
       for (const label of projectLabels) {
         expect(screen.getByRole('checkbox', { name: label })).toBeChecked();
       }
-      fireEvent.click(screen.getByRole('button', { name: '4 Review' }));
+      fireEvent.click(screen.getByRole('button', { name: '5 Review' }));
       expect(screen.getByRole('region', { name: 'Logic App' })).toHaveTextContent('ReceiveUpdatedOrder');
     });
+
+    it('shows Data Map guidance and previews and submits a nested project with a named map', () => {
+      renderWithStore();
+      selectProjects(['Data Map']);
+      nextWizardStep('Data Map');
+      expect(screen.getByText('Create one Data Map project alongside your selected projects.')).toBeInTheDocument();
+      expect(screen.getByText('Provide the name for your data map project.')).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Project name' })).not.toHaveAccessibleDescription();
+      expect(screen.queryByText('Use slashes to create nested folders, for example DataMaps/Orders.')).not.toBeInTheDocument();
+      changeText(/^Project name$/, 'DataMaps/Orders');
+      changeText(/^Map name$/, 'OrderMapping');
+      expect(screen.getByRole('textbox', { name: 'Map name' })).toHaveAccessibleDescription(
+        'OrderMapping.btm will be created inside the project folder.'
+      );
+      expect(within(screen.getByRole('complementary', { name: 'Workspace preview' })).getByText('OrderMapping.btm')).toBeInTheDocument();
+      expect(
+        screen.getByText('This creates the Data Map project structure. Add source and target schemas after the workspace opens.')
+      ).toBeInTheDocument();
+      nextWizardStep('Review');
+      expect(screen.getByRole('region', { name: 'Data Map' })).toHaveTextContent('DataMaps/Orders/');
+      expect(screen.getByRole('region', { name: 'Data Map' })).toHaveTextContent('OrderMapping.btm');
+      fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+      expect(mockPostMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: ExtensionCommand.createWorkspace,
+          data: expect.objectContaining({ dataMapFolderName: 'DataMaps/Orders', dataMapName: 'OrderMapping' }),
+        })
+      );
+    });
+
+    it.each(['../outside', '/outside', 'DataMaps/../Orders', 'DataMaps//Orders', 'DataMaps\\Orders', 'DataMaps/CON', 'my-logic-app/Maps'])(
+      'rejects invalid or overlapping Data Map project path %s',
+      (projectPath) => {
+        renderWithStore();
+        selectProjects(['Logic App', 'Data Map']);
+        nextWizardStep('Logic App');
+        nextWizardStep('Data Map');
+        expect(changeText(/^Project name$/, projectPath)).toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByRole('button', { name: 'Next: Review' })).toBeDisabled();
+        changeText(/^Project name$/, 'DataMaps/Orders');
+        expect(screen.getByRole('button', { name: 'Next: Review' })).toBeEnabled();
+      }
+    );
 
     it.each([
       [WorkflowType.stateful, 'Stateful'],
@@ -555,7 +630,7 @@ describe('CreateWorkspace', () => {
       nextWizardStep('Logic App');
       fireEvent.click(screen.getByRole('radio', { name: 'Codeful' }));
       fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-      selectProjects(projectLabels);
+      selectProjects(['Logic App', 'Custom Code']);
       nextWizardStep('Logic App');
       expect(screen.getByRole('radio', { name: 'Standard' })).toBeChecked();
       expect(screen.getByRole('radio', { name: 'Codeful' })).toBeDisabled();
@@ -568,7 +643,7 @@ describe('CreateWorkspace', () => {
         expect.objectContaining({
           command: ExtensionCommand.createWorkspace,
           data: expect.objectContaining({
-            selectedProjects: { logicApp: true, customCode: true },
+            selectedProjects: { logicApp: true, customCode: true, dataMap: false },
             logicAppType: ProjectType.logicApp,
             workflowType: WorkflowType.stateless,
           }),
@@ -593,7 +668,7 @@ describe('CreateWorkspace', () => {
         expect.objectContaining({
           command: ExtensionCommand.addProject,
           data: expect.objectContaining({
-            selectedProjects: { logicApp: true, customCode: true },
+            selectedProjects: { logicApp: true, customCode: true, dataMap: false },
             logicAppType: ProjectType.logicApp,
             customCodeType: ProjectType.rulesEngine,
           }),
@@ -639,7 +714,7 @@ describe('CreateWorkspace', () => {
           );
           expect(screen.getByRole('textbox', { name: 'Function name' })).toHaveValue('MyFunction');
           for (const description of [
-            'The Rules Engine subtype replaces Custom Code. Your Logic App selection is unchanged.',
+            'The Rules Engine subtype replaces Custom Code. Your Logic App and Data Map selections are unchanged.',
             'Choose one. Custom Code and Rules Engine cannot both be included.',
             'Write your own functions',
             'Evaluate business rules',
@@ -720,6 +795,7 @@ describe('CreateWorkspace', () => {
       renderWithStore({ currentStep: 0 });
       expect(screen.getByRole('checkbox', { name: 'Logic App' })).toBeChecked();
       expect(screen.getByRole('checkbox', { name: 'Custom Code' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Data Map' })).not.toBeChecked();
       expect(screen.queryByTestId('project-setup-step')).not.toBeInTheDocument();
     });
 

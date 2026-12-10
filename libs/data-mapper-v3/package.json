@@ -14,6 +14,20 @@
   "categories": ["Other", "Visualization"],
   "keywords": ["biztalk", "mapper", "xslt", "xml", "schema", "data mapping", "functoids"],
   "main": "./out/extension.js",
+  "exports": {
+    ".": "./out/extension.js",
+    "./embedded": {
+      "types": "./src/embeddedMapper.ts",
+      "require": "./out/embedded.js",
+      "default": "./out/embedded.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "embedded": ["src/embeddedMapper.ts"]
+    }
+  },
+  "activationEvents": ["workspaceContains:**/*.btm", "workspaceContains:**/*.lml"],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -62,6 +76,10 @@
     ],
     "commands": [
       {
+        "command": "biztalkDataMapper.createProject",
+        "title": "Create Mapper Project for Workspace"
+      },
+      {
         "command": "biztalkDataMapper.showLogs",
         "title": "Logic App: Show Data Mapper Logs"
       },
@@ -88,7 +106,7 @@
       },
       {
         "command": "biztalkDataMapper.importExistingMap",
-        "title": "Import Existing Map",
+        "title": "Import Data Map",
         "icon": "$(go-to-file)"
       },
       {
@@ -118,6 +136,12 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "biztalkDataMapper.createProject",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "biztalkDataMapper.newMap",
@@ -150,12 +174,12 @@
       "explorer/context": [
         {
           "command": "biztalkDataMapper.addDataMap",
-          "when": "explorerResourceIsFolder && resourceFilename != Schemas && resourceFilename != __generated",
+          "when": "explorerResourceIsFolder && resourcePath in biztalkDataMapper.projectFolders",
           "group": "navigation@10"
         },
         {
           "command": "biztalkDataMapper.importExistingMap",
-          "when": "explorerResourceIsFolder && resourceFilename != Schemas && resourceFilename != __generated",
+          "when": "explorerResourceIsFolder && resourcePath in biztalkDataMapper.projectFolders",
           "group": "navigation@11"
         },
         {
@@ -222,7 +246,7 @@
     "bundle": "webpack --mode production --config webpack.extension.config.js && webpack --mode production --config webpack.webview.config.js && webpack --mode production --config webpack.lml.config.js",
     "bundle:dev": "webpack --mode development --config webpack.extension.config.js && webpack --mode development --config webpack.webview.config.js && webpack --mode development --config webpack.lml.config.js",
     "build:extension": "pnpm run bundle",
-    "debug:prepare": "pnpm run publish:framework-transform && pnpm run publish:worker:debug && pnpm run bundle:dev",
+    "build:embedded": "pnpm run publish:framework-transform && pnpm run publish:worker && webpack --mode production --config webpack.embedded.config.js && webpack --mode production --config webpack.webview.config.js && webpack --mode production --config webpack.lml.config.js",
     "compile": "tsc --noEmit -p tsconfig.json && pnpm run compile:webview",
     "compile:webview": "tsc --noEmit -p webview/tsconfig.json && tsc --noEmit -p webview/tsconfig.lml.json",
     "bundle:lml:dev": "webpack --mode development --config webpack.lml.config.js",
@@ -274,7 +298,9 @@
     "react-redux": "^8.0.2",
     "react-universal-interface": "^0.6.2",
     "redux-undo": "1.1.0",
+    "saxes": "^6.0.0",
     "tslib": "^2.8.1",
+    "xml-formatter": "^3.7.0",
     "xmlbuilder2": "^3.1.1",
     "xslt-processor": "^5.0.11",
     "yaml": "2.8.1"

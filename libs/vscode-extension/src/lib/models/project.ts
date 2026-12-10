@@ -112,9 +112,12 @@ export interface IWebviewProjectContext extends IActionContext {
   selectedProjects?: {
     logicApp: boolean;
     customCode: boolean;
+    dataMap: boolean;
   };
   logicAppFolderName?: string;
   customCodeType?: 'customCode' | 'rulesEngine';
+  dataMapName?: string;
+  dataMapFolderName?: string;
   openBehavior?: OpenBehavior;
 }
 

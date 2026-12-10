@@ -11,17 +11,21 @@ describe('Map Editor protocol', () => {
   test('freezes the webview-to-host command names', () => {
     expect(WEBVIEW_TO_HOST_MESSAGE_TYPES).toEqual([
       'ready',
+      'startTutorial',
+      'openMapperDocumentation',
       'copyText',
       'update',
       'compile',
       'loadSchema',
       'selectSchemaRoot',
       'testMap',
+      'uploadTestInput',
       'generateInstance',
       'testMapWithInput',
       'browseAssembly',
       'exportXslt',
       'deployToLogicApps',
+      'publishRequest',
       'copilotPrompt',
       'browseCopilotContext',
       'removeCopilotContext',
@@ -32,6 +36,8 @@ describe('Map Editor protocol', () => {
   test('freezes the host-to-webview event names', () => {
     expect(HOST_TO_WEBVIEW_MESSAGE_TYPES).toEqual([
       'init',
+      'tutorialPrepared',
+      'tutorialPreparationFailed',
       'executeCompile',
       'executeTestMap',
       'documentChanged',
@@ -40,9 +46,11 @@ describe('Map Editor protocol', () => {
       'compileResult',
       'assemblySelected',
       'instanceGenerated',
+      'testInputLoaded',
       'testMapResult',
       'copilotResult',
       'copilotContextChanged',
+      'publishResponse',
     ]);
   });
 

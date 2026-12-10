@@ -21,7 +21,7 @@ import { useCreateWorkspaceStyles } from './createWorkspaceStyles';
 import { isWorkspaceDescendantOfCurrentFolder, joinPath, nameValidation, validateWorkflowName } from './utils/validation';
 import { translateWorkflowType } from './utils/workflowType';
 
-type ProjectKey = 'logicApp' | 'customCode';
+type ProjectKey = 'logicApp' | 'customCode' | 'dataMap';
 type Step = 'workspace' | ProjectKey | 'review';
 interface ProjectForm {
   logicAppType: typeof ProjectType.logicApp | typeof ProjectType.codeful;
@@ -33,6 +33,8 @@ interface ProjectForm {
   functionFolderName: string;
   functionNamespace: string;
   functionName: string;
+  dataMapName: string;
+  dataMapFolderName: string;
 }
 type TextFieldKey = Exclude<keyof ProjectForm, 'logicAppType' | 'workflowType' | 'customCodeType' | 'targetFramework'>;
 
@@ -42,6 +44,7 @@ export const WorkspaceWizard = () => {
   const common = useIntlMessages(commonMessages);
   const legacy = useIntlMessages(workspaceMessages);
   const format = useIntlFormatters(workspaceMessages);
+  const wizardFormat = useIntlFormatters(workspaceWizardMessages);
   const vscode = useContext(VSCodeContext);
   const dispatch = useDispatch();
   const state = useSelector((root: RootState) => root.createWorkspace);
@@ -54,6 +57,7 @@ export const WorkspaceWizard = () => {
     logicApp:
       !projectCreationMode || projectCreationMode === 'logicApp' || (projectCreationMode === 'customCode' && !state.hasExistingLogicApp),
     customCode: projectCreationMode === 'customCode',
+    dataMap: projectCreationMode === 'dataMap',
   });
   const [step, setStep] = useState<Step>(projectCreationMode && currentWorkspace ? projectCreationMode : 'workspace');
   const [openNewWindow, setOpenNewWindow] = useState(true);
@@ -75,9 +79,12 @@ export const WorkspaceWizard = () => {
       functionFolderName: state.functionFolderName || 'custom-code',
       functionNamespace: state.functionNamespace || 'Contoso.Functions',
       functionName: state.functionName || 'GetWeather',
+      dataMapName: 'DataMap',
+      dataMapFolderName: 'data-map',
     };
   });
-  const projectKeys: ProjectKey[] = projectCreationMode === 'customCode' ? ['customCode', 'logicApp'] : ['logicApp', 'customCode'];
+  const projectKeys: ProjectKey[] =
+    projectCreationMode === 'customCode' ? ['customCode', 'logicApp', 'dataMap'] : ['logicApp', 'customCode', 'dataMap'];
   const isRulesEngine = form.customCodeType === ProjectType.rulesEngine;
   const steps: Step[] = [
     ...(!projectCreationMode || !currentWorkspace ? ['workspace' as const] : []),
@@ -88,12 +95,14 @@ export const WorkspaceWizard = () => {
     workspace: currentWorkspace ? text.PROJECTS : text.WORKSPACE,
     logicApp: text.LOGIC_APP,
     customCode: text.CUSTOM_CODE,
+    dataMap: text.DATA_MAP,
     review: text.REVIEW,
   };
   const titles: Record<Step, string> = {
     workspace: text.WORKSPACE_TITLE,
     logicApp: text.LOGIC_APP_TITLE,
     customCode: isRulesEngine ? text.RULES_TITLE : text.CODE_TITLE,
+    dataMap: text.MAP_TITLE,
     review: text.REVIEW_TITLE,
   };
   const activeIndex = steps.indexOf(step);
@@ -103,6 +112,7 @@ export const WorkspaceWizard = () => {
   const projectDescriptions: Record<ProjectKey, string> = {
     logicApp: text.LOGIC_APP_DESCRIPTION,
     customCode: text.CUSTOM_CODE_PROJECT_DESCRIPTION,
+    dataMap: text.MAP_DESCRIPTION,
   };
   const workflowTypes = Object.entries({
     [WorkflowType.stateful]: legacy.STATEFUL_TITLE,
@@ -171,9 +181,11 @@ export const WorkspaceWizard = () => {
     }));
   };
 
-  const folders = [...(selected.logicApp ? [form.logicAppName] : []), ...(selected.customCode ? [form.functionFolderName] : [])].map(
-    (folder) => folder.toLowerCase()
-  );
+  const folders = [
+    ...(selected.logicApp ? [form.logicAppName] : []),
+    ...(selected.customCode ? [form.functionFolderName] : []),
+    ...(selected.dataMap ? [form.dataMapFolderName] : []),
+  ].map((folder) => folder.toLowerCase());
   const validProjectName = (value: string) =>
     nameValidation.test(value) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value) && value.length <= 240;
   const nameError = (value: string) => (validProjectName(value) ? undefined : text.INVALID_NAME);
@@ -184,7 +196,14 @@ export const WorkspaceWizard = () => {
       folders.some((folder) => folder !== normalized && (folder.startsWith(`${normalized}/`) || normalized.startsWith(`${folder}/`)));
     return overlaps ? text.FOLDER_COLLISION : undefined;
   };
-  const folderError = (value: string) => nameError(value) || folderCollisionError(value);
+  const folderError = (value: string, allowNested = false) => {
+    const invalidName = allowNested
+      ? value.length > 240 || value.split('/').some((segment) => nameError(segment))
+        ? text.INVALID_PROJECT_PATH
+        : undefined
+      : nameError(value);
+    return invalidName || folderCollisionError(value);
+  };
   const errors: Partial<Record<TextFieldKey, string | undefined>> = {
     logicAppName:
       (form.logicAppType === ProjectType.codeful
@@ -208,6 +227,8 @@ export const WorkspaceWizard = () => {
       !(form.customCodeType === ProjectType.rulesEngine && form.functionName.toLowerCase() === 'contosopurchase')
         ? undefined
         : text.INVALID_IDENTIFIER,
+    dataMapName: nameError(form.dataMapName),
+    dataMapFolderName: folderError(form.dataMapFolderName, true),
   };
   const workspaceNameError =
     nameError(workspaceName) ||
@@ -233,6 +254,8 @@ export const WorkspaceWizard = () => {
         return !errors.logicAppName && !errors.workflowName;
       case 'customCode':
         return !errors.functionFolderName && !errors.functionNamespace && !errors.functionName;
+      case 'dataMap':
+        return !errors.dataMapName && !errors.dataMapFolderName;
       case 'review':
         return steps.filter((candidateStep) => candidateStep !== 'review').every(isStepValid);
     }
@@ -286,6 +309,26 @@ export const WorkspaceWizard = () => {
               <li>
                 <DocumentRegular />
                 <code>{form.functionName}.cs</code>
+              </li>
+            </ul>
+          </li>
+        )}
+        {selected.dataMap && (
+          <li>
+            <FolderRegular />
+            <code>{form.dataMapFolderName}/</code>
+            <ul>
+              <li>
+                <DocumentRegular />
+                <code>{form.dataMapName}.btm</code>
+              </li>
+              <li>
+                <FolderRegular />
+                <code>Schemas/</code>
+              </li>
+              <li>
+                <FolderRegular />
+                <code>__generated/</code>
               </li>
             </ul>
           </li>
@@ -349,6 +392,7 @@ export const WorkspaceWizard = () => {
               functionName: form.functionName,
             }
           : {}),
+        ...(selected.dataMap ? { dataMapName: form.dataMapName, dataMapFolderName: form.dataMapFolderName } : {}),
       },
     });
   };
@@ -403,6 +447,7 @@ export const WorkspaceWizard = () => {
         </h2>
         {step === 'logicApp' && <p className={styles.wizardMuted}>{text.LOGIC_APP_INTRO}</p>}
         {step === 'customCode' && isRulesEngine && <p className={styles.wizardMuted}>{text.RULES_INTRO}</p>}
+        {step === 'dataMap' && <p className={styles.wizardMuted}>{text.MAP_INTRO}</p>}
         {step === 'workspace' ? (
           <>
             {!currentWorkspace && (
@@ -615,6 +660,19 @@ export const WorkspaceWizard = () => {
                   </div>
                 </>
               )}
+              {step === 'dataMap' && (
+                <>
+                  <div className={styles.wizardSectionIntro}>
+                    <h3>{text.MAP_PROJECT}</h3>
+                    <p className={styles.wizardMuted}>{text.MAP_PROJECT_DESCRIPTION}</p>
+                  </div>
+                  <div className={styles.wizardFields} style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+                    {textField('dataMapFolderName', text.MAP_NAME)}
+                    {textField('dataMapName', text.MAP_FILE_NAME, wizardFormat.MAP_FILE_HINT({ mapName: form.dataMapName }))}
+                  </div>
+                  {notice(text.MAP_STRUCTURE)}
+                </>
+              )}
               {step === 'review' && (
                 <>
                   <div className={styles.wizardReviewHeading}>
@@ -653,6 +711,13 @@ export const WorkspaceWizard = () => {
                             {form.functionNamespace}.{form.functionName}
                           </p>
                         </>
+                      )}
+                    {selected.dataMap &&
+                      projectSummary(
+                        'dataMap',
+                        <p>
+                          {form.dataMapFolderName}/ · {form.dataMapName}.btm
+                        </p>
                       )}
                   </div>
                   {!currentWorkspace && (
