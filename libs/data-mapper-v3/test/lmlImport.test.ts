@@ -143,6 +143,31 @@ describe('LML import planning', () => {
     expect(plan.warnings).toEqual([]);
   });
 
+  test('copies data referenced by BTM template expressions but not escaped braces or quoted XPath text', () => {
+    write('data/order details.xml', '<order/>');
+    write(
+      'custom.xslt',
+      `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+        <xsl:template match="/">
+          <result details="{{document('ignored.xml')}}{concat('}', document(&quot;data/order details.xml&quot;))}"
+                  literal="{&quot;document('also-ignored.xml')&quot;}"/>
+        </xsl:template>
+      </xsl:stylesheet>`
+    );
+    const file = write('Existing.btm', '<mapsource Name="Existing"><CustomXSLT XsltPath="custom.xslt"/></mapsource>');
+
+    const plan = planMapImport(file, undefined, { destinationMapName: 'Imported' });
+
+    expect(plan.artifactFiles?.map((artifact) => artifact.relativePath).sort()).toEqual([
+      'Imported/custom.xslt',
+      'Imported/data/order details.xml',
+    ]);
+    expect(plan.artifactFiles?.find((artifact) => artifact.relativePath.endsWith('/custom.xslt'))?.data.toString()).toContain(
+      'data/order%20details.xml'
+    );
+    expect(plan.warnings).toEqual([]);
+  });
+
   test.each(['<xs:import namespace="urn:external"/>', '<xs:include/>', '<xs:redefine schemaLocation="Target.xsd"/>'])(
     'rejects unsupported XSD dependencies: %s',
     (dependency) => {

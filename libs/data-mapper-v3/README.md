@@ -253,6 +253,11 @@ architecture and interaction flow.
 - Self-contained compiler worker; no separately installed modern .NET runtime
 - Windows with .NET Framework 4.7.2 or later for legacy VB.NET/JScript Test Map execution
 
+For Test Map, automatic engine selection uses the legacy .NET Framework host
+for BizTalk extension objects, unless an extension assembly file targets modern
+.NET. Transforms that explicitly select .NET Framework or require it for inline
+scripts, the legacy XSLT processor, or XSLT 2.0 still need compatible assemblies.
+
 ## File Format
 
 Legacy endpoint paths containing `<Sequence>`, `<Choice>`, `<All>`,

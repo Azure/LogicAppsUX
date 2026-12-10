@@ -269,7 +269,7 @@ function buildArtifactFiles(
             ].includes(attribute.localName);
           const expressions = isXPath
             ? [{ text: value, offset: 0 }]
-            : [...value.matchAll(/\{\{|\}\}|\{((?:"[^"]*"|'[^']*'|[^{}])*)\}/g)]
+            : [...value.matchAll(/\{\{|\}\}|\{((?:"[^"]*"|'[^']*'|[^{}"'])*)\}/g)]
                 .filter((match) => match[1] !== undefined)
                 .map((match) => ({ text: match[1], offset: match.index! + 1 }));
           const edits: { start: number; end: number; value: string }[] = [];

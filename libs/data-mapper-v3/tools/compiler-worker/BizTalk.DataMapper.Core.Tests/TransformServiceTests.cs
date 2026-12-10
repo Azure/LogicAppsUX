@@ -311,10 +311,14 @@ public sealed class TransformServiceTests
         Assert.Contains("cannot be combined", result.Error);
     }
 
-    [Fact]
-    public void TransformLoadsExternalAssemblyInIsolatedContext()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TransformLoadsModernExternalAssemblyInIsolatedContext(bool relativePath)
     {
         const string namespaceUri = "urn:test-external";
+        string assemblyPath = typeof(ExternalTransformFunctions).Assembly.Location;
+        string workingDirectory = Path.GetDirectoryName(assemblyPath)!;
         const string xslt = """
             <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
                             xmlns:ext="urn:test-external"
@@ -330,7 +334,7 @@ public sealed class TransformServiceTests
             <?xml version="1.0" encoding="utf-16"?>
             <ExtensionObjects>
               <ExtensionObject Namespace="{namespaceUri}"
-                               AssemblyName="{typeof(ExternalTransformFunctions).Assembly.Location}"
+                               AssemblyName="{(relativePath ? Path.GetFileName(assemblyPath) : assemblyPath)}"
                                ClassName="{typeof(ExternalTransformFunctions).FullName}">
                 <Method Name="Value" ParameterCount="0" />
               </ExtensionObject>
@@ -342,7 +346,7 @@ public sealed class TransformServiceTests
             xslt,
             "<?xml version=\"1.0\" encoding=\"utf-16\"?><root/>",
             extensionXml,
-            Path.GetTempPath()));
+            workingDirectory));
 
         Assert.True(result.Success, result.Error);
         Assert.Contains("<result>external</result>", result.OutputXml);

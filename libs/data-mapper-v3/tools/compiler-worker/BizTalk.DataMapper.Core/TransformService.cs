@@ -1,5 +1,7 @@
 using System.Text;
 using System.Diagnostics;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Xml;
 
 namespace BizTalk.DataMapper.Core;
@@ -21,7 +23,7 @@ public sealed record TransformResult(
 
 public sealed class TransformService
 {
-    private static bool ContainsExtensionObjects(string? extensionObjectXml)
+    private static bool RequiresFrameworkForExtensionObjects(string? extensionObjectXml, string workingDirectory)
     {
         if (string.IsNullOrWhiteSpace(extensionObjectXml))
         {
@@ -29,7 +31,55 @@ public sealed class TransformService
         }
         var document = new XmlDocument();
         document.LoadXml(extensionObjectXml);
-        return document.SelectSingleNode("/ExtensionObjects/ExtensionObject") is not null;
+        var extensionObjects = document.SelectNodes("/ExtensionObjects/ExtensionObject")!;
+        foreach (XmlElement element in extensionObjects)
+        {
+            string assemblyName = element.GetAttribute("AssemblyName");
+            if (string.IsNullOrWhiteSpace(assemblyName))
+            {
+                continue;
+            }
+            string assemblyPath = Path.Combine(workingDirectory, assemblyName);
+            if (!File.Exists(assemblyPath))
+            {
+                assemblyPath += ".dll";
+            }
+            if (File.Exists(assemblyPath) && TargetsModernDotNet(assemblyPath))
+            {
+                return false;
+            }
+        }
+        return extensionObjects.Count > 0;
+    }
+
+    private static bool TargetsModernDotNet(string assemblyPath)
+    {
+        using var stream = File.OpenRead(assemblyPath);
+        using var image = new PEReader(stream);
+        if (!image.HasMetadata)
+        {
+            return false;
+        }
+        MetadataReader metadata = image.GetMetadataReader();
+        foreach (CustomAttributeHandle handle in metadata.GetAssemblyDefinition().GetCustomAttributes())
+        {
+            CustomAttribute attribute = metadata.GetCustomAttribute(handle);
+            if (attribute.Constructor.Kind != HandleKind.MemberReference ||
+                metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent is not
+                    { Kind: HandleKind.TypeReference } attributeType)
+            {
+                continue;
+            }
+            TypeReference type = metadata.GetTypeReference((TypeReferenceHandle)attributeType);
+            if (metadata.StringComparer.Equals(type.Name, "TargetFrameworkAttribute") &&
+                metadata.StringComparer.Equals(type.Namespace, "System.Runtime.Versioning"))
+            {
+                BlobReader value = metadata.GetBlobReader(attribute.Value);
+                return value.ReadUInt16() == 1 &&
+                    value.ReadSerializedString()?.StartsWith(".NETCoreApp,", StringComparison.Ordinal) == true;
+            }
+        }
+        return false;
     }
 
     public TransformResult Transform(TransformRequest request)
@@ -92,7 +142,7 @@ public sealed class TransformService
                 useLegacyTransform ||
                 ContainsScriptBlock(request.Xslt) ||
                 requiresXslt20 ||
-                ContainsExtensionObjects(request.ExtensionObjectXml);
+                RequiresFrameworkForExtensionObjects(request.ExtensionObjectXml, workingDirectory);
             if (requiresFrameworkHost)
             {
                 if (frameworkHost is null)
