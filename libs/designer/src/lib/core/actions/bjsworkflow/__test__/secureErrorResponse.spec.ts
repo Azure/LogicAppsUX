@@ -21,7 +21,14 @@ const operationDefinition = (properties: string[]): LogicAppsV2.OperationDefinit
 const serializeSecureData = (settings: Settings, originalDefinition?: LogicAppsV2.OperationDefinition) =>
   serializeSettings(settings, {}, false, originalDefinition).runtimeConfiguration?.secureData;
 
-const supportedActionTypes = ['Http', 'HttpWebhook', 'ApiConnectionWebhook', 'OpenApiConnectionWebhook'] as const;
+const supportedActionTypes = [
+  'Http',
+  'HttpWebhook',
+  'ApiConnection',
+  'ApiConnectionWebhook',
+  'OpenApiConnection',
+  'OpenApiConnectionWebhook',
+] as const;
 const standardWorkflowKinds = ['stateful', 'stateless', 'agentic', 'agent'] as const;
 
 describe('secure error response setting', () => {
@@ -50,7 +57,8 @@ describe('secure error response setting', () => {
     expect(settings.secureErrorResponse?.isSupported).toBe(false);
   });
 
-  it.each(['ApiConnection', 'OpenApiConnection', 'Foreach'])('does not support %s actions', (type) => {
+  it('does not support Foreach actions', () => {
+    const type = 'Foreach';
     const settings = getOperationSettings(false, operationInfo(type));
 
     expect(settings.secureErrorResponse?.isSupported).toBe(false);
