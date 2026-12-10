@@ -42,6 +42,7 @@ vi.mock('../../../../core/state/designerView/designerViewSelectors', async (impo
   const original = (await importOriginal()) as object;
   return {
     ...original,
+    useIsStatelessWorkflow: vi.fn(),
     useWorkflowHasAgentLoop: vi.fn(),
   };
 });
@@ -193,6 +194,7 @@ describe('RunHistoryPanel', () => {
     (PanelSelectors.useIsRunHistoryCollapsed as Mock).mockReturnValue(false);
     (WorkflowSelectors.useRunInstance as Mock).mockReturnValue(null);
     (DesignerOptionsSelectors.useMonitoringView as Mock).mockReturnValue(true);
+    (DesignerViewSelectors.useIsStatelessWorkflow as Mock).mockReturnValue(false);
     (DesignerViewSelectors.useWorkflowHasAgentLoop as Mock).mockReturnValue(false);
     (RunsQueries.useAllRuns as Mock).mockReturnValue(mockRuns);
     (RunsQueries.useRun as Mock).mockReturnValue({ data: null, isFetching: false, refetch: mockRunRefetch });
@@ -878,6 +880,19 @@ describe('RunHistoryPanel', () => {
       // The retry button should show partial warning (6 of 7 eligible since 1 is draft)
       const retryButton = screen.getByRole('button', { name: /Retry \(\d+ of \d+ eligible\)/ });
       expect(retryButton).toBeInTheDocument();
+      expect(retryButton).not.toBeDisabled();
+    });
+
+    it('should disable bulk retry with stateless tooltip for stateless workflows', () => {
+      (DesignerViewSelectors.useIsStatelessWorkflow as Mock).mockReturnValue(true);
+      renderPanel();
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle multi-select' }));
+      fireEvent.click(screen.getByTestId(`multi-select-checkbox-${mockRuns[0].id}`));
+
+      const retryButton = screen.getByRole('button', {
+        name: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+      });
+      expect(retryButton).toHaveAttribute('aria-disabled', 'true');
       expect(retryButton).not.toBeDisabled();
     });
   });

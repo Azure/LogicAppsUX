@@ -7,6 +7,7 @@ import React from 'react';
 // ── Mock state toggles ──────────────────────────────────────────────────────
 let mockRunData: any = null;
 let mockIsFirstV2Load = false;
+let mockIsStatelessWorkflow = false;
 const mockResubmitRun = vi.fn().mockResolvedValue(undefined);
 const mockCancelRun = vi.fn().mockResolvedValue(undefined);
 const mockRefetchRun = vi.fn();
@@ -23,6 +24,10 @@ vi.mock('../../../../core/queries/runs', () => ({
 // ── Selectors ────────────────────────────────────────────────────────────────
 vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useIsFirstDesignerV2Load: () => mockIsFirstV2Load,
+}));
+
+vi.mock('../../../../core/state/designerView/designerViewSelectors', () => ({
+  useIsStatelessWorkflow: () => mockIsStatelessWorkflow,
 }));
 
 // ── Mock child components ────────────────────────────────────────────────────
@@ -97,6 +102,7 @@ describe('RunHistoryEntry', () => {
   beforeEach(() => {
     mockRunData = createRun();
     mockIsFirstV2Load = false;
+    mockIsStatelessWorkflow = false;
     mockResubmitRun.mockClear();
     mockCancelRun.mockClear();
     mockRefetchRun.mockClear();
@@ -233,6 +239,23 @@ describe('RunHistoryEntry', () => {
       fireEvent.contextMenu(entry);
       const retryItem = screen.getByText('Retry');
       expect(retryItem.closest('[aria-disabled="true"]') ?? retryItem.closest('button[disabled]')).toBeTruthy();
+    });
+
+    it('should disable retry and show tooltip for stateless workflows', async () => {
+      mockIsStatelessWorkflow = true;
+      renderEntry();
+      const entry = screen.getByTestId('run-history-entry-info').parentElement!;
+      fireEvent.contextMenu(entry);
+      const retryItem = screen.getByText('Retry');
+      const disabledMenuItem = retryItem.closest('[aria-disabled="true"]');
+      expect(disabledMenuItem).toBeTruthy();
+
+      fireEvent.mouseEnter(disabledMenuItem!);
+      await waitFor(() => {
+        expect(
+          screen.getByText('Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.')
+        ).toBeInTheDocument();
+      });
     });
   });
 

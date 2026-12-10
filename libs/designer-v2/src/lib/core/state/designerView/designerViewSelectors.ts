@@ -3,6 +3,7 @@ import { createSelector } from '@reduxjs/toolkit';
 import type { RootState } from '../../store';
 import { useSelector } from 'react-redux';
 import { isA2AWorkflow } from '../workflow/helper';
+import { WorkflowKind } from '../workflow/workflowInterfaces';
 
 export const useShowMinimap = () => {
   return useSelector((state: RootState) => state.designerView.showMinimap);
@@ -31,6 +32,11 @@ export const useEdgeContextMenuData = () => {
 export const useIsAgenticWorkflow = () => {
   const workflowKind = useSelector((state: RootState) => state.workflow.workflowKind);
   return equals(workflowKind, 'agentic', true) || equals(workflowKind, 'stateful', true);
+};
+
+export const useIsStatelessWorkflow = () => {
+  const workflowKind = useSelector((state: RootState) => state.workflow.workflowKind);
+  return equals(workflowKind, WorkflowKind.STATELESS, true);
 };
 
 const selectIsA2AWorkflow = createSelector(

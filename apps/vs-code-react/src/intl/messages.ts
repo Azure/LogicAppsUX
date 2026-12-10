@@ -1367,6 +1367,11 @@ export const designerMessages = defineMessages({
     id: 'WkfjIG',
     description: 'Resubmit button',
   },
+  STATELESS_RETRY_DISABLED_TOOLTIP: {
+    defaultMessage: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+    id: 'ZFkH2i',
+    description: 'Tooltip shown when retry is disabled for stateless workflows',
+  },
   KEYBOARD_NAV_HINT: {
     defaultMessage: 'Use left and right arrow keys to navigate between commands',
     id: '4y9tHO',
