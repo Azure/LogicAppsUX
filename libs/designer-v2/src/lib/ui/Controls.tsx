@@ -4,7 +4,8 @@ import { toggleMinimap } from '../core/state/designerView/designerViewSlice';
 import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import { useIntl } from 'react-intl';
 import { useDispatch } from 'react-redux';
-import { ControlButton, Controls, useReactFlow } from '@xyflow/react';
+import { ControlButton, Controls, useReactFlow, useStore } from '@xyflow/react';
+import type { ReactFlowState } from '@xyflow/react';
 import CollapseExpandControl from './common/controls/collapseExpandControl';
 import { ZoomInRegular, ZoomOutRegular, MapFilled, MapRegular, SearchRegular, ZoomFitRegular } from '@fluentui/react-icons';
 import { useRef, type RefObject } from 'react';
@@ -30,6 +31,8 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
   const flow = useReactFlow();
   const { zoomIn, zoomOut } = flow;
   const pendingZoomRef = useRef<{ target: number; expiresAt: number } | null>(null);
+  const minZoom = useStore((state: ReactFlowState) => state.minZoom) ?? 0.05;
+  const maxZoom = useStore((state: ReactFlowState) => state.maxZoom) ?? 2;
   const [nodes, , flowSize] = useLayout();
   const sharedOption = useSharedNodeUi();
   const minimapToggleClick = () => {
@@ -100,6 +103,8 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
     }
   };
 
+  const clampZoom = (zoom: number) => Math.min(maxZoom, Math.max(minZoom, zoom));
+
   const applyZoomStep = (factor: number, fallback: (options: { duration: number }) => void) => {
     const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ZOOM_ANIMATION_DURATION;
     if (duration === 0) {
@@ -110,14 +115,14 @@ const CustomControls = ({ canvasRef }: { canvasRef?: RefObject<HTMLDivElement> }
 
     const now = Date.now();
     if (pendingZoomRef.current && now < pendingZoomRef.current.expiresAt && typeof flow.zoomTo === 'function') {
-      const target = pendingZoomRef.current.target * factor;
+      const target = clampZoom(pendingZoomRef.current.target * factor);
       pendingZoomRef.current = { target, expiresAt: now + duration };
       flow.zoomTo(target, { duration });
       return;
     }
 
     if (typeof flow.getZoom === 'function') {
-      pendingZoomRef.current = { target: flow.getZoom() * factor, expiresAt: now + duration };
+      pendingZoomRef.current = { target: clampZoom(flow.getZoom() * factor), expiresAt: now + duration };
     }
     fallback({ duration });
   };

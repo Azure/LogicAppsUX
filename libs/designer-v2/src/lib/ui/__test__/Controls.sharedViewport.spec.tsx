@@ -38,6 +38,7 @@ vi.mock('../common/controls/collapseExpandControl', () => ({ default: () => null
 vi.mock('@xyflow/react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@xyflow/react')>()),
   useReactFlow: () => controls.flow,
+  useStore: (selector: (state: { minZoom: number; maxZoom: number }) => unknown) => selector({ minZoom: DESIGNER_MIN_ZOOM, maxZoom: 2 }),
   Controls: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
   ControlButton: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
 }));
@@ -146,5 +147,23 @@ describe('shared fit command wiring', () => {
     render(<CustomControls canvasRef={{ current: canvas }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Zoom view to fit' }));
     expect(controls.flow.setViewport).toHaveBeenCalledWith(expect.anything(), { duration: 0 });
+  });
+  it('clamps pending zoom targets to active minZoom and maxZoom bounds', () => {
+    const flowWithZoom = controls.flow as typeof controls.flow & {
+      getZoom?: ReturnType<typeof vi.fn>;
+      zoomTo?: ReturnType<typeof vi.fn>;
+    };
+    flowWithZoom.getZoom = vi.fn(() => DESIGNER_MIN_ZOOM);
+    flowWithZoom.zoomTo = vi.fn();
+    try {
+      render(<CustomControls />);
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      expect(flowWithZoom.zoomOut).toHaveBeenCalledWith({ duration: 250 });
+      expect(flowWithZoom.zoomTo).toHaveBeenCalledWith(DESIGNER_MIN_ZOOM * 1.2, { duration: 250 });
+    } finally {
+      flowWithZoom.getZoom = undefined;
+      flowWithZoom.zoomTo = undefined;
+    }
   });
 });
