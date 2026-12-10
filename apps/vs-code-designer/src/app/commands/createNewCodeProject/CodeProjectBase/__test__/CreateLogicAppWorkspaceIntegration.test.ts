@@ -330,7 +330,11 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       Object.assign(vscode.workspace, { workspaceFolders });
       try {
         await expect(
-          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, makeOptions({ logicApp: true, customCode: true }), tempDir)
+          CreateLogicAppWorkspaceModule.addProjectsToWorkspace(
+            mockContext,
+            makeOptions({ logicApp: true, customCode: true, dataMap: false }),
+            tempDir
+          )
         ).rejects.toThrow('conflicts with an existing file or directory');
         expect(await fse.pathExists(path.join(tempDir, 'Orders'))).toBe(false);
         expect(await fse.readFile(conflictingPath, 'utf8')).toBe('unchanged');
@@ -343,7 +347,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
     it.each([TargetFramework.Net8, TargetFramework.NetFx])(
       'links a %s project in a separate workspace root to its exact host',
       async (targetFramework) => {
-        const hostOptions = { ...makeOptions({ logicApp: true, customCode: false }), workspaceName: 'HostProject' };
+        const hostOptions = { ...makeOptions({ logicApp: true, customCode: false, dataMap: false }), workspaceName: 'HostProject' };
         const hostPath = getLogicAppFolderPath('Host & Project', hostOptions.logicAppName);
         const otherHostOptions = { ...hostOptions, workspaceName: 'OtherHost' };
         const otherHostPath = getLogicAppFolderPath(otherHostOptions.workspaceName, otherHostOptions.logicAppName);
@@ -364,7 +368,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
         Object.assign(vscode.workspace, { workspaceFile, workspaceFolders });
         const updateFolders = vi.mocked(vscode.workspace.updateWorkspaceFolders).mockReturnValue(true);
         try {
-          const options = { ...makeOptions({ logicApp: false, customCode: true }), functionFolderName, targetFramework };
+          const options = { ...makeOptions({ logicApp: false, customCode: true, dataMap: false }), functionFolderName, targetFramework };
           await CreateLogicAppWorkspaceModule.addProjectsToWorkspace(mockContext, options, root, workspaceFile, hostPath);
           expect(updateFolders).toHaveBeenCalledWith(2, 0, {
             name: functionFolderName,

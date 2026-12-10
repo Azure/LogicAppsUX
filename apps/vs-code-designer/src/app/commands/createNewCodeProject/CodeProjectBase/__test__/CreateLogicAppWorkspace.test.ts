@@ -1128,11 +1128,19 @@ describe('createLogicAppWorkspace', () => {
         'Unsupported codeful workflow type',
       ],
       [
-        { selectedProjects: { logicApp: true, customCode: false, dataMap: false }, logicAppType: ProjectType.codeful, workflowName: 'Program' },
+        {
+          selectedProjects: { logicApp: true, customCode: false, dataMap: false },
+          logicAppType: ProjectType.codeful,
+          workflowName: 'Program',
+        },
         'other than Program',
       ],
       [
-        { selectedProjects: { logicApp: true, customCode: false, dataMap: false }, logicAppType: ProjectType.codeful, logicAppName: 'invalid-name' },
+        {
+          selectedProjects: { logicApp: true, customCode: false, dataMap: false },
+          logicAppType: ProjectType.codeful,
+          logicAppName: 'invalid-name',
+        },
         'C# namespace',
       ],
       [{ openBehavior: OpenBehavior.addToWorkspace }, 'openBehavior'],
