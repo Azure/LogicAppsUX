@@ -12,6 +12,7 @@
  */
 
 import * as assert from 'assert';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -41,6 +42,7 @@ const MOVE_BUTTON_LABEL = 'Move to a NuGet-based project';
 const CONVERT_COMMAND_TITLE = 'Convert to NuGet-based logic app project';
 const STALE_FUNC_HOST_FAILURE_PATTERNS = [/Failed to stop previous running Functions host/i, /Failed to detect running Functions host/i];
 const POST_CONVERSION_PROMPT_FAILURE_PATTERNS = [/Detected out of date \.vscode configuration files/i];
+const NUGET_BUILD_FAILURE_PATTERN = /Error exists after running preLaunchTask ["']build["']/i;
 
 interface TasksJson {
   tasks?: Array<{
@@ -375,7 +377,12 @@ function getExpectedConvertedNugetTasksJson(): TasksJson {
       {
         label: 'build',
         command: '${config:azureLogicAppsStandard.dotnetBinaryPath}',
-        args: ['build', '/property:GenerateFullPaths=true', '/consoleloggerparameters:NoSummary'],
+        args: [
+          'build',
+          '/property:GenerateFullPaths=true',
+          '/consoleloggerparameters:NoSummary',
+          '/property:EnableProjectDataOnBuild=false',
+        ],
         type: 'process',
         dependsOn: 'clean',
         group: {
@@ -547,6 +554,29 @@ async function startDebuggingWithoutHarnessCleanup(driver: WebDriver): Promise<v
   await runCommandFromPalette(driver, 'Debug: Start Debugging');
 }
 
+function logNugetBuildDiagnostics(entry: WorkspaceManifestEntry): void {
+  const buildArgs = getExpectedConvertedNugetTasksJson().tasks?.find(({ label }) => label === 'build')?.args;
+  assert.ok(buildArgs, 'Expected a converted NuGet build task for diagnostics');
+  // Replay only after VS Code reports a build failure; don't restore packages or start another host.
+  const build = spawnSync('dotnet', [...buildArgs, '--no-restore'], {
+    cwd: entry.appDir,
+    encoding: 'utf8',
+    timeout: 60_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const assetsPath = path.join(entry.appDir, 'obj', 'project.assets.json');
+  const workflowsPackage = fs.existsSync(assetsPath)
+    ? Object.keys(readJsonFile<{ libraries?: Record<string, unknown> }>(assetsPath).libraries ?? {}).find((key) =>
+        key.startsWith('Microsoft.Azure.Workflows.WebJobs.Extension/')
+      )
+    : undefined;
+  console.log(
+    `[nugetDebugConversion] Diagnostic build: Workflows package=${workflowsPackage ?? 'not resolved'}, ` +
+      `exit=${build.status}, signal=${build.signal}${build.error ? `, error=${build.error.message}` : ''}\n` +
+      `${build.stdout?.slice(-16_384) ?? ''}\n${build.stderr?.slice(-4096) ?? ''}`
+  );
+}
+
 async function stopDebuggingForNugetLifecycle(driver: WebDriver, phase: string): Promise<void> {
   console.log(`[nugetDebugConversion] Stopping debug after ${phase} phase...`);
   try {
@@ -693,10 +723,22 @@ describe('NuGet conversion debug lifecycle', function () {
 
     await startDebuggingWithoutHarnessCleanup(driver);
     await assertNoFuncHostFailurePopup(driver);
-    await runAndVerifyWorkflow('nuget', workbench, driver, entry, [
-      ...STALE_FUNC_HOST_FAILURE_PATTERNS,
-      ...POST_CONVERSION_PROMPT_FAILURE_PATTERNS,
-    ]);
+    try {
+      await runAndVerifyWorkflow('nuget', workbench, driver, entry, [
+        ...STALE_FUNC_HOST_FAILURE_PATTERNS,
+        ...POST_CONVERSION_PROMPT_FAILURE_PATTERNS,
+        NUGET_BUILD_FAILURE_PATTERN,
+      ]);
+    } catch (error) {
+      if (error instanceof Error && NUGET_BUILD_FAILURE_PATTERN.test(error.message)) {
+        try {
+          logNugetBuildDiagnostics(entry);
+        } catch (diagnosticError) {
+          console.log('[nugetDebugConversion] Could not collect build diagnostics:', diagnosticError);
+        }
+      }
+      throw error;
+    }
     await assertNoFuncHostFailurePopup(driver);
     await assertNoPostConversionVSCodeRegenerationPrompt(driver);
     await stopDebuggingForNugetLifecycle(driver, 'nuget');
