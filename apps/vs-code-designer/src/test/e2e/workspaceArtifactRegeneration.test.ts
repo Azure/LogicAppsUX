@@ -377,10 +377,26 @@ export async function captureRegenerationFailureDiagnostics(
 
 async function readRegenerationWorkbench(cdp: CdpEvaluator, workspaceFile: string, appDir: string): Promise<RegenerationPromptObservation> {
   const expectation = { workspaceFilePath: workspaceFile, rootPaths: [appDir] };
-  const [containers, ownership] = await Promise.all([
-    cdp.evaluate<RegenerationPromptObservation['containers']>(undefined, regenerationForegroundPromptDomScript, { timeoutMs: 3000 }),
-    readRegularWorkbenchOwnership(cdp, expectation),
-  ]);
+  let containers: RegenerationPromptObservation['containers'];
+  try {
+    containers = await cdp.evaluate<RegenerationPromptObservation['containers']>(undefined, regenerationForegroundPromptDomScript, {
+      timeoutMs: 3000,
+    });
+  } catch (error) {
+    if (error instanceof Error && /^Timed out waiting for CDP Runtime\.evaluate response after \d+ms$/.test(error.message)) {
+      throw error;
+    }
+    throw new Error('Regeneration foreground prompt DOM observation failed', { cause: error });
+  }
+  let ownership: Awaited<ReturnType<typeof readRegularWorkbenchOwnership>>;
+  try {
+    ownership = await readRegularWorkbenchOwnership(cdp, expectation);
+  } catch (error) {
+    if (error instanceof Error && /^Timed out waiting for CDP Runtime\.evaluate response after \d+ms$/.test(error.message)) {
+      throw error;
+    }
+    throw new Error('Regeneration workbench ownership observation failed', { cause: error });
+  }
   const failure = containers.some((container) => /DialogService:.*refused to show dialog/i.test(container.text))
     ? 'Stock Code refused a required regeneration dialog'
     : undefined;

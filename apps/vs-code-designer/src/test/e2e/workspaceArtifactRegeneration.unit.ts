@@ -1487,6 +1487,9 @@ async function main(): Promise<void> {
         nativeHostSource.includes('const expectation = { workspaceFilePath, rootPaths: [appDir] }') &&
         nativeHostSource.includes('pinPhysicalWorkspacePaths(expectation)') &&
         nativeHostSource.includes('createPreInputRegenerationEvaluateReader({') &&
+        !nativeHostSource.includes('const [containers, ownership] = await Promise.all([') &&
+        nativeHostSource.includes('Regeneration foreground prompt DOM observation failed') &&
+        nativeHostSource.includes('Regeneration workbench ownership observation failed') &&
         nativeHostSource.includes('if (retryUsed || !isPreInputRegenerationEvaluateTimeout(error, options.input))') &&
         nativeHostSource.includes('retryUsed = true') &&
         nativeHostSource.includes('assertRegenerationWorkbenchContinuity({') &&
