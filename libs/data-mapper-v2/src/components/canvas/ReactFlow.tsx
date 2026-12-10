@@ -62,6 +62,8 @@ export const ReactFlowWrapper = ({ setIsMapStateDirty }: DMReactFlowProps) => {
   const schemaTreesReady =
     (!sourceSchema?.schemaTreeRoot || sourceSchemaTreeData.startIndex >= 0) &&
     (!targetSchema?.schemaTreeRoot || targetSchemaTreeData.startIndex >= 0);
+  // Only re-measure when node membership changes, so dragging (position-only updates) keeps edges visible.
+  const nodeIdsKey = useMemo(() => nodes.map((node) => node.id).join('\u0000'), [nodes]);
 
   useEffect(() => {
     setEdgesReady(false);
@@ -77,7 +79,7 @@ export const ReactFlowWrapper = ({ setIsMapStateDirty }: DMReactFlowProps) => {
         return;
       }
       measureFrame = requestAnimationFrame(() => {
-        updateNodeInternals(nodes.map((node) => node.id));
+        updateNodeInternals(nodeIdsKey ? nodeIdsKey.split('\u0000') : []);
         revealFrame = requestAnimationFrame(() => {
           if (!disposed) {
             setEdgesReady(true);
@@ -91,7 +93,7 @@ export const ReactFlowWrapper = ({ setIsMapStateDirty }: DMReactFlowProps) => {
       cancelAnimationFrame(measureFrame);
       cancelAnimationFrame(revealFrame);
     };
-  }, [nodesInitialized, schemaTreesReady, newWidth, newHeight, nodes, updateNodeInternals]);
+  }, [nodesInitialized, schemaTreesReady, newWidth, newHeight, nodeIdsKey, updateNodeInternals]);
 
   const { getIntersectingNodes } = useReactFlow();
 
