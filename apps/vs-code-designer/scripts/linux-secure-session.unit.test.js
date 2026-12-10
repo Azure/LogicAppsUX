@@ -24,6 +24,8 @@ test('secure OS preparation and original handoff capture are wired into both exi
   assert.match(source, /--foreground --unlock --components=secrets/);
   assert.match(source, /exec dbus-run-session -- bash/);
   assert.match(source, /provider_pid=\$!/);
+  assert.match(source, /provider_is_live/);
+  assert.match(source, /provider_state.*!= Z.*provider_state.*!= X/);
   assert.match(source, /kill -TERM "\$provider_pid"/);
   assert.match(source, /wait "\$provider_pid"/);
   assert.doesNotMatch(source, /kill -TERM %1|wait %1/);

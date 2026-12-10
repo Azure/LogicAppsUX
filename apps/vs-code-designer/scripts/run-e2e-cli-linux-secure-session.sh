@@ -31,12 +31,28 @@ shift
 
 provider_started=0
 provider_pid=''
+provider_is_live() {
+  kill -0 "$provider_pid" 2>/dev/null || return 1
+  if [[ -r "/proc/$provider_pid/stat" ]]; then
+    provider_stat="$(<"/proc/$provider_pid/stat")"
+    provider_state="${provider_stat##*) }"
+    provider_state="${provider_state%% *}"
+    [[ "$provider_state" != Z && "$provider_state" != X ]] || return 1
+  fi
+}
 finish() {
   original_status=$?
   trap - EXIT
   if [[ "$provider_started" == 1 ]]; then
     provider_status=0
-    if kill -0 "$provider_pid" 2>/dev/null; then
+    # A provider may write its shutdown marker immediately before it exits.
+    # Give only this exact PID a brief chance to settle so a dying/zombie
+    # provider cannot be mistaken for a healthy process and promote exit zero.
+    for _ in {1..20}; do
+      provider_is_live || break
+      sleep 0.01
+    done
+    if provider_is_live; then
       # Only the exact provider launched by this shell; never Code or a name-based sweep.
       kill -TERM "$provider_pid" || {
         printf '[linux-secure-session] Original provider shutdown request failed.\n' >&2
