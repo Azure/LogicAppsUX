@@ -258,6 +258,10 @@ for BizTalk extension objects, unless an extension assembly file targets modern
 .NET. Transforms that explicitly select .NET Framework or require it for inline
 scripts, the legacy XSLT processor, or XSLT 2.0 still need compatible assemblies.
 
+Test Map validates and formats XML output and preserves text and HTML as
+written by the transform. For local custom stylesheets, output validation also
+checks ordinary local includes and imports for the declared output method.
+
 ## File Format
 
 Legacy endpoint paths containing `<Sequence>`, `<Choice>`, `<All>`,

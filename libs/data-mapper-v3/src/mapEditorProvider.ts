@@ -740,7 +740,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             // 1. Validate input against source schema
             // 2. Compile map to XSLT
             // 3. Transform input XML → output XML
-            // 4. Validate output against target schema
+            // 4. Validate XML output when applicable
             // 5. Save output file & report results
             const inputXml = message.data?.inputXml || '';
             const testMessages: string[] = [];
@@ -809,6 +809,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             try {
               const outputPath = path.join(path.dirname(xsltPath), `${btmName}_output.xml`);
               let outputXml: string | undefined;
+              const stylesheetPath = message.data.map.customXsltPath ? path.resolve(btmDir, message.data.map.customXsltPath) : undefined;
 
               // Try .NET XslCompiledTransform first (supports msxsl:script)
               const dotnetResult = await this.tryDotNetTransform(
@@ -816,7 +817,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 inputXml,
                 btmDir,
                 fs.existsSync(extensionObjectPath) ? extensionObjectPath : undefined,
-                message.data.map.customXsltPath ? path.resolve(btmDir, message.data.map.customXsltPath) : undefined,
+                stylesheetPath,
                 message.data.map.options
               );
               if (dotnetResult.success) {
@@ -859,7 +860,11 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
 
               let outputMethod: ReturnType<typeof validateTestMapOutput>;
               try {
-                outputMethod = validateTestMapOutput(compileResult.xslt, outputXml);
+                outputMethod = validateTestMapOutput(
+                  compileResult.xslt,
+                  outputXml,
+                  dotnetResult.success ? (stylesheetPath ?? path.join(btmDir, 'map.xslt')) : undefined
+                );
                 if (outputMethod === 'xml') {
                   outputXml = this.normalizeXmlForUtf8(outputXml);
                 }

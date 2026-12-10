@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { XMLValidator } from 'fast-xml-parser';
 import { afterEach, beforeEach, describe, expect, test, vi, type Mocked } from 'vitest';
 import * as vscode from 'vscode';
@@ -156,11 +157,15 @@ async function fixtureHost(fixture: (typeof fixtures)[number]) {
   return { ...(await setup({ customXsltPath: 'custom.xsl' })), original, file, decoded };
 }
 
-async function transform(xsltFile: string, input: string, suffix: string): Promise<string> {
+async function transform(xsltFile: string, input: string, suffix: string, stylesheetPath?: string): Promise<string> {
   const inputFile = path.join(root, `${suffix}-input.xml`);
   const outputFile = path.join(root, `${suffix}-output.xml`);
   await fs.writeFile(inputFile, input, 'utf8');
-  const result = spawnSync(helperPath, [xsltFile, inputFile, outputFile], { encoding: 'utf8', timeout: 30_000 });
+  const args = [xsltFile, inputFile, outputFile];
+  if (stylesheetPath) {
+    args.push('', pathToFileURL(stylesheetPath).href);
+  }
+  const result = spawnSync(helperPath, args, { encoding: 'utf8', timeout: 30_000 });
   expect(result.error, result.stderr).toBeUndefined();
   expect(result.status, result.stderr || result.stdout).toBe(0);
   const bytes = await fs.readFile(outputFile);
@@ -313,5 +318,71 @@ describe('custom XSLT encoding at the extension host boundary', () => {
     await expectUtf8File(host.exportFile, expected);
     const exportedOutput = await transform(host.exportFile, '<input/>', 'export');
     expect((create(exportedOutput).root().node as Element).textContent).toBe(literal);
+  });
+
+  testDotNet.each([
+    ['include', false, 'text with < and &'],
+    ['import', false, 'text with < and &'],
+    ['import', true, '<result>\n  <value>text with &lt; and &amp;</value>\n  <other/>\n</result>'],
+  ] as const)('Test Map honors %s output declarations (explicit XML: %s)', async (dependency, explicitXml, expected) => {
+    const stylesheetDirectory = path.join(root, 'stylesheets');
+    const modulesDirectory = path.join(stylesheetDirectory, 'modules');
+    await fs.mkdir(modulesDirectory, { recursive: true });
+    await fs.writeFile(
+      path.join(modulesDirectory, 'common.xsl'),
+      `<xsl:stylesheet xmlns:xsl="${namespace}" version="1.0"><xsl:include href="format.xsl"/></xsl:stylesheet>`
+    );
+    await fs.writeFile(
+      path.join(modulesDirectory, 'format.xsl'),
+      `<xsl:stylesheet xmlns:xsl="${namespace}" version="1.0"><xsl:output method="text"/></xsl:stylesheet>`
+    );
+    const customXsltPath = path.join('stylesheets', 'custom.xsl');
+    await fs.writeFile(
+      path.join(root, customXsltPath),
+      `<xsl:stylesheet xmlns:xsl="${namespace}" version="1.0">
+        <xsl:${dependency} href="modules/common.xsl"/>
+        ${explicitXml ? '<xsl:output method="xml" omit-xml-declaration="yes"/>' : ''}
+        <xsl:template match="/"><result><value>text with &lt; and &amp;</value><other/></result></xsl:template>
+      </xsl:stylesheet>`
+    );
+    const host = await setup({ customXsltPath });
+    host.worker.testMap.mockImplementation(async (request) => ({
+      outputXml: await transform(host.generatedFile, request.inputXml, 'test-map', request.stylesheetPath),
+      diagnostics: [],
+    }));
+
+    await host.submit('testMapWithInput', { map: host.map, inputXml: '<input/>' });
+
+    expect(host.postMessage).toHaveBeenLastCalledWith({
+      type: 'testMapResult',
+      data: { output: expect.stringContaining(expected) },
+    });
+    expect(await fs.readFile(path.join(root, '__generated', 'encoding_output.xml'), 'utf8')).toBe(expected);
+  });
+
+  testDotNet('Test Map preserves XML formatting when the transform engine skips a conditional include', async () => {
+    const customXsltPath = 'conditional.xsl';
+    await fs.writeFile(
+      path.join(root, customXsltPath),
+      `<xsl:stylesheet xmlns:xsl="${namespace}" version="2.0">
+        <xsl:include href="not-used.xsl" use-when="false()"/>
+        <xsl:output method="xml" omit-xml-declaration="yes"/>
+        <xsl:template match="/"><result><first/><second/></result></xsl:template>
+      </xsl:stylesheet>`
+    );
+    const host = await setup({ customXsltPath });
+    host.worker.testMap.mockImplementation(async (request) => ({
+      outputXml: await transform(host.generatedFile, request.inputXml, 'test-map', request.stylesheetPath),
+      diagnostics: [],
+    }));
+
+    await host.submit('testMapWithInput', { map: host.map, inputXml: '<input/>' });
+
+    const expected = '<result>\n  <first/>\n  <second/>\n</result>';
+    expect(await fs.readFile(path.join(root, '__generated', 'encoding_output.xml'), 'utf8')).toBe(expected);
+    expect(host.postMessage).toHaveBeenLastCalledWith({
+      type: 'testMapResult',
+      data: { output: expect.stringContaining(expected) },
+    });
   });
 });

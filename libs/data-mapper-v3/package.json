@@ -110,11 +110,6 @@
         "icon": "$(go-to-file)"
       },
       {
-        "command": "biztalkDataMapper.publishArtifacts",
-        "title": "Publish Artifacts",
-        "icon": "$(cloud-upload)"
-      },
-      {
         "command": "biztalkDataMapper.addSchemaFile",
         "title": "Add Schema File",
         "icon": "$(file-add)"
@@ -186,11 +181,6 @@
           "command": "biztalkDataMapper.importExistingMap",
           "when": "explorerResourceIsFolder && resourcePath in biztalkDataMapper.projectFolders",
           "group": "navigation@11"
-        },
-        {
-          "command": "biztalkDataMapper.publishArtifacts",
-          "when": "explorerResourceIsFolder && resourcePath in biztalkDataMapper.projectFolders",
-          "group": "navigation@12"
         },
         {
           "command": "biztalkDataMapper.addSchemaFile",

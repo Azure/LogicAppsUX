@@ -28,16 +28,13 @@ describe('data map workspace structure', () => {
     vi.restoreAllMocks();
   });
 
-  test('contributes exactly the three mapper project actions using project-path membership', () => {
+  test('contributes the working mapper project actions using project-path membership', () => {
     const actions = manifest.contributes.menus['explorer/context'].filter((entry) =>
       entry.when.includes('resourcePath in biztalkDataMapper.projectFolders')
     );
-    expect(actions.map((entry) => entry.command)).toEqual([
-      'biztalkDataMapper.addDataMap',
-      'biztalkDataMapper.importExistingMap',
-      'biztalkDataMapper.publishArtifacts',
-    ]);
+    expect(actions.map((entry) => entry.command)).toEqual(['biztalkDataMapper.addDataMap', 'biztalkDataMapper.importExistingMap']);
     expect(actions.every((entry) => entry.when.includes('explorerResourceIsFolder'))).toBe(true);
+    expect(manifest.contributes.commands.map((entry) => entry.command)).not.toContain('biztalkDataMapper.publishArtifacts');
   });
 
   test('sets exact project paths and clears them after workspace folders close', async () => {

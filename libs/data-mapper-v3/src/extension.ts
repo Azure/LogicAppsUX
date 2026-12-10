@@ -58,7 +58,6 @@ export function activate(context: vscode.ExtensionContext) {
       refreshMaps();
       return mapUri;
     }),
-    vscode.commands.registerCommand('biztalkDataMapper.publishArtifacts', () => undefined),
     vscode.commands.registerCommand('biztalkDataMapper.showLogs', () => logger.show(true)),
     vscode.commands.registerCommand('biztalkDataMapper.startLmlRuntime', async (value?: vscode.Uri | { resourceUri?: vscode.Uri }) => {
       const uri = resourceUri(value) ?? vscode.window.activeTextEditor?.document.uri;
