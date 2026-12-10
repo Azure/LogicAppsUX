@@ -57,7 +57,7 @@ export const ResourceSelectionWithCreate = ({
 
   const intlTexts = {
     loading: intl.formatMessage({
-      defaultMessage: 'Loading resources ...',
+      defaultMessage: 'Loading resources...',
       id: 'bNKDe5',
       description: 'Loading resources',
     }),
