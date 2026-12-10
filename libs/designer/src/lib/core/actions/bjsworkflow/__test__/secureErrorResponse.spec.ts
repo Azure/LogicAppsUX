@@ -36,11 +36,11 @@ describe('secure error response setting', () => {
   });
 
   it.each(supportedActionTypes.flatMap((type) => standardWorkflowKinds.map((kind) => [type, kind] as const)))(
-    'does not support %s actions for Standard %s workflows',
+    'supports %s actions for Standard %s workflows',
     (type, workflowKind) => {
       const settings = getOperationSettings(false, operationInfo(type), undefined, undefined, undefined, workflowKind);
 
-      expect(settings.secureErrorResponse).toEqual({ isSupported: false, value: false });
+      expect(settings.secureErrorResponse).toEqual({ isSupported: true, value: false });
     }
   );
 
@@ -76,12 +76,20 @@ describe('secure error response setting', () => {
     expect(serializeSecureData(settings)?.properties).toEqual(['inputs', 'errorResponse']);
   });
 
-  it.each(standardWorkflowKinds)('does not serialize errorResponse for Standard %s workflows', (workflowKind) => {
+  it.each(standardWorkflowKinds)('serializes errorResponse for Standard %s workflows', (workflowKind) => {
     const originalDefinition = operationDefinition(['ErrorResponse']);
     const settings = getOperationSettings(false, operationInfo('HttpWebhook'), undefined, undefined, originalDefinition, workflowKind);
 
+    expect(settings.secureErrorResponse).toEqual({ isSupported: true, value: true });
+    expect(serializeSecureData(settings, originalDefinition)?.properties).toEqual(['errorResponse']);
+  });
+
+  it('preserves an existing errorResponse value on save when the setting is not supported', () => {
+    const originalDefinition = operationDefinition(['errorResponse']);
+    const settings = getOperationSettings(true, operationInfo('HttpWebhook'), undefined, undefined, originalDefinition);
+
     expect(settings.secureErrorResponse).toEqual({ isSupported: false, value: true });
-    expect(serializeSecureData(settings, originalDefinition)).toBeUndefined();
+    expect(serializeSecureData(settings, originalDefinition)?.properties).toEqual(['errorResponse']);
   });
 
   it('does not serialize errorResponse when the setting is disabled', () => {
