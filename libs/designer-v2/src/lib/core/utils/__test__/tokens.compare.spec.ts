@@ -131,4 +131,35 @@ describe('getOutputTokenSections in compare mode (#5)', () => {
     expect(allTokenNames).toContain('removedParam');
     expect(allTokenNames).toContain('removedVar');
   });
+
+  it('retains a live renamed parameter whose stable Redux paramId matches its old removed baseline name (#6)', () => {
+    const renamedCompareState: CompareState = {
+      ...compareState,
+      workflowParameters: {
+        ...compareState.workflowParameters,
+        renamedParam: { name: 'renamedParam', status: 'added' },
+      },
+    };
+    const renamedParamsState: any = {
+      definitions: {
+        // Stable Redux key is still 'removedParam', while live name is 'renamedParam'
+        removedParam: { id: 'removedParam', name: 'renamedParam', type: 'String', value: 'updated', isEditable: true },
+      },
+      validationErrors: {},
+    };
+
+    const sections = getOutputTokenSections(
+      'LiveAction',
+      'action',
+      tokenState,
+      renamedParamsState,
+      workflowState,
+      {},
+      false,
+      renamedCompareState
+    );
+
+    const allTokenNames = sections.flatMap((s) => s.tokens.map((t) => t.title));
+    expect(allTokenNames).toContain('renamedParam');
+  });
 });

@@ -19,6 +19,7 @@ import {
   Subtract12Filled,
 } from '@fluentui/react-icons';
 import { HostService, cleanResourceId, getConnectionErrors } from '@microsoft/logic-apps-shared';
+import isEqual from 'lodash.isequal';
 import { useCallback, useMemo } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch } from 'react-redux';
@@ -142,6 +143,178 @@ export const formatConnectionPropertiesDisplay = (properties: ConnectionReferenc
     return '';
   }
   return JSON.stringify(redactSensitiveValues(properties));
+};
+
+export const sanitizeRuntimeUrl = (url: string | undefined): string => {
+  if (!url) {
+    return '';
+  }
+  const trimmed = url.trim();
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const hasRedactedParts = Boolean(parsed.username || parsed.password || parsed.search || parsed.hash);
+    const base = `${parsed.origin}${parsed.pathname}`;
+    return hasRedactedParts ? `${base}?${REDACTED_VALUE}` : base;
+  } catch {
+    const stripped = trimmed.split(/[?#]/)[0];
+    if (stripped.includes('@')) {
+      return REDACTED_VALUE;
+    }
+    return stripped !== trimmed ? `${stripped}?${REDACTED_VALUE}` : stripped;
+  }
+};
+
+export interface ConnectionCompareDiffField {
+  key: string;
+  label: string;
+  beforeVal: string;
+  afterVal: string;
+}
+
+export interface ConnectionCompareFieldLabels {
+  connectionName: string;
+  connectionId: string;
+  authentication: string;
+  impersonation: string;
+  connectionRuntimeUrl: string;
+  connectionProperties: string;
+  resourceId: string;
+  apiId: string;
+  previousRedactedValue: string;
+  updatedRedactedValue: string;
+}
+
+const normalizeRawCompareValue = (value: unknown): unknown => {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0) {
+    return undefined;
+  }
+  return value;
+};
+
+export const computeConnectionCompareDiffFields = (
+  compareStatus: 'added' | 'modified' | 'removed' | 'unchanged' | undefined,
+  before: ConnectionReference | undefined,
+  after: ConnectionReference | undefined,
+  labels: ConnectionCompareFieldLabels
+): ConnectionCompareDiffField[] => {
+  if (!compareStatus || compareStatus === 'unchanged') {
+    return [];
+  }
+
+  const candidates: Array<{
+    key: string;
+    label: string;
+    beforeVal: string;
+    afterVal: string;
+    rawBefore: unknown;
+    rawAfter: unknown;
+    caseInsensitive?: boolean;
+  }> = [
+    {
+      key: 'connectionName',
+      label: labels.connectionName,
+      beforeVal: before?.connectionName ?? '',
+      afterVal: after?.connectionName ?? '',
+      rawBefore: before?.connectionName,
+      rawAfter: after?.connectionName,
+    },
+    {
+      key: 'connectionId',
+      label: labels.connectionId,
+      beforeVal: before?.connection?.id ?? before?.connectionId ?? '',
+      afterVal: after?.connection?.id ?? after?.connectionId ?? '',
+      rawBefore: before?.connection?.id ?? before?.connectionId,
+      rawAfter: after?.connection?.id ?? after?.connectionId,
+      caseInsensitive: true,
+    },
+    {
+      key: 'authentication',
+      label: labels.authentication,
+      beforeVal: formatAuthDisplay(before?.authentication),
+      afterVal: formatAuthDisplay(after?.authentication),
+      rawBefore: before?.authentication,
+      rawAfter: after?.authentication,
+    },
+    {
+      key: 'impersonation',
+      label: labels.impersonation,
+      beforeVal: formatImpersonationDisplay(before?.impersonation),
+      afterVal: formatImpersonationDisplay(after?.impersonation),
+      rawBefore: before?.impersonation,
+      rawAfter: after?.impersonation,
+    },
+    {
+      key: 'connectionRuntimeUrl',
+      label: labels.connectionRuntimeUrl,
+      beforeVal: sanitizeRuntimeUrl(before?.connectionRuntimeUrl),
+      afterVal: sanitizeRuntimeUrl(after?.connectionRuntimeUrl),
+      rawBefore: before?.connectionRuntimeUrl,
+      rawAfter: after?.connectionRuntimeUrl,
+    },
+    {
+      key: 'connectionProperties',
+      label: labels.connectionProperties,
+      beforeVal: formatConnectionPropertiesDisplay(before?.connectionProperties),
+      afterVal: formatConnectionPropertiesDisplay(after?.connectionProperties),
+      rawBefore: before?.connectionProperties,
+      rawAfter: after?.connectionProperties,
+    },
+    {
+      key: 'resourceId',
+      label: labels.resourceId,
+      beforeVal: before?.resourceId ?? '',
+      afterVal: after?.resourceId ?? '',
+      rawBefore: before?.resourceId,
+      rawAfter: after?.resourceId,
+      caseInsensitive: true,
+    },
+    {
+      key: 'apiId',
+      label: labels.apiId,
+      beforeVal: before?.api?.id ?? '',
+      afterVal: after?.api?.id ?? '',
+      rawBefore: before?.api?.id,
+      rawAfter: after?.api?.id,
+      caseInsensitive: true,
+    },
+  ];
+
+  if (compareStatus === 'modified') {
+    return candidates
+      .filter((field) => {
+        const normBefore = normalizeRawCompareValue(field.rawBefore);
+        const normAfter = normalizeRawCompareValue(field.rawAfter);
+        if (field.caseInsensitive) {
+          return String(normBefore ?? '').toLowerCase() !== String(normAfter ?? '').toLowerCase();
+        }
+        return !isEqual(normBefore, normAfter);
+      })
+      .map(({ key, label, beforeVal, afterVal }) => {
+        if (beforeVal === afterVal && beforeVal !== '') {
+          return {
+            key,
+            label,
+            beforeVal: `${beforeVal} (${labels.previousRedactedValue})`,
+            afterVal: `${afterVal} (${labels.updatedRedactedValue})`,
+          };
+        }
+        return { key, label, beforeVal, afterVal };
+      });
+  }
+  if (compareStatus === 'added') {
+    return candidates
+      .filter((field) => field.key !== 'apiId' && field.afterVal !== '')
+      .map(({ key, label, beforeVal, afterVal }) => ({ key, label, beforeVal, afterVal }));
+  }
+  return candidates
+    .filter((field) => field.key !== 'apiId' && field.beforeVal !== '')
+    .map(({ key, label, beforeVal, afterVal }) => ({ key, label, beforeVal, afterVal }));
 };
 
 export interface ConnectionReferenceWithNodes extends ConnectionReference {
@@ -402,75 +575,31 @@ export const ConnectionEntry = ({
     );
   }, [compareStatus, compareStyles.compareBadge, connectorId, intl, isCompareChanged, refId]);
 
+  const previousRedactedValueLabel = intl.formatMessage({
+    defaultMessage: 'previous sensitive value', id: 'Dt+OFZ',
+    description: 'Indicator shown when a redacted connection field had a different previous value in compare view',
+  });
+  const updatedRedactedValueLabel = intl.formatMessage({
+    defaultMessage: 'updated sensitive value', id: 'ynzz+2',
+    description: 'Indicator shown when a redacted connection field has an updated value in compare view',
+  });
+
   const compareDiffFields = useMemo(() => {
     if (!isCompareChanged || !compareData) {
       return [];
     }
-    const before = compareData.before;
-    const after = compareData.after;
-    const candidates: Array<{ key: string; label: string; beforeVal: string; afterVal: string; caseInsensitive?: boolean }> = [
-      {
-        key: 'connectionName',
-        label: connectionNameFieldLabel,
-        beforeVal: before?.connectionName ?? '',
-        afterVal: after?.connectionName ?? '',
-      },
-      {
-        key: 'connectionId',
-        label: connectionIdFieldLabel,
-        beforeVal: before?.connection?.id ?? before?.connectionId ?? '',
-        afterVal: after?.connection?.id ?? after?.connectionId ?? '',
-        caseInsensitive: true,
-      },
-      {
-        key: 'authentication',
-        label: authenticationFieldLabel,
-        beforeVal: formatAuthDisplay(before?.authentication),
-        afterVal: formatAuthDisplay(after?.authentication),
-      },
-      {
-        key: 'impersonation',
-        label: impersonationFieldLabel,
-        beforeVal: formatImpersonationDisplay(before?.impersonation),
-        afterVal: formatImpersonationDisplay(after?.impersonation),
-      },
-      {
-        key: 'connectionRuntimeUrl',
-        label: connectionRuntimeUrlFieldLabel,
-        beforeVal: before?.connectionRuntimeUrl ?? '',
-        afterVal: after?.connectionRuntimeUrl ?? '',
-      },
-      {
-        key: 'connectionProperties',
-        label: connectionPropertiesFieldLabel,
-        beforeVal: formatConnectionPropertiesDisplay(before?.connectionProperties),
-        afterVal: formatConnectionPropertiesDisplay(after?.connectionProperties),
-      },
-      {
-        key: 'resourceId',
-        label: resourceIdFieldLabel,
-        beforeVal: before?.resourceId ?? '',
-        afterVal: after?.resourceId ?? '',
-        caseInsensitive: true,
-      },
-      {
-        key: 'apiId',
-        label: apiIdFieldLabel,
-        beforeVal: before?.api?.id ?? '',
-        afterVal: after?.api?.id ?? '',
-        caseInsensitive: true,
-      },
-    ];
-
-    if (compareStatus === 'modified') {
-      return candidates.filter((field) =>
-        field.caseInsensitive ? field.beforeVal.toLowerCase() !== field.afterVal.toLowerCase() : field.beforeVal !== field.afterVal
-      );
-    }
-    if (compareStatus === 'added') {
-      return candidates.filter((field) => field.key !== 'apiId' && field.afterVal !== '');
-    }
-    return candidates.filter((field) => field.key !== 'apiId' && field.beforeVal !== '');
+    return computeConnectionCompareDiffFields(compareStatus, compareData.before, compareData.after, {
+      connectionName: connectionNameFieldLabel,
+      connectionId: connectionIdFieldLabel,
+      authentication: authenticationFieldLabel,
+      impersonation: impersonationFieldLabel,
+      connectionRuntimeUrl: connectionRuntimeUrlFieldLabel,
+      connectionProperties: connectionPropertiesFieldLabel,
+      resourceId: resourceIdFieldLabel,
+      apiId: apiIdFieldLabel,
+      previousRedactedValue: previousRedactedValueLabel,
+      updatedRedactedValue: updatedRedactedValueLabel,
+    });
   }, [
     apiIdFieldLabel,
     authenticationFieldLabel,
@@ -482,7 +611,9 @@ export const ConnectionEntry = ({
     connectionRuntimeUrlFieldLabel,
     impersonationFieldLabel,
     isCompareChanged,
+    previousRedactedValueLabel,
     resourceIdFieldLabel,
+    updatedRedactedValueLabel,
   ]);
 
   // Only show the open connection button if the service method is supplied

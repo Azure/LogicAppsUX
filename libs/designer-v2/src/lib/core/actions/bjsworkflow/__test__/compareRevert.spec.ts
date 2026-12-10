@@ -22,7 +22,7 @@ import {
 import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
 import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
 import workflowReducer from '../../../state/workflow/workflowSlice';
-import { initializeGraphState } from '../../../parsers/ParseReduxAction';
+import { initializeGraphState, invalidateGraphLoadGeneration, isActiveGraphMetadataReady } from '../../../parsers/ParseReduxAction';
 import operationsReducer, {
   initializeNodes,
   initializeOperationInfo,
@@ -725,6 +725,208 @@ describe('compareRevert & Draft-only serialization', () => {
 
       const filtered = filterAcyclicRunAfter('B', { A: ['Succeeded'], InsideScope: ['Succeeded'] }, operations, rootSiblings);
       expect(filtered).toEqual({});
+    });
+
+    it('scrubs cross-scope runAfter on restored descendants when reviving a removed scope (#2)', async () => {
+      const prodWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            OldScope: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+                Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: ['Succeeded'] } },
+              },
+            },
+          },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+          },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      expect(store.getState().compare.nodes.OldScope.status).toBe('removed');
+      expect(store.getState().compare.nodes.Step_B.status).toBe('removed');
+      expect(store.getState().compare.nodes.Step_A.status).toBe('modified');
+      expect((store.getState().workflow.operations.Step_B as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Step_A: ['Succeeded'],
+      });
+
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'scope',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn(),
+        getOperationManifest: vi.fn().mockResolvedValue({
+          properties: {
+            allowChildOperations: true,
+            childOperationsLocation: ['actions'],
+            inputs: {},
+            outputs: {},
+            connector: {},
+          },
+        }),
+        getOperation: vi.fn(),
+      } as any);
+
+      await store.dispatch(revertCompareNode({ nodeId: 'OldScope' }) as any);
+
+      expect(store.getState().compare.nodes.OldScope.status).not.toBe('removed');
+      expect(store.getState().compare.nodes.Step_B.status).not.toBe('removed');
+      // Step_A lives at root, not inside OldScope, so Step_B must not keep a cross-scope runAfter pointing to Step_A
+      expect((store.getState().workflow.operations.Step_B as LogicAppsV2.ActionDefinition).runAfter ?? {}).toEqual({});
+      const serialized = await serializeWorkflow(store.getState() as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      const restoredScope = serialized.definition.actions?.OldScope as LogicAppsV2.ScopeAction | undefined;
+      expect(restoredScope?.actions?.Step_B?.runAfter ?? {}).toEqual({});
+      expect(serialized.definition.actions?.Step_A).toBeDefined();
+    });
+  });
+
+  describe('single-slot trigger replacement on revertCompareNode (#3)', () => {
+    it('replaces the live draft trigger cleanly, rewires root edges without empty sources, and serializes the restored trigger', async () => {
+      const prodWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Recurrence: { type: 'Recurrence', recurrence: { frequency: 'Minute', interval: 5 } } },
+          actions: {
+            Compose: { type: 'Compose', inputs: 'hello', runAfter: {} },
+          },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Request: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Compose: { type: 'Compose', inputs: 'hello', runAfter: {} },
+          },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      expect(store.getState().compare.nodes.Recurrence.status).toBe('removed');
+      expect(store.getState().compare.nodes.Request.status).toBe('added');
+
+      await store.dispatch(revertCompareNode({ nodeId: 'Recurrence' }) as any);
+
+      const state = store.getState();
+      expect(state.workflow.operations.Request).toBeUndefined();
+      expect(state.workflow.operations.Recurrence).toBeDefined();
+      expect(state.compare.nodes.Recurrence.status).toBe('unchanged');
+
+      const rootEdges = state.workflow.graph?.edges ?? [];
+      expect(rootEdges.some((e) => e.source === '')).toBe(false);
+      expect(rootEdges.some((e) => e.source === 'Recurrence' && e.target === 'Compose')).toBe(true);
+
+      const serialized = await serializeWorkflow(state as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      expect(Object.keys(serialized.definition.triggers ?? {})).toEqual(['Recurrence']);
+      expect(Object.keys(serialized.definition.actions ?? {})).toEqual(['Compose']);
+    });
+  });
+
+  describe('staticResults omission when empty in compare mode (#7)', () => {
+    it('omits definition.staticResults when the only static result belonged to a removed action', async () => {
+      const prodWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            RemovedAction: {
+              type: 'Compose',
+              inputs: 'old',
+              runAfter: {},
+              runtimeConfiguration: { staticResult: { name: 'RemovedAction0', staticResultOptions: 'Enabled' } },
+            },
+          },
+          staticResults: {
+            RemovedAction0: { status: 'Succeeded', outputs: { value: 'mock' } },
+          },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            LiveAction: { type: 'Compose', inputs: 'new', runAfter: {} },
+          },
+          // Simulate originalDefinition carrying over a stale staticResults object
+          staticResults: {
+            RemovedAction0: { status: 'Succeeded', outputs: { value: 'mock' } },
+          },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      const serialized = await serializeWorkflow(store.getState() as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+
+      expect(serialized.definition.staticResults).toBeUndefined();
+      expect('staticResults' in serialized.definition).toBe(false);
+    });
+  });
+
+  describe('generation-scoped graph metadata readiness (#4)', () => {
+    it('reports not ready after invalidateGraphLoadGeneration even when stale operationInfo exists', () => {
+      const store = buildTestStore(
+        {
+          kind: 'Stateful',
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { manual: { type: 'Request', kind: 'Http' } },
+            actions: { Step_A: { type: 'Compose', inputs: 'a', runAfter: {} } },
+          },
+        },
+        {
+          kind: 'Stateful',
+          definition: {
+            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+            contentVersion: '1.0.0.0',
+            triggers: { manual: { type: 'Request', kind: 'Http' } },
+            actions: { Step_A: { type: 'Compose', inputs: 'a', runAfter: {} } },
+          },
+        }
+      );
+
+      // Before any generation invalidation, initialized operations are ready
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+
+      // Invalidating the active load generation marks metadata not ready until the new generation completes
+      invalidateGraphLoadGeneration();
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
     });
   });
 

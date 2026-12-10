@@ -595,6 +595,31 @@ export const workflowSlice = createSlice({
         args: [action.payload],
       });
     },
+    replaceTriggerNode: (state: WorkflowState, action: PayloadAction<{ oldTriggerId: string; newTriggerId: string }>) => {
+      if (!state.graph) {
+        return;
+      }
+      const { oldTriggerId, newTriggerId } = action.payload;
+      const graphId = getRecordEntry(state.nodesMetadata, oldTriggerId)?.graphId ?? 'root';
+      const graph = getWorkflowNodeFromGraphState(state, graphId);
+      if (!graph) {
+        return;
+      }
+
+      const existingChildren = (graph.edges ?? []).filter((edge) => equals(edge.source, oldTriggerId)).map((edge) => edge.target);
+
+      deleteNodeFromWorkflow({ nodeId: oldTriggerId, isTrigger: true }, graph, state.nodesMetadata, state);
+
+      for (const childId of existingChildren) {
+        if (
+          equals(childId, newTriggerId) ||
+          (graph.edges ?? []).some((edge) => equals(edge.source, newTriggerId) && equals(edge.target, childId))
+        ) {
+          continue;
+        }
+        addNewEdge(state, newTriggerId, childId, graph, false);
+      }
+    },
     updateAgenticGraph: (state: WorkflowState, action: PayloadAction<UpdateAgenticGraphPayload>) => {
       if (!state.graph) {
         return; // log exception
@@ -1493,6 +1518,7 @@ export const {
   pasteScopeNode,
   moveNode,
   deleteNode,
+  replaceTriggerNode,
   deleteSwitchCase,
   deleteAgentTool,
   deleteMcpServer,

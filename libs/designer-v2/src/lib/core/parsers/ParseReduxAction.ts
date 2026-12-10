@@ -19,9 +19,16 @@ import { initializeConnectionReferences } from '../state/connection/connectionSl
 import { openCombineVariableModal } from '../state/modal/modalSlice';
 import { initializeNotes } from '../state/notes/notesSlice';
 import { initializeStaticResultProperties } from '../state/staticresultschema/staticresultsSlice';
+import { ErrorLevel } from '../state/operation/operationMetadataSlice';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
-import { cloneCompareValue, diffNonWorkflowData, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
+import {
+  cloneCompareValue,
+  diffNonWorkflowData,
+  isNodeRemovedInCompare,
+  mergeCompareNotes,
+  mergeDeserializedWorkflows,
+} from '../utils/compare';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
 import type { DeserializedWorkflow } from './BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
@@ -44,8 +51,39 @@ interface InitWorkflowPayload {
 }
 
 let activeGraphLoadGeneration = 0;
+let readyGraphLoadGeneration = 0;
 
 export const getActiveGraphLoadGeneration = (): number => activeGraphLoadGeneration;
+
+export const invalidateGraphLoadGeneration = (): void => {
+  activeGraphLoadGeneration += 1;
+};
+
+export const areLiveOperationsInitialized = (rootState: RootState): boolean => {
+  const operations = rootState.workflow?.operations ?? {};
+  const operationInfo = rootState.operations?.operationInfo ?? {};
+  const errors = rootState.operations?.errors ?? {};
+  for (const nodeId of Object.keys(operations)) {
+    if (nodeId === constants.NODE.TYPE.PLACEHOLDER_TRIGGER || isNodeRemovedInCompare(rootState.compare, nodeId)) {
+      continue;
+    }
+    const meta = getRecordEntry(rootState.workflow.nodesMetadata, nodeId);
+    if (meta?.subgraphType) {
+      continue;
+    }
+    if (!getRecordEntry(operationInfo, nodeId) && !getRecordEntry(errors, nodeId)?.[ErrorLevel.Critical]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+export const isActiveGraphMetadataReady = (rootState: RootState): boolean => {
+  if (activeGraphLoadGeneration > 0 && readyGraphLoadGeneration !== activeGraphLoadGeneration) {
+    return false;
+  }
+  return areLiveOperationsInitialized(rootState);
+};
 
 export const initializeGraphState = createAsyncThunk<
   InitWorkflowPayload,
@@ -237,6 +275,7 @@ export const initializeGraphState = createAsyncThunk<
               LoggerService().endTrace(traceId, { status: Status.Success });
               return;
             }
+            readyGraphLoadGeneration = loadGeneration;
             if (isCompareMode && prodDeserializedForCompare && baselineCompareNodeIds.size > 0) {
               const baselineData = await deserializeCompareBaselineMetadata(
                 prodDeserializedForCompare,

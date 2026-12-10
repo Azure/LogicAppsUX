@@ -287,9 +287,7 @@ export const getOutputTokenSections = (
     workflowParametersState.definitions,
     (paramId, definition) =>
       definition.name !== '' &&
-      (!excludeRemovedCompareItems ||
-        (!isWorkflowParameterRemovedInCompare(compareState, definition.name) &&
-          !isWorkflowParameterRemovedInCompare(compareState, paramId)))
+      (!excludeRemovedCompareItems || !isWorkflowParameterRemovedInCompare(compareState, paramId, definition.name))
   );
   const { variables, outputTokens, agentParameters } = tokenState;
   const nodeTokens = getRecordEntry(outputTokens, nodeId);

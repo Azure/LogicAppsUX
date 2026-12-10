@@ -76,6 +76,7 @@ import {
   Designer,
   getReactQueryClient,
   serializeBJSWorkflow,
+  isActiveGraphMetadataReady,
   store as DesignerStore,
   Constants,
   getSKUDefaultHostOptions,
@@ -729,20 +730,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<boolean> => {
     try {
-      const storeState = store.getState();
-      const operations = storeState.workflow?.operations ?? {};
-      const operationInfo = storeState.operations?.operationInfo ?? {};
-      const hasUninitializedLiveOperation = Object.keys(operations).some((nodeId) => {
-        if (nodeId === 'PLACEHOLDER_TRIGGER' || storeState.compare?.nodes?.[nodeId]?.status === 'removed') {
-          return false;
-        }
-        const meta = storeState.workflow?.nodesMetadata?.[nodeId];
-        if (meta?.subgraphType) {
-          return false;
-        }
-        return !operationInfo[nodeId];
-      });
-      if (hasUninitializedLiveOperation && !storeState.workflow?.isDirty) {
+      if (!isActiveGraphMetadataReady(DesignerStore.getState())) {
         return true;
       }
 

@@ -236,9 +236,14 @@ export const serializeWorkflow = async (rootState: RootState, options?: Serializ
       })()
     : (rootState?.staticResults?.properties ?? {});
 
+  const baseDefinition = { ...rootState.workflow.originalDefinition };
+  if (rootState.compare?.isCompareView && Object.keys(filteredStaticResults).length === 0) {
+    delete baseDefinition.staticResults;
+  }
+
   const serializedWorkflow: Workflow = {
     definition: {
-      ...rootState.workflow.originalDefinition,
+      ...baseDefinition,
       $schema:
         WorkflowService().getDefinitionSchema?.(unmap(rootState.operations.operationInfo)) ?? rootState.workflow.originalDefinition.$schema,
       actions: serializedActions,

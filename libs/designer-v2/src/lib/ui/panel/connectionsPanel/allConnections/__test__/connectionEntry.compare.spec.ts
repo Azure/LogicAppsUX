@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { formatConnectionPropertiesDisplay, formatImpersonationDisplay } from '../connectionEntry';
+import {
+  computeConnectionCompareDiffFields,
+  formatConnectionPropertiesDisplay,
+  formatImpersonationDisplay,
+  sanitizeRuntimeUrl,
+  type ConnectionCompareFieldLabels,
+} from '../connectionEntry';
+
+const mockLabels: ConnectionCompareFieldLabels = {
+  connectionName: 'Connection name',
+  connectionId: 'Connection ID',
+  authentication: 'Authentication',
+  impersonation: 'Impersonation',
+  connectionRuntimeUrl: 'Runtime URL',
+  connectionProperties: 'Connection properties',
+  resourceId: 'Resource ID',
+  apiId: 'API ID',
+  previousRedactedValue: 'previous sensitive value',
+  updatedRedactedValue: 'updated sensitive value',
+};
 
 describe('ConnectionEntry compare diff formatters (#12)', () => {
   it('formats impersonation source and objectId', () => {
@@ -32,5 +51,55 @@ describe('ConnectionEntry compare diff formatters (#12)', () => {
     expect(formatted).not.toContain('super-secret-value');
     expect(formatted).not.toContain('raw-api-key');
     expect(formatted).not.toContain('jwt-token');
+  });
+
+  it('sanitizes connectionRuntimeUrl by stripping credentials, query strings, and fragments (#5)', () => {
+    expect(sanitizeRuntimeUrl(undefined)).toBe('');
+    expect(sanitizeRuntimeUrl('https://contoso.logic-westus.azure-apihub.net/apim/sql/abc')).toBe(
+      'https://contoso.logic-westus.azure-apihub.net/apim/sql/abc'
+    );
+    const sanitized = sanitizeRuntimeUrl('https://user:pass@contoso.azure-apihub.net/apim/sql/abc?sig=secret-sas-token#frag');
+    expect(sanitized).toBe('https://contoso.azure-apihub.net/apim/sql/abc?********');
+    expect(sanitized).not.toContain('user');
+    expect(sanitized).not.toContain('pass');
+    expect(sanitized).not.toContain('secret-sas-token');
+    expect(sanitized).not.toContain('frag');
+  });
+
+  it('detects sensitive-only modifications in connectionProperties and query-only URL changes without leaking secrets (#5)', () => {
+    const before: any = {
+      api: { id: '/apis/sql' },
+      connection: { id: '/conn/sql' },
+      connectionName: 'sql',
+      connectionRuntimeUrl: 'https://contoso.azure-apihub.net/apim/sql/abc?sig=old-sas',
+      connectionProperties: {
+        authentication: { type: 'Raw', clientSecret: 'old-secret' },
+      },
+    };
+    const after: any = {
+      api: { id: '/apis/sql' },
+      connection: { id: '/conn/sql' },
+      connectionName: 'sql',
+      connectionRuntimeUrl: 'https://contoso.azure-apihub.net/apim/sql/abc?sig=new-sas',
+      connectionProperties: {
+        authentication: { type: 'Raw', clientSecret: 'new-secret' },
+      },
+    };
+
+    const diffs = computeConnectionCompareDiffFields('modified', before, after, mockLabels);
+    expect(diffs.map((d) => d.key).sort()).toEqual(['connectionProperties', 'connectionRuntimeUrl']);
+
+    const propsDiff = diffs.find((d) => d.key === 'connectionProperties')!;
+    expect(propsDiff.beforeVal).toContain('previous sensitive value');
+    expect(propsDiff.afterVal).toContain('updated sensitive value');
+    expect(propsDiff.beforeVal).not.toContain('old-secret');
+    expect(propsDiff.afterVal).not.toContain('new-secret');
+
+    const urlDiff = diffs.find((d) => d.key === 'connectionRuntimeUrl')!;
+    expect(urlDiff.beforeVal).toContain('https://contoso.azure-apihub.net/apim/sql/abc?********');
+    expect(urlDiff.beforeVal).toContain('previous sensitive value');
+    expect(urlDiff.afterVal).toContain('updated sensitive value');
+    expect(urlDiff.beforeVal).not.toContain('old-sas');
+    expect(urlDiff.afterVal).not.toContain('new-sas');
   });
 });

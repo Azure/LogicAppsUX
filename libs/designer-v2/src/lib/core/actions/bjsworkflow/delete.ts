@@ -10,7 +10,7 @@ import { clearPanel, setAlternateSelectedNode } from '../../state/panel/panelSli
 import { setValidationError } from '../../state/setting/settingSlice';
 import { deinitializeStaticResultProperty } from '../../state/staticresultschema/staticresultsSlice';
 import { deinitializeTokensAndVariables } from '../../state/tokens/tokensSlice';
-import { clearFocusNode, deleteMcpServer, deleteNode } from '../../state/workflow/workflowSlice';
+import { clearFocusNode, deleteMcpServer, deleteNode, replaceTriggerNode } from '../../state/workflow/workflowSlice';
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
 import { isNodeRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName } from '../../utils/parameters/helper';
@@ -54,6 +54,19 @@ export const deleteOperation = createAsyncThunk(
       deleteOperationDetails(nodeId, dispatch, getState() as RootState, isTrigger);
       updateAllUpstreamNodes(getState() as RootState, dispatch);
       deletePinnedOperation(nodeId, dispatch, getState() as RootState);
+    });
+  }
+);
+
+export const replaceTriggerOperation = createAsyncThunk(
+  'replaceTriggerOperation',
+  async ({ oldTriggerId, newTriggerId }: { oldTriggerId: string; newTriggerId: string }, { getState, dispatch }) => {
+    batch(() => {
+      dispatch(replaceTriggerNode({ oldTriggerId, newTriggerId }));
+      deleteCustomCodeInfo(oldTriggerId, dispatch, getState() as RootState);
+      deleteOperationDetails(oldTriggerId, dispatch, getState() as RootState, true);
+      updateAllUpstreamNodes(getState() as RootState, dispatch);
+      deletePinnedOperation(oldTriggerId, dispatch, getState() as RootState);
     });
   }
 );

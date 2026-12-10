@@ -2,7 +2,7 @@ import type { Workflow } from '../common/models/workflow';
 import { ProviderWrappedContext } from './ProviderWrappedContext';
 import { recomputeCompareDiff } from './actions/bjsworkflow/compareRevert';
 import { initializeDynamicDataInNodes } from './actions/bjsworkflow/operationdeserializer';
-import { initializeGraphState } from './parsers/ParseReduxAction';
+import { initializeGraphState, invalidateGraphLoadGeneration } from './parsers/ParseReduxAction';
 import { useIsCompareEditable } from './state/compare/compareSelectors';
 import type { CompareLabels } from './state/compare/compareSlice';
 import { initCustomCode } from './state/customcode/customcodeSlice';
@@ -212,6 +212,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       // canvas is never rendered against unsupported data (see BJSDeserializer's RENDER_MULTIPLE_TRIGGERS
       // guard, which this pre-check is intended to make unreachable in the normal designer flow).
       if (isUnsupportedMultipleTriggers) {
+        invalidateGraphLoadGeneration();
         // Clear any graph/operation/panel-selection state left over from a previously-loaded workflow in
         // this same DesignerProvider instance (e.g. switching from code view back to designer view after
         // editing in a second trigger, without the id/workflowId changing). Without this, the canvas
@@ -223,6 +224,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       }
 
       if (compareToggled) {
+        invalidateGraphLoadGeneration();
         dispatch(clearPanel());
         dispatch(resetNodesLoadStatus());
       }
@@ -261,6 +263,13 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       externallyAppliedWorkflow,
     ],
     isEqual
+  );
+
+  useEffect(
+    () => () => {
+      invalidateGraphLoadGeneration();
+    },
+    []
   );
 
   useEffect(() => {
