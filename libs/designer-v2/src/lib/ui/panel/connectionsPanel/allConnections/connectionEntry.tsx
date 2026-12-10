@@ -155,15 +155,12 @@ export const sanitizeRuntimeUrl = (url: string | undefined): string => {
   }
   try {
     const parsed = new URL(trimmed);
-    const hasRedactedParts = Boolean(parsed.username || parsed.password || parsed.search || parsed.hash);
-    const base = `${parsed.origin}${parsed.pathname}`;
-    return hasRedactedParts ? `${base}?${REDACTED_VALUE}` : base;
-  } catch {
-    const stripped = trimmed.split(/[?#]/)[0];
-    if (stripped.includes('@')) {
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return REDACTED_VALUE;
     }
-    return stripped !== trimmed ? `${stripped}?${REDACTED_VALUE}` : stripped;
+    return parsed.origin;
+  } catch {
+    return REDACTED_VALUE;
   }
 };
 
@@ -576,11 +573,13 @@ export const ConnectionEntry = ({
   }, [compareStatus, compareStyles.compareBadge, connectorId, intl, isCompareChanged, refId]);
 
   const previousRedactedValueLabel = intl.formatMessage({
-    defaultMessage: 'previous sensitive value', id: 'Dt+OFZ',
+    defaultMessage: 'previous sensitive value',
+    id: 'Dt+OFZ',
     description: 'Indicator shown when a redacted connection field had a different previous value in compare view',
   });
   const updatedRedactedValueLabel = intl.formatMessage({
-    defaultMessage: 'updated sensitive value', id: 'ynzz+2',
+    defaultMessage: 'updated sensitive value',
+    id: 'ynzz+2',
     description: 'Indicator shown when a redacted connection field has an updated value in compare view',
   });
 

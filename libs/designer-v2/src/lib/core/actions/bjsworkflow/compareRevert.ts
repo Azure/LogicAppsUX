@@ -5,6 +5,7 @@ import { Deserialize as BJSDeserialize } from '../../parsers/BJSWorkflow/BJSDese
 import {
   areLiveOperationsInitialized,
   buildConnectionReferencesFromConnectionsParameter,
+  getActiveGraphLoadGeneration,
   initializeGraphState,
   isActiveGraphMetadataReady,
 } from '../../parsers/ParseReduxAction';
@@ -265,9 +266,13 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
   }
 
   const seq = ++latestRecomputeSeq;
+  const loadGeneration = getActiveGraphLoadGeneration();
   const baselineWorkflow = compare.baselineWorkflow;
-  const isStale = (state: RootState) =>
-    seq !== latestRecomputeSeq || !state.compare?.isCompareView || state.compare.baselineWorkflow !== baselineWorkflow;
+  const isStale = (state: RootState, expectedLoadGeneration = loadGeneration) =>
+    seq !== latestRecomputeSeq ||
+    getActiveGraphLoadGeneration() !== expectedLoadGeneration ||
+    !state.compare?.isCompareView ||
+    state.compare.baselineWorkflow !== baselineWorkflow;
 
   const currentDraft = await serializeWorkflow(rootState, {
     skipValidation: true,
@@ -320,6 +325,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
       parameters: draftParameters,
       connectionReferences: draftConnectionReferences,
     };
+    const beforeReloadGen = getActiveGraphLoadGeneration();
     await (dispatch as AppDispatch)(
       initializeGraphState({
         workflowDefinition: mergedDraftForReload,
@@ -328,7 +334,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
         compareLabels: postSerializeState.compare.labels,
       })
     );
-    if (!isStale(getState() as RootState)) {
+    if (!isStale(getState() as RootState, beforeReloadGen + 1)) {
       dispatch(setIsWorkflowDirty(true));
     }
     return;

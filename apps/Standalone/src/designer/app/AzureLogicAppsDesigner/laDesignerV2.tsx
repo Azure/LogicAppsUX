@@ -76,6 +76,7 @@ import {
   Designer,
   getReactQueryClient,
   serializeBJSWorkflow,
+  getActiveGraphLoadGeneration,
   isActiveGraphMetadataReady,
   store as DesignerStore,
   Constants,
@@ -730,11 +731,27 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<boolean> => {
     try {
+      const saveFallbackSnapshot = () => {
+        if (preserveSnapshotForMonitoring && workflow) {
+          compareDraftSnapshotRef.current = {
+            workflow,
+            parameters: currentParameters,
+            notes: currentNotes,
+          };
+        }
+      };
+
       if (!isActiveGraphMetadataReady(DesignerStore.getState())) {
+        saveFallbackSnapshot();
         return true;
       }
 
+      const loadGen = getActiveGraphLoadGeneration();
       const updatedDraft = await getUpdatedWorkflow();
+      if (getActiveGraphLoadGeneration() !== loadGen) {
+        saveFallbackSnapshot();
+        return true;
+      }
       if (updatedDraft?.definition) {
         const nextWorkflow: WorkflowJson = {
           ...workflow,
@@ -847,14 +864,15 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     }
 
-    if (isDesignerView) {
+    if (isDesignerView && isActiveGraphMetadataReady(DesignerStore.getState())) {
       try {
+        const loadGen = getActiveGraphLoadGeneration();
         const updatedDraft = await getUpdatedWorkflow();
-        if (updatedDraft?.definition) {
+        if (getActiveGraphLoadGeneration() === loadGen && updatedDraft?.definition) {
           setWorkflow((prevState) => ({
             ...prevState,
             definition: updatedDraft.definition,
-            kind: updatedDraft.kind ?? prevState?.kind,
+            kind: updatedDraft.kind ?? prevState?.kind ?? 'Stateful',
           }));
           if (updatedDraft.parameters) {
             setCurrentParameters(updatedDraft.parameters as unknown as ParametersData);

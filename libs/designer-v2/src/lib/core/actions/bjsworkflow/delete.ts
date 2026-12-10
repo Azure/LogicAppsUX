@@ -64,7 +64,9 @@ export const replaceTriggerOperation = createAsyncThunk(
     batch(() => {
       dispatch(replaceTriggerNode({ oldTriggerId, newTriggerId }));
       deleteCustomCodeInfo(oldTriggerId, dispatch, getState() as RootState);
-      deleteOperationDetails(oldTriggerId, dispatch, getState() as RootState, true);
+      // Pass isTrigger=false so unnamed trigger-relative tokens (@triggerBody(), @triggerOutputs())
+      // survive trigger replacement while tokens explicitly referencing oldTriggerId are removed.
+      deleteOperationDetails(oldTriggerId, dispatch, getState() as RootState, false);
       updateAllUpstreamNodes(getState() as RootState, dispatch);
       deletePinnedOperation(oldTriggerId, dispatch, getState() as RootState);
     });

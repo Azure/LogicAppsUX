@@ -53,20 +53,25 @@ describe('ConnectionEntry compare diff formatters (#12)', () => {
     expect(formatted).not.toContain('jwt-token');
   });
 
-  it('sanitizes connectionRuntimeUrl by stripping credentials, query strings, and fragments (#5)', () => {
+  it('sanitizes connectionRuntimeUrl to origin only and redacts malformed or non-HTTP(S) URLs (#5)', () => {
     expect(sanitizeRuntimeUrl(undefined)).toBe('');
-    expect(sanitizeRuntimeUrl('https://contoso.logic-westus.azure-apihub.net/apim/sql/abc')).toBe(
-      'https://contoso.logic-westus.azure-apihub.net/apim/sql/abc'
+    expect(sanitizeRuntimeUrl('https://contoso.logic-westus.azure-apihub.net/apim/sql/secret-path-token')).toBe(
+      'https://contoso.logic-westus.azure-apihub.net'
     );
     const sanitized = sanitizeRuntimeUrl('https://user:pass@contoso.azure-apihub.net/apim/sql/abc?sig=secret-sas-token#frag');
-    expect(sanitized).toBe('https://contoso.azure-apihub.net/apim/sql/abc?********');
+    expect(sanitized).toBe('https://contoso.azure-apihub.net');
     expect(sanitized).not.toContain('user');
     expect(sanitized).not.toContain('pass');
+    expect(sanitized).not.toContain('/apim/sql/abc');
     expect(sanitized).not.toContain('secret-sas-token');
     expect(sanitized).not.toContain('frag');
+
+    expect(sanitizeRuntimeUrl('not a valid url with secret=123')).toBe('********');
+    expect(sanitizeRuntimeUrl('ftp://internal.host/secret/path')).toBe('********');
+    expect(sanitizeRuntimeUrl('javascript:alert(1)')).toBe('********');
   });
 
-  it('detects sensitive-only modifications in connectionProperties and query-only URL changes without leaking secrets (#5)', () => {
+  it('detects sensitive-only modifications in connectionProperties and path/query-only URL changes without leaking secrets (#5)', () => {
     const before: any = {
       api: { id: '/apis/sql' },
       connection: { id: '/conn/sql' },
@@ -96,9 +101,10 @@ describe('ConnectionEntry compare diff formatters (#12)', () => {
     expect(propsDiff.afterVal).not.toContain('new-secret');
 
     const urlDiff = diffs.find((d) => d.key === 'connectionRuntimeUrl')!;
-    expect(urlDiff.beforeVal).toContain('https://contoso.azure-apihub.net/apim/sql/abc?********');
+    expect(urlDiff.beforeVal).toContain('https://contoso.azure-apihub.net');
     expect(urlDiff.beforeVal).toContain('previous sensitive value');
     expect(urlDiff.afterVal).toContain('updated sensitive value');
+    expect(urlDiff.beforeVal).not.toContain('/apim/sql/abc');
     expect(urlDiff.beforeVal).not.toContain('old-sas');
     expect(urlDiff.afterVal).not.toContain('new-sas');
   });

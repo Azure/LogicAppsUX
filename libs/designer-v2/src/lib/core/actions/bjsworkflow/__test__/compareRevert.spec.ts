@@ -21,15 +21,20 @@ import {
 } from '../compareRevert';
 import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
 import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
-import workflowReducer from '../../../state/workflow/workflowSlice';
-import { initializeGraphState, invalidateGraphLoadGeneration, isActiveGraphMetadataReady } from '../../../parsers/ParseReduxAction';
+import workflowReducer, { replaceOperationDefinition } from '../../../state/workflow/workflowSlice';
+import {
+  getActiveGraphLoadGeneration,
+  initializeGraphState,
+  invalidateGraphLoadGeneration,
+  isActiveGraphMetadataReady,
+} from '../../../parsers/ParseReduxAction';
 import operationsReducer, {
   initializeNodes,
   initializeOperationInfo,
   updateNodeParameters,
   updateNodeSettings,
 } from '../../../state/operation/operationMetadataSlice';
-import { ValueSegmentType } from '@microsoft/designer-ui';
+import { TokenType, ValueSegmentType } from '@microsoft/designer-ui';
 import workflowParametersReducer, { initializeParameters } from '../../../state/workflowparameters/workflowparametersSlice';
 import connectionReducer, {
   initializeConnectionReferences,
@@ -829,12 +834,76 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(store.getState().compare.nodes.Recurrence.status).toBe('removed');
       expect(store.getState().compare.nodes.Request.status).toBe('added');
 
+      // Seed a downstream action parameter using an unnamed @triggerBody() token and an explicit old-trigger token
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'Compose',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'inputs',
+                        parameterKey: 'inputs.$',
+                        parameterName: 'inputs',
+                        label: 'Inputs',
+                        type: 'any',
+                        required: true,
+                        info: { dependencies: [] },
+                        value: [
+                          {
+                            id: 'seg-trigger-body',
+                            type: ValueSegmentType.TOKEN,
+                            value: "triggerBody()?['id']",
+                            token: {
+                              key: 'outputs.$.body.id',
+                              tokenType: TokenType.OUTPUTS,
+                              name: 'id',
+                              title: 'id',
+                              brandColor: '#000',
+                              value: "triggerBody()?['id']",
+                            },
+                          },
+                          {
+                            id: 'seg-old-trigger-named',
+                            type: ValueSegmentType.TOKEN,
+                            value: "outputs('Request')",
+                            token: {
+                              key: 'outputs.$',
+                              tokenType: TokenType.OUTPUTS,
+                              actionName: 'Request',
+                              name: 'outputs',
+                              title: 'outputs',
+                              brandColor: '#000',
+                              value: "outputs('Request')",
+                            },
+                          },
+                        ],
+                      } as any,
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+            },
+          ],
+        })
+      );
+
       await store.dispatch(revertCompareNode({ nodeId: 'Recurrence' }) as any);
 
       const state = store.getState();
       expect(state.workflow.operations.Request).toBeUndefined();
       expect(state.workflow.operations.Recurrence).toBeDefined();
       expect(state.compare.nodes.Recurrence.status).toBe('unchanged');
+
+      // Unnamed trigger-relative token (@triggerBody()) must be preserved while explicit old-trigger token is removed (#1)
+      const composeSegments = state.operations.inputParameters.Compose.parameterGroups.default.parameters[0].value;
+      expect(composeSegments.map((s) => s.id)).toEqual(['seg-trigger-body']);
 
       const rootEdges = state.workflow.graph?.edges ?? [];
       expect(rootEdges.some((e) => e.source === '')).toBe(false);
@@ -846,6 +915,46 @@ describe('compareRevert & Draft-only serialization', () => {
       });
       expect(Object.keys(serialized.definition.triggers ?? {})).toEqual(['Recurrence']);
       expect(Object.keys(serialized.definition.actions ?? {})).toEqual(['Compose']);
+    });
+
+    it('remaps explicit trigger runAfter references (e.g. A2A / agent actions) onto the restored trigger (#3)', async () => {
+      const prodWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Recurrence: { type: 'Recurrence', recurrence: { frequency: 'Minute', interval: 5 } } },
+          actions: {
+            Agent_1: { type: 'Compose', inputs: 'agent', runAfter: { Recurrence: ['Succeeded'] } },
+          },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Request: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Agent_1: { type: 'Compose', inputs: 'agent', runAfter: { Request: ['Succeeded'] } },
+          },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      await store.dispatch(revertCompareNode({ nodeId: 'Recurrence' }) as any);
+
+      const agentOp = store.getState().workflow.operations.Agent_1 as LogicAppsV2.ActionDefinition;
+      expect(agentOp.runAfter).toEqual({ Recurrence: ['Succeeded'] });
+
+      const serialized = await serializeWorkflow(store.getState() as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      expect((serialized.definition.actions?.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
+        Recurrence: ['Succeeded'],
+      });
     });
   });
 
@@ -899,34 +1008,47 @@ describe('compareRevert & Draft-only serialization', () => {
   });
 
   describe('generation-scoped graph metadata readiness (#4)', () => {
-    it('reports not ready after invalidateGraphLoadGeneration even when stale operationInfo exists', () => {
-      const store = buildTestStore(
-        {
-          kind: 'Stateful',
-          definition: {
-            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
-            contentVersion: '1.0.0.0',
-            triggers: { manual: { type: 'Request', kind: 'Http' } },
-            actions: { Step_A: { type: 'Compose', inputs: 'a', runAfter: {} } },
-          },
+    it('reports not ready and discards in-flight recomputeCompareDiff after invalidateGraphLoadGeneration even with the same baseline', async () => {
+      const prodWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: { Step_A: { type: 'Compose', inputs: 'a', runAfter: {} } },
         },
-        {
-          kind: 'Stateful',
-          definition: {
-            $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
-            contentVersion: '1.0.0.0',
-            triggers: { manual: { type: 'Request', kind: 'Http' } },
-            actions: { Step_A: { type: 'Compose', inputs: 'a', runAfter: {} } },
-          },
-        }
-      );
+      };
+      const draftWorkflow: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: { Step_A: { type: 'Compose', inputs: 'changed', runAfter: {} } },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
 
       // Before any generation invalidation, initialized operations are ready
       expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+      const genBefore = getActiveGraphLoadGeneration();
 
-      // Invalidating the active load generation marks metadata not ready until the new generation completes
+      // Mutate Step_A back to baseline in operations, start recomputeCompareDiff, and invalidate generation mid-flight
+      store.dispatch(
+        replaceOperationDefinition({
+          nodeId: 'Step_A',
+          operationDefinition: { type: 'Compose', inputs: 'a', runAfter: {} },
+        })
+      );
+      const recomputePromise = store.dispatch(recomputeCompareDiff() as any);
       invalidateGraphLoadGeneration();
+      expect(getActiveGraphLoadGeneration()).toBe(genBefore + 1);
       expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+
+      await recomputePromise;
+      // Stale in-flight recompute must be discarded — Step_A remains 'modified' instead of being overwritten to 'unchanged'
+      expect(store.getState().compare.nodes.Step_A.status).toBe('modified');
     });
   });
 

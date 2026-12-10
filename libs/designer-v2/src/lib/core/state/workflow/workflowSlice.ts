@@ -610,6 +610,27 @@ export const workflowSlice = createSlice({
 
       deleteNodeFromWorkflow({ nodeId: oldTriggerId, isTrigger: true }, graph, state.nodesMetadata, state);
 
+      // Remap explicit runAfter references to oldTriggerId (e.g. A2A / agent actions) onto newTriggerId
+      for (const operation of Object.values(state.operations)) {
+        const actionOp = operation as LogicAppsV2.ActionDefinition | undefined;
+        if (!actionOp?.runAfter) {
+          continue;
+        }
+        const matchingKeys = Object.keys(actionOp.runAfter).filter((key) => equals(key, oldTriggerId));
+        if (matchingKeys.length === 0) {
+          continue;
+        }
+        const existingStatuses = actionOp.runAfter[newTriggerId] ?? [];
+        const mergedStatuses = new Set<string>(existingStatuses);
+        for (const key of matchingKeys) {
+          for (const status of actionOp.runAfter[key] ?? []) {
+            mergedStatuses.add(status);
+          }
+          delete actionOp.runAfter[key];
+        }
+        actionOp.runAfter[newTriggerId] = Array.from(mergedStatuses);
+      }
+
       for (const childId of existingChildren) {
         if (
           equals(childId, newTriggerId) ||
