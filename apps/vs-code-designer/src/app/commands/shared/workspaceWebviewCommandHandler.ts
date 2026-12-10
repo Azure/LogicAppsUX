@@ -16,6 +16,7 @@ import { localize } from '../../../localize';
 export interface WorkspaceWebviewCommandConfig {
   panelName: string;
   panelGroupKey: string;
+  panelCacheKey?: string;
   projectName: string;
   createCommand: ExtensionCommand;
   createHandler: (data: any) => Promise<void>;
@@ -32,6 +33,7 @@ export async function createWorkspaceWebviewCommandHandler(config: WorkspaceWebv
   const {
     panelName,
     panelGroupKey,
+    panelCacheKey = panelName,
     projectName,
     createCommand,
     createHandler,
@@ -42,7 +44,7 @@ export async function createWorkspaceWebviewCommandHandler(config: WorkspaceWebv
   } = config;
 
   const apiVersion = '2021-03-01';
-  const existingPanel = tryGetWebviewPanel(panelGroupKey, panelName);
+  const existingPanel = tryGetWebviewPanel(panelGroupKey, panelCacheKey);
 
   if (existingPanel) {
     if (!existingPanel.active) {
@@ -79,7 +81,7 @@ export async function createWorkspaceWebviewCommandHandler(config: WorkspaceWebv
         ...extraInitializeData,
       };
       ext.outputChannel.appendLog(
-        `[WebviewInit] Sending initialize_frame for ${projectName}. existingFolders=${JSON.stringify(initData.existingFolders ?? 'NOT_SET')}`
+        `[WebviewInit] Sending initialize_frame for ${projectName}. existingFolders=${JSON.stringify(extraInitializeData.existingFolders ?? 'NOT_SET')}`
       );
       panel.webview.postMessage({
         command: ExtensionCommand.initialize_frame,
@@ -98,6 +100,12 @@ export async function createWorkspaceWebviewCommandHandler(config: WorkspaceWebv
       try {
         await createHandler(message.data);
         createSucceeded = true;
+      } catch (error) {
+        panel.webview.postMessage({
+          command: createCommand,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
       } finally {
         if (!createSucceeded) {
           isCreateInProgress = false;
@@ -112,6 +120,12 @@ export async function createWorkspaceWebviewCommandHandler(config: WorkspaceWebv
         onResolve(true);
       }
       panel.dispose();
+    },
+
+    [ExtensionCommand.close_panel]: async () => {
+      if (!isCreateInProgress) {
+        panel.dispose();
+      }
     },
 
     [ExtensionCommand.select_folder]: async () => {
@@ -164,7 +178,7 @@ export async function createWorkspaceWebviewCommandHandler(config: WorkspaceWebv
 
   panel.onDidDispose(
     () => {
-      removeWebviewPanelFromCache(panelGroupKey, panelName);
+      removeWebviewPanelFromCache(panelGroupKey, panelCacheKey);
       if (onResolve) {
         onResolve(false);
       }
@@ -173,7 +187,7 @@ export async function createWorkspaceWebviewCommandHandler(config: WorkspaceWebv
     ext.context.subscriptions
   );
 
-  cacheWebviewPanel(panelGroupKey, panelName, panel);
+  cacheWebviewPanel(panelGroupKey, panelCacheKey, panel);
 }
 
 // Shared validation logic

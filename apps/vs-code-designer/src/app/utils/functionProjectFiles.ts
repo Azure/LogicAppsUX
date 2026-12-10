@@ -88,6 +88,7 @@ export async function createRulesFiles(assetsPath: string, functionFolderPath: s
  * @param logicAppName - The name of the logic app.
  * @param projectType - The workspace project type.
  * @param targetFramework - The target framework.
+ * @param logicAppHostPath - The actual target project directory, when selected in the workspace wizard.
  */
 export async function createCsprojFile(
   assetsPath: string,
@@ -95,18 +96,32 @@ export async function createCsprojFile(
   methodName: string,
   logicAppName: string,
   projectType: ProjectType,
-  targetFramework: TargetFramework
+  targetFramework: TargetFramework,
+  logicAppHostPath?: string
 ): Promise<void> {
   const templateFile = resolveTemplateFileName(csprojTemplateFileNames, projectType, targetFramework);
   const templatePath = path.join(assetsPath, templateFolderNames[projectType], templateFile);
   const templateContent = await fs.readFile(templatePath, 'utf-8');
 
   const csprojFilePath = path.join(functionFolderPath, `${methodName}.csproj`);
-  const csprojFileContent = usesPublishFolderProperty(projectType, targetFramework)
-    ? templateContent.replace(
-        /<LogicAppFolderToPublish>\$\(MSBuildProjectDirectory\)\\..\\LogicApp<\/LogicAppFolderToPublish>/g,
-        `<LogicAppFolderToPublish>$(MSBuildProjectDirectory)\\..\\${logicAppName}</LogicAppFolderToPublish>`
-      )
-    : templateContent.replace(/<LogicAppFolder>LogicApp<\/LogicAppFolder>/g, `<LogicAppFolder>${logicAppName}</LogicAppFolder>`);
+  const hostFromParent = logicAppHostPath ? path.relative(path.dirname(functionFolderPath), logicAppHostPath) || '.' : logicAppName;
+  const absoluteHost = path.isAbsolute(hostFromParent);
+  const hostProperty = hostFromParent.replace(/\//g, '\\').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let csprojFileContent: string;
+  if (usesPublishFolderProperty(projectType, targetFramework)) {
+    const publishPath = absoluteHost ? hostProperty : `$(MSBuildProjectDirectory)\\..\\${hostProperty}`;
+    csprojFileContent = templateContent.replace(
+      /<LogicAppFolderToPublish>\$\(MSBuildProjectDirectory\)\\..\\LogicApp<\/LogicAppFolderToPublish>/g,
+      () => `<LogicAppFolderToPublish>${publishPath}</LogicAppFolderToPublish>`
+    );
+  } else {
+    csprojFileContent = templateContent.replace(
+      /<LogicAppFolder>LogicApp<\/LogicAppFolder>/g,
+      () => `<LogicAppFolder>${hostProperty}</LogicAppFolder>`
+    );
+    if (absoluteHost) {
+      csprojFileContent = csprojFileContent.replaceAll('..\\$(LogicAppFolder)', '$(LogicAppFolder)');
+    }
+  }
   await fs.writeFile(csprojFilePath, csprojFileContent);
 }

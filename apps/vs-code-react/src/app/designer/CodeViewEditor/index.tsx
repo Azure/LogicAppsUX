@@ -1,52 +1,36 @@
 import type { EditorContentChangedEventArgs } from '@microsoft/designer-ui';
 import { MonacoEditor } from '@microsoft/designer-ui';
-import { serializeBJSWorkflow, store as DesignerStore, setIsWorkflowDirty, useIsWorkflowDirty } from '@microsoft/logic-apps-designer-v2';
+import { setIsWorkflowDirty, useIsWorkflowDirty } from '@microsoft/logic-apps-designer-v2';
 import type { AppDispatch } from '@microsoft/logic-apps-designer-v2';
 import { EditorLanguage, isNullOrUndefined } from '@microsoft/logic-apps-shared';
 import { useDispatch } from 'react-redux';
 import { useState, forwardRef, useImperativeHandle, useEffect } from 'react';
 
 interface CodeViewProps {
-  workflowKind?: string;
   workflowFile?: any;
   readOnly?: boolean;
 }
 
-const CodeViewEditor = forwardRef(({ workflowKind, workflowFile, readOnly }: CodeViewProps, ref) => {
+export interface CodeViewEditorRef {
+  getValue: () => string | undefined;
+  hasChanges: () => boolean;
+  resetChanges: () => void;
+}
+
+const CodeViewEditor = forwardRef<CodeViewEditorRef, CodeViewProps>(({ workflowFile, readOnly }, ref) => {
   const dispatch = useDispatch<AppDispatch>();
   const isWorkflowIsDirty = useIsWorkflowDirty();
   const [code, setCode] = useState<string | undefined>();
   const [changesMade, setChangesMade] = useState(false);
 
   useEffect(() => {
-    const state = DesignerStore.getState();
-    const initializeWorkflowFromState = async () => {
-      try {
-        const serializedWorkflowDefinition = await serializeBJSWorkflow(state, {
-          skipValidation: true,
-          ignoreNonCriticalErrors: true,
-        }).then(async (serializedWorkflow) => {
-          return { definition: serializedWorkflow.definition, kind: workflowKind };
-        });
-
-        setCode(JSON.stringify(serializedWorkflowDefinition, null, 2));
-      } catch (error) {
-        console.error('Error serializing workflow:', error);
-      }
-    };
-
-    const initializeWorkflowFromFile = async () => {
-      setCode(JSON.stringify(workflowFile, null, 2));
-    };
-
-    if (state?.workflow?.graph) {
-      // When coming from designer view
-      initializeWorkflowFromState();
-    } else {
-      // When coming from monitoring view
-      initializeWorkflowFromFile();
-    }
-  }, [workflowFile, workflowKind]);
+    setCode(
+      isNullOrUndefined(workflowFile)
+        ? undefined
+        : JSON.stringify({ definition: workflowFile.definition, kind: workflowFile.kind }, null, 2)
+    );
+    setChangesMade(false);
+  }, [workflowFile]);
 
   const handleContentChanged = (e: EditorContentChangedEventArgs): void => {
     if (!isWorkflowIsDirty) {

@@ -43,6 +43,7 @@ export const StateWrapper: React.FC = () => {
           }
           break;
         }
+        case ProjectName.addProject:
         case ProjectName.createWorkspace: {
           navigate(`/${ProjectName.createWorkspace}`, { replace: true });
           break;

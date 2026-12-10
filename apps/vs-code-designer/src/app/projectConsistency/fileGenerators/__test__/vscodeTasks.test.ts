@@ -151,6 +151,13 @@ describe('generateTasksJson', () => {
       ]);
     });
 
+    it('opts the NuGet debug build out of C# Dev Kit project-data generation', () => {
+      const result = generateTasksJson(baseConfig);
+      const buildTask = result.tasks.find((task) => task.label === 'build');
+
+      expect(buildTask?.args).toContain('/property:EnableProjectDataOnBuild=false');
+    });
+
     it('should have correct publish args', () => {
       const result = generateTasksJson(baseConfig);
       const publishTask = result.tasks.find((t) => t.label === 'publish');

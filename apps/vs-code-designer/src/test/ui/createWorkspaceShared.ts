@@ -29,27 +29,9 @@ import { clearBlockingUI } from './helpers';
  *   - "Create new logic app workspace..." → azureLogicAppsStandard.createWorkspace
  *   - "Create new logic app workspace from package..." → azureLogicAppsStandard.cloudToLocal
  *
- * Webview panel titles:
- *   - Correct: "Create Workspace"
- *   - Wrong:   "Create Workspace From Package"
- *
- * Form structure (Step 0 - Project Setup):
- *   Section 1 - WorkspaceNameStep:
- *     - "Workspace parent folder path" (Input, required, async validated via postMessage)
- *     - "Browse..." button (opens native folder picker)
- *     - "Workspace name" (Input, required, regex validated)
- *   Section 2 - LogicAppTypeStep:
- *     - "Logic app name" (Input, required, regex validated)
- *     - RadioGroup: "Logic app (Standard)" | "Logic app with custom code" | "Logic app with rules engine"
- *   Section 3 - WorkflowTypeStep:
- *     - "Workflow name" (Input, required, regex validated)
- *     - "Workflow type" (Dropdown/combobox: Stateful | Stateless | Autonomous agents (Preview) | Conversational agents (Preview))
- *
- * Form structure (Step 1 - Review + Create):
- *   - Shows summary of all choices
- *   - "Create workspace" button
- *
- * Validation regex for names: /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)*$/i
+ * The current wizard has separate Workspace, Logic App, optional Custom Code
+ * (or Rules Engine), and Review steps. Older builds use a single Project Setup
+ * form before Review, with Fluent comboboxes instead of native selects.
  */
 
 // ===========================================================================
@@ -483,14 +465,14 @@ export async function dismissNotifications(driver: WebDriver): Promise<void> {
   }
 }
 
-/**
- * Switch to the webview iframe and verify we got the correct one
- * (Create Workspace, NOT Create Workspace From Package).
- *
- * Returns the WebView handle for cleanup (switchBack).
- * Retries a few times since the webview panel may take time to initialize.
- */
-export async function switchToWebviewFrame(driver: WebDriver): Promise<WebView> {
+const legacyWorkspaceMarker = By.xpath(
+  "//label[contains(., 'Workspace parent folder path')] | //button[normalize-space(.) = 'Create workspace']"
+);
+const packagePathMarker = By.xpath("//label[contains(., 'Package path')]");
+const workspaceStepMarker = By.css('nav[aria-label="WORKSPACE SETUP"] [aria-current="step"]');
+
+/** Enter the visible, mounted webview for the requested flow, not the From Package wizard. */
+export async function switchToWebviewFrame(driver: WebDriver, flow: 'workspace' | 'workflow' = 'workspace'): Promise<WebView> {
   // Dismiss any notification toasts that might be blocking the webview
   await dismissNotifications(driver);
 
@@ -504,150 +486,56 @@ export async function switchToWebviewFrame(driver: WebDriver): Promise<WebView> 
     /* ignore */
   }
 
-  // Manual iframe switching approach — more reliable than ExTester's WebView class
-  // because it doesn't depend on the .editor-instance element being in the DOM.
-  // We enumerate ALL `iframe.webview` elements, filter by visibility + non-zero
-  // rect (per SKILL.md rule #8), and prefer the last (most recently created) —
-  // which is the active Create Workspace tab when other panels are also open.
-  //
-  // After switching into the inner #active-frame we poll for a Create Workspace
-  // form marker so we don't return a frame that is still mid-mount.
-  const WEBVIEW_TIMEOUT = 60_000;
-  const MARKER_TIMEOUT = 20_000;
-
-  let lastError: Error | null = null;
-  let lastLog = 0;
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      await driver.switchTo().defaultContent();
-
-      console.log(`[switchToWebviewFrame] Attempt ${attempt + 1}/3: Waiting for webview iframe…`);
-
-      // Step 1: Poll the default content for any `iframe.webview` and pick the
-      // visible, non-zero-sized one — preferring the most recently mounted.
-      const frameDeadline = Date.now() + WEBVIEW_TIMEOUT;
-      let outerFrame: WebElement | null = null;
-      while (Date.now() < frameDeadline) {
-        const candidates = await driver.findElements(By.css('iframe.webview, iframe.webview.ready'));
-        if (candidates.length > 0) {
-          for (let i = candidates.length - 1; i >= 0; i--) {
-            try {
-              const displayed = await candidates[i].isDisplayed();
-              if (!displayed) {
-                continue;
-              }
-              const rect = await candidates[i].getRect();
-              if (rect.width > 100 && rect.height > 100) {
-                outerFrame = candidates[i];
-                console.log(`[switchToWebviewFrame] Selected iframe ${i + 1}/${candidates.length} (${rect.width}x${rect.height})`);
-                break;
-              }
-            } catch {
-              // StaleElementReferenceError — try the next candidate
-            }
-          }
-        }
-        if (outerFrame) {
-          break;
-        }
-        if (Date.now() - lastLog > 10_000) {
-          console.log(`[switchToWebviewFrame] still waiting for visible webview iframe (found ${candidates.length})`);
-          lastLog = Date.now();
-        }
-        await sleep(500);
-      }
-      if (!outerFrame) {
-        throw new Error('Webview iframe not found within timeout');
-      }
-
-      await driver.switchTo().frame(outerFrame);
-
-      // Step 2: Wait for the inner #active-frame iframe
-      const innerFrame = await driver.wait(until.elementLocated(By.id('active-frame')), 15_000, '#active-frame not found');
-      await driver.switchTo().frame(innerFrame);
-      await sleep(500);
-
-      // Verify we're NOT in the "from package" webview
-      const packageLabels = await driver.findElements(By.xpath("//*[contains(text(), 'Package path')]"));
-      if (packageLabels.length > 0) {
-        await driver.switchTo().defaultContent();
-        throw new Error(
-          'Wrong webview opened: "Create Workspace From Package" instead of "Create Workspace". ' +
-            'The command palette selected the wrong command.'
-        );
-      }
-
-      // Step 3: Poll for at least one Create Workspace form marker so we don't
-      // return a still-mounting frame to the caller.
-      const markerDeadline = Date.now() + MARKER_TIMEOUT;
-      let markerSeen = false;
-      while (Date.now() < markerDeadline) {
-        try {
-          const markers = await driver.executeScript<number>(`
-            const sels = [
-              "input", "button", "[class*='workspace']", "[class*='wizard']", "[data-testid]"
-            ];
-            let count = 0;
-            for (const s of sels) {
-              try { count += document.querySelectorAll(s).length; } catch (e) {}
-            }
-            return count;
-          `);
-          if ((markers ?? 0) > 0) {
-            markerSeen = true;
-            break;
-          }
-        } catch {
-          /* keep polling */
-        }
-        await sleep(500);
-      }
-      if (!markerSeen) {
-        throw new Error('Create Workspace webview rendered no DOM markers within timeout');
-      }
-
-      // Return a WebView instance for API compatibility (switchBack etc.)
-      // The driver is already in the correct frame context.
-      const webview = new WebView();
-      return webview;
-    } catch (e: any) {
-      lastError = e;
-      if (e.message?.includes('Package')) {
-        throw e; // Don't retry wrong webview
-      }
-      console.log(`[switchToWebviewFrame] Attempt ${attempt + 1}/3 failed: ${e.message}`);
-      try {
-        await captureScreenshot(driver, `switchToWebviewFrame-timeout-attempt-${attempt + 1}`);
-      } catch {
-        /* ignore */
-      }
-      try {
-        await driver.switchTo().defaultContent();
-      } catch {
-        // Ignore
-      }
-
-      // Re-dismiss notifications before retry — new toasts may have appeared
-      await dismissNotifications(driver);
-      try {
-        await driver.executeScript(`
-          document.querySelectorAll('.notification-toast-container, .notifications-toasts').forEach(el => el.remove());
-        `);
-      } catch {
-        /* ignore */
-      }
-
-      await sleep(5_000);
-    }
-  }
-
   try {
-    await captureScreenshot(driver, 'switchToWebviewFrame-final-deadline');
-  } catch {
-    /* ignore */
+    await driver.wait(
+      async () => {
+        await driver.switchTo().defaultContent();
+        const candidates = await driver.findElements(By.css('iframe.webview'));
+        for (const frame of candidates.reverse()) {
+          try {
+            if (!(await frame.isDisplayed())) {
+              continue;
+            }
+            const { width, height } = await frame.getRect();
+            if (width === 0 || height === 0) {
+              continue;
+            }
+            await driver.switchTo().frame(frame);
+            const [inner] = await driver.findElements(By.id('active-frame'));
+            if (inner) {
+              await driver.switchTo().frame(inner);
+              const stepBased = await isStepBasedWorkspaceWizard(driver);
+              const legacy = await driver.findElements(legacyWorkspaceMarker);
+              const packageFlow = await driver.findElements(packagePathMarker);
+              const matches =
+                flow === 'workspace'
+                  ? stepBased || legacy.length > 0
+                  : !stepBased &&
+                    !legacy.length &&
+                    (await driver.findElements(By.xpath("//label[contains(., 'Workflow name')]"))).length > 0;
+              if (!packageFlow.length && matches) {
+                return true; // Leave Selenium inside the matching webview.
+              }
+            }
+          } catch (error) {
+            // VS Code can replace a frame while mounting or activating the tab.
+            if (!(error instanceof Error) || !['StaleElementReferenceError', 'NoSuchFrameError'].includes(error.name)) {
+              throw error;
+            }
+          }
+          await driver.switchTo().defaultContent();
+        }
+        return false;
+      },
+      60_000,
+      `No visible Create ${flow} webview rendered its form`,
+      POLL_INTERVAL
+    );
+    return new WebView();
+  } catch (error) {
+    await captureScreenshot(driver, `switchToWebviewFrame-${flow}-timeout`);
+    throw error;
   }
-  throw lastError || new Error('Could not switch to webview frame after 3 attempts');
 }
 
 /**
@@ -655,24 +543,54 @@ export async function switchToWebviewFrame(driver: WebDriver): Promise<WebView> 
  * This avoids transient failures right after switching to a shared webview frame.
  */
 export async function waitForCreateWorkspaceFormReady(driver: WebDriver, timeoutMs = 12_000): Promise<void> {
-  await driver.wait(async () => {
-    try {
-      const packageLabels = await driver.findElements(By.xpath("//*[contains(text(), 'Package path')]"));
-      if (packageLabels.length > 0) {
+  await driver.wait(
+    async () => {
+      try {
+        const packageLabels = await driver.findElements(packagePathMarker);
+        if (packageLabels.length > 0) {
+          return false;
+        }
+
+        return (await isStepBasedWorkspaceWizard(driver)) || (await driver.findElements(legacyWorkspaceMarker)).length > 0;
+      } catch {
         return false;
       }
+    },
+    timeoutMs,
+    'Neither the step-based workspace wizard nor the legacy workspace form rendered'
+  );
+}
 
-      const workflowLabels = await driver.findElements(By.xpath("//label[contains(text(), 'Workflow type')]"));
-      const parentPathLabels = await driver.findElements(By.xpath("//*[contains(text(), 'Workspace parent folder path')]"));
-      const projectSetupHeaders = await driver.findElements(
-        By.xpath("//*[contains(text(), 'Project setup') or contains(text(), 'project setup')]")
-      );
+export async function isStepBasedWorkspaceWizard(driver: WebDriver): Promise<boolean> {
+  return (await driver.findElements(workspaceStepMarker)).length > 0;
+}
 
-      return workflowLabels.length > 0 || parentPathLabels.length > 0 || projectSetupHeaders.length > 0;
-    } catch {
-      return false;
-    }
-  }, timeoutMs);
+export async function waitForWorkspaceStep(driver: WebDriver, heading: string): Promise<void> {
+  const locator = By.xpath(`//main/h2[normalize-space(.) = ${toXPathLiteral(heading)}]`);
+  await driver.wait(until.elementIsVisible(await driver.wait(until.elementLocated(locator), ELEMENT_TIMEOUT)), ELEMENT_TIMEOUT);
+}
+
+export async function clickWizardNext(driver: WebDriver, heading?: string): Promise<void> {
+  const button = await waitForNextButton(driver);
+  if (heading) {
+    await button.sendKeys(Key.ENTER);
+    await waitForWorkspaceStep(driver, heading);
+  } else {
+    await buttonClick(driver, button);
+  }
+}
+
+async function buttonClick(driver: WebDriver, element: WebElement): Promise<void> {
+  await driver.executeScript('arguments[0].scrollIntoView({ block: "nearest", inline: "nearest" });', element);
+  await driver.actions().move({ origin: element }).click().perform();
+}
+
+export async function advanceToWorkspaceReview(driver: WebDriver): Promise<void> {
+  const stepBased = await isStepBasedWorkspaceWizard(driver);
+  await clickWizardNext(driver, stepBased ? 'Review and create' : undefined);
+  if (!stepBased) {
+    await driver.wait(until.elementLocated(By.xpath("//button[normalize-space(.) = 'Create workspace']")), ELEMENT_TIMEOUT);
+  }
 }
 
 /**
@@ -811,6 +729,17 @@ export async function findInputByLabel(driver: WebDriver, labelText: string): Pr
  * Find a Fluent UI Dropdown (renders as <button role="combobox">) by label text.
  */
 export async function findDropdownByLabel(driver: WebDriver, labelText: string): Promise<WebElement> {
+  const nativeSelects = await driver.findElements(
+    By.xpath(
+      `//select[translate(@aria-label, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') = ${toXPathLiteral(labelText.toLowerCase())}]`
+    )
+  );
+  for (const select of nativeSelects) {
+    if (await select.isDisplayed()) {
+      return select;
+    }
+  }
+
   // Strategy 1: label with 'for' -> button with that id
   const labels = await driver.findElements(By.xpath(`//label[contains(text(), ${toXPathLiteral(labelText)})]`));
   for (const label of labels) {
@@ -857,6 +786,25 @@ export async function findDropdownByLabel(driver: WebDriver, labelText: string):
  * Retries up to 3 times on StaleElementReferenceError (React re-renders).
  */
 export async function selectDropdownOption(driver: WebDriver, dropdown: WebElement, optionText: string, _retries = 3): Promise<void> {
+  if ((await dropdown.getTagName()) === 'select') {
+    const options = await dropdown.findElements(By.css('option'));
+    const match: WebElement[] = [];
+    for (const option of options) {
+      const text = (await option.getText()).trim();
+      if (text === optionText || text.startsWith(`${optionText} (`)) {
+        match.push(option);
+      }
+    }
+    if (match.length !== 1) {
+      throw new Error(`Expected one native option matching "${optionText}", found ${match.length}`);
+    }
+    // WebDriver handles native <option> selection and dispatches the select's change event.
+    if (!(await match[0].isSelected())) {
+      await match[0].click();
+    }
+    return;
+  }
+
   // Determine the index of this dropdown among all comboboxes so we can re-find correctly
   let dropdownIndex = -1;
   try {
@@ -965,7 +913,7 @@ export async function selectRadioOption(driver: WebDriver, optionLabel: string):
   const labels = await driver.findElements(By.xpath(`//label[contains(text(), ${toXPathLiteral(optionLabel)})]`));
 
   if (labels.length > 0) {
-    await labels[0].click();
+    await buttonClick(driver, labels[0]);
     await sleep(300);
     return;
   }
@@ -976,7 +924,7 @@ export async function selectRadioOption(driver: WebDriver, optionLabel: string):
     const radioLabel = await radio.findElement(By.xpath('..'));
     const text = await radioLabel.getText();
     if (text.includes(optionLabel)) {
-      await radioLabel.click();
+      await buttonClick(driver, radioLabel);
       await sleep(300);
       return;
     }
@@ -990,18 +938,11 @@ export async function selectRadioOption(driver: WebDriver, optionLabel: string):
  * Uses select-all + backspace to clear, then types.
  */
 export async function clearAndType(element: WebElement, text: string): Promise<void> {
-  // Use scrollIntoView + JS click as fallback for cases where another
-  // iframe or overlay intercepts the native click (CI headless issue).
-  try {
-    await element.click();
-  } catch {
-    const d = VSBrowser.instance.driver;
-    await d.executeScript('arguments[0].scrollIntoView({block:"center"}); arguments[0].click();', element);
-  }
-  await sleep(100);
+  await buttonClick(VSBrowser.instance.driver, element);
   await element.sendKeys(Key.chord(Key.CONTROL, 'a'), Key.BACK_SPACE);
-  await sleep(100);
-  await element.sendKeys(text);
+  if (text) {
+    await element.sendKeys(text);
+  }
   await sleep(TYPE_SETTLE);
 }
 
@@ -1058,14 +999,16 @@ export async function waitForNextButton(driver: WebDriver, timeoutMs = 30_000): 
 
   while (Date.now() - startTime < timeoutMs) {
     // Find buttons with "Next" text
-    const buttons = await driver.findElements(By.xpath("//button[contains(text(), 'Next')]"));
+    const buttons = await driver.findElements(
+      By.xpath("//button[normalize-space(.) = 'Next' or starts-with(normalize-space(.), 'Next:')]")
+    );
 
     for (const btn of buttons) {
       const disabled = await btn.getAttribute('disabled');
       const ariaDisabled = await btn.getAttribute('aria-disabled');
       const isDisabled = disabled === 'true' || disabled === '' || ariaDisabled === 'true';
 
-      if (isDisabled) {
+      if (isDisabled || !(await btn.isDisplayed())) {
         console.log('[waitForNextButton] Next button found but disabled');
       } else {
         console.log('[waitForNextButton] Next button is enabled');
@@ -1087,7 +1030,7 @@ export async function waitForNextButton(driver: WebDriver, timeoutMs = 30_000): 
  * Find a button by its text content.
  */
 export async function findButtonByText(driver: WebDriver, text: string): Promise<WebElement> {
-  const buttons = await driver.findElements(By.xpath(`//button[contains(text(), ${toXPathLiteral(text)})]`));
+  const buttons = await driver.findElements(By.xpath(`//button[contains(normalize-space(.), ${toXPathLiteral(text)})]`));
   if (buttons.length === 0) {
     throw new Error(`Button with text "${text}" not found`);
   }
@@ -1133,18 +1076,22 @@ export async function clickCreateWorkspaceButton(
       }
       await sleep(300);
 
-      const createButtons = await driver.findElements(By.xpath("//button[contains(text(), 'Create workspace')]"));
-      if (createButtons.length === 0) {
-        try {
-          await currentWebview.switchBack();
-        } catch {
-          /* ignore */
-        }
-        throw new Error('"Create workspace" button not found on review page');
-      }
+      const createButton = await driver.wait(
+        async () => {
+          const buttons = await driver.findElements(By.xpath("//button[normalize-space(.) = 'Create workspace']"));
+          for (const button of buttons) {
+            if ((await button.isDisplayed()) && (await button.isEnabled()) && (await button.getAttribute('aria-disabled')) !== 'true') {
+              return button;
+            }
+          }
+          return undefined;
+        },
+        ELEMENT_TIMEOUT,
+        '"Create workspace" button did not become enabled on review'
+      );
 
-      console.log(`[clickCreateWorkspace] Clicking "Create workspace" button (attempt ${attempt}/3)...`);
-      await createButtons[0].click();
+      console.log(`[clickCreateWorkspace] Activating "Create workspace" button (attempt ${attempt}/3)...`);
+      await createButton.sendKeys(Key.ENTER);
 
       // Wait for the extension to process: create files on disk + dispose panel.
       // The extension also calls vscode.openFolder which may reload the window.
@@ -1382,7 +1329,14 @@ export function deepVerifyWorkspace(
     if (appType === 'codeful') {
       throw new Error(`Codeful workspace must not contain codeless workflow.json at ${wfJsonPath}`);
     }
-    if (appType === 'customCode') {
+    if (wfType === 'Autonomous agents (Preview)' || wfType === 'Conversational agents (Preview)') {
+      if (actions.Default_Agent?.type !== 'Agent') {
+        throw new Error(`Agent workflow.json missing the "Default_Agent" action. Actions: ${JSON.stringify(actionNames)}`);
+      }
+      if (wfType === 'Conversational agents (Preview)' && triggers.When_a_new_chat_session_starts?.kind !== 'Agent') {
+        throw new Error(`Conversational workflow.json missing the agent chat session trigger. Triggers: ${JSON.stringify(triggerNames)}`);
+      }
+    } else if (appType === 'customCode') {
       if (!actionNames.some((a) => a.toLowerCase().includes('call_a_local_function'))) {
         throw new Error(`Custom code workflow.json missing "Call_a_local_function" action. Actions: ${JSON.stringify(actionNames)}`);
       }
@@ -1392,17 +1346,6 @@ export function deepVerifyWorkspace(
         throw new Error(`Rules engine workflow.json missing "Call_a_local_rules_function" action. Actions: ${JSON.stringify(actionNames)}`);
       }
       console.log('[deepVerify] Rules engine InvokeFunction action present ✔');
-    } else if (wfType === 'Autonomous agents (Preview)' || wfType === 'Conversational agents (Preview)') {
-      if (actionNames.some((a) => a.toLowerCase().includes('agent'))) {
-        console.log('[deepVerify] Agent action present ✔');
-      } else {
-        console.log('[deepVerify] Warning: Agent action not found (may be expected for this combination)');
-      }
-      if (wfType === 'Conversational agents (Preview)') {
-        if (triggerNames.some((t) => t.toLowerCase().includes('chat_session'))) {
-          console.log('[deepVerify] Conversational agent trigger "When_a_new_chat_session_starts" present ✔');
-        }
-      }
     }
   } else {
     console.log(`[deepVerify] Warning: workflow.json not found at ${wfJsonPath}`);
@@ -1517,30 +1460,50 @@ export async function fillStandardFormFields(
     wfName: string;
     appType?: string;
     wfType?: string;
+    additionalProject?: 'customCode' | 'rulesEngine';
   }
 ): Promise<void> {
-  const { wsName, appName, wfName, appType = 'Logic app (Standard)', wfType = 'Stateful' } = opts;
+  const { wsName, appName, wfName, appType = 'Logic app (Standard)', wfType = 'Stateful', additionalProject } = opts;
+  const stepBased = await isStepBasedWorkspaceWizard(driver);
+  if (stepBased) {
+    await waitForWorkspaceStep(driver, 'Set up your workspace');
+  }
 
   // Fill "Workspace parent folder path"
   console.log('[fillForm] Filling workspace parent folder path...');
-  const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
+  const pathInput = await findInputByLabel(driver, stepBased ? 'Workspace parent folder' : 'Workspace parent folder path');
   await clearAndType(pathInput, parentDir);
-  await waitForPathValidation(driver);
+  if (!stepBased) {
+    await waitForPathValidation(driver);
+  }
 
   // Fill "Workspace name"
   console.log('[fillForm] Filling workspace name...');
   const wsNameInput = await findInputByLabel(driver, 'Workspace name');
   await clearAndType(wsNameInput, wsName);
 
-  // Fill "Logic app name"
-  console.log('[fillForm] Filling logic app name...');
-  const appNameInput = await findInputByLabel(driver, 'Logic app name');
-  await clearAndType(appNameInput, appName);
+  const codeful = appType === 'Logic app (codeful)';
+  if (stepBased) {
+    if (additionalProject) {
+      await selectWizardChoice(driver, 'checkbox', 'Custom Code');
+    }
+    // The enabled Next button is the wizard's positive acknowledgement of the
+    // async parent path and workspace collision checks.
+    await clickWizardNext(driver, 'Configure your Logic App');
+    await selectWizardChoice(driver, 'radio', codeful ? 'Codeful' : 'Standard');
+  } else {
+    await selectRadioOption(
+      driver,
+      additionalProject === 'rulesEngine'
+        ? 'Logic app with rules engine'
+        : additionalProject === 'customCode'
+          ? 'Logic app with custom code'
+          : appType
+    );
+  }
 
-  // Select logic app type
-  console.log(`[fillForm] Selecting logic app type: "${appType}"...`);
-  await selectRadioOption(driver, appType);
-  await sleep(1000); // Wait for conditional fields to render
+  const appNameInput = await findInputByLabel(driver, stepBased ? 'Logic App project name' : 'Logic app name');
+  await clearAndType(appNameInput, appName);
 
   // Fill "Workflow name"
   console.log('[fillForm] Filling workflow name...');
@@ -1551,6 +1514,34 @@ export async function fillStandardFormFields(
   console.log(`[fillForm] Selecting workflow type: "${wfType}"...`);
   const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
   await selectDropdownOption(driver, wfTypeDropdown, wfType);
+
+  if (stepBased && additionalProject) {
+    await clickWizardNext(driver, 'Configure Custom Code');
+    if (additionalProject === 'rulesEngine') {
+      await selectWizardChoice(driver, 'radio', 'Rules Engine');
+      await waitForWorkspaceStep(driver, 'Configure Rules Engine');
+    }
+  }
+}
+
+async function selectWizardChoice(driver: WebDriver, type: 'checkbox' | 'radio', label: string): Promise<void> {
+  const input = await driver.findElement(By.css(`input[type="${type}"][aria-label="${label}"]`));
+  if (!(await input.isEnabled())) {
+    throw new Error(`Workspace wizard option "${label}" is disabled`);
+  }
+  if (!(await input.isSelected())) {
+    await input.sendKeys(Key.SPACE);
+    await driver.wait(until.elementIsSelected(input), ELEMENT_TIMEOUT, `Workspace wizard option "${label}" was not selected`);
+  }
+}
+
+export async function fillRulesEngineFields(
+  driver: WebDriver,
+  opts: { folderName: string; namespace: string; functionName: string }
+): Promise<void> {
+  await clearAndType(await findInputByLabel(driver, 'Rules engine folder name'), opts.folderName);
+  await clearAndType(await findInputByLabel(driver, 'Function namespace'), opts.namespace);
+  await clearAndType(await findInputByLabel(driver, 'Function name'), opts.functionName);
 }
 
 /**

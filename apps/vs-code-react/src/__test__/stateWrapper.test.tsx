@@ -48,6 +48,7 @@ describe('StateWrapper', () => {
     [ProjectName.designer, undefined, `/${ProjectName.designer}`],
     [ProjectName.dataMapper, undefined, `/${ProjectName.dataMapper}`],
     [ProjectName.createWorkspace, undefined, `/${ProjectName.createWorkspace}`],
+    [ProjectName.addProject, undefined, `/${ProjectName.createWorkspace}`],
     [ProjectName.createWorkspaceFromPackage, undefined, `/${ProjectName.createWorkspaceFromPackage}`],
     [ProjectName.createLogicApp, undefined, `/${ProjectName.createLogicApp}`],
     [ProjectName.createWorkflow, undefined, `/${ProjectName.createWorkflow}`],

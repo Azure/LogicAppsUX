@@ -41,7 +41,8 @@ function generateCodefulTasksJson(config: VSCodeProjectConfig): TasksJsonContent
 function generateNugetTasksJson(config: VSCodeProjectConfig): TasksJsonContent {
   return {
     version: TASKS_VERSION,
-    tasks: [...getDotnetBuildTasks(), getFuncHostStartTask(config, { dependsOn: 'build' })],
+    // C# Dev Kit's project-data task can fail under the SDK selected for a NuGet project (microsoft/vscode-dotnettools#3965).
+    tasks: [...getDotnetBuildTasks(['/property:EnableProjectDataOnBuild=false']), getFuncHostStartTask(config, { dependsOn: 'build' })],
   };
 }
 
@@ -53,7 +54,7 @@ function generateCodelessTasksJson(config: VSCodeProjectConfig): TasksJsonConten
   };
 }
 
-function getDotnetBuildTasks() {
+function getDotnetBuildTasks(additionalBuildArgs: string[] = []) {
   return [
     {
       label: 'clean',
@@ -65,7 +66,7 @@ function getDotnetBuildTasks() {
     {
       label: 'build',
       command: DOTNET_BINARY_PATH,
-      args: ['build', ...COMMON_DOTNET_ARGS],
+      args: ['build', ...COMMON_DOTNET_ARGS, ...additionalBuildArgs],
       type: 'process',
       dependsOn: 'clean',
       group: {
