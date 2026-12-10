@@ -20,6 +20,10 @@ import { createLogicAppWorkspace } from '../../createNewCodeProject/CodeProjectB
 import { createLogicAppProject } from '../../createNewCodeProject/CodeProjectBase/CreateLogicAppProjects';
 import { enableDevContainer } from '../enableDevContainer';
 
+vi.mock('../../../utils/dataMapperV3', () => ({
+  createDataMapProject: vi.fn(),
+}));
+
 describe('enableDevContainer - Integration Tests', () => {
   let tempDir: string;
   let mockContext: IActionContext;
