@@ -22,6 +22,7 @@ import {
   regenerationDeadline,
   regenerationPhaseIds,
   regenerationOverwriteMessage,
+  regenerationPostAdmissionSetupTimeoutMs,
   regenerationPromptInteractionTimeoutMs,
   regenerationPromptTimeoutMs,
   regenerationTimeoutMs,
@@ -273,6 +274,7 @@ async function main(): Promise<void> {
     );
     assert.deepStrictEqual(retainedClicks, [{ x: 30, y: 40 }], 'The fallback owns initialization Yes and leaves overwrite Yes unchanged');
     assert.strictEqual(retainedFallbackForegroundObservationMs, 15000);
+    assert.strictEqual(regenerationPostAdmissionSetupTimeoutMs, 10000);
 
     const lateAdmissionClock = fakeClock();
     lateAdmissionClock.advance(regenerationPromptTimeoutMs - regenerationPromptInteractionTimeoutMs);
@@ -1470,6 +1472,7 @@ async function main(): Promise<void> {
       spawnIndex >= 0 &&
         discoverPortIndex > spawnIndex &&
         nativeHostSource.includes('? phase.deadline - regenerationPromptInteractionTimeoutMs - regenerationPostAdmissionSetupTimeoutMs') &&
+        nativeHostSource.includes('setTimeout(resolve, regenerationPostAdmissionSetupTimeoutMs)') &&
         nativeHostSource.includes("'--remote-debugging-port=0'") &&
         nativeHostSource.includes('process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT = String(cdpPort)'),
       'Every regeneration host must discover the exact launched profile CDP port without a released-port collision window'

@@ -496,14 +496,14 @@ test('projects bounded detector, console, notification and screenshot evidence w
 
 test('accepts the registered prompted regeneration phase duration', (t) => {
   const f = detectorFixture(t);
-  f.events[0].acceptanceDeadlineUtc = '2026-01-01T00:02:32.000Z';
-  f.summary.acceptanceDeadlineUtc = '2026-01-01T00:02:32.000Z';
+  f.events[0].acceptanceDeadlineUtc = '2026-01-01T00:02:40.000Z';
+  f.summary.acceptanceDeadlineUtc = '2026-01-01T00:02:40.000Z';
   f.writeDetector();
 
   const [capture] = collectDetectorDiagnostics(f.root, [phase], invocation, true, identity);
   assert.equal(capture.availability, 'available');
   assert.equal(capture.summary.phaseStartedAtUtc, '2026-01-01T00:00:00.000Z');
-  assert.equal(capture.summary.acceptanceDeadlineUtc, '2026-01-01T00:02:32.000Z');
+  assert.equal(capture.summary.acceptanceDeadlineUtc, '2026-01-01T00:02:40.000Z');
 });
 
 test('projects the bounded post-failure notification center inspection without raw notification data', (t) => {

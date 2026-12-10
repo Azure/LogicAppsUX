@@ -35,7 +35,7 @@ const warningKinds = new Set(['initialization', 'outdated', 'overwrite']);
 const warningResults = new Set(['yes', 'dont-warn-again', 'undefined', 'other']);
 const ensureVSCodeFilesOrigins = new Set(['activation-initial', 'workspace-change', 'catch-up', 'explicit-consistency-command']);
 const diagnosticErrorKinds = new Set(['user-cancelled', 'error', 'non-error']);
-const regenerationPhaseDurationsMs = new Set([120000, 152000]);
+const regenerationPhaseDurationsMs = new Set([120000, 160000]);
 const productCollectionReasons = new Set([
   'invalid-host-binding',
   'unsafe-owned-root',

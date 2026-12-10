@@ -832,6 +832,7 @@ async function runFreshRegenerationHostCore(
     assertRegenerationRuntimeProfile(profileSettingsPath, handoff.runtimeSettings);
     const admittedDocument = await admittedDocumentPromise;
     if (requiresPromptInteraction) {
+      await new Promise((resolve) => setTimeout(resolve, regenerationPostAdmissionSetupTimeoutMs));
       assert.ok(
         remainingRegenerationBudget(phase) >= regenerationPromptInteractionTimeoutMs,
         `Regeneration ${phase.phase} completed post-admission setup without the required prompt interaction window`

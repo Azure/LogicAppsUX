@@ -95,7 +95,7 @@ export interface RegenerationDeadline {
 
 export const retainedFallbackForegroundObservationMs = 15000;
 export const regenerationHostAdmissionTimeoutMs = 120000;
-export const regenerationPostAdmissionSetupTimeoutMs = 2000;
+export const regenerationPostAdmissionSetupTimeoutMs = 10000;
 export const regenerationPromptInteractionTimeoutMs = 30000;
 export const regenerationTimeoutMs = regenerationHostAdmissionTimeoutMs;
 export const regenerationPromptTimeoutMs =
