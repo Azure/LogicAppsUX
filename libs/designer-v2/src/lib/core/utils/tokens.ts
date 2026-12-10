@@ -9,7 +9,7 @@ import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInt
 import type { WorkflowParameterDefinition, WorkflowParametersState } from '../state/workflowparameters/workflowparametersSlice';
 import type { CompareState } from '../state/compare/compareSlice';
 import type { AppDispatch, RootState } from '../store';
-import { isNodeRemovedInCompare, isWorkflowParameterRemovedInCompare } from './compare';
+import { isEdgeRemovedInCompare, isNodeRemovedInCompare, isWorkflowParameterRemovedInCompare } from './compare';
 import { getAllNodesInsideNode, getTriggerNodeId, getUpstreamNodeIds } from './graph';
 import {
   addForeachToNode,
@@ -316,9 +316,28 @@ export const getOutputTokenSections = (
   }
 
   if (nodeTokens) {
-    const liveUpstreamNodeIds = excludeRemovedCompareItems
-      ? nodeTokens.upstreamNodeIds.filter((upstreamNodeId) => !isNodeRemovedInCompare(compareState, upstreamNodeId))
-      : nodeTokens.upstreamNodeIds;
+    let liveUpstreamNodeIds = nodeTokens.upstreamNodeIds;
+    if (excludeRemovedCompareItems) {
+      let draftAllowedUpstreamIds: Set<string> | undefined;
+      if (workflowState.graph) {
+        const draftUpstreamIds = getUpstreamNodeIds(
+          nodeId,
+          workflowState.graph,
+          workflowState.nodesMetadata,
+          workflowState.idReplacements,
+          (source, target) => isEdgeRemovedInCompare(compareState, source, target)
+        );
+        draftAllowedUpstreamIds = new Set([
+          ...draftUpstreamIds,
+          nodeId,
+          ...getAllNodesInsideNode(nodeId, workflowState.graph, workflowState.idReplacements),
+        ]);
+      }
+      liveUpstreamNodeIds = nodeTokens.upstreamNodeIds.filter(
+        (upstreamNodeId) =>
+          !isNodeRemovedInCompare(compareState, upstreamNodeId) && (!draftAllowedUpstreamIds || draftAllowedUpstreamIds.has(upstreamNodeId))
+      );
+    }
     const effectiveNodeTokens = excludeRemovedCompareItems ? { ...nodeTokens, upstreamNodeIds: liveUpstreamNodeIds } : nodeTokens;
 
     tokenGroups.push({

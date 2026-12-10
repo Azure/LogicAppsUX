@@ -162,4 +162,52 @@ describe('getOutputTokenSections in compare mode (#5)', () => {
     const allTokenNames = sections.flatMap((s) => s.tokens.map((t) => t.title));
     expect(allTokenNames).toContain('renamedParam');
   });
+
+  it('excludes live nodes only reachable through removed production-only edges', () => {
+    // Production had LiveUpstream -> LiveAction, but Draft made them parallel (edge removed).
+    // Both nodes remain live, yet LiveAction must not see LiveUpstream's outputs or variables.
+    const parallelCompareState: CompareState = {
+      ...compareState,
+      edges: {
+        'LiveUpstream->LiveAction': {
+          source: 'LiveUpstream',
+          target: 'LiveAction',
+          status: 'removed',
+        },
+      },
+    };
+    const parallelWorkflowState: any = {
+      ...workflowState,
+      idReplacements: {},
+      graph: {
+        id: 'root',
+        type: 'GRAPH_NODE',
+        children: [
+          { id: 'Trigger', type: 'OPERATION_NODE' },
+          { id: 'LiveUpstream', type: 'OPERATION_NODE' },
+          { id: 'LiveAction', type: 'OPERATION_NODE' },
+        ],
+        edges: [
+          { id: 'Trigger-LiveUpstream', source: 'Trigger', target: 'LiveUpstream' },
+          { id: 'Trigger-LiveAction', source: 'Trigger', target: 'LiveAction' },
+          { id: 'LiveUpstream-LiveAction', source: 'LiveUpstream', target: 'LiveAction' },
+        ],
+      },
+    };
+
+    const sections = getOutputTokenSections(
+      'LiveAction',
+      'action',
+      tokenState,
+      workflowParametersState,
+      parallelWorkflowState,
+      {},
+      false,
+      parallelCompareState
+    );
+
+    const allTokenNames = sections.flatMap((s) => s.tokens.map((t) => t.title));
+    expect(allTokenNames).not.toContain('Live Body');
+    expect(allTokenNames).not.toContain('liveVar');
+  });
 });

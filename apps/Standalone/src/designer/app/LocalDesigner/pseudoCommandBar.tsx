@@ -16,8 +16,9 @@ import {
   useTotalNumErrors,
 } from '@microsoft/logic-apps-designer';
 import { EditorLanguage, RUN_AFTER_COLORS } from '@microsoft/logic-apps-shared';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { serializeFreshDraftWorkflow } from '../AzureLogicAppsDesigner/Utilities/compareTransition';
 
 const modalStyles: Partial<IModalStyles> = {
   scrollableContent: {
@@ -70,12 +71,23 @@ export const PseudoCommandBar = () => {
 export const PseudoCommandBarV2 = ({ isCompareView, isCompareDemo, onToggleCompare, onToggleCompareDemo }: PseudoCommandBarV2Props) => {
   const state = useSelector((state: DesignerV2.RootState) => state);
   const dispatch = useDispatch<DesignerV2.AppDispatch>();
+  const isTransitionSerializingRef = useRef(false);
   const serializeCurrentDraft = async (): Promise<{ ok: true; workflow: DesignerV2.Workflow } | { ok: false }> => {
     try {
-      const workflow = await DesignerV2.serializeBJSWorkflow(state, {
-        skipValidation: true,
-        ignoreNonCriticalErrors: true,
+      const workflow = await serializeFreshDraftWorkflow({
+        getState: () => DesignerV2.store.getState(),
+        isReady: DesignerV2.isActiveGraphMetadataReady,
+        getLoadGeneration: DesignerV2.getActiveGraphLoadGeneration,
+        serialize: (snapshot) =>
+          DesignerV2.serializeBJSWorkflow(snapshot, {
+            skipValidation: true,
+            ignoreNonCriticalErrors: true,
+          }),
+        inFlightRef: isTransitionSerializingRef,
       });
+      if (!workflow) {
+        return { ok: false };
+      }
       return { ok: true, workflow };
     } catch (error) {
       console.error('Failed to serialize draft workflow before toggling compare view:', error);

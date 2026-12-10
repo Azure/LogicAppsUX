@@ -1,5 +1,5 @@
 import { removeIdTag } from '@microsoft/logic-apps-shared';
-import type { CompareStatus } from './types';
+import { getEdgeCompareKey, type CompareStatus } from './types';
 
 export const SCOPE_CHILD_KEYS = ['actions', 'else', 'cases', 'default', 'tools'] as const;
 export const SCOPE_CHILD_KEY_SET: ReadonlySet<string> = new Set<string>(SCOPE_CHILD_KEYS);
@@ -7,6 +7,7 @@ export const SCOPE_CHILD_KEY_SET: ReadonlySet<string> = new Set<string>(SCOPE_CH
 export interface CompareFilterState {
   isCompareView?: boolean;
   nodes?: Record<string, { status: CompareStatus }>;
+  edges?: Record<string, { status: CompareStatus }>;
   notes?: Record<string, { status: CompareStatus }>;
   workflowParameters?: Record<string, { status: CompareStatus }>;
   connectionReferences?: Record<string, { status: CompareStatus }>;
@@ -18,6 +19,15 @@ export const isNodeRemovedInCompare = (compare: CompareFilterState | undefined, 
   }
   const nodeData = compare.nodes?.[nodeId] ?? compare.nodes?.[removeIdTag(nodeId)];
   return nodeData?.status === 'removed';
+};
+
+export const isEdgeRemovedInCompare = (compare: CompareFilterState | undefined, source: string, target: string): boolean => {
+  if (!compare?.isCompareView) {
+    return false;
+  }
+  const edgeData =
+    compare.edges?.[getEdgeCompareKey(source, target)] ?? compare.edges?.[getEdgeCompareKey(removeIdTag(source), removeIdTag(target))];
+  return edgeData?.status === 'removed';
 };
 
 export const isWorkflowParameterRemovedInCompare = (compare: CompareFilterState | undefined, key: string, name?: string): boolean => {

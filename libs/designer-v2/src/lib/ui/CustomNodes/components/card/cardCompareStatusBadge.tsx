@@ -72,17 +72,11 @@ export const CompareStatusBadge: React.FC<CompareStatusBadgeProps> = ({ status, 
   );
 };
 
-export interface CardCompareStatusBadgeProps {
-  status: ActiveCompareStatus;
-  className?: string;
-}
-
-export const CardCompareStatusBadge: React.FC<CardCompareStatusBadgeProps> = ({ status, className }) => {
-  const styles = useCardStyles();
+export const useCompareStatusLabel = (status: ActiveCompareStatus | undefined): string | undefined => {
   const intl = useIntl();
   const { afterLabel } = useCompareLabels();
 
-  const label = React.useMemo(() => {
+  return React.useMemo(() => {
     switch (status) {
       case 'added':
         return intl.formatMessage(
@@ -111,8 +105,20 @@ export const CardCompareStatusBadge: React.FC<CardCompareStatusBadgeProps> = ({ 
           },
           { afterLabel }
         );
+      default:
+        return undefined;
     }
   }, [afterLabel, intl, status]);
+};
+
+export interface CardCompareStatusBadgeProps {
+  status: ActiveCompareStatus;
+  className?: string;
+}
+
+export const CardCompareStatusBadge: React.FC<CardCompareStatusBadgeProps> = ({ status, className }) => {
+  const styles = useCardStyles();
+  const label = useCompareStatusLabel(status) ?? '';
 
   const colorClass = React.useMemo(() => {
     switch (status) {

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { ConnectDragPreview, ConnectDragSource } from 'react-dnd';
 import { useIntl } from 'react-intl';
 import { useCardStyles } from './card.styles';
-import { CardCompareStatusBadge } from './cardCompareStatusBadge';
+import { CardCompareStatusBadge, useCompareStatusLabel } from './cardCompareStatusBadge';
 import { CardRunStatusBadge } from './cardRunStatusBadge';
 import { CardErrorBadge } from './cardErrorBadge';
 import { CardIndicatorBadges } from './cardIndicatorBadges';
@@ -145,6 +145,8 @@ export const ActionCard: React.FC<ActionCardProps> = ({
 
   const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
   const isCompareUnchanged = compareStatus === 'unchanged';
+  const compareStatusLabel = useCompareStatusLabel(activeCompareStatus);
+  const accessibleLabel = compareStatusLabel ? `${cardAltText}, ${compareStatusLabel}` : cardAltText;
 
   return (
     <div
@@ -155,7 +157,7 @@ export const ActionCard: React.FC<ActionCardProps> = ({
       }}
       role="button"
       id={`msla-node-${id}`}
-      aria-label={cardAltText}
+      aria-label={accessibleLabel}
       className={mergeClasses(
         styles.root,
         !active && styles.inactive,

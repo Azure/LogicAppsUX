@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { addOperationRunAfter } from '../runafter';
+import { isValidDesignerConnection } from '../../../../ui/DesignerReactFlow';
 import {
   InitOperationManifestService,
   InitConnectionService,
@@ -1358,6 +1360,49 @@ describe('compareRevert & Draft-only serialization', () => {
 
       partialState.operations.operationInfo.LiveA = { connectorId: 'c', operationId: 'o' };
       expect(areLiveOperationsInitialized(partialState)).toBe(true);
+    });
+  });
+
+  describe('compare-mode connection and run-after guards', () => {
+    it('allows reconnecting two live nodes when only a removed comparison edge exists between them', () => {
+      const edges = [{ source: 'Branch_A', target: 'Join' }];
+      const compareNodes = {
+        Branch_A: { status: 'unchanged' },
+        Join: { status: 'modified' },
+        RemovedGhost: { status: 'removed' },
+      };
+      const removedCompareEdges = {
+        'Branch_A->Join': { status: 'removed' },
+      };
+      const liveCompareEdges = {
+        'Branch_A->Join': { status: 'unchanged' },
+      };
+
+      expect(isValidDesignerConnection({ source: 'Branch_A', target: 'Join' }, edges, compareNodes, removedCompareEdges)).toBe(true);
+      expect(isValidDesignerConnection({ source: 'Branch_A', target: 'Join' }, edges, compareNodes, liveCompareEdges)).toBe(false);
+      expect(isValidDesignerConnection({ source: 'RemovedGhost', target: 'Join' }, [], compareNodes, {})).toBe(false);
+      expect(isValidDesignerConnection({ source: 'Branch_A', target: 'RemovedGhost' }, [], compareNodes, {})).toBe(false);
+    });
+
+    it('rejects addOperationRunAfter when either endpoint is a removed compare node', async () => {
+      const dispatch = vi.fn();
+      const getState = () =>
+        ({
+          compare: {
+            isCompareView: true,
+            nodes: {
+              LiveAction: { status: 'unchanged' },
+              RemovedGhost: { status: 'removed' },
+            },
+          },
+        }) as any;
+
+      await addOperationRunAfter({ parentOperationId: 'RemovedGhost', childOperationId: 'LiveAction' })(dispatch, getState, undefined);
+      await addOperationRunAfter({ parentOperationId: 'LiveAction', childOperationId: 'RemovedGhost' })(dispatch, getState, undefined);
+
+      // Only the thunk pending/fulfilled lifecycle actions should fire; addRunAfter must never be dispatched
+      const dispatchedTypes = dispatch.mock.calls.map(([action]) => action?.type);
+      expect(dispatchedTypes).not.toContain('workflow/addRunAfter');
     });
   });
 });

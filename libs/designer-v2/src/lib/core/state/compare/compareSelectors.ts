@@ -95,9 +95,14 @@ export const useCompareSummary = (): CompareSummary => {
 };
 
 const EMPTY_NODES: Record<string, NodeCompareData> = {};
+const EMPTY_EDGES: Record<string, EdgeCompareData> = {};
 
 export const useCompareNodes = (): Record<string, NodeCompareData> => {
   return useSelector((state: RootState) => state.compare?.nodes ?? EMPTY_NODES);
+};
+
+export const useCompareEdges = (): Record<string, EdgeCompareData> => {
+  return useSelector((state: RootState) => (state.compare?.isCompareView ? state.compare.edges : EMPTY_EDGES));
 };
 
 export const useNodeCompareData = (nodeId: string | undefined): NodeCompareData | undefined => {

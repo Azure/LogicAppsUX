@@ -7,7 +7,7 @@ import { mergeClasses, Spinner, Text, useRestoreFocusTarget } from '@fluentui/re
 
 import { AddButton } from '../../../connections/addButton';
 import { useCardStyles } from './card.styles';
-import { CardCompareStatusBadge } from './cardCompareStatusBadge';
+import { CardCompareStatusBadge, useCompareStatusLabel } from './cardCompareStatusBadge';
 import { CollapseToggle } from './collapseToggle';
 import { useKeyboardInteraction } from './keyboardInteraction';
 import { CardErrorBadge } from './cardErrorBadge';
@@ -206,6 +206,8 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
 
   const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
   const isCompareUnchanged = compareStatus === 'unchanged';
+  const compareStatusLabel = useCompareStatusLabel(activeCompareStatus);
+  const accessibleLabel = compareStatusLabel ? `${cardAltText}, ${compareStatusLabel}` : cardAltText;
 
   if (data.size === 'large') {
     return (
@@ -216,7 +218,7 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
         }}
         role="button"
         id={`msla-node-${id}`}
-        aria-label={cardAltText}
+        aria-label={accessibleLabel}
         className={mergeClasses(
           styles.root,
           styles.scope,
@@ -254,7 +256,7 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
     return (
       <div
         role="button"
-        aria-label={cardAltText}
+        aria-label={accessibleLabel}
         className={mergeClasses(
           styles.root,
           styles.scope,

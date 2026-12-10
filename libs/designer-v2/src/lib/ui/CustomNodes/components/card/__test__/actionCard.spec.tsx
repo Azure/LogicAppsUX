@@ -216,6 +216,14 @@ describe('ActionCard', () => {
     expect(screen.getByTestId('card-Send Request')).toHaveAttribute('aria-label', 'Send Request operation');
   });
 
+  it('should include localized compare status in focusable card aria-label', () => {
+    render(<ActionCard {...defaultProps} connectorName="HTTP" title="Send Request" compareStatus="modified" />);
+    expect(screen.getByTestId('card-Send Request')).toHaveAttribute(
+      'aria-label',
+      'Send Request operation, HTTP connector, Modified in Draft'
+    );
+  });
+
   it('should handle Enter key press to trigger onClick', () => {
     const onClick = vi.fn();
     render(<ActionCard {...defaultProps} onClick={onClick} />);
