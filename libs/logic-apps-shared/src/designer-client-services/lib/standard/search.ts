@@ -131,7 +131,7 @@ export class StandardSearchService extends BaseSearchService {
       } = this.options;
       const filter = `$filter=${ISE_RESOURCE_ID} eq null`;
       const startUri = `/subscriptions/${subscriptionId}/providers/Microsoft.Web/customApis?api-version=${apiVersion}`;
-      const uri = `${prevNextlink ?? startUri}&${filter}`;
+      const uri = prevNextlink ?? `${startUri}&${filter}`;
       const headers = locale ? { 'Accept-Language': locale } : undefined;
 
       const { nextLink, value } = await httpClient.get<ContinuationTokenResponse<any[]>>({ uri, headers });
