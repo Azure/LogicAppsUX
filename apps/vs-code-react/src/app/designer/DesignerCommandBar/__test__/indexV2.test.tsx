@@ -263,6 +263,14 @@ describe('DesignerCommandBar (V2)', () => {
     expect(saveButton?.disabled).toBe(true);
   });
 
+  it('should enable Save and Discard when restored workflow state is dirty', () => {
+    mockDesignerIsDirty = true;
+    render(<DesignerCommandBar {...defaultProps} />);
+
+    expect(screen.getByText('Save').closest('button')?.disabled).toBe(false);
+    expect((screen.getByLabelText('Discard') as HTMLButtonElement).disabled).toBe(false);
+  });
+
   describe('unit test menu items', () => {
     it('should show "Create unit test" in designer view when isLocal is true', () => {
       render(<DesignerCommandBar {...defaultProps} isLocal={true} isDesignerView={true} />);

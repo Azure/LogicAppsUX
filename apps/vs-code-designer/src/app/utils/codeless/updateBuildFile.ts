@@ -110,21 +110,8 @@ export function addNugetPackagesToBuildFileByName(
 }
 
 export function addNugetPackagesToBuildFile(xmlBuildFile: Record<string, any>): Record<string, any> {
-  const packageName = 'Microsoft.Azure.Workflows.WebJobs.Extension';
-  const packageVersion = '1.2.*';
-  const xmlBuildFileString = JSON.stringify(xmlBuildFile);
-  if (xmlBuildFileString.indexOf(packageName) < 0) {
-    const itemGroup: Record<string, any> = {
-      PackageReference: {
-        $: {
-          Include: packageName,
-          Version: packageVersion,
-        },
-      },
-    };
-    xmlBuildFile['Project']['ItemGroup'].push(itemGroup);
-  }
-  return xmlBuildFile;
+  // Keep the exact pin until a newer package generates debug symbols under .NET 8 without the Roslyn MissingMethodException.
+  return addNugetPackagesToBuildFileByName(xmlBuildFile, 'Microsoft.Azure.Workflows.WebJobs.Extension', '[1.170.91]');
 }
 
 export function suppressJavaScriptBuildWarnings(xmlBuildFile: Record<string, any>): Record<string, any> {

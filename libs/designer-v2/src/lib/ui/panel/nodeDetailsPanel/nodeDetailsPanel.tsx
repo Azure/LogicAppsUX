@@ -4,7 +4,7 @@ import type { AppDispatch, RootState } from '../../../core';
 import { clearPanel, collapsePanel, updateParameterValidation, validateParameter } from '../../../core';
 import { useReadOnly, useSuppressDefaultNodeSelectFunctionality } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { setShowDeleteModalNodeId } from '../../../core/state/designerView/designerViewSlice';
-import { useIsA2AWorkflow } from '../../../core/state/designerView/designerViewSelectors';
+import { useIsA2AWorkflow, useIsStatelessWorkflow } from '../../../core/state/designerView/designerViewSelectors';
 import {
   useIsPanelCollapsed,
   useOperationAlternateSelectedNode,
@@ -18,14 +18,15 @@ import { isOperationNameValid, isTriggerNode } from '../../../core/utils/graph';
 import { CommentMenuItem } from '../../menuItems/commentMenuItem';
 import { DeleteMenuItem } from '../../menuItems/deleteMenuItem';
 import { PinMenuItem } from '../../menuItems/pinMenuItem';
-import { getChildRunNameFromOutputs, getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
+import { useChildWorkflowRunName } from './useChildWorkflowRunName';
 import { useRawInputsOutputs } from './useRawInputsOutputs';
 import { usePanelNodeData } from './usePanelNodeData';
 import { PanelLoopRunData } from './PanelLoopRunData';
 import type { CommonPanelProps, PageActionTelemetryData } from '@microsoft/designer-ui';
 import { PanelContainer, PanelScope } from '@microsoft/designer-ui';
 import { equals, getRecordEntry, HostService, isNullOrUndefined, SUBGRAPH_TYPES, WorkflowService } from '@microsoft/logic-apps-shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useIntl } from 'react-intl';
 
@@ -40,6 +41,12 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const alternateSelectedNode = useOperationAlternateSelectedNode();
   const isA2AWorkflow = useIsA2AWorkflow();
+  const isStatelessWorkflow = useIsStatelessWorkflow();
+  const statelessRetryDisabledTooltip = intl.formatMessage({
+    defaultMessage: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+    description: 'Tooltip shown when retry is disabled for stateless workflows',
+    id: 'ZFkH2i',
+  });
   const alternateSelectedNodeId = alternateSelectedNode?.nodeId ?? '';
   const alternateSelectedNodePersistence = alternateSelectedNode?.persistence ?? 'selected';
 
@@ -197,13 +204,10 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   // before ManifestOutputsBinder drops properties not in the operation manifest schema.
   const { data: rawInputsOutputs } = useRawInputsOutputs(selectedNode);
 
-  const runName = useMemo(() => {
-    return getChildRunNameFromOutputs(rawInputsOutputs?.outputs);
-  }, [rawInputsOutputs?.outputs]);
+  const isWorkflowNode = equals(nodeType, constants.NODE.TYPE.WORKFLOW);
+  const runName = useChildWorkflowRunName(selectedNode, rawInputsOutputs, isWorkflowNode && !collapsed);
 
-  const canShowLogicAppRun = useMemo(() => {
-    return equals(nodeType, constants.NODE.TYPE.WORKFLOW) && !!runName && !!HostService() && !!HostService()?.openMonitorView;
-  }, [nodeType, runName]);
+  const canShowLogicAppRun = isWorkflowNode && !!runName && !!HostService()?.openMonitorView;
 
   const showLogicAppRunClick = useCallback(() => {
     const workflowId = getChildWorkflowIdFromInputs(rawInputsOutputs?.inputs);
@@ -230,6 +234,8 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
       alternateSelectedNodeHeaderItems={getHeaderMenuItems(alternateSelectedNodeId)}
       readOnlyMode={readOnly}
       canResubmit={(runData?.canResubmit ?? false) && runMode !== 'Draft'}
+      resubmitDisabled={isStatelessWorkflow}
+      resubmitDisabledTooltip={isStatelessWorkflow ? statelessRetryDisabledTooltip : undefined}
       canShowLogicAppRun={canShowLogicAppRun}
       showLogicAppRun={showLogicAppRunClick}
       resubmitOperation={resubmitClick}

@@ -5,23 +5,33 @@ on:
     branches: [main, dev/*, hotfix/*]
   pull_request:
     branches: [main, dev/*, hotfix/*]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     strategy:
       matrix:
-        node-version: [20.x, 22.x, 24.x]
+        # Run supported LTS Node versions (dropping EOL 20.x); check names are `build (22.x)` and `build (24.x)`.
+        node-version: [22.x, 24.x]
 
     steps:
       # checkout the repo
       - name: 'Checkout Github Action'
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Cache turbo build setup
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .turbo
           key: ${{ runner.os }}-turbo-${{ github.sha }}
@@ -29,24 +39,25 @@ jobs:
             ${{ runner.os }}-turbo-
 
       - name: Set up Node.js version ${{ matrix.node-version }}
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ matrix.node-version }}
           package-manager-cache: false
 
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           run_install: |
             - recursive: true
               args: [--frozen-lockfile, --strict-peer-dependencies]
             
       # - run: npx nx affected --target=lint --parallel
-      - name: Check shared UI boundaries
+      - name: Check shared UI boundaries and workflow guards
         env:
           POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           node scripts/check-designer-ui-policy.js "$POLICY_BASE"
           node --test scripts/check-designer-ui-policy.test.js
+          node --test scripts/playwright-workflow.test.mjs
           pnpm exec eslint libs/designer-ui-v2/src
       - run: pnpm turbo run build --cache-dir=.turbo
       - run: pnpm turbo run test:lib --cache-dir=.turbo

@@ -126,6 +126,9 @@ export const designerSlice: Slice<DesignerState> = createSlice({
       state.runId = action.payload;
       state.isMonitoringView = true;
     },
+    acknowledgeRunSelection: (state) => {
+      state.runId = '';
+    },
   },
 });
 
@@ -138,4 +141,5 @@ export const {
   updatePanelMetadata,
   updateDesignerAccessToken,
   selectRun,
+  acknowledgeRunSelection,
 } = designerSlice.actions;

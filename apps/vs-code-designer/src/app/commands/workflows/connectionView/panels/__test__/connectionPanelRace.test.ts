@@ -313,7 +313,7 @@ describe('ConnectionPanel – configure Azure connectors recovery', () => {
     vi.clearAllMocks();
   });
 
-  it('reloads the connection webview after Azure connector setup succeeds', async () => {
+  it('refreshes the existing connection webview after Azure connector setup succeeds', async () => {
     const { enableAzureConnectors } = await import('../../../../azureConnectors/enableAzureConnectors');
     const instance = createInstance() as any;
     const panelMetadata = {
@@ -325,18 +325,18 @@ describe('ConnectionPanel – configure Azure connectors recovery', () => {
       workflowDetails: {},
     };
     instance.getConnectionPanelMetadata = vi.fn().mockResolvedValue(panelMetadata);
-    instance.getWebviewContent = vi.fn().mockResolvedValue('<html>configured</html>');
+    instance.panel.webview.html = '<html>unchanged</html>';
+    instance.getWebviewContent = vi.fn().mockImplementation(async () => {
+      instance.connectionData = { managedApiConnections: {} };
+      instance.apiHubServiceDetails = { subscriptionId: 'sub-1' };
+      return '<html>unchanged</html>';
+    });
 
     await handleMsg(instance, { command: 'configure-azure-connectors' });
 
     expect(enableAzureConnectors).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ fsPath: '/test/workflow.cs' }));
     expect(instance.getWebviewContent).toHaveBeenCalledWith(expect.objectContaining({ azureDetails: panelMetadata.azureDetails }));
-    expect(instance.panel.webview.html).toBe('<html>configured</html>');
-
-    instance.connectionData = { managedApiConnections: {} };
-    instance.apiHubServiceDetails = { subscriptionId: 'sub-1' };
-    await handleMsg(instance, { command: 'initialize' });
-
+    expect(instance.panel.webview.html).toBe('<html>unchanged</html>');
     expect(instance.panel.webview.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         command: 'initialize-frame',
@@ -358,6 +358,7 @@ describe('ConnectionPanel – configure Azure connectors recovery', () => {
     await handleMsg(instance, { command: 'configure-azure-connectors' });
 
     expect(instance.getWebviewContent).not.toHaveBeenCalled();
+    expect(instance.panel.webview.postMessage).not.toHaveBeenCalled();
     expect(instance.panel.webview.html).toBe('<html>not configured</html>');
   });
 });

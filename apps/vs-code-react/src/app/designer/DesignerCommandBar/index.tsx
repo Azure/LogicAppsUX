@@ -82,6 +82,8 @@ export const DesignerCommandBar: React.FC<DesignerCommandBarProps> = ({
   const designerIsDirty = useIsDesignerDirty();
   const intlText = useIntlMessages(designerMessages);
 
+  const isStatelessWorkflow = equals(designerState.workflow.workflowKind, 'stateless', true);
+
   const shouldRenderChatButton = useMemo(() => {
     const isA2AWorkflow = equals(designerState.workflow.workflowKind, 'agent', false);
     return isA2AWorkflow && !isMonitoringView;
@@ -278,13 +280,16 @@ export const DesignerCommandBar: React.FC<DesignerCommandBarProps> = ({
     },
     {
       key: 'Rerun',
-      disabled: isDisabled,
+      disabled: isDisabled || isStatelessWorkflow,
       ariaLabel: intlText.RESUBMIT,
       text: intlText.RESUBMIT,
       icon: <ResubmitIcon />,
       renderTextIcon: null,
+      tooltip: isStatelessWorkflow ? intlText.STATELESS_RETRY_DISABLED_TOOLTIP : undefined,
       onClick: () => {
-        onResubmit();
+        if (!isStatelessWorkflow) {
+          onResubmit();
+        }
       },
     },
     ...(isLocal
@@ -313,18 +318,29 @@ export const DesignerCommandBar: React.FC<DesignerCommandBarProps> = ({
       }}
       aria-label={intlText.COMMAND_BAR_ARIA}
     >
-      {(isMonitoringView ? monitoringViewItems : designerItems).map((buttonProps) => (
-        <ToolbarButton
-          disabled={buttonProps.disabled}
-          key={buttonProps.key}
-          aria-label={buttonProps.ariaLabel}
-          icon={buttonProps.icon}
-          onClick={buttonProps.onClick}
-        >
-          {buttonProps.text}
-          {buttonProps.renderTextIcon}
-        </ToolbarButton>
-      ))}
+      {(isMonitoringView ? monitoringViewItems : designerItems).map((buttonProps) => {
+        const tooltip = 'tooltip' in buttonProps ? buttonProps.tooltip : undefined;
+        const button = (
+          <ToolbarButton
+            disabled={tooltip ? false : buttonProps.disabled}
+            disabledFocusable={tooltip ? buttonProps.disabled : false}
+            key={buttonProps.key}
+            aria-label={buttonProps.ariaLabel}
+            icon={buttonProps.icon}
+            onClick={buttonProps.onClick}
+          >
+            {buttonProps.text}
+            {buttonProps.renderTextIcon}
+          </ToolbarButton>
+        );
+        return tooltip ? (
+          <Tooltip key={buttonProps.key} content={tooltip} relationship="description" withArrow>
+            {button}
+          </Tooltip>
+        ) : (
+          button
+        );
+      })}
       {shouldRenderChatButton ? (
         <Tooltip relationship="label" withArrow appearance="inverted" content={intlText.CHAT_BUTTON_TOOLTIP_CONTENT}>
           <span style={{ display: 'inline-flex' }}>

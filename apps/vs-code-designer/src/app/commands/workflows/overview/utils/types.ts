@@ -12,7 +12,8 @@ export interface OverviewWorkflowProperties {
   statelessRunMode?: string;
   callbackInfo?: ICallbackUrlResponse;
   triggerName?: string;
-  definition: LogicAppsV2.WorkflowDefinition;
+  definition?: LogicAppsV2.WorkflowDefinition;
+  isCallbackUrlSupported?: boolean;
   kind?: string;
 }
 
@@ -24,17 +25,6 @@ export interface CallbackInfoUpdate {
 export interface CodefulWorkflowData {
   workflowName: string;
   workflowKind: string;
-  triggerName?: string;
-  triggerType?: string;
-  triggerKind?: string;
-}
-
-export interface CodefulWorkflowDataResult {
-  workflows: CodefulWorkflowData[];
-  fromRuntime: boolean;
-}
-
-export interface CodefulTriggerData {
   triggerName?: string;
   triggerType?: string;
   triggerKind?: string;

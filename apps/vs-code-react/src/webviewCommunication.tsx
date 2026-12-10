@@ -131,7 +131,12 @@ type WorkflowMessageType =
   | PackageExistenceResultMessage
   | AddStatusMessage
   | SetFinalStatusMessage
-  | ValidateWorkspacePathMessage;
+  | ValidateWorkspacePathMessage
+  | CreateWorkspaceErrorMessage;
+type CreateWorkspaceErrorMessage = {
+  command: typeof ExtensionCommand.createWorkspace | typeof ExtensionCommand.addProject;
+  error: string;
+};
 type MessageType = InjectValuesMessage | DesignerMessageType | DataMapperMessageType | WorkflowMessageType;
 
 export const WebViewCommunication: React.FC<{ children: ReactNode }> = ({ children }) => {
@@ -318,11 +323,17 @@ export const WebViewCommunication: React.FC<{ children: ReactNode }> = ({ childr
         }
         break;
       }
+      case ProjectName.addProject:
       case ProjectName.createWorkspace:
       case ProjectName.createWorkspaceFromPackage:
       case ProjectName.createWorkflow:
       case ProjectName.createWorkspaceStructure: {
         switch (message.command) {
+          case ExtensionCommand.addProject:
+          case ExtensionCommand.createWorkspace: {
+            // The wizard handles the host's creation error in its own listener so the form can be retried.
+            break;
+          }
           case ExtensionCommand.initialize_frame: {
             dispatch(initializeWorkspace(message.data));
             break;

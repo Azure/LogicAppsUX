@@ -1,37 +1,38 @@
 name: Build Standalone Ephemeral
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, synchronize, labeled]
+  # Automatic PR trigger is paused while Entra Conditional Access (AADSTS53003) blocks Azure preview deploys.
+  # Manual workflow_dispatch is for artifact build smoke checks only; reconciliation intentionally requires
+  # pull_request-triggered builds (enforced by scripts/ephemeral/controller.mjs) once automatic triggers resume.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: standalone-ephemeral-build-${{ github.event.pull_request.number }}
+  group: standalone-ephemeral-build-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: vars.EPHEMERAL_ENABLED == 'true' && contains(github.event.pull_request.labels.*.name, 'ephemeral')
+    if: vars.EPHEMERAL_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ephemeral'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
           package-manager-cache: false
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies
       - run: pnpm turbo run build:ephemeral --filter=standalone
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: standalone-ephemeral-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha }}
+          name: standalone-ephemeral-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: apps/Standalone/dist
           if-no-files-found: error
           retention-days: 7

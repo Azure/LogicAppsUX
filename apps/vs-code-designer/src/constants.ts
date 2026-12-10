@@ -150,6 +150,8 @@ export const extensionCommand = {
   viewContent: 'azureLogicAppsStandard.viewContent',
   openFile: 'azureLogicAppsStandard.openFile',
   createProject: 'azureLogicAppsStandard.createProject',
+  createCustomCodeProject: 'azureLogicAppsStandard.createCustomCodeProject',
+  createLogicAppProject: 'azureLogicAppsStandard.createLogicAppProject',
   createWorkspace: 'azureLogicAppsStandard.createWorkspace',
   cloudToLocal: 'azureLogicAppsStandard.cloudToLocal',
   buildCustomCodeFunctionsProject: 'azureLogicAppsStandard.buildCustomCodeFunctionsProject',
@@ -229,7 +231,9 @@ export type extensionEvent = (typeof extensionEvent)[keyof typeof extensionEvent
 
 export const extensionContext = {
   hasProject: 'azureLogicAppsStandard.hasProject',
+  logicAppProjectFolders: 'azureLogicAppsStandard.logicAppProjectFolders',
   isCodeful: 'azureLogicAppsStandard.isCodeful',
+  codefulLogicAppFolders: 'azureLogicAppsStandard.codefulLogicAppFolders',
   customCodeFunctionsFolders: 'azureLogicAppsStandard.customCode.functionsFolders',
   customCodeEligibleLogicAppFolders: 'azureLogicAppsStandard.customCode.eligibleLogicAppFolders',
   dataMapSupportedDataMapDefinitionFileExts: 'azureLogicAppsStandard.dataMap.supportedDataMapDefinitionFileExts',

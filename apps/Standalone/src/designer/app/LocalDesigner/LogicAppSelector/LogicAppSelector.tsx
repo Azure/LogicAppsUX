@@ -45,6 +45,7 @@ const fileOptions = [
   { key: 'AllScopeNodes.json', text: 'All Scope Nodes' },
   { key: 'Conditionals.json', text: 'Conditionals' },
   { key: 'MoreComplex.json', text: 'Conditionals (Complex)' },
+  { key: 'ConditionalsLongTokens.json', text: 'Conditionals (Long Tokens)' },
   // { key: 'ComplexConditionals.json', text: 'Conditionals (Complex)' },
   { key: 'Switch.json', text: 'Switch' },
   { key: 'simpleScoped.json', text: 'Scope' },
@@ -81,6 +82,7 @@ const fileOptions = [
   { key: 'MonitoringViewHeader', text: 'Monitoring view scenarios', itemType: DropdownMenuItemType.Header },
   { key: 'MonitoringViewConditional.json', text: 'Monitoring view conditional' },
   { key: 'LoopsPager.json', text: 'Loops pager' },
+  { key: 'MonitoringViewChildWorkflow.json', text: 'Monitoring view child workflow' },
 ];
 
 export const LocalLogicAppSelector: React.FC = () => {

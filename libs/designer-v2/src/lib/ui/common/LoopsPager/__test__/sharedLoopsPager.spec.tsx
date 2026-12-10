@@ -7,6 +7,7 @@ import { setRunIndex, setToolRunIndex } from '../../../../core/state/workflow/wo
 
 const state = vi.hoisted(() => ({
   dispatch: vi.fn(),
+  scopeQuery: vi.fn(),
   actionType: 'Foreach',
   runInstanceId: 'run-1' as string | undefined,
   nodeMetadata: {} as { runIndex?: number; toolRunIndex?: number },
@@ -23,7 +24,12 @@ vi.mock('react-redux', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-redux')>()),
   useDispatch: () => state.dispatch,
 }));
-vi.mock('../../../../core', () => ({ useScopeFailedRepetitions: () => state.failed }));
+vi.mock('../../../../core', () => ({
+  useScopeFailedRepetitions: (...args: unknown[]) => {
+    state.scopeQuery(...args);
+    return state.failed;
+  },
+}));
 vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
   useRunInstance: () => ({ id: state.runInstanceId }),
   useActionMetadata: () => ({ type: state.actionType }),
@@ -48,6 +54,7 @@ const action = (name: string) => document.querySelector(`[data-pager-action="${n
 describe('SharedLoopsPager', () => {
   beforeEach(() => {
     state.dispatch.mockReset();
+    state.scopeQuery.mockReset();
     state.actionType = 'Foreach';
     state.runInstanceId = 'run-1';
     state.nodeMetadata = { runIndex: 1, toolRunIndex: 0 };
@@ -135,13 +142,14 @@ describe('SharedLoopsPager', () => {
     expect(action('next-failed')).toBeNull();
   });
 
-  it('hides failed-destination selection while showing legacy failed jumps under repeating parents', () => {
+  it('offers failed destinations for the selected parent iteration', () => {
     state.parentRunIndexes = { parentA: 1 };
     state.failed.data = [4, 3];
     renderPager({ inLoopCardRow: true });
-    expect(screen.queryByRole('combobox', { name: 'Jump to failed iteration' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Jump to failed iteration' })).toBeNull();
-    expect(action('next-failed')).toBeInTheDocument();
+    expect(state.scopeQuery).toHaveBeenLastCalledWith('foreach', 'For each', 'run-1', { parentA: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to failed iteration' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Failed iteration 5' }));
+    expect(state.dispatch).toHaveBeenCalledWith(setRunIndex({ page: 4, nodeId: 'For each' }));
   });
 
   it('hides failed-destination selection when there is no current run id', () => {

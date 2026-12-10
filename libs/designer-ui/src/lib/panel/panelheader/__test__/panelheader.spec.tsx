@@ -3,6 +3,7 @@ import type { PanelHeaderProps } from '../panelheader';
 import { PanelHeader } from '../panelheader';
 import { ThemeProvider, createTheme, initializeIcons } from '@fluentui/react';
 import { MenuItem } from '@fluentui/react-components';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import renderer from 'react-test-renderer';
 import * as ReactShallowRenderer from 'react-test-renderer/shallow';
@@ -174,5 +175,27 @@ describe('lib/panel/panelHeader/main', () => {
     expect(renderHeader({ isLoading: false, isError: false })).toHaveLength(1);
     expect(renderHeader({ isLoading: true, isError: false })).toHaveLength(0);
     expect(renderHeader({ isLoading: false, isError: true })).toHaveLength(0);
+  });
+
+  it('disables resubmit button and attaches keyboard-accessible tooltip when resubmitDisabled and resubmitDisabledTooltip are provided', async () => {
+    const onResubmit = vi.fn();
+    const tooltipText = 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.';
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <PanelHeader {...minimalWithButtons} resubmitOperation={onResubmit} resubmitDisabled={true} resubmitDisabledTooltip={tooltipText} />
+      </ThemeProvider>
+    );
+
+    const resubmitButton = screen.getByRole('button', { name: 'Submit from this action' });
+    expect(resubmitButton).toHaveAttribute('aria-disabled', 'true');
+    expect(resubmitButton).not.toBeDisabled();
+
+    fireEvent.click(resubmitButton);
+    expect(onResubmit).not.toHaveBeenCalled();
+
+    fireEvent.focus(resubmitButton);
+    await waitFor(() => {
+      expect(screen.getByText(tooltipText)).toBeInTheDocument();
+    });
   });
 });

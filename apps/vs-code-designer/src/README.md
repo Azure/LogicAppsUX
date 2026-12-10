@@ -2,6 +2,20 @@
 
 In Visual Studio Code, you can use the Azure Logic Apps (Standard) extension to quickly create, debug, manage, and deploy logic apps directly to Azure. For requirements and more information, see [Create a Standard logic app workflow using Visual Studio Code](https://go.microsoft.com/fwlink/?linkid=2222287).
 
+## What's New
+
+### Workspace
+
+The new workspace creation wizard provides a single experience for configuring Logic App and custom-code projects. Choose the projects to include, configure each project, and review your selections before creating the workspace.
+
+Codeful Logic App projects support Stateful, Stateless, Autonomous agent, and Conversational agent workflows. To add Custom Code or Rules Engine, use a Standard (codeless) Logic App instead.
+
+You can also add projects to an existing workspace by using dedicated project wizards. In the Azure **Workspace** view, open the **Azure Logic Apps** menu and select **Create Project**, then choose **Add Logic App** or **Add custom code**. Each option opens the configuration steps for that project type without showing the project-selection page. Select **Open wizard** to choose a combination of projects instead.
+
+To choose where the new project files are created in a multi-root workspace, right-click the destination root in Explorer and use **Create Project** there.
+
+If you start from a single open folder, VS Code adds the generated projects as workspace roots and keeps the original folder and its configuration. When you add custom code without creating a new Logic App, the wizard links it to an eligible Logic App already in the workspace. If more than one app is eligible, choose which one to use.
+
 > Sign up today for your free Azure account and receive 12 months of free popular services, $200 free credit and 25+ always free services 👉 [Start Free](https://azure.microsoft.com/free/open-source).
 
 ## Azure Logic Apps - Create unit tests from Standard workflows
@@ -28,11 +42,11 @@ Starting with version 4.25.1, the Azure Logic Apps (Standard) extension for Visu
 
 .NET 10 custom code projects are class libraries loaded by the Logic Apps runtime, not standalone Functions applications. The template does not generate `Program.cs` or include ASP.NET Core HTTP integration or Application Insights worker-service packages.
 
-The template retains the Functions Worker and Worker SDK, uses Workflows SDK 1.4.1, and explicitly references the worker extensions abstractions for function attributes. Dependency copying and build-triggered publication into the sibling Logic App's `lib/custom/net10.0` folder are preserved. The unused output-directory and `net472` copy workaround targets have been removed.
+The template retains the Functions Worker and Worker SDK, uses the latest stable Workflows SDK 1.x version, and explicitly references the worker extensions abstractions for function attributes. Dependency copying and build-triggered publication into the sibling Logic App's `lib/custom/net10.0` folder are preserved. The unused output-directory and `net472` copy workaround targets have been removed.
 
 This template cleanup applies to newly created custom code projects. It does not modify existing projects or the separate codeful Logic App application templates.
 
-New regular Logic App projects default `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0` without requiring a framework selection. Custom code projects retain their selected .NET 8 or .NET 10 setting; .NET Framework, Rules Engine, codeful, existing regular projects, and package imports do not receive this default. `FUNCTIONS_INPROC_NET8_ENABLED` remains unchanged.
+Logic App project types default `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0`, except .NET Framework custom-code projects, which omit the setting. New-project creation and project-consistency repair use the same canonical local-settings generator. A detected custom-code `.csproj` selects `net8`, `net10.0`, or no setting for .NET Framework. `FUNCTIONS_INPROC_NET8_ENABLED` remains unchanged.
 
 Adding a .NET 10 custom code project to an existing Logic App also sets `LOGIC_APPS_CUSTOMCODE_DOTNETVERSION` to `net10.0` in that Logic App's `local.settings.json`, replacing an older value if present. Existing workflows and unrelated app settings are preserved.
 
@@ -69,6 +83,8 @@ Please note that this feature is currently in private preview and is only availa
 ## Known issues
 
 For known issues, see [GitHub issues - Azure Logic Apps](https://github.com/Azure/LogicAppsUX/issues).
+
+New codeless conversions to NuGet pin `Microsoft.Azure.Workflows.WebJobs.Extension` to `1.170.91` to keep workflow debug symbol generation compatible with the .NET 8 SDK. The extension does not rewrite existing package references.
 
 ## Local SMB file system connections
 

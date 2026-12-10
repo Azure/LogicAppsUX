@@ -42,7 +42,7 @@ const items: DropdownItem[] = [
 
 export const RowDropdown = ({ condition, disabled, onChange }: RowDropdownProps) => {
   return (
-    <div className="msla-querybuilder-row-dropdown-container" style={{ minWidth: 0, maxWidth: '100%' }}>
+    <div className="msla-querybuilder-row-dropdown-container">
       <DropdownEditor
         readonly={disabled}
         initialValue={condition ? [createLiteralValueSegment(condition)] : [createLiteralValueSegment('equals')]}

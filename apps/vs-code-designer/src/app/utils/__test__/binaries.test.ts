@@ -29,6 +29,7 @@ import {
   removeWithLockWait,
   mkdirWithLockWait,
   ensureRuntimeDependenciesDir,
+  setFuncCoreToolsExecutablePermissions,
 } from '../binaries';
 import { DownloadIntegrityError } from '../integrity';
 import { ext } from '../../../extensionVariables';
@@ -328,6 +329,71 @@ describe('binaries', () => {
       );
       expect(axios.get).toHaveBeenCalledTimes(3);
     }, 10000);
+  });
+
+  describe('setFuncCoreToolsExecutablePermissions', () => {
+    it('sets permissions for optional gozip and in-proc6 files when Linux packages include them', () => {
+      const targetFolder = path.join('binariesLocation', funcDependencyName);
+      const optionalGozip = path.join(targetFolder, 'gozip');
+      const optionalInProc6 = path.join(targetFolder, 'in-proc6', 'func');
+
+      (fs.existsSync as Mock).mockReturnValue(true);
+
+      setFuncCoreToolsExecutablePermissions(targetFolder, Platform.linux);
+
+      expect(fs.chmodSync).toHaveBeenCalledWith(optionalGozip, 0o755);
+      expect(fs.chmodSync).toHaveBeenCalledWith(optionalInProc6, 0o755);
+    });
+
+    it('does not require optional gozip or in-proc6 files on Linux packages', () => {
+      const targetFolder = path.join('binariesLocation', funcDependencyName);
+      const requiredLauncher = path.join(targetFolder, 'func');
+      const optionalGozip = path.join(targetFolder, 'gozip');
+      const requiredInProc8 = path.join(targetFolder, 'in-proc8', 'func');
+      const optionalInProc6 = path.join(targetFolder, 'in-proc6', 'func');
+
+      (fs.existsSync as Mock).mockImplementation((filePath: string) =>
+        filePath === optionalGozip || filePath === optionalInProc6 ? false : true
+      );
+
+      expect(() => setFuncCoreToolsExecutablePermissions(targetFolder, Platform.linux)).not.toThrow();
+      expect(fs.chmodSync).toHaveBeenCalledWith(requiredLauncher, 0o755);
+      expect(fs.chmodSync).toHaveBeenCalledWith(requiredInProc8, 0o755);
+      expect(fs.chmodSync).not.toHaveBeenCalledWith(optionalGozip, 0o755);
+      expect(fs.chmodSync).not.toHaveBeenCalledWith(optionalInProc6, 0o755);
+    });
+
+    it('still requires the launcher func binary on Linux packages', () => {
+      const targetFolder = path.join('binariesLocation', funcDependencyName);
+      const requiredLauncher = path.join(targetFolder, 'func');
+
+      (fs.chmodSync as Mock).mockImplementation((filePath: string) => {
+        if (filePath === requiredLauncher) {
+          throw new Error('missing launcher');
+        }
+      });
+
+      expect(() => setFuncCoreToolsExecutablePermissions(targetFolder, Platform.linux)).toThrow('missing launcher');
+    });
+
+    it('still requires the in-proc8 func binary on Linux packages', () => {
+      const targetFolder = path.join('binariesLocation', funcDependencyName);
+      const requiredInProc8 = path.join(targetFolder, 'in-proc8', 'func');
+
+      (fs.chmodSync as Mock).mockImplementation((filePath: string) => {
+        if (filePath === requiredInProc8) {
+          throw new Error('missing in-proc8');
+        }
+      });
+
+      expect(() => setFuncCoreToolsExecutablePermissions(targetFolder, Platform.linux)).toThrow('missing in-proc8');
+    });
+
+    it('skips permission repair on Windows packages', () => {
+      setFuncCoreToolsExecutablePermissions(path.join('binariesLocation', funcDependencyName), Platform.windows);
+
+      expect(fs.chmodSync).not.toHaveBeenCalled();
+    });
   });
 
   describe('binariesExist', () => {
@@ -1128,6 +1194,141 @@ describe('binaries', () => {
       });
       await expect(mkdirWithLockWait('C:/dep', 'TestDep', 5000)).rejects.toThrow(/ENOSPC/);
       expect(fs.mkdirSync).toHaveBeenCalledTimes(1);
+    });
+
+    describe('orphan prompt deadline', () => {
+      const originalPlatform = process.platform;
+      const lockError = Object.assign(new Error('EPERM: install folder locked'), { code: 'EPERM' });
+      let respond: (choice: string | undefined) => void;
+      let rejectPrompt: (error: Error) => void;
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(0);
+        Object.defineProperty(process, 'platform', { value: Platform.windows });
+        vi.spyOn(process, 'kill').mockImplementation(() => true);
+        vi.mocked(cp.exec).mockImplementation((_command: any, callback: any) => {
+          callback(null, '"func.exe","39140","Console","1","12,345 K"\n"func.exe","45292","Console","1","12,345 K"');
+          return {} as cp.ChildProcess;
+        });
+        vi.mocked(vscode.window.showWarningMessage).mockImplementation(
+          () =>
+            new Promise<any>((resolve, reject) => {
+              respond = resolve;
+              rejectPrompt = reject;
+            })
+        );
+        vi.mocked(fs.mkdirSync).mockImplementation(() => {
+          throw lockError;
+        });
+        (fs as any).rmSync = vi.fn(() => {
+          throw lockError;
+        });
+        vi.mocked(fs.existsSync).mockReturnValue(true);
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        delete (fs as any).rmSync;
+        ext.designTimeInstances.clear();
+        Object.defineProperty(process, 'platform', { value: originalPlatform });
+      });
+
+      it.each(['mkdir', 'remove'])(
+        'rejects %s with the original lock error at budget despite an unanswered prompt',
+        async (operationName) => {
+          let failure: unknown;
+          const run = operationName === 'mkdir' ? mkdirWithLockWait : removeWithLockWait;
+          const operation = run('C:/dep', 'TestDep', 6125).catch((error) => {
+            failure = error;
+          });
+          await vi.advanceTimersByTimeAsync(5000);
+          expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1);
+          await vi.advanceTimersByTimeAsync(1124);
+          expect(failure).toBeUndefined();
+          await vi.advanceTimersByTimeAsync(1);
+          expect(failure).toBe(lockError);
+          await operation;
+          expect(process.kill).not.toHaveBeenCalled();
+          expect(vi.getTimerCount()).toBe(0);
+        }
+      );
+
+      it('ignores consent received after the lock deadline', async () => {
+        const operation = mkdirWithLockWait('C:/dep', 'TestDep', 6000).catch((error) => error);
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(await operation).toBe(lockError);
+        respond('Terminate 2 process(es)');
+        await vi.runAllTimersAsync();
+        expect(process.kill).not.toHaveBeenCalled();
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it('handles a prompt rejection after expiry without reviving the attempt', async () => {
+        const operation = mkdirWithLockWait('C:/dep', 'TestDep', 6000).catch((error) => error);
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(await operation).toBe(lockError);
+        rejectPrompt(new Error('Warning dismissed after expiry'));
+        await vi.runAllTimersAsync();
+        expect(process.kill).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it('keeps retrying after prompt rejection without offering another prompt', async () => {
+        const operation = mkdirWithLockWait('C:/dep', 'TestDep', 6000).catch((error) => error);
+        await vi.advanceTimersByTimeAsync(5000);
+        const attempts = vi.mocked(fs.mkdirSync).mock.calls.length;
+        rejectPrompt(new Error('Warning failed'));
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await operation).toBe(lockError);
+        expect(vi.mocked(fs.mkdirSync).mock.calls.length).toBeGreaterThan(attempts);
+        expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(expect.stringContaining('Warning failed'));
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1);
+        expect(process.kill).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it('never terminates processes when consent is declined', async () => {
+        const operation = mkdirWithLockWait('C:/dep', 'TestDep', 6000).catch((error) => error);
+        await vi.advanceTimersByTimeAsync(5000);
+        respond(undefined);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await operation).toBe(lockError);
+        expect(process.kill).not.toHaveBeenCalled();
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it('terminates only confirmed untracked processes and retries successfully before expiry', async () => {
+        ext.designTimeInstances.set('tracked', { process: { pid: 45292 } } as any);
+        vi.mocked(process.kill).mockImplementation(() => {
+          vi.mocked(fs.mkdirSync).mockImplementation(() => undefined);
+          return true;
+        });
+        const operation = mkdirWithLockWait('C:/dep', 'TestDep', 8000);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(process.kill).not.toHaveBeenCalled();
+        respond('Terminate 1 process(es)');
+        await vi.advanceTimersByTimeAsync(1750);
+        await operation;
+        expect(process.kill).toHaveBeenCalledExactlyOnceWith(39140);
+        expect(vi.mocked(fs.mkdirSync).mock.calls.length).toBeGreaterThan(1);
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it('does not terminate a process that became tracked while consent was pending', async () => {
+        const operation = mkdirWithLockWait('C:/dep', 'TestDep', 6000).catch((error) => error);
+        await vi.advanceTimersByTimeAsync(5000);
+        ext.designTimeInstances.set('newly-tracked', { process: { pid: 39140 }, childFuncPid: 45292 } as any);
+        respond('Terminate 2 process(es)');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await operation).toBe(lockError);
+        expect(process.kill).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      });
     });
   });
 

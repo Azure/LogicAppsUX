@@ -13,7 +13,7 @@ import path from 'path';
 
 describe('utils/codeless/updateBuildFile', () => {
   describe('addNugetPackagesToBuildFile', () => {
-    it('Should add a new package reference to the XML build file', () => {
+    it('pins the Workflows package to the version compatible with .NET 8 debug symbol generation', () => {
       const xmlBuildFile = {
         Project: {
           ItemGroup: [
@@ -34,7 +34,7 @@ describe('utils/codeless/updateBuildFile', () => {
       expect(updatedXmlBuildFile.Project.ItemGroup.length).toEqual(2);
       expect(updatedXmlBuildFile.Project.ItemGroup[1].PackageReference.$).toMatchObject({
         Include: 'Microsoft.Azure.Workflows.WebJobs.Extension',
-        Version: '1.2.*',
+        Version: '[1.170.91]',
       });
     });
 
@@ -46,7 +46,7 @@ describe('utils/codeless/updateBuildFile', () => {
               PackageReference: {
                 $: {
                   Include: 'Microsoft.Azure.Workflows.WebJobs.Extension',
-                  Version: '1.2.*',
+                  Version: '1.*',
                 },
               },
             },
@@ -56,7 +56,7 @@ describe('utils/codeless/updateBuildFile', () => {
 
       const updatedXmlBuildFile = addNugetPackagesToBuildFile(xmlBuildFile);
 
-      expect(updatedXmlBuildFile.Project.ItemGroup.length).toEqual(1);
+      expect(updatedXmlBuildFile.Project.ItemGroup.map(({ PackageReference }) => PackageReference.$.Version)).toEqual(['1.*']);
     });
   });
 

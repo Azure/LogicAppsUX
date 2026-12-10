@@ -1,4 +1,4 @@
-import { MenuItem } from '@fluentui/react-components';
+import { MenuItem, Tooltip } from '@fluentui/react-components';
 import { useIntl } from 'react-intl';
 
 import { bundleIcon, ReplayFilled, ReplayRegular } from '@fluentui/react-icons';
@@ -6,10 +6,12 @@ import { bundleIcon, ReplayFilled, ReplayRegular } from '@fluentui/react-icons';
 const ResubmitIcon = bundleIcon(ReplayFilled, ReplayRegular);
 export interface ResubmitMenuItemProps {
   onClick: (e: any) => void;
+  disabled?: boolean;
+  tooltip?: string;
 }
 
 export const ResubmitMenuItem = (props: ResubmitMenuItemProps) => {
-  const { onClick } = props;
+  const { onClick, disabled, tooltip } = props;
 
   const intl = useIntl();
 
@@ -24,9 +26,19 @@ export const ResubmitMenuItem = (props: ResubmitMenuItemProps) => {
     description: 'Button label for submitting a workflow to rerun from this action',
   });
 
-  return (
-    <MenuItem key={resubmitDescription} icon={<ResubmitIcon />} onClick={onClick}>
+  const menuItem = (
+    <MenuItem key={resubmitDescription} icon={<ResubmitIcon />} disabled={disabled} onClick={onClick}>
       {resubmitButtonText}
     </MenuItem>
   );
+
+  if (tooltip) {
+    return (
+      <Tooltip content={tooltip} relationship="description" withArrow>
+        {menuItem}
+      </Tooltip>
+    );
+  }
+
+  return menuItem;
 };
