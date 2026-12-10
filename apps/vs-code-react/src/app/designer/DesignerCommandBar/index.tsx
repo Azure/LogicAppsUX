@@ -319,9 +319,11 @@ export const DesignerCommandBar: React.FC<DesignerCommandBarProps> = ({
       aria-label={intlText.COMMAND_BAR_ARIA}
     >
       {(isMonitoringView ? monitoringViewItems : designerItems).map((buttonProps) => {
+        const tooltip = 'tooltip' in buttonProps ? buttonProps.tooltip : undefined;
         const button = (
           <ToolbarButton
-            disabled={buttonProps.disabled}
+            disabled={tooltip ? false : buttonProps.disabled}
+            disabledFocusable={tooltip ? buttonProps.disabled : false}
             key={buttonProps.key}
             aria-label={buttonProps.ariaLabel}
             icon={buttonProps.icon}
@@ -331,9 +333,9 @@ export const DesignerCommandBar: React.FC<DesignerCommandBarProps> = ({
             {buttonProps.renderTextIcon}
           </ToolbarButton>
         );
-        return 'tooltip' in buttonProps && buttonProps.tooltip ? (
-          <Tooltip key={buttonProps.key} content={buttonProps.tooltip} relationship="description" withArrow>
-            <span style={{ display: 'inline-flex' }}>{button}</span>
+        return tooltip ? (
+          <Tooltip key={buttonProps.key} content={tooltip} relationship="description" withArrow>
+            {button}
           </Tooltip>
         ) : (
           button

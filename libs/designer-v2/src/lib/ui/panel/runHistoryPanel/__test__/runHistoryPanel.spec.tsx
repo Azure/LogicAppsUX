@@ -892,7 +892,8 @@ describe('RunHistoryPanel', () => {
       const retryButton = screen.getByRole('button', {
         name: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
       });
-      expect(retryButton).toBeDisabled();
+      expect(retryButton).toHaveAttribute('aria-disabled', 'true');
+      expect(retryButton).not.toBeDisabled();
     });
   });
 

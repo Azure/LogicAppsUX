@@ -303,11 +303,9 @@ export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
           {canResubmit ? (
             resubmitDisabled && resubmitDisabledTooltip ? (
               <Tooltip content={resubmitDisabledTooltip} relationship="description" withArrow>
-                <span style={{ display: 'inline-flex' }}>
-                  <Button icon={<ResubmitIcon />} disabled onClick={() => resubmitOperation?.()}>
-                    {resubmitButtonText}
-                  </Button>
-                </span>
+                <Button icon={<ResubmitIcon />} disabledFocusable onClick={() => resubmitOperation?.()}>
+                  {resubmitButtonText}
+                </Button>
               </Tooltip>
             ) : (
               <Button icon={<ResubmitIcon />} disabled={resubmitDisabled} onClick={() => resubmitOperation?.()}>

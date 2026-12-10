@@ -1048,16 +1048,15 @@ export const RunHistoryPanel = () => {
                     />
                   </Tooltip>
                   <Tooltip content={retryTooltip} relationship="label">
-                    <span style={{ display: 'inline-flex' }}>
-                      <Button
-                        appearance="subtle"
-                        icon={<ResubmitIcon />}
-                        size="small"
-                        onClick={onBulkRetry}
-                        disabled={isStatelessWorkflow || selectedRunDetails.resubmittableCount === 0 || isBulkActionInProgress}
-                        aria-label={retryTooltip}
-                      />
-                    </span>
+                    <Button
+                      appearance="subtle"
+                      icon={<ResubmitIcon />}
+                      size="small"
+                      onClick={onBulkRetry}
+                      disabled={!isStatelessWorkflow && (selectedRunDetails.resubmittableCount === 0 || isBulkActionInProgress)}
+                      disabledFocusable={isStatelessWorkflow}
+                      aria-label={retryTooltip}
+                    />
                   </Tooltip>
                   <Tooltip content={cancelTooltip} relationship="label">
                     <Button

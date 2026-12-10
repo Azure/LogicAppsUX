@@ -312,13 +312,15 @@ export const FloatingRunButton = ({
   const mainButtonRef = useRef<HTMLButtonElement>(null);
   const payloadButtonRef = useRef(null);
 
+  const isRunButtonDisabled = isDisabled || runIsLoading || !isAllowedTriggerType || isDraftDisabledForStateless;
+
   const buttonCommonProps: any = {
     id: 'laux-v2-run-button',
     ref: mainButtonRef,
     appearance: 'primary',
     shape: 'circular',
     size: 'large',
-    disabled: isDisabled || runIsLoading || !isAllowedTriggerType || isDraftDisabledForStateless,
+    disabledFocusable: isRunButtonDisabled,
   };
 
   const strings = useMemo(
@@ -404,7 +406,7 @@ export const FloatingRunButton = ({
           siteResourceId={siteResourceId}
           workflowName={workflowName}
           saveWorkflow={saveWorkflow}
-          disabled={buttonCommonProps.disabled || chatProps?.disabled}
+          disabled={isRunButtonDisabled || chatProps?.disabled}
           tooltipText={
             tooltipOverride ?? (isDraftDisabledForStateless ? strings.STATELESS_DRAFT_RUN_DISABLED_TOOLTIP : chatProps?.tooltipText)
           }
@@ -424,13 +426,13 @@ export const FloatingRunButton = ({
               onClick: () => {
                 runMutate(undefined);
               },
-              disabled: isDisabled || runIsLoading || !isAllowedTriggerType || !triggerId || isDraftDisabledForStateless,
+              disabledFocusable: isDisabled || runIsLoading || !isAllowedTriggerType || !triggerId || isDraftDisabledForStateless,
             }}
             menuButton={{
               icon: runIsLoading && runHasPayload ? <Spinner size="tiny" /> : <RunWithPayloadIcon />,
               onClick: () => setPopoverOpen(true),
               ref: payloadButtonRef,
-              disabled: isDisabled || runIsLoading || !canBeRunWithPayload || !triggerId || isDraftDisabledForStateless,
+              disabledFocusable: isDisabled || runIsLoading || !canBeRunWithPayload || !triggerId || isDraftDisabledForStateless,
             }}
           >
             {isDraftMode ? strings.RUN_DRAFT_TEXT : strings.RUN_TEXT}
@@ -451,11 +453,9 @@ export const FloatingRunButton = ({
   return (
     <div className={styles.container}>
       <Tooltip withArrow content={tooltipText} relationship="description">
-        <span style={{ display: 'inline-flex' }}>
-          <Button {...buttonCommonProps} icon={runIsLoading ? <Spinner size="tiny" /> : <RunIcon />} onClick={runMutate}>
-            {isDraftMode ? strings.RUN_DRAFT_TEXT : strings.RUN_TEXT}
-          </Button>
-        </span>
+        <Button {...buttonCommonProps} icon={runIsLoading ? <Spinner size="tiny" /> : <RunIcon />} onClick={runMutate}>
+          {isDraftMode ? strings.RUN_DRAFT_TEXT : strings.RUN_TEXT}
+        </Button>
       </Tooltip>
       <ErrorBadge />
     </div>

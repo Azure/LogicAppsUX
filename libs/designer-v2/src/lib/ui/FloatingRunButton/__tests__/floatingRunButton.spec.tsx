@@ -175,7 +175,9 @@ describe('FloatingRunButton', () => {
       renderWithProviders({ ...defaultProps, isDisabled: true });
       const buttons = screen.getAllByRole('button');
       const runButton = buttons.find((btn) => btn.textContent?.includes('Run'));
-      expect(runButton).toBeDisabled();
+      expect(runButton).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(runButton!);
+      expect(mockRunTrigger).not.toHaveBeenCalled();
     });
 
     it('should render with custom tooltip override', () => {
@@ -185,14 +187,19 @@ describe('FloatingRunButton', () => {
   });
 
   describe('Stateless Workflows in Draft Mode', () => {
-    it('disables Run draft button and shows stateless tooltip when in draft mode', async () => {
+    it('disables Run draft button and shows stateless tooltip on focus when in draft mode', async () => {
       (DesignerViewSelectors.useIsStatelessWorkflow as Mock).mockReturnValue(true);
       renderWithProviders({ ...defaultProps, isDraftMode: true });
 
       const runButton = screen.getByText('Run draft').closest('button');
-      expect(runButton).toBeDisabled();
+      expect(runButton).toHaveAttribute('aria-disabled', 'true');
+      expect(runButton).not.toBeDisabled();
 
-      fireEvent.mouseEnter(runButton!.parentElement!);
+      fireEvent.click(runButton!);
+      expect(mockRunTrigger).not.toHaveBeenCalled();
+      expect(mockSaveDraftWorkflow).not.toHaveBeenCalled();
+
+      fireEvent.focus(runButton!);
       await waitFor(() => {
         expect(
           screen.getByText(
@@ -210,7 +217,7 @@ describe('FloatingRunButton', () => {
       const buttons = screen.getAllByRole('button');
       expect(buttons.length).toBeGreaterThanOrEqual(2);
       for (const button of buttons) {
-        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-disabled', 'true');
       }
     });
 

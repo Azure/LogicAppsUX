@@ -177,18 +177,23 @@ describe('lib/panel/panelHeader/main', () => {
     expect(renderHeader({ isLoading: false, isError: true })).toHaveLength(0);
   });
 
-  it('disables resubmit button and attaches tooltip when resubmitDisabled and resubmitDisabledTooltip are provided', async () => {
+  it('disables resubmit button and attaches keyboard-accessible tooltip when resubmitDisabled and resubmitDisabledTooltip are provided', async () => {
+    const onResubmit = vi.fn();
     const tooltipText = 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.';
     render(
       <ThemeProvider theme={createTheme()}>
-        <PanelHeader {...minimalWithButtons} resubmitDisabled={true} resubmitDisabledTooltip={tooltipText} />
+        <PanelHeader {...minimalWithButtons} resubmitOperation={onResubmit} resubmitDisabled={true} resubmitDisabledTooltip={tooltipText} />
       </ThemeProvider>
     );
 
     const resubmitButton = screen.getByRole('button', { name: 'Submit from this action' });
-    expect(resubmitButton).toBeDisabled();
+    expect(resubmitButton).toHaveAttribute('aria-disabled', 'true');
+    expect(resubmitButton).not.toBeDisabled();
 
-    fireEvent.mouseEnter(resubmitButton.parentElement!);
+    fireEvent.click(resubmitButton);
+    expect(onResubmit).not.toHaveBeenCalled();
+
+    fireEvent.focus(resubmitButton);
     await waitFor(() => {
       expect(screen.getByText(tooltipText)).toBeInTheDocument();
     });
