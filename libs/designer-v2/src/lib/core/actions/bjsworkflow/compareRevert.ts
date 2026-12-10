@@ -601,7 +601,6 @@ const applyTriggerKindTransition = async (
   wasA2A: boolean,
   triggerId: string,
   baselineTrigger: LogicAppsV2.OperationDefinition,
-  baselineWorkflow: Workflow,
   getState: () => RootState,
   dispatch: ThunkDispatch<unknown, unknown, AnyAction>
 ): Promise<void> => {
@@ -618,11 +617,7 @@ const applyTriggerKindTransition = async (
     });
 
   if (wasA2A && !isA2ATrigger) {
-    const nextKind =
-      baselineWorkflow.kind && !equals(baselineWorkflow.kind, WorkflowKind.AGENT)
-        ? (baselineWorkflow.kind as WorkflowKind)
-        : WorkflowKind.STATEFUL;
-    dispatch(setWorkflowKind(nextKind));
+    dispatch(setWorkflowKind(WorkflowKind.STATEFUL));
     for (const childId of liveRootAgentChildren) {
       const childOp = getRecordEntry(getState().workflow.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
       if (!childOp?.runAfter) {
@@ -753,7 +748,7 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
 
     await dispatch(updateNodeFromCodeView({ nodeId, serializedOperation: baselineOp }));
     if (isTriggerRevert) {
-      await applyTriggerKindTransition(wasA2A, nodeId, found.operation, baselineWorkflow, () => getState() as RootState, dispatch);
+      await applyTriggerKindTransition(wasA2A, nodeId, found.operation, () => getState() as RootState, dispatch);
     }
     dispatch(setIsWorkflowDirty(true));
     await dispatch(recomputeCompareDiff());
@@ -876,7 +871,7 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
     }
 
     if (found.isTrigger) {
-      await applyTriggerKindTransition(wasA2A, nodeId, found.operation, baselineWorkflow, () => getState() as RootState, dispatch);
+      await applyTriggerKindTransition(wasA2A, nodeId, found.operation, () => getState() as RootState, dispatch);
     }
 
     updateAllUpstreamNodes(getState() as RootState, dispatch);

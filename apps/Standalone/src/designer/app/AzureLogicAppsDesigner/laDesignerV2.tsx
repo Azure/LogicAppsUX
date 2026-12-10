@@ -104,6 +104,9 @@ import { CustomEditorService } from './Services/customEditorService';
 import { FloatingRunButton } from '../../../../../../libs/designer-v2/src/lib/ui/FloatingRunButton';
 import { useAzureStandardManagement, type AzureStandardManagementHostConfiguration } from './Services/StandardManagement';
 import { useStandaloneManagementClient } from '../DesignerShell/standaloneManagementContext';
+import { hasDraftStateChanged, serializeFreshDraftWorkflow } from './Utilities/compareTransition';
+
+export { hasDraftStateChanged, serializeFreshDraftWorkflow };
 
 const apiVersion = '2020-06-01';
 const httpClient = new HttpClient();
@@ -729,19 +732,25 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     return environment?.armToken ? `Bearer ${environment.armToken}` : '';
   };
 
+  const isTransitionSerializingRef = useRef(false);
+
+  const serializeDraftForViewTransition = () =>
+    serializeFreshDraftWorkflow({
+      getState: () => DesignerStore.getState(),
+      isReady: isActiveGraphMetadataReady,
+      getLoadGeneration: getActiveGraphLoadGeneration,
+      serialize: (state) =>
+        serializeBJSWorkflow(state, {
+          skipValidation: true,
+          ignoreNonCriticalErrors: true,
+        }),
+      inFlightRef: isTransitionSerializingRef,
+    });
+
   const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<boolean> => {
     try {
-      if (!isActiveGraphMetadataReady(DesignerStore.getState())) {
-        return false;
-      }
-
-      const loadGen = getActiveGraphLoadGeneration();
-      const updatedDraft = await getUpdatedWorkflow();
-      if (
-        getActiveGraphLoadGeneration() !== loadGen ||
-        !isActiveGraphMetadataReady(DesignerStore.getState()) ||
-        !updatedDraft?.definition
-      ) {
+      const updatedDraft = await serializeDraftForViewTransition();
+      if (!updatedDraft) {
         return false;
       }
       const nextWorkflow: WorkflowJson = {
@@ -855,17 +864,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isDesignerView) {
-      if (!isActiveGraphMetadataReady(DesignerStore.getState())) {
-        return;
-      }
       try {
-        const loadGen = getActiveGraphLoadGeneration();
-        const updatedDraft = await getUpdatedWorkflow();
-        if (
-          getActiveGraphLoadGeneration() !== loadGen ||
-          !isActiveGraphMetadataReady(DesignerStore.getState()) ||
-          !updatedDraft?.definition
-        ) {
+        const updatedDraft = await serializeDraftForViewTransition();
+        if (!updatedDraft) {
           return;
         }
         setWorkflow((prevState) => ({

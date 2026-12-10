@@ -1054,6 +1054,48 @@ describe('compareRevert & Draft-only serialization', () => {
       expect((serialized.definition.actions?.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({});
     });
 
+    it('always sets WorkflowKind.STATEFUL on A2A -> non-A2A trigger revert even when prod baseline is Stateless', async () => {
+      const prodWorkflow: Workflow = {
+        kind: WorkflowKind.STATELESS,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Http_Trigger: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: {} } as any,
+          },
+        },
+      };
+
+      const draftWorkflow: Workflow = {
+        kind: WorkflowKind.AGENT,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+          actions: {
+            Agent_1: { type: 'Agent', inputs: {}, tools: {}, runAfter: { Chat_Trigger: ['Succeeded'] } } as any,
+          },
+        },
+      };
+
+      const store = buildTestStore(draftWorkflow, prodWorkflow);
+      await store.dispatch(revertCompareNode({ nodeId: 'Http_Trigger' }) as any);
+
+      const state = store.getState();
+      expect(state.workflow.workflowKind).toBe(WorkflowKind.STATEFUL);
+      expect(state.modal.kindChangeDialogType).toBeUndefined();
+      expect((state.workflow.operations.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({});
+
+      const serialized = await serializeWorkflow(state as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      expect(serialized.kind).toBe(WorkflowKind.STATEFUL);
+      expect(Object.keys(serialized.definition.triggers ?? {})).toEqual(['Http_Trigger']);
+      expect((serialized.definition.actions?.Agent_1 as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({});
+    });
+
     it('blocks incompatible trigger kind transitions and opens kindChangeDialog without mutating the workflow', async () => {
       // 1. Stateless -> A2A ('fromStateless')
       const statelessStore = buildTestStore(
