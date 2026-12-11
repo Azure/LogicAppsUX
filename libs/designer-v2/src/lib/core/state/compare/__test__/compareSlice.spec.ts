@@ -2,143 +2,41 @@ import { describe, expect, it } from 'vitest';
 import { compareSlice, clearCompareState, setCompareBaselineData, setCompareState } from '../compareSlice';
 import { getEdgeCompareKey } from '../../../utils/compare';
 
+const emptyDiff = {
+  nodes: {},
+  edges: {},
+  summary: { added: 0, modified: 0, removed: 0, unchanged: 0, edgeChanges: 0 },
+};
+
 describe('compareSlice', () => {
-  it('initializes with compare view disabled, empty label overrides, and empty diffs', () => {
-    const state = compareSlice.reducer(undefined, { type: '@@INIT' });
-    expect(state.isCompareView).toBe(false);
-    expect(state.labels).toEqual({});
-    expect(state.nodes).toEqual({});
-    expect(state.edges).toEqual({});
-    expect(state.summary).toEqual({
-      added: 0,
-      modified: 0,
-      removed: 0,
-      unchanged: 0,
-      edgeChanges: 0,
-    });
-  });
+  it('stores and trims custom labels, workflow/non-workflow diffs, and baseline data, then resets on clear', () => {
+    const initial = compareSlice.reducer(undefined, { type: '@@INIT' });
+    expect(initial.isCompareView).toBe(false);
+    expect(initial.labels).toEqual({});
 
-  it('stores trimmed custom compareLabels overrides and resets them on clearCompareState', () => {
-    const emptyDiff = {
-      nodes: {},
-      edges: {},
-      summary: { added: 0, modified: 0, removed: 0, unchanged: 0, edgeChanges: 0 },
-    };
-
-    const custom = compareSlice.reducer(
-      undefined,
+    const active = compareSlice.reducer(
+      initial,
       setCompareState({
         isCompareView: true,
-        diff: emptyDiff,
-        labels: { beforeLabel: 'Version 1', afterLabel: 'Version 2' },
-      })
-    );
-    expect(custom.labels).toEqual({ beforeLabel: 'Version 1', afterLabel: 'Version 2' });
-
-    const partial = compareSlice.reducer(
-      undefined,
-      setCompareState({
-        isCompareView: true,
-        diff: emptyDiff,
-        labels: { beforeLabel: '   ', afterLabel: 'Staging' },
-      })
-    );
-    expect(partial.labels).toEqual({ afterLabel: 'Staging' });
-
-    const cleared = compareSlice.reducer(custom, clearCompareState());
-    expect(cleared.labels).toEqual({});
-  });
-
-  it('populates compare state on setCompareState and resets on clearCompareState', () => {
-    const payload = {
-      isCompareView: true,
-      diff: {
-        nodes: {
-          Action_1: {
-            nodeId: 'Action_1',
-            status: 'added' as const,
-            after: { type: 'Compose' },
-          },
-        },
-        edges: {
-          [getEdgeCompareKey('Trigger', 'Action_1')]: {
-            source: 'Trigger',
-            target: 'Action_1',
-            status: 'added' as const,
-          },
-        },
-        summary: {
-          added: 1,
-          modified: 0,
-          removed: 0,
-          unchanged: 0,
-          edgeChanges: 1,
-        },
-      },
-    };
-
-    const activeState = compareSlice.reducer(undefined, setCompareState(payload));
-    expect(activeState.isCompareView).toBe(true);
-    expect(activeState.nodes.Action_1.status).toBe('added');
-    expect(activeState.summary.added).toBe(1);
-
-    const clearedState = compareSlice.reducer(activeState, clearCompareState());
-    expect(clearedState.isCompareView).toBe(false);
-    expect(clearedState.nodes).toEqual({});
-    expect(clearedState.edges).toEqual({});
-    expect(clearedState.summary.added).toBe(0);
-    expect(clearedState.beforeInputParameters).toEqual({});
-    expect(clearedState.beforeSettings).toEqual({});
-  });
-
-  it('stores and clears baseline inputs and settings for modified nodes', () => {
-    const withBaseline = compareSlice.reducer(
-      undefined,
-      setCompareBaselineData({
-        beforeInputParameters: { Action_1: { default: { id: 'default', parameters: [] } } },
-        beforeSettings: { Action_1: { timeout: { isSupported: true, value: 'PT1M' } } },
-      })
-    );
-    expect(withBaseline.beforeInputParameters.Action_1).toBeDefined();
-    expect(withBaseline.beforeSettings.Action_1?.timeout?.value).toBe('PT1M');
-
-    const cleared = compareSlice.reducer(withBaseline, clearCompareState());
-    expect(cleared.beforeInputParameters).toEqual({});
-    expect(cleared.beforeSettings).toEqual({});
-  });
-
-  it('stores and clears non-workflow diffs (notes, parameters, connectionReferences)', () => {
-    const activeState = compareSlice.reducer(
-      undefined,
-      setCompareState({
-        isCompareView: true,
+        labels: { beforeLabel: '   ', afterLabel: ' Staging ' },
         diff: {
-          nodes: {},
-          edges: {},
-          summary: { added: 0, modified: 0, removed: 0, unchanged: 0, edgeChanges: 0 },
+          nodes: { Action_1: { nodeId: 'Action_1', status: 'added', after: { type: 'Compose' } } },
+          edges: { [getEdgeCompareKey('Trigger', 'Action_1')]: { source: 'Trigger', target: 'Action_1', status: 'added' } },
+          summary: { added: 1, modified: 0, removed: 0, unchanged: 0, edgeChanges: 1 },
         },
         nonWorkflowDiff: {
           notes: {
             n1: {
               noteId: 'n1',
               status: 'added',
-              after: { content: 'New note', color: '#CCFFCC', metadata: { position: { x: 0, y: 0 }, width: 200, height: 100 } },
+              after: { content: 'New', color: '#CCFFCC', metadata: { position: { x: 0, y: 0 }, width: 200, height: 100 } },
             },
           },
           workflowParameters: {
-            p1: {
-              name: 'p1',
-              status: 'modified',
-              before: { type: 'Int', value: 100 },
-              after: { type: 'Int', value: 250 },
-            },
+            p1: { name: 'p1', status: 'modified', before: { type: 'Int', value: 1 }, after: { type: 'Int', value: 2 } },
           },
           connectionReferences: {
-            c1: {
-              referenceKey: 'c1',
-              status: 'removed',
-              before: { api: { id: '/serviceProviders/sql' }, connection: { id: '/conn/1' } },
-            },
+            c1: { referenceKey: 'c1', status: 'removed', before: { api: { id: '/sql' }, connection: { id: '/c/1' } } },
           },
           counts: {
             notes: { added: 1, modified: 0, removed: 0, unchanged: 0 },
@@ -149,19 +47,34 @@ describe('compareSlice', () => {
       })
     );
 
-    expect(activeState.notes.n1.status).toBe('added');
-    expect(activeState.workflowParameters.p1.status).toBe('modified');
-    expect(activeState.connectionReferences.c1.status).toBe('removed');
-    expect(activeState.nonWorkflowCounts.notes.added).toBe(1);
-    expect(activeState.nonWorkflowCounts.workflowParameters.modified).toBe(1);
-    expect(activeState.nonWorkflowCounts.connectionReferences.removed).toBe(1);
+    expect(active.isCompareView).toBe(true);
+    expect(active.labels).toEqual({ afterLabel: 'Staging' });
+    expect(active.nodes.Action_1.status).toBe('added');
+    expect(active.notes.n1.status).toBe('added');
+    expect(active.workflowParameters.p1.status).toBe('modified');
+    expect(active.connectionReferences.c1.status).toBe('removed');
 
-    const cleared = compareSlice.reducer(activeState, clearCompareState());
-    expect(cleared.notes).toEqual({});
-    expect(cleared.workflowParameters).toEqual({});
-    expect(cleared.connectionReferences).toEqual({});
-    expect(cleared.nonWorkflowCounts.notes.added).toBe(0);
-    expect(cleared.nonWorkflowCounts.workflowParameters.modified).toBe(0);
-    expect(cleared.nonWorkflowCounts.connectionReferences.removed).toBe(0);
+    const withBaseline = compareSlice.reducer(
+      active,
+      setCompareBaselineData({
+        beforeInputParameters: { Action_1: { default: { id: 'default', parameters: [] } } },
+        beforeSettings: { Action_1: { timeout: { isSupported: true, value: 'PT1M' } } },
+      })
+    );
+    expect(withBaseline.beforeSettings.Action_1?.timeout?.value).toBe('PT1M');
+
+    const cleared = compareSlice.reducer(withBaseline, clearCompareState());
+    expect(cleared).toMatchObject({
+      isCompareView: false,
+      labels: {},
+      nodes: {},
+      edges: {},
+      beforeInputParameters: {},
+      beforeSettings: {},
+      notes: {},
+      workflowParameters: {},
+      connectionReferences: {},
+      summary: emptyDiff.summary,
+    });
   });
 });

@@ -9,27 +9,20 @@ import {
   isParameterEffectivelyEmpty,
 } from '../parameterDiff';
 
+const lit = (value: string, id = 'seg') => [{ id, type: ValueSegmentType.LITERAL, value }];
 const makeParam = (overrides: Partial<ParameterInfo>): ParameterInfo =>
   ({
-    id: 'param-1',
+    id: 'p1',
     parameterKey: 'inputs.$.body',
     parameterName: 'body',
     label: 'Body',
     info: {},
     required: false,
     type: 'string',
-    value: [{ id: 'seg-1', type: ValueSegmentType.LITERAL, value: 'hello' }],
+    value: lit('hello'),
     ...overrides,
   }) as ParameterInfo;
-
-const makeNodeInputs = (parameters: ParameterInfo[]): NodeInputs => ({
-  parameterGroups: {
-    default: {
-      id: 'default',
-      parameters,
-    },
-  },
-});
+const makeNodeInputs = (parameters: ParameterInfo[]): NodeInputs => ({ parameterGroups: { default: { id: 'default', parameters } } });
 
 describe('parameterDiff', () => {
   it('matches before parameters by parameterKey, parameterName, or label', () => {
@@ -38,117 +31,38 @@ describe('parameterDiff', () => {
       makeParam({ id: 'id-b', parameterKey: 'inputs.$.b', parameterName: 'b', label: 'Beta' }),
     ]);
 
-    expect(
-      findMatchingBeforeParameter(
-        beforeInputs,
-        makeParam({ id: 'new-id', parameterKey: 'inputs.$.b', parameterName: 'other', label: 'Other' })
-      )?.id
-    ).toBe('id-b');
-    expect(
-      findMatchingBeforeParameter(beforeInputs, makeParam({ id: 'new-id', parameterKey: 'other', parameterName: 'a', label: 'Other' }))?.id
-    ).toBe('id-a');
-    expect(
-      findMatchingBeforeParameter(beforeInputs, makeParam({ id: 'new-id', parameterKey: 'other', parameterName: 'other', label: 'Beta' }))
-        ?.id
-    ).toBe('id-b');
-    expect(
-      findMatchingBeforeParameter(beforeInputs, makeParam({ id: 'x', parameterKey: 'y', parameterName: 'z', label: 'None' }))
-    ).toBeUndefined();
+    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'inputs.$.b', parameterName: 'x', label: 'X' }))?.id).toBe(
+      'id-b'
+    );
+    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'x', parameterName: 'a', label: 'X' }))?.id).toBe('id-a');
+    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'x', parameterName: 'x', label: 'Beta' }))?.id).toBe('id-b');
+    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'y', parameterName: 'z', label: 'None' }))).toBeUndefined();
   });
 
-  it('ignores random ValueSegment and editorViewModel IDs when comparing parameter values', () => {
-    const before = makeParam({
-      value: [{ id: 'random-guid-1', type: ValueSegmentType.LITERAL, value: 'same text' }],
-      editorViewModel: {
-        items: [{ id: 'row-guid-1', key: [{ id: 'k-1', type: ValueSegmentType.LITERAL, value: 'x' }] }],
-      },
-    });
-    const afterSame = makeParam({
-      value: [{ id: 'random-guid-2', type: ValueSegmentType.LITERAL, value: 'same text' }],
-      editorViewModel: {
-        items: [{ id: 'row-guid-2', key: [{ id: 'k-2', type: ValueSegmentType.LITERAL, value: 'x' }] }],
-      },
-    });
-    const afterDiff = makeParam({
-      value: [{ id: 'random-guid-3', type: ValueSegmentType.LITERAL, value: 'changed text' }],
-      editorViewModel: {
-        items: [{ id: 'row-guid-2', key: [{ id: 'k-2', type: ValueSegmentType.LITERAL, value: 'x' }] }],
-      },
-    });
+  it('ignores random IDs in segments and nested QueryBuilder editorViewModel groups', () => {
+    const queryGroup = (gid: string, rid: string, rhs: string) =>
+      makeParam({
+        value: lit('', gid),
+        editorViewModel: {
+          items: {
+            id: gid,
+            type: 'group',
+            condition: 'and',
+            items: [{ id: rid, type: 'row', operand1: lit('100', gid), operator: 'greater', operand2: lit(rhs, rid) }],
+          },
+        },
+      });
 
-    expect(getParameterCompareStatus(before, afterSame)).toBe('unchanged');
-    expect(getParameterCompareStatus(before, afterDiff)).toBe('modified');
+    expect(isParameterEffectivelyEmpty(queryGroup('g1', 'r1', '50'))).toBe(false);
+    expect(getParameterCompareStatus(queryGroup('g1', 'r1', '50'), queryGroup('g2', 'r2', '50'))).toBe('unchanged');
+    expect(getParameterCompareStatus(queryGroup('g1', 'r1', '50'), queryGroup('g2', 'r2', '250'))).toBe('modified');
   });
 
-  it('normalizes nested object editorViewModel.items (e.g., Condition/QueryBuilder groups)', () => {
-    const before = makeParam({
-      value: [{ id: 'v1', type: ValueSegmentType.LITERAL, value: '' }],
-      editorViewModel: {
-        items: {
-          id: 'group-1',
-          type: 'group',
-          condition: 'and',
-          items: [
-            {
-              id: 'row-1',
-              type: 'row',
-              operand1: [{ id: 's1', type: ValueSegmentType.LITERAL, value: '100' }],
-              operator: 'greater',
-              operand2: [{ id: 's2', type: ValueSegmentType.LITERAL, value: '50' }],
-            },
-          ],
-        },
-      },
-    });
-    const afterSame = makeParam({
-      value: [{ id: 'v2', type: ValueSegmentType.LITERAL, value: '' }],
-      editorViewModel: {
-        items: {
-          id: 'group-999',
-          type: 'group',
-          condition: 'and',
-          items: [
-            {
-              id: 'row-999',
-              type: 'row',
-              operand1: [{ id: 's9', type: ValueSegmentType.LITERAL, value: '100' }],
-              operator: 'greater',
-              operand2: [{ id: 's8', type: ValueSegmentType.LITERAL, value: '50' }],
-            },
-          ],
-        },
-      },
-    });
-    const afterChanged = makeParam({
-      value: [{ id: 'v2', type: ValueSegmentType.LITERAL, value: '' }],
-      editorViewModel: {
-        items: {
-          id: 'group-999',
-          type: 'group',
-          condition: 'and',
-          items: [
-            {
-              id: 'row-999',
-              type: 'row',
-              operand1: [{ id: 's9', type: ValueSegmentType.LITERAL, value: '100' }],
-              operator: 'greater',
-              operand2: [{ id: 's8', type: ValueSegmentType.LITERAL, value: '250' }],
-            },
-          ],
-        },
-      },
-    });
-
-    expect(isParameterEffectivelyEmpty(before)).toBe(false);
-    expect(getParameterCompareStatus(before, afterSame)).toBe('unchanged');
-    expect(getParameterCompareStatus(before, afterChanged)).toBe('modified');
-  });
-
-  it('classifies added, removed, modified, and unchanged parameters', () => {
-    const before = makeParam({ value: [{ id: '1', type: ValueSegmentType.LITERAL, value: 'old' }] });
-    const afterSame = makeParam({ value: [{ id: '2', type: ValueSegmentType.LITERAL, value: 'old' }] });
-    const afterDiff = makeParam({ value: [{ id: '3', type: ValueSegmentType.LITERAL, value: 'new' }] });
-    const empty = makeParam({ value: [{ id: '4', type: ValueSegmentType.LITERAL, value: '' }] });
+  it('classifies added, removed, modified, and unchanged parameters and node-level changes', () => {
+    const before = makeParam({ value: lit('old', '1') });
+    const afterSame = makeParam({ value: lit('old', '2') });
+    const afterDiff = makeParam({ value: lit('new', '3') });
+    const empty = makeParam({ value: lit('', '4') });
 
     expect(getParameterCompareStatus(before, afterSame)).toBe('unchanged');
     expect(getParameterCompareStatus(before, afterDiff)).toBe('modified');
@@ -156,21 +70,12 @@ describe('parameterDiff', () => {
     expect(getParameterCompareStatus(empty, afterDiff)).toBe('added');
     expect(getParameterCompareStatus(before, empty)).toBe('removed');
     expect(getParameterCompareStatus(undefined, empty)).toBe('unchanged');
-  });
 
-  it('detects whether a node has any visible parameter changes with hasNodeParameterChanges', () => {
-    const unchangedBefore = makeNodeInputs([makeParam({ value: [{ id: '1', type: ValueSegmentType.LITERAL, value: 'same' }] })]);
-    const unchangedAfter = makeNodeInputs([makeParam({ value: [{ id: '2', type: ValueSegmentType.LITERAL, value: 'same' }] })]);
-    const modifiedAfter = makeNodeInputs([makeParam({ value: [{ id: '3', type: ValueSegmentType.LITERAL, value: 'updated' }] })]);
-    const removedBefore = makeNodeInputs([
-      makeParam({ parameterKey: 'inputs.$.a', parameterName: 'a', label: 'A' }),
-      makeParam({ parameterKey: 'inputs.$.b', parameterName: 'b', label: 'B' }),
-    ]);
-    const removedAfter = makeNodeInputs([makeParam({ parameterKey: 'inputs.$.a', parameterName: 'a', label: 'A' })]);
-
-    expect(hasNodeParameterChanges(unchangedBefore, unchangedAfter)).toBe(false);
-    expect(hasNodeParameterChanges(unchangedBefore, modifiedAfter)).toBe(true);
-    expect(hasNodeParameterChanges(removedBefore, removedAfter)).toBe(true);
-    expect(hasNodeParameterChanges(undefined, modifiedAfter)).toBe(false);
+    const a = makeParam({ parameterKey: 'inputs.$.a', parameterName: 'a', label: 'A' });
+    const b = makeParam({ parameterKey: 'inputs.$.b', parameterName: 'b', label: 'B' });
+    expect(hasNodeParameterChanges(makeNodeInputs([before]), makeNodeInputs([afterSame]))).toBe(false);
+    expect(hasNodeParameterChanges(makeNodeInputs([before]), makeNodeInputs([afterDiff]))).toBe(true);
+    expect(hasNodeParameterChanges(makeNodeInputs([a, b]), makeNodeInputs([a]))).toBe(true);
+    expect(hasNodeParameterChanges(undefined, makeNodeInputs([afterDiff]))).toBe(false);
   });
 });

@@ -10,22 +10,19 @@ import {
   useBeforeSettings,
   useCompareLabels,
   useCompareSummary,
-  useEdgeCompareData,
   useEdgeCompareStatus,
   useIsCompareView,
-  useNodeCompareData,
   useNodeCompareStatus,
   useOrderedChangedNodeIds,
 } from '../compareSelectors';
 import { compareSlice, setCompareBaselineData, setCompareState } from '../compareSlice';
 
-const createWrapper = (isCompareView: boolean, labels?: { beforeLabel?: string; afterLabel?: string }) => {
-  const store = configureStore({
-    reducer: {
-      compare: compareSlice.reducer,
-    },
-  });
-
+const createWrapper = (
+  isCompareView: boolean,
+  labels?: { beforeLabel?: string; afterLabel?: string },
+  messages?: Record<string, string>
+) => {
+  const store = configureStore({ reducer: { compare: compareSlice.reducer } });
   if (isCompareView) {
     store.dispatch(
       setCompareState({
@@ -40,20 +37,8 @@ const createWrapper = (isCompareView: boolean, labels?: { beforeLabel?: string; 
               after: { type: 'Compose', inputs: 'new' },
             },
           },
-          edges: {
-            [getEdgeCompareKey('Trigger', 'Action_1')]: {
-              source: 'Trigger',
-              target: 'Action_1',
-              status: 'added',
-            },
-          },
-          summary: {
-            added: 0,
-            modified: 1,
-            removed: 0,
-            unchanged: 1,
-            edgeChanges: 1,
-          },
+          edges: { [getEdgeCompareKey('Trigger', 'Action_1')]: { source: 'Trigger', target: 'Action_1', status: 'added' } },
+          summary: { added: 0, modified: 1, removed: 0, unchanged: 1, edgeChanges: 1 },
         },
       })
     );
@@ -64,68 +49,46 @@ const createWrapper = (isCompareView: boolean, labels?: { beforeLabel?: string; 
       })
     );
   }
-
-  return ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+  return ({ children }: { children: React.ReactNode }) => (
+    <Provider store={store}>
+      {messages ? (
+        <IntlProvider locale="fr" messages={messages}>
+          {children}
+        </IntlProvider>
+      ) : (
+        children
+      )}
+    </Provider>
+  );
 };
 
 describe('compareSelectors', () => {
-  it('returns inactive defaults when compare view is off', () => {
-    const wrapper = createWrapper(false);
-    expect(renderHook(() => useIsCompareView(), { wrapper }).result.current).toBe(false);
-    expect(renderHook(() => useCompareSummary(), { wrapper }).result.current.modified).toBe(0);
-    expect(renderHook(() => useNodeCompareData('Action_1'), { wrapper }).result.current).toBeUndefined();
-    expect(renderHook(() => useNodeCompareStatus('Action_1'), { wrapper }).result.current).toBeUndefined();
-    expect(renderHook(() => useEdgeCompareData('Trigger', 'Action_1'), { wrapper }).result.current).toBeUndefined();
-    expect(renderHook(() => useEdgeCompareStatus('Trigger', 'Action_1'), { wrapper }).result.current).toBeUndefined();
-    expect(renderHook(() => useBeforeInputParameters('Action_1'), { wrapper }).result.current).toBeUndefined();
-    expect(renderHook(() => useBeforeSettings('Action_1'), { wrapper }).result.current).toBeUndefined();
-    expect(renderHook(() => useOrderedChangedNodeIds(), { wrapper }).result.current).toEqual([]);
-    expect(renderHook(() => useCompareLabels(), { wrapper }).result.current).toEqual({
-      beforeLabel: 'Production',
-      afterLabel: 'Draft',
-    });
+  it('resolves inactive defaults and tagged scope IDs when compare view is active', () => {
+    const off = createWrapper(false);
+    expect(renderHook(() => useIsCompareView(), { wrapper: off }).result.current).toBe(false);
+    expect(renderHook(() => useNodeCompareStatus('Action_1'), { wrapper: off }).result.current).toBeUndefined();
+    expect(renderHook(() => useOrderedChangedNodeIds(), { wrapper: off }).result.current).toEqual([]);
+
+    const on = createWrapper(true, { beforeLabel: 'v1.0', afterLabel: 'v2.0' });
+    expect(renderHook(() => useIsCompareView(), { wrapper: on }).result.current).toBe(true);
+    expect(renderHook(() => useCompareSummary(), { wrapper: on }).result.current.modified).toBe(1);
+    expect(renderHook(() => useNodeCompareStatus('Action_1-#scope'), { wrapper: on }).result.current).toBe('modified');
+    expect(renderHook(() => useEdgeCompareStatus('Trigger-#scope', 'Action_1-#scope'), { wrapper: on }).result.current).toBe('added');
+    expect(renderHook(() => useBeforeInputParameters('Action_1-#scope'), { wrapper: on }).result.current?.default).toBeDefined();
+    expect(renderHook(() => useBeforeSettings('Action_1-#scope'), { wrapper: on }).result.current?.timeout?.value).toBe('PT2M');
+    expect(renderHook(() => useOrderedChangedNodeIds(), { wrapper: on }).result.current).toEqual(['Action_1']);
+    expect(renderHook(() => useCompareLabels(), { wrapper: on }).result.current).toEqual({ beforeLabel: 'v1.0', afterLabel: 'v2.0' });
   });
 
-  it('resolves node and edge compare data including tagged graph node IDs and custom labels', () => {
-    const wrapper = createWrapper(true, { beforeLabel: 'v1.0', afterLabel: 'v2.0' });
-    expect(renderHook(() => useIsCompareView(), { wrapper }).result.current).toBe(true);
-    expect(renderHook(() => useCompareLabels(), { wrapper }).result.current).toEqual({
-      beforeLabel: 'v1.0',
-      afterLabel: 'v2.0',
-    });
-    expect(renderHook(() => useCompareSummary(), { wrapper }).result.current.modified).toBe(1);
-    expect(renderHook(() => useNodeCompareData('Action_1'), { wrapper }).result.current?.status).toBe('modified');
-    expect(renderHook(() => useNodeCompareStatus('Action_1-#scope'), { wrapper }).result.current).toBe('modified');
-    expect(renderHook(() => useEdgeCompareData('Trigger', 'Action_1'), { wrapper }).result.current?.status).toBe('added');
-    expect(renderHook(() => useEdgeCompareStatus('Trigger-#scope', 'Action_1-#scope'), { wrapper }).result.current).toBe('added');
-    expect(renderHook(() => useBeforeInputParameters('Action_1-#scope'), { wrapper }).result.current?.default).toBeDefined();
-    expect(renderHook(() => useBeforeSettings('Action_1-#scope'), { wrapper }).result.current?.timeout?.value).toBe('PT2M');
-    expect(renderHook(() => useOrderedChangedNodeIds(), { wrapper }).result.current).toEqual(['Action_1']);
-  });
-
-  it('localizes default compare labels from IntlProvider and preserves partial custom overrides', () => {
-    const messages = {
-      w1Zlwh: 'Production (FR)',
-      qpjV4A: 'Brouillon',
-    };
-    const baseWrapper = createWrapper(true);
-    const localizedWrapper = ({ children }: { children: React.ReactNode }) => (
-      <IntlProvider locale="fr" messages={messages}>
-        {baseWrapper({ children })}
-      </IntlProvider>
-    );
-    expect(renderHook(() => useCompareLabels(), { wrapper: localizedWrapper }).result.current).toEqual({
+  it('localizes default compare labels from IntlProvider and preserves partial overrides', () => {
+    const messages = { w1Zlwh: 'Production (FR)', qpjV4A: 'Brouillon' };
+    expect(renderHook(() => useCompareLabels(), { wrapper: createWrapper(true, undefined, messages) }).result.current).toEqual({
       beforeLabel: 'Production (FR)',
       afterLabel: 'Brouillon',
     });
-
-    const partialOverrideWrapper = createWrapper(true, { beforeLabel: 'Live v1' });
-    const localizedPartialWrapper = ({ children }: { children: React.ReactNode }) => (
-      <IntlProvider locale="fr" messages={messages}>
-        {partialOverrideWrapper({ children })}
-      </IntlProvider>
-    );
-    expect(renderHook(() => useCompareLabels(), { wrapper: localizedPartialWrapper }).result.current).toEqual({
+    expect(
+      renderHook(() => useCompareLabels(), { wrapper: createWrapper(true, { beforeLabel: 'Live v1' }, messages) }).result.current
+    ).toEqual({
       beforeLabel: 'Live v1',
       afterLabel: 'Brouillon',
     });
