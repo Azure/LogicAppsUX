@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CdpConnection, CdpConsoleDiagnostic } from './cdpClient';
 import type { CdpEvaluator } from './cdpFormHelpers';
-import { pinPhysicalWorkspacePaths, type LivePhysicalWorkspace } from './physicalWorkspaceIdentity';
+import { livePhysicalWorkspaceExpression, pinPhysicalWorkspacePaths, type LivePhysicalWorkspace } from './physicalWorkspaceIdentity';
 import {
   armRegenerationProbe,
   assessRegenerationProductCoverage,
@@ -30,13 +30,12 @@ import {
   retainedNotificationRevealScript,
   regenerationPromptObservationForLog,
   regenerationDiagnosticDomScript,
-  regenerationDiagnosticSampleExpression,
   samplePhysicalRegenerationWorkbench,
   sanitizeRegenerationDiagnosticState,
   summarizeRegenerationPromptObservation,
   type RawWorkbenchState,
 } from './workspaceArtifactRegenerationObservation';
-import { readRegularWorkbenchOwnership } from './workbenchCdpActions';
+import { readRegularWorkbenchOwnership, regularWorkbenchOwnershipScript } from './workbenchCdpActions';
 
 export async function runRegenerationDiagnosticsControls(): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'regeneration-diagnostics-'));
@@ -521,18 +520,22 @@ async function testPhysicalWorkspaceSamples(root: string): Promise<void> {
     },
     send: async () => ({}),
     evaluate: async <T>(_context: number | undefined, expression: string) => {
-      assert.strictEqual(expression, regenerationDiagnosticSampleExpression);
       if (alterGeneration) {
         generation++;
       }
       if (alterTarget) {
         targetId = 'foreign-target';
       }
-      return {
-        physical: actual,
-        raw: { ...raw, sampledAtMs: Date.now() },
-        owner: { timeOrigin: 42, title: 'same (workspace) - Visual Studio Code', ready: true, roots: ['same-root'] },
-      } as T;
+      if (expression === livePhysicalWorkspaceExpression) {
+        return actual as T;
+      }
+      if (expression === regenerationDiagnosticDomScript) {
+        return { ...raw, sampledAtMs: Date.now() } as T;
+      }
+      if (expression === regularWorkbenchOwnershipScript) {
+        return { timeOrigin: 42, title: 'same (workspace) - Visual Studio Code', ready: true, roots: ['same-root'] } as T;
+      }
+      throw new Error('unexpected physical workspace sample expression');
     },
   };
   const sample = () => samplePhysicalRegenerationWorkbench(fake, expectation, Date.now() + 2000, pinned);
@@ -1093,6 +1096,30 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
     bottomVerified: false,
     openedByDiagnostic: false,
   });
+  const sentBeforeOwnershipTransition = sent.length;
+  const ownershipTransitionInspection = await inspectRegenerationNotificationCenter({
+    cdp: inspectionCdp,
+    input: new RegenerationInputTracker(),
+    expectation: { workspaceFilePath: path.join(root, 'unit.code-workspace'), rootPaths: [appDir] },
+    appDir,
+    deadline: Date.now() + 5000,
+    expectedTargetId: 'owned-target',
+    expectedTimeOrigin: 42,
+    expectedContextGeneration: 1,
+    admittedDocument: { targetId: 'owned-target', invalidated: false, dispose: () => undefined },
+    sampler: async () => ({
+      before: { ...owner, owned: false },
+      owner,
+      raw: inspectionRaw(false, false),
+    }),
+  });
+  assert.strictEqual(ownershipTransitionInspection.availability, 'unavailable');
+  assert.strictEqual(ownershipTransitionInspection.reason, 'identity-unavailable');
+  assert.strictEqual(
+    sent.length,
+    sentBeforeOwnershipTransition,
+    'An ownership transition during sampling must not dispatch notification input'
+  );
   await assert.rejects(
     activateRetainedRegenerationInitialization({
       cdp: inspectionCdp,

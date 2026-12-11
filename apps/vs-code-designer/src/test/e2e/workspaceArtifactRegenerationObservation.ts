@@ -385,12 +385,6 @@ export const regenerationDiagnosticDomScript = `(() => {
   };
 })()`;
 
-export const regenerationDiagnosticSampleExpression = `(() => ({
-  physical: ${livePhysicalWorkspaceExpression},
-  owner: ${regularWorkbenchOwnershipScript},
-  raw: ${regenerationDiagnosticDomScript}
-}))()`;
-
 export type RegenerationWorkbenchSampler = (
   cdp: CdpEvaluator,
   expectation: RegularWorkbenchOwnershipExpectation,
@@ -402,36 +396,45 @@ export class PhysicalWorkspaceUnavailable extends Error {}
 export class PhysicalWorkspaceMismatch extends Error {}
 export class RegenerationContextGenerationChanged extends Error {}
 
-/** The model and DOM are read in one renderer task; the result is still a discrete sample. */
+/** Reads each authority surface sequentially and rejects any target, context, document or physical-path transition. */
 export const samplePhysicalRegenerationWorkbench: RegenerationWorkbenchSampler = async (cdp, expectation, deadline, pinnedPaths) => {
   const targetId = cdp.targetId;
   const generation = cdp.contextGeneration;
   if (!pinnedPaths || !targetId || typeof generation !== 'number' || !Number.isSafeInteger(generation)) {
     throw new PhysicalWorkspaceUnavailable();
   }
-  let sample: {
-    physical: LivePhysicalWorkspace;
-    owner: Omit<RegularWorkbenchOwnershipState, 'shellOwned' | 'owned'>;
-    raw: RawWorkbenchState;
-  };
-  try {
-    sample = await cdp.evaluate(undefined, regenerationDiagnosticSampleExpression, {
-      timeoutMs: Math.max(1, Math.min(750, deadline - Date.now())),
-    });
-  } catch (error) {
-    if (error instanceof Error && /timed out/i.test(error.message)) {
-      throw error;
+  const evaluate = async <T>(expression: string): Promise<T> => {
+    try {
+      return await cdp.evaluate<T>(undefined, expression, {
+        timeoutMs: Math.max(1, Math.min(750, deadline - Date.now())),
+      });
+    } catch (error) {
+      if (error instanceof Error && /timed out/i.test(error.message)) {
+        throw error;
+      }
+      throw new PhysicalWorkspaceUnavailable();
     }
-    throw new PhysicalWorkspaceUnavailable();
-  }
+  };
+  const beforeRaw = await evaluate<Omit<RegularWorkbenchOwnershipState, 'shellOwned' | 'owned'>>(regularWorkbenchOwnershipScript);
+  const physical = await evaluate<LivePhysicalWorkspace>(livePhysicalWorkspaceExpression);
+  const raw = await evaluate<RawWorkbenchState>(regenerationDiagnosticDomScript);
+  const ownerRaw = await evaluate<Omit<RegularWorkbenchOwnershipState, 'shellOwned' | 'owned'>>(regularWorkbenchOwnershipScript);
   if (
-    !sample?.physical ||
-    !sample.owner ||
-    !sample.raw ||
-    sample.physical.timeOrigin !== sample.owner.timeOrigin ||
-    sample.physical.timeOrigin !== sample.raw.timeOrigin
+    !physical ||
+    !beforeRaw ||
+    !raw ||
+    !ownerRaw ||
+    physical.timeOrigin !== beforeRaw.timeOrigin ||
+    physical.timeOrigin !== raw.timeOrigin ||
+    physical.timeOrigin !== ownerRaw.timeOrigin
   ) {
     throw new PhysicalWorkspaceUnavailable();
+  }
+  if (cdp.targetId !== targetId) {
+    throw new PhysicalWorkspaceUnavailable();
+  }
+  if (cdp.contextGeneration !== generation) {
+    throw new RegenerationContextGenerationChanged();
   }
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -440,7 +443,7 @@ export const samplePhysicalRegenerationWorkbench: RegenerationWorkbenchSampler =
       throw new PhysicalWorkspaceUnavailable();
     }
     await Promise.race([
-      physicalWorkspacePaths(sample.physical, expectation, pinnedPaths),
+      physicalWorkspacePaths(physical, expectation, pinnedPaths),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new PhysicalWorkspaceUnavailable()), remaining);
       }),
@@ -459,12 +462,17 @@ export const samplePhysicalRegenerationWorkbench: RegenerationWorkbenchSampler =
   if (cdp.contextGeneration !== generation) {
     throw new RegenerationContextGenerationChanged();
   }
-  const owner: RegularWorkbenchOwnershipState = {
-    ...sample.owner,
-    shellOwned: matchesRegularWorkbenchShell(sample.owner, expectation),
-    owned: matchesRegularWorkbenchOwnership(sample.owner, expectation),
+  const before: RegularWorkbenchOwnershipState = {
+    ...beforeRaw,
+    shellOwned: matchesRegularWorkbenchShell(beforeRaw, expectation),
+    owned: matchesRegularWorkbenchOwnership(beforeRaw, expectation),
   };
-  return { before: owner, owner, raw: sample.raw };
+  const owner: RegularWorkbenchOwnershipState = {
+    ...ownerRaw,
+    shellOwned: matchesRegularWorkbenchShell(ownerRaw, expectation),
+    owned: matchesRegularWorkbenchOwnership(ownerRaw, expectation),
+  };
+  return { before, owner, raw };
 };
 
 function category(text: string, appDir: string, kind: CandidateKind): CandidateCategory {
@@ -823,7 +831,9 @@ export async function inspectRegenerationNotificationCenter(options: {
     }
     assertSafe();
     if (
+      !state.before.owned ||
       !state.owner.owned ||
+      state.before.timeOrigin !== options.expectedTimeOrigin ||
       state.owner.timeOrigin !== options.expectedTimeOrigin ||
       state.raw.timeOrigin !== options.expectedTimeOrigin
     ) {
