@@ -53,9 +53,9 @@ export async function findTextInFuncHostTerminal(
   deadline: number
 ): Promise<string> {
   const terminal = await waitForFuncHostTerminal(deadline);
-  terminal.show(false);
   const terminalBufferText = await waitForTerminalBufferText(terminal, requiredVisibleText, deadline);
 
+  await focusFuncHostTerminal(terminal, deadline);
   await pressControlShortcut(cdp, 'f', 'KeyF', 70);
   const chordDeadline = Math.min(deadline, Date.now() + 3000);
   let opened = await pollTerminalSearchState(cdp, searchText, requiredVisibleText, chordDeadline, (state) => state.findInput);
@@ -63,6 +63,7 @@ export async function findTextInFuncHostTerminal(
     const commands = await vscode.commands.getCommands(true);
     assert.ok(commands.includes(terminalFocusFindCommand), `${terminalFocusFindCommand} is not registered`);
     console.log(`[workbench-terminal] Ctrl+F was not routed through CDP; invoking ${terminalFocusFindCommand}`);
+    await focusFuncHostTerminal(terminal, deadline);
     await vscode.commands.executeCommand(terminalFocusFindCommand);
     opened = await pollTerminalSearchState(cdp, searchText, requiredVisibleText, deadline, (state) => state.findInput);
   }
@@ -128,6 +129,18 @@ export async function prepareFuncHostTerminalEvidence(cdp: CdpEvaluator, deadlin
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`${terminalTaskName} panel did not maximize before evidence capture`);
+}
+
+async function focusFuncHostTerminal(terminal: vscode.Terminal, deadline: number): Promise<void> {
+  while (Date.now() < deadline) {
+    terminal.show(false);
+    await vscode.commands.executeCommand(terminalFocusCommand);
+    if (vscode.window.activeTerminal === terminal) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`${terminalTaskName} terminal did not become active before Find`);
 }
 
 async function waitForFuncHostTerminal(deadline: number): Promise<vscode.Terminal> {

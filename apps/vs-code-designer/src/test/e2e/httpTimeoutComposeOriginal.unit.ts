@@ -360,6 +360,8 @@ async function main(): Promise<void> {
     assert.ok(!scenario.includes('showLogicAppsStandardOutput('));
     assert.ok(helper.includes("const terminalTaskName = 'func: host start';"));
     assert.ok(helper.includes("const terminalFocusFindCommand = 'workbench.action.terminal.focusFind';"));
+    assert.ok(helper.includes('await focusFuncHostTerminal(terminal, deadline);'));
+    assert.ok(helper.includes('vscode.window.activeTerminal === terminal'));
     assert.ok(helper.includes("await pressControlShortcut(cdp, 'f', 'KeyF', 70);"));
     assert.ok(helper.includes("document.querySelectorAll('.xterm-rows, .xterm-accessibility-tree')"));
     assert.ok(helper.includes('!/no results/i.test(findWidgetText)'));
