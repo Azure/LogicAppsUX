@@ -30,6 +30,7 @@ import {
   retainedNotificationRevealScript,
   regenerationPromptObservationForLog,
   regenerationDiagnosticDomScript,
+  sampleRegenerationWorkbench,
   samplePhysicalRegenerationWorkbench,
   sanitizeRegenerationDiagnosticState,
   summarizeRegenerationPromptObservation,
@@ -538,6 +539,8 @@ async function testPhysicalWorkspaceSamples(root: string): Promise<void> {
       throw new Error('unexpected physical workspace sample expression');
     },
   };
+  const logicalSample = () => sampleRegenerationWorkbench(fake, expectation, Date.now() + 2000);
+  assert.strictEqual((await logicalSample()).owner.owned, true);
   const sample = () => samplePhysicalRegenerationWorkbench(fake, expectation, Date.now() + 2000, pinned);
   assert.strictEqual((await sample()).owner.owned, true);
   if (process.platform === 'win32') {
@@ -1022,6 +1025,7 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
     owned: true,
   };
   const sent: string[] = [];
+  let inputAuthorityChecks = 0;
   const inspectionCdp = {
     targetId: 'owned-target',
     contextGeneration: 1,
@@ -1049,6 +1053,9 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
     expectedTimeOrigin: 42,
     expectedContextGeneration: 1,
     admittedDocument: { targetId: 'owned-target', invalidated: false, dispose: () => undefined },
+    assertInputAuthority: async () => {
+      inputAuthorityChecks++;
+    },
     sampler: async () => ({
       before: owner,
       owner,
@@ -1062,13 +1069,50 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
     retainedCount: 1,
     targetInitializationCount: 1,
     otherProjectCount: 0,
-    sampleCount: 11,
+    sampleCount: 10,
     scrollCount: 1,
     truncated: false,
     bottomVerified: false,
     openedByDiagnostic: true,
   });
   assert.strictEqual(isValidNotificationCenterInspection(inspection), true);
+  assert.strictEqual(
+    inputAuthorityChecks,
+    sent.filter((method) => method.startsWith('Input.')).length,
+    'Every notification input dispatch requires immediate physical authority'
+  );
+  const rejectedInput = new RegenerationInputTracker();
+  const rejectedInputSends: string[] = [];
+  await assert.rejects(
+    inspectRegenerationNotificationCenter({
+      cdp: {
+        ...inspectionCdp,
+        send: async (method: string) => {
+          rejectedInputSends.push(method);
+          return {};
+        },
+      } as unknown as CdpConnection,
+      input: rejectedInput,
+      expectation: { workspaceFilePath: path.join(root, 'unit.code-workspace'), rootPaths: [appDir] },
+      appDir,
+      deadline: Date.now() + 5000,
+      expectedTargetId: 'owned-target',
+      expectedTimeOrigin: 42,
+      expectedContextGeneration: 1,
+      admittedDocument: { targetId: 'owned-target', invalidated: false, dispose: () => undefined },
+      assertInputAuthority: async () => {
+        throw new Error('physical authority rejected');
+      },
+      sampler: async () => ({
+        before: owner,
+        owner,
+        raw: inspectionRaw(false, false),
+      }),
+    }),
+    /physical authority rejected/
+  );
+  assert.deepStrictEqual(rejectedInputSends, [], 'Preflight authority rejection must occur before native input dispatch');
+  assert.strictEqual(rejectedInput.uncertain, false, 'Preflight authority rejection must not poison native input state');
   const unavailableInspection = await inspectRegenerationNotificationCenter({
     cdp: inspectionCdp,
     input: new RegenerationInputTracker(),

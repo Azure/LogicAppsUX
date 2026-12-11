@@ -43,6 +43,7 @@ import {
   RegenerationObservation,
   regenerationForegroundPromptDomScript,
   regenerationPromptObservationForLog,
+  sampleRegenerationWorkbench,
 } from './workspaceArtifactRegenerationObservation';
 import {
   assertRegenerationComplete,
@@ -1108,6 +1109,18 @@ export async function runWorkspaceArtifactRegeneration(
                     expectedContextGeneration,
                     admittedDocument,
                     pinnedPaths,
+                    sampler: sampleRegenerationWorkbench,
+                    assertInputAuthority: () =>
+                      assertRegenerationWorkbenchContinuity({
+                        cdp,
+                        evaluator: bounded,
+                        expectation,
+                        expectedTargetId,
+                        expectedContextGeneration,
+                        expectedTimeOrigin,
+                        admittedDocument,
+                        pinnedPaths,
+                      }),
                     capture: () => captureRegenerationEvidence(cdp, context, phase, `workspace-regeneration-${entry.name}-before-yes`),
                   });
                   return true;

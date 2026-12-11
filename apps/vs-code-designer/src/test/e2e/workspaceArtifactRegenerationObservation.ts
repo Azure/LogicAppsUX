@@ -396,6 +396,52 @@ export class PhysicalWorkspaceUnavailable extends Error {}
 export class PhysicalWorkspaceMismatch extends Error {}
 export class RegenerationContextGenerationChanged extends Error {}
 
+const ownershipState = (
+  state: Omit<RegularWorkbenchOwnershipState, 'shellOwned' | 'owned'>,
+  expectation: RegularWorkbenchOwnershipExpectation
+): RegularWorkbenchOwnershipState => ({
+  ...state,
+  shellOwned: matchesRegularWorkbenchShell(state, expectation),
+  owned: matchesRegularWorkbenchOwnership(state, expectation),
+});
+
+export const sampleRegenerationWorkbench: RegenerationWorkbenchSampler = async (cdp, expectation, deadline) => {
+  const targetId = cdp.targetId;
+  const generation = cdp.contextGeneration;
+  if (!targetId || typeof generation !== 'number' || !Number.isSafeInteger(generation)) {
+    throw new PhysicalWorkspaceUnavailable();
+  }
+  const evaluate = async <T>(expression: string): Promise<T> => {
+    try {
+      return await cdp.evaluate<T>(undefined, expression, {
+        timeoutMs: Math.max(1, Math.min(750, deadline - Date.now())),
+      });
+    } catch (error) {
+      if (error instanceof Error && /timed out/i.test(error.message)) {
+        throw error;
+      }
+      throw new PhysicalWorkspaceUnavailable();
+    }
+  };
+  const beforeRaw = await evaluate<Omit<RegularWorkbenchOwnershipState, 'shellOwned' | 'owned'>>(regularWorkbenchOwnershipScript);
+  const raw = await evaluate<RawWorkbenchState>(regenerationDiagnosticDomScript);
+  const ownerRaw = await evaluate<Omit<RegularWorkbenchOwnershipState, 'shellOwned' | 'owned'>>(regularWorkbenchOwnershipScript);
+  if (
+    !beforeRaw ||
+    !raw ||
+    !ownerRaw ||
+    beforeRaw.timeOrigin !== raw.timeOrigin ||
+    beforeRaw.timeOrigin !== ownerRaw.timeOrigin ||
+    cdp.targetId !== targetId
+  ) {
+    throw new PhysicalWorkspaceUnavailable();
+  }
+  if (cdp.contextGeneration !== generation) {
+    throw new RegenerationContextGenerationChanged();
+  }
+  return { before: ownershipState(beforeRaw, expectation), owner: ownershipState(ownerRaw, expectation), raw };
+};
+
 /** Reads each authority surface sequentially and rejects any target, context, document or physical-path transition. */
 export const samplePhysicalRegenerationWorkbench: RegenerationWorkbenchSampler = async (cdp, expectation, deadline, pinnedPaths) => {
   const targetId = cdp.targetId;
@@ -462,16 +508,8 @@ export const samplePhysicalRegenerationWorkbench: RegenerationWorkbenchSampler =
   if (cdp.contextGeneration !== generation) {
     throw new RegenerationContextGenerationChanged();
   }
-  const before: RegularWorkbenchOwnershipState = {
-    ...beforeRaw,
-    shellOwned: matchesRegularWorkbenchShell(beforeRaw, expectation),
-    owned: matchesRegularWorkbenchOwnership(beforeRaw, expectation),
-  };
-  const owner: RegularWorkbenchOwnershipState = {
-    ...ownerRaw,
-    shellOwned: matchesRegularWorkbenchShell(ownerRaw, expectation),
-    owned: matchesRegularWorkbenchOwnership(ownerRaw, expectation),
-  };
+  const before = ownershipState(beforeRaw, expectation);
+  const owner = ownershipState(ownerRaw, expectation);
   return { before, owner, raw };
 };
 
@@ -758,6 +796,7 @@ export async function inspectRegenerationNotificationCenter(options: {
     activated: boolean;
     timeOrigin?: number;
   };
+  assertInputAuthority?: () => Promise<void>;
 }): Promise<NotificationCenterInspection> {
   const result = initialNotificationCenterInspection();
   const sample = options.sampler ?? samplePhysicalRegenerationWorkbench;
@@ -799,6 +838,11 @@ export async function inspectRegenerationNotificationCenter(options: {
       options.input.send(method, () =>
         options.cdp.send(method, params, { timeoutMs: remaining(Math.min(sendOptions?.timeoutMs ?? 1000, 1000)) })
       ),
+  };
+  const assertInputAuthority = async (): Promise<void> => {
+    assertSafe();
+    await options.assertInputAuthority?.();
+    assertSafe();
   };
   const wait =
     options.wait ??
@@ -882,6 +926,8 @@ export async function inspectRegenerationNotificationCenter(options: {
     beforeDispatch?: () => void
   ): Promise<void> => {
     await read();
+    await assertInputAuthority();
+    await read();
     const affordance = await readAffordance();
     assertSafe();
     if (affordance.truncated || affordance.candidateCount !== 1 || !affordance.point) {
@@ -889,8 +935,6 @@ export async function inspectRegenerationNotificationCenter(options: {
         affordance.truncated || affordance.candidateCount > 1 ? 'affordance-ambiguous' : 'affordance-unavailable'
       );
     }
-    await read();
-    assertSafe();
     beforeDispatch?.();
     await bounded.send('Input.dispatchMouseEvent', {
       type,
@@ -951,6 +995,7 @@ export async function inspectRegenerationNotificationCenter(options: {
     listSnapshot: string,
     beforeDispatch?: () => void
   ): Promise<void> => {
+    await assertInputAuthority();
     const state = await read();
     const point = retainedInitializationPoint(state.raw, listSnapshot);
     assertSafe();
@@ -1017,7 +1062,7 @@ export async function inspectRegenerationNotificationCenter(options: {
       }
       options.targetRevealState.attemptedKeys.add(revealKey);
     }
-    assertSafe();
+    await assertInputAuthority();
     const revealed = await bounded.evaluate<{
       marker: string;
       centerCount: number;
@@ -1055,6 +1100,7 @@ export async function inspectRegenerationNotificationCenter(options: {
     return current;
   };
   const dispatchScroll = async (direction: 1 | -1): Promise<NotificationCenterScrollState> => {
+    await assertInputAuthority();
     await read();
     const scroll = await bounded.evaluate<NotificationCenterScrollState>(undefined, notificationCenterScrollStateScript, {
       timeoutMs: remaining(750),
@@ -1063,8 +1109,6 @@ export async function inspectRegenerationNotificationCenter(options: {
     if (scroll.centerCount !== 1 || scroll.scrollableCount !== 1 || !scroll.point || scroll.deltaY <= 0) {
       throw new NotificationCenterInspectionUnavailable('center-transitioning');
     }
-    await read();
-    assertSafe();
     await bounded.send('Input.dispatchMouseEvent', {
       type: 'mouseWheel',
       x: scroll.point.x,
