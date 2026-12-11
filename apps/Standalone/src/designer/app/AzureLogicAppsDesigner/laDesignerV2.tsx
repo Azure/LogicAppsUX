@@ -279,14 +279,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
     const merged: NonNullable<Workflow['connectionReferences']> = { ...connectionReferences };
     const { baseline, draft } = connectionReferencesOverride;
-    const allOverrideKeys = new Set([...Object.keys(baseline), ...Object.keys(draft)]);
-    for (const key of allOverrideKeys) {
+    for (const key of Object.keys(draft)) {
       const inBaseline = Object.prototype.hasOwnProperty.call(baseline, key);
-      const inDraft = Object.prototype.hasOwnProperty.call(draft, key);
-      if (inDraft && (!inBaseline || !isEqual(draft[key], baseline[key]))) {
+      if (!inBaseline || !isEqual(draft[key], baseline[key])) {
         merged[key] = draft[key];
-      } else if (inBaseline && !inDraft) {
-        delete merged[key];
       }
     }
     return merged;
@@ -950,10 +946,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         if (updatedDraft.notes) {
           setCurrentNotes(updatedDraft.notes);
         }
-        if (updatedDraft.connectionReferences) {
+        const reduxConnectionReferences = DesignerStore.getState().connections?.connectionReferences;
+        if (updatedDraft.connectionReferences || (reduxConnectionReferences && Object.keys(reduxConnectionReferences).length > 0)) {
           setConnectionReferencesOverride({
             baseline: clone(connectionReferences),
-            draft: clone(updatedDraft.connectionReferences),
+            draft: clone({
+              ...reduxConnectionReferences,
+              ...updatedDraft.connectionReferences,
+            }),
           });
         }
       } catch (error) {

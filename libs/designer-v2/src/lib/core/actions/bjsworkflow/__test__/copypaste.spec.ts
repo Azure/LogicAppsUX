@@ -6,6 +6,7 @@ import * as serializer from '../serializer';
 import * as addActions from '../add';
 import * as operationDeserializer from '../operationdeserializer';
 import { invalidateGraphLoadGeneration, isActiveGraphMetadataReady } from '../../../parsers/ParseReduxAction';
+import { advanceGraphLoadGeneration, markGraphLoadGenerationReady } from '../../../parsers/graphLoadGeneration';
 import type { RootState } from '../../..';
 import { createWorkflowEdge, createWorkflowNode } from '../../../utils/graph';
 import { clone, LOCAL_STORAGE_KEYS, type LogicAppsV2, WORKFLOW_NODE_TYPES } from '@microsoft/logic-apps-shared';
@@ -514,5 +515,41 @@ describe('pasteOperation / pasteScopeOperation compare edit lock', () => {
     resolveDynamic();
     await pending2;
     expect(dispatch2.mock.calls.map(([a]) => a?.type)).toEqual(['pasteScopeOperation/fulfilled']);
+  });
+
+  it('does not let a superseded paste block readiness or clear panel loading for a replacement graph generation', async () => {
+    const state = makeCompareState(false);
+    state.workflow.operations = {};
+
+    const gen1 = advanceGraphLoadGeneration();
+    markGraphLoadGenerationReady(gen1);
+    expect(isActiveGraphMetadataReady(state)).toBe(true);
+
+    let resolveSupersededPaste!: () => void;
+    vi.spyOn(addActions, 'initializeOperationDetails').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSupersededPaste = resolve;
+        })
+    );
+
+    const supersededDispatch = vi.fn();
+    const supersededPending = pasteOperation(singlePastePayload)(supersededDispatch, () => state, undefined);
+    await vi.waitFor(() => expect(resolveSupersededPaste).toBeDefined());
+
+    // Generation 1 is blocked while its paste is in flight
+    expect(isActiveGraphMetadataReady(state)).toBe(false);
+
+    // Replace the graph with generation 2 and mark it ready while generation 1's paste is still pending
+    const gen2 = advanceGraphLoadGeneration();
+    markGraphLoadGenerationReady(gen2);
+    expect(isActiveGraphMetadataReady(state)).toBe(true);
+
+    // When the superseded generation 1 paste settles later, it must NOT dispatch setIsPanelLoading(false)
+    supersededDispatch.mockClear();
+    resolveSupersededPaste();
+    await supersededPending;
+    expect(supersededDispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'panel/setIsPanelLoading', payload: false }));
+    expect(isActiveGraphMetadataReady(state)).toBe(true);
   });
 });

@@ -277,7 +277,7 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
   if (isStandalonePaste) {
     activeStandalonePastes += 1;
   }
-  beginActivePasteOperation();
+  beginActivePasteOperation(startLoadGeneration);
   let panelLoadingStarted = false;
 
   try {
@@ -341,7 +341,7 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
     if (panelLoadingStarted && getActiveGraphLoadGeneration() === startLoadGeneration) {
       dispatch(setIsPanelLoading(false));
     }
-    endActivePasteOperation();
+    endActivePasteOperation(startLoadGeneration);
     if (isStandalonePaste) {
       activeStandalonePastes = Math.max(0, activeStandalonePastes - 1);
     }
@@ -397,7 +397,7 @@ export const pasteScopeOperation = createAsyncThunk(
     if (isStandalonePaste) {
       activeStandalonePastes += 1;
     }
-    beginActivePasteOperation();
+    beginActivePasteOperation(startLoadGeneration);
     let panelLoadingStarted = false;
     try {
       const { graphId, parentId } = relationshipIds;
@@ -525,7 +525,7 @@ export const pasteScopeOperation = createAsyncThunk(
       if (panelLoadingStarted && getActiveGraphLoadGeneration() === startLoadGeneration) {
         dispatch(setIsPanelLoading(false));
       }
-      endActivePasteOperation();
+      endActivePasteOperation(startLoadGeneration);
       if (isStandalonePaste) {
         activeStandalonePastes = Math.max(0, activeStandalonePastes - 1);
       }

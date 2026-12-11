@@ -23,7 +23,7 @@ import type React from 'react';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { isCancelledError, useQuery } from '@tanstack/react-query';
 import { useDispatch } from 'react-redux';
-import { clearPanel, initRunInPanel } from './state/panel/panelSlice';
+import { clearPanel, initRunInPanel, setIsPanelLoading } from './state/panel/panelSlice';
 import { initializeDiscoveryPanelFavoriteOperations } from './actions/bjsworkflow/initialize';
 import { clearAllErrors } from './state/operation/operationMetadataSlice';
 
@@ -135,6 +135,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
         dispatch(resetNodesLoadStatus());
       }
 
+      dispatch(setIsPanelLoading(false));
       dispatch(clearAllErrors());
       dispatch(initWorkflowSpec('BJS'));
       dispatch(setWorkflowKind(parseWorkflowKind(workflow?.kind)));

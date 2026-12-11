@@ -86,6 +86,7 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('../state/panel/panelSlice', () => ({
   clearPanel: vi.fn(() => ({ type: 'clearPanel' })),
   initRunInPanel: vi.fn((payload: unknown) => ({ type: 'initRunInPanel', payload })),
+  setIsPanelLoading: vi.fn((payload: unknown) => ({ type: 'setIsPanelLoading', payload })),
 }));
 
 vi.mock('../actions/bjsworkflow/initialize', () => ({
@@ -289,5 +290,16 @@ describe('BJSWorkflowProvider', () => {
     expect(dispatchedActionTypes).not.toContain('setHasUnsupportedMultipleTriggers');
     expect(dispatchedActionTypes).not.toContain('resetWorkflowState');
     expect(initializeGraphState).not.toHaveBeenCalled();
+  });
+
+  it('clears stale panel loading state when reloading or replacing the graph', () => {
+    renderProvider({ definition: { triggers: { manual: {} }, actions: {} } });
+
+    const dispatchedActions = mockDispatch.mock.calls.map(([action]) => action);
+    const panelLoadingFalseIdx = dispatchedActions.findIndex((action) => action?.type === 'setIsPanelLoading' && action?.payload === false);
+    const initGraphIdx = dispatchedActions.findIndex((action) => action?.type === 'initializeGraphState');
+
+    expect(panelLoadingFalseIdx).toBeGreaterThanOrEqual(0);
+    expect(initGraphIdx).toBeGreaterThan(panelLoadingFalseIdx);
   });
 });

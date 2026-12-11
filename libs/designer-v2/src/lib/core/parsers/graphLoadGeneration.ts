@@ -1,6 +1,6 @@
 let activeGraphLoadGeneration = 0;
 let readyGraphLoadGeneration = 0;
-let activePasteOperations = 0;
+const activePasteOperationsByGeneration = new Map<number, number>();
 
 export const getActiveGraphLoadGeneration = (): number => activeGraphLoadGeneration;
 
@@ -20,12 +20,18 @@ export const markGraphLoadGenerationReady = (generation: number): void => {
 export const isGraphLoadGenerationReady = (): boolean =>
   activeGraphLoadGeneration === 0 || readyGraphLoadGeneration === activeGraphLoadGeneration;
 
-export const beginActivePasteOperation = (): void => {
-  activePasteOperations += 1;
+export const beginActivePasteOperation = (generation = activeGraphLoadGeneration): void => {
+  activePasteOperationsByGeneration.set(generation, (activePasteOperationsByGeneration.get(generation) ?? 0) + 1);
 };
 
-export const endActivePasteOperation = (): void => {
-  activePasteOperations = Math.max(0, activePasteOperations - 1);
+export const endActivePasteOperation = (generation = activeGraphLoadGeneration): void => {
+  const next = (activePasteOperationsByGeneration.get(generation) ?? 0) - 1;
+  if (next <= 0) {
+    activePasteOperationsByGeneration.delete(generation);
+  } else {
+    activePasteOperationsByGeneration.set(generation, next);
+  }
 };
 
-export const hasActivePasteOperations = (): boolean => activePasteOperations > 0;
+export const hasActivePasteOperations = (generation = activeGraphLoadGeneration): boolean =>
+  (activePasteOperationsByGeneration.get(generation) ?? 0) > 0;

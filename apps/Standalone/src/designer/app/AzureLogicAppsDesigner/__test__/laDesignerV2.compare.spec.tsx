@@ -643,13 +643,19 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       });
     });
 
-    // Trigger a re-render via Compare entry without changing server originalConnectionsData
-    // and with serializeBJSWorkflow returning undefined connectionReferences so the host's
-    // live connectionReferences (derived from mutated connectionsData) are used directly.
+    // Simulate a realistic serializer returning only connection references currently referenced
+    // by actions in the workflow (omitting both the unchanged unused site connection `sql` and
+    // the unassigned locally added connection `inPlaceBlob`).
     mocks.serializeBJSWorkflow.mockResolvedValueOnce({
       definition: draftWorkflow.definition,
       kind: 'stateful',
-      connectionReferences: undefined as any,
+      connectionReferences: {
+        usedConn: {
+          api: { id: '/serviceProviders/serviceBus' },
+          connection: { id: '/serviceProviders/serviceBus/connections/usedConn' },
+          connectionName: 'Used Conn',
+        },
+      },
       parameters: { env: { type: 'String', value: 'draft' } },
       notes: {},
     });
@@ -657,6 +663,23 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       await mocks.commandBar?.showCompareView?.();
     });
     await waitFor(() => expect(mocks.isCompareView).toBe(true));
+    // All three must be present in Compare: the serializer-referenced connection, the unchanged
+    // unused site connection, and the unassigned in-place added connection.
+    expect(mocks.workflow?.connectionReferences?.usedConn).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.sql).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.inPlaceBlob).toEqual({
+      api: { id: '/serviceProviders/AzureBlob' },
+      connection: { id: '/serviceProviders/AzureBlob/connections/inPlaceBlob' },
+      connectionName: 'In-Place Blob',
+    });
+
+    // Compare -> Designer must also preserve both omitted connections without deleting them.
+    await act(async () => {
+      await mocks.commandBar?.showDesignerView?.();
+    });
+    await waitFor(() => expect(mocks.isCompareView).toBe(false));
+    expect(mocks.workflow?.connectionReferences?.usedConn).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.sql).toBeDefined();
     expect(mocks.workflow?.connectionReferences?.inPlaceBlob).toEqual({
       api: { id: '/serviceProviders/AzureBlob' },
       connection: { id: '/serviceProviders/AzureBlob/connections/inPlaceBlob' },
