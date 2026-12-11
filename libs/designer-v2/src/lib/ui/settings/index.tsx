@@ -166,6 +166,32 @@ const CompareSettingsDiffSection = ({
   );
 };
 
+export const buildSettingSectionRevertPatch = (
+  sectionName: SettingSectionName,
+  beforeSettings: Settings,
+  nodeSettings: Settings
+): Settings => {
+  const keys = SETTING_SECTION_KEYS[sectionName];
+  if (!keys || keys.length === 0) {
+    return {};
+  }
+  const revertedPatch: Settings = {};
+  for (const key of keys) {
+    const beforeItem = beforeSettings[key];
+    const afterItem = nodeSettings[key];
+    if (beforeItem !== undefined) {
+      (revertedPatch as any)[key] = cloneCompareValue(beforeItem);
+    } else if (afterItem !== undefined) {
+      if (typeof afterItem === 'object' && afterItem !== null && 'isSupported' in afterItem) {
+        (revertedPatch as any)[key] = { ...(cloneCompareValue(afterItem) as Record<string, unknown>), value: undefined };
+      } else {
+        (revertedPatch as any)[key] = undefined;
+      }
+    }
+  }
+  return revertedPatch;
+};
+
 export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const dispatch = useDispatch<AppDispatch>();
   const intl = useIntl();
@@ -275,19 +301,9 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
     if (!beforeSettings || effectiveReadOnly || !isCompareEditable) {
       return;
     }
-    const keys = SETTING_SECTION_KEYS[sectionName];
-    if (!keys || keys.length === 0) {
+    const revertedPatch = buildSettingSectionRevertPatch(sectionName, beforeSettings, nodeSettings);
+    if (Object.keys(revertedPatch).length === 0) {
       return;
-    }
-    const revertedPatch: Settings = {};
-    for (const key of keys) {
-      const beforeItem = beforeSettings[key];
-      const afterItem = nodeSettings[key];
-      if (beforeItem !== undefined) {
-        (revertedPatch as any)[key] = cloneCompareValue(beforeItem);
-      } else if (afterItem !== undefined && typeof afterItem === 'object') {
-        (revertedPatch as any)[key] = { ...(cloneCompareValue(afterItem) as Record<string, unknown>), value: undefined };
-      }
     }
     dispatch(storeStateToUndoRedoHistory({ type: updateNodeSettings.type }));
     handleUpdateSettings(revertedPatch, sectionName, true);
@@ -475,7 +491,7 @@ function DataHandlingSettings({
   );
 }
 
-function GeneralSettings({
+export function GeneralSettings({
   nodeId,
   readOnly,
   nodeSettings,
@@ -492,7 +508,7 @@ function GeneralSettings({
   const nodeInputs = useRawInputParameters(nodeId) ?? ({} as any);
 
   const { timeout, splitOn, splitOnConfiguration, concurrency, conditionExpressions, invokerConnection, count, shouldFailOperation } =
-    useSelector((state: RootState) => getRecordEntry(state.operations.settings, nodeId) ?? {});
+    nodeSettings;
 
   const onConcurrencyToggle = (checked: boolean): void => {
     const value = checked ? (concurrency?.value?.runs ?? constants.CONCURRENCY_ACTION_SLIDER_LIMITS.DEFAULT) : undefined;

@@ -20,6 +20,7 @@ import {
 } from '../../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../../state/connection/connectionSlice';
 import { openKindChangeDialog } from '../../state/modal/modalSlice';
+import { initializeNotes } from '../../state/notes/notesSlice';
 import { updateStaticResultProperties } from '../../state/staticresultschema/staticresultsSlice';
 import { isA2AWorkflow } from '../../state/workflow/helper';
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
@@ -37,7 +38,7 @@ import {
   mergeDeserializedWorkflows,
   SCOPE_CHILD_KEYS,
 } from '../../utils/compare';
-import { isTriggerNode } from '../../utils/graph';
+import { getAllParentsForNode, isTriggerNode } from '../../utils/graph';
 import { getCustomCodeFilesWithData } from '../../utils/parameters/helper';
 import { deleteGraphNode, deleteOperation, deleteWorkflowParameter, replaceTriggerOperation } from './delete';
 import { updateAllUpstreamNodes } from './initialize';
@@ -260,6 +261,15 @@ const getBaselineConnectionReferences = (baselineWorkflow: Workflow): Record<str
  */
 export { areLiveOperationsInitialized };
 
+const hasDraftSliceChanged = (before: RootState, after: RootState): boolean =>
+  before.workflow !== after.workflow ||
+  before.operations !== after.operations ||
+  before.workflowParameters !== after.workflowParameters ||
+  before.connections !== after.connections ||
+  before.notes !== after.notes ||
+  before.staticResults !== after.staticResults ||
+  before.customCode !== after.customCode;
+
 export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', async (_, { getState, dispatch }) => {
   const rootState = getState() as RootState;
   const compare = rootState.compare;
@@ -286,6 +296,10 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
 
   const postSerializeState = getState() as RootState;
   if (isStale(postSerializeState)) {
+    return;
+  }
+  if (hasDraftSliceChanged(rootState, postSerializeState)) {
+    (dispatch as AppDispatch)(recomputeCompareDiff());
     return;
   }
 
@@ -407,7 +421,12 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
         customCodeWithData,
         (baselineWorkflow.kind as WorkflowKind) ?? postSerializeState.workflow.workflowKind
       );
-      if (isStale(getState() as RootState)) {
+      const postHydrateState = getState() as RootState;
+      if (isStale(postHydrateState)) {
+        return;
+      }
+      if (hasDraftSliceChanged(rootState, postHydrateState)) {
+        (dispatch as AppDispatch)(recomputeCompareDiff());
         return;
       }
       if (Object.keys(hydratedBaseline.beforeInputParameters).length > 0 || Object.keys(hydratedBaseline.beforeSettings).length > 0) {
@@ -418,11 +437,29 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
     }
   }
 
-  if (isStale(getState() as RootState)) {
+  const finalState = getState() as RootState;
+  if (isStale(finalState)) {
+    return;
+  }
+  if (hasDraftSliceChanged(rootState, finalState)) {
+    (dispatch as AppDispatch)(recomputeCompareDiff());
     return;
   }
 
   dispatch(updateCompareDiff({ diff, nonWorkflowDiff }));
+
+  // Keep manually deleted baseline notes visible on the canvas as Removed ghosts (without
+  // marking notes dirty), while extractLiveDraftNonWorkflowData continues excluding them.
+  const currentNotes = finalState.notes.notes ?? {};
+  const missingRemovedNotes: Record<string, NonNullable<typeof baselineWorkflow.notes>[string]> = {};
+  for (const [noteId, noteDiff] of Object.entries(nonWorkflowDiff.notes)) {
+    if (noteDiff.status === 'removed' && noteDiff.before && !currentNotes[noteId]) {
+      missingRemovedNotes[noteId] = clone(noteDiff.before);
+    }
+  }
+  if (Object.keys(missingRemovedNotes).length > 0) {
+    dispatch(initializeNotes({ ...currentNotes, ...missingRemovedNotes }));
+  }
 });
 
 const ensureBaselineConnectionRef = (
@@ -470,17 +507,21 @@ const ensureBaselineStaticResult = (
 };
 
 /**
- * Collects live (non-removed, non-trigger) sibling node IDs in the same draft container as `nodeId`.
+ * Collects live (non-removed) sibling node IDs in the same draft container as `nodeId`.
+ * Triggers are excluded except as valid root predecessors for root-level A2A Agent actions.
  */
 export const getLiveSiblingIdsInContainer = (rootState: RootState, nodeId: string, removedNodeIds: Set<string>): Set<string> => {
   const containerGraphId = getRecordEntry(rootState.workflow.nodesMetadata, nodeId)?.graphId ?? 'root';
+  const nodeOp = getRecordEntry(rootState.workflow.operations, nodeId);
+  const allowRootTriggerPredecessor =
+    containerGraphId === 'root' && isA2AWorkflow(rootState.workflow) && equals(nodeOp?.type, constants.NODE.TYPE.AGENT);
   const siblings = new Set<string>();
   for (const id of Object.keys(rootState.workflow.operations)) {
     if (id === nodeId || removedNodeIds.has(id)) {
       continue;
     }
     const meta = getRecordEntry(rootState.workflow.nodesMetadata, id);
-    if (meta?.isTrigger) {
+    if (meta?.isTrigger && !allowRootTriggerPredecessor) {
       continue;
     }
     if ((meta?.graphId ?? 'root') === containerGraphId) {
@@ -769,10 +810,20 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
 
     // Removed-node ghost status lives in the compare slice outside undo history, so skip
     // pushing a snapshot that Ctrl+Z would not be able to roll back cleanly.
+    // Also revive any removed ancestor containers so restoring a nested child doesn't get
+    // dropped on the next serialization when its enclosing scope is still marked removed.
+    const removedAncestorIds = Array.from(
+      new Set([
+        ...getAllParentsForNode(nodeId, rootState.workflow.nodesMetadata),
+        ...getAllParentsForNode(nodeId, rootState.workflow.nodesMetadata, true),
+      ])
+    )
+      .filter((id) => id !== 'root' && isNodeRemovedInCompare(compare, id))
+      .reverse();
     const workflowNode = getWorkflowNodeFromGraphState(rootState.workflow, nodeId);
     const subtreeIds = workflowNode ? collectSubtreeNodeIds(workflowNode) : [nodeId];
     const removedSubtreeIds = subtreeIds.filter((id) => isNodeRemovedInCompare(compare, id));
-    const restoredIds = removedSubtreeIds.length > 0 ? removedSubtreeIds : [nodeId];
+    const restoredIds = Array.from(new Set([...removedAncestorIds, ...(removedSubtreeIds.length > 0 ? removedSubtreeIds : [nodeId])]));
 
     // If restoring a removed trigger while another live trigger exists (e.g. trigger replacement),
     // replace the existing live draft trigger atomically and rewire its outgoing root edges to
@@ -801,13 +852,14 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
     dispatch(restoreCompareRemovedNodes(restoredIds));
 
     // Resolve and acyclic-validate runAfter for every restored non-trigger node (including
-    // descendants inside a restored scope) against its own current draft container siblings.
+    // revived ancestor scopes and descendants inside a restored scope) against its own current
+    // draft container siblings.
     for (const restoredId of restoredIds) {
       const currentState = getState() as RootState;
-      if (isTriggerNode(restoredId, currentState.workflow.nodesMetadata)) {
+      const restoredCleanId = removeIdTag(restoredId);
+      if (restoredId !== restoredCleanId || isTriggerNode(restoredId, currentState.workflow.nodesMetadata)) {
         continue;
       }
-      const restoredCleanId = removeIdTag(restoredId);
       const restoredFound = findOperationInDefinition(baselineWorkflow.definition, restoredCleanId);
       if (!restoredFound || restoredFound.isTrigger) {
         continue;

@@ -45,7 +45,7 @@ import connectionReducer, {
   initializeConnectionReferences,
   initializeConnectionsMappings,
 } from '../../../state/connection/connectionSlice';
-import notesReducer, { initializeNotes } from '../../../state/notes/notesSlice';
+import notesReducer, { deleteNote, initializeNotes, updateNote } from '../../../state/notes/notesSlice';
 import designerOptionsReducer from '../../../state/designerOptions/designerOptionsSlice';
 import panelReducer from '../../../state/panel/panelSlice';
 import tokensReducer from '../../../state/tokens/tokensSlice';
@@ -1256,6 +1256,165 @@ describe('compareRevert & Draft-only serialization', () => {
 
       expect(serialized.definition.staticResults).toBeUndefined();
       expect('staticResults' in serialized.definition).toBe(false);
+    });
+  });
+
+  describe('Copilot review regression fixes', () => {
+    it('retries recomputeCompareDiff from fresh state when a draft slice changes during serialization', async () => {
+      const prod: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'prod', runAfter: {} },
+          },
+        },
+        notes: {
+          'note-1': { content: 'prod-note', color: '#fff', metadata: { position: { x: 0, y: 0 }, width: 200, height: 100 } },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'prod', runAfter: {} },
+          },
+        },
+        notes: {
+          'note-1': { content: 'prod-note', color: '#fff', metadata: { position: { x: 0, y: 0 }, width: 200, height: 100 } },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      const firstRun = store.dispatch(recomputeCompareDiff() as any);
+      // Mutate a draft slice synchronously while serializeWorkflow is still pending
+      store.dispatch(updateNote({ id: 'note-1', note: { content: 'edited-in-flight' } }));
+      await firstRun;
+      // Allow the retried recompute dispatched from the stale-check branch to settle
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      expect(store.getState().notes.notes['note-1']?.content).toBe('edited-in-flight');
+      expect(store.getState().compare.notes['note-1']?.status).toBe('modified');
+    });
+
+    it('keeps a manually deleted baseline note visible as a Removed ghost without marking notes dirty or serializing it', async () => {
+      const baselineNote = {
+        content: 'Important prod note',
+        color: '#fff',
+        metadata: { position: { x: 10, y: 20 }, width: 200, height: 100 },
+      };
+      const prod: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} },
+          },
+        },
+        notes: { 'prod-note': baselineNote },
+      };
+      const draft: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} },
+          },
+        },
+        notes: { 'prod-note': baselineNote },
+      };
+
+      const store = buildTestStore(draft, prod);
+      store.dispatch(deleteNote('prod-note'));
+      expect(store.getState().notes.notes['prod-note']).toBeUndefined();
+
+      await store.dispatch(recomputeCompareDiff() as any);
+
+      expect(store.getState().compare.notes['prod-note']?.status).toBe('removed');
+      expect(store.getState().notes.notes['prod-note']).toEqual(baselineNote);
+
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect(serialized.notes?.['prod-note']).toBeUndefined();
+    });
+
+    it('preserves live root trigger runAfter for root-level A2A Agent actions in getLiveSiblingIdsInContainer and revertCompareRunAfter', async () => {
+      const prod: Workflow = {
+        kind: WorkflowKind.AGENT,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+          actions: {
+            My_Agent: { type: 'Agent', inputs: {}, runAfter: { Chat_Trigger: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+      const draft: Workflow = {
+        kind: WorkflowKind.AGENT,
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { Chat_Trigger: { type: 'Request', kind: 'Agent' } },
+          actions: {
+            My_Agent: { type: 'Agent', inputs: {}, runAfter: {} },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      const liveSiblings = getLiveSiblingIdsInContainer(store.getState() as any, 'My_Agent', new Set());
+      expect(liveSiblings.has('Chat_Trigger')).toBe(true);
+
+      await store.dispatch(revertCompareRunAfter({ nodeId: 'My_Agent' }) as any);
+
+      const agentOp = store.getState().workflow.operations.My_Agent as LogicAppsV2.ActionDefinition;
+      expect(agentOp.runAfter).toEqual({ Chat_Trigger: [RUN_AFTER_STATUS.SUCCEEDED] });
+    });
+
+    it('revives removed ancestor scopes when reverting a removed nested child action', async () => {
+      const prod: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Removed_Scope: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Child_One: { type: 'Compose', inputs: 'one', runAfter: {} },
+                Child_Two: { type: 'Compose', inputs: 'two', runAfter: { Child_One: [RUN_AFTER_STATUS.SUCCEEDED] } },
+              },
+            },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {},
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      expect(store.getState().compare.nodes.Removed_Scope?.status).toBe('removed');
+      expect(store.getState().compare.nodes.Child_One?.status).toBe('removed');
+
+      await store.dispatch(revertCompareNode({ nodeId: 'Child_One' }) as any);
+
+      expect(store.getState().compare.nodes.Removed_Scope?.status).not.toBe('removed');
+      expect(store.getState().compare.nodes.Child_One?.status).not.toBe('removed');
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      const restoredScope = serialized.definition.actions?.Removed_Scope as LogicAppsV2.ScopeAction | undefined;
+      expect(restoredScope).toBeDefined();
+      expect(restoredScope?.actions?.Child_One).toBeDefined();
     });
   });
 

@@ -1,9 +1,12 @@
+import { InitOperationManifestService } from '@microsoft/logic-apps-shared';
 import type React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { Provider } from 'react-redux';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CompareDiffIndicator, SettingsSection } from '../settingsection';
+import { buildSettingSectionRevertPatch, GeneralSettings } from '../index';
+import { SettingSectionName } from '../index';
 import { areRunAfterMapsEqual } from '../sections/runafter';
 import { RunAfter } from '../sections/runafterconfiguration';
 import * as PanelSelectors from '../../../core/state/panel/panelSelectors';
@@ -355,5 +358,71 @@ describe('SettingsSection compare diff rendering', () => {
       </Provider>
     );
     expect(screen.getByText('Select actions')).toBeInTheDocument();
+  });
+
+  it('clears absent unwrapped objects and primitive settings to undefined in buildSettingSectionRevertPatch', () => {
+    const patch = buildSettingSectionRevertPatch(
+      SettingSectionName.GENERAL,
+      {},
+      {
+        timeout: { isSupported: true, value: 'PT30S' },
+        splitOnConfiguration: { correlation: { clientTrackingId: 'draft-id' } },
+        singleInstance: true,
+      }
+    );
+
+    expect(patch.timeout).toEqual({ isSupported: true, value: undefined });
+    expect('splitOnConfiguration' in patch).toBe(true);
+    expect(patch.splitOnConfiguration).toBeUndefined();
+    expect('singleInstance' in patch).toBe(true);
+    expect(patch.singleInstance).toBeUndefined();
+  });
+
+  it('renders GeneralSettings from passed nodeSettings prop rather than Redux Draft settings', () => {
+    InitOperationManifestService({ isSupported: () => false } as any);
+    const draftState = {
+      ...mockState,
+      designerOptions: { readOnly: true, hostOptions: {} },
+      workflow: { operations: {}, nodesMetadata: { Action_1: { graphId: 'root', isTrigger: false } } },
+      operations: {
+        operationInfo: { Action_1: { type: 'Http', connectorId: 'http', operationId: 'http' } },
+        inputParameters: { Action_1: { parameterGroups: {} } },
+        settings: {
+          Action_1: {
+            timeout: { isSupported: true, value: 'PT99S' },
+          },
+        },
+      },
+    };
+    const storeWithDraftSettings = {
+      getState: () => draftState,
+      dispatch: vi.fn(),
+      subscribe: () => () => undefined,
+      replaceReducer: () => undefined,
+    } as any;
+
+    render(
+      <Provider store={storeWithDraftSettings}>
+        <IntlProvider locale="en" messages={{}}>
+          <GeneralSettings
+            nodeId="Action_1"
+            readOnly={true}
+            nodeSettings={{
+              timeout: { isSupported: true, value: 'PT10S' },
+            }}
+            isExpanded={true}
+            showHeading={false}
+            showSeparator={false}
+            expandSettingSection={vi.fn()}
+            dispatch={vi.fn()}
+            updateSettings={vi.fn()}
+          />
+        </IntlProvider>
+      </Provider>
+    );
+
+    const timeoutField = screen.getByTestId('mock-text-field-timeoutDuration');
+    expect(timeoutField).toHaveTextContent('PT10S');
+    expect(timeoutField).not.toHaveTextContent('PT99S');
   });
 });
