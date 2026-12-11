@@ -28,10 +28,18 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   const { beforeLabel, afterLabel } = useCompareLabels();
   const nodeCompareData = useNodeCompareData(nodeId);
   const baselineWorkflow = useSelector((state: RootState) => state.compare?.baselineWorkflow);
+  const originalDefinition = useSelector((state: RootState) => state.workflow?.originalDefinition);
   const compareDiffRevision = useSelector((state: RootState) => state.compare?.diffRevision ?? 0);
   const workflowChangeCount = useSelector((state: RootState) => state.workflow?.changeCount ?? 0);
   const showCompareDiff = Boolean(isCompareView && nodeCompareData && nodeCompareData.status !== 'unchanged');
   const isRemovedInCompare = showCompareDiff && nodeCompareData?.status === 'removed';
+  const cleanDraftOperation = useMemo(
+    () =>
+      showCompareDiff && !isRemovedInCompare && originalDefinition
+        ? findOperationInDefinition(originalDefinition, nodeId)?.operation
+        : undefined,
+    [isRemovedInCompare, nodeId, originalDefinition, showCompareDiff]
+  );
   const nodeMetaData = useActionMetadata(nodeId) as any;
   // Read the store directly so that each (re)serialization—including the refetch after a
   // save—reflects the latest state rather than a snapshot captured at render time.
@@ -48,7 +56,7 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     ],
     () => serializeOperation(store.getState(), nodeId),
     {
-      enabled: !isRemovedInCompare,
+      enabled: !isRemovedInCompare && !cleanDraftOperation,
       retry: false,
       cacheTime: 0,
       refetchOnMount: false,
@@ -68,16 +76,20 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     }
     // Resolve complete definitions (preserving nested scope actions/cases/else/tools)
     // instead of the stripped comparison summaries stored on nodeCompareData.
+    // For After, read from the clean Draft originalDefinition so removed ghost children
+    // merged into the Compare display graph are never serialized as still present.
     const fullBefore =
       baselineWorkflow?.definition && nodeCompareData.before
         ? (findOperationInDefinition(baselineWorkflow.definition, nodeId)?.operation ?? nodeCompareData.before)
         : nodeCompareData.before;
-    const fullAfter = !isRemovedInCompare && !isNullOrEmpty(queryData.data) ? queryData.data : nodeCompareData.after;
+    const fullAfter = isRemovedInCompare
+      ? undefined
+      : (cleanDraftOperation ?? (isNullOrEmpty(queryData.data) ? nodeCompareData.after : queryData.data));
     return {
       compareBeforeText: fullBefore ? JSON.stringify(fullBefore, null, 2) : '',
       compareAfterText: fullAfter ? JSON.stringify(fullAfter, null, 2) : '',
     };
-  }, [baselineWorkflow?.definition, isRemovedInCompare, nodeCompareData, nodeId, queryData.data, showCompareDiff]);
+  }, [baselineWorkflow?.definition, cleanDraftOperation, isRemovedInCompare, nodeCompareData, nodeId, queryData.data, showCompareDiff]);
 
   const [editedContent, setEditedContent] = useState<string>(serializedContent);
   const [isSaving, setIsSaving] = useState(false);

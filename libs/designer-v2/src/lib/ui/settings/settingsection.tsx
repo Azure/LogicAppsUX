@@ -17,9 +17,8 @@ import {
   Dismiss24Filled,
   Dismiss24Regular,
 } from '@fluentui/react-icons';
+import { CompareDiffField, CompareStatusBadge } from '../compare';
 import {
-  CompareDiffField,
-  CompareStatusBadge,
   MultiSelectSetting,
   MultiAddExpressionEditor,
   ExpressionsEditor,

@@ -1,4 +1,4 @@
-import * as React from 'react';
+import type * as React from 'react';
 import { useIntl } from 'react-intl';
 import { mergeClasses } from '@fluentui/react-components';
 import { useCompareStyles } from './compare.styles';

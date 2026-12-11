@@ -187,22 +187,29 @@ describe('CompareDisplay', () => {
     const connectionsButton = screen.getByTestId('compare-open-connections-button');
 
     expect(paramsButton).toHaveTextContent('Parameters');
+    expect(paramsButton).toHaveAttribute('aria-label', 'Parameters: 2 added, 1 modified, 3 removed');
     const paramsAdded = screen.getByTestId('compare-parameters-badge-added');
     const paramsModified = screen.getByTestId('compare-parameters-badge-modified');
     const paramsRemoved = screen.getByTestId('compare-parameters-badge-removed');
     expect(paramsAdded).toHaveTextContent('2');
+    expect(paramsAdded).toHaveAttribute('aria-label', '2 added');
     expect(paramsAdded.querySelector('[data-compare-icon="add"]')).toBeInTheDocument();
     expect(paramsModified).toHaveTextContent('1');
+    expect(paramsModified).toHaveAttribute('aria-label', '1 modified');
     expect(paramsModified.querySelector('[data-compare-icon="edit"]')).toBeInTheDocument();
     expect(paramsRemoved).toHaveTextContent('3');
+    expect(paramsRemoved).toHaveAttribute('aria-label', '3 removed');
     expect(paramsRemoved.querySelector('[data-compare-icon="subtract"]')).toBeInTheDocument();
 
     expect(connectionsButton).toHaveTextContent('Connections');
+    expect(connectionsButton).toHaveAttribute('aria-label', 'Connections: 1 added, 2 modified');
     const connectionsAdded = screen.getByTestId('compare-connections-badge-added');
     const connectionsModified = screen.getByTestId('compare-connections-badge-modified');
     expect(connectionsAdded).toHaveTextContent('1');
+    expect(connectionsAdded).toHaveAttribute('aria-label', '1 added');
     expect(connectionsAdded.querySelector('[data-compare-icon="add"]')).toBeInTheDocument();
     expect(connectionsModified).toHaveTextContent('2');
+    expect(connectionsModified).toHaveAttribute('aria-label', '2 modified');
     expect(connectionsModified.querySelector('[data-compare-icon="edit"]')).toBeInTheDocument();
     expect(screen.queryByTestId('compare-connections-badge-removed')).not.toBeInTheDocument();
     expect(screen.queryByTestId('compare-notes-changes-chip')).not.toBeInTheDocument();

@@ -6,7 +6,7 @@ import {
   CompareStatusIcon,
   type ActiveCompareStatus,
   type CompareStatusIconProps,
-} from '@microsoft/designer-ui';
+} from '../../../compare';
 import { useCompareLabels } from '../../../../core/state/compare';
 import { useCardStyles } from './card.styles';
 

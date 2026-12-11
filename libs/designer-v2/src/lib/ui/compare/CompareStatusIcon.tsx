@@ -1,4 +1,4 @@
-import * as React from 'react';
+import type * as React from 'react';
 import { Add12Filled, EditFilled, Subtract12Filled } from '@fluentui/react-icons';
 
 export type ActiveCompareStatus = 'added' | 'modified' | 'removed';

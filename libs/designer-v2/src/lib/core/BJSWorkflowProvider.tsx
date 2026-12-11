@@ -82,6 +82,8 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   const effectiveCompareWorkflow = useMemo(() => (isCompareView === false ? undefined : compareWorkflow), [compareWorkflow, isCompareView]);
   const isCompareActive = Boolean(effectiveCompareWorkflow);
   const prevCompareActive = useRef(isCompareActive);
+  const prevWorkflowId = useRef(workflowId);
+  const lastInitializedCustomCode = useRef(customCode);
 
   // Computed synchronously during render (not in the effect below) and exposed via context so
   // Designer can pick the fallback on its very first render for this workflow -- see
@@ -95,7 +97,11 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   useCustomCompareEffect(
     () => {
       const compareToggled = prevCompareActive.current !== isCompareActive;
+      const isSameWorkflow = prevWorkflowId.current === workflowId;
+      const shouldPreserveCustomCodeEdits =
+        initialized.current && compareToggled && isSameWorkflow && isEqual(lastInitializedCustomCode.current, customCode);
       prevCompareActive.current = isCompareActive;
+      prevWorkflowId.current = workflowId;
 
       const alreadyApplied =
         initialized.current &&
@@ -141,7 +147,10 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       dispatch(setWorkflowKind(parseWorkflowKind(workflow?.kind)));
       dispatch(setRunInstance(runInstance ?? null));
       dispatch(initRunInPanel(runInstance ?? null));
-      dispatch(initCustomCode(customCode));
+      if (!shouldPreserveCustomCodeEdits) {
+        lastInitializedCustomCode.current = customCode;
+        dispatch(initCustomCode(customCode));
+      }
       dispatch(setHasUnsupportedMultipleTriggers(isUnsupportedMultipleTriggers));
 
       if (!isUnsupportedMultipleTriggers) {

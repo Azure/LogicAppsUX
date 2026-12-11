@@ -14,7 +14,8 @@ import {
 import { NodeLinkButton } from './nodeLinkButton';
 import { css } from '@fluentui/react';
 import { Button, Spinner, Text, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
-import { CompareDiffField, CompareStatusBadge, useConnectionContainerStyles } from '@microsoft/designer-ui';
+import { CompareDiffField, CompareStatusBadge } from '../../../compare';
+import { useConnectionContainerStyles } from '@microsoft/designer-ui';
 import {
   Open24Filled,
   ArrowSwap24Filled,

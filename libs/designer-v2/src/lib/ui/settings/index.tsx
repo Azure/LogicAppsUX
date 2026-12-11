@@ -1,4 +1,5 @@
-import { CompareDiffField, type PanelTabProps } from '@microsoft/designer-ui';
+import type { PanelTabProps } from '@microsoft/designer-ui';
+import { CompareDiffField } from '../compare';
 import constants from '../../common/constants';
 import { useOperationInfo } from '../../core';
 import { updateOutputsAndTokens } from '../../core/actions/bjsworkflow/initialize';

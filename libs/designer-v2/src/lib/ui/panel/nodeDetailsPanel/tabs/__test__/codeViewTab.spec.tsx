@@ -286,6 +286,71 @@ describe('CodeViewTab', () => {
     });
   });
 
+  test('excludes removed ghost children from After JSON for a modified scope by reading clean Draft originalDefinition', () => {
+    const beforeScope = {
+      type: 'Scope',
+      actions: {
+        Kept: { type: 'Compose', inputs: 'same' },
+        Deleted_Child: { type: 'Compose', inputs: 'prod-only' },
+      },
+      runAfter: {},
+    };
+    const cleanAfterScope = {
+      type: 'Scope',
+      actions: {
+        Kept: { type: 'Compose', inputs: 'same' },
+      },
+      runAfter: {},
+    };
+    const mergedGraphWithGhost = {
+      type: 'Scope',
+      actions: {
+        Kept: { type: 'Compose', inputs: 'same' },
+        Deleted_Child: { type: 'Compose', inputs: 'prod-only' },
+      },
+      runAfter: {},
+    };
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'My_Scope',
+      status: 'modified',
+      before: { type: 'Scope', runAfter: {} },
+      after: { type: 'Scope', runAfter: {} },
+    });
+    mockSerialize.mockResolvedValue(mergedGraphWithGhost as any);
+
+    const state = {
+      compare: {
+        baselineWorkflow: {
+          definition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { My_Scope: beforeScope } },
+        },
+      },
+      workflow: {
+        originalDefinition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { My_Scope: cleanAfterScope } },
+      },
+    };
+    const store = {
+      getState: () => state,
+      dispatch: vi.fn(),
+      subscribe: () => () => undefined,
+      replaceReducer: () => undefined,
+    } as any;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <Provider store={store}>
+        <QueryClientProvider client={queryClient}>
+          <CodeViewTab nodeId="My_Scope" {...({} as any)} />
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    const peek = screen.getByTestId('peek');
+    expect(peek).toHaveAttribute('data-original-value', JSON.stringify(beforeScope, null, 2));
+    expect(peek.textContent).toBe(JSON.stringify(cleanAfterScope, null, 2));
+    expect(peek.textContent).not.toContain('Deleted_Child');
+    expect(mockSerialize).not.toHaveBeenCalled();
+  });
+
   test('refetches scope code preview when compare diffRevision increments', async () => {
     const beforeScope = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v1' } }, runAfter: {} };
     const afterScopeV1 = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v2' } }, runAfter: {} };

@@ -27,7 +27,7 @@ import { useCurrentPanelMode, useIsPanelCollapsed, useOperationPanelSelectedNode
 import { changePanelNode, openPanel } from '../core/state/panel/panelSlice';
 import { useNodeDisplayName } from '../core/state/workflow/workflowSelectors';
 import { collapseGraphsToShowNode, setFocusNode } from '../core/state/workflow/workflowSlice';
-import { CompareStatusIcon } from '@microsoft/designer-ui';
+import { CompareStatusIcon } from './compare';
 
 const useCompareDisplayStyles = makeStyles({
   root: {
@@ -381,6 +381,55 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
           ? styles.modified
           : undefined;
 
+  const formatStatusCountLabel = (status: 'added' | 'modified' | 'removed', count: number) => {
+    switch (status) {
+      case 'added':
+        return intl.formatMessage(
+          {
+            defaultMessage: '{count} added',
+            id: '6oZQj1',
+            description: 'Accessible label for the count of added items in compare summary',
+          },
+          { count }
+        );
+      case 'modified':
+        return intl.formatMessage(
+          {
+            defaultMessage: '{count} modified',
+            id: 'ZoHX4m',
+            description: 'Accessible label for the count of modified items in compare summary',
+          },
+          { count }
+        );
+      case 'removed':
+        return intl.formatMessage(
+          {
+            defaultMessage: '{count} removed',
+            id: 'Mwdekk',
+            description: 'Accessible label for the count of removed items in compare summary',
+          },
+          { count }
+        );
+    }
+  };
+
+  const buildStatusSummary = (counts: { added: number; modified: number; removed: number }) => {
+    const parts: string[] = [];
+    if (counts.added > 0) {
+      parts.push(formatStatusCountLabel('added', counts.added));
+    }
+    if (counts.modified > 0) {
+      parts.push(formatStatusCountLabel('modified', counts.modified));
+    }
+    if (counts.removed > 0) {
+      parts.push(formatStatusCountLabel('removed', counts.removed));
+    }
+    return parts.join(', ');
+  };
+
+  const parametersButtonAriaLabel = `${parametersChipLabel}: ${buildStatusSummary(nonWorkflowCounts.workflowParameters)}`;
+  const connectionsButtonAriaLabel = `${connectionsChipLabel}: ${buildStatusSummary(nonWorkflowCounts.connectionReferences)}`;
+
   const renderStatusBadges = (counts: { added: number; modified: number; removed: number }, testIdPrefix: string) => (
     <span className={styles.nonWorkflowBadges}>
       {counts.added > 0 && (
@@ -391,6 +440,7 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
           icon={<CompareStatusIcon status="added" size={10} />}
           iconPosition="after"
           className={styles.statusCountBadge}
+          aria-label={formatStatusCountLabel('added', counts.added)}
           data-testid={`${testIdPrefix}-added`}
         >
           {counts.added}
@@ -404,6 +454,7 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
           icon={<CompareStatusIcon status="modified" size={10} />}
           iconPosition="after"
           className={styles.statusCountBadge}
+          aria-label={formatStatusCountLabel('modified', counts.modified)}
           data-testid={`${testIdPrefix}-modified`}
         >
           {counts.modified}
@@ -417,6 +468,7 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
           icon={<CompareStatusIcon status="removed" size={10} />}
           iconPosition="after"
           className={styles.statusCountBadge}
+          aria-label={formatStatusCountLabel('removed', counts.removed)}
           data-testid={`${testIdPrefix}-removed`}
         >
           {counts.removed}
@@ -509,6 +561,7 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
                       size="small"
                       appearance="outline"
                       className={styles.nonWorkflowButton}
+                      aria-label={parametersButtonAriaLabel}
                       onClick={handleOpenParameters}
                       data-testid="compare-open-parameters-button"
                     >
@@ -524,6 +577,7 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
                       size="small"
                       appearance="outline"
                       className={styles.nonWorkflowButton}
+                      aria-label={connectionsButtonAriaLabel}
                       onClick={handleOpenConnections}
                       data-testid="compare-open-connections-button"
                     >

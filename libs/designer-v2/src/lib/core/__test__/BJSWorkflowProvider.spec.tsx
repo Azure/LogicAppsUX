@@ -302,4 +302,61 @@ describe('BJSWorkflowProvider', () => {
     expect(panelLoadingFalseIdx).toBeGreaterThanOrEqual(0);
     expect(initGraphIdx).toBeGreaterThan(panelLoadingFalseIdx);
   });
+
+  it('preserves Redux custom-code edits across Compare enter and exit while resetting on non-compare reload', () => {
+    const draftWorkflow: Workflow = {
+      definition: { triggers: { manual: {} }, actions: {} },
+      connectionReferences: {},
+    };
+    const prodWorkflow: Workflow = {
+      definition: { triggers: { manual: {} }, actions: {} },
+      connectionReferences: {},
+    };
+    const initialCustomCode = { 'script.csx': 'console.log("server");' };
+
+    const { rerender } = render(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('initCustomCode');
+
+    // Entering Compare with the same customCode prop preserves unsaved Redux custom-code edits
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode} compareWorkflow={prodWorkflow} isCompareView={true}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('initCustomCode');
+
+    // Exiting Compare with the same customCode prop also preserves unsaved Redux custom-code edits
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode} compareWorkflow={undefined} isCompareView={false}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('initCustomCode');
+
+    // A non-compare reload (e.g. Discard) still dispatches initCustomCode to reset server state
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider
+          workflow={{ ...draftWorkflow, definition: { triggers: { manual: {} }, actions: { Reset: { type: 'Compose', inputs: 1 } } } }}
+          customCode={initialCustomCode}
+        >
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('initCustomCode');
+  });
 });

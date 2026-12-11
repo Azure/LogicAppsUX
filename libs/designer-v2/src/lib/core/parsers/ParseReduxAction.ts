@@ -270,10 +270,14 @@ export const initializeGraphState = createAsyncThunk<
             }
             markGraphLoadGenerationReady(loadGeneration);
             if (isCompareMode && prodDeserializedForCompare && baselineCompareNodeIds.size > 0) {
+              const baselineConnectionReferences =
+                compareWorkflow?.connectionReferences !== undefined || Object.keys(prodConnectionReferences).length > 0
+                  ? prodConnectionReferences
+                  : connections.connectionReferences;
               const baselineData = await deserializeCompareBaselineMetadata(
                 prodDeserializedForCompare,
                 baselineCompareNodeIds,
-                connections.connectionReferences,
+                baselineConnectionReferences,
                 compareWorkflow?.parameters ?? mergedParameters,
                 customCodeWithData,
                 workflow.workflowKind

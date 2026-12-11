@@ -15,7 +15,8 @@ export const useHostReadOnly = () => {
   return useSelector((state: RootState) => state.designerOptions.readOnly);
 };
 
-export const useSharedNodeUi = () => useSelector((state: RootState) => state.designerOptions.useSharedNodeUi ?? false);
+export const useSharedNodeUi = () =>
+  useSelector((state: RootState) => (state.compare?.isCompareView ? false : (state.designerOptions.useSharedNodeUi ?? false)));
 
 export const useMonitoringView = () => {
   return useSelector((state: RootState) => state.designerOptions.isMonitoringView);

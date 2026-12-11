@@ -147,4 +147,24 @@ describe('host option selector lifecycle', () => {
     rerender();
     await waitFor(() => expect(result.current).toEqual(['voice']));
   });
+
+  it('disables useSharedNodeUi while Compare view is active so compare cards and badges render', () => {
+    const store = configureStore({
+      reducer: {
+        designerOptions: reducer,
+        compare: (state = { isCompareView: false }, action: { type: string; payload?: boolean }) =>
+          action.type === 'SET_COMPARE' ? { isCompareView: Boolean(action.payload) } : state,
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
+    act(() => store.dispatch(initDesignerOptions({ ...initialDesignerOptionsState, useSharedNodeUi: true })));
+    const { result } = renderHook(() => selectors.useSharedNodeUi(), { wrapper });
+    expect(result.current).toBe(true);
+
+    act(() => store.dispatch({ type: 'SET_COMPARE', payload: true }));
+    expect(result.current).toBe(false);
+
+    act(() => store.dispatch({ type: 'SET_COMPARE', payload: false }));
+    expect(result.current).toBe(true);
+  });
 });

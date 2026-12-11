@@ -7,7 +7,10 @@ import type { IntlShape } from 'react-intl';
 import { useIntl } from 'react-intl';
 import { Text, Input, Dropdown, Option, Textarea } from '@fluentui/react-components';
 import type { DropdownProps, InputProps, TextareaProps } from '@fluentui/react-components';
-import { CompareDiffField, CompareStatusBadge } from '../compare';
+import {
+  WorkflowParameterCompareDiffField as CompareDiffField,
+  WorkflowParameterCompareBadge as CompareStatusBadge,
+} from './workflowParameterCompare';
 import { SmallText } from '../text';
 import { Label } from '../label';
 

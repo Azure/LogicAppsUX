@@ -1,5 +1,5 @@
 import { TrafficLightDot } from '../card/images/dynamicsvgs/trafficlightsvgs';
-import { CompareStatusBadge } from '../compare';
+import { WorkflowParameterCompareBadge as CompareStatusBadge } from './workflowParameterCompare';
 import type { EventHandler } from '../eventhandler';
 import { WorkflowparameterField } from './workflowparametersField';
 import { useWorkflowParameterStyles } from './styles';
