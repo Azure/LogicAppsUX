@@ -282,6 +282,7 @@ async function main(): Promise<void> {
     assert.ok(source.includes("binding: { activeTabText: [entry.wfName, 'Workspace'] }"));
     assert.ok(source.includes('for (let attempt = 1; attempt <= 2; attempt++)'));
     assert.ok(source.includes('!isRecoverableFailedHttpMonitoringEvidenceError(error)'));
+    assert.ok(source.includes("error.message.includes('Timed out waiting for details panel owned by Designer node HTTP')"));
     assert.ok(source.includes("error.message.includes('monitoring-action-state-missing')"));
     assert.ok(source.includes('lost readiness; reselecting exact HTTP'));
     assert.ok(source.includes('http-timeout-request-pt1s-http-action-retry-'));

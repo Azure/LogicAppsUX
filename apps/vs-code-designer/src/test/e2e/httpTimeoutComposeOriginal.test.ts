@@ -360,6 +360,7 @@ function isRecoverableFailedHttpMonitoringEvidenceError(error: unknown): boolean
     return false;
   }
   return (
+    error.message.includes('Timed out waiting for details panel owned by Designer node HTTP') ||
     error.message.includes('Timed out waiting for HTTP timeout failed action monitoring details') ||
     (error.message.includes('Screenshot readiness failed for http-timeout-request-pt1s-http-action-failed') &&
       error.message.includes('monitoring-action-state-missing'))
