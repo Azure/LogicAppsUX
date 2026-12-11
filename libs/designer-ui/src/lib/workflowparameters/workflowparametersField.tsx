@@ -10,9 +10,9 @@ import { equals, getRecordEntry } from '@microsoft/logic-apps-shared';
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
 import type { IntlShape } from 'react-intl';
 import { useIntl } from 'react-intl';
-import { Badge, Button, Text, Input, Dropdown, Option, Textarea } from '@fluentui/react-components';
+import { Text, Input, Dropdown, Option, Textarea } from '@fluentui/react-components';
 import type { DropdownProps, InputProps, TextareaProps } from '@fluentui/react-components';
-import { ArrowUndo16Regular, EditFilled } from '@fluentui/react-icons';
+import { CompareDiffField, CompareRevertButton, CompareStatusBadge } from '../compare';
 import { SmallText } from '../text';
 import { Label } from '../label';
 
@@ -142,44 +142,6 @@ export const WorkflowparameterField = ({
     id: 'ny75Ly',
     description: 'Parameter Field Value Placeholder Text',
   });
-  const defaultCompareBeforeLabel = intl.formatMessage({
-    defaultMessage: 'Production',
-    id: 'w1Zlwh',
-    description: 'Default label for the baseline (production) workflow in compare view',
-  });
-  const defaultCompareAfterLabel = intl.formatMessage({
-    defaultMessage: 'Draft',
-    id: 'qpjV4A',
-    description: 'Default label for the target (draft) workflow in compare view',
-  });
-  const compareBeforeLabel = compareLabels?.beforeLabel?.trim() || defaultCompareBeforeLabel;
-  const compareAfterLabel = compareLabels?.afterLabel?.trim() || defaultCompareAfterLabel;
-  const beforeLabel = intl.formatMessage(
-    {
-      defaultMessage: 'Before ({beforeLabel})',
-      id: 'f+m5hH',
-      description: 'Label for the baseline parameter field value in compare view',
-    },
-    { beforeLabel: compareBeforeLabel }
-  );
-  const afterLabel = intl.formatMessage(
-    {
-      defaultMessage: 'After ({afterLabel})',
-      id: 'CU3/bG',
-      description: 'Label for the target parameter field value in compare view',
-    },
-    { afterLabel: compareAfterLabel }
-  );
-  const modifiedBadgeLabel = intl.formatMessage({
-    defaultMessage: 'Modified',
-    id: 'Dv+L7F',
-    description: 'Badge indicating a parameter field was modified in compare view',
-  });
-  const revertFieldLabel = intl.formatMessage({
-    defaultMessage: 'Revert',
-    id: 'EeKFvf',
-    description: 'Button label to revert a modified workflow parameter field in compare view',
-  });
   const emptyValueText = intl.formatMessage({
     defaultMessage: '(empty)',
     id: 'kk6VBh',
@@ -205,16 +167,18 @@ export const WorkflowparameterField = ({
     afterVal: string | undefined,
     afterControl?: ReactNode
   ) => (
-    <div className={styles.compareFieldStack} data-testid={`workflow-parameter-diff-${definition.id}-${fieldKey}`}>
-      <div className={styles.compareBeforeBox} data-testid={`workflow-parameter-before-${definition.id}-${fieldKey}`}>
-        <span className={styles.compareBeforeLabel}>{beforeLabel}</span>
-        <Text className={styles.compareReadOnlyValue}>{beforeVal || emptyValueText}</Text>
-      </div>
-      <div className={styles.compareAfterBox} data-testid={`workflow-parameter-after-${definition.id}-${fieldKey}`}>
-        <span className={styles.compareAfterLabel}>{afterLabel}</span>
-        {!isReadOnly && afterControl ? afterControl : <Text className={styles.compareReadOnlyValue}>{afterVal || emptyValueText}</Text>}
-      </div>
-    </div>
+    <CompareDiffField
+      isModified
+      beforeLabel={compareLabels?.beforeLabel}
+      afterLabel={compareLabels?.afterLabel}
+      data-testid={`workflow-parameter-diff-${definition.id}-${fieldKey}`}
+      beforeTestId={`workflow-parameter-before-${definition.id}-${fieldKey}`}
+      afterTestId={`workflow-parameter-after-${definition.id}-${fieldKey}`}
+      beforeContent={<Text className={styles.compareReadOnlyValue}>{beforeVal || emptyValueText}</Text>}
+      afterContent={
+        !isReadOnly && afterControl ? afterControl : <Text className={styles.compareReadOnlyValue}>{afterVal || emptyValueText}</Text>
+      }
+    />
   );
 
   const renderEditableCompareField = (
@@ -229,21 +193,15 @@ export const WorkflowparameterField = ({
     const showEditable = canEdit && !isReadOnly;
     if (showEditable) {
       return (
-        <div className={isModified ? styles.compareFieldStack : undefined}>
-          {isModified ? (
-            <div className={styles.compareBeforeBox} data-testid={`workflow-parameter-before-${definition.id}-${fieldKey}`}>
-              <span className={styles.compareBeforeLabel}>{beforeLabel}</span>
-              <Text className={styles.compareReadOnlyValue}>{beforeVal || emptyValueText}</Text>
-            </div>
-          ) : null}
-          <div
-            className={isModified ? styles.compareAfterBox : undefined}
-            data-testid={isModified ? `workflow-parameter-after-${definition.id}-${fieldKey}` : undefined}
-          >
-            {isModified ? <span className={styles.compareAfterLabel}>{afterLabel}</span> : null}
-            {editorContent}
-          </div>
-        </div>
+        <CompareDiffField
+          isModified={isModified}
+          beforeLabel={compareLabels?.beforeLabel}
+          afterLabel={compareLabels?.afterLabel}
+          beforeTestId={`workflow-parameter-before-${definition.id}-${fieldKey}`}
+          afterTestId={`workflow-parameter-after-${definition.id}-${fieldKey}`}
+          beforeContent={<Text className={styles.compareReadOnlyValue}>{beforeVal || emptyValueText}</Text>}
+          afterContent={editorContent}
+        />
       );
     }
 
@@ -252,22 +210,13 @@ export const WorkflowparameterField = ({
 
   const renderModifiedPill = (fieldKey: WorkflowParameterCompareField) => (
     <div className={styles.compareBadgeGroup}>
-      <Badge appearance="tint" color="brand" size="medium" icon={<EditFilled fontSize={12} />}>
-        {modifiedBadgeLabel}
-      </Badge>
+      <CompareStatusBadge status="modified" size="medium" />
       {!isReadOnly && onRevertField ? (
-        <Button
-          appearance="subtle"
-          size="small"
-          icon={<ArrowUndo16Regular fontSize={12} />}
-          className={styles.compareRevertButton}
-          aria-label={revertFieldLabel}
-          title={revertFieldLabel}
+        <CompareRevertButton
+          stopPropagation={false}
           data-testid={`workflow-parameter-revert-${definition.id}-${fieldKey}`}
           onClick={() => onRevertField(fieldKey)}
-        >
-          {revertFieldLabel}
-        </Button>
+        />
       ) : null}
     </div>
   );

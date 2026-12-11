@@ -9,6 +9,7 @@ import {
   emptyNonWorkflowCounts,
   getEdgeCompareKey,
   getOrderedChangedNodeIds,
+  isNodeRemovedInCompare,
   type CompareStatus,
   type CompareSummary,
   type ConnectionReferenceCompareData,
@@ -47,13 +48,17 @@ export const useIsCompareEditable = (): boolean => {
 };
 
 export const useIsNodeCompareRemoved = (nodeId: string | undefined): boolean => {
-  return useSelector((state: RootState) => {
-    if (!state.compare?.isCompareView || !nodeId) {
-      return false;
-    }
-    const data = getRecordEntry(state.compare.nodes, nodeId) ?? getRecordEntry(state.compare.nodes, removeIdTag(nodeId));
-    return data?.status === 'removed';
-  });
+  return useSelector((state: RootState) => Boolean(nodeId && isNodeRemovedInCompare(state.compare, nodeId)));
+};
+
+export const useIsNodeReadOnly = (nodeId?: string, parentNodeId?: string): boolean => {
+  return useSelector((state: RootState) =>
+    Boolean(
+      state.designerOptions?.readOnly ||
+        (nodeId && isNodeRemovedInCompare(state.compare, nodeId)) ||
+        (parentNodeId && isNodeRemovedInCompare(state.compare, parentNodeId))
+    )
+  );
 };
 
 export const useCompareRevertVersion = (): number => {

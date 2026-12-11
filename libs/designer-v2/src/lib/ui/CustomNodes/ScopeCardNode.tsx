@@ -1,7 +1,7 @@
 import constants from '../../common/constants';
 import { moveOperation } from '../../core/actions/bjsworkflow/move';
-import { useNodeCompareStatus } from '../../core/state/compare';
-import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly, useNodeCompareStatus } from '../../core/state/compare';
+import { useMonitoringView, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { setNodeContextMenuData, setShowDeleteModalNodeId } from '../../core/state/designerView/designerViewSlice';
 import {
   useBrandColor,
@@ -175,9 +175,8 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
 
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
-  const readOnly = useReadOnly();
   const compareStatus = useNodeCompareStatus(scopeId);
-  const effectiveReadOnly = readOnly || compareStatus === 'removed';
+  const effectiveReadOnly = useIsNodeReadOnly(scopeId);
   const isMonitoringView = useMonitoringView();
 
   const metadata = useNodeMetadata(scopeId);

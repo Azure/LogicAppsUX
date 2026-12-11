@@ -24,6 +24,7 @@ export * from './checkbox';
 export * from './code';
 export { isCustomCodeParameter } from './code/util';
 export * from './combobox';
+export * from './compare';
 export * from './connectors';
 export { default as UIConstants } from './constants';
 export * from './copilotGetStarted/index';

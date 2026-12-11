@@ -2,8 +2,8 @@ import constants from '../../common/constants';
 import { useOperationInfo, type AppDispatch } from '../../core';
 import { initializeSubgraphFromManifest } from '../../core/actions/bjsworkflow/add';
 import { getOperationManifest } from '../../core/queries/operation';
-import { useNodeCompareStatus } from '../../core/state/compare';
-import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly, useNodeCompareStatus } from '../../core/state/compare';
+import { useMonitoringView, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { setNodeContextMenuData, setShowDeleteModalNodeId } from '../../core/state/designerView/designerViewSlice';
 import { useIconUri, useOperationErrorInfo, useParameterValidationErrors } from '../../core/state/operation/operationSelector';
@@ -77,7 +77,6 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   const node = useActionMetadata(subgraphId);
 
   const intl = useIntl();
-  const readOnly = useReadOnly();
   const dispatch = useDispatch<AppDispatch>();
 
   const selected = useIsNodeSelectedInOperationPanel(subgraphId);
@@ -96,8 +95,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   const sharedTool = shared && presentation.family === 'tool';
   const descendantErrorCount = useBranchValidationCount(shared && presentation.family === 'branch' ? subgraphId : undefined);
   const graphId = useMemo(() => metadata?.graphId ?? '', [metadata]);
-  const parentCompareStatus = useNodeCompareStatus(graphId);
-  const effectiveReadOnly = readOnly || compareStatus === 'removed' || parentCompareStatus === 'removed';
+  const effectiveReadOnly = useIsNodeReadOnly(subgraphId, graphId);
   const graphNode = useWorkflowNode(graphId);
   const operationInfo = useOperationInfo(graphId);
   const nodesMetadata = useNodesMetadata();
@@ -540,7 +538,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
                   }
                   onRenameClick={metadata.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE ? renameCase : undefined}
                   onMoreClick={
-                    metadata.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE && !readOnly && !isMonitoringView
+                    metadata.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE && !effectiveReadOnly && !isMonitoringView
                       ? openContextMenuAtElement
                       : undefined
                   }

@@ -159,58 +159,11 @@ export const useWorkflowParameterStyles = makeStyles({
     flexShrink: 0,
   },
 
-  compareRevertButton: {
-    minWidth: 'auto',
-    padding: '0 6px',
-    height: '20px',
-    fontSize: tokens.fontSizeBase100,
-    lineHeight: tokens.lineHeightBase100,
-    fontWeight: tokens.fontWeightSemibold,
-  },
-
   compareFieldHeader: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: tokens.spacingHorizontalS,
-  },
-
-  compareFieldStack: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-  },
-
-  compareBeforeBox: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
-    padding: '6px 8px',
-    borderRadius: tokens.borderRadiusMedium,
-    border: `1px solid ${tokens.colorStatusDangerBorder1}`,
-    backgroundColor: tokens.colorStatusDangerBackground1,
-  },
-
-  compareAfterBox: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
-    padding: '6px 8px',
-    borderRadius: tokens.borderRadiusMedium,
-    border: `1px solid ${tokens.colorStatusSuccessBorder1}`,
-    backgroundColor: tokens.colorStatusSuccessBackground1,
-  },
-
-  compareBeforeLabel: {
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorStatusDangerForeground1,
-  },
-
-  compareAfterLabel: {
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorStatusSuccessForeground1,
   },
 
   compareReadOnlyValue: {

@@ -9,7 +9,6 @@ import type { ValidationError } from './validation/validation';
 import { ValidationErrorType } from './validation/validation';
 import { Badge, Button, Divider, type MessageBarIntent, mergeClasses, Tooltip } from '@fluentui/react-components';
 import {
-  ArrowUndo16Regular,
   bundleIcon,
   ChevronDown24Filled,
   ChevronDown24Regular,
@@ -19,6 +18,9 @@ import {
   Dismiss24Regular,
 } from '@fluentui/react-icons';
 import {
+  CompareDiffField,
+  CompareRevertButton,
+  CompareStatusBadge,
   MultiSelectSetting,
   MultiAddExpressionEditor,
   ExpressionsEditor,
@@ -57,7 +59,6 @@ import { guid } from '@microsoft/logic-apps-shared';
 import { type AppDispatch, type RootState, storeStateToUndoRedoHistory, useOperationInfo } from '../../core';
 import { useCompareLabels, useIsCompareView } from '../../core/state/compare';
 import type { CompareStatus } from '../../core/utils/compare';
-import { CompareStatusIcon } from '../CustomNodes/components/card/cardCompareStatusBadge';
 import { useSettingSectionCompareStyles } from './settingsection.styles';
 import type { FC } from 'react';
 import { useMemo, useState } from 'react';
@@ -171,45 +172,15 @@ export const CompareDiffIndicator: FC<{
   onRevert?: () => void;
   revertTestId?: string;
 }> = ({ status, className, onRevert, revertTestId }) => {
-  const intl = useIntl();
   const styles = useSettingSectionCompareStyles();
 
-  const label =
-    status === 'added'
-      ? intl.formatMessage({
-          defaultMessage: 'Added',
-          id: 'fTK6D0',
-          description: 'Indicator badge for an added parameter or setting in compare view',
-        })
-      : status === 'removed'
-        ? intl.formatMessage({
-            defaultMessage: 'Removed',
-            id: 'HJiIkW',
-            description: 'Indicator badge for a removed parameter or setting in compare view',
-          })
-        : intl.formatMessage({
-            defaultMessage: 'Modified',
-            id: 'wcDyF8',
-            description: 'Indicator badge for a modified parameter or setting in compare view',
-          });
-
-  const revertLabel = intl.formatMessage({
-    defaultMessage: 'Revert',
-    id: 'VdvdtD',
-    description: 'Button label to revert an added, modified, or removed property back to baseline in compare view',
-  });
-
-  const statusClass =
-    status === 'added' ? styles.indicatorAdded : status === 'removed' ? styles.indicatorRemoved : styles.indicatorModified;
-
   const badge = (
-    <span
-      className={mergeClasses(styles.compareIndicator, statusClass, !onRevert && className)}
+    <CompareStatusBadge
+      status={status}
+      variant="indicator"
+      className={onRevert ? undefined : className}
       data-testid={`compare-diff-indicator-${status}`}
-    >
-      <CompareStatusIcon status={status} size={11} />
-      <span>{label}</span>
-    </span>
+    />
   );
 
   if (!onRevert) {
@@ -219,22 +190,7 @@ export const CompareDiffIndicator: FC<{
   return (
     <span className={mergeClasses(styles.compareIndicatorGroup, className)}>
       {badge}
-      <Tooltip content={revertLabel} relationship="description">
-        <Button
-          appearance="subtle"
-          size="small"
-          icon={<ArrowUndo16Regular fontSize={12} />}
-          className={styles.revertButton}
-          aria-label={revertLabel}
-          data-testid={revertTestId ?? `compare-revert-${status}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onRevert();
-          }}
-        >
-          {revertLabel}
-        </Button>
-      </Tooltip>
+      <CompareRevertButton onClick={onRevert} data-testid={revertTestId ?? `compare-revert-${status}`} />
     </span>
   );
 };
@@ -416,22 +372,6 @@ const Setting = ({
     id: 'XFzzaw',
     description: 'The label for advanced parameters',
   });
-  const beforeVersionLabel = intl.formatMessage(
-    {
-      defaultMessage: 'Before ({beforeLabel})',
-      id: 'bp6B8m',
-      description: 'Label above the baseline value of a changed parameter or setting in compare mode',
-    },
-    { beforeLabel }
-  );
-  const afterVersionLabel = intl.formatMessage(
-    {
-      defaultMessage: 'After ({afterLabel})',
-      id: 'ukM0CI',
-      description: 'Label above the target value of a changed parameter or setting in compare mode',
-    },
-    { afterLabel }
-  );
 
   const renderSettingControl = (settingType: Settings['settingType'], prop: any, i: number): JSX.Element | null => {
     switch (settingType) {
@@ -516,57 +456,44 @@ const Setting = ({
                 </div>
               </div>
             ) : null}
-            <div className={compareDiff ? compareStyles.compareStack : undefined}>
-              {showBefore && beforeTokenProp ? (
-                <div
-                  key="compare-before"
-                  className={mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueBefore)}
-                  data-testid="compare-setting-before"
-                >
-                  <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionBefore)}>
-                    <span>{beforeVersionLabel}</span>
-                  </div>
-                  {renderSettingControl(
-                    'SettingTokenField',
-                    {
-                      ...beforeTokenProp,
-                      id: `${baseId}-compare-before`,
+            <CompareDiffField
+              isModified={Boolean(compareDiff)}
+              showBefore={showBefore && Boolean(beforeTokenProp)}
+              showAfter={showAfter}
+              beforeLabel={beforeLabel}
+              afterLabel={afterLabel}
+              beforeTestId="compare-setting-before"
+              afterTestId="compare-setting-after"
+              beforeContent={
+                beforeTokenProp
+                  ? renderSettingControl(
+                      'SettingTokenField',
+                      {
+                        ...beforeTokenProp,
+                        id: `${baseId}-compare-before`,
+                        hideLabel: true,
+                        readOnly: true,
+                      },
+                      i
+                    )
+                  : null
+              }
+              afterContent={renderSettingControl(
+                'SettingTokenField',
+                compareDiff
+                  ? {
+                      ...tokenProp,
+                      id: baseId,
                       hideLabel: true,
-                      readOnly: true,
+                      readOnly: Boolean(isReadOnly || tokenProp.readOnly),
+                    }
+                  : {
+                      ...tokenProp,
+                      id: baseId,
                     },
-                    i
-                  )}
-                </div>
-              ) : null}
-              {showAfter ? (
-                <div
-                  key="compare-after"
-                  className={compareDiff ? mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueAfter) : undefined}
-                  data-testid={compareDiff ? 'compare-setting-after' : undefined}
-                >
-                  {compareDiff ? (
-                    <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionAfter)}>
-                      <span>{afterVersionLabel}</span>
-                    </div>
-                  ) : null}
-                  {renderSettingControl(
-                    'SettingTokenField',
-                    compareDiff
-                      ? {
-                          ...tokenProp,
-                          id: baseId,
-                          hideLabel: true,
-                          readOnly: Boolean(isReadOnly || tokenProp.readOnly),
-                        }
-                      : {
-                          ...tokenProp,
-                          id: baseId,
-                        },
-                    i
-                  )}
-                </div>
-              ) : null}
-            </div>
+                i
+              )}
+            />
           </div>
         );
       }
@@ -579,33 +506,27 @@ const Setting = ({
       const showAfter = compareDiff.status === 'modified' || compareDiff.status === 'added';
 
       return (
-        <div
-          className={mergeClasses(compareStyles.compareStack, compareStyles.compareFieldContainer)}
+        <CompareDiffField
+          isModified
+          showBefore={showBefore}
+          showAfter={showAfter}
+          beforeLabel={beforeLabel}
+          afterLabel={afterLabel}
+          className={compareStyles.compareFieldContainer}
           data-testid={`compare-setting-field-${compareDiff.status}`}
-        >
-          {showBefore && compareDiff.beforeSettingProp ? (
-            <div
-              className={mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueBefore)}
-              data-testid="compare-setting-before"
-            >
-              <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionBefore)}>
-                <span>{beforeVersionLabel}</span>
-              </div>
-              {renderSettingControl(settingType, { ...compareDiff.beforeSettingProp, readOnly: true }, i)}
-            </div>
-          ) : null}
-          {showAfter ? (
-            <div
-              className={mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueAfter)}
-              data-testid="compare-setting-after"
-            >
-              <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionAfter)}>
-                <span>{afterVersionLabel}</span>
-              </div>
-              {renderSettingControl(settingType, { ...settingProp, readOnly: Boolean(isReadOnly || (settingProp as any).readOnly) }, i)}
-            </div>
-          ) : null}
-        </div>
+          beforeTestId="compare-setting-before"
+          afterTestId="compare-setting-after"
+          beforeContent={
+            compareDiff.beforeSettingProp
+              ? renderSettingControl(settingType, { ...compareDiff.beforeSettingProp, readOnly: true }, i)
+              : null
+          }
+          afterContent={renderSettingControl(
+            settingType,
+            { ...settingProp, readOnly: Boolean(isReadOnly || (settingProp as any).readOnly) },
+            i
+          )}
+        />
       );
     };
 

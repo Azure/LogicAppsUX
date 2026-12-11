@@ -3,7 +3,7 @@ import { SettingSectionName } from '../';
 import type { AppDispatch, RootState } from '../../../core';
 import { revertCompareRunAfter } from '../../../core/actions/bjsworkflow/compareRevert';
 import { addOperationRunAfter, removeOperationRunAfter } from '../../../core/actions/bjsworkflow/runafter';
-import { useIsCompareEditable, useNodeCompareData } from '../../../core/state/compare/compareSelectors';
+import { useIsCompareEditable, useIsNodeReadOnly, useNodeCompareData } from '../../../core/state/compare/compareSelectors';
 import { useActionMetadata, useIsAgentLoop, useRootTriggerId } from '../../../core/state/workflow/workflowSelectors';
 import { updateRunAfter } from '../../../core/state/workflow/workflowSlice';
 import { useIsA2AWorkflow } from '../../../core/state/designerView/designerViewSelectors';
@@ -23,7 +23,8 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
   const nodeData = useActionMetadata(nodeId) as LogicAppsV2.ActionDefinition;
   const nodeCompareData = useNodeCompareData(nodeId);
   const isCompareEditable = useIsCompareEditable();
-  const effectiveReadOnly = readOnly || nodeCompareData?.status === 'removed';
+  const isNodeReadOnly = useIsNodeReadOnly(nodeId);
+  const effectiveReadOnly = readOnly || isNodeReadOnly;
   const dispatch = useDispatch<AppDispatch>();
 
   const isA2AWorkflow = useIsA2AWorkflow();

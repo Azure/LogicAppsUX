@@ -3,6 +3,7 @@ import { useDispatch } from 'react-redux';
 import type { NodeProps } from '@xyflow/react';
 import { Button, Card, mergeClasses, Textarea } from '@fluentui/react-components';
 import { useIntl } from 'react-intl';
+import { CompareDiffField } from '@microsoft/designer-ui';
 import { DEFAULT_NOTE_COLOR, DEFAULT_NOTE_SIZE, isUndefinedOrEmptyString } from '@microsoft/logic-apps-shared';
 
 import type { AppDispatch } from '../../../core';
@@ -47,24 +48,6 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
     id: 'RO1UJU',
     description: 'Placeholder text for an empty note node',
   });
-
-  const beforeLabel = intl.formatMessage(
-    {
-      defaultMessage: 'Before ({beforeLabel})',
-      id: 'yBOqhC',
-      description: 'Label for the baseline note content in compare mode',
-    },
-    { beforeLabel: compareBeforeLabel }
-  );
-
-  const afterLabel = intl.formatMessage(
-    {
-      defaultMessage: 'After ({afterLabel})',
-      id: '1gA62Y',
-      description: 'Label for the target note content in compare mode',
-    },
-    { afterLabel: compareAfterLabel }
-  );
 
   const layoutChangedLabel = intl.formatMessage({
     defaultMessage: 'Position or size changed',
@@ -142,42 +125,43 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
             onBlur={() => setIsEditing(false)}
           />
         ) : showCompareBeforeAfter ? (
-          <div className={mergeClasses(styles.markdownContainer, styles.compareDiffContainer, 'note-drag-handle')}>
-            <div className={mergeClasses(styles.compareSection, styles.compareBeforeSection)} data-testid={`note-compare-before-${id}`}>
-              <div className={mergeClasses(styles.compareSectionHeader, styles.compareBeforeLabel)}>
-                <span>{beforeLabel}</span>
-                {colorChanged && (
-                  <span
-                    className={styles.compareColorSwatch}
-                    style={{ backgroundColor: noteCompare?.before?.color || DEFAULT_NOTE_COLOR }}
-                    title={noteCompare?.before?.color || DEFAULT_NOTE_COLOR}
-                  />
-                )}
-              </div>
+          <CompareDiffField
+            isModified
+            beforeLabel={compareBeforeLabel}
+            afterLabel={compareAfterLabel}
+            className={mergeClasses(styles.markdownContainer, 'note-drag-handle')}
+            beforeClassName={mergeClasses(styles.compareSection, styles.compareBeforeSection)}
+            afterClassName={mergeClasses(styles.compareSection, styles.compareAfterSection)}
+            beforeTestId={`note-compare-before-${id}`}
+            afterTestId={`note-compare-after-${id}`}
+            onAfterClick={editClick}
+            beforeHeaderExtra={
+              colorChanged ? (
+                <span
+                  className={styles.compareColorSwatch}
+                  style={{ backgroundColor: noteCompare?.before?.color || DEFAULT_NOTE_COLOR }}
+                  title={noteCompare?.before?.color || DEFAULT_NOTE_COLOR}
+                />
+              ) : undefined
+            }
+            afterHeaderExtra={
+              colorChanged ? (
+                <span
+                  className={styles.compareColorSwatch}
+                  style={{ backgroundColor: noteCompare?.after?.color || DEFAULT_NOTE_COLOR }}
+                  title={noteCompare?.after?.color || DEFAULT_NOTE_COLOR}
+                />
+              ) : undefined
+            }
+            beforeContent={
               <MarkdownRenderer
                 content={
                   isUndefinedOrEmptyString(noteCompare?.before?.content) ? `*${placeholderText}*` : noteCompare?.before?.content || ''
                 }
               />
-            </div>
-            <div
-              className={mergeClasses(styles.compareSection, styles.compareAfterSection)}
-              data-testid={`note-compare-after-${id}`}
-              onClick={editClick}
-            >
-              <div className={mergeClasses(styles.compareSectionHeader, styles.compareAfterLabel)}>
-                <span>{afterLabel}</span>
-                {colorChanged && (
-                  <span
-                    className={styles.compareColorSwatch}
-                    style={{ backgroundColor: noteCompare?.after?.color || DEFAULT_NOTE_COLOR }}
-                    title={noteCompare?.after?.color || DEFAULT_NOTE_COLOR}
-                  />
-                )}
-              </div>
-              <MarkdownRenderer content={markdownContent} />
-            </div>
-          </div>
+            }
+            afterContent={<MarkdownRenderer content={markdownContent} />}
+          />
         ) : (
           <div className={mergeClasses(styles.markdownContainer, 'note-drag-handle')} onClick={editClick}>
             <MarkdownRenderer content={markdownContent} />

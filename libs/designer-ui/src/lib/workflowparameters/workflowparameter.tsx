@@ -1,11 +1,10 @@
 import { TrafficLightDot } from '../card/images/dynamicsvgs/trafficlightsvgs';
+import { CompareRevertButton, CompareStatusBadge } from '../compare';
 import type { EventHandler } from '../eventhandler';
 import { WorkflowparameterField } from './workflowparametersField';
 import { useWorkflowParameterStyles } from './styles';
 import { Badge, Button, mergeClasses, Tooltip } from '@fluentui/react-components';
 import {
-  Add12Filled,
-  ArrowUndo16Regular,
   bundleIcon,
   ChevronRight24Regular,
   ChevronRight24Filled,
@@ -13,8 +12,6 @@ import {
   ChevronDown24Filled,
   Delete24Filled,
   Delete24Regular,
-  EditFilled,
-  Subtract12Filled,
 } from '@fluentui/react-icons';
 import { RUN_AFTER_COLORS } from '@microsoft/logic-apps-shared';
 import { useEffect, useState } from 'react';
@@ -135,66 +132,9 @@ export function WorkflowParameter({
     description: 'Delete button disabled tooltip text',
   });
 
-  const compareStatusBadge = (() => {
-    if (!isCompareChanged) {
-      return null;
-    }
-    if (compareStatus === 'added') {
-      const label = intl.formatMessage({
-        defaultMessage: 'Added',
-        id: 'pq5qXf',
-        description: 'Badge label for an added workflow parameter in compare view',
-      });
-      return (
-        <Badge
-          appearance="tint"
-          color="success"
-          size="large"
-          icon={<Add12Filled style={{ width: 13, height: 13 }} />}
-          data-testid={`workflow-parameter-compare-badge-${definition.id}`}
-          data-compare-status="added"
-        >
-          {label}
-        </Badge>
-      );
-    }
-    if (compareStatus === 'modified') {
-      const label = intl.formatMessage({
-        defaultMessage: 'Modified',
-        id: 'AMPSSD',
-        description: 'Badge label for a modified workflow parameter in compare view',
-      });
-      return (
-        <Badge
-          appearance="tint"
-          color="brand"
-          size="large"
-          icon={<EditFilled fontSize={13} />}
-          data-testid={`workflow-parameter-compare-badge-${definition.id}`}
-          data-compare-status="modified"
-        >
-          {label}
-        </Badge>
-      );
-    }
-    const label = intl.formatMessage({
-      defaultMessage: 'Removed',
-      id: 'LcTRwR',
-      description: 'Badge label for a removed workflow parameter in compare view',
-    });
-    return (
-      <Badge
-        appearance="tint"
-        color="danger"
-        size="large"
-        icon={<Subtract12Filled style={{ width: 13, height: 13 }} />}
-        data-testid={`workflow-parameter-compare-badge-${definition.id}`}
-        data-compare-status="removed"
-      >
-        {label}
-      </Badge>
-    );
-  })();
+  const compareStatusBadge = isCompareChanged ? (
+    <CompareStatusBadge status={compareStatus} size="large" data-testid={`workflow-parameter-compare-badge-${definition.id}`} />
+  ) : null;
 
   // Get the display name for the parameter type
   const getTypeDisplayName = (type: string): string => {
@@ -221,20 +161,13 @@ export function WorkflowParameter({
 
   const typeDisplayName = getTypeDisplayName(definition.type);
 
-  const revertButtonLabel = intl.formatMessage({
-    defaultMessage: 'Revert',
-    id: 'QDdiIe',
-    description: 'Button label to revert a workflow parameter change in compare view',
-  });
-
   const handleDelete = () => {
     if (props.onDelete) {
       props.onDelete({ id: definition.id });
     }
   };
 
-  const handleRevertItem = (event: React.MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
+  const handleRevertItem = () => {
     props.onRevert?.({ id: definition.id });
   };
 
@@ -270,18 +203,7 @@ export function WorkflowParameter({
           <div className={styles.compareBadge}>
             {compareStatusBadge}
             {!isReadOnly && props.onRevert ? (
-              <Button
-                appearance="subtle"
-                size="small"
-                icon={<ArrowUndo16Regular fontSize={12} />}
-                className={styles.compareRevertButton}
-                aria-label={revertButtonLabel}
-                title={revertButtonLabel}
-                data-testid={`workflow-parameter-compare-revert-${definition.id}`}
-                onClick={handleRevertItem}
-              >
-                {revertButtonLabel}
-              </Button>
+              <CompareRevertButton data-testid={`workflow-parameter-compare-revert-${definition.id}`} onClick={handleRevertItem} />
             ) : null}
           </div>
         ) : null}

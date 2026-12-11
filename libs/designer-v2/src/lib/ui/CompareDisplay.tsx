@@ -27,7 +27,7 @@ import { useCurrentPanelMode, useIsPanelCollapsed, useOperationPanelSelectedNode
 import { changePanelNode, openPanel } from '../core/state/panel/panelSlice';
 import { useNodeDisplayName } from '../core/state/workflow/workflowSelectors';
 import { collapseGraphsToShowNode, setFocusNode } from '../core/state/workflow/workflowSlice';
-import { CompareStatusIcon } from './CustomNodes/components/card/cardCompareStatusBadge';
+import { CompareStatusIcon } from '@microsoft/designer-ui';
 
 const useCompareDisplayStyles = makeStyles({
   root: {

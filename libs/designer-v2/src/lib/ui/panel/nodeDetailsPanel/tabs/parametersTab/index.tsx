@@ -1,10 +1,15 @@
 import constants from '../../../../../common/constants';
 import { storeStateToUndoRedoHistory } from '../../../../../core/actions/bjsworkflow/undoRedo';
 import { bumpCompareRevertVersion } from '../../../../../core/state/compare/compareSlice';
-import { useBeforeInputParameters, useIsCompareEditable, useNodeCompareData } from '../../../../../core/state/compare/compareSelectors';
+import {
+  useBeforeInputParameters,
+  useIsCompareEditable,
+  useIsNodeReadOnly,
+  useNodeCompareData,
+} from '../../../../../core/state/compare/compareSelectors';
 import { useConnectorByNodeId, useShowIdentitySelectorQuery } from '../../../../../core/state/connection/connectionSelector';
 import { addOrUpdateCustomCode, renameCustomCodeFile } from '../../../../../core/state/customcode/customcodeSlice';
-import { useHostOptions, useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useHostOptions } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import type { NodeInputs, ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
 import {
   DynamicLoadStatus,
@@ -185,13 +190,13 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     compareState: state.compare,
   }));
   const nodeType = useSelector((state: RootState) => state.operations.operationInfo[selectedNodeId]?.type);
-  const readOnly = useReadOnly() || isTabReadOnly;
+  const isNodeReadOnly = useIsNodeReadOnly(selectedNodeId);
   const nodesInitialized = useNodesInitialized();
   const nodeCompareData = useNodeCompareData(selectedNodeId);
   const isCompareEditable = useIsCompareEditable();
   const beforeNodeInputs = useBeforeInputParameters(selectedNodeId);
   const compareBeforeInputs = nodeCompareData?.status === 'modified' ? beforeNodeInputs : undefined;
-  const effectiveReadOnly = Boolean(readOnly || nodeCompareData?.status === 'removed');
+  const effectiveReadOnly = Boolean(isNodeReadOnly || isTabReadOnly);
 
   const connectionName = useNodeConnectionName(selectedNodeId);
   const operationInfo = useOperationInfo(selectedNodeId);

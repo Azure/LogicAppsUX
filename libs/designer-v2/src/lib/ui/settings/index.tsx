@@ -1,11 +1,17 @@
-import type { PanelTabProps } from '@microsoft/designer-ui';
+import { CompareDiffField, type PanelTabProps } from '@microsoft/designer-ui';
 import constants from '../../common/constants';
 import { useOperationInfo, storeStateToUndoRedoHistory } from '../../core';
 import { updateOutputsAndTokens } from '../../core/actions/bjsworkflow/initialize';
 import type { Settings } from '../../core/actions/bjsworkflow/settings';
 import { bumpCompareRevertVersion } from '../../core/state/compare/compareSlice';
-import { useBeforeSettings, useCompareLabels, useIsCompareEditable, useNodeCompareData } from '../../core/state/compare/compareSelectors';
-import { useHostOptions, useReadOnly } from '../../core/state/designerOptions/designerOptionsSelectors';
+import {
+  useBeforeSettings,
+  useCompareLabels,
+  useIsCompareEditable,
+  useIsNodeReadOnly,
+  useNodeCompareData,
+} from '../../core/state/compare/compareSelectors';
+import { useHostOptions } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { updateNodeSettings } from '../../core/state/operation/operationMetadataSlice';
 import { useRawInputParameters } from '../../core/state/operation/operationSelector';
 import { useOperationDownloadChunkMetadata, useOperationUploadChunkMetadata } from '../../core/state/selectors/actionMetadataSelector';
@@ -18,7 +24,7 @@ import type { AppDispatch, RootState } from '../../core/store';
 import { cloneCompareValue, getChangedSettingSections, SETTING_SECTION_KEYS } from '../../core/utils/compare';
 import { isTriggerNode } from '../../core/utils/graph';
 import { isSecureOutputsLinkedToInputs } from '../../core/utils/setting';
-import { Button, Divider, mergeClasses } from '@fluentui/react-components';
+import { Button, Divider } from '@fluentui/react-components';
 import { bundleIcon, ChevronDown24Filled, ChevronDown24Regular, ChevronRight24Filled, ChevronRight24Regular } from '@fluentui/react-icons';
 import { DataHandling } from './sections/datahandling';
 import { General } from './sections/general';
@@ -94,25 +100,8 @@ const CompareSettingsDiffSection = ({
   beforeContent: ReactNode;
   afterContent: ReactNode;
 }): JSX.Element | null => {
-  const intl = useIntl();
   const { beforeLabel, afterLabel } = useCompareLabels();
   const compareStyles = useSettingSectionCompareStyles();
-  const beforeVersionLabel = intl.formatMessage(
-    {
-      defaultMessage: 'Before ({beforeLabel})',
-      id: 'bp6B8m',
-      description: 'Label above the baseline value of a changed parameter or setting in compare mode',
-    },
-    { beforeLabel }
-  );
-  const afterVersionLabel = intl.formatMessage(
-    {
-      defaultMessage: 'After ({afterLabel})',
-      id: 'ukM0CI',
-      description: 'Label above the target value of a changed parameter or setting in compare mode',
-    },
-    { afterLabel }
-  );
 
   if (!beforeContent && !afterContent) {
     return null;
@@ -134,30 +123,17 @@ const CompareSettingsDiffSection = ({
         </div>
         {expanded ? (
           <div className="msla-setting-section-settings">
-            <div className={compareStyles.compareStack}>
-              {beforeContent ? (
-                <div
-                  className={mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueBefore)}
-                  data-testid="compare-setting-before"
-                >
-                  <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionBefore)}>
-                    <span>{beforeVersionLabel}</span>
-                  </div>
-                  {beforeContent}
-                </div>
-              ) : null}
-              {afterContent ? (
-                <div
-                  className={mergeClasses(compareStyles.compareValueBlock, compareStyles.compareValueAfter)}
-                  data-testid="compare-setting-after"
-                >
-                  <div className={mergeClasses(compareStyles.compareVersionHeader, compareStyles.compareVersionAfter)}>
-                    <span>{afterVersionLabel}</span>
-                  </div>
-                  {afterContent}
-                </div>
-              ) : null}
-            </div>
+            <CompareDiffField
+              isModified
+              showBefore={Boolean(beforeContent)}
+              showAfter={Boolean(afterContent)}
+              beforeLabel={beforeLabel}
+              afterLabel={afterLabel}
+              beforeTestId="compare-setting-before"
+              afterTestId="compare-setting-after"
+              beforeContent={beforeContent}
+              afterContent={afterContent}
+            />
           </div>
         ) : null}
         {expanded ? <Divider className="msla-setting-section-divider" /> : null}
@@ -196,7 +172,6 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const dispatch = useDispatch<AppDispatch>();
   const intl = useIntl();
   const { nodeId: selectedNode } = props;
-  const readOnly = useReadOnly();
   const isCompareEditable = useIsCompareEditable();
   const expandedSections = useExpandedSections();
   const operationInfo = useOperationInfo(selectedNode);
@@ -205,7 +180,7 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const rootState = useSelector((state: RootState) => state);
   const nodeCompareData = useNodeCompareData(selectedNode);
   const beforeSettings = useBeforeSettings(selectedNode);
-  const effectiveReadOnly = readOnly || nodeCompareData?.status === 'removed';
+  const effectiveReadOnly = useIsNodeReadOnly(selectedNode);
   const [compareToggledSections, setCompareToggledSections] = useState<Record<string, boolean>>({});
 
   const { nodeSettings, nodeSettingValidationErrors } = useSelector((state: RootState) => {

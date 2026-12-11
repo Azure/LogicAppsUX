@@ -32,11 +32,6 @@ export const useNoteNodeStyles = makeStyles({
   compareRemoved: {
     border: `2px solid ${tokens.colorStatusDangerForeground1}`,
   },
-  compareDiffContainer: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
-  },
   compareSection: {
     borderRadius: '4px',
     padding: '6px 8px',
@@ -50,20 +45,6 @@ export const useNoteNodeStyles = makeStyles({
   compareAfterSection: {
     border: '1px solid rgba(16, 124, 16, 0.45)',
     backgroundColor: 'rgba(241, 250, 241, 0.9)',
-  },
-  compareSectionHeader: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '6px',
-    fontSize: '11px',
-    fontWeight: 600,
-    marginBottom: '4px',
-  },
-  compareBeforeLabel: {
-    color: '#a4262c',
-  },
-  compareAfterLabel: {
-    color: '#0b6a0b',
   },
   compareColorSwatch: {
     width: '10px',

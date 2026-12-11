@@ -3,26 +3,39 @@ import { useCompareLabels, useConnectionReferenceCompareData, useIsCompareView }
 import { useMonitoringView, useReadOnly } from '../../../../core/state/designerOptions/designerOptionsSelectors';
 import type { ConnectionReference } from '../../../../common/models/workflow';
 import { openPanel } from '../../../../core/state/panel/panelSlice';
+import {
+  computeConnectionCompareDiffFields,
+  formatConnectionPropertiesDisplay,
+  formatImpersonationDisplay,
+  sanitizeRuntimeUrl,
+  type ConnectionCompareDiffField,
+  type ConnectionCompareFieldLabels,
+} from '../../../../core/utils/compare/connectionDiff';
 import { NodeLinkButton } from './nodeLinkButton';
 import { css } from '@fluentui/react';
-import { Badge, Button, Spinner, Text, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
-import { useConnectionContainerStyles } from '@microsoft/designer-ui';
+import { Button, Spinner, Text, Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import { CompareDiffField, CompareStatusBadge, useConnectionContainerStyles } from '@microsoft/designer-ui';
 import {
-  Add12Filled,
   Open24Filled,
   ArrowSwap24Filled,
   CheckmarkCircle24Filled,
-  EditFilled,
   ErrorCircle24Filled,
   PlugDisconnected24Filled,
   LinkMultiple24Regular,
-  Subtract12Filled,
 } from '@fluentui/react-icons';
 import { HostService, cleanResourceId, getConnectionErrors } from '@microsoft/logic-apps-shared';
-import isEqual from 'lodash.isequal';
 import { useCallback, useMemo } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch } from 'react-redux';
+
+export {
+  computeConnectionCompareDiffFields,
+  formatConnectionPropertiesDisplay,
+  formatImpersonationDisplay,
+  sanitizeRuntimeUrl,
+  type ConnectionCompareDiffField,
+  type ConnectionCompareFieldLabels,
+};
 
 const useConnectionCompareStyles = makeStyles({
   unchanged: {
@@ -48,271 +61,12 @@ const useConnectionCompareStyles = makeStyles({
     fontWeight: tokens.fontWeightSemibold,
     color: tokens.colorNeutralForeground2,
   },
-  beforeBox: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-    padding: '6px 8px',
-    borderRadius: tokens.borderRadiusMedium,
-    border: `1px solid ${tokens.colorStatusDangerBorder1}`,
-    backgroundColor: tokens.colorStatusDangerBackground1,
-  },
-  afterBox: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
-    padding: '6px 8px',
-    borderRadius: tokens.borderRadiusMedium,
-    border: `1px solid ${tokens.colorStatusSuccessBorder1}`,
-    backgroundColor: tokens.colorStatusSuccessBackground1,
-  },
-  beforeLabel: {
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorStatusDangerForeground1,
-  },
-  afterLabel: {
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorStatusSuccessForeground1,
-  },
   valueText: {
     fontSize: tokens.fontSizeBase200,
     color: tokens.colorNeutralForeground1,
     wordBreak: 'break-word',
   },
 });
-
-const SENSITIVE_KEY_PATTERN =
-  /secret|password|passwd|token|apikey|api_key|privatekey|private_key|credential|sas|authorization|connectionstring|connection_string/i;
-const REDACTED_VALUE = '********';
-
-const redactSensitiveValues = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(redactSensitiveValues);
-  }
-  if (value !== null && typeof value === 'object') {
-    const sortedEntries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
-    const result: Record<string, unknown> = {};
-    for (const [k, v] of sortedEntries) {
-      result[k] = SENSITIVE_KEY_PATTERN.test(k) && v !== undefined && v !== null && v !== '' ? REDACTED_VALUE : redactSensitiveValues(v);
-    }
-    return result;
-  }
-  return value;
-};
-
-const formatAuthDisplay = (auth: ConnectionReference['authentication']): string => {
-  if (!auth) {
-    return '';
-  }
-  const type = auth.type ?? '';
-  const identity = auth.identity ? ` (${auth.identity})` : '';
-  const base = `${type}${identity}`.trim();
-  const extraKeys = Object.keys(auth).filter((k) => k !== 'type' && k !== 'identity');
-  if (extraKeys.length === 0) {
-    return base;
-  }
-  const extraObj: Record<string, unknown> = {};
-  for (const key of extraKeys) {
-    extraObj[key] = (auth as unknown as Record<string, unknown>)[key];
-  }
-  const redactedExtra = JSON.stringify(redactSensitiveValues(extraObj));
-  return base ? `${base} ${redactedExtra}` : redactedExtra;
-};
-
-export const formatImpersonationDisplay = (impersonation: ConnectionReference['impersonation']): string => {
-  if (!impersonation) {
-    return '';
-  }
-  const parts: string[] = [];
-  if (impersonation.source) {
-    parts.push(impersonation.source);
-  }
-  if (impersonation.objectId) {
-    parts.push(`(${impersonation.objectId})`);
-  }
-  if (parts.length > 0) {
-    return parts.join(' ');
-  }
-  return Object.keys(impersonation).length > 0 ? JSON.stringify(redactSensitiveValues(impersonation)) : '';
-};
-
-export const formatConnectionPropertiesDisplay = (properties: ConnectionReference['connectionProperties']): string => {
-  if (!properties || Object.keys(properties).length === 0) {
-    return '';
-  }
-  return JSON.stringify(redactSensitiveValues(properties));
-};
-
-export const sanitizeRuntimeUrl = (url: string | undefined): string => {
-  if (!url) {
-    return '';
-  }
-  const trimmed = url.trim();
-  if (!trimmed) {
-    return '';
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return REDACTED_VALUE;
-    }
-    return parsed.origin;
-  } catch {
-    return REDACTED_VALUE;
-  }
-};
-
-export interface ConnectionCompareDiffField {
-  key: string;
-  label: string;
-  beforeVal: string;
-  afterVal: string;
-}
-
-export interface ConnectionCompareFieldLabels {
-  connectionName: string;
-  connectionId: string;
-  authentication: string;
-  impersonation: string;
-  connectionRuntimeUrl: string;
-  connectionProperties: string;
-  resourceId: string;
-  apiId: string;
-  previousRedactedValue: string;
-  updatedRedactedValue: string;
-}
-
-const normalizeRawCompareValue = (value: unknown): unknown => {
-  if (value === undefined || value === null || value === '') {
-    return undefined;
-  }
-  if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0) {
-    return undefined;
-  }
-  return value;
-};
-
-export const computeConnectionCompareDiffFields = (
-  compareStatus: 'added' | 'modified' | 'removed' | 'unchanged' | undefined,
-  before: ConnectionReference | undefined,
-  after: ConnectionReference | undefined,
-  labels: ConnectionCompareFieldLabels
-): ConnectionCompareDiffField[] => {
-  if (!compareStatus || compareStatus === 'unchanged') {
-    return [];
-  }
-
-  const candidates: Array<{
-    key: string;
-    label: string;
-    beforeVal: string;
-    afterVal: string;
-    rawBefore: unknown;
-    rawAfter: unknown;
-    caseInsensitive?: boolean;
-  }> = [
-    {
-      key: 'connectionName',
-      label: labels.connectionName,
-      beforeVal: before?.connectionName ?? '',
-      afterVal: after?.connectionName ?? '',
-      rawBefore: before?.connectionName,
-      rawAfter: after?.connectionName,
-    },
-    {
-      key: 'connectionId',
-      label: labels.connectionId,
-      beforeVal: before?.connection?.id ?? before?.connectionId ?? '',
-      afterVal: after?.connection?.id ?? after?.connectionId ?? '',
-      rawBefore: before?.connection?.id ?? before?.connectionId,
-      rawAfter: after?.connection?.id ?? after?.connectionId,
-      caseInsensitive: true,
-    },
-    {
-      key: 'authentication',
-      label: labels.authentication,
-      beforeVal: formatAuthDisplay(before?.authentication),
-      afterVal: formatAuthDisplay(after?.authentication),
-      rawBefore: before?.authentication,
-      rawAfter: after?.authentication,
-    },
-    {
-      key: 'impersonation',
-      label: labels.impersonation,
-      beforeVal: formatImpersonationDisplay(before?.impersonation),
-      afterVal: formatImpersonationDisplay(after?.impersonation),
-      rawBefore: before?.impersonation,
-      rawAfter: after?.impersonation,
-    },
-    {
-      key: 'connectionRuntimeUrl',
-      label: labels.connectionRuntimeUrl,
-      beforeVal: sanitizeRuntimeUrl(before?.connectionRuntimeUrl),
-      afterVal: sanitizeRuntimeUrl(after?.connectionRuntimeUrl),
-      rawBefore: before?.connectionRuntimeUrl,
-      rawAfter: after?.connectionRuntimeUrl,
-    },
-    {
-      key: 'connectionProperties',
-      label: labels.connectionProperties,
-      beforeVal: formatConnectionPropertiesDisplay(before?.connectionProperties),
-      afterVal: formatConnectionPropertiesDisplay(after?.connectionProperties),
-      rawBefore: before?.connectionProperties,
-      rawAfter: after?.connectionProperties,
-    },
-    {
-      key: 'resourceId',
-      label: labels.resourceId,
-      beforeVal: before?.resourceId ?? '',
-      afterVal: after?.resourceId ?? '',
-      rawBefore: before?.resourceId,
-      rawAfter: after?.resourceId,
-      caseInsensitive: true,
-    },
-    {
-      key: 'apiId',
-      label: labels.apiId,
-      beforeVal: before?.api?.id ?? '',
-      afterVal: after?.api?.id ?? '',
-      rawBefore: before?.api?.id,
-      rawAfter: after?.api?.id,
-      caseInsensitive: true,
-    },
-  ];
-
-  if (compareStatus === 'modified') {
-    return candidates
-      .filter((field) => {
-        const normBefore = normalizeRawCompareValue(field.rawBefore);
-        const normAfter = normalizeRawCompareValue(field.rawAfter);
-        if (field.caseInsensitive) {
-          return String(normBefore ?? '').toLowerCase() !== String(normAfter ?? '').toLowerCase();
-        }
-        return !isEqual(normBefore, normAfter);
-      })
-      .map(({ key, label, beforeVal, afterVal }) => {
-        if (beforeVal === afterVal && beforeVal !== '') {
-          return {
-            key,
-            label,
-            beforeVal: `${beforeVal} (${labels.previousRedactedValue})`,
-            afterVal: `${afterVal} (${labels.updatedRedactedValue})`,
-          };
-        }
-        return { key, label, beforeVal, afterVal };
-      });
-  }
-  if (compareStatus === 'added') {
-    return candidates
-      .filter((field) => field.key !== 'apiId' && field.afterVal !== '')
-      .map(({ key, label, beforeVal, afterVal }) => ({ key, label, beforeVal, afterVal }));
-  }
-  return candidates
-    .filter((field) => field.key !== 'apiId' && field.beforeVal !== '')
-    .map(({ key, label, beforeVal, afterVal }) => ({ key, label, beforeVal, afterVal }));
-};
 
 export interface ConnectionReferenceWithNodes extends ConnectionReference {
   nodes: string[];
@@ -398,22 +152,6 @@ export const ConnectionEntry = ({
     description: 'Status for a connection selected at runtime by an expression',
   });
   const { beforeLabel: compareBeforeLabel, afterLabel: compareAfterLabel } = useCompareLabels();
-  const beforeLabel = intl.formatMessage(
-    {
-      defaultMessage: 'Before ({beforeLabel})',
-      id: 'ALVV2m',
-      description: 'Label for the baseline connection value in compare view',
-    },
-    { beforeLabel: compareBeforeLabel }
-  );
-  const afterLabel = intl.formatMessage(
-    {
-      defaultMessage: 'After ({afterLabel})',
-      id: 'tj/mZB',
-      description: 'Label for the target connection value in compare view',
-    },
-    { afterLabel: compareAfterLabel }
-  );
   const emptyValueText = intl.formatMessage({
     defaultMessage: '(none)',
     id: 'GMtJqn',
@@ -512,65 +250,17 @@ export const ConnectionEntry = ({
   ]);
 
   const compareBadge = useMemo(() => {
-    if (!isCompareChanged) {
+    if (!isCompareChanged || !compareStatus) {
       return null;
     }
-    if (compareStatus === 'added') {
-      return (
-        <Badge
-          appearance="tint"
-          color="success"
-          size="large"
-          icon={<Add12Filled style={{ width: 13, height: 13 }} />}
-          className={compareStyles.compareBadge}
-          data-testid={`connection-compare-badge-${refId ?? connectorId}`}
-          data-compare-status="added"
-        >
-          {intl.formatMessage({
-            defaultMessage: 'Added',
-            id: '8DFcla',
-            description: 'Badge label for an added connection reference in compare view',
-          })}
-        </Badge>
-      );
-    }
-    if (compareStatus === 'modified') {
-      return (
-        <Badge
-          appearance="tint"
-          color="brand"
-          size="large"
-          icon={<EditFilled fontSize={13} />}
-          className={compareStyles.compareBadge}
-          data-testid={`connection-compare-badge-${refId ?? connectorId}`}
-          data-compare-status="modified"
-        >
-          {intl.formatMessage({
-            defaultMessage: 'Modified',
-            id: '2MyHQN',
-            description: 'Badge label for a modified connection reference in compare view',
-          })}
-        </Badge>
-      );
-    }
     return (
-      <Badge
-        appearance="tint"
-        color="danger"
-        size="large"
-        icon={<Subtract12Filled style={{ width: 13, height: 13 }} />}
+      <CompareStatusBadge
+        status={compareStatus}
         className={compareStyles.compareBadge}
         data-testid={`connection-compare-badge-${refId ?? connectorId}`}
-        data-compare-status="removed"
-      >
-        {intl.formatMessage({
-          defaultMessage: 'Removed',
-          id: 'qMG2CS',
-          description: 'Badge label for a removed connection reference in compare view',
-        })}
-      </Badge>
+      />
     );
-  }, [compareStatus, compareStyles.compareBadge, connectorId, intl, isCompareChanged, refId]);
+  }, [compareStatus, compareStyles.compareBadge, connectorId, isCompareChanged, refId]);
 
   const previousRedactedValueLabel = intl.formatMessage({
     defaultMessage: 'previous sensitive value',
@@ -667,18 +357,15 @@ export const ConnectionEntry = ({
           {compareDiffFields.map((field) => (
             <div key={field.key} className={compareStyles.diffField}>
               <Text className={compareStyles.diffFieldLabel}>{field.label}</Text>
-              {(compareStatus === 'modified' || compareStatus === 'removed') && (
-                <div className={compareStyles.beforeBox}>
-                  <span className={compareStyles.beforeLabel}>{beforeLabel}</span>
-                  <Text className={compareStyles.valueText}>{field.beforeVal || emptyValueText}</Text>
-                </div>
-              )}
-              {(compareStatus === 'modified' || compareStatus === 'added') && (
-                <div className={compareStyles.afterBox}>
-                  <span className={compareStyles.afterLabel}>{afterLabel}</span>
-                  <Text className={compareStyles.valueText}>{field.afterVal || emptyValueText}</Text>
-                </div>
-              )}
+              <CompareDiffField
+                isModified
+                showBefore={compareStatus === 'modified' || compareStatus === 'removed'}
+                showAfter={compareStatus === 'modified' || compareStatus === 'added'}
+                beforeLabel={compareBeforeLabel}
+                afterLabel={compareAfterLabel}
+                beforeContent={<Text className={compareStyles.valueText}>{field.beforeVal || emptyValueText}</Text>}
+                afterContent={<Text className={compareStyles.valueText}>{field.afterVal || emptyValueText}</Text>}
+              />
             </div>
           ))}
         </div>

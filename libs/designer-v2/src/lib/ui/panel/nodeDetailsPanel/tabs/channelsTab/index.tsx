@@ -10,16 +10,14 @@ import { deinitializeNodes, initializeNodeOperationInputsData } from '../../../.
 import { getAllNodeData } from '../../../../../core/configuretemplate/utils/helper';
 import { initializeOperationDetails } from '../../../../../core/templates/utils/parametershelper';
 import { setIsWorkflowParametersDirty } from '../../../../../core/state/workflowparameters/workflowparametersSlice';
-import { useReadOnly, useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
-import { useNodeCompareData } from '../../../../../core/state/compare';
+import { useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
 import { equals } from '@microsoft/logic-apps-shared';
 
 export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const dispatch = useDispatch<AppDispatch>();
-  const readOnly = useReadOnly();
-  const nodeCompareData = useNodeCompareData(selectedNodeId);
-  const effectiveReadOnly = Boolean(readOnly || nodeCompareData?.status === 'removed');
+  const effectiveReadOnly = useIsNodeReadOnly(selectedNodeId);
   const supportedChannels = useSupportedChannels(selectedNodeId);
   const channel = useMemo(() => (supportedChannels.length > 0 ? supportedChannels[0] : undefined), [supportedChannels]);
   const [isLoading, setIsLoading] = useState(false);

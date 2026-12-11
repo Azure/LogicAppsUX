@@ -1,6 +1,7 @@
 import constants from '../../../../../common/constants';
 import type { AppDispatch } from '../../../../../core';
 import { StaticResultOption } from '../../../../../core/actions/bjsworkflow/staticresults';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
 import { deleteStaticResult, updateStaticResults } from '../../../../../core/state/operation/operationMetadataSlice';
 import { useParameterStaticResult } from '../../../../../core/state/operation/operationSelector';
 import { setPinnedPanelActiveTab, setSelectedPanelActiveTab } from '../../../../../core/state/panel/panelSlice';
@@ -19,6 +20,7 @@ import { useDispatch } from 'react-redux';
 export const TestingPanel: React.FC<PanelTabProps> = (props) => {
   const dispatch = useDispatch<AppDispatch>();
   const { isPanelPinned, nodeId: selectedNode } = props;
+  const effectiveReadOnly = useIsNodeReadOnly(selectedNode);
   const operationInfo = useOperationInfo(selectedNode);
   const { connectorId, operationId } = operationInfo;
   const staticResultSchema = useStaticResultSchema(connectorId, operationId);
@@ -31,6 +33,9 @@ export const TestingPanel: React.FC<PanelTabProps> = (props) => {
 
   const savePropertiesCallback = useCallback(
     (properties: OpenAPIV2.SchemaObject | null, updatedStaticResultOptions: StaticResultOption) => {
+      if (effectiveReadOnly) {
+        return;
+      }
       if (isNullOrUndefined(properties)) {
         dispatch(deinitializeStaticResultProperty({ id: name }));
         dispatch(deleteStaticResult({ id: selectedNode }));
@@ -40,7 +45,7 @@ export const TestingPanel: React.FC<PanelTabProps> = (props) => {
       }
       dispatch(selectPanelTabFn(constants.PANEL_TAB_NAMES.PARAMETERS));
     },
-    [dispatch, name, selectPanelTabFn, selectedNode]
+    [dispatch, effectiveReadOnly, name, selectPanelTabFn, selectedNode]
   );
 
   const cancelPropertiesCallback = useCallback(() => {
