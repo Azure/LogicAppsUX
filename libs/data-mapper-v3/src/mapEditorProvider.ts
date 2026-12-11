@@ -4,10 +4,19 @@
  */
 
 import * as vscode from 'vscode';
+import {
+  getPublishContext,
+  listAzurePublishResources,
+  parsePublishTarget,
+  publishMapArtifacts,
+  selectAzurePublishTarget,
+} from './publishing';
+import type { PublishResponse } from './protocol/publishProtocol';
 import { type HostToWebviewMessage, isWebviewToHostMessage, type SchemaLoadErrors, type SchemaSide } from './protocol/mapEditorProtocol';
 import * as path from 'path';
 import * as fs from 'fs';
 import { BtmSerializer } from './schema/btmSerializer';
+import { planMapImport } from './schema/mapImportPlanner';
 import { SchemaParser } from './schema/schemaParser';
 import { InstanceGenerator } from './schema/instanceGenerator';
 import { type MapDocument, type ScriptImplementation, ScriptType } from './model';
@@ -17,7 +26,8 @@ import { CompilerWorkerClient } from './worker/compilerWorkerClient';
 import type { CompileResult } from './compiler/xsltCompiler';
 import type { SchemaTree } from './model/schemaModel';
 import { resolveSchemaDependencies } from './schema/schemaDependencyResolver';
-import { resolveSchemaFilePath } from './schema/schemaFileResolver';
+import { readTextFileSync, resolveSchemaFilePath } from './schema/schemaFileResolver';
+import { resolveAssemblyFilePath, resolveExtensionObjectAssemblyPaths } from './schema/extensionObjectResolver';
 import { replaceSchema } from './schema/schemaReplacement';
 import { describeSchemaLoadError, SchemaNotFoundError, type SchemaLoadResult } from './schema/schemaLoadError';
 import {
@@ -30,6 +40,8 @@ import {
 import { errorCategory, getDataMapperLogger } from './logger';
 import { SCHEMA_BROWSE_DIRECTORY_KEY, getSelectedFileDirectory, resolveBrowseDirectory } from './browseLocation';
 import { copySchemaWithDependencies, getXsltOutputUri, listWorkspaceSchemas, schemasFolderName } from './workspaceStructure';
+import { formatTestMapXmlOutput, validateTestMapOutput } from './testMapOutput';
+import { prepareTutorialSchemas } from './tutorialProvisioning';
 
 export class MapEditorProvider implements vscode.CustomTextEditorProvider {
   public static readonly viewType = 'biztalkDataMapper.mapEditor';
@@ -52,9 +64,9 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
     this.compilerWorker = new CompilerWorkerClient(context);
   }
 
-  public static register(context: vscode.ExtensionContext): vscode.Disposable {
+  public static register(context: vscode.ExtensionContext, viewType = MapEditorProvider.viewType): vscode.Disposable {
     const provider = new MapEditorProvider(context);
-    const registration = vscode.window.registerCustomEditorProvider(MapEditorProvider.viewType, provider, {
+    const registration = vscode.window.registerCustomEditorProvider(viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
     });
@@ -134,6 +146,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
 
     this.logger.info(`Target schema ${targetSchemaTree ? 'loaded' : 'unavailable'}.`);
     let disposed = false;
+    let preparingTutorial = false;
     let schemaRequest = 0;
     const schemaCache = new Map<string, SchemaTree | undefined>();
     if (sourceSchemaTree || !sourceLoad.error) {
@@ -358,6 +371,52 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
               initData.data.availableSchemas = availableSchemas;
             }
             webviewPanel.webview.postMessage(initData);
+            break;
+          }
+          case 'openMapperDocumentation': {
+            const documentationUri = vscode.Uri.joinPath(this.context.extension.extensionUri, 'assets', 'readmes', 'btm-data-map.md');
+            await vscode.workspace.fs.stat(documentationUri);
+            await vscode.commands.executeCommand('markdown.showPreviewToSide', documentationUri);
+            break;
+          }
+          case 'startTutorial': {
+            if (preparingTutorial) {
+              throw new Error('Tutorial preparation is already in progress.');
+            }
+            preparingTutorial = true;
+            try {
+              const version = document.version;
+              const assertCurrent = (): void => {
+                if (!vscode.workspace.isTrusted) {
+                  throw new Error('Trust this workspace before preparing the tutorial schemas.');
+                }
+                if (disposed || document.isClosed || document.version !== version) {
+                  throw new Error('The map changed or was closed during tutorial preparation. Try again with an empty map.');
+                }
+              };
+              assertCurrent();
+              const currentMap = this.btmSerializer.deserialize(document.getText());
+              const hasSchema = (reference: MapDocument['sourceSchema']): boolean =>
+                Boolean(reference.location || reference.rootName || reference.namespace || reference.inlineSchemaXml);
+              if (
+                hasSchema(currentMap.sourceSchema) ||
+                hasSchema(currentMap.targetSchema) ||
+                currentMap.pages.some((page) => page.functoids.length > 0 || page.links.length > 0) ||
+                Object.keys(currentMap.targetValues ?? {}).length > 0 ||
+                Object.keys(currentMap.testValues ?? {}).length > 0 ||
+                currentMap.customXsltPath ||
+                currentMap.customExtensionXmlPath ||
+                currentMap.customXslt ||
+                currentMap.customExtensionXml
+              ) {
+                throw new Error('Start the tutorial from an empty map with no schemas, functoids, links, or custom mappings.');
+              }
+              const data = await prepareTutorialSchemas(document.uri, assertCurrent);
+              assertCurrent();
+              await webviewPanel.webview.postMessage({ type: 'tutorialPrepared', data } satisfies HostToWebviewMessage);
+            } finally {
+              preparingTutorial = false;
+            }
             break;
           }
           case 'browseCopilotContext': {
@@ -590,6 +649,31 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             }
             break;
           }
+          case 'uploadTestInput': {
+            try {
+              const inputFiles = await vscode.window.showOpenDialog({
+                defaultUri: this.getBrowseDefaultUri(document.uri),
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false,
+                filters: { 'XML Files': ['xml'] },
+                title: 'Select Test Input XML',
+              });
+              if (!inputFiles?.length) {
+                break;
+              }
+              const inputDocument = await vscode.workspace.openTextDocument(inputFiles[0]);
+              await this.rememberBrowseSelection(inputFiles[0]);
+              webviewPanel.webview.postMessage({
+                type: 'testInputLoaded',
+                data: { xml: inputDocument.getText() },
+              });
+            } catch (error) {
+              this.logger.error(`${operation}: input upload failed (${errorCategory(error)}).`);
+              vscode.window.showErrorMessage(`Failed to load input XML: ${error instanceof Error ? error.message : String(error)}`);
+            }
+            break;
+          }
           case 'generateInstance': {
             const side = message.side || 'source';
             let schemaTree = side === 'source' ? sourceSchemaTree : targetSchemaTree;
@@ -656,7 +740,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             // 1. Validate input against source schema
             // 2. Compile map to XSLT
             // 3. Transform input XML → output XML
-            // 4. Validate output against target schema
+            // 4. Validate XML output when applicable
             // 5. Save output file & report results
             const inputXml = message.data?.inputXml || '';
             const testMessages: string[] = [];
@@ -725,19 +809,24 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             try {
               const outputPath = path.join(path.dirname(xsltPath), `${btmName}_output.xml`);
               let outputXml: string | undefined;
+              const stylesheetPath = message.data.map.customXsltPath ? path.resolve(btmDir, message.data.map.customXsltPath) : undefined;
 
               // Try .NET XslCompiledTransform first (supports msxsl:script)
               const dotnetResult = await this.tryDotNetTransform(
                 xsltPath,
                 inputXml,
                 btmDir,
-                fs.existsSync(extensionObjectPath) ? extensionObjectPath : undefined
+                fs.existsSync(extensionObjectPath) ? extensionObjectPath : undefined,
+                stylesheetPath,
+                message.data.map.options
               );
               if (dotnetResult.success) {
                 outputXml = dotnetResult.output;
                 testMessages.push('✓ Transform completed (.NET XslCompiledTransform)');
               } else {
                 const requiresClrRuntime =
+                  !!message.data.map.options.xsltEngine ||
+                  message.data.map.options.useXslTransform === 'Yes' ||
                   compileResult.xslt.includes('urn:schemas-microsoft-com:xslt') ||
                   !!compileResult.extensionObjectXml?.includes('<ExtensionObject ');
                 if (requiresClrRuntime) {
@@ -757,11 +846,11 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 outputXml = await xslt.xsltProcess(xmlParser.xmlParse(inputXml), xmlParser.xmlParse(processedXslt));
               }
 
-              if (!outputXml || outputXml.trim().length === 0) {
-                this.logger.error(`${operation}: transformation produced empty output.`);
+              if (typeof outputXml !== 'string') {
+                this.logger.error(`${operation}: transformation did not return serialized output.`);
                 webviewPanel.webview.postMessage({
                   type: 'testMapResult',
-                  data: { output: '', error: `${testMessages.join('\n')}\n\n✗ Transform produced empty output. Check your map links.` },
+                  data: { output: '', error: `${testMessages.join('\n')}\n\n✗ Transform did not return serialized output.` },
                 });
                 break;
               }
@@ -769,29 +858,71 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 testMessages.push('✓ Transform completed');
               }
 
-              // Step 4: Validate output is well-formed XML
-              const formattedOutput = this.formatXml(outputXml);
+              let outputMethod: ReturnType<typeof validateTestMapOutput>;
               try {
-                const { XMLParser } = require('fast-xml-parser');
-                const outParser = new XMLParser({ ignoreAttributes: false });
-                outParser.parse(formattedOutput);
-                this.logger.info(`${operation}: output XML parsing completed.`);
-                testMessages.push('✓ Output XML is well-formed');
-              } catch (outParseErr: any) {
-                this.logger.warn(`${operation}: output XML parsing warning (${errorCategory(outParseErr)}).`);
-                testMessages.push(`⚠ Output XML validation warning: ${outParseErr.message}`);
+                outputMethod = validateTestMapOutput(
+                  compileResult.xslt,
+                  outputXml,
+                  dotnetResult.success ? (stylesheetPath ?? path.join(btmDir, 'map.xslt')) : undefined
+                );
+                if (outputMethod === 'xml') {
+                  outputXml = this.normalizeXmlForUtf8(outputXml);
+                }
+                this.logger.info(`${operation}: ${outputMethod} output validation completed.`);
+                testMessages.push(
+                  outputMethod === 'xml' ? '✓ Output XML is well-formed' : `✓ ${outputMethod.toUpperCase()} output preserved`
+                );
+              } catch (validationError: any) {
+                this.logger.error(`${operation}: output validation failed (${errorCategory(validationError)}).`);
+                webviewPanel.webview.postMessage({
+                  type: 'testMapResult',
+                  data: { output: '', error: `${testMessages.join('\n')}\n\n✗ Output validation failed:\n${validationError.message}` },
+                });
+                break;
+              }
+
+              if (outputMethod === 'xml') {
+                try {
+                  outputXml = formatTestMapXmlOutput(outputXml);
+                } catch (error) {
+                  this.logger.warn(`${operation}: could not format the XML output (${errorCategory(error)}); preserving original output.`);
+                }
               }
 
               // Step 5: Save output.xml
-              fs.writeFileSync(outputPath, formattedOutput, 'utf-8');
-              this.logger.info(`${operation}: output XML saved (${Buffer.byteLength(formattedOutput)} bytes); Test Map succeeded.`);
+              const outputUri = vscode.Uri.file(outputPath);
+              const outputDocument = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === outputUri.toString());
+              if (outputDocument) {
+                if (outputDocument.isDirty) {
+                  throw new Error('The output file has unsaved changes. Save or discard them before running Test Map again.');
+                }
+                if (outputDocument.getText() !== outputXml) {
+                  const edit = new vscode.WorkspaceEdit();
+                  edit.replace(outputUri, new vscode.Range(0, 0, outputDocument.lineCount, 0), outputXml);
+                  if (!(await vscode.workspace.applyEdit(edit))) {
+                    throw new Error('VS Code could not refresh the Test Map output.');
+                  }
+                  if (!(await outputDocument.save())) {
+                    throw new Error('VS Code could not save the refreshed Test Map output.');
+                  }
+                }
+              } else {
+                fs.writeFileSync(outputPath, outputXml, 'utf-8');
+              }
+              this.logger.info(`${operation}: output saved (${Buffer.byteLength(outputXml)} bytes); Test Map succeeded.`);
               testMessages.push(`✓ Output saved: ${btmName}_output.xml`);
 
               // Open the output file in VS Code
-              const outputUri = vscode.Uri.file(outputPath);
-              await vscode.window.showTextDocument(outputUri, { viewColumn: vscode.ViewColumn.Beside });
+              const outputGroup = vscode.window.tabGroups.all.find((group) =>
+                group.tabs.some((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === outputUri.toString())
+              );
+              await vscode.window.showTextDocument(outputUri, {
+                viewColumn: outputGroup?.viewColumn ?? vscode.ViewColumn.Beside,
+                preserveFocus: true,
+                preview: false,
+              });
 
-              const resultSummary = `${testMessages.join('\n')}\n\n${'─'.repeat(50)}\n${formattedOutput}`;
+              const resultSummary = `${testMessages.join('\n')}\n\n${'─'.repeat(50)}\n${outputXml}`;
               webviewPanel.webview.postMessage({
                 type: 'testMapResult',
                 data: { output: resultSummary },
@@ -870,6 +1001,34 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
               break;
             }
             await this.deployToLogicApps(compileResult.xslt, document, compileResult.assemblyPaths || []);
+            break;
+          }
+          case 'publishRequest': {
+            const response: PublishResponse = { type: 'publishResponse', id: message.id };
+            try {
+              if (message.method === 'context') {
+                response.result = await getPublishContext(document);
+              } else if (message.method === 'azureTarget') {
+                response.result = await selectAzurePublishTarget();
+              } else if (message.method === 'azureResources') {
+                response.result = await listAzurePublishResources(message.query);
+              } else {
+                const target = parsePublishTarget(message.target);
+                const map = this.loadCustomTransform(message.data as MapDocument, document);
+                const result = await this.compileMap(map, sourceSchemaTree, targetSchemaTree);
+                if (!result.success || !result.xslt) {
+                  throw new Error(`Compilation failed: ${result.errors.map((error) => error.message).join('\n')}`);
+                }
+                const schemas = planMapImport(document.uri.fsPath, this.btmSerializer.serialize(map));
+                if (schemas.warnings.length) {
+                  throw new Error(`Map schemas could not be published: ${schemas.warnings.join(' ')}`);
+                }
+                response.result = await publishMapArtifacts(document, result.xslt, target, result.assemblyPaths ?? [], schemas.schemaFiles);
+              }
+            } catch (error) {
+              response.error = error instanceof Error ? error.message : String(error);
+            }
+            await webviewPanel.webview.postMessage(response);
             break;
           }
           case 'copilotPrompt': {
@@ -1045,6 +1204,13 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
       } catch (error) {
         this.logger.error(`${operation} failed (${errorCategory(error)}); details shown in the editor.`);
         const detail = error instanceof Error ? error.message : String(error);
+        if (message.type === 'startTutorial') {
+          await webviewPanel.webview.postMessage({
+            type: 'tutorialPreparationFailed',
+            data: { message: detail },
+          } satisfies HostToWebviewMessage);
+          return;
+        }
         vscode.window.showErrorMessage(`Data Mapper ${message.type} failed: ${detail}`);
         if (message.type === 'testMapWithInput') {
           await webviewPanel.webview.postMessage({ type: 'testMapResult', data: { output: '', error: detail } });
@@ -1105,15 +1271,55 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
     const baseDirectory = path.dirname(document.uri.fsPath);
     if (map.customXsltPath) {
       const xsltPath = path.resolve(baseDirectory, map.customXsltPath);
-      hydrated.customXslt = fs.existsSync(xsltPath) ? fs.readFileSync(xsltPath, 'utf-8') : '';
+      const xslt = readTextFileSync(xsltPath);
+      if (xslt === undefined) {
+        throw new Error(`Custom XSLT file could not be read: ${xsltPath}`);
+      }
+      hydrated.customXslt = xslt;
     }
     if (map.customExtensionXmlPath) {
       const extensionPath = path.resolve(baseDirectory, map.customExtensionXmlPath);
-      hydrated.customExtensionXml = fs.existsSync(extensionPath) ? fs.readFileSync(extensionPath, 'utf-8') : '';
+      const extensionXml = readTextFileSync(extensionPath);
+      if (extensionXml === undefined) {
+        throw new Error(`Custom extension-object XML file could not be read: ${extensionPath}`);
+      }
+      try {
+        hydrated.customExtensionXml = resolveExtensionObjectAssemblyPaths(extensionXml, path.dirname(extensionPath));
+      } catch (error) {
+        throw new Error(`${error instanceof Error ? error.message : String(error)}: ${extensionPath}`);
+      }
+    } else if (map.customExtensionXml !== undefined) {
+      hydrated.customExtensionXml = resolveExtensionObjectAssemblyPaths(map.customExtensionXml, baseDirectory);
     } else if (map.customXsltPath) {
       hydrated.customExtensionXml = '<ExtensionObjects />';
     }
+    hydrated.pages = map.pages.map((page) => ({
+      ...page,
+      functoids: page.functoids.map((functoid) => ({
+        ...functoid,
+        parameters: functoid.parameters.map((parameter) =>
+          parameter.type === 'assemblyPath' ? { ...parameter, value: resolveAssemblyFilePath(parameter.value, baseDirectory) } : parameter
+        ),
+        ...(functoid.scriptImplementations
+          ? {
+              scriptImplementations: functoid.scriptImplementations.map((implementation) =>
+                implementation.assemblyPath
+                  ? { ...implementation, assemblyPath: resolveAssemblyFilePath(implementation.assemblyPath, baseDirectory) }
+                  : implementation
+              ),
+            }
+          : {}),
+      })),
+    }));
     return hydrated;
+  }
+
+  private normalizeXmlForUtf8(content: string): string {
+    return content
+      .replace(/^\uFEFF/, '')
+      .replace(/^(\s*<\?xml\s[^?]*\bencoding\s*=\s*)(["'])([^"']+)\2/i, (declaration, prefix, quote, encoding) =>
+        encoding.toLowerCase() === 'utf-8' ? declaration : `${prefix}${quote}utf-8${quote}`
+      );
   }
 
   private async compileMap(map: MapDocument, sourceSchema?: SchemaTree, targetSchema?: SchemaTree): Promise<CompileResult> {
@@ -1124,6 +1330,12 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
       const enrichedMap = await this.enrichExternalAssemblyMetadata(map);
       this.logger.info('Compilation: sending map to compiler worker.');
       const result = await this.compilerWorker.compileMap({ map: enrichedMap, sourceSchema, targetSchema });
+      if (result.xslt !== undefined) {
+        result.xslt = this.normalizeXmlForUtf8(result.xslt);
+      }
+      if (result.extensionObjectXml !== undefined) {
+        result.extensionObjectXml = this.normalizeXmlForUtf8(result.extensionObjectXml);
+      }
       const summary = `Compilation ${result.success ? 'succeeded' : 'failed'} in ${Date.now() - started}ms: ${result.errors.length} errors, ${result.warnings.length} warnings. Diagnostic details are shown in the editor.`;
       if (!result.success) {
         this.logger.error(summary);
@@ -1211,7 +1423,9 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
     xsltPath: string,
     inputXml: string,
     btmDir: string,
-    extensionObjectPath?: string
+    extensionObjectPath?: string,
+    stylesheetPath?: string,
+    options?: MapDocument['options']
   ): Promise<{ success: boolean; output?: string; error?: string }> {
     const started = Date.now();
     this.logger.info('Test Map: starting .NET worker transformation.');
@@ -1222,6 +1436,9 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
         extensionObjectXml:
           extensionObjectPath && fs.existsSync(extensionObjectPath) ? fs.readFileSync(extensionObjectPath, 'utf-8') : undefined,
         workingDirectory: btmDir,
+        stylesheetPath,
+        xsltEngine: options?.xsltEngine,
+        useXslTransform: options?.useXslTransform,
       });
       this.logger.info(
         `Test Map: .NET transformation completed in ${Date.now() - started}ms; ${result.diagnostics.length} diagnostics; output=${Buffer.byteLength(result.outputXml)} bytes.`
@@ -1341,33 +1558,6 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
 
     result += xslt.substring(lastIndex);
     return result;
-  }
-
-  private formatXml(xml: string): string {
-    // Simple XML pretty-printer
-    let formatted = '';
-    let indent = 0;
-    const lines = xml.replace(/>\s*</g, '>\n<').split('\n');
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        continue;
-      }
-      if (trimmed.startsWith('</')) {
-        indent = Math.max(0, indent - 1);
-      }
-      formatted += `${'  '.repeat(indent)}${trimmed}\n`;
-      if (
-        trimmed.startsWith('<') &&
-        !trimmed.startsWith('</') &&
-        !trimmed.startsWith('<?') &&
-        !trimmed.endsWith('/>') &&
-        !trimmed.includes('</')
-      ) {
-        indent++;
-      }
-    }
-    return `<?xml version="1.0" encoding="utf-8"?>\n${formatted.replace(/^<\?xml[^?]*\?>\s*/i, '')}`;
   }
 
   private async resolveSchemaDependencies(schemaXml: string, schemaPath: string): Promise<Map<string, any>> {

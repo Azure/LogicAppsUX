@@ -50,6 +50,18 @@ export const PanelRoot = (props: PanelRootProps): JSX.Element | null => {
   const selectedNodeIds = useOperationPanelSelectedNodeIds();
   const isMultiSelect = currentPanelMode === 'Operation' && selectedNodeIds.length > 2;
 
+  // Keep MultiSelectPanel mounted while collapsing so its Drawer exit animation completes
+  // instead of unmounting immediately when selection is cleared.
+  const lastOperationSurfaceRef = useRef<'multiSelect' | 'nodeDetails'>('nodeDetails');
+  if (currentPanelMode !== 'Operation') {
+    lastOperationSurfaceRef.current = 'nodeDetails';
+  } else if (isMultiSelect && !collapsed) {
+    lastOperationSurfaceRef.current = 'multiSelect';
+  } else if (!collapsed) {
+    lastOperationSurfaceRef.current = 'nodeDetails';
+  }
+  const showMultiSelect = isMultiSelect || (collapsed && lastOperationSurfaceRef.current === 'multiSelect');
+
   const panelContainerElement = panelContainerRef.current;
 
   const [width, setWidth] = useState<PanelSize | string>(currentPanelMode === 'Discovery' ? PanelSize.Small : PanelSize.Medium);
@@ -181,7 +193,7 @@ export const PanelRoot = (props: PanelRootProps): JSX.Element | null => {
   }
 
   return !isLoadingPanel && currentPanelMode === 'Operation' ? (
-    isMultiSelect ? (
+    showMultiSelect ? (
       <MultiSelectPanel {...commonPanelProps} />
     ) : (
       <NodeDetailsPanel {...commonPanelProps} />

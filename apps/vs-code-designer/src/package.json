@@ -9,6 +9,20 @@
     "vscode": "^1.105.0"
   },
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "azureLogicAppsStandard.dataMapperV2",
+        "displayName": "Mapper Editor (LML)",
+        "selector": [{ "filenamePattern": "*.lml" }],
+        "priority": "default"
+      },
+      {
+        "viewType": "azureLogicAppsStandard.dataMapperV3",
+        "displayName": "Mapper Editor",
+        "selector": [{ "filenamePattern": "*.btm" }],
+        "priority": "default"
+      }
+    ],
     "breakpoints": [
       {
         "language": "json"
@@ -36,10 +50,6 @@
           "title": "Create logic app in Azure...",
           "type": "LogicApp",
           "detail": "To create and run automated workflows with little to no code."
-        },
-        {
-          "command": "azureLogicAppsStandard.switchToDataMapperV2",
-          "title": "Switch to Data Mapper Version 2"
         }
       ],
       "activation": {
@@ -48,6 +58,21 @@
       }
     },
     "commands": [
+      {
+        "command": "azureLogicAppsStandard.dataMap.openDataMap",
+        "title": "Open Data Map",
+        "category": "Azure Logic Apps"
+      },
+      {
+        "command": "azureLogicAppsStandard.dataMap.addDataMap",
+        "title": "Add new map...",
+        "category": "Azure Logic Apps"
+      },
+      {
+        "command": "azureLogicAppsStandard.dataMap.importDataMap",
+        "title": "Import data map...",
+        "category": "Azure Logic Apps"
+      },
       {
         "command": "azureLogicAppsStandard.openDesigner",
         "title": "Open designer",
@@ -66,6 +91,11 @@
           "light": "assets/light/CreateNewProject.svg",
           "dark": "assets/dark/CreateNewProject.svg"
         }
+      },
+      {
+        "command": "azureLogicAppsStandard.createMapperProject",
+        "title": "Add mapper",
+        "category": "Azure Logic Apps"
       },
       {
         "command": "azureLogicAppsStandard.createCustomCodeProject",
@@ -377,11 +407,6 @@
         "when": "resourceExtname in azureLogicAppsStandard.dataMap.supportedDataMapDefinitionFileExts"
       },
       {
-        "command": "azureLogicAppsStandard.dataMap.switchToDataMapperV2",
-        "title": "Switch to Data Mapper Version 2",
-        "category": "Azure Logic Apps"
-      },
-      {
         "command": "azureLogicAppsStandard.parameterizeProjectConnections",
         "title": "Parameterize project connections",
         "category": "Azure Logic Apps",
@@ -417,29 +442,19 @@
         "label": "Create Project (New)"
       }
     ],
-    "views": {
-      "azure": [
-        {
-          "id": "azDataMapper",
-          "name": "Data Mapper"
-        }
-      ]
-    },
-    "viewsWelcome": [
-      {
-        "view": "azDataMapper",
-        "contents": "[Create data map](command:azureLogicAppsStandard.dataMap.createDataMap)\n[Load existing data map](command:azureLogicAppsStandard.dataMap.loadDataMapFile)"
-      }
-    ],
     "menus": {
       "azureLogicAppsStandard.submenus.createProject": [
         {
-          "command": "azureLogicAppsStandard.createCustomCodeProject",
+          "command": "azureLogicAppsStandard.createMapperProject",
           "group": "1_projects@1"
         },
         {
-          "command": "azureLogicAppsStandard.createLogicAppProject",
+          "command": "azureLogicAppsStandard.createCustomCodeProject",
           "group": "1_projects@2"
+        },
+        {
+          "command": "azureLogicAppsStandard.createLogicAppProject",
+          "group": "1_projects@3"
         },
         {
           "command": "azureLogicAppsStandard.createProject",
@@ -479,11 +494,6 @@
           "submenu": "azureLogicAppsStandard.submenus.workspaceActions",
           "when": "view == azureWorkspace",
           "group": "navigation@2"
-        },
-        {
-          "command": "azureLogicAppsStandard.dataMap.createDataMap",
-          "when": "view == azDataMapper",
-          "group": "navigation@1"
         }
       ],
       "view/item/context": [
@@ -710,9 +720,9 @@
       ],
       "explorer/context": [
         {
-          "command": "azureLogicAppsStandard.dataMap.createDataMap",
-          "when": "azureLogicAppsStandard.hasProject && resourceFilename in azureLogicAppsStandard.dataMap.dmFolders",
-          "group": "navigation"
+          "command": "azureLogicAppsStandard.dataMap.openDataMap",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(btm|lml)$/i",
+          "group": "navigation@1"
         },
         {
           "submenu": "azureLogicAppsStandard.submenus.createProject",
@@ -720,8 +730,18 @@
           "group": "zzz_LogicAppsProjectCreation@1"
         },
         {
+          "command": "azureLogicAppsStandard.dataMap.addDataMap",
+          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.dataMap.projectFolders",
+          "group": "zzz_LogicAppsProject@1"
+        },
+        {
+          "command": "azureLogicAppsStandard.dataMap.importDataMap",
+          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.dataMap.projectFolders",
+          "group": "zzz_LogicAppsProject@2"
+        },
+        {
           "command": "azureLogicAppsStandard.createWorkflow",
-          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders",
+          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.dataMap.projectFolders",
           "group": "zzz_LogicAppsProject@1"
         },
         {
@@ -756,27 +776,27 @@
         },
         {
           "command": "azureLogicAppsStandard.switchDebugMode",
-          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders",
+          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.dataMap.projectFolders",
           "group": "zzz_LogicAppsProject@2"
         },
         {
           "command": "azureLogicAppsStandard.switchToDotnetProject",
-          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.codefulLogicAppFolders",
+          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.dataMap.projectFolders && resourcePath not in azureLogicAppsStandard.codefulLogicAppFolders",
           "group": "zzz_LogicAppsProject@3"
         },
         {
           "command": "azureLogicAppsStandard.useSQLStorage",
-          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders",
+          "when": "explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.dataMap.projectFolders",
           "group": "zzz_LogicAppsProject@4"
         },
         {
           "command": "azureLogicAppsStandard.deploy",
-          "when": "explorerResourceIsFolder && azureLogicAppsStandard.hasProject && (explorerResourceIsRoot || resourcePath in azureLogicAppsStandard.logicAppProjectFolders)",
+          "when": "explorerResourceIsFolder && azureLogicAppsStandard.hasProject && (explorerResourceIsRoot || resourcePath in azureLogicAppsStandard.logicAppProjectFolders || resourcePath in azureLogicAppsStandard.dataMap.projectFolders)",
           "group": "zzz_LogicAppsDeployment@1"
         },
         {
           "command": "azureLogicAppsStandard.generateDeploymentScripts",
-          "when": "explorerResourceIsFolder && azureLogicAppsStandard.hasProject && (explorerResourceIsRoot || resourcePath in azureLogicAppsStandard.logicAppProjectFolders)",
+          "when": "explorerResourceIsFolder && azureLogicAppsStandard.hasProject && (explorerResourceIsRoot || resourcePath in azureLogicAppsStandard.logicAppProjectFolders || resourcePath in azureLogicAppsStandard.dataMap.projectFolders)",
           "group": "zzz_LogicAppsDeployment@2"
         },
         {
@@ -793,11 +813,6 @@
           "command": "azureLogicAppsStandard.enableAzureConnectors",
           "when": "azureLogicAppsStandard.hasProject && resourceFilename==workflow.json",
           "group": "navigation@2"
-        },
-        {
-          "command": "azureLogicAppsStandard.dataMap.loadDataMapFile",
-          "group": "navigation",
-          "when": "azureLogicAppsStandard.hasProject && resourceExtname in azureLogicAppsStandard.dataMap.supportedDataMapDefinitionFileExts"
         }
       ],
       "commandPalette": [
@@ -881,13 +896,6 @@
             "readOnly": true,
             "description": "The default language to use when performing operations like \"Create New Workflow\".",
             "enumDescriptions": [""]
-          },
-          "azureLogicAppsStandard.dataMapperVersion": {
-            "type": "number",
-            "enum": [1, 2],
-            "description": "The default version of Data Mapper to use when performing operations like \"Create data map\".",
-            "enumDescriptions": ["Version 1 (Deprecated)", "Version 2"],
-            "default": 2
           },
           "azureLogicAppsStandard.designerVersion": {
             "type": "number",
@@ -1115,6 +1123,7 @@
   "extensionDependencies": ["ms-azuretools.vscode-azureresourcegroups"],
   "extensionPack": ["azurite.azurite", "ms-dotnettools.csharp", "ms-dotnettools.csdevkit"],
   "activationEvents": [
+    "workspaceContains:**/*.btm",
     "onView:azureWorkspace",
     "onView:azureResourceGroups",
     "workspaceContains:host.json",

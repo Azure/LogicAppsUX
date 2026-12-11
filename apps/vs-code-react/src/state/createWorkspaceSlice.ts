@@ -50,7 +50,7 @@ export interface CreateWorkspaceState {
   workspaceRootFolder: string;
   currentFolderPath: string;
   currentWorkspace: boolean;
-  projectCreationMode?: 'logicApp' | 'customCode';
+  projectCreationMode?: 'logicApp' | 'customCode' | 'dataMap';
   hasExistingLogicApp: boolean;
 }
 

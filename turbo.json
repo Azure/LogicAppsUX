@@ -38,6 +38,7 @@
     "vscode-designer#build:extension": {
       "cache": false,
       "env": ["NPM_CONFIG_USERCONFIG"],
+      "passThroughEnv": ["LOCALAPPDATA"],
       "dependsOn": ["build"]
     },
     "vscode-react#build:extension": {

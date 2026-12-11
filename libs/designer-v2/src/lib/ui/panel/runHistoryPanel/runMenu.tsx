@@ -1,4 +1,4 @@
-import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Spinner } from '@fluentui/react-components';
+import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Spinner, Tooltip } from '@fluentui/react-components';
 import { equals, type Run } from '@microsoft/logic-apps-shared';
 import { useIntl } from 'react-intl';
 
@@ -16,6 +16,7 @@ import {
 import { useCallback, useMemo } from 'react';
 import type { FilterTypes } from './runHistoryPanel';
 import { useCancelRun, useResubmitRun, useRun, useRunsInfiniteQuery } from '../../../core/queries/runs';
+import { useIsStatelessWorkflow } from '../../../core/state/designerView/designerViewSelectors';
 
 const CopyIcon = bundleIcon(CopyFilled, CopyRegular);
 const ResubmitIcon = bundleIcon(ArrowRedoFilled, ArrowRedoRegular);
@@ -44,11 +45,19 @@ export const RunMenu = (props: {
     id: 'DyiMWE',
   });
 
+  const statelessRetryDisabledTooltip = intl.formatMessage({
+    defaultMessage: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+    description: 'Tooltip shown when retry is disabled for stateless workflows',
+    id: 'ZFkH2i',
+  });
+
   const cancelText = intl.formatMessage({
     defaultMessage: 'Cancel',
     description: 'Cancel run text',
     id: '56TR3P',
   });
+
+  const isStatelessWorkflow = useIsStatelessWorkflow();
 
   const runsQuery = useRunsInfiniteQuery();
   const runQuery = useRun(run.id);
@@ -106,11 +115,18 @@ export const RunMenu = (props: {
           <MenuItem icon={<CopyIcon />} onClick={onCopy}>
             {copyText}
           </MenuItem>
-          {!isDraftRun && (
-            <MenuItem icon={<ResubmitIcon />} onClick={onResubmit}>
-              {resubmitText}
-            </MenuItem>
-          )}
+          {!isDraftRun &&
+            (isStatelessWorkflow ? (
+              <Tooltip content={statelessRetryDisabledTooltip} relationship="description" withArrow>
+                <MenuItem disabled icon={<ResubmitIcon />} onClick={onResubmit}>
+                  {resubmitText}
+                </MenuItem>
+              </Tooltip>
+            ) : (
+              <MenuItem icon={<ResubmitIcon />} onClick={onResubmit}>
+                {resubmitText}
+              </MenuItem>
+            ))}
           {run.properties.status === 'Running' ? (
             <MenuItem icon={<CancelIcon />} onClick={onCancel}>
               {cancelText}

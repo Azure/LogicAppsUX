@@ -179,6 +179,8 @@
     flex-direction: row;
     max-height: 100%;
     width: 100%;
+    // Hold the final width during the open/close width animation; the drawer clips the overflow.
+    min-width: ~'min(var(--msla-panel-width, 100%), 100vw)';
 
     &.msla-panel-container-nested-left {
       flex-direction: row-reverse;

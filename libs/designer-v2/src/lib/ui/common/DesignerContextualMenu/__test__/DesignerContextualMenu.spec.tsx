@@ -141,8 +141,8 @@ vi.mock('../../../../ui/menuItems', () => ({
       Copy
     </button>
   ),
-  ResubmitMenuItem: ({ onClick }: { onClick: () => void }) => (
-    <button type="button" data-testid="resubmit-menu-item" onClick={onClick}>
+  ResubmitMenuItem: ({ onClick, disabled, tooltip }: { onClick: () => void; disabled?: boolean; tooltip?: string }) => (
+    <button type="button" data-testid="resubmit-menu-item" disabled={disabled} data-tooltip={tooltip} onClick={onClick}>
       Resubmit
     </button>
   ),
@@ -243,6 +243,7 @@ describe('DesignerContextualMenu', () => {
       nodeId: 'test-node',
       location: { x: 100, y: 80 },
     });
+    vi.spyOn(designerViewSelectors, 'useIsStatelessWorkflow').mockReturnValue(false);
     vi.spyOn(workflowSelectors, 'useIsActionCollapsed').mockReturnValue(false);
     vi.spyOn(workflowSelectors, 'useNodeDisplayName').mockReturnValue('Test Node');
     vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({});
@@ -254,6 +255,8 @@ describe('DesignerContextualMenu', () => {
     vi.spyOn(panelSelectors, 'useOperationPanelSelectedNodeIds').mockReturnValue([]);
     vi.spyOn(designerOptionsSelectors, 'useSuppressDefaultNodeSelectFunctionality').mockReturnValue(false);
     vi.spyOn(designerOptionsSelectors, 'useNodeSelectAdditionalCallback').mockReturnValue(undefined);
+    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(false);
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue(undefined);
     vi.spyOn(operationInfoHook, 'useOperationInfo').mockReturnValue({ type: 'action' } as any);
   });
 
@@ -524,5 +527,19 @@ describe('DesignerContextualMenu', () => {
     vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('unchanged');
     const unchangedTree = renderMenu();
     expect(findRevertMenuItems(unchangedTree)).toHaveLength(0);
+  });
+
+  it('disables resubmit menu item with stateless tooltip for stateless workflows', () => {
+    vi.spyOn(designerViewSelectors, 'useIsStatelessWorkflow').mockReturnValue(true);
+    vi.spyOn(workflowSelectors, 'useRunData').mockReturnValue({ canResubmit: true } as any);
+    vi.spyOn(workflowSelectors, 'useRunMode').mockReturnValue('Standard');
+
+    const tree = renderMenu();
+    const resubmitItem = tree.root.findByProps({ 'data-testid': 'resubmit-menu-item' });
+
+    expect(resubmitItem.props.disabled).toBe(true);
+    expect(resubmitItem.props['data-tooltip']).toBe(
+      'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.'
+    );
   });
 });

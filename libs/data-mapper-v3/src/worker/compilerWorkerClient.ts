@@ -31,6 +31,9 @@ export interface WorkerTestMapRequest {
   inputXml: string;
   extensionObjectXml?: string;
   workingDirectory?: string;
+  stylesheetPath?: string;
+  xsltEngine?: string;
+  useXslTransform?: 'Undefined' | 'Yes' | 'No';
 }
 
 export interface WorkerTestMapResult {

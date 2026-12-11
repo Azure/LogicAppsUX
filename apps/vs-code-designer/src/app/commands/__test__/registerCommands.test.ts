@@ -209,6 +209,7 @@ describe('registerCommands', () => {
 
     it.each([
       [extensionCommand.createProject, undefined],
+      [extensionCommand.createMapperProject, 'dataMap'],
       [extensionCommand.createCustomCodeProject, 'customCode'],
       [extensionCommand.createLogicAppProject, 'logicApp'],
     ])('forwards the Explorer resource for %s', async (command, mode) => {
@@ -242,6 +243,7 @@ describe('registerCommands', () => {
           (entry: { command: string }) => entry.command
         )
       ).toEqual([
+        'azureLogicAppsStandard.createMapperProject',
         'azureLogicAppsStandard.createCustomCodeProject',
         'azureLogicAppsStandard.createLogicAppProject',
         'azureLogicAppsStandard.createProject',
@@ -255,38 +257,46 @@ describe('registerCommands', () => {
       );
     });
 
-    it('contributes project-specific actions only to Logic App folders', () => {
-      const folderActions = explorerMenu.filter((entry) => entry.when?.startsWith('explorerResourceIsFolder && resourcePath in'));
-      expect(folderActions.map((entry) => entry.command)).toEqual([
+    it('contributes Logic App actions only to Logic App folders that are not Data Map projects', () => {
+      const logicAppWhen =
+        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.dataMap.projectFolders';
+      expect(explorerMenu.filter((entry) => entry.when === logicAppWhen).map((entry) => entry.command)).toEqual([
         'azureLogicAppsStandard.createWorkflow',
         'azureLogicAppsStandard.switchDebugMode',
-        'azureLogicAppsStandard.switchToDotnetProject',
         'azureLogicAppsStandard.useSQLStorage',
       ]);
-      expect(folderActions.map((entry) => entry.when)).toEqual([
-        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders',
-        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders',
-        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders && resourcePath not in azureLogicAppsStandard.codefulLogicAppFolders',
-        'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.logicAppProjectFolders',
+      expect(explorerMenu.find((entry) => entry.command === 'azureLogicAppsStandard.switchToDotnetProject')?.when).toBe(
+        `${logicAppWhen} && resourcePath not in azureLogicAppsStandard.codefulLogicAppFolders`
+      );
+    });
+
+    it('offers add and import only on Data Map project folders', () => {
+      const dataMapWhen = 'explorerResourceIsFolder && resourcePath in azureLogicAppsStandard.dataMap.projectFolders';
+      expect(explorerMenu.filter((entry) => entry.when === dataMapWhen).map((entry) => entry.command)).toEqual([
+        'azureLogicAppsStandard.dataMap.addDataMap',
+        'azureLogicAppsStandard.dataMap.importDataMap',
       ]);
     });
 
-    it('offers deployment on workspace roots and Logic App folders', () => {
+    it('offers deployment on workspace roots, Logic App folders, and Data Map folders', () => {
       for (const command of ['azureLogicAppsStandard.deploy', 'azureLogicAppsStandard.generateDeploymentScripts']) {
         expect(explorerMenu.find((entry) => entry.command === command)?.when).toBe(
-          'explorerResourceIsFolder && azureLogicAppsStandard.hasProject && (explorerResourceIsRoot || resourcePath in azureLogicAppsStandard.logicAppProjectFolders)'
+          'explorerResourceIsFolder && azureLogicAppsStandard.hasProject && (explorerResourceIsRoot || resourcePath in azureLogicAppsStandard.logicAppProjectFolders || resourcePath in azureLogicAppsStandard.dataMap.projectFolders)'
         );
       }
     });
 
-    it('preserves the existing Data Mapper entry points', () => {
+    it('contributes the Data Mapper entry points', () => {
       const commands = extensionManifest.contributes.commands.map((entry: { command: string }) => entry.command);
       expect(commands).toEqual(
         expect.arrayContaining([
           'azureLogicAppsStandard.createWorkflow',
+          'azureLogicAppsStandard.createMapperProject',
+          'azureLogicAppsStandard.dataMap.openDataMap',
+          'azureLogicAppsStandard.dataMap.addDataMap',
+          'azureLogicAppsStandard.dataMap.importDataMap',
           'azureLogicAppsStandard.dataMap.createDataMap',
           'azureLogicAppsStandard.dataMap.loadDataMapFile',
-          'azureLogicAppsStandard.dataMap.switchToDataMapperV2',
         ])
       );
     });

@@ -40,6 +40,7 @@ export const workspace = {
         dispose: vi.fn()
     })),
     findFiles: vi.fn(),
+    onDidChangeWorkspaceFolders: vi.fn(() => ({ dispose: vi.fn() })),
     onDidChangeTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
     onWillSaveTextDocument: vi.fn(() => ({ dispose: vi.fn() })),
     onDidSaveTextDocument: vi.fn(() => ({ dispose: vi.fn() })),

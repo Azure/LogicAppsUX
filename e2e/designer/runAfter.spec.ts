@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { GoToMockWorkflow } from './utils/GoToWorkflow';
+import { GoToMockWorkflow, waitForViewportToSettle } from './utils/GoToWorkflow';
 
 test.describe(
   'RunAfter Tests',
@@ -17,6 +17,7 @@ test.describe(
       await expect(page.getByRole('menuitem', { name: 'Run After' })).toBeVisible();
       await page.getByRole('menuitem', { name: 'Run After' }).click();
       await expect(page.getByLabel('Expand Initialize')).toBeVisible();
+      await waitForViewportToSettle(page);
 
       await page.getByLabel('Filter array operation, Data').click({
         button: 'right',

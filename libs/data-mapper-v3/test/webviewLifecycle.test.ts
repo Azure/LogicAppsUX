@@ -26,7 +26,15 @@ vi.mock('../webview/src/components/MapperAppController', async (importOriginal) 
 vi.mock('../webview/src/components/CopilotPanel', () => ({}));
 vi.mock('../webview/src/components/EmptySchemaPlaceholder', () => ({}));
 vi.mock('../webview/src/components/FunctoidConfigDialog', () => ({}));
-vi.mock('../webview/src/components/FunctoidPalette', () => ({}));
+vi.mock('../webview/src/components/FunctoidPalette', () => {
+  customElements.define(
+    'biztalk-functoid-palette',
+    class extends HTMLElement {
+      setTutorialMode = vi.fn();
+    }
+  );
+  return {};
+});
 vi.mock('../webview/src/components/MapperBottomPanel', () => ({}));
 vi.mock('../webview/src/components/MapperContextMenu', () => ({}));
 vi.mock('../webview/src/components/MapperNotification', () => ({}));
@@ -159,7 +167,7 @@ describe('webview component lifecycle in JSDOM', () => {
       container: host(),
       copilot: host(),
       toolbar: host(),
-      palette: host(),
+      palette: Object.assign(host(), { setTutorialMode: vi.fn() }),
       mappingArea: host(),
       sourceTree: host(),
       sourceEmpty: host(),
@@ -213,9 +221,19 @@ describe('webview component lifecycle in JSDOM', () => {
     expect(disconnect).toHaveBeenCalledTimes(1);
     for (const { types, added, removed } of listeners) {
       for (const type of types) {
-        const registration = added.mock.calls.find(([eventType]) => eventType === type);
-        expect(registration).toBeDefined();
-        expect(removed).toHaveBeenCalledWith(type, registration![1]);
+        const registrations = added.mock.calls.filter(([eventType]) => eventType === type);
+        expect(registrations.length).toBeGreaterThan(0);
+        for (const [, listener, options] of registrations) {
+          const capture = typeof options === 'boolean' ? options : Boolean(options?.capture);
+          expect(
+            removed.mock.calls.some(
+              ([removedType, removedListener, removedOptions]) =>
+                removedType === type &&
+                removedListener === listener &&
+                (typeof removedOptions === 'boolean' ? removedOptions : Boolean(removedOptions?.capture)) === capture
+            )
+          ).toBe(true);
+        }
       }
     }
     for (const id of pendingFrames) {
@@ -224,6 +242,7 @@ describe('webview component lifecycle in JSDOM', () => {
     expect(frames.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
     expect(elements.contextMenu.hidden).toBe(true);
+    expect(canvas.clearLinkPreview).toHaveBeenCalledOnce();
     const keyEvent = new KeyboardEvent('keydown', { key: 'Delete', cancelable: true });
     const afterMenuEvent = new MouseEvent('contextmenu', { cancelable: true });
     document.dispatchEvent(keyEvent);
@@ -239,7 +258,7 @@ describe('webview component lifecycle in JSDOM', () => {
     expect(afterMenuEvent.defaultPrevented).toBe(false);
     expect(frames.size).toBe(0);
     expect(canvas.updateLinkPreview).not.toHaveBeenCalled();
-    expect(canvas.clearLinkPreview).not.toHaveBeenCalled();
+    expect(canvas.clearLinkPreview).toHaveBeenCalledOnce();
     expect(postMessage).not.toHaveBeenCalled();
     controller.dispose();
     expect(disconnect).toHaveBeenCalledTimes(1);

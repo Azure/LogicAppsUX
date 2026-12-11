@@ -80,6 +80,42 @@ code --install-extension biztalk-data-mapper-1.0.0.vsix
 6. **Compile**: Click the "Compile" button to generate XSLT
 7. **Test**: Click "Test" and select an input XML file
 
+### Grid Properties
+
+Right-click the mapping canvas and choose **Properties** in its separate menu
+section. The dialog exposes the legacy Grid Properties categories:
+
+- **General**: namespace handling, enabled script types and their precedence,
+  and read-only source/target schema locations.
+- **Custom Header**: encoding, output method/version, processing instructions,
+  standalone, doctype public/system, CDATA elements, indentation, media type,
+  and XML declaration omission.
+- **Compiler**: custom XSLT and extension XML paths, transform engine, and
+  Use XSL Transform.
+
+Apply saves one undoable map edit; Cancel discards changes. Settings persist in
+the BTM file, and generated XSLT includes the selected output header attributes.
+Script precedence changes take effect on the next compilation without reopening
+the map. Custom XSLT supplies its own output declaration.
+
+An unset engine preserves automatic processor selection. **.Net Framework**
+uses the native .NET host; **Use XSL Transform = Yes** selects the legacy
+`XslTransform` processor for XSLT 1.0. Imported custom engine names are preserved,
+but Test Map reports an unsupported-engine error rather than executing them or
+silently switching processors. The legacy processor cannot execute XSLT 2.0.
+
+### Schema Node Properties
+
+Double-click a source or target node to inspect its schema properties. The
+dialog includes declared types, wildcard namespace/processing rules, and
+substitution groups when available. Namespace **(none)** identifies unqualified
+nodes; default/fixed value **(empty)** distinguishes an explicit empty value
+from an absent schema default.
+
+Source test values and target constants remain visible when editing is blocked,
+with disabled controls and the reason shown. Leaf elements and attributes can
+still be edited normally, including intentionally empty values.
+
 ### Replace a source or target schema
 
 Right-click anywhere in the source or target schema pane and choose **Replace
@@ -160,7 +196,7 @@ For the full v2 test inventory, inherited skipped tests and integration limitati
 ## Building from Source
 
 For browser UI scenarios, known regressions, coverage measurement, and native-host
-testing limitations, see the [Playwright coverage guide](e2e/README.md).
+testing limitations, see the [Playwright coverage guide](test/e2etests/README.md).
 
 ```bash
 cd src/BizTalk.DataMapper.VsCode
@@ -216,6 +252,15 @@ architecture and interaction flow.
 - No BizTalk Server installation needed
 - Self-contained compiler worker; no separately installed modern .NET runtime
 - Windows with .NET Framework 4.7.2 or later for legacy VB.NET/JScript Test Map execution
+
+For Test Map, automatic engine selection uses the legacy .NET Framework host
+for BizTalk extension objects, unless an extension assembly file targets modern
+.NET. Transforms that explicitly select .NET Framework or require it for inline
+scripts, the legacy XSLT processor, or XSLT 2.0 still need compatible assemblies.
+
+Test Map validates and formats XML output and preserves text and HTML as
+written by the transform. For local custom stylesheets, output validation also
+checks ordinary local includes and imports for the declared output method.
 
 ## File Format
 

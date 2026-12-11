@@ -33,6 +33,7 @@ import { useIntl } from 'react-intl';
 import { equals, LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import { TeachingPopup } from '@microsoft/designer-ui';
 import { useIsFirstDesignerV2Load } from '../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsStatelessWorkflow } from '../../../core/state/designerView/designerViewSelectors';
 
 const OpenRunIcon = bundleIcon(TextBulletListSquareFilled, TextBulletListSquareRegular);
 const CopyIcon = bundleIcon(CopyFilled, CopyRegular);
@@ -73,6 +74,7 @@ const RunHistoryEntry = (props: {
   const queryClient = useQueryClient();
   const [openRunButtonEl, setOpenRunButtonEl] = useState<HTMLButtonElement | null>(null);
   const isFirstV2Load = useIsFirstDesignerV2Load();
+  const isStatelessWorkflow = useIsStatelessWorkflow();
   const [shouldDisplayTeaching, setShouldDisplayTeaching] = useState(false);
 
   useEffect(() => {
@@ -168,6 +170,12 @@ const RunHistoryEntry = (props: {
     id: 'DyiMWE',
   });
 
+  const statelessRetryDisabledTooltip = intl.formatMessage({
+    defaultMessage: 'Retrying runs is disabled for stateless workflows. Switch to stateful in workflow settings to enable this.',
+    description: 'Tooltip shown when retry is disabled for stateless workflows',
+    id: 'ZFkH2i',
+  });
+
   const cancelText = intl.formatMessage({
     defaultMessage: 'Cancel',
     description: 'Cancel run text',
@@ -200,9 +208,17 @@ const RunHistoryEntry = (props: {
         <MenuItem icon={<CopyIcon />} onClick={onCopy}>
           {copyText}
         </MenuItem>
-        <MenuItem disabled={isDraftRun} icon={<ResubmitIcon />} onClick={onResubmit}>
-          {resubmitText}
-        </MenuItem>
+        {isStatelessWorkflow ? (
+          <Tooltip content={statelessRetryDisabledTooltip} relationship="description" withArrow>
+            <MenuItem disabled icon={<ResubmitIcon />} onClick={onResubmit}>
+              {resubmitText}
+            </MenuItem>
+          </Tooltip>
+        ) : (
+          <MenuItem disabled={isDraftRun} icon={<ResubmitIcon />} onClick={onResubmit}>
+            {resubmitText}
+          </MenuItem>
+        )}
         <MenuItem icon={<OpenRunIcon />} onClick={() => handleOpenRunLogs()}>
           {openRunAria}
         </MenuItem>
