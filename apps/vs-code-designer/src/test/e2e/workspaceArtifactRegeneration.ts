@@ -94,6 +94,7 @@ export interface RegenerationDeadline {
 }
 
 export const retainedFallbackForegroundObservationMs = 15000;
+export const maxRetainedActivationUnavailableAttempts = 2;
 export const regenerationHostAdmissionTimeoutMs = 120000;
 export const regenerationPostAdmissionSetupTimeoutMs = 10000;
 export const regenerationPromptInteractionTimeoutMs = 30000;
@@ -366,6 +367,7 @@ async function requireRegenerationYesObservation(
   let stableReads = 0;
   let firstOwnedReadyWithoutPromptAt: number | undefined;
   let retainedActivation = activateRetained;
+  let retainedActivationUnavailableAttempts = 0;
   while (clock.now() < phase.deadline) {
     remainingRegenerationBudget(phase, clock.now());
     const observation = await read();
@@ -422,7 +424,10 @@ async function requireRegenerationYesObservation(
           if (activated) {
             return { source: 'retained', observation };
           }
-          retainedActivation = undefined;
+          retainedActivationUnavailableAttempts++;
+          if (retainedActivationUnavailableAttempts >= maxRetainedActivationUnavailableAttempts) {
+            retainedActivation = undefined;
+          }
           firstOwnedReadyWithoutPromptAt = undefined;
         }
       }

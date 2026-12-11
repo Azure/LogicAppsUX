@@ -16,6 +16,7 @@ import {
   confirmRegenerationPromptSequence,
   deleteRegenerationTargets,
   getMissingRegenerationInitializationFiles,
+  maxRetainedActivationUnavailableAttempts,
   regenerationArtifacts,
   regenerationInitializationArtifacts,
   regenerationCases,
@@ -356,7 +357,11 @@ async function main(): Promise<void> {
       }),
       { initializationYesCount: 1, overwriteYesCount: 1 }
     );
-    assert.strictEqual(identityUnavailableFallbackCalls, 1, 'Identity-unavailable retained inspection must be disabled after one attempt');
+    assert.strictEqual(
+      identityUnavailableFallbackCalls,
+      1,
+      'A foreground prompt appearing before the retry window must avoid another retained inspection'
+    );
     assert.ok(
       identityUnavailableClock.now() >= retainedFallbackForegroundObservationMs + 1000,
       'Foreground observation must continue after retained identity is unavailable'
@@ -365,6 +370,37 @@ async function main(): Promise<void> {
       { x: 10, y: 20 },
       { x: 30, y: 40 },
     ]);
+    const repeatedRetainedClock = fakeClock();
+    let repeatedRetainedFallbackCalls = 0;
+    let repeatedRetainedActivated = false;
+    assert.deepStrictEqual(
+      await confirmRegenerationPromptSequence({
+        ...sequenceOptions,
+        clock: repeatedRetainedClock,
+        phase: regenerationDeadline('retained-identity-retry', 0),
+        read: async () => ({
+          ready: true,
+          timeOrigin: 1,
+          containers: repeatedRetainedActivated ? [overwrite] : [],
+        }),
+        activateRetained: async () => {
+          repeatedRetainedFallbackCalls++;
+          if (repeatedRetainedFallbackCalls < maxRetainedActivationUnavailableAttempts) {
+            return false;
+          }
+          repeatedRetainedActivated = true;
+          return true;
+        },
+        assertBeforeOverwrite: () => undefined,
+        click: async () => undefined,
+      }),
+      { initializationYesCount: 1, overwriteYesCount: 1 }
+    );
+    assert.strictEqual(
+      repeatedRetainedFallbackCalls,
+      maxRetainedActivationUnavailableAttempts,
+      'A transient identity-unavailable retained inspection gets one bounded retry window'
+    );
 
     const shortPhaseClock = fakeClock();
     let shortPhaseFallbackCalls = 0;
