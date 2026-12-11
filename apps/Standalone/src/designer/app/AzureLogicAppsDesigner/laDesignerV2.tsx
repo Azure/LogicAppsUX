@@ -222,12 +222,22 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [useSavedDraft, draftNotes, prodNotes]);
   const [currentNotes, setCurrentNotes] = useState<NotesData>(initialNotes);
   const [currentParameters, setCurrentParameters] = useState<ParametersData>(parameters ?? {});
-  const [currentConnectionReferences, setCurrentConnectionReferences] = useState<Workflow['connectionReferences'] | undefined>();
+  const [connectionReferencesOverride, setConnectionReferencesOverride] = useState<
+    | {
+        baseline: NonNullable<Workflow['connectionReferences']>;
+        draft: NonNullable<Workflow['connectionReferences']>;
+      }
+    | undefined
+  >();
   const [codeViewInitialWorkflow, setCodeViewInitialWorkflow] = useState<{ definition: any; kind?: string } | undefined>();
   const isCompareViewRef = useRef(isCompareView);
   isCompareViewRef.current = isCompareView;
-  const viewModeGenerationRef = useRef(0);
-  const lastCopilotRequestGenerationRef = useRef<number | null>(null);
+  const [viewModeEpoch, setViewModeEpoch] = useState(0);
+  const viewModeEpochRef = useRef(0);
+  const bumpViewModeEpoch = useCallback(() => {
+    viewModeEpochRef.current += 1;
+    setViewModeEpoch(viewModeEpochRef.current);
+  }, []);
 
   useEffect(() => {
     if (customCodeLoading || artifactsLoading) {
@@ -242,11 +252,8 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     setCurrentParameters(parameters ?? {});
   }, [parameters, customCodeLoading, artifactsLoading]);
   useEffect(() => {
-    if (customCodeLoading || artifactsLoading) {
-      return;
-    }
-    setCurrentConnectionReferences(undefined);
-  }, [originalConnectionsData, customCodeLoading, artifactsLoading]);
+    setConnectionReferencesOverride(undefined);
+  }, [workflowId]);
   const queryClient = getReactQueryClient();
   const [connectionsData, setConnectionsData] = useState<ConnectionsData>({});
   const previousServerConnectionsRef = useRef<ConnectionsData>();
@@ -265,8 +272,25 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       return mergeConnectionsData(fromServer, prev, previousServer);
     });
   }, [originalConnectionsData, currentParameters, settingsData?.properties, customCodeLoading, artifactsLoading, settingsLoading]);
-  const connectionReferences = WorkflowUtility.convertConnectionsDataToReferences(connectionsData);
-  const effectiveConnectionReferences = currentConnectionReferences ?? connectionReferences;
+  const connectionReferences = useMemo(() => WorkflowUtility.convertConnectionsDataToReferences(connectionsData), [connectionsData]);
+  const effectiveConnectionReferences = useMemo(() => {
+    if (!connectionReferencesOverride) {
+      return connectionReferences;
+    }
+    const merged: NonNullable<Workflow['connectionReferences']> = { ...connectionReferences };
+    const { baseline, draft } = connectionReferencesOverride;
+    const allOverrideKeys = new Set([...Object.keys(baseline), ...Object.keys(draft)]);
+    for (const key of allOverrideKeys) {
+      const inBaseline = Object.prototype.hasOwnProperty.call(baseline, key);
+      const inDraft = Object.prototype.hasOwnProperty.call(draft, key);
+      if (inDraft && (!inBaseline || !isEqual(draft[key], baseline[key]))) {
+        merged[key] = draft[key];
+      } else if (inBaseline && !inDraft) {
+        delete merged[key];
+      }
+    }
+    return merged;
+  }, [connectionReferences, connectionReferencesOverride]);
   const { data: runInstanceData } = useRun(runId);
 
   const addConnectionDataInternal = async (connectionAndSetting: ConnectionAndAppSetting): Promise<void> => {
@@ -289,17 +313,20 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     [siteResourceId, getReconciledDraftConnections, settingsData?.properties]
   );
 
-  const switchWorkflowMode = useCallback((draftMode: boolean) => {
-    viewModeGenerationRef.current += 1;
-    setCodeViewInitialWorkflow(undefined);
-    setCurrentConnectionReferences(undefined);
-    setIsDraftMode(draftMode);
-    if (!draftMode) {
-      isCompareViewRef.current = false;
-      setIsCompareView(false);
-      setIsDesignerView(true);
-    }
-  }, []);
+  const switchWorkflowMode = useCallback(
+    (draftMode: boolean) => {
+      bumpViewModeEpoch();
+      setCodeViewInitialWorkflow(undefined);
+      setConnectionReferencesOverride(undefined);
+      setIsDraftMode(draftMode);
+      if (!draftMode) {
+        isCompareViewRef.current = false;
+        setIsCompareView(false);
+        setIsDesignerView(true);
+      }
+    },
+    [bumpViewModeEpoch]
+  );
 
   const getConnectionConfiguration = async (connectionId: string, _manifest?: any, useMcpConnections?: boolean): Promise<any> => {
     if (!connectionId) {
@@ -396,14 +423,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [workflowId, saveDraftWorkflow, draftConnectionsData, prodConnectionsData, draftParameters, prodParameters]);
 
   const discardAllChanges = useCallback(async () => {
-    viewModeGenerationRef.current += 1;
+    bumpViewModeEpoch();
     setCodeViewInitialWorkflow(undefined);
-    setCurrentConnectionReferences(undefined);
+    setConnectionReferencesOverride(undefined);
     if (isDraftMode) {
       await resetDraftWorkflow();
     }
     setDesignerID(guid());
-  }, [isDraftMode, resetDraftWorkflow]);
+  }, [bumpViewModeEpoch, isDraftMode, resetDraftWorkflow]);
 
   const onRunSelected = useCallback(
     (runId: string) => {
@@ -418,7 +445,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     workflow: WorkflowJson;
     parameters?: ParametersData;
     notes?: NotesData;
-    connectionReferences?: Workflow['connectionReferences'];
+    connectionReferencesOverride?: {
+      baseline: NonNullable<Workflow['connectionReferences']>;
+      draft: NonNullable<Workflow['connectionReferences']>;
+    };
   } | null>(null);
   const skipNextServerWorkflowSyncRef = useRef(false);
 
@@ -433,12 +463,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const showMonitoringView = useCallback(() => {
     if (!isMonitoringView) {
+      bumpViewModeEpoch();
       setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(false);
       setIsCodeView(false);
       toggleMonitoringView();
     }
-  }, [isMonitoringView, toggleMonitoringView]);
+  }, [bumpViewModeEpoch, isMonitoringView, toggleMonitoringView]);
 
   const hideMonitoringView = useCallback(async () => {
     if (isMonitoringView) {
@@ -452,6 +483,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (savedCompareDraft) {
         compareDraftSnapshotRef.current = null;
         skipNextServerWorkflowSyncRef.current = true;
+        bumpViewModeEpoch();
         flushSync(() => {
           setWorkflow(savedCompareDraft.workflow);
           if (savedCompareDraft.parameters) {
@@ -460,7 +492,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
           if (savedCompareDraft.notes) {
             setCurrentNotes(savedCompareDraft.notes);
           }
-          setCurrentConnectionReferences(savedCompareDraft.connectionReferences);
+          setConnectionReferencesOverride(savedCompareDraft.connectionReferencesOverride);
         });
         toggleMonitoringView();
         return true;
@@ -491,7 +523,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     }
     return true;
-  }, [isMonitoringView, toggleMonitoringView, isDraftMode, customCodeRefetch, artifactsRefetch]);
+  }, [bumpViewModeEpoch, isMonitoringView, toggleMonitoringView, isDraftMode, customCodeRefetch, artifactsRefetch]);
 
   const onRun = useCallback(
     (runId: string | undefined) => {
@@ -688,7 +720,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         { standardManagement },
         isDraftSave
       );
-      setCurrentConnectionReferences(undefined);
+      setConnectionReferencesOverride(undefined);
 
       return workflowToSave;
     },
@@ -750,18 +782,43 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     if (isCompareViewRef.current) {
       return getCleanHostDraftSnapshot();
     }
-    const startGeneration = viewModeGenerationRef.current;
-    lastCopilotRequestGenerationRef.current = startGeneration;
+    const startEpoch = viewModeEpochRef.current;
     const designerState = DesignerStore.getState();
     const serializedWorkflow = await serializeBJSWorkflow(designerState, {
       skipValidation: true,
       ignoreNonCriticalErrors: true,
     });
-    if (isCompareViewRef.current || viewModeGenerationRef.current !== startGeneration) {
+    if (isCompareViewRef.current || viewModeEpochRef.current !== startEpoch) {
       return getCleanHostDraftSnapshot();
     }
     return serializedWorkflow;
   };
+
+  const handleWorkflowProposed = useCallback(
+    (newWorkflow: Workflow, changes?: { nodeIds: string[] }[]) => {
+      if (isCompareViewRef.current || viewModeEpoch !== viewModeEpochRef.current) {
+        return;
+      }
+      setCurrentNotes(newWorkflow.notes ?? {});
+      if (newWorkflow.parameters) {
+        setCurrentParameters(newWorkflow.parameters as unknown as ParametersData);
+      }
+      setWorkflow((prevWorkflow) => ({
+        definition: newWorkflow.definition,
+        kind: newWorkflow.kind ?? 'stateful',
+        metadata: (newWorkflow as any)?.metadata ?? prevWorkflow?.metadata,
+      }));
+      DesignerStore.dispatch(setIsWorkflowDirty(true));
+      if (changes) {
+        const nodeIds = changes.flatMap((change) => change.nodeIds);
+        DesignerStore.dispatch(setCopilotModifiedNodeIds(nodeIds));
+        setTimeout(() => DesignerStore.dispatch(clearCopilotModifiedNodeIds()), 3000);
+      } else {
+        DesignerStore.dispatch(clearCopilotModifiedNodeIds());
+      }
+    },
+    [viewModeEpoch]
+  );
 
   // This is a callback used in Azure Portal, but not supported in standalone
   const openPanel = (s: string) => {
@@ -796,12 +853,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (!(await hideMonitoringView())) {
         return;
       }
+      bumpViewModeEpoch();
       setCodeViewInitialWorkflow(undefined);
       setIsCodeView(true);
     }
 
     if (isCompareView) {
-      viewModeGenerationRef.current += 1;
+      bumpViewModeEpoch();
       isCompareViewRef.current = false;
       setCodeViewInitialWorkflow(workflow?.definition ? { definition: workflow.definition, kind: workflow.kind } : undefined);
       setIsDesignerView(false);
@@ -811,6 +869,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isDesignerView) {
+      bumpViewModeEpoch();
       setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(false);
       setIsCodeView(true);
@@ -826,12 +885,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (!(await hideMonitoringView())) {
         return;
       }
+      bumpViewModeEpoch();
       setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(true);
     }
 
     if (isCompareView) {
-      viewModeGenerationRef.current += 1;
+      bumpViewModeEpoch();
       isCompareViewRef.current = false;
       setCodeViewInitialWorkflow(undefined);
       setIsCompareView(false);
@@ -845,6 +905,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         if (codeEditorRef.current?.hasChanges() && !isEqual(codeToConvert, { definition: workflow?.definition, kind: workflow?.kind })) {
           await validateWorkflowStandard(siteResourceId, workflowName, codeToConvert, undefined, undefined, undefined, standardManagement);
         }
+        bumpViewModeEpoch();
         setCodeViewInitialWorkflow(undefined);
         setWorkflow((prevState) => ({
           ...prevState,
@@ -890,7 +951,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
           setCurrentNotes(updatedDraft.notes);
         }
         if (updatedDraft.connectionReferences) {
-          setCurrentConnectionReferences(updatedDraft.connectionReferences);
+          setConnectionReferencesOverride({
+            baseline: clone(connectionReferences),
+            draft: clone(updatedDraft.connectionReferences),
+          });
         }
       } catch (error) {
         console.error('Error serializing draft before compare:', error);
@@ -914,7 +978,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     }
 
-    viewModeGenerationRef.current += 1;
+    bumpViewModeEpoch();
     isCompareViewRef.current = true;
     setCodeViewInitialWorkflow(undefined);
     setIsDesignerView(false);
@@ -1063,14 +1127,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               saveWorkflowFromCode={saveWorkflowFromCode}
               showMonitoringView={() => {
                 if (isCompareView) {
-                  viewModeGenerationRef.current += 1;
+                  bumpViewModeEpoch();
                   isCompareViewRef.current = false;
                   if (workflow) {
                     compareDraftSnapshotRef.current = {
                       workflow,
                       parameters: currentParameters,
                       notes: currentNotes,
-                      connectionReferences: currentConnectionReferences,
+                      connectionReferencesOverride,
                     };
                   }
                   setIsCompareView(false);
@@ -1105,33 +1169,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
                   closeChatBot={() => dispatch(setIsChatBotEnabled(false))}
                   enableWorkflowEditing={!isCompareView}
                   autoApply={!isCompareView}
-                  onWorkflowProposed={(newWorkflow, changes) => {
-                    if (
-                      isCompareViewRef.current ||
-                      (lastCopilotRequestGenerationRef.current !== null &&
-                        lastCopilotRequestGenerationRef.current !== viewModeGenerationRef.current)
-                    ) {
-                      return;
-                    }
-                    lastCopilotRequestGenerationRef.current = null;
-                    setCurrentNotes(newWorkflow.notes ?? {});
-                    if (newWorkflow.parameters) {
-                      setCurrentParameters(newWorkflow.parameters as unknown as ParametersData);
-                    }
-                    setWorkflow({
-                      definition: newWorkflow.definition,
-                      kind: newWorkflow.kind ?? 'stateful',
-                      metadata: (newWorkflow as any)?.metadata ?? workflow?.metadata,
-                    });
-                    DesignerStore.dispatch(setIsWorkflowDirty(true));
-                    if (changes) {
-                      const nodeIds = changes.flatMap((change) => change.nodeIds);
-                      DesignerStore.dispatch(setCopilotModifiedNodeIds(nodeIds));
-                      setTimeout(() => DesignerStore.dispatch(clearCopilotModifiedNodeIds()), 3000);
-                    } else {
-                      DesignerStore.dispatch(clearCopilotModifiedNodeIds());
-                    }
-                  }}
+                  onWorkflowProposed={handleWorkflowProposed}
                   getNodeVisuals={(nodeId) => {
                     const meta = DesignerStore.getState().operations.operationMetadata[nodeId];
                     return meta ? { iconUri: meta.iconUri, brandColor: meta.brandColor } : undefined;

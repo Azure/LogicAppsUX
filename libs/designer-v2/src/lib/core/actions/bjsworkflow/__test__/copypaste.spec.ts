@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
-import { copyOperations, cutOperations, extendUpstreamNodeIdsForScopePaste } from '../copypaste';
+import { copyOperations, cutOperations, extendUpstreamNodeIdsForScopePaste, pasteOperation, pasteScopeOperation } from '../copypaste';
 import * as serializer from '../serializer';
+import * as addActions from '../add';
+import * as operationDeserializer from '../operationdeserializer';
 import type { RootState } from '../../..';
 import { createWorkflowEdge, createWorkflowNode } from '../../../utils/graph';
 import { clone, LOCAL_STORAGE_KEYS, type LogicAppsV2, WORKFLOW_NODE_TYPES } from '@microsoft/logic-apps-shared';
@@ -274,5 +276,115 @@ describe('copyOperations clipboard payload', () => {
       edges: [],
     });
     expect(localStorage.getItem(LOCAL_STORAGE_KEYS.CLIPBOARD)).toBe('local fallback');
+  });
+});
+
+describe('pasteOperation / pasteScopeOperation compare edit lock', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const makeCompareState = (isCompareView: boolean): RootState => {
+    const state = clone(getMockedInitialRootState());
+    state.designerOptions.readOnly = false;
+    state.designerOptions.isMonitoringView = false;
+    state.compare = { ...(state.compare ?? {}), isCompareView } as any;
+    state.workflow.nodesMetadata = {
+      manual: { graphId: 'root', isRoot: true, isTrigger: true },
+    } as any;
+    return state;
+  };
+
+  const singlePastePayload = {
+    relationshipIds: { graphId: 'root', parentId: 'manual' },
+    nodeId: 'Compose-copy',
+    nodeData: {
+      id: 'Compose-copy',
+      nodeInputs: { parameterGroups: {} },
+      nodeOutputs: { outputs: {} },
+      nodeDependencies: { inputs: {}, outputs: {} },
+    } as any,
+    nodeTokenData: { tokens: [] } as any,
+    operationInfo: { connectorId: 'connectionProviders/dataOperationNew', operationId: 'compose', type: 'Compose' },
+  };
+
+  const scopePastePayload = {
+    relationshipIds: { graphId: 'root', parentId: 'manual' },
+    nodeId: 'Scope-copy',
+    serializedValue: { type: 'Scope', actions: {}, runAfter: {} } as LogicAppsV2.OperationDefinition,
+    allConnectionData: {},
+    staticResults: {},
+    upstreamNodeIds: ['manual'],
+  };
+
+  it('is a no-op for pasteOperation when compare.isCompareView is true', async () => {
+    const state = makeCompareState(true);
+    const dispatch = vi.fn();
+
+    await pasteOperation(singlePastePayload)(dispatch, () => state, undefined);
+
+    const dispatchedTypes = dispatch.mock.calls.map(([action]) => action?.type);
+    expect(dispatchedTypes).not.toContain('workflow/pasteNode');
+    expect(dispatchedTypes).not.toContain('operations/initializeNodes');
+    expect(dispatchedTypes).not.toContain('panel/setIsPanelLoading');
+  });
+
+  it('is a no-op for pasteScopeOperation when compare.isCompareView is true', async () => {
+    const state = makeCompareState(true);
+    const dispatch = vi.fn();
+
+    await pasteScopeOperation(scopePastePayload)(dispatch, () => state, undefined);
+
+    const dispatchedTypes = dispatch.mock.calls.map(([action]) => action?.type);
+    expect(dispatchedTypes).not.toContain('workflow/pasteScopeNode');
+    expect(dispatchedTypes).not.toContain('panel/setIsPanelLoading');
+  });
+
+  it('aborts pasteOperation continuation dispatches and clears panel loading if Compare activates during await', async () => {
+    let currentState = makeCompareState(false);
+    let resolveInit!: () => void;
+    vi.spyOn(addActions, 'initializeOperationDetails').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveInit = resolve;
+        })
+    );
+
+    const dispatch = vi.fn();
+    const pending = pasteOperation(singlePastePayload)(dispatch, () => currentState, undefined);
+
+    await vi.waitFor(() => expect(resolveInit).toBeDefined());
+    currentState = makeCompareState(true);
+    resolveInit();
+    await pending;
+
+    const dispatchedTypes = dispatch.mock.calls.map(([action]) => action?.type);
+    expect(dispatchedTypes).toContain('workflow/pasteNode');
+    expect(dispatchedTypes).not.toContain('operations/initializeNodes');
+    expect(dispatchedTypes).not.toContain('tokens/addDynamicTokens');
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'panel/setIsPanelLoading', payload: false }));
+  });
+
+  it('aborts pasteScopeOperation continuation dispatches and clears panel loading if Compare activates during await', async () => {
+    let currentState = makeCompareState(false);
+    let resolveMetadata!: () => void;
+    vi.spyOn(operationDeserializer, 'initializeOperationMetadata').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveMetadata = resolve;
+        })
+    );
+    const initDynamicSpy = vi.spyOn(operationDeserializer, 'initializeDynamicDataInNodes').mockResolvedValue(undefined as any);
+
+    const dispatch = vi.fn();
+    const pending = pasteScopeOperation(scopePastePayload)(dispatch, () => currentState, undefined);
+
+    await vi.waitFor(() => expect(resolveMetadata).toBeDefined());
+    currentState = makeCompareState(true);
+    resolveMetadata();
+    await pending;
+
+    expect(initDynamicSpy).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'panel/setIsPanelLoading', payload: false }));
   });
 });

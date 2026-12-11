@@ -473,19 +473,40 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     expect(mocks.workflow?.connectionReferences).toEqual(unsavedRefs);
   });
 
-  it('disables Copilot editing in Compare, returns clean host draft from getUpdatedWorkflow, and rejects stale/in-Compare proposals', async () => {
+  it('disables Copilot editing in Compare, returns clean host draft from getUpdatedWorkflow, and rejects stale/in-Compare proposals and Undo closures', async () => {
     renderEditor();
     await waitFor(() => expect(mocks.copilot).toBeDefined());
 
     expect(mocks.copilot?.enableWorkflowEditing).toBe(true);
     expect(mocks.copilot?.autoApply).toBe(true);
 
-    // Start a Copilot request in Designer before entering Compare
+    // Capture epoch-0 onWorkflowProposed closure (as CopilotChatbot does for an in-flight request and its Undo button)
+    const epoch0OnWorkflowProposed = mocks.copilot?.onWorkflowProposed;
+    expect(epoch0OnWorkflowProposed).toBeDefined();
+
+    // Apply a legitimate Copilot edit in epoch 0 (before entering Compare)
+    const epoch0AppliedDef = {
+      ...draftWorkflow.definition,
+      actions: {
+        Compose: { type: 'Compose', inputs: 'copilot-applied-in-epoch-0', runAfter: {} },
+      },
+    };
     await act(async () => {
       await mocks.copilot?.getUpdatedWorkflow?.();
+      epoch0OnWorkflowProposed?.({ definition: epoch0AppliedDef, kind: 'stateful' } as any);
+    });
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-in-epoch-0');
+
+    // Serialize returns the applied edit when entering Compare
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce({
+      definition: epoch0AppliedDef,
+      kind: 'stateful',
+      connectionReferences: {},
+      parameters: { env: { type: 'String', value: 'draft' } },
+      notes: {},
     });
 
-    // Enter Compare
+    // Enter Compare (epoch 1)
     await act(async () => {
       await mocks.commandBar?.showCompareView?.();
     });
@@ -497,28 +518,105 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     mocks.serializeBJSWorkflow.mockClear();
     const compareSnapshot = await mocks.copilot?.getUpdatedWorkflow?.();
     expect(mocks.serializeBJSWorkflow).not.toHaveBeenCalled();
-    expect(compareSnapshot?.definition).toEqual(draftWorkflow.definition);
+    expect(compareSnapshot?.definition).toEqual(epoch0AppliedDef);
 
     // Proposal arriving while in Compare is ignored
-    const proposedDef = {
+    const staleOverwriteDef = {
       ...draftWorkflow.definition,
       actions: {
         Compose: { type: 'Compose', inputs: 'copilot-overwritten', runAfter: {} },
       },
     };
     await act(async () => {
-      mocks.copilot?.onWorkflowProposed?.({ definition: proposedDef, kind: 'stateful' } as any);
+      mocks.copilot?.onWorkflowProposed?.({ definition: staleOverwriteDef, kind: 'stateful' } as any);
+      epoch0OnWorkflowProposed?.({ definition: staleOverwriteDef, kind: 'stateful' } as any);
     });
-    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('draft-edited');
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-in-epoch-0');
 
-    // Exiting Compare back to Designer: the stale proposal started before entering Compare is also rejected
+    // Exit Compare back to Designer (epoch 2)
     await act(async () => {
       await mocks.commandBar?.showDesignerView?.();
     });
     await waitFor(() => expect(mocks.isCompareView).toBe(false));
+
+    // (a) Old Undo button closure from epoch 0 is rejected even though epoch 0 already applied an edit
     await act(async () => {
-      mocks.copilot?.onWorkflowProposed?.({ definition: proposedDef, kind: 'stateful' } as any);
+      epoch0OnWorkflowProposed?.({ definition: draftWorkflow.definition, kind: 'stateful' } as any);
     });
-    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('draft-edited');
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-in-epoch-0');
+
+    // (b) Starting a new getUpdatedWorkflow() in epoch 2 does NOT re-stamp the epoch 0 closure
+    await act(async () => {
+      await mocks.copilot?.getUpdatedWorkflow?.();
+      epoch0OnWorkflowProposed?.({ definition: staleOverwriteDef, kind: 'stateful' } as any);
+    });
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-in-epoch-0');
+  });
+
+  it('preserves unsaved local connectionReferences and merges unrelated server updates when originalConnectionsData refetches during Compare', async () => {
+    const unsavedRefs = {
+      unsavedBlob: {
+        api: { id: '/serviceProviders/AzureBlob' },
+        connection: { id: '/serviceProviders/AzureBlob' },
+        connectionName: 'unsavedBlob',
+      },
+    };
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce({
+      definition: draftWorkflow.definition,
+      kind: 'stateful',
+      connectionReferences: unsavedRefs,
+      parameters: { env: { type: 'String', value: 'draft' } },
+      notes: {},
+    });
+
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+
+    // Designer -> Compare captures the unsaved local connection reference
+    await act(async () => {
+      await mocks.commandBar?.showCompareView?.();
+    });
+    await waitFor(() => expect(mocks.isCompareView).toBe(true));
+    expect(mocks.workflow?.connectionReferences?.unsavedBlob).toEqual(unsavedRefs.unsavedBlob);
+
+    // Simulate a background React Query refetch of originalConnectionsData while Compare is open,
+    // returning a new server-side connection without the unsaved local Redux-only reference
+    const refreshedConnections: ConnectionsData = {
+      serviceProviderConnections: {
+        ...baseConnections.serviceProviderConnections,
+        serverAddedConn: {
+          displayName: 'Server Added',
+          parameterValues: {},
+          serviceProvider: { id: '/serviceProviders/serviceBus' },
+        },
+      },
+    };
+    mocks.loadArtifacts.mockResolvedValue({
+      properties: {
+        files: {
+          [Artifact.WorkflowFile]: prodWorkflow,
+          [Artifact.ConnectionsFile]: baseConnections,
+          [Artifact.DraftConnectionsFile]: refreshedConnections,
+          [Artifact.ParametersFile]: { env: { type: 'String', value: 'prod' } },
+          [Artifact.DraftParametersFile]: { env: { type: 'String', value: 'draft' } },
+        },
+      },
+    } as unknown as ArtifactResource);
+    await act(async () => {
+      await mocks.queryClient?.invalidateQueries(['artifacts']);
+    });
+
+    // Wait for the background server connection to propagate
+    await waitFor(() => expect(mocks.workflow?.connectionReferences?.serverAddedConn).toBeDefined());
+    // Unsaved local connection reference must survive the refetch
+    expect(mocks.workflow?.connectionReferences?.unsavedBlob).toEqual(unsavedRefs.unsavedBlob);
+
+    // Compare -> Designer retains BOTH the unsaved local connection reference and the unrelated server update
+    await act(async () => {
+      await mocks.commandBar?.showDesignerView?.();
+    });
+    await waitFor(() => expect(mocks.isCompareView).toBe(false));
+    expect(mocks.workflow?.connectionReferences?.unsavedBlob).toEqual(unsavedRefs.unsavedBlob);
+    expect(mocks.workflow?.connectionReferences?.serverAddedConn).toBeDefined();
   });
 });
