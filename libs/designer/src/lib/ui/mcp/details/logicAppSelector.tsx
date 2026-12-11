@@ -42,7 +42,7 @@ export const LogicAppSelector = () => {
         description: 'Create new logic app link',
       }),
       LOADING: intl.formatMessage({
-        defaultMessage: 'Loading logic apps ...',
+        defaultMessage: 'Loading logic apps...',
         id: 'BwxTBw',
         description: 'Loading logic apps',
       }),
