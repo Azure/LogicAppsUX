@@ -9,12 +9,17 @@ export class ScreenshotCaptureCleanupError extends Error {
   }
 }
 
+export function normalizeExplorerRootAriaLabel(value: string): string {
+  return value.replace(/\s+\u2022\s+Contains emphasized items$/i, '');
+}
+
 /**
  * Read the renderer's live workspace, not its startup configuration or labels.
  * The smoke-test driver is already enabled for the regeneration host. This
  * version-specific bridge is diagnostic-only and fails closed if unavailable.
  */
 export const livePhysicalWorkspaceExpression = `(() => {
+  const normalizeExplorerRootAriaLabel = ${normalizeExplorerRootAriaLabel.toString()};
   const entries = globalThis.driver?.fileService?.provider?.get('mcp-resource')?._instantiationService?._services?._entries;
   if (!(entries instanceof Map)) throw new Error('Workspace model unavailable');
   const matches = [...entries.entries()].filter(([key]) => String(key) === 'contextService');
@@ -29,7 +34,11 @@ export const livePhysicalWorkspaceExpression = `(() => {
   });
   const uiRoots = Array.from(document.querySelectorAll(
     '.explorer-folders-view .monaco-list-row[aria-level="1"] .explorer-item[aria-label]'
-  )).map(item => item.getAttribute('aria-label'));
+  )).map(item => {
+    const label = item.getAttribute('aria-label');
+    if (!label) throw new Error('Workspace model unavailable');
+    return normalizeExplorerRootAriaLabel(label);
+  });
   return {
     timeOrigin: performance.timeOrigin,
     workspaceFilePath: workspace.configuration.fsPath,

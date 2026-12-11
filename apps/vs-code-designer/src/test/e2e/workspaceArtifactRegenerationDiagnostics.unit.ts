@@ -5,7 +5,12 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CdpConnection, CdpConsoleDiagnostic } from './cdpClient';
 import type { CdpEvaluator } from './cdpFormHelpers';
-import { livePhysicalWorkspaceExpression, pinPhysicalWorkspacePaths, type LivePhysicalWorkspace } from './physicalWorkspaceIdentity';
+import {
+  livePhysicalWorkspaceExpression,
+  normalizeExplorerRootAriaLabel,
+  pinPhysicalWorkspacePaths,
+  type LivePhysicalWorkspace,
+} from './physicalWorkspaceIdentity';
 import {
   armRegenerationProbe,
   assessRegenerationProductCoverage,
@@ -487,6 +492,11 @@ async function testPhysicalWorkspaceSamples(root: string): Promise<void> {
   fs.writeFileSync(expectedWorkspace, '{}');
   fs.writeFileSync(foreignWorkspace, '{}');
   const expectation = { workspaceFilePath: expectedWorkspace, rootPaths: [expectedRoot] };
+  assert.strictEqual(normalizeExplorerRootAriaLabel(`${expectedRoot} \u2022 Contains emphasized items`), expectedRoot);
+  assert.strictEqual(
+    normalizeExplorerRootAriaLabel(`${expectedRoot} \u2022 Contains other items`),
+    `${expectedRoot} \u2022 Contains other items`
+  );
   const pinned = await pinPhysicalWorkspacePaths(expectation);
   const physical: LivePhysicalWorkspace = {
     timeOrigin: 42,
