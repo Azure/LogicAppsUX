@@ -144,6 +144,15 @@ export const useCreateWorkspaceStyles = makeStyles({
     '& small': { display: 'block', marginTop: '3px', color: 'var(--vscode-descriptionForeground, #999999)', fontSize: '12px' },
     '& label > span': { minWidth: 0, overflowWrap: 'anywhere' },
   },
+  wizardChoiceHint: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '6px',
+    marginTop: '3px',
+    color: 'var(--vscode-descriptionForeground, #999999)',
+    fontSize: '12px',
+    '& svg': { flexShrink: 0, marginTop: '2px' },
+  },
   wizardSelect: {
     height: '32px',
     padding: '0 8px',

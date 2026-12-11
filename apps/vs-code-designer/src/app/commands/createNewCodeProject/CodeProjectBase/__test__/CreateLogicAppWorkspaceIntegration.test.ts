@@ -795,7 +795,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
     ])('scaffolds the %s template in its own Codeful project', async (workflowType, markers) => {
       vi.mocked(binariesExistSync).mockReturnValue(true);
       const options = {
-        ...makeOptions({ logicApp: true, customCode: false, dataMap: true }),
+        ...makeOptions({ logicApp: true, customCode: false, dataMap: false }),
         logicAppType: ProjectType.codeful,
         workflowType,
         logicAppFolderName: 'codeful-src',
@@ -810,7 +810,7 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       });
       expect(JSON.stringify(tasks)).not.toContain('net472');
       expect(options.targetFramework).toBe(TargetFramework.NetFx);
-      expect(await fse.pathExists(path.join(getWorkspaceRootFolder(options.workspaceName), 'data-map', 'OrderMappings.btm'))).toBe(true);
+      expect(await fse.pathExists(path.join(getWorkspaceRootFolder(options.workspaceName), 'data-map'))).toBe(false);
       const workflow = await fse.readFile(path.join(appRoot, 'ReceiveOrder.cs'), 'utf8');
       expect(workflow).toContain('namespace Orders');
       expect(workflow).toContain('public class ReceiveOrder : IWorkflowProvider');
@@ -826,6 +826,23 @@ describe('createLogicAppWorkspace - Integration Tests', () => {
       expect(await fse.pathExists(path.join(appRoot, 'Program.cs'))).toBe(true);
       expect(await fse.pathExists(path.join(appRoot, 'nuget.config'))).toBe(false);
       expect(await fse.pathExists(path.join(appRoot, 'ReceiveOrder', 'workflow.json'))).toBe(false);
+    });
+
+    it.each([
+      { logicApp: true, customCode: true, dataMap: false },
+      { logicApp: true, customCode: false, dataMap: true },
+      { logicApp: true, customCode: true, dataMap: true },
+    ])('rejects Codeful with incompatible project selections before creating files: %j', async (selectedProjects) => {
+      const options = {
+        ...makeOptions(selectedProjects),
+        logicAppType: ProjectType.codeful,
+        workflowType: WorkflowType.statefulCodeful,
+      };
+      await expect(createLogicAppWorkspace(mockContext, options, false)).rejects.toThrow(
+        'Codeful Logic Apps cannot be combined with Custom Code, Rules Engine, or Data Map projects.'
+      );
+      expect(await fse.readdir(tempDir)).toEqual([]);
+      expect(dataMapperV3.createDataMapProject).not.toHaveBeenCalled();
     });
   });
 

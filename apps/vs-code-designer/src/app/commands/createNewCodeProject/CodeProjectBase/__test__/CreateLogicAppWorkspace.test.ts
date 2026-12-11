@@ -1114,10 +1114,10 @@ describe('createLogicAppWorkspace', () => {
       [{ workflowName: 'Artifacts' }, 'reserved project folder'],
       [{ workflowType: 'unsupported-workflow-type' }, 'Select a Stateful'],
       [{ logicAppType: ProjectType.customCode }, 'logicAppType'],
-      [{ logicAppType: ProjectType.codeful }, 'cannot be combined with Custom Code or Rules Engine'],
+      [{ logicAppType: ProjectType.codeful }, 'cannot be combined with Custom Code, Rules Engine, or Data Map projects'],
       [
         { logicAppType: ProjectType.codeful, customCodeType: ProjectType.rulesEngine, targetFramework: TargetFramework.NetFx },
-        'cannot be combined with Custom Code or Rules Engine',
+        'cannot be combined with Custom Code, Rules Engine, or Data Map projects',
       ],
       [
         {

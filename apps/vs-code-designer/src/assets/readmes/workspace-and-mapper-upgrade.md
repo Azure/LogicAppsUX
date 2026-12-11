@@ -22,7 +22,7 @@ In the Azure view, find **Workspace**, open the **Azure Logic Apps** menu, and c
 | Menu option | Forms shown |
 | --- | --- |
 | **Add mapper** | Data Map, then Review. |
-| **Add custom code** | Custom Code, then Review when the workspace already contains a Logic App. If there is no Logic App, its configuration form is included too. |
+| **Add custom code** | Custom Code, Logic App, then Review. A new Logic App project is always included. |
 | **Add Logic App** | Logic App, then Review. |
 | **Open wizard** | Projects to include, the selected project forms, then Review. |
 
@@ -36,7 +36,9 @@ The project-specific shortcuts do not show **Projects to include**. If no worksp
 
 ![Full project wizard with Logic App and Data Map selected and Custom Code available](workspace-project-chooser.png)
 
-For **Add custom code**, an existing target must support custom code: SDK-based Logic Apps and apps that already have an associated custom-code project are not eligible for another association. When multiple eligible Logic Apps exist, select the target when prompted. If none are eligible, use the existing code project or open the full wizard to create another Logic App.
+Each new **Custom Code** or **Rules Engine** project created through this wizard gets its own new Codeless Logic App project, even when the workspace already contains Logic Apps. Selecting Custom Code automatically includes Logic App.
+
+When **Custom Code** or **Data Map** is selected alongside **Logic App**, the Logic App form disables **Codeful** and shows the reason in the Codeful option. A previously selected Codeful project switches to Codeless while retaining the corresponding workflow type. Codeful remains available for Logic App-only creation; Data Map projects can still be created independently.
 
 ## Mapper Project Layout
 
@@ -176,7 +178,9 @@ Publishing requires a trusted workspace. Each publish compiles the current map; 
 4. Review **Publishing destination**, including the workspace, project, artifacts location, and source map.
 5. Select **Publish** and confirm **Overwrite** if prompted to replace an existing compiled map.
 
-If no Logic App project is detected in the workspace, **Local Workspace** is unavailable. Add or open the target Logic App project first. Publishing locally prepares that project's artifacts for local use and subsequent deployment; it does not deploy the project to Azure.
+The target list excludes codeful Logic Apps. Non-codeful Logic Apps, including those with an associated custom-code project, remain eligible. The selected project's eligibility is checked again when publishing.
+
+If no eligible Logic App project is detected in the workspace, **Local Workspace** is unavailable. Add or open an eligible target Logic App project first. Publishing locally prepares that project's artifacts for local use and subsequent deployment; it does not deploy the project to Azure.
 
 ### Publish Directly to Azure
 

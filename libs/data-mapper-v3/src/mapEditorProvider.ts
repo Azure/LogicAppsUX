@@ -5,6 +5,7 @@
 
 import * as vscode from 'vscode';
 import {
+  type LocalPublishProjectFilter,
   getPublishContext,
   listAzurePublishResources,
   parsePublishTarget,
@@ -56,7 +57,10 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
   private readonly logger = getDataMapperLogger();
   private nextOperationId = 1;
 
-  constructor(private readonly context: vscode.ExtensionContext) {
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly isEligiblePublishProject?: LocalPublishProjectFilter
+  ) {
     this.btmSerializer = new BtmSerializer();
     this.schemaParser = new SchemaParser();
     this.instanceGenerator = new InstanceGenerator();
@@ -64,8 +68,12 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
     this.compilerWorker = new CompilerWorkerClient(context);
   }
 
-  public static register(context: vscode.ExtensionContext, viewType = MapEditorProvider.viewType): vscode.Disposable {
-    const provider = new MapEditorProvider(context);
+  public static register(
+    context: vscode.ExtensionContext,
+    viewType = MapEditorProvider.viewType,
+    isEligiblePublishProject?: LocalPublishProjectFilter
+  ): vscode.Disposable {
+    const provider = new MapEditorProvider(context, isEligiblePublishProject);
     const registration = vscode.window.registerCustomEditorProvider(viewType, provider, {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
@@ -1007,7 +1015,7 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
             const response: PublishResponse = { type: 'publishResponse', id: message.id };
             try {
               if (message.method === 'context') {
-                response.result = await getPublishContext(document);
+                response.result = await getPublishContext(document, this.isEligiblePublishProject);
               } else if (message.method === 'azureTarget') {
                 response.result = await selectAzurePublishTarget();
               } else if (message.method === 'azureResources') {
@@ -1023,7 +1031,14 @@ export class MapEditorProvider implements vscode.CustomTextEditorProvider {
                 if (schemas.warnings.length) {
                   throw new Error(`Map schemas could not be published: ${schemas.warnings.join(' ')}`);
                 }
-                response.result = await publishMapArtifacts(document, result.xslt, target, result.assemblyPaths ?? [], schemas.schemaFiles);
+                response.result = await publishMapArtifacts(
+                  document,
+                  result.xslt,
+                  target,
+                  result.assemblyPaths ?? [],
+                  schemas.schemaFiles,
+                  this.isEligiblePublishProject
+                );
               }
             } catch (error) {
               response.error = error instanceof Error ? error.message : String(error);

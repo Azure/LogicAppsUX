@@ -7,13 +7,15 @@ import type { PlannedSchemaFile } from './schema/mapImportPlanner';
 
 const armBase = 'https://management.azure.com';
 
+export type LocalPublishProjectFilter = (projectPath: string) => Promise<boolean>;
+
 function requireTrust(): void {
   if (!vscode.workspace.isTrusted) {
     throw new Error('Trust this workspace before publishing a data map.');
   }
 }
 
-async function localProjects(): Promise<PublishDestination[]> {
+async function localProjects(isEligibleProject?: LocalPublishProjectFilter): Promise<PublishDestination[]> {
   const hosts = await vscode.workspace.findFiles('**/host.json', '**/{node_modules,bin,obj,workflow-designtime,.git,dist,build,out}/**');
   const projects: PublishDestination[] = [];
   for (const host of hosts) {
@@ -37,7 +39,7 @@ async function localProjects(): Promise<PublishDestination[]> {
           }
         }
       }
-      if (isLogicApp) {
+      if (isLogicApp && (!isEligibleProject || (await isEligibleProject(root)))) {
         const uri = vscode.Uri.file(root);
         const id = uri.toString();
         if (!projects.some((project) => project.id === id)) {
@@ -56,13 +58,16 @@ async function localProjects(): Promise<PublishDestination[]> {
   return projects.sort((first, second) => first.name.localeCompare(second.name));
 }
 
-export async function getPublishContext(document: vscode.TextDocument): Promise<PublishContext> {
+export async function getPublishContext(
+  document: vscode.TextDocument,
+  isEligibleProject?: LocalPublishProjectFilter
+): Promise<PublishContext> {
   requireTrust();
   return {
     mapName: path.basename(document.uri.fsPath),
     projectName: path.basename(path.dirname(document.uri.fsPath)),
     workspaceName: vscode.workspace.name ?? vscode.workspace.getWorkspaceFolder(document.uri)?.name ?? 'Local Workspace',
-    localProjects: await localProjects(),
+    localProjects: await localProjects(isEligibleProject),
   };
 }
 
@@ -260,11 +265,17 @@ export async function publishMapArtifacts(
   xslt: string,
   target: PublishTarget,
   assemblyPaths: string[] = [],
-  schemaFiles: PlannedSchemaFile[] = []
+  schemaFiles: PlannedSchemaFile[] = [],
+  isEligibleProject?: LocalPublishProjectFilter
 ): Promise<boolean> {
   requireTrust();
   if (!xslt.trim()) {
     throw new Error('Compile the map successfully before publishing.');
+  }
+  const destination =
+    target.kind === 'local' ? (await localProjects(isEligibleProject)).find((project) => project.id === target.id) : undefined;
+  if (target.kind === 'local' && !destination) {
+    throw new Error('The selected Logic Apps project is no longer available in this workspace.');
   }
   const name = `${path.basename(document.uri.fsPath).replace(/\.btm$/i, '')}.xslt`;
   const mapRelative = `Artifacts/Maps/${name}`;
@@ -282,11 +293,7 @@ export async function publishMapArtifacts(
   for (const schema of schemaFiles) {
     artifacts.push({ relative: `Artifacts/Schemas/${schema.relativePath}`, content: schema.data });
   }
-  if (target.kind === 'local') {
-    const destination = (await localProjects()).find((project) => project.id === target.id);
-    if (!destination) {
-      throw new Error('The selected Logic Apps project is no longer available in this workspace.');
-    }
+  if (destination) {
     const root = vscode.Uri.parse(destination.id).fsPath;
     const files = [];
     let replacing = false;

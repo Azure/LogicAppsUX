@@ -337,8 +337,8 @@ const validateSelectedProjects = async (
     const stateful = workflowType === WorkflowType.stateful || workflowType === 'Stateful';
     const stateless = workflowType === WorkflowType.stateless || workflowType === 'Stateless';
     if (options.logicAppType === ProjectType.codeful) {
-      if (selected.customCode) {
-        throw new Error('Codeful Logic Apps cannot be combined with Custom Code or Rules Engine.');
+      if (selected.customCode || selected.dataMap) {
+        throw new Error('Codeful Logic Apps cannot be combined with Custom Code, Rules Engine, or Data Map projects.');
       }
       normalized.workflowType = stateful ? WorkflowType.statefulCodeful : stateless ? WorkflowType.statelessCodeful : options.workflowType;
       getCodefulWorkflowTemplateFileName(normalized.workflowType);

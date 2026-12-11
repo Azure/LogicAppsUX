@@ -70,7 +70,7 @@ export const ReviewCreateStep: React.FC = () => {
   const getLogicAppTypeDisplay = (type: string) => {
     switch (type) {
       case ProjectType.logicApp:
-        return intlText.LOGIC_APP_STANDARD;
+        return intlText.LOGIC_APP_CODELESS;
       case ProjectType.customCode:
         return intlText.LOGIC_APP_CUSTOM_CODE;
       case ProjectType.rulesEngine:

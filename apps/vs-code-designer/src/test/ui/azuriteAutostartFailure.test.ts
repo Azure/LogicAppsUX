@@ -133,7 +133,7 @@ const APP_NAME = IS_CODEFUL ? 'azuritecfapp' : 'azuriteapp';
 const WORKFLOW_NAME = IS_CODEFUL ? 'cfworkflow1' : 'workflow1';
 // Wizard radio label. `fillStandardFormFields` takes the DISPLAY label, not the short
 // manifest kind (see createWorkspace.behavior.test.ts:2580 for the codeful label).
-const APP_TYPE_LABEL = IS_CODEFUL ? 'Logic app (codeful)' : 'Logic app (Standard)';
+const APP_TYPE_LABEL = IS_CODEFUL ? 'Logic app (Codeful)' : 'Logic app (Codeless)';
 const WORKSPACE_DIR = path.join(WORKSPACE_PARENT_DIR, WORKSPACE_NAME);
 const PROJECT_DIR = path.join(WORKSPACE_DIR, APP_NAME);
 const WORKSPACE_FILE = path.join(WORKSPACE_DIR, `${WORKSPACE_NAME}.code-workspace`);

@@ -148,7 +148,7 @@ describe('Create Workspace Tests', function () {
       await selectDropdownOption(driver, workflowType, 'Stateless');
       await advanceToWorkspaceReview(driver);
       const review = await driver.findElement(By.css('main')).getText();
-      for (const value of [wsName, appName, wfName, 'Standard', 'Stateless']) {
+      for (const value of [wsName, appName, wfName, 'Codeless', 'Stateless']) {
         assert.ok(review.includes(value), `Review should show ${value}`);
       }
       await driver
@@ -304,10 +304,10 @@ describe('Create Workspace Tests', function () {
       }
       console.log('[formElements] Back button disabled/absent ✓');
 
-      // 5. All 3 radio options present
+      // 5. All 4 radio options present
       const expectedRadioLabels = [
-        'Logic app (Standard)',
-        'Logic app (codeful)',
+        'Logic app (Codeless)',
+        'Logic app (Codeful)',
         'Logic app with custom code',
         'Logic app with rules engine',
       ];
@@ -328,7 +328,7 @@ describe('Create Workspace Tests', function () {
 
       // 6. Radio description keywords
       const descKeywords = [
-        { label: 'Standard', keywords: ['workflow'] },
+        { label: 'Codeless', keywords: ['workflow'] },
         { label: 'Custom code', keywords: ['custom', 'code'] },
         { label: 'Rules engine', keywords: ['rule'] },
       ];
@@ -1146,7 +1146,7 @@ describe('Create Workspace Tests', function () {
       console.log('[validNext] Next disabled with path + workspace + app');
 
       // Select logic app type
-      await selectRadioOption(driver, 'Logic app (Standard)');
+      await selectRadioOption(driver, 'Logic app (Codeless)');
       await sleep(1000);
 
       // Fill invalid workflow name — still disabled
@@ -2562,8 +2562,8 @@ describe('Create Workspace Tests', function () {
     it('should switch back to standard, verify cleanup, and do comprehensive review check', async function () {
       this.timeout(180_000);
 
-      console.log('[stdComprehensive] Switching back to Logic app (Standard)...');
-      await selectRadioOption(driver, 'Logic app (Standard)');
+      console.log('[stdComprehensive] Switching back to Logic app (Codeless)...');
+      await selectRadioOption(driver, 'Logic app (Codeless)');
       await sleep(1500);
 
       // Verify extra config sections are gone
@@ -2624,9 +2624,9 @@ describe('Create Workspace Tests', function () {
         }
       }
 
-      // Verify the review shows "Logic app (Standard)" as the type
-      if (reviewText.includes('Logic app (Standard)') || reviewText.includes('Standard')) {
-        console.log('[stdComprehensive] Logic app type "Standard" confirmed in review ✓');
+      // Verify the review shows the Codeless project type.
+      if (reviewText.includes('Codeless')) {
+        console.log('[stdComprehensive] Logic app type "Codeless" confirmed in review ✓');
       }
 
       // Verify workspace file path format: <parent>/<wsName>/<wsName>.code-workspace
@@ -2700,7 +2700,7 @@ describe('Create Workspace Tests', function () {
         wsName,
         appName,
         wfName,
-        appType: 'Logic app (codeful)',
+        appType: 'Logic app (Codeful)',
         wfType: 'Stateful',
       });
 
@@ -3043,7 +3043,7 @@ describe('Create Workspace Tests', function () {
         wsName,
         appName,
         wfName,
-        appType: 'Logic app (Standard)',
+        appType: 'Logic app (Codeless)',
         wfType: 'Stateless',
       });
 
@@ -3109,7 +3109,7 @@ describe('Create Workspace Tests', function () {
         wsName,
         appName,
         wfName,
-        appType: 'Logic app (Standard)',
+        appType: 'Logic app (Codeless)',
         wfType: 'Autonomous agents (Preview)',
       });
 
@@ -3177,7 +3177,7 @@ describe('Create Workspace Tests', function () {
         wsName,
         appName,
         wfName,
-        appType: 'Logic app (Standard)',
+        appType: 'Logic app (Codeless)',
         wfType: 'Conversational agents (Preview)',
       });
 

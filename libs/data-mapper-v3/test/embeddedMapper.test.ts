@@ -13,10 +13,12 @@ import {
 import { IMPORT_MAP_BROWSE_DIRECTORY_KEY } from '../src/browseLocation';
 import { MapEditorProvider } from '../src/mapEditorProvider';
 import { LmlDesignTimeRuntimeManager } from '../src/lml/designTimeRuntime';
+import { LmlRuntimeClient } from '../src/lml/lmlRuntimeClient';
 import { lmlEditorViewType } from '../src/lml/editorProtocol';
 import { LmlEditorProvider } from '../src/lml/lmlEditorProvider';
 import { BtmSerializer } from '../src/schema/btmSerializer';
 import { CompilerWorkerClient } from '../src/worker/compilerWorkerClient';
+import { getPublishContext, publishMapArtifacts } from '../src/publishing';
 
 vi.mock('vscode', async (importOriginal) => {
   const base = await importOriginal<typeof vscode>();
@@ -26,6 +28,7 @@ vi.mock('vscode', async (importOriginal) => {
     window: { ...base.window, showQuickPick: vi.fn() },
     workspace: {
       ...base.workspace,
+      isTrusted: true,
       workspaceFolders: [],
       getWorkspaceFolder: vi.fn((uri) => ({ uri })),
       fs: { ...base.workspace.fs, stat: vi.fn((uri) => fs.stat(uri.fsPath)) },
@@ -81,6 +84,99 @@ describe('embedded mapper source integration', () => {
     registration = undefined;
     vi.restoreAllMocks();
     await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  it.each(['btm', 'lml'])('filters local %s Publish targets and revalidates the selected project', async (format) => {
+    const roots = ['Bundle', 'Codeful', 'CustomCode', 'Nuget'].map((name) => path.join(tempDir, name));
+    const [bundle, codeful, customCode, nuget] = roots;
+    for (const root of roots) {
+      await fs.mkdir(root);
+      await fs.writeFile(
+        path.join(root, 'host.json'),
+        JSON.stringify(root === nuget ? {} : { extensionBundle: { id: 'Microsoft.Azure.Functions.ExtensionBundle.Workflows' } })
+      );
+    }
+    await fs.writeFile(path.join(codeful, 'Codeful.csproj'), '<PackageReference Include="Microsoft.Azure.Workflows.Sdk"/>');
+    await fs.writeFile(path.join(nuget, 'Nuget.csproj'), '<PackageReference Include="Microsoft.Azure.Workflows.WebJobs.Extension"/>');
+    vi.mocked(vscode.workspace.findFiles).mockResolvedValue(
+      [...roots, bundle].map((root) => vscode.Uri.file(path.join(root, 'host.json')))
+    );
+    const eligible = vi.fn(async (root: string) => root !== codeful);
+    const btmUri = await createWorkspaceMapperProject(vscode.Uri.file(path.join(tempDir, 'Maps')), 'OrderMapping');
+    const mapUri = format === 'btm' ? btmUri : vscode.Uri.file(path.join(path.dirname(btmUri.fsPath), 'OrderMapping.lml'));
+    if (format === 'lml') {
+      await fs.writeFile(mapUri.fsPath, '');
+    }
+    const document = {
+      uri: mapUri,
+      version: 1,
+      getText: () => new BtmSerializer().serialize(new BtmSerializer().createNew('', '', 'Map')),
+    } as vscode.TextDocument;
+    const context = { extensionUri: vscode.Uri.file(tempDir), globalState: { get: vi.fn() } } as unknown as vscode.ExtensionContext;
+    registration = registerEmbeddedMapper(context, 'test.btm', undefined, 'test.lml', eligible);
+    const provider = vi.mocked(vscode.window.registerCustomEditorProvider).mock.calls[format === 'btm' ? 0 : 1][1];
+    const receive = vi.fn();
+    const postMessage = vi.fn().mockResolvedValue(true);
+    const panel = {
+      webview: { options: {}, html: '', cspSource: '', asWebviewUri: (uri: vscode.Uri) => uri, onDidReceiveMessage: receive, postMessage },
+      onDidDispose: vi.fn(),
+    } as unknown as vscode.WebviewPanel;
+    await provider.resolveCustomTextEditor(document, panel, {} as vscode.CancellationToken);
+
+    await receive.mock.calls[0][0](
+      format === 'btm'
+        ? { type: 'publishRequest', id: 'context', method: 'context' }
+        : { type: 'lmlRequest', id: 'context', method: 'getPublishContext', params: {} }
+    );
+
+    expect(eligible).toHaveBeenCalledWith(codeful);
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: expect.objectContaining({
+          localProjects: roots.filter((root) => root !== codeful).map((id) => expect.objectContaining({ id })),
+        }),
+      })
+    );
+    const target = { kind: 'local' as const, id: customCode };
+    vi.spyOn(vscode.Uri, 'parse').mockImplementation((value) => vscode.Uri.file(value));
+    await expect(publishMapArtifacts(document, '<stylesheet/>', target, [], [], eligible)).resolves.toBe(true);
+    const artifact = path.join(customCode, 'Artifacts', 'Maps', format === 'btm' ? 'OrderMapping.xslt' : 'OrderMapping.lml.xslt');
+    expect(await fs.readFile(artifact, 'utf8')).toBe('<stylesheet/>');
+
+    eligible.mockResolvedValue(false);
+    await expect(publishMapArtifacts(document, '<updated/>', target, [], [], eligible)).rejects.toThrow('no longer available');
+    expect(await fs.readFile(artifact, 'utf8')).toBe('<stylesheet/>');
+    const generated = path.join(path.dirname(mapUri.fsPath), '__generated', path.basename(artifact));
+    expect(await fs.readFile(generated, 'utf8')).toBe('<stylesheet/>');
+    expect((await getPublishContext(document, eligible)).localProjects).toEqual([]);
+
+    vi.spyOn(CompilerWorkerClient.prototype, 'compileMap').mockResolvedValue({
+      success: true,
+      xslt: '<updated/>',
+      errors: [],
+      warnings: [],
+    });
+    vi.spyOn(LmlDesignTimeRuntimeManager.prototype, 'ensureStarted').mockResolvedValue({
+      projectPath: path.dirname(mapUri.fsPath),
+      runtimePath: path.join(path.dirname(mapUri.fsPath), 'workflow-designtime'),
+      baseUrl: 'http://127.0.0.1:8000',
+      port: 8000,
+    });
+    vi.spyOn(LmlRuntimeClient.prototype, 'generateDataMapXslt').mockResolvedValue('<updated/>');
+    await receive.mock.calls[0][0](
+      format === 'btm'
+        ? { type: 'publishRequest', id: 'publish', method: 'publish', target, data: new BtmSerializer().createNew('', '', 'Map') }
+        : { type: 'lmlRequest', id: 'publish', method: 'publishMap', params: { target, dataMapDefinition: '{}' } }
+    );
+    expect(postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'publish', error: 'The selected Logic Apps project is no longer available in this workspace.' })
+    );
+    expect(await fs.readFile(artifact, 'utf8')).toBe('<stylesheet/>');
+    expect(await fs.readFile(generated, 'utf8')).toBe('<stylesheet/>');
+
+    expect((await getPublishContext(document)).localProjects.map((project) => project.id)).toEqual(roots);
+    await expect(publishMapArtifacts(document, '<standalone/>', { kind: 'local', id: codeful })).resolves.toBe(true);
+    expect(await fs.readFile(path.join(codeful, 'Artifacts', 'Maps', path.basename(artifact)), 'utf8')).toBe('<standalone/>');
   });
 
   it('creates a native named map through the real embedded export without a separate extension', async () => {

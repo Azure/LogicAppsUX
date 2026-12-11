@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import { clearPendingDataMapToOpen, getPendingDataMapToOpen, setPendingDataMapToOpen } from '../state/mapper';
 import { localize } from '../../localize';
 import { migrateLegacyDataMapperProjects } from './legacyDataMapperMigration';
+import { hasCodefulSdkReference, hasCodefulWorkflowSetting } from './codeful';
 
 export const dataMapperV3ViewType = 'azureLogicAppsStandard.dataMapperV3';
 export const dataMapperV2ViewType = 'azureLogicAppsStandard.dataMapperV2';
@@ -79,7 +80,8 @@ export function registerDataMapperV3(context: vscode.ExtensionContext): void {
       context,
       dataMapperV3ViewType,
       vscode.Uri.joinPath(context.extensionUri, 'assets', 'data-mapper-v3'),
-      dataMapperV2ViewType
+      dataMapperV2ViewType,
+      async (projectPath) => !(await hasCodefulWorkflowSetting(projectPath)) && !(await hasCodefulSdkReference(projectPath))
     ),
     vscode.commands.registerCommand('azureLogicAppsStandard.dataMap.openDataMap', async (uri?: vscode.Uri) => {
       const mapUri = uri ?? vscode.window.activeTextEditor?.document.uri;

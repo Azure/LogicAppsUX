@@ -170,11 +170,11 @@ export const workspaceWizardMessages = defineMessages({
     defaultMessage: 'Logic App project',
     description: 'Text for logic app project in the Logic Apps workspace creation wizard.',
   },
-  STANDARD: { id: 'Upc8K9', defaultMessage: 'Standard', description: 'Text for standard in the Logic Apps workspace creation wizard.' },
-  STANDARD_DESCRIPTION: {
-    id: '1bq+in',
+  CODELESS: { id: 'AbNMxB', defaultMessage: 'Codeless', description: 'Text for codeless in the Logic Apps workspace creation wizard.' },
+  CODELESS_DESCRIPTION: {
+    id: 'EMzynx',
     defaultMessage: 'Designer-based workflows',
-    description: 'Text for standard description in the Logic Apps workspace creation wizard.',
+    description: 'Text for codeless description in the Logic Apps workspace creation wizard.',
   },
   CODEFUL: { id: '3fO5Zx', defaultMessage: 'Codeful', description: 'Text for codeful in the Logic Apps workspace creation wizard.' },
   CODEFUL_DESCRIPTION: {
@@ -398,8 +398,8 @@ export const workspaceWizardMessages = defineMessages({
     description: 'Text for checking in the Logic Apps workspace creation wizard.',
   },
   CODEFUL_LIMIT: {
-    id: '7Fv8C9',
-    defaultMessage: 'Codeful Logic Apps cannot be combined with Custom Code or Rules Engine.',
+    id: '9uVTAW',
+    defaultMessage: 'Codeful cannot be combined with Custom Code or Data Map.',
     description: 'Text for codeful limit in the Logic Apps workspace creation wizard.',
   },
   RULES_LIMIT: {
@@ -629,15 +629,15 @@ export const workspaceMessages = defineMessages({
     id: 'ceM0tn',
     description: 'Logic app name field placeholder',
   },
-  LOGIC_APP_STANDARD: {
-    defaultMessage: 'Logic app (Standard)',
-    id: 'o7s/JG',
-    description: 'Standard logic app option',
+  LOGIC_APP_CODELESS: {
+    defaultMessage: 'Logic app (Codeless)',
+    id: 'lJ9Jgu',
+    description: 'Codeless logic app option',
   },
-  LOGIC_APP_STANDARD_DESCRIPTION: {
-    defaultMessage: 'Standard logic app with built-in connectors and triggers',
-    id: 'CfXSvL',
-    description: 'Standard logic app description',
+  LOGIC_APP_CODELESS_DESCRIPTION: {
+    defaultMessage: 'Codeless logic app with built-in connectors and triggers',
+    id: '6PEyAK',
+    description: 'Codeless logic app description',
   },
   LOGIC_APP_CUSTOM_CODE: {
     defaultMessage: 'Logic app with custom code',
@@ -650,14 +650,14 @@ export const workspaceMessages = defineMessages({
     description: 'Logic app with custom code description',
   },
   CODEFUL_LABEL: {
-    defaultMessage: 'Logic app (codeful)',
-    id: 'mjCsxB',
+    defaultMessage: 'Logic app (Codeful)',
+    id: '3Gpf7+',
     description: 'Logic app codeful option',
   },
   CODEFUL_DESCRIPTION: {
-    defaultMessage: 'Standard logic app codeful with built-in connectors and triggers',
-    id: 'qZPmZV',
-    description: 'Standard logic app description',
+    defaultMessage: 'Codeful logic app with built-in connectors and triggers',
+    id: 's+Tiwj',
+    description: 'Codeful logic app description',
   },
   LOGIC_APP_RULES_ENGINE: {
     defaultMessage: 'Logic app with rules engine',
