@@ -9,6 +9,7 @@ import { createDiagnosticProducer } from '../../../scripts/e2e-cli-diagnostics';
 import { setCdpDiagnosticEmitterForTests } from './cdpDiagnostics';
 import {
   CdpConnection,
+  cdpTargetId,
   chooseVsCodeWorkbenchTargetForCapture,
   connectToVsCodeWorkbenchCdp,
   setCdpSocketFactoryForTests,
@@ -20,6 +21,7 @@ import {
 
 async function main(): Promise<void> {
   await testInvocationOwnedDevToolsActivePort();
+  testCdpTargetIdentity();
   testUniqueWorkbenchTarget();
   testAmbiguousWorkbenchTargets();
   testNonWorkbenchTargetsRejected();
@@ -39,6 +41,13 @@ async function main(): Promise<void> {
   testPrivateRendererConsoleAndExceptions();
   testDebuggerEventsAreScopedAndDetached();
   console.log('[cdpClient.unit] all tests passed');
+}
+
+function testCdpTargetIdentity(): void {
+  assert.strictEqual(cdpTargetId('ws://127.0.0.1:9222/devtools/page/derived-target'), 'derived-target');
+  assert.strictEqual(cdpTargetId('ws://127.0.0.1:9222/devtools/page/derived-target', 'explicit-target'), 'explicit-target');
+  assert.strictEqual(cdpTargetId('ws://127.0.0.1:9222/devtools/browser/browser-id'), undefined);
+  assert.strictEqual(cdpTargetId('not a websocket URL'), undefined);
 }
 
 function testMainDocumentTracking(): void {

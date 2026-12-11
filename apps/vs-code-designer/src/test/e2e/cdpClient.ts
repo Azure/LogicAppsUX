@@ -13,6 +13,20 @@ export interface CdpTarget {
   webSocketDebuggerUrl?: string;
 }
 
+export function cdpTargetId(webSocketUrl: string, explicitTargetId?: string): string | undefined {
+  if (explicitTargetId) {
+    return explicitTargetId;
+  }
+  try {
+    const segments = new URL(webSocketUrl).pathname.split('/').filter(Boolean);
+    const pageIndex = segments.lastIndexOf('page');
+    const derived = pageIndex >= 0 ? segments[pageIndex + 1] : undefined;
+    return derived ? decodeURIComponent(derived) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 interface CdpResponse {
   id?: number;
   method?: string;
@@ -348,7 +362,7 @@ export class CdpConnection {
       throw error;
     }
 
-    return new CdpConnection(socket, targetId, target?.url, target?.title);
+    return new CdpConnection(socket, cdpTargetId(webSocketUrl, targetId), target?.url, target?.title);
   }
 
   get contextGeneration(): number {
