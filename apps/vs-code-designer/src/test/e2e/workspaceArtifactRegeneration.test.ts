@@ -499,6 +499,10 @@ async function poll(phase: RegenerationDeadline): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, Math.min(100, remainingRegenerationBudget(phase))));
 }
 
+export function isTransientRegenerationFileReadError(error: unknown): boolean {
+  return error instanceof SyntaxError;
+}
+
 async function waitForStableFiles(
   cdp: CdpEvaluator,
   context: RegenerationContext,
@@ -510,6 +514,7 @@ async function waitForStableFiles(
   let previous: string | undefined;
   let stableSince: number | undefined;
   let timeOrigin: number | undefined;
+  let lastTransientError: unknown;
   const { appDir, workspaceFilePath } = handoff.workspace;
   while (Date.now() < phase.deadline) {
     const view = await readRegenerationWorkbench(cdp, workspaceFilePath, appDir);
@@ -521,7 +526,19 @@ async function waitForStableFiles(
       assert.strictEqual(selectRegenerationYes(view.containers, appDir).visible, false, 'Initialization prompt must be dismissed/absent');
       assert.strictEqual(selectRegenerationOverwriteYes(view.containers).visible, false, 'Overwrite confirmation must be dismissed/absent');
       const snapshot = captureRegenerationSnapshot(context.workspaceParent, path.dirname(workspaceFilePath));
-      check(snapshot);
+      try {
+        check(snapshot);
+        lastTransientError = undefined;
+      } catch (error) {
+        if (!isTransientRegenerationFileReadError(error)) {
+          throw error;
+        }
+        previous = undefined;
+        stableSince = undefined;
+        lastTransientError = error;
+        await poll(phase);
+        continue;
+      }
       const serialized = JSON.stringify(snapshot);
       if (previous !== serialized) {
         previous = serialized;
@@ -533,7 +550,9 @@ async function waitForStableFiles(
     }
     await poll(phase);
   }
-  throw new Error(`Regeneration ${phase.phase}: generated files/workbench did not settle before the original deadline`);
+  throw new Error(`Regeneration ${phase.phase}: generated files/workbench did not settle before the original deadline`, {
+    ...(lastTransientError === undefined ? {} : { cause: lastTransientError }),
+  });
 }
 
 function assertAcceptedScreenshot(root: string, name: string): void {
@@ -1153,8 +1172,8 @@ export async function runWorkspaceArtifactRegeneration(
             handoff,
             phase,
             (snapshot) => {
-              assertTemplateContracts(appDir, template);
               assertRegenerationNonTargets(before, snapshot, workspaceDir, appDir, entry.targets, true, initializationFiles);
+              assertTemplateContracts(appDir, template);
               for (const name of initializationFiles) {
                 assert.ok(snapshot.files[name], `${name} must be created by the real project-initialization path`);
               }

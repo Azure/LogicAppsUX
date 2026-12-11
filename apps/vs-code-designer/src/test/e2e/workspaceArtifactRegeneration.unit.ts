@@ -41,6 +41,7 @@ import {
   createPreInputRegenerationEvaluateReader,
   formatRegenerationFailure,
   isPreInputRegenerationEvaluateTimeout,
+  isTransientRegenerationFileReadError,
   type RegenerationResult,
 } from './workspaceArtifactRegeneration.test';
 import {
@@ -910,6 +911,8 @@ async function main(): Promise<void> {
       false
     );
     assert.strictEqual(isPreInputRegenerationEvaluateTimeout(new Error('unrelated failure'), cleanInput), false);
+    assert.strictEqual(isTransientRegenerationFileReadError(new SyntaxError('Unexpected end of JSON input')), true);
+    assert.strictEqual(isTransientRegenerationFileReadError(new Error('semantic contract mismatch')), false);
     const nestedFailure = new Error('outer failure', { cause: new Error('inner failure') });
     const formattedFailure = formatRegenerationFailure(nestedFailure);
     assert.match(formattedFailure, /outer failure/);
