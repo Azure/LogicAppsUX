@@ -10,9 +10,8 @@ import { clearPanel, setAlternateSelectedNode } from '../../state/panel/panelSli
 import { setValidationError } from '../../state/setting/settingSlice';
 import { deinitializeStaticResultProperty } from '../../state/staticresultschema/staticresultsSlice';
 import { deinitializeTokensAndVariables } from '../../state/tokens/tokensSlice';
-import { clearFocusNode, deleteMcpServer, deleteNode, replaceTriggerNode } from '../../state/workflow/workflowSlice';
+import { clearFocusNode, deleteMcpServer, deleteNode } from '../../state/workflow/workflowSlice';
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
-import { isNodeRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName } from '../../utils/parameters/helper';
 import { updateAllUpstreamNodes } from './initialize';
 import { WORKFLOW_NODE_TYPES, getRecordEntry } from '@microsoft/logic-apps-shared';
@@ -54,21 +53,6 @@ export const deleteOperation = createAsyncThunk(
       deleteOperationDetails(nodeId, dispatch, getState() as RootState, isTrigger);
       updateAllUpstreamNodes(getState() as RootState, dispatch);
       deletePinnedOperation(nodeId, dispatch, getState() as RootState);
-    });
-  }
-);
-
-export const replaceTriggerOperation = createAsyncThunk(
-  'replaceTriggerOperation',
-  async ({ oldTriggerId, newTriggerId }: { oldTriggerId: string; newTriggerId: string }, { getState, dispatch }) => {
-    batch(() => {
-      dispatch(replaceTriggerNode({ oldTriggerId, newTriggerId }));
-      deleteCustomCodeInfo(oldTriggerId, dispatch, getState() as RootState);
-      // Pass isTrigger=false so unnamed trigger-relative tokens (@triggerBody(), @triggerOutputs())
-      // survive trigger replacement while tokens explicitly referencing oldTriggerId are removed.
-      deleteOperationDetails(oldTriggerId, dispatch, getState() as RootState, false);
-      updateAllUpstreamNodes(getState() as RootState, dispatch);
-      deletePinnedOperation(oldTriggerId, dispatch, getState() as RootState);
     });
   }
 );
@@ -205,9 +189,6 @@ export const deleteOperations = createAsyncThunk(
 
     for (const nodeId of nodeIds) {
       const state = getState() as RootState;
-      if (isNodeRemovedInCompare(state.compare, nodeId)) {
-        continue;
-      }
       const workflowNode = getWorkflowNodeFromGraphState(state.workflow, nodeId);
       const isTrigger = getRecordEntry(state.workflow.nodesMetadata, nodeId)?.isTrigger ?? false;
       if (

@@ -29,8 +29,7 @@ import { useDispatch, useSelector } from 'react-redux';
 
 import constants from '../../../../../common/constants';
 import type { AppDispatch, RootState } from '../../../../../core/store';
-import { useHostOptions } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
-import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { useHostOptions, useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import { setAgentHarnessSandboxConfigurationId } from '../../../../../core/state/operation/operationMetadataSlice';
 import { useAgentHarnessTabStyles } from './agentHarnessTab.styles';
 import { ValueSegmentType } from '@microsoft/designer-ui';
@@ -229,7 +228,7 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
   const intl = useIntl();
   const styles = useAgentHarnessTabStyles();
   const dispatch = useDispatch<AppDispatch>();
-  const effectiveReadOnly = useIsNodeReadOnly(nodeId);
+  const effectiveReadOnly = useReadOnly();
   const hostOptions = useHostOptions();
   const integrationAccount = hostOptions.integrationAccount;
 

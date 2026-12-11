@@ -15,13 +15,7 @@ import {
 } from '../state/workflow/workflowSlice';
 import { setIsWorkflowParametersDirty } from '../state/workflowparameters/workflowparametersSlice';
 import type { RootState } from '../store';
-import {
-  getCompareRemovedMembership,
-  getCompressedSlicesFromRootState,
-  getEditedPanelNode,
-  getEditedPanelTab,
-  shouldSkipSavingStateToHistory,
-} from './undoredo';
+import { getCompressedSlicesFromRootState, getEditedPanelNode, getEditedPanelTab, shouldSkipSavingStateToHistory } from './undoredo';
 import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import type { Middleware } from '@reduxjs/toolkit';
 import { setWorkflowExtractionBusy } from '../state/designerView/designerViewSlice';
@@ -78,17 +72,6 @@ const markBlockedByHistoryTransaction = <TAction>(action: TAction): TAction => {
   } as TAction;
 };
 
-const ALLOWED_HISTORY_TRANSACTION_COMPARE_ACTIONS = new Set([
-  'compare/setCompareState',
-  'compare/updateCompareDiff',
-  'compare/setCompareBaselineData',
-  'compare/mergeCompareBaselineData',
-  'compare/clearCompareState',
-  'compare/recomputeDiff/pending',
-  'compare/recomputeDiff/fulfilled',
-  'compare/recomputeDiff/rejected',
-]);
-
 // Non-mutating host/lifecycle and workflow-load actions that must remain allowed while a history
 // transaction awaits async metadata (for example host read-only/monitoring locks, workflow reloads,
 // and RTK lifecycle wrappers whose bodies already guard on activeHistoryTransactions).
@@ -105,7 +88,6 @@ const isAllowedDuringHistoryTransaction = (type: unknown): boolean =>
     type.startsWith('initializeGraphState/') ||
     type.startsWith('designerOptions/') ||
     type.startsWith('designerView/') ||
-    ALLOWED_HISTORY_TRANSACTION_COMPARE_ACTIONS.has(type) ||
     type.startsWith('dev/') ||
     type.startsWith('onUndoClick/') ||
     type.startsWith('onRedoClick/') ||
@@ -291,15 +273,9 @@ export const storeStateHistoryMiddleware: Middleware =
       const editedPanelTab = getEditedPanelTab(action.type);
       const editedPanelNode = getEditedPanelNode(action.type, preState);
       const compressedSlices = getCompressedSlicesFromRootState(preState);
-      const compareRemovedMembership = getCompareRemovedMembership(preState);
       dispatch(
         saveStateToHistory({
-          stateHistoryItem: {
-            compressedSlices,
-            ...(compareRemovedMembership ? { compareRemovedMembership } : {}),
-            editedPanelTab,
-            editedPanelNode,
-          },
+          stateHistoryItem: { compressedSlices, editedPanelTab, editedPanelNode },
           limit: stateHistoryLimit,
         })
       );

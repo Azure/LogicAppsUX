@@ -41,28 +41,8 @@ export const useIsCompareView = (): boolean => {
   return useSelector((state: RootState) => Boolean(state.compare?.isCompareView));
 };
 
-export const useIsCompareEditable = (): boolean => {
-  return useSelector((state: RootState) =>
-    Boolean(state.compare?.isCompareView && !state.designerOptions?.readOnly && !state.designerOptions?.isMonitoringView)
-  );
-};
-
 export const useIsNodeCompareRemoved = (nodeId: string | undefined): boolean => {
   return useSelector((state: RootState) => Boolean(nodeId && isNodeRemovedInCompare(state.compare, nodeId)));
-};
-
-export const useIsNodeReadOnly = (nodeId?: string, parentNodeId?: string): boolean => {
-  return useSelector((state: RootState) =>
-    Boolean(
-      state.designerOptions?.readOnly ||
-        (nodeId && isNodeRemovedInCompare(state.compare, nodeId)) ||
-        (parentNodeId && isNodeRemovedInCompare(state.compare, parentNodeId))
-    )
-  );
-};
-
-export const useCompareRevertVersion = (): number => {
-  return useSelector((state: RootState) => state.compare?.revertVersion ?? 0);
 };
 
 // Uses ReactReduxContext + useSyncExternalStore and IntlContext ?? getIntl() so components

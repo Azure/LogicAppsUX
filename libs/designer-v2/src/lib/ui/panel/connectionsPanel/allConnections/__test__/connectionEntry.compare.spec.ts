@@ -108,4 +108,59 @@ describe('ConnectionEntry compare diff formatters (#12)', () => {
     expect(urlDiff.beforeVal).not.toContain('old-sas');
     expect(urlDiff.afterVal).not.toContain('new-sas');
   });
+
+  it('redacts Raw authentication value/parameter payloads at top-level and inside connectionProperties while detecting changes', () => {
+    const before: any = {
+      api: { id: '/apis/http' },
+      connection: { id: '/conn/http' },
+      connectionName: 'http',
+      authentication: {
+        type: 'Raw',
+        scheme: 'Bearer',
+        value: 'old-raw-bearer-token',
+      },
+      connectionProperties: {
+        authentication: {
+          type: 'Raw',
+          parameter: 'old-raw-param-secret',
+        },
+      },
+    };
+    const after: any = {
+      api: { id: '/apis/http' },
+      connection: { id: '/conn/http' },
+      connectionName: 'http',
+      authentication: {
+        type: 'Raw',
+        scheme: 'Bearer',
+        value: 'new-raw-bearer-token',
+      },
+      connectionProperties: {
+        authentication: {
+          type: 'Raw',
+          parameter: 'new-raw-param-secret',
+        },
+      },
+    };
+
+    const diffs = computeConnectionCompareDiffFields('modified', before, after, mockLabels);
+    expect(diffs.map((d) => d.key).sort()).toEqual(['authentication', 'connectionProperties']);
+
+    const authDiff = diffs.find((d) => d.key === 'authentication')!;
+    expect(authDiff.beforeVal).toContain('Raw');
+    expect(authDiff.beforeVal).toContain('Bearer');
+    expect(authDiff.beforeVal).toContain('********');
+    expect(authDiff.beforeVal).toContain('previous sensitive value');
+    expect(authDiff.afterVal).toContain('updated sensitive value');
+    expect(authDiff.beforeVal).not.toContain('old-raw-bearer-token');
+    expect(authDiff.afterVal).not.toContain('new-raw-bearer-token');
+
+    const propsDiff = diffs.find((d) => d.key === 'connectionProperties')!;
+    expect(propsDiff.beforeVal).toContain('Raw');
+    expect(propsDiff.beforeVal).toContain('********');
+    expect(propsDiff.beforeVal).toContain('previous sensitive value');
+    expect(propsDiff.afterVal).toContain('updated sensitive value');
+    expect(propsDiff.beforeVal).not.toContain('old-raw-param-secret');
+    expect(propsDiff.afterVal).not.toContain('new-raw-param-secret');
+  });
 });

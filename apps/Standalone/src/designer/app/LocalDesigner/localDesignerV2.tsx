@@ -39,17 +39,12 @@ import {
   Designer,
   CombineInitializeVariableDialog,
   TriggerDescriptionDialog,
-  getActiveGraphLoadGeneration,
-  isActiveGraphMetadataReady,
-  serializeBJSWorkflow,
-  store as DesignerStore,
   type CompareDisplayAction,
   type Workflow,
 } from '@microsoft/logic-apps-designer-v2';
 import { useDispatch, useSelector } from 'react-redux';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { serializeFreshDraftWorkflow } from '../AzureLogicAppsDesigner/Utilities/compareTransition';
 
 const httpClient = new HttpClient();
 const connectionServiceStandard = new StandardConnectionService({
@@ -372,27 +367,8 @@ export const LocalDesigner = () => {
   const activeWorkflow = isCompareDemo ? (draftSnapshot ?? compareDraftWorkflow) : (draftSnapshot ?? baselineWorkflow);
   const activeCompareWorkflow = isCompareView ? (isCompareDemo ? compareProdWorkflow : effectiveBaseline) : undefined;
 
-  const isCompareCloseSerializingRef = useRef(false);
-  const handleCloseCompare = useCallback(async () => {
-    try {
-      const serialized = await serializeFreshDraftWorkflow({
-        getState: () => DesignerStore.getState(),
-        isReady: isActiveGraphMetadataReady,
-        getLoadGeneration: getActiveGraphLoadGeneration,
-        serialize: (snapshot) =>
-          serializeBJSWorkflow(snapshot, {
-            skipValidation: true,
-            ignoreNonCriticalErrors: true,
-          }),
-        inFlightRef: isCompareCloseSerializingRef,
-      });
-      if (!serialized) {
-        return;
-      }
-      handleToggleCompare(serialized);
-    } catch (error) {
-      console.error('Failed to serialize workflow before exiting compare view:', error);
-    }
+  const handleCloseCompare = useCallback(() => {
+    handleToggleCompare();
   }, [handleToggleCompare]);
 
   const compareActions = useMemo<CompareDisplayAction[]>(

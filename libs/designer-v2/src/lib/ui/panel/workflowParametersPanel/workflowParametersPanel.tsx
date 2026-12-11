@@ -1,22 +1,18 @@
 import type { AppDispatch } from '../../../core/store';
-import { REMOVED_WORKFLOW_PARAM_ID_PREFIX, revertCompareWorkflowParameter } from '../../../core/actions/bjsworkflow/compareRevert';
 import { deleteWorkflowParameter } from '../../../core/actions/bjsworkflow/delete';
-import { useCompareLabels, useIsCompareEditable, useIsCompareView, useWorkflowParameterCompareMap } from '../../../core/state/compare';
+import { useCompareLabels, useIsCompareView, useWorkflowParameterCompareMap } from '../../../core/state/compare';
 import { useLegacyWorkflowParameters, useReadOnly } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { addParameter, updateParameter } from '../../../core/state/workflowparameters/workflowparametersSlice';
 import {
   useWorkflowParameters,
   useWorkflowParameterValidationErrors,
 } from '../../../core/state/workflowparameters/workflowparametersselector';
-import type {
-  CommonPanelProps,
-  WorkflowParameterCompareInfo,
-  WorkflowParameterRevertEvent,
-  WorkflowParameterUpdateEvent,
-} from '@microsoft/designer-ui';
+import type { CommonPanelProps, WorkflowParameterCompareInfo, WorkflowParameterUpdateEvent } from '@microsoft/designer-ui';
 import { WorkflowParameters } from '@microsoft/designer-ui';
 import { useCallback, useMemo } from 'react';
 import { useDispatch } from 'react-redux';
+
+const REMOVED_WORKFLOW_PARAM_ID_PREFIX = '__compare_removed_param__:';
 
 const stringifyCompareField = (value: unknown): string | undefined => {
   if (value === undefined) {
@@ -29,7 +25,6 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
   const dispatch = useDispatch<AppDispatch>();
   const readOnly = useReadOnly();
   const isCompareView = useIsCompareView();
-  const isCompareEditable = useIsCompareEditable();
   const compareLabels = useCompareLabels();
   const useLegacy = useLegacyWorkflowParameters();
   const workflowParameters = useWorkflowParameters();
@@ -47,9 +42,6 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
         if (!isCompareView) {
           return { id: key, ...value };
         }
-        // Match live parameters by their current name (not stale Redux key, which stays as the
-        // original name after a rename) so renaming foo -> bar shows bar as added and preserves
-        // the baseline ghost foo as removed.
         const compareLookupKey = value.name || key;
         const compareEntry = parameterCompareMap[compareLookupKey];
         const compareDiff: WorkflowParameterCompareInfo | undefined = compareEntry
@@ -76,7 +68,7 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
       return mapped;
     }
 
-    // Include baseline parameters removed during editable compare so they remain inspectable and revertible.
+    // Include baseline parameters removed in draft so they remain inspectable in Compare view.
     for (const [paramName, compareEntry] of Object.entries(parameterCompareMap)) {
       if (compareEntry.status === 'removed' && compareEntry.before && !presentNames.has(paramName)) {
         mapped.push({
@@ -111,12 +103,6 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
   const onWorkflowParameterAdd = useCallback(() => dispatch(addParameter()), [dispatch]);
   const onDeleteWorkflowParameter = useCallback((event: { id: string }) => dispatch(deleteWorkflowParameter(event.id)), [dispatch]);
   const onUpdateParameter = useCallback((event: WorkflowParameterUpdateEvent) => dispatch(updateParameter(event)), [dispatch]);
-  const onRevertParameter = useCallback(
-    (event: WorkflowParameterRevertEvent) => {
-      dispatch(revertCompareWorkflowParameter({ parameterId: event.id, field: event.field }));
-    },
-    [dispatch]
-  );
 
   return (
     <WorkflowParameters
@@ -128,7 +114,6 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
       validationErrors={workflowParametersValidationErrors}
       onAddParameter={onWorkflowParameterAdd}
       onDeleteParameter={onDeleteWorkflowParameter}
-      onRevertParameter={isCompareEditable ? onRevertParameter : undefined}
       onUpdateParameter={onUpdateParameter}
     />
   );

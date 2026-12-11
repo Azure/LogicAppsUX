@@ -1,5 +1,4 @@
 export const NodeMenuPriorities = {
-  Revert: 500,
   Delete: 1000,
   Copy: 2000,
   Pin: 3000,

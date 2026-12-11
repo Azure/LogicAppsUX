@@ -28,7 +28,7 @@ import { useOperationParameterByName } from '../../../../../core/state/operation
 import constants from '../../../../../common/constants';
 import { removeAgentHandoff } from '../../../../../core/actions/bjsworkflow/handoff';
 import { ParameterSection } from '../parametersTab';
-import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import { SUBGRAPH_TYPES, equals } from '@microsoft/logic-apps-shared';
 
 const ExpandIcon = bundleIcon(ChevronRight24Filled, ChevronRight24Regular);
@@ -41,7 +41,7 @@ interface HandoffToolEntryProps {
 }
 
 export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => {
-  const isReadOnly = useIsNodeReadOnly(toolId, agentId);
+  const isReadOnly = useReadOnly();
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
 
@@ -188,11 +188,10 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
   const styles = useHandoffTabStyles();
 
   const handoffInputs = useSelector((state: RootState) => state.operations.inputParameters[handoffAction?.id]);
-  const { tokenState, workflowParametersState, workflowState, compareState } = useSelector((state: RootState) => ({
+  const { tokenState, workflowParametersState, workflowState } = useSelector((state: RootState) => ({
     tokenState: state.tokens,
     workflowParametersState: state.workflowParameters,
     workflowState: state.workflow,
-    compareState: state.compare,
   }));
 
   const tokenGroup = getOutputTokenSections(
@@ -202,8 +201,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
     workflowParametersState,
     workflowState,
     replacedIds,
-    false,
-    compareState
+    false
   );
   const expressionGroup = getExpressionTokenSections();
 

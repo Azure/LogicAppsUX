@@ -7,10 +7,8 @@ import { updateRepetitionContext } from '../state/operation/operationMetadataSli
 import type { TokensState } from '../state/tokens/tokensSlice';
 import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInterfaces';
 import type { WorkflowParameterDefinition, WorkflowParametersState } from '../state/workflowparameters/workflowparametersSlice';
-import type { CompareState } from '../state/compare/compareSlice';
 import type { AppDispatch, RootState } from '../store';
-import { isNodeRemovedInCompare, isWorkflowParameterRemovedInCompare } from './compare';
-import { getAllNodesInsideNode, getAllParentsForNode, getTriggerNodeId, getUpstreamNodeIds } from './graph';
+import { getAllNodesInsideNode, getTriggerNodeId, getUpstreamNodeIds } from './graph';
 import {
   addForeachToNode,
   getForeachActionName,
@@ -52,7 +50,7 @@ import {
 } from '@microsoft/logic-apps-shared';
 import type { FunctionDefinition, OutputToken, Token, ValueSegment } from '@microsoft/designer-ui';
 import { UIConstants, TemplateFunctions, TokenType } from '@microsoft/designer-ui';
-import type { BuiltInOutput, LogicAppsV2, OperationManifest } from '@microsoft/logic-apps-shared';
+import type { BuiltInOutput, OperationManifest } from '@microsoft/logic-apps-shared';
 import { getAgentParameterTokens } from './agentParameters';
 
 export interface TokenGroup {
@@ -272,87 +270,6 @@ export const getExpressionTokenSections = (): TokenGroup[] => {
   });
 };
 
-const getDraftReachableUpstreamIds = (
-  nodeId: string,
-  workflowState: WorkflowState,
-  compareState: CompareState
-): Set<string> | undefined => {
-  if (!getRecordEntry(workflowState.operations, nodeId)) {
-    return undefined;
-  }
-
-  const canonicalIdByLower = new Map<string, string>();
-  for (const id of Object.keys(workflowState.nodesMetadata ?? {})) {
-    canonicalIdByLower.set(id.toLowerCase(), id);
-  }
-  for (const id of Object.keys(workflowState.operations ?? {})) {
-    if (!canonicalIdByLower.has(id.toLowerCase())) {
-      canonicalIdByLower.set(id.toLowerCase(), id);
-    }
-  }
-  const resolveCanonicalId = (rawId: string): string => canonicalIdByLower.get(rawId.toLowerCase()) ?? rawId;
-
-  const liveRootTriggerId = Object.entries(workflowState.nodesMetadata ?? {}).find(
-    ([id, meta]) => meta.isRoot && meta.graphId === 'root' && !isNodeRemovedInCompare(compareState, id)
-  )?.[0];
-
-  const getImmediateDraftParents = (targetId: string): string[] => {
-    const op = getRecordEntry(workflowState.operations, targetId) as LogicAppsV2.ActionDefinition | undefined;
-    const meta = getRecordEntry(workflowState.nodesMetadata, targetId);
-    if (!op || meta?.isRoot) {
-      return [];
-    }
-    const runAfterKeys = Object.keys(op.runAfter ?? {})
-      .map(resolveCanonicalId)
-      .filter((depId) => !isNodeRemovedInCompare(compareState, depId));
-    if (runAfterKeys.length > 0) {
-      return runAfterKeys;
-    }
-    if (meta?.graphId === 'root' && liveRootTriggerId && liveRootTriggerId !== targetId) {
-      return [liveRootTriggerId];
-    }
-    return [];
-  };
-
-  const visited = new Set<string>();
-  const queue: string[] = [...getImmediateDraftParents(nodeId)];
-
-  for (const parentNodeId of getAllParentsForNode(nodeId, workflowState.nodesMetadata ?? {})) {
-    if (!isNodeRemovedInCompare(compareState, parentNodeId)) {
-      visited.add(parentNodeId);
-      queue.push(...getImmediateDraftParents(parentNodeId));
-    }
-  }
-
-  while (queue.length > 0) {
-    const current = queue.shift() as string;
-    if (visited.has(current) || isNodeRemovedInCompare(compareState, current)) {
-      continue;
-    }
-    visited.add(current);
-    if (workflowState.graph) {
-      for (const childId of getAllNodesInsideNode(current, workflowState.graph, workflowState.idReplacements)) {
-        if (!isNodeRemovedInCompare(compareState, childId)) {
-          visited.add(childId);
-        }
-      }
-    }
-    queue.push(...getImmediateDraftParents(current));
-  }
-
-  // Allow self (includeSelf repetition) and live descendants (selfReference e.g. Until)
-  visited.add(nodeId);
-  if (workflowState.graph) {
-    for (const childId of getAllNodesInsideNode(nodeId, workflowState.graph, workflowState.idReplacements)) {
-      if (!isNodeRemovedInCompare(compareState, childId)) {
-        visited.add(childId);
-      }
-    }
-  }
-
-  return visited;
-};
-
 export const getOutputTokenSections = (
   nodeId: string,
   nodeType: string,
@@ -360,16 +277,9 @@ export const getOutputTokenSections = (
   workflowParametersState: WorkflowParametersState,
   workflowState: WorkflowState,
   replacementIds: Record<string, string>,
-  includeCurrentNodeTokens = false,
-  compareState?: CompareState
+  includeCurrentNodeTokens = false
 ): TokenGroup[] => {
-  const excludeRemovedCompareItems = Boolean(compareState?.isCompareView && !isNodeRemovedInCompare(compareState, nodeId));
-  const workflowParameters = filterRecord(
-    workflowParametersState.definitions,
-    (paramId, definition) =>
-      definition.name !== '' &&
-      (!excludeRemovedCompareItems || !isWorkflowParameterRemovedInCompare(compareState, paramId, definition.name))
-  );
+  const workflowParameters = filterRecord(workflowParametersState.definitions, (_, defintion) => defintion.name !== '');
   const { variables, outputTokens, agentParameters } = tokenState;
   const nodeTokens = getRecordEntry(outputTokens, nodeId);
   const tokenGroups: TokenGroup[] = [];
@@ -397,20 +307,10 @@ export const getOutputTokenSections = (
   }
 
   if (nodeTokens) {
-    let liveUpstreamNodeIds = nodeTokens.upstreamNodeIds;
-    if (excludeRemovedCompareItems && compareState) {
-      const draftAllowedUpstreamIds = getDraftReachableUpstreamIds(nodeId, workflowState, compareState);
-      liveUpstreamNodeIds = nodeTokens.upstreamNodeIds.filter(
-        (upstreamNodeId) =>
-          !isNodeRemovedInCompare(compareState, upstreamNodeId) && (!draftAllowedUpstreamIds || draftAllowedUpstreamIds.has(upstreamNodeId))
-      );
-    }
-    const effectiveNodeTokens = excludeRemovedCompareItems ? { ...nodeTokens, upstreamNodeIds: liveUpstreamNodeIds } : nodeTokens;
-
     tokenGroups.push({
       id: TOKEN_PICKER_OUTPUT_SECTIONS.VARIABLES,
       label: intl.formatMessage({ description: 'Heading section for Variable tokens', defaultMessage: 'Variables', id: 'unMaeV' }),
-      tokens: getVariableTokens(variables, effectiveNodeTokens).map((token) => ({
+      tokens: getVariableTokens(variables, nodeTokens).map((token) => ({
         ...token,
         value: getTokenValue(token, nodeType, replacementIds),
       })),
@@ -420,7 +320,7 @@ export const getOutputTokenSections = (
       tokenGroups.push(getListCallbackUrlToken(nodeId));
     }
 
-    const outputTokenGroups = liveUpstreamNodeIds.map((upstreamNodeId) => {
+    const outputTokenGroups = nodeTokens.upstreamNodeIds.map((upstreamNodeId) => {
       let tokens = getRecordEntry(outputTokens, upstreamNodeId)?.tokens ?? [];
       tokens = tokens.map((token) => {
         return {

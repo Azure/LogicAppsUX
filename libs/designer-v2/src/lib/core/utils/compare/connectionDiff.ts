@@ -4,7 +4,25 @@ import isEqual from 'lodash.isequal';
 
 const SENSITIVE_KEY_PATTERN =
   /secret|password|passwd|token|apikey|api_key|privatekey|private_key|credential|sas|authorization|connectionstring|connection_string/i;
+const SAFE_AUTH_KEYS = new Set(['type', 'identity', 'audience', 'scheme', 'tenant', 'authority']);
 const REDACTED_VALUE = '********';
+
+const isNonEmptyValue = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+
+const redactAuthenticationObject = (auth: Record<string, unknown>): Record<string, unknown> => {
+  const sortedEntries = Object.entries(auth).sort(([a], [b]) => a.localeCompare(b));
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of sortedEntries) {
+    if (SAFE_AUTH_KEYS.has(k.toLowerCase())) {
+      result[k] = typeof v === 'object' && v !== null ? redactSensitiveValues(v) : v;
+    } else if (isNonEmptyValue(v)) {
+      result[k] = REDACTED_VALUE;
+    } else {
+      result[k] = v;
+    }
+  }
+  return result;
+};
 
 export const redactSensitiveValues = (value: unknown): unknown => {
   if (Array.isArray(value)) {
@@ -14,7 +32,13 @@ export const redactSensitiveValues = (value: unknown): unknown => {
     const sortedEntries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
     const result: Record<string, unknown> = {};
     for (const [k, v] of sortedEntries) {
-      result[k] = SENSITIVE_KEY_PATTERN.test(k) && v !== undefined && v !== null && v !== '' ? REDACTED_VALUE : redactSensitiveValues(v);
+      if (k.toLowerCase() === 'authentication' && v !== null && typeof v === 'object' && !Array.isArray(v)) {
+        result[k] = redactAuthenticationObject(v as Record<string, unknown>);
+      } else if (SENSITIVE_KEY_PATTERN.test(k) && isNonEmptyValue(v)) {
+        result[k] = REDACTED_VALUE;
+      } else {
+        result[k] = redactSensitiveValues(v);
+      }
     }
     return result;
   }
@@ -28,15 +52,16 @@ export const formatAuthDisplay = (auth: ConnectionReference['authentication']): 
   const type = auth.type ?? '';
   const identity = auth.identity ? ` (${auth.identity})` : '';
   const base = `${type}${identity}`.trim();
-  const extraKeys = Object.keys(auth).filter((k) => k !== 'type' && k !== 'identity');
+  const redacted = redactAuthenticationObject(auth as unknown as Record<string, unknown>);
+  const extraKeys = Object.keys(redacted).filter((k) => k !== 'type' && k !== 'identity');
   if (extraKeys.length === 0) {
     return base;
   }
   const extraObj: Record<string, unknown> = {};
   for (const key of extraKeys) {
-    extraObj[key] = (auth as unknown as Record<string, unknown>)[key];
+    extraObj[key] = redacted[key];
   }
-  const redactedExtra = JSON.stringify(redactSensitiveValues(extraObj));
+  const redactedExtra = JSON.stringify(extraObj);
   return base ? `${base} ${redactedExtra}` : redactedExtra;
 };
 

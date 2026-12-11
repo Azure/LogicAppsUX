@@ -97,7 +97,7 @@ export const ConnectionEntry = ({
   const compareData = useConnectionReferenceCompareData(refId);
   const compareStatus = isCompareView ? compareData?.status : undefined;
   const isCompareChanged = compareStatus !== undefined && compareStatus !== 'unchanged';
-  const readOnly = isReadOnly || isMonitoringView || compareStatus === 'removed';
+  const readOnly = isReadOnly || isMonitoringView;
   const styles = useConnectionContainerStyles();
   const compareStyles = useConnectionCompareStyles();
   const runtime = runtimeNodeIds.length > 0;

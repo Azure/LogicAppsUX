@@ -6,7 +6,6 @@ import type {
   WorkflowParameterCompareLabels,
   WorkflowParameterDefinition,
   WorkflowParameterDeleteHandler,
-  WorkflowParameterRevertHandler,
   WorkflowParameterUpdateHandler,
 } from './workflowparameter';
 import { WorkflowParameter } from './workflowparameter';
@@ -49,7 +48,6 @@ export interface WorkflowParametersProps {
   onDismiss?: OnClickHandler;
   onAddParameter?: OnClickHandler;
   onDeleteParameter?: WorkflowParameterDeleteHandler;
-  onRevertParameter?: WorkflowParameterRevertHandler;
   onRegisterLanguageProvider?: OnClickHandler;
   onUpdateParameter?: WorkflowParameterUpdateHandler;
 }
@@ -66,7 +64,6 @@ export function WorkflowParameters({
   onDismiss,
   onAddParameter,
   onDeleteParameter,
-  onRevertParameter,
   onUpdateParameter,
   validationErrors,
   onRegisterLanguageProvider,
@@ -135,7 +132,6 @@ export function WorkflowParameters({
         isInverted={isInverted}
         onChange={onUpdateParameter}
         onDelete={onDeleteParameter}
-        onRevert={onRevertParameter}
         onRegisterLanguageProvider={onRegisterLanguageProvider}
         validationErrors={parameterErrors}
         disableDelete={disableDelete}

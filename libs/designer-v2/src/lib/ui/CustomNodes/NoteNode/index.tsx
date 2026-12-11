@@ -31,7 +31,7 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
   const noteCompare = useNoteCompareData(id);
   const { beforeLabel: compareBeforeLabel, afterLabel: compareAfterLabel } = useCompareLabels();
   const compareStatus = noteCompare?.status;
-  const effectiveReadOnly = isReadOnly || compareStatus === 'removed';
+  const effectiveReadOnly = isReadOnly;
 
   const [isEditing, setIsEditing] = useState(false);
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);

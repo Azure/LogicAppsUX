@@ -4,8 +4,6 @@ import { useIntl } from 'react-intl';
 import { CardContextMenu } from '@microsoft/designer-ui';
 import { MenuItem } from '@fluentui/react-components';
 import {
-  ArrowUndo24Filled,
-  ArrowUndo24Regular,
   bundleIcon,
   Clipboard24Filled,
   Clipboard24Regular,
@@ -57,8 +55,6 @@ import {
   useNodeSelectAdditionalCallback,
 } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { copyOperation, copyScopeOperation, copyOperations, cutOperations } from '../../../core/actions/bjsworkflow/copypaste';
-import { revertCompareNode } from '../../../core/actions/bjsworkflow/compareRevert';
-import { useIsCompareEditable, useNodeCompareStatus } from '../../../core/state/compare';
 import { CopyTooltip } from './CopyTooltip';
 import { CustomMenu } from '../EdgeContextualMenu/customMenu';
 import { NodeMenuPriorities } from './Priorities';
@@ -75,7 +71,6 @@ import { isWorkflowEditLocked } from '../../../core/state/designerOptions/workfl
 const BulkDeleteIcon = bundleIcon(Delete24Filled, Delete24Regular);
 const BulkCopyIcon = bundleIcon(Clipboard24Filled, Clipboard24Regular);
 const BulkCutIcon = bundleIcon(Cut24Filled, Cut24Regular);
-const RevertIcon = bundleIcon(ArrowUndo24Filled, ArrowUndo24Regular);
 
 export const DesignerContextualMenu = () => {
   const menuData = useNodeContextMenuData();
@@ -98,16 +93,8 @@ export const DesignerContextualMenu = () => {
   });
 
   const rootState = useSelector((state: RootState) => state);
-  const editLocked = isWorkflowEditLocked(rootState.designerOptions);
+  const editLocked = isWorkflowEditLocked(rootState.designerOptions) || Boolean(rootState.compare?.isCompareView);
   const metadata = useNodeMetadata(nodeId);
-  const isCompareEditable = useIsCompareEditable();
-  const compareStatus = useNodeCompareStatus(nodeId);
-  const canRevertNode =
-    isCompareEditable &&
-    !editLocked &&
-    !metadata?.subgraphType &&
-    (compareStatus === 'added' || compareStatus === 'modified' || compareStatus === 'removed');
-  const isRemovedGhost = compareStatus === 'removed';
   const alternateSelectedNodeId = useOperationAlternateSelectedNodeId();
 
   const selectedNodeIds = useOperationPanelSelectedNodeIds();
@@ -139,17 +126,6 @@ export const DesignerContextualMenu = () => {
   const deleteClick = useCallback(() => {
     dispatch(setShowDeleteModalNodeId(nodeId));
   }, [dispatch, nodeId]);
-
-  const revertClick = useCallback(() => {
-    setOpen(false);
-    dispatch(revertCompareNode({ nodeId }));
-  }, [dispatch, nodeId]);
-
-  const revertText = intl.formatMessage({
-    defaultMessage: 'Revert',
-    id: 'bOWzMZ',
-    description: 'Context menu label to revert an added, modified, or removed action in compare view',
-  });
 
   const pinClick = useCallback(() => {
     dispatch(
@@ -231,38 +207,16 @@ export const DesignerContextualMenu = () => {
   const actionContextMenuOptions: DropdownMenuCustomNode[] = useMemo(() => {
     isNodeCollapsed;
 
-    const revertOption: DropdownMenuCustomNode[] = canRevertNode
-      ? [
-          {
-            priority: NodeMenuPriorities.Revert,
-            renderCustomComponent: () => (
-              <MenuItem key={'revert'} icon={<RevertIcon />} onClick={revertClick} data-automation-id={'msla-revert-menu-option'}>
-                {revertText}
-              </MenuItem>
-            ),
-          },
-        ]
-      : [];
-
     const collapseActionOption = {
       priority: NodeMenuPriorities.Collapse,
       renderCustomComponent: () =>
         isTrigger || isAgentOperation ? null : <CollapseMenuItem key={'collapse'} nodeId={nodeId} onClick={collapseClick} />,
     };
     if (isNodeCollapsed) {
-      return [...revertOption, collapseActionOption];
-    }
-
-    if (isRemovedGhost) {
-      return [
-        ...revertOption,
-        { priority: NodeMenuPriorities.Pin, renderCustomComponent: () => <PinMenuItem key={'pin'} nodeId={nodeId} onClick={pinClick} /> },
-        collapseActionOption,
-      ];
+      return [collapseActionOption];
     }
 
     return [
-      ...revertOption,
       ...hostNodeContextMenuOptions,
       {
         priority: NodeMenuPriorities.Delete,
@@ -310,10 +264,6 @@ export const DesignerContextualMenu = () => {
     ];
   }, [
     isNodeCollapsed,
-    canRevertNode,
-    revertClick,
-    revertText,
-    isRemovedGhost,
     metadata?.graphId,
     nodeId,
     runData?.canResubmit,
@@ -346,14 +296,13 @@ export const DesignerContextualMenu = () => {
         .slice()
         .sort((a, b) => (a?.priority ?? NodeMenuPriorities.Default) - (b?.priority ?? NodeMenuPriorities.Default))
         .map((option) => option.renderCustomComponent() as JSX.Element),
-      ...(!isRemovedGhost &&
-      (metadata?.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE ||
-        metadata?.subgraphType === SUBGRAPH_TYPES.AGENT_CONDITION ||
-        metadata?.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT)
+      ...(metadata?.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE ||
+      metadata?.subgraphType === SUBGRAPH_TYPES.AGENT_CONDITION ||
+      metadata?.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT
         ? [<DeleteMenuItem key={'delete'} onClick={deleteClick} showKey />]
         : []),
     ],
-    [deleteClick, isRemovedGhost, metadata?.subgraphType, hostNodeContextMenuOptions, isSharedLaneMoreEntryPoint]
+    [deleteClick, metadata?.subgraphType, hostNodeContextMenuOptions, isSharedLaneMoreEntryPoint]
   );
 
   const graphMenuItems: JSX.Element[] = useMemo(

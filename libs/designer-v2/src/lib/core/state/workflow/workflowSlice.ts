@@ -595,52 +595,6 @@ export const workflowSlice = createSlice({
         args: [action.payload],
       });
     },
-    replaceTriggerNode: (state: WorkflowState, action: PayloadAction<{ oldTriggerId: string; newTriggerId: string }>) => {
-      if (!state.graph) {
-        return;
-      }
-      const { oldTriggerId, newTriggerId } = action.payload;
-      const graphId = getRecordEntry(state.nodesMetadata, oldTriggerId)?.graphId ?? 'root';
-      const graph = getWorkflowNodeFromGraphState(state, graphId);
-      if (!graph) {
-        return;
-      }
-
-      const existingChildren = (graph.edges ?? []).filter((edge) => equals(edge.source, oldTriggerId)).map((edge) => edge.target);
-
-      deleteNodeFromWorkflow({ nodeId: oldTriggerId, isTrigger: true }, graph, state.nodesMetadata, state);
-
-      // Remap explicit runAfter references to oldTriggerId (e.g. A2A / agent actions) onto newTriggerId
-      for (const operation of Object.values(state.operations)) {
-        const actionOp = operation as LogicAppsV2.ActionDefinition | undefined;
-        if (!actionOp?.runAfter) {
-          continue;
-        }
-        const matchingKeys = Object.keys(actionOp.runAfter).filter((key) => equals(key, oldTriggerId));
-        if (matchingKeys.length === 0) {
-          continue;
-        }
-        const existingStatuses = actionOp.runAfter[newTriggerId] ?? [];
-        const mergedStatuses = new Set<string>(existingStatuses);
-        for (const key of matchingKeys) {
-          for (const status of actionOp.runAfter[key] ?? []) {
-            mergedStatuses.add(status);
-          }
-          delete actionOp.runAfter[key];
-        }
-        actionOp.runAfter[newTriggerId] = Array.from(mergedStatuses);
-      }
-
-      for (const childId of existingChildren) {
-        if (
-          equals(childId, newTriggerId) ||
-          (graph.edges ?? []).some((edge) => equals(edge.source, newTriggerId) && equals(edge.target, childId))
-        ) {
-          continue;
-        }
-        addNewEdge(state, newTriggerId, childId, graph, false);
-      }
-    },
     updateAgenticGraph: (state: WorkflowState, action: PayloadAction<UpdateAgenticGraphPayload>) => {
       if (!state.graph) {
         return; // log exception
@@ -1539,7 +1493,6 @@ export const {
   pasteScopeNode,
   moveNode,
   deleteNode,
-  replaceTriggerNode,
   deleteSwitchCase,
   deleteAgentTool,
   deleteMcpServer,

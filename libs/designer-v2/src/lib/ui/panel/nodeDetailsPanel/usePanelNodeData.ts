@@ -83,7 +83,6 @@ export const usePanelNodeData = (nodeId: string | undefined): PanelNodeData | un
   return {
     comment,
     headerBadge,
-    readOnly: isCompareView && compareStatus === 'removed' ? true : undefined,
     operationIcon,
     displayName,
     errorMessage: errorInfo?.message,

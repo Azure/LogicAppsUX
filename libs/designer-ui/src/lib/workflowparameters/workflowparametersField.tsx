@@ -1,10 +1,5 @@
 import Constants from '../constants';
-import type {
-  WorkflowParameterCompareField,
-  WorkflowParameterCompareLabels,
-  WorkflowParameterDefinition,
-  WorkflowParameterUpdateHandler,
-} from './workflowparameter';
+import type { WorkflowParameterCompareLabels, WorkflowParameterDefinition, WorkflowParameterUpdateHandler } from './workflowparameter';
 import { useWorkflowParameterStyles } from './styles';
 import { equals, getRecordEntry } from '@microsoft/logic-apps-shared';
 import { type CSSProperties, type ReactNode, useEffect, useState } from 'react';
@@ -12,7 +7,7 @@ import type { IntlShape } from 'react-intl';
 import { useIntl } from 'react-intl';
 import { Text, Input, Dropdown, Option, Textarea } from '@fluentui/react-components';
 import type { DropdownProps, InputProps, TextareaProps } from '@fluentui/react-components';
-import { CompareDiffField, CompareRevertButton, CompareStatusBadge } from '../compare';
+import { CompareDiffField, CompareStatusBadge } from '../compare';
 import { SmallText } from '../text';
 import { Label } from '../label';
 
@@ -41,7 +36,6 @@ export interface WorkflowparameterFieldProps {
   validationErrors?: Record<string, string | undefined>;
   setName: (value: string | undefined | ((prevVar: string | undefined) => string)) => void;
   onChange?: WorkflowParameterUpdateHandler;
-  onRevertField?: (field: WorkflowParameterCompareField) => void;
   useLegacy?: boolean;
   compareLabels?: WorkflowParameterCompareLabels;
   isReadOnly?: boolean;
@@ -55,7 +49,6 @@ export const WorkflowparameterField = ({
   validationErrors,
   setName,
   onChange,
-  onRevertField,
   isEditable,
   required = true,
   isReadOnly,
@@ -182,7 +175,7 @@ export const WorkflowparameterField = ({
   );
 
   const renderEditableCompareField = (
-    fieldKey: WorkflowParameterCompareField,
+    fieldKey: string,
     isModified: boolean,
     beforeVal: string | undefined,
     afterVal: string | undefined,
@@ -208,16 +201,9 @@ export const WorkflowparameterField = ({
     return isModified ? renderCompareFieldDiff(fieldKey, beforeVal, afterVal) : readOnlyFallback;
   };
 
-  const renderModifiedPill = (fieldKey: WorkflowParameterCompareField) => (
+  const renderModifiedPill = () => (
     <div className={styles.compareBadgeGroup}>
       <CompareStatusBadge status="modified" size="medium" />
-      {!isReadOnly && onRevertField ? (
-        <CompareRevertButton
-          stopPropagation={false}
-          data-testid={`workflow-parameter-revert-${definition.id}-${fieldKey}`}
-          onClick={() => onRevertField(fieldKey)}
-        />
-      ) : null}
     </div>
   );
 
@@ -453,7 +439,7 @@ export const WorkflowparameterField = ({
               isRequiredField={getFieldBooleanValue(required, TYPE_KEY)}
               htmlFor={parameterDetails.type}
             />
-            {renderModifiedPill(TYPE_KEY)}
+            {renderModifiedPill()}
           </div>
         ) : (
           <Label
@@ -522,7 +508,7 @@ export const WorkflowparameterField = ({
           {isDescriptionModified ? (
             <div className={styles.compareFieldHeader}>
               <Label className={styles.fieldLabel} text={descriptionTitle} isRequiredField={false} htmlFor={parameterDetails.description} />
-              {renderModifiedPill(DESCRIPTION_KEY)}
+              {renderModifiedPill()}
             </div>
           ) : (
             <Label className={styles.fieldLabel} text={descriptionTitle} isRequiredField={false} htmlFor={parameterDetails.description} />
@@ -547,7 +533,7 @@ export const WorkflowparameterField = ({
                   isRequiredField={getFieldBooleanValue(required, DEFAULT_VALUE_KEY)}
                   htmlFor={parameterDetails.defaultValue}
                 />
-                {renderModifiedPill(DEFAULT_VALUE_KEY)}
+                {renderModifiedPill()}
               </div>
             ) : (
               <Label
@@ -585,7 +571,7 @@ export const WorkflowparameterField = ({
             {isValueModified ? (
               <div className={styles.compareFieldHeader}>
                 <Label className={styles.fieldLabel} text={actualValueTitle} htmlFor={parameterDetails.value} />
-                {renderModifiedPill(VALUE_KEY)}
+                {renderModifiedPill()}
               </div>
             ) : (
               <Label className={styles.fieldLabel} text={actualValueTitle} htmlFor={parameterDetails.value} />
@@ -620,7 +606,7 @@ export const WorkflowparameterField = ({
                 isRequiredField={getFieldBooleanValue(required, VALUE_KEY)}
                 htmlFor={parameterDetails.value}
               />
-              {renderModifiedPill(VALUE_KEY)}
+              {renderModifiedPill()}
             </div>
           ) : (
             <Label

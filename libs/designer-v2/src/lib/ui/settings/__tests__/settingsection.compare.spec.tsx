@@ -5,8 +5,7 @@ import { IntlProvider } from 'react-intl';
 import { Provider } from 'react-redux';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CompareDiffIndicator, SettingsSection } from '../settingsection';
-import { buildSettingSectionRevertPatch, GeneralSettings } from '../index';
-import { SettingSectionName } from '../index';
+import { GeneralSettings } from '../index';
 import { areRunAfterMapsEqual } from '../sections/runafter';
 import { RunAfter } from '../sections/runafterconfiguration';
 import * as PanelSelectors from '../../../core/state/panel/panelSelectors';
@@ -182,161 +181,14 @@ describe('SettingsSection compare diff rendering', () => {
     expect(screen.queryByTestId('mock-token-field-param-removed')).not.toBeInTheDocument();
   });
 
-  it('renders a Revert button on CompareDiffIndicator when onRevert is provided and invokes it on click', () => {
-    const onRevert = vi.fn();
+  it('renders CompareDiffIndicator badge for modified status', () => {
     render(
       <IntlProvider locale="en" messages={{}}>
-        <CompareDiffIndicator status="modified" onRevert={onRevert} />
+        <CompareDiffIndicator status="modified" />
       </IntlProvider>
     );
 
-    const revertButton = screen.getByTestId('compare-revert-modified');
-    expect(revertButton).toHaveTextContent('Revert');
-    revertButton.click();
-    expect(onRevert).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps Before read-only, makes After editable, and invokes compareDiff.onRevert in editable compare mode', () => {
-    vi.spyOn(PanelSelectors, 'useOperationPanelSelectedNodeId').mockReturnValue('Init_Order');
-    const onRevert = vi.fn();
-
-    renderWithProviders(
-      <SettingsSection
-        id="Init_Order"
-        expanded={true}
-        showHeading={false}
-        isReadOnly={false}
-        settings={[
-          {
-            settingType: 'SettingTokenField',
-            visible: true,
-            settingProp: {
-              id: 'param-value',
-              label: 'Value',
-              readOnly: false,
-              value: [{ id: 'after-seg', type: 'literal', value: '250' }],
-            } as any,
-            compareDiff: {
-              status: 'modified',
-              beforeSettingProp: {
-                id: 'param-value',
-                label: 'Value',
-                readOnly: true,
-                value: [{ id: 'before-seg', type: 'literal', value: '100' }],
-              } as any,
-              onRevert,
-            },
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByTestId('mock-token-field-param-value-compare-before')).toHaveAttribute('data-readonly', 'true');
-    expect(screen.getByTestId('mock-token-field-param-value')).toHaveAttribute('data-readonly', 'false');
-
-    const revertButton = screen.getByTestId('compare-revert-param-param-value');
-    revertButton.click();
-    expect(onRevert).toHaveBeenCalledTimes(1);
-  });
-
-  it('preserves the mounted After SettingTokenField DOM node when a parameter transitions from unchanged to modified', () => {
-    vi.spyOn(PanelSelectors, 'useOperationPanelSelectedNodeId').mockReturnValue('Unchanged_Node');
-
-    const { rerender } = renderWithProviders(
-      <SettingsSection
-        id="Unchanged_Node"
-        expanded={true}
-        showHeading={false}
-        isReadOnly={false}
-        settings={[
-          {
-            settingType: 'SettingTokenField',
-            visible: true,
-            settingProp: {
-              id: 'param-inputs',
-              label: 'Inputs',
-              readOnly: false,
-              value: [{ id: 'seg-1', type: 'literal', value: 'hello' }],
-            } as any,
-          },
-        ]}
-      />
-    );
-
-    const initialElement = screen.getByTestId('mock-token-field-param-inputs');
-    expect(initialElement).toHaveTextContent('hello');
-    expect(screen.queryByTestId('compare-setting-before')).not.toBeInTheDocument();
-
-    rerender(
-      <Provider store={mockStore}>
-        <IntlProvider locale="en" messages={{}}>
-          <SettingsSection
-            id="Unchanged_Node"
-            expanded={true}
-            showHeading={false}
-            isReadOnly={false}
-            settings={[
-              {
-                settingType: 'SettingTokenField',
-                visible: true,
-                settingProp: {
-                  id: 'param-inputs',
-                  label: 'Inputs',
-                  readOnly: false,
-                  value: [{ id: 'seg-1', type: 'literal', value: 'hello-edited' }],
-                } as any,
-                compareDiff: {
-                  status: 'modified',
-                  beforeSettingProp: {
-                    id: 'param-inputs',
-                    label: 'Inputs',
-                    readOnly: true,
-                    value: [{ id: 'seg-before', type: 'literal', value: 'hello' }],
-                  } as any,
-                },
-              },
-            ]}
-          />
-        </IntlProvider>
-      </Provider>
-    );
-
-    const afterElement = screen.getByTestId('mock-token-field-param-inputs');
-    expect(afterElement).toBe(initialElement);
-    expect(afterElement).toHaveTextContent('hello-edited');
-    expect(screen.getByTestId('mock-token-field-param-inputs-compare-before')).toHaveTextContent('hello');
-  });
-
-  it('renders a section-level Revert button next to the section heading when compareStatus and onCompareRevert are provided', () => {
-    const onCompareRevert = vi.fn();
-
-    renderWithProviders(
-      <SettingsSection
-        id="Action_1"
-        title="Tracking"
-        sectionName="tracking"
-        expanded={true}
-        showHeading={true}
-        compareStatus="modified"
-        onCompareRevert={onCompareRevert}
-        settings={[
-          {
-            settingType: 'SettingTextField',
-            visible: true,
-            settingProp: {
-              id: 'client-tracking-id',
-              label: 'Tracked ID',
-              value: 'abc',
-            } as any,
-          },
-        ]}
-      />
-    );
-
-    expect(screen.getByText('Tracking')).toBeInTheDocument();
-    const revertButton = screen.getByTestId('compare-revert-section-tracking');
-    revertButton.click();
-    expect(onCompareRevert).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Modified')).toBeInTheDocument();
   });
 
   it('compares runAfter maps order-insensitively with areRunAfterMapsEqual', () => {
@@ -358,24 +210,6 @@ describe('SettingsSection compare diff rendering', () => {
       </Provider>
     );
     expect(screen.getByText('Select actions')).toBeInTheDocument();
-  });
-
-  it('clears absent unwrapped objects and primitive settings to undefined in buildSettingSectionRevertPatch', () => {
-    const patch = buildSettingSectionRevertPatch(
-      SettingSectionName.GENERAL,
-      {},
-      {
-        timeout: { isSupported: true, value: 'PT30S' },
-        splitOnConfiguration: { correlation: { clientTrackingId: 'draft-id' } },
-        singleInstance: true,
-      }
-    );
-
-    expect(patch.timeout).toEqual({ isSupported: true, value: undefined });
-    expect('splitOnConfiguration' in patch).toBe(true);
-    expect(patch.splitOnConfiguration).toBeUndefined();
-    expect('singleInstance' in patch).toBe(true);
-    expect(patch.singleInstance).toBeUndefined();
   });
 
   it('renders GeneralSettings from passed nodeSettings prop rather than Redux Draft settings', () => {

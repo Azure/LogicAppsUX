@@ -7,7 +7,6 @@ import { saveStateToHistory, updateStateHistoryOnRedoClick, updateStateHistoryOn
 import type { RootState } from '../../store';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
 import {
-  getCompareRemovedMembership,
   getCompressedSlicesFromRootState,
   getEditedPanelNode,
   getEditedPanelTab,
@@ -30,15 +29,9 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
       const editedPanelTab = getEditedPanelTab(action.type);
       const editedPanelNode = getEditedPanelNode(action.type, rootState);
       const compressedSlices = getCompressedSlicesFromRootState(rootState);
-      const compareRemovedMembership = getCompareRemovedMembership(rootState);
       dispatch(
         saveStateToHistory({
-          stateHistoryItem: {
-            compressedSlices,
-            ...(compareRemovedMembership ? { compareRemovedMembership } : {}),
-            editedPanelTab,
-            editedPanelNode,
-          },
+          stateHistoryItem: { compressedSlices, editedPanelTab, editedPanelNode },
           limit: stateHistoryLimit,
         })
       );
@@ -72,22 +65,14 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
   const previousStateHistoryItem = undoRedoState.past[undoRedoState.past.length - 1];
   const previousDecompressedState = getRootStateFromCompressedSlices(previousStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
-  const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
 
   // Change current state to previous state
-  dispatch(
-    setStateAfterUndoRedo(
-      previousStateHistoryItem.compareRemovedMembership
-        ? { ...previousDecompressedState, compareRemovedMembership: previousStateHistoryItem.compareRemovedMembership }
-        : previousDecompressedState
-    )
-  );
+  dispatch(setStateAfterUndoRedo(previousDecompressedState));
 
   // Store current state to state history
   dispatch(
     updateStateHistoryOnUndoClick({
       compressedSlices: currentCompressedSlices,
-      ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
     })
   );
 
@@ -121,22 +106,14 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
   const nextStateHistoryItem = undoRedoState.future[0];
   const nextDecompressedState = getRootStateFromCompressedSlices(nextStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
-  const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
 
   // Change current state to next state
-  dispatch(
-    setStateAfterUndoRedo(
-      nextStateHistoryItem.compareRemovedMembership
-        ? { ...nextDecompressedState, compareRemovedMembership: nextStateHistoryItem.compareRemovedMembership }
-        : nextDecompressedState
-    )
-  );
+  dispatch(setStateAfterUndoRedo(nextDecompressedState));
 
   // Store current state to state history
   dispatch(
     updateStateHistoryOnRedoClick({
       compressedSlices: currentCompressedSlices,
-      ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
     })
   );
 

@@ -747,41 +747,6 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       inFlightRef: isTransitionSerializingRef,
     });
 
-  const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<boolean> => {
-    try {
-      const updatedDraft = await serializeDraftForViewTransition();
-      if (!updatedDraft) {
-        return false;
-      }
-      const nextWorkflow: WorkflowJson = {
-        ...workflow,
-        definition: updatedDraft.definition,
-        kind: updatedDraft.kind ?? workflow?.kind ?? 'Stateful',
-      };
-      const nextParameters = updatedDraft.parameters as unknown as ParametersData | undefined;
-      const nextNotes = updatedDraft.notes as unknown as NotesData | undefined;
-      if (preserveSnapshotForMonitoring) {
-        compareDraftSnapshotRef.current = {
-          workflow: nextWorkflow,
-          parameters: nextParameters,
-          notes: nextNotes,
-        };
-      }
-      setWorkflow(nextWorkflow);
-      if (nextParameters) {
-        setCurrentParameters(nextParameters);
-      }
-      if (nextNotes) {
-        setCurrentNotes(nextNotes);
-      }
-      return true;
-    } catch (error) {
-      console.error('Error serializing draft before exiting compare:', error);
-      alert(`Unable to serialize draft changes from compare view: ${error}`);
-      return false;
-    }
-  };
-
   const showCodeView = async () => {
     if (isCodeView) {
       return;
@@ -795,9 +760,6 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isCompareView) {
-      if (!(await syncDraftFromCompare())) {
-        return;
-      }
       setIsDesignerView(false);
       setIsCompareView(false);
       setIsCodeView(true);
@@ -823,9 +785,6 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isCompareView) {
-      if (!(await syncDraftFromCompare())) {
-        return;
-      }
       setIsCompareView(false);
       setIsDesignerView(true);
       return;
@@ -1046,10 +1005,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               isCompareView={isCompareView}
               enableCopilot={() => dispatch(setIsChatBotEnabled(!showChatBot))}
               saveWorkflowFromCode={saveWorkflowFromCode}
-              showMonitoringView={async () => {
+              showMonitoringView={() => {
                 if (isCompareView) {
-                  if (!(await syncDraftFromCompare(true))) {
-                    return;
+                  if (workflow) {
+                    compareDraftSnapshotRef.current = {
+                      workflow,
+                      parameters: currentParameters,
+                      notes: currentNotes,
+                    };
                   }
                   setIsCompareView(false);
                 }

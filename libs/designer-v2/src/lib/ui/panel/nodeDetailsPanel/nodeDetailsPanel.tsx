@@ -2,8 +2,6 @@ import { shouldEncodeParameterValueForOperationBasedOnMetadata } from '../../../
 import constants from '../../../common/constants';
 import type { AppDispatch, RootState } from '../../../core';
 import { clearPanel, collapsePanel, updateParameterValidation, validateParameter } from '../../../core';
-import { revertCompareNode } from '../../../core/actions/bjsworkflow/compareRevert';
-import { useCompareRevertVersion, useIsCompareEditable } from '../../../core/state/compare/compareSelectors';
 import { useReadOnly, useSuppressDefaultNodeSelectFunctionality } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { setShowDeleteModalNodeId } from '../../../core/state/designerView/designerViewSlice';
 import { useIsA2AWorkflow, useIsStatelessWorkflow } from '../../../core/state/designerView/designerViewSelectors';
@@ -20,8 +18,6 @@ import { isOperationNameValid, isTriggerNode } from '../../../core/utils/graph';
 import { CommentMenuItem } from '../../menuItems/commentMenuItem';
 import { DeleteMenuItem } from '../../menuItems/deleteMenuItem';
 import { PinMenuItem } from '../../menuItems/pinMenuItem';
-import { MenuItem } from '@fluentui/react-components';
-import { ArrowUndo24Filled, ArrowUndo24Regular, bundleIcon } from '@fluentui/react-icons';
 import { getChildWorkflowIdFromInputs } from './childWorkflowHelpers';
 import { useChildWorkflowRunName } from './useChildWorkflowRunName';
 import { useRawInputsOutputs } from './useRawInputsOutputs';
@@ -34,8 +30,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useIntl } from 'react-intl';
 
-const RevertIcon = bundleIcon(ArrowUndo24Filled, ArrowUndo24Regular);
-
 export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   const { isResizeable, panelLocation } = props;
 
@@ -44,7 +38,6 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const readOnly = useReadOnly();
   const collapsed = useIsPanelCollapsed();
-  const isCompareEditable = useIsCompareEditable();
 
   const alternateSelectedNode = useOperationAlternateSelectedNode();
   const isA2AWorkflow = useIsA2AWorkflow();
@@ -58,8 +51,6 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   const alternateSelectedNodePersistence = alternateSelectedNode?.persistence ?? 'selected';
 
   const selectedNode = useOperationPanelSelectedNodeId();
-  const compareRevertVersion = useCompareRevertVersion();
-  const compareNodes = useSelector((state: RootState) => state.compare?.nodes ?? {});
 
   const runMode = useRunMode();
   const runData = useRunData(selectedNode);
@@ -97,12 +88,9 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const handleDeleteClick = useCallback(
     (nodeId: string) => {
-      if (readOnly || compareNodes[nodeId]?.status === 'removed') {
-        return;
-      }
       dispatch(setShowDeleteModalNodeId(nodeId));
     },
-    [compareNodes, dispatch, readOnly]
+    [dispatch]
   );
 
   const handlePinClick = useCallback(
@@ -114,9 +102,6 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const handleCommentMenuClick = useCallback(
     (nodeId: string): void => {
-      if (readOnly || compareNodes[nodeId]?.status === 'removed') {
-        return;
-      }
       const nodeData = nodeId === alternateSelectedNodeId ? alternateSelectedNodeData : selectedNodeData;
       const comment = nodeData?.comment;
       const showCommentBox = !isNullOrUndefined(comment);
@@ -127,46 +112,18 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
         })
       );
     },
-    [compareNodes, dispatch, alternateSelectedNodeId, alternateSelectedNodeData, readOnly, selectedNodeData]
-  );
-
-  const revertMenuText = intl.formatMessage({
-    defaultMessage: 'Revert',
-    id: 'OIyLoI',
-    description: 'Header menu item text to revert an added, modified, or removed action in compare view',
-  });
-
-  const handleRevertClick = useCallback(
-    (nodeId: string) => {
-      dispatch(revertCompareNode({ nodeId }));
-    },
-    [dispatch]
+    [dispatch, alternateSelectedNodeId, alternateSelectedNodeData, selectedNodeData]
   );
 
   const getHeaderMenuItems = useCallback(
     (nodeId: string): JSX.Element[] => {
       const nodeData = nodeId === alternateSelectedNodeId ? alternateSelectedNodeData : selectedNodeData;
       const comment = nodeData?.comment;
-      const nodeCompareStatus = compareNodes[nodeId]?.status;
-      const isNodeRemoved = nodeCompareStatus === 'removed';
 
       // Removing the 'add a description' button for subgraph nodes
       const isSubgraphContainer = nodeData?.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE;
-      const isSubgraphNode = Boolean(nodeData?.subgraphType);
       const headerMenuItems: JSX.Element[] = [];
-      if (isCompareEditable && !isSubgraphNode && nodeCompareStatus && nodeCompareStatus !== 'unchanged') {
-        headerMenuItems.push(
-          <MenuItem
-            key={'revert'}
-            icon={<RevertIcon />}
-            data-automation-id="msla-panel-revert-menu-option"
-            onClick={() => handleRevertClick(nodeId)}
-          >
-            {revertMenuText}
-          </MenuItem>
-        );
-      }
-      if (!isNodeRemoved && !isSubgraphContainer && !isTrigger) {
+      if (!isSubgraphContainer && !isTrigger) {
         headerMenuItems.push(
           <CommentMenuItem key={'comment'} onClick={() => handleCommentMenuClick(nodeId)} hasComment={!isNullOrUndefined(comment)} />
         );
@@ -174,29 +131,23 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
       if (nodeId !== alternateSelectedNodeId) {
         headerMenuItems.push(<PinMenuItem key={'pin'} nodeId={selectedNode} onClick={() => handlePinClick(nodeId)} />);
       }
-      if (!isNodeRemoved) {
-        headerMenuItems.push(
-          <DeleteMenuItem
-            key={'delete'}
-            onClick={() => handleDeleteClick(nodeId)}
-            isTrigger={isTrigger}
-            operationType={operationInfo?.type}
-          />
-        );
-      }
+      headerMenuItems.push(
+        <DeleteMenuItem
+          key={'delete'}
+          onClick={() => handleDeleteClick(nodeId)}
+          isTrigger={isTrigger}
+          operationType={operationInfo?.type}
+        />
+      );
       return headerMenuItems;
     },
     [
-      compareNodes,
       handleCommentMenuClick,
       handleDeleteClick,
       handlePinClick,
-      handleRevertClick,
-      isCompareEditable,
       isTrigger,
       alternateSelectedNodeId,
       alternateSelectedNodeData,
-      revertMenuText,
       selectedNode,
       selectedNodeData,
       operationInfo?.type,
@@ -209,16 +160,10 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   };
 
   const handleTitleUpdate = (originalId: string, newId: string) => {
-    if (readOnly || compareNodes[originalId]?.status === 'removed') {
-      return;
-    }
     dispatch(replaceId({ originalId, newId }));
   };
 
   const onCommentChange = (nodeId: string, newDescription?: string) => {
-    if (readOnly || compareNodes[nodeId]?.status === 'removed') {
-      return;
-    }
     dispatch(setNodeDescription({ nodeId, description: newDescription }));
   };
 
@@ -276,7 +221,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   return (
     <PanelContainer
-      key={`${undoRedoClickToggle}-${compareRevertVersion}`}
+      key={undoRedoClickToggle}
       {...commonPanelProps}
       enableNodeNavigation
       panelScope={PanelScope.CardLevel}

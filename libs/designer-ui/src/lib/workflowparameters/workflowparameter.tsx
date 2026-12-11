@@ -1,5 +1,5 @@
 import { TrafficLightDot } from '../card/images/dynamicsvgs/trafficlightsvgs';
-import { CompareRevertButton, CompareStatusBadge } from '../compare';
+import { CompareStatusBadge } from '../compare';
 import type { EventHandler } from '../eventhandler';
 import { WorkflowparameterField } from './workflowparametersField';
 import { useWorkflowParameterStyles } from './styles';
@@ -22,7 +22,6 @@ const CollapseIcon = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
 const DeleteIcon = bundleIcon(Delete24Filled, Delete24Regular);
 
 export type WorkflowParameterCompareStatus = 'added' | 'modified' | 'removed' | 'unchanged';
-export type WorkflowParameterCompareField = 'type' | 'value' | 'defaultValue' | 'description';
 
 export interface WorkflowParameterCompareLabels {
   beforeLabel?: string;
@@ -49,14 +48,8 @@ export interface WorkflowParameterDeleteEvent {
   id: string;
 }
 
-export interface WorkflowParameterRevertEvent {
-  id: string;
-  field?: WorkflowParameterCompareField;
-}
-
 export type WorkflowParameterUpdateHandler = EventHandler<WorkflowParameterUpdateEvent>;
 export type WorkflowParameterDeleteHandler = EventHandler<WorkflowParameterDeleteEvent>;
-export type WorkflowParameterRevertHandler = EventHandler<WorkflowParameterRevertEvent>;
 export type RegisterLanguageHandler = () => void;
 
 export interface WorkflowParameterDefinition {
@@ -80,7 +73,6 @@ export interface WorkflowParameterProps {
   isInverted?: boolean;
   onChange?: WorkflowParameterUpdateHandler;
   onDelete?: WorkflowParameterDeleteHandler;
-  onRevert?: WorkflowParameterRevertHandler;
   onRegisterLanguageProvider?: RegisterLanguageHandler;
   disableDelete?: boolean;
   isNewlyAdded?: boolean;
@@ -167,14 +159,6 @@ export function WorkflowParameter({
     }
   };
 
-  const handleRevertItem = () => {
-    props.onRevert?.({ id: definition.id });
-  };
-
-  const handleRevertField = (field: WorkflowParameterCompareField) => {
-    props.onRevert?.({ id: definition.id, field });
-  };
-
   return (
     <div
       className={compareStatus === 'unchanged' ? mergeClasses(styles.container, styles.compareUnchanged) : styles.container}
@@ -199,14 +183,7 @@ export function WorkflowParameter({
             </span>
           ) : null}
         </Button>
-        {compareStatusBadge ? (
-          <div className={styles.compareBadge}>
-            {compareStatusBadge}
-            {!isReadOnly && props.onRevert ? (
-              <CompareRevertButton data-testid={`workflow-parameter-compare-revert-${definition.id}`} onClick={handleRevertItem} />
-            ) : null}
-          </div>
-        ) : null}
+        {compareStatusBadge ? <div className={styles.compareBadge}>{compareStatusBadge}</div> : null}
         {!effectiveReadOnly && (
           <>
             {typeDisplayName && (
@@ -244,7 +221,6 @@ export function WorkflowParameter({
             validationErrors={props.validationErrors}
             setName={setName}
             onChange={props.onChange}
-            onRevertField={!effectiveReadOnly && props.onRevert ? handleRevertField : undefined}
             isEditable={true}
             isReadOnly={effectiveReadOnly}
             useLegacy={useLegacy}

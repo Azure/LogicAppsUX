@@ -8,7 +8,7 @@ import { getSupportedChannels } from '../../utils/agent';
 import constants from '../../../common/constants';
 
 export const useReadOnly = () => {
-  return useSelector((state: RootState) => Boolean(state.designerOptions.readOnly));
+  return useSelector((state: RootState) => Boolean(state.designerOptions.readOnly) || Boolean(state.compare?.isCompareView));
 };
 
 export const useHostReadOnly = () => {

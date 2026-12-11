@@ -19,7 +19,6 @@ import {
 } from '@fluentui/react-icons';
 import {
   CompareDiffField,
-  CompareRevertButton,
   CompareStatusBadge,
   MultiSelectSetting,
   MultiAddExpressionEditor,
@@ -79,7 +78,6 @@ export type CompareChangeStatus = Exclude<CompareStatus, 'unchanged'>;
 export interface CompareSettingDiff {
   status: CompareChangeStatus;
   beforeSettingProp?: any;
-  onRevert?: () => void;
 }
 
 type SettingBase = {
@@ -160,7 +158,6 @@ export interface SettingsSectionProps {
   settings: Settings[];
   isReadOnly?: boolean;
   compareStatus?: CompareChangeStatus;
-  onCompareRevert?: () => void;
   onHeaderClick?: HeaderClickHandler;
   validationErrors?: ValidationError[];
   onDismiss?: WarningDismissHandler;
@@ -169,30 +166,8 @@ export interface SettingsSectionProps {
 export const CompareDiffIndicator: FC<{
   status: CompareChangeStatus;
   className?: string;
-  onRevert?: () => void;
-  revertTestId?: string;
-}> = ({ status, className, onRevert, revertTestId }) => {
-  const styles = useSettingSectionCompareStyles();
-
-  const badge = (
-    <CompareStatusBadge
-      status={status}
-      variant="indicator"
-      className={onRevert ? undefined : className}
-      data-testid={`compare-diff-indicator-${status}`}
-    />
-  );
-
-  if (!onRevert) {
-    return badge;
-  }
-
-  return (
-    <span className={mergeClasses(styles.compareIndicatorGroup, className)}>
-      {badge}
-      <CompareRevertButton onClick={onRevert} data-testid={revertTestId ?? `compare-revert-${status}`} />
-    </span>
-  );
+}> = ({ status, className }) => {
+  return <CompareStatusBadge status={status} variant="indicator" className={className} data-testid={`compare-diff-indicator-${status}`} />;
 };
 
 export const SettingsSection: FC<SettingsSectionProps> = ({
@@ -205,7 +180,6 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
   expanded,
   isReadOnly,
   compareStatus,
-  onCompareRevert,
   settings,
   onHeaderClick,
   validationErrors,
@@ -264,37 +238,17 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
   return (
     <div className="msla-setting-section">
       <div className="msla-setting-section-content">
-        {compareStatus && onCompareRevert ? (
-          <div className={compareStyles.sectionHeaderRow}>
-            <Button
-              className="msla-setting-section-header"
-              onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
-              icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-              appearance={'subtle'}
-              aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
-            >
-              {title}
-              {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
-            </Button>
-            <CompareDiffIndicator
-              status={compareStatus}
-              onRevert={onCompareRevert}
-              revertTestId={sectionName ? `compare-revert-section-${sectionName}` : undefined}
-            />
-          </div>
-        ) : (
-          <Button
-            className="msla-setting-section-header"
-            onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
-            icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-            appearance={'subtle'}
-            aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
-          >
-            {title}
-            {compareStatus ? <CompareDiffIndicator status={compareStatus} className={compareStyles.sectionHeaderBadge} /> : null}
-            {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
-          </Button>
-        )}
+        <Button
+          className="msla-setting-section-header"
+          onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
+          icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          appearance={'subtle'}
+          aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
+        >
+          {title}
+          {compareStatus ? <CompareDiffIndicator status={compareStatus} className={compareStyles.sectionHeaderBadge} /> : null}
+          {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
+        </Button>
         {internalSettings}
       </div>
     </div>
@@ -448,11 +402,7 @@ const Setting = ({
                 <div className={compareStyles.labelWithHelp}>
                   {displayLabel ? <Label isRequiredField={tokenProp.required} text={displayLabel} /> : null}
                   {displayHelpText ? <InfoDot title={displayLabel} description={displayHelpText} /> : null}
-                  <CompareDiffIndicator
-                    status={compareDiff.status}
-                    onRevert={compareDiff.onRevert}
-                    revertTestId={`compare-revert-param-${baseId}`}
-                  />
+                  <CompareDiffIndicator status={compareDiff.status} />
                 </div>
               </div>
             ) : null}

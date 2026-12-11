@@ -2,7 +2,14 @@ import constants from '../../../common/constants';
 import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import type { WorkflowEdge, WorkflowNode } from '../../parsers/models/workflowNode';
 import type { NodesMetadata, Operations } from '../../state/workflow/workflowInterfaces';
-import { SUBGRAPH_TYPES, WORKFLOW_EDGE_TYPES, WORKFLOW_NODE_TYPES, containsIdTag, removeIdTag } from '@microsoft/logic-apps-shared';
+import {
+  type LogicAppsV2,
+  SUBGRAPH_TYPES,
+  WORKFLOW_EDGE_TYPES,
+  WORKFLOW_NODE_TYPES,
+  containsIdTag,
+  removeIdTag,
+} from '@microsoft/logic-apps-shared';
 import isEqual from 'lodash.isequal';
 import type { CompareDiffResult, CompareStatus, CompareSummary, EdgeCompareData, NodeCompareData } from './types';
 import { getEdgeCompareKey } from './types';
@@ -652,4 +659,91 @@ export const getOrderedChangedNodeIds = (
   }
 
   return ordered;
+};
+
+export interface FoundOperationInDefinition {
+  operation: Record<string, any>;
+  isTrigger: boolean;
+  parentActions?: Record<string, any>;
+}
+
+/**
+ * Recursively locates an operation (trigger or action, including inside scopes,
+ * Switch cases, If else branches, and Agent tools) within a workflow definition.
+ */
+export const findOperationInDefinition = (
+  definition: LogicAppsV2.WorkflowDefinition | undefined,
+  nodeId: string
+): FoundOperationInDefinition | undefined => {
+  if (!definition) {
+    return undefined;
+  }
+
+  const triggers = (definition.triggers ?? {}) as Record<string, any>;
+  if (Object.prototype.hasOwnProperty.call(triggers, nodeId)) {
+    return { operation: triggers[nodeId], isTrigger: true };
+  }
+
+  const searchActions = (actions: Record<string, any> | undefined): FoundOperationInDefinition | undefined => {
+    if (!actions || typeof actions !== 'object') {
+      return undefined;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(actions, nodeId)) {
+      return { operation: actions[nodeId], isTrigger: false, parentActions: actions };
+    }
+
+    for (const action of Object.values(actions)) {
+      if (!action || typeof action !== 'object') {
+        continue;
+      }
+
+      if (action.actions) {
+        const found = searchActions(action.actions);
+        if (found) {
+          return found;
+        }
+      }
+
+      if (action.else?.actions) {
+        const found = searchActions(action.else.actions);
+        if (found) {
+          return found;
+        }
+      }
+
+      if (action.cases && typeof action.cases === 'object') {
+        for (const caseDef of Object.values(action.cases as Record<string, any>)) {
+          if (caseDef?.actions) {
+            const found = searchActions(caseDef.actions);
+            if (found) {
+              return found;
+            }
+          }
+        }
+      }
+
+      if (action.default?.actions) {
+        const found = searchActions(action.default.actions);
+        if (found) {
+          return found;
+        }
+      }
+
+      if (action.tools && typeof action.tools === 'object') {
+        for (const toolDef of Object.values(action.tools as Record<string, any>)) {
+          if (toolDef?.actions) {
+            const found = searchActions(toolDef.actions);
+            if (found) {
+              return found;
+            }
+          }
+        }
+      }
+    }
+
+    return undefined;
+  };
+
+  return searchActions(definition.actions as Record<string, any> | undefined);
 };

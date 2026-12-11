@@ -85,9 +85,6 @@ vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
   useRunInstance: () => mocks.runInstance,
   useRunMode: () => mocks.runMode,
 }));
-vi.mock('../../../../core/actions/bjsworkflow/compareRevert', () => ({
-  revertCompareNode: vi.fn(),
-}));
 vi.mock('../../../../core/state/workflow/workflowSlice', () => ({
   replaceId: (payload: unknown) => ({ type: 'replaceId', payload }),
   setNodeDescription: (payload: unknown) => ({ type: 'setNodeDescription', payload }),

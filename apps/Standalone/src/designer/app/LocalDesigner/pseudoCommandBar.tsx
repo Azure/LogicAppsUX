@@ -96,6 +96,10 @@ export const PseudoCommandBarV2 = ({ isCompareView, isCompareDemo, onToggleCompa
   };
   const handleToggleCompare = onToggleCompare
     ? async () => {
+        if (isCompareView) {
+          onToggleCompare();
+          return;
+        }
         const result = await serializeCurrentDraft();
         if (!result.ok) {
           return;
@@ -104,15 +108,7 @@ export const PseudoCommandBarV2 = ({ isCompareView, isCompareDemo, onToggleCompa
       }
     : undefined;
   const handleToggleCompareDemo = onToggleCompareDemo
-    ? async () => {
-        if (isCompareDemo) {
-          const result = await serializeCurrentDraft();
-          if (!result.ok) {
-            return;
-          }
-          onToggleCompareDemo(result.workflow);
-          return;
-        }
+    ? () => {
         onToggleCompareDemo();
       }
     : undefined;

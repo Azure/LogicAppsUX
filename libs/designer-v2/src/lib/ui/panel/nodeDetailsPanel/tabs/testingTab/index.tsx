@@ -1,7 +1,7 @@
 import constants from '../../../../../common/constants';
 import type { AppDispatch } from '../../../../../core';
 import { StaticResultOption } from '../../../../../core/actions/bjsworkflow/staticresults';
-import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import { deleteStaticResult, updateStaticResults } from '../../../../../core/state/operation/operationMetadataSlice';
 import { useParameterStaticResult } from '../../../../../core/state/operation/operationSelector';
 import { setPinnedPanelActiveTab, setSelectedPanelActiveTab } from '../../../../../core/state/panel/panelSlice';
@@ -20,7 +20,7 @@ import { useDispatch } from 'react-redux';
 export const TestingPanel: React.FC<PanelTabProps> = (props) => {
   const dispatch = useDispatch<AppDispatch>();
   const { isPanelPinned, nodeId: selectedNode } = props;
-  const effectiveReadOnly = useIsNodeReadOnly(selectedNode);
+  const effectiveReadOnly = useReadOnly();
   const operationInfo = useOperationInfo(selectedNode);
   const { connectorId, operationId } = operationInfo;
   const staticResultSchema = useStaticResultSchema(connectorId, operationId);

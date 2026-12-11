@@ -10,14 +10,13 @@ import { deinitializeNodes, initializeNodeOperationInputsData } from '../../../.
 import { getAllNodeData } from '../../../../../core/configuretemplate/utils/helper';
 import { initializeOperationDetails } from '../../../../../core/templates/utils/parametershelper';
 import { setIsWorkflowParametersDirty } from '../../../../../core/state/workflowparameters/workflowparametersSlice';
-import { useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
-import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { useReadOnly, useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import { equals } from '@microsoft/logic-apps-shared';
 
 export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const dispatch = useDispatch<AppDispatch>();
-  const effectiveReadOnly = useIsNodeReadOnly(selectedNodeId);
+  const effectiveReadOnly = useReadOnly();
   const supportedChannels = useSupportedChannels(selectedNodeId);
   const channel = useMemo(() => (supportedChannels.length > 0 ? supportedChannels[0] : undefined), [supportedChannels]);
   const [isLoading, setIsLoading] = useState(false);

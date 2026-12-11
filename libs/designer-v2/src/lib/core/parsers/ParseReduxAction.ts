@@ -8,13 +8,7 @@ import {
   initializeDynamicDataInNodes,
 } from '../actions/bjsworkflow/operationdeserializer';
 import { getConnectionsQuery } from '../queries/connections';
-import {
-  clearCompareState,
-  mergeCompareBaselineData,
-  setCompareBaselineData,
-  setCompareState,
-  type CompareLabels,
-} from '../state/compare/compareSlice';
+import { clearCompareState, setCompareBaselineData, setCompareState, type CompareLabels } from '../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../state/connection/connectionSlice';
 import { openCombineVariableModal } from '../state/modal/modalSlice';
 import { initializeNotes } from '../state/notes/notesSlice';
@@ -22,13 +16,7 @@ import { initializeStaticResultProperties } from '../state/staticresultschema/st
 import { ErrorLevel } from '../state/operation/operationMetadataSlice';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
-import {
-  cloneCompareValue,
-  diffNonWorkflowData,
-  isNodeRemovedInCompare,
-  mergeCompareNotes,
-  mergeDeserializedWorkflows,
-} from '../utils/compare';
+import { diffNonWorkflowData, isNodeRemovedInCompare, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
 import type { DeserializedWorkflow } from './BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
@@ -175,15 +163,14 @@ export const initializeGraphState = createAsyncThunk<
       let prodDeserializedForCompare: DeserializedWorkflow | undefined;
       let baselineCompareNodeIds: Set<string> = new Set();
       if (isCompareMode && compareWorkflow) {
-        const isEditableCompare = !(designerOptions.readOnly || designerOptions.isMonitoringView);
-        const draftDeserialized = BJSDeserialize(selectedDefinition, null, isEditableCompare, workflowDefinition.kind);
+        const draftDeserialized = BJSDeserialize(selectedDefinition, null, false, workflowDefinition.kind);
         const prodDeserialized = BJSDeserialize(compareWorkflow.definition, null, false, compareWorkflow.kind ?? workflowDefinition.kind);
         const { mergedWorkflow, diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
         deserializedWorkflow = mergedWorkflow;
         prodDeserializedForCompare = prodDeserialized;
         baselineCompareNodeIds = new Set(
           Object.values(diff.nodes)
-            .filter((node) => node.status === 'modified' || node.status === 'unchanged' || node.status === 'removed')
+            .filter((node) => node.status === 'modified' || node.status === 'removed')
             .map((node) => node.nodeId)
         );
         const nonWorkflowDiff = diffNonWorkflowData({
@@ -295,34 +282,6 @@ export const initializeGraphState = createAsyncThunk<
             if (isStaleLoad()) {
               LoggerService().endTrace(traceId, { status: Status.Success });
               return;
-            }
-            if (isCompareMode) {
-              const postDynamicState = getState();
-              if (postDynamicState.compare?.isCompareView && !postDynamicState.workflow.isDirty) {
-                const refreshedBeforeInputs: Record<string, (typeof postDynamicState.operations.inputParameters)[string]> = {};
-                const refreshedBeforeSettings: Record<string, (typeof postDynamicState.operations.settings)[string]> = {};
-                for (const [nodeId, nodeDiff] of Object.entries(postDynamicState.compare.nodes)) {
-                  if (nodeDiff.status !== 'unchanged') {
-                    continue;
-                  }
-                  const currentInputs = getRecordEntry(postDynamicState.operations.inputParameters, nodeId);
-                  if (currentInputs) {
-                    refreshedBeforeInputs[nodeId] = cloneCompareValue(currentInputs);
-                  }
-                  const currentSettings = getRecordEntry(postDynamicState.operations.settings, nodeId);
-                  if (currentSettings) {
-                    refreshedBeforeSettings[nodeId] = cloneCompareValue(currentSettings);
-                  }
-                }
-                if (Object.keys(refreshedBeforeInputs).length > 0 || Object.keys(refreshedBeforeSettings).length > 0) {
-                  guardedDispatch(
-                    mergeCompareBaselineData({
-                      beforeInputParameters: refreshedBeforeInputs,
-                      beforeSettings: refreshedBeforeSettings,
-                    })
-                  );
-                }
-              }
             }
 
             LoggerService().endTrace(traceId, { status: Status.Success });

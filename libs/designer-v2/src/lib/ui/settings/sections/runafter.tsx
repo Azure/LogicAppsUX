@@ -1,9 +1,9 @@
 import type { SectionProps } from '../';
 import { SettingSectionName } from '../';
 import type { AppDispatch, RootState } from '../../../core';
-import { revertCompareRunAfter } from '../../../core/actions/bjsworkflow/compareRevert';
 import { addOperationRunAfter, removeOperationRunAfter } from '../../../core/actions/bjsworkflow/runafter';
-import { useIsCompareEditable, useIsNodeReadOnly, useNodeCompareData } from '../../../core/state/compare/compareSelectors';
+import { useNodeCompareData } from '../../../core/state/compare/compareSelectors';
+import { useReadOnly } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { useActionMetadata, useIsAgentLoop, useRootTriggerId } from '../../../core/state/workflow/workflowSelectors';
 import { updateRunAfter } from '../../../core/state/workflow/workflowSlice';
 import { useIsA2AWorkflow } from '../../../core/state/designerView/designerViewSelectors';
@@ -22,9 +22,8 @@ export { areRunAfterMapsEqual };
 export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors, onHeaderClick }: SectionProps): JSX.Element | null => {
   const nodeData = useActionMetadata(nodeId) as LogicAppsV2.ActionDefinition;
   const nodeCompareData = useNodeCompareData(nodeId);
-  const isCompareEditable = useIsCompareEditable();
-  const isNodeReadOnly = useIsNodeReadOnly(nodeId);
-  const effectiveReadOnly = readOnly || isNodeReadOnly;
+  const designerReadOnly = useReadOnly();
+  const effectiveReadOnly = readOnly || designerReadOnly;
   const dispatch = useDispatch<AppDispatch>();
 
   const isA2AWorkflow = useIsA2AWorkflow();
@@ -125,8 +124,6 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
   const beforeRunAfter = nodeCompareData?.before?.runAfter as Record<string, string[]> | undefined;
   const afterRunAfter = (nodeCompareData?.after?.runAfter ?? nodeData?.runAfter) as Record<string, string[]> | undefined;
   const hasRunAfterDiff = nodeCompareData?.status === 'modified' && !areRunAfterMapsEqual(beforeRunAfter, afterRunAfter);
-  const onRevertRunAfter =
-    hasRunAfterDiff && isCompareEditable && !effectiveReadOnly ? () => dispatch(revertCompareRunAfter({ nodeId })) : undefined;
 
   const runAfterSectionProps: SettingsSectionProps = {
     id: 'runAfter',
@@ -136,7 +133,6 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
     expanded,
     isReadOnly: effectiveReadOnly,
     compareStatus: hasRunAfterDiff ? 'modified' : undefined,
-    onCompareRevert: onRevertRunAfter,
     onHeaderClick,
     settings: [
       {
@@ -161,7 +157,6 @@ export const RunAfter = ({ nodeId, readOnly = false, expanded, validationErrors,
                 readOnly: true,
                 onEdgeAddition: () => undefined,
               },
-              onRevert: onRevertRunAfter,
             }
           : undefined,
       },

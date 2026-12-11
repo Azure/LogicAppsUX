@@ -1,11 +1,11 @@
 import constants from '../../../../common/constants';
-import { findOperationInDefinition } from '../../../../core/actions/bjsworkflow/compareRevert';
 import { serializeOperation } from '../../../../core/actions/bjsworkflow/serializer';
 import { updateNodeFromCodeView } from '../../../../core/actions/bjsworkflow/updateNodeFromCodeView';
 import { useCompareLabels, useIsCompareView, useNodeCompareData } from '../../../../core/state/compare';
 import { useReadOnly, useEditableCodeViewEnabled } from '../../../../core/state/designerOptions/designerOptionsSelectors';
 import { useActionMetadata } from '../../../../core/state/workflow/workflowSelectors';
 import type { AppDispatch, RootState } from '../../../../core/store';
+import { findOperationInDefinition } from '../../../../core/utils/compare';
 import { CompareStatusIcon } from '../../../CustomNodes/components/card/cardCompareStatusBadge';
 import { useCodeViewCompareStyles } from './codeViewTab.styles';
 import { mergeClasses } from '@fluentui/react-components';

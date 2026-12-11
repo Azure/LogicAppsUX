@@ -255,8 +255,6 @@ describe('DesignerContextualMenu', () => {
     vi.spyOn(panelSelectors, 'useOperationPanelSelectedNodeIds').mockReturnValue([]);
     vi.spyOn(designerOptionsSelectors, 'useSuppressDefaultNodeSelectFunctionality').mockReturnValue(false);
     vi.spyOn(designerOptionsSelectors, 'useNodeSelectAdditionalCallback').mockReturnValue(undefined);
-    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(false);
-    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue(undefined);
     vi.spyOn(operationInfoHook, 'useOperationInfo').mockReturnValue({ type: 'action' } as any);
   });
 
@@ -501,32 +499,6 @@ describe('DesignerContextualMenu', () => {
 
     expect(tree.root.findAllByProps({ 'data-testid': 'copy-menu-item' })).toHaveLength(1);
     expect(tree.root.findAllByProps({ 'data-testid': 'expand-collapse-menu-item' })).toHaveLength(1);
-  });
-
-  it('shows Revert menu item for changed nodes in editable compare mode and hides Delete for removed ghosts', () => {
-    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(true);
-    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('modified');
-
-    const findRevertMenuItems = (tree: ReturnType<typeof renderMenu>) =>
-      tree.root.findAll((node) => typeof node.type === 'string' && node.props['data-automation-id'] === 'msla-revert-menu-option');
-
-    const modifiedTree = renderMenu();
-    const modifiedRevertItems = findRevertMenuItems(modifiedTree);
-    expect(modifiedRevertItems).toHaveLength(1);
-    expect(menuItemText(modifiedRevertItems[0])).toBe('Revert');
-    expect(modifiedTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(1);
-
-    click(modifiedRevertItems[0]);
-    expect(mocks.dispatch).toHaveBeenCalled();
-
-    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('removed');
-    const removedTree = renderMenu();
-    expect(findRevertMenuItems(removedTree)).toHaveLength(1);
-    expect(removedTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(0);
-
-    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('unchanged');
-    const unchangedTree = renderMenu();
-    expect(findRevertMenuItems(unchangedTree)).toHaveLength(0);
   });
 
   it('disables resubmit menu item with stateless tooltip for stateless workflows', () => {

@@ -5,7 +5,7 @@ import { useIntl } from 'react-intl';
 
 import constants from '../../../../../common/constants';
 import { useHandoffActionsForAgent, useIsDisconnected } from '../../../../../core/state/workflow/workflowSelectors';
-import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import { useHandoffTabStyles } from './handoffTab.styles';
 import { HandoffToolEntry } from './HandoffToolEntry';
 import { HandoffSelector } from './HandoffSelector';
@@ -13,7 +13,7 @@ import { HandoffSelector } from './HandoffSelector';
 export const HandoffTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const intl = useIntl();
-  const readOnly = useIsNodeReadOnly(selectedNodeId);
+  const readOnly = useReadOnly();
 
   const intlText = useMemo(
     () => ({
