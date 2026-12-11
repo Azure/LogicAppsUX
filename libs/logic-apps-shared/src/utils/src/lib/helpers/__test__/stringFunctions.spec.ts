@@ -1,4 +1,12 @@
-import { escapeString, idDisplayCase, labelCase, canStringBeConverted, unescapeString, toPascalCase } from '../stringFunctions';
+import {
+  cleanResourceId,
+  escapeString,
+  idDisplayCase,
+  labelCase,
+  canStringBeConverted,
+  unescapeString,
+  toPascalCase,
+} from '../stringFunctions';
 import { describe, it, expect } from 'vitest';
 describe('label_case', () => {
   it('should replace _ with spaces', () => {
@@ -67,6 +75,24 @@ describe('canStringBeConverted', () => {
     expect(canStringBeConverted('not an array')).toBe(false);
     expect(canStringBeConverted('{ "key": "value" }')).toBe(false);
     expect(canStringBeConverted('{"a", "b", "c"}')).toBe(false);
+  });
+});
+
+describe('cleanResourceId', () => {
+  it('returns an empty string for an undefined resource ID', () => {
+    expect(cleanResourceId(undefined)).toBe('');
+  });
+
+  it('returns an empty string for an empty resource ID', () => {
+    expect(cleanResourceId('')).toBe('');
+  });
+
+  it('preserves a resource ID with a leading slash', () => {
+    expect(cleanResourceId('/subscriptions/sub-1/resourceGroups/rg-1')).toBe('/subscriptions/sub-1/resourceGroups/rg-1');
+  });
+
+  it('adds a leading slash to a resource ID without one', () => {
+    expect(cleanResourceId('subscriptions/sub-1/resourceGroups/rg-1')).toBe('/subscriptions/sub-1/resourceGroups/rg-1');
   });
 });
 
