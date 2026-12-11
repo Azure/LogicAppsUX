@@ -272,8 +272,8 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       return mergeConnectionsData(fromServer, prev, previousServer);
     });
   }, [originalConnectionsData, currentParameters, settingsData?.properties, customCodeLoading, artifactsLoading, settingsLoading]);
-  const connectionReferences = useMemo(() => WorkflowUtility.convertConnectionsDataToReferences(connectionsData), [connectionsData]);
-  const effectiveConnectionReferences = useMemo(() => {
+  const connectionReferences = WorkflowUtility.convertConnectionsDataToReferences(connectionsData);
+  const effectiveConnectionReferences = (() => {
     if (!connectionReferencesOverride) {
       return connectionReferences;
     }
@@ -290,7 +290,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     }
     return merged;
-  }, [connectionReferences, connectionReferencesOverride]);
+  })();
   const { data: runInstanceData } = useRun(runId);
 
   const addConnectionDataInternal = async (connectionAndSetting: ConnectionAndAppSetting): Promise<void> => {

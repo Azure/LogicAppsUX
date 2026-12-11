@@ -18,6 +18,16 @@ import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
 import { diffNonWorkflowData, isNodeRemovedInCompare, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
+import {
+  advanceGraphLoadGeneration,
+  beginActivePasteOperation,
+  endActivePasteOperation,
+  getActiveGraphLoadGeneration,
+  hasActivePasteOperations,
+  invalidateGraphLoadGeneration,
+  isGraphLoadGenerationReady,
+  markGraphLoadGenerationReady,
+} from './graphLoadGeneration';
 import type { DeserializedWorkflow } from './BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
 import type { WorkflowNode } from './models/workflowNode';
@@ -38,14 +48,7 @@ interface InitWorkflowPayload {
   originalDefinition: LogicAppsV2.WorkflowDefinition;
 }
 
-let activeGraphLoadGeneration = 0;
-let readyGraphLoadGeneration = 0;
-
-export const getActiveGraphLoadGeneration = (): number => activeGraphLoadGeneration;
-
-export const invalidateGraphLoadGeneration = (): void => {
-  activeGraphLoadGeneration += 1;
-};
+export { beginActivePasteOperation, endActivePasteOperation, getActiveGraphLoadGeneration, invalidateGraphLoadGeneration };
 
 export const areLiveOperationsInitialized = (rootState: RootState): boolean => {
   const operations = rootState.workflow?.operations ?? {};
@@ -67,7 +70,10 @@ export const areLiveOperationsInitialized = (rootState: RootState): boolean => {
 };
 
 export const isActiveGraphMetadataReady = (rootState: RootState): boolean => {
-  if (activeGraphLoadGeneration > 0 && readyGraphLoadGeneration !== activeGraphLoadGeneration) {
+  if (hasActivePasteOperations()) {
+    return false;
+  }
+  if (!isGraphLoadGenerationReady()) {
     return false;
   }
   return areLiveOperationsInitialized(rootState);
@@ -98,8 +104,8 @@ export const initializeGraphState = createAsyncThunk<
     const { workflowDefinition, runInstance, isMultiVariableEnabled, compareWorkflow, compareLabels } = graphState;
     const { workflow, designerOptions } = getState() as RootState;
     const spec = workflow.workflowSpec;
-    const loadGeneration = ++activeGraphLoadGeneration;
-    const isStaleLoad = () => loadGeneration !== activeGraphLoadGeneration;
+    const loadGeneration = advanceGraphLoadGeneration();
+    const isStaleLoad = () => loadGeneration !== getActiveGraphLoadGeneration();
 
     if (spec === undefined) {
       throw new Error('Trying to import workflow without specifying the workflow type');
@@ -262,7 +268,7 @@ export const initializeGraphState = createAsyncThunk<
               LoggerService().endTrace(traceId, { status: Status.Success });
               return;
             }
-            readyGraphLoadGeneration = loadGeneration;
+            markGraphLoadGenerationReady(loadGeneration);
             if (isCompareMode && prodDeserializedForCompare && baselineCompareNodeIds.size > 0) {
               const baselineData = await deserializeCompareBaselineMetadata(
                 prodDeserializedForCompare,

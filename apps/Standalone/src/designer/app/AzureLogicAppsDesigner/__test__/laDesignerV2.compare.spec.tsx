@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => ({
   isCompareView: false,
   codeViewInitialWorkflow: undefined as { definition: any; kind?: string } | undefined,
   codeViewMounted: false,
+  writeConnection: undefined as ((connectionAndSetting: any) => Promise<void>) | undefined,
   designerStoreState: {
     workflow: { isDirty: false },
     compare: { isCompareView: false },
@@ -186,7 +187,9 @@ vi.mock('@microsoft/logic-apps-shared', async () => {
   const { guid } = await import('../../../../../../../libs/logic-apps-shared/src/utils/src/lib/helpers/guid');
   class Service {}
   class ConnectionService {
-    constructor(public options: unknown) {}
+    constructor(public options: any) {
+      mocks.writeConnection = options?.writeConnection;
+    }
   }
   return {
     clone: helpers.clone,
@@ -339,6 +342,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     mocks.isCompareView = false;
     mocks.codeViewInitialWorkflow = undefined;
     mocks.codeViewMounted = false;
+    mocks.writeConnection = undefined;
     mocks.designerStoreState = {
       workflow: { isDirty: false },
       compare: { isCompareView: false },
@@ -618,5 +622,45 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     await waitFor(() => expect(mocks.isCompareView).toBe(false));
     expect(mocks.workflow?.connectionReferences?.unsavedBlob).toEqual(unsavedRefs.unsavedBlob);
     expect(mocks.workflow?.connectionReferences?.serverAddedConn).toBeDefined();
+  });
+
+  it('reflects in-place connectionsData mutations from addConnection without stale memoization', async () => {
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+    expect(mocks.writeConnection).toBeDefined();
+
+    // Mutate connectionsData in place via writeConnection (addConnectionDataInternal -> addConnectionInJson)
+    await act(async () => {
+      await mocks.writeConnection?.({
+        connectionKey: 'inPlaceBlob',
+        pathLocation: ['serviceProviderConnections'],
+        connectionData: {
+          displayName: 'In-Place Blob',
+          parameterValues: {},
+          serviceProvider: { id: '/serviceProviders/AzureBlob' },
+        },
+        settings: {},
+      });
+    });
+
+    // Trigger a re-render via Compare entry without changing server originalConnectionsData
+    // and with serializeBJSWorkflow returning undefined connectionReferences so the host's
+    // live connectionReferences (derived from mutated connectionsData) are used directly.
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce({
+      definition: draftWorkflow.definition,
+      kind: 'stateful',
+      connectionReferences: undefined as any,
+      parameters: { env: { type: 'String', value: 'draft' } },
+      notes: {},
+    });
+    await act(async () => {
+      await mocks.commandBar?.showCompareView?.();
+    });
+    await waitFor(() => expect(mocks.isCompareView).toBe(true));
+    expect(mocks.workflow?.connectionReferences?.inPlaceBlob).toEqual({
+      api: { id: '/serviceProviders/AzureBlob' },
+      connection: { id: '/serviceProviders/AzureBlob/connections/inPlaceBlob' },
+      connectionName: 'In-Place Blob',
+    });
   });
 });
