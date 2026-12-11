@@ -7,14 +7,32 @@ const SENSITIVE_KEY_PATTERN =
 const SAFE_AUTH_KEYS = new Set(['type', 'identity', 'audience', 'scheme', 'tenant', 'authority']);
 const REDACTED_VALUE = '********';
 
-const isNonEmptyValue = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+const isNonEmptyValue = (v: unknown): boolean => {
+  if (v === undefined || v === null || v === '') {
+    return false;
+  }
+  if (Array.isArray(v)) {
+    return v.length > 0;
+  }
+  if (typeof v === 'object') {
+    return Object.keys(v as Record<string, unknown>).length > 0;
+  }
+  return true;
+};
+
+const isSafeAuthScalar = (v: unknown): boolean =>
+  v === undefined || v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
 const redactAuthenticationObject = (auth: Record<string, unknown>): Record<string, unknown> => {
   const sortedEntries = Object.entries(auth).sort(([a], [b]) => a.localeCompare(b));
   const result: Record<string, unknown> = {};
   for (const [k, v] of sortedEntries) {
     if (SAFE_AUTH_KEYS.has(k.toLowerCase())) {
-      result[k] = typeof v === 'object' && v !== null ? redactSensitiveValues(v) : v;
+      if (isSafeAuthScalar(v)) {
+        result[k] = v;
+      } else {
+        result[k] = isNonEmptyValue(v) ? REDACTED_VALUE : v;
+      }
     } else if (isNonEmptyValue(v)) {
       result[k] = REDACTED_VALUE;
     } else {
@@ -32,8 +50,12 @@ export const redactSensitiveValues = (value: unknown): unknown => {
     const sortedEntries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
     const result: Record<string, unknown> = {};
     for (const [k, v] of sortedEntries) {
-      if (k.toLowerCase() === 'authentication' && v !== null && typeof v === 'object' && !Array.isArray(v)) {
-        result[k] = redactAuthenticationObject(v as Record<string, unknown>);
+      if (k.toLowerCase() === 'authentication') {
+        if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+          result[k] = redactAuthenticationObject(v as Record<string, unknown>);
+        } else {
+          result[k] = isNonEmptyValue(v) ? REDACTED_VALUE : v;
+        }
       } else if (SENSITIVE_KEY_PATTERN.test(k) && isNonEmptyValue(v)) {
         result[k] = REDACTED_VALUE;
       } else {
@@ -49,10 +71,13 @@ export const formatAuthDisplay = (auth: ConnectionReference['authentication']): 
   if (!auth) {
     return '';
   }
-  const type = auth.type ?? '';
-  const identity = auth.identity ? ` (${auth.identity})` : '';
-  const base = `${type}${identity}`.trim();
+  if (typeof auth !== 'object' || Array.isArray(auth)) {
+    return isNonEmptyValue(auth) ? REDACTED_VALUE : '';
+  }
   const redacted = redactAuthenticationObject(auth as unknown as Record<string, unknown>);
+  const type = typeof redacted.type === 'string' ? redacted.type : '';
+  const identity = typeof redacted.identity === 'string' && redacted.identity ? ` (${redacted.identity})` : '';
+  const base = `${type}${identity}`.trim();
   const extraKeys = Object.keys(redacted).filter((k) => k !== 'type' && k !== 'identity');
   if (extraKeys.length === 0) {
     return base;

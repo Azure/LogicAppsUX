@@ -213,7 +213,8 @@ export const copyOperations = createAsyncThunk('copyOperations', async (payload:
 // Cut = copy to clipboard then delete. Re-uses copyOperations logic, then dispatches deleteOperations.
 export const cutOperations = createAsyncThunk('cutOperations', async (payload: CopyOperationsPayload, { dispatch, getState }) => {
   const { nodeIds } = payload;
-  if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+  const initialState = getState() as RootState;
+  if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions, initialState.compare)) {
     return;
   }
 
@@ -222,8 +223,9 @@ export const cutOperations = createAsyncThunk('cutOperations', async (payload: C
 
   // Then delete — import is inline to avoid circular dependency
   const { deleteOperations } = await import('./delete');
-  // The host can enter monitoring while the selection is being serialized for Copy.
-  if (isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+  // The host can enter monitoring or compare while the selection is being serialized for Copy.
+  const currentState = getState() as RootState;
+  if (isWorkflowEditLocked(currentState.designerOptions, currentState.compare)) {
     return;
   }
   dispatch(storeStateToUndoRedoHistory({ type: cutOperations.pending } as any));
@@ -571,7 +573,7 @@ export const duplicateOperations = createAsyncThunk(
   async (payload: DuplicateOperationsPayload, { dispatch, getState, requestId }) => {
     const { nodeIds } = payload;
     const initialState = getState() as RootState;
-    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions)) {
+    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions, initialState.compare)) {
       return;
     }
 
@@ -606,7 +608,7 @@ export const duplicateOperations = createAsyncThunk(
       for (const nodeId of nodeIds) {
         // Re-read state each iteration because prior pastes mutate the workflow graph.
         const state = getState() as RootState;
-        if (isWorkflowEditLocked(state.designerOptions)) {
+        if (isWorkflowEditLocked(state.designerOptions, state.compare)) {
           return;
         }
         const graphId = getRecordEntry(state.workflow.nodesMetadata, nodeId)?.graphId;
@@ -622,7 +624,8 @@ export const duplicateOperations = createAsyncThunk(
 
         if (isScopeOperation(operationInfo?.type ?? '')) {
           const entry = await buildScopeClipboardEntry(state, nodeId);
-          if (isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+          const postEntryState = getState() as RootState;
+          if (isWorkflowEditLocked(postEntryState.designerOptions, postEntryState.compare)) {
             return;
           }
           const upstreamNodeIds = getRecordEntry(state.tokens.outputTokens, removeIdTag(nodeId))?.upstreamNodeIds ?? [];

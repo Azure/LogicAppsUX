@@ -163,4 +163,49 @@ describe('ConnectionEntry compare diff formatters (#12)', () => {
     expect(propsDiff.beforeVal).not.toContain('old-raw-param-secret');
     expect(propsDiff.afterVal).not.toContain('new-raw-param-secret');
   });
+
+  it('fails closed for non-object authentication values and object-valued safe auth keys while preserving raw change detection', () => {
+    const before = {
+      api: { id: '/apis/http' },
+      connection: { id: '/conn/http' },
+      connectionName: 'http',
+      authentication: {
+        type: 'ManagedServiceIdentity',
+        identity: { secretField: 'old-nested-secret' } as unknown as string,
+      },
+      connectionProperties: {
+        authentication: 'raw-secret-string-before',
+      },
+    };
+    const after = {
+      api: { id: '/apis/http' },
+      connection: { id: '/conn/http' },
+      connectionName: 'http',
+      authentication: {
+        type: 'ManagedServiceIdentity',
+        identity: { secretField: 'new-nested-secret' } as unknown as string,
+      },
+      connectionProperties: {
+        authentication: ['raw-secret-array-after'],
+      },
+    };
+
+    const diffs = computeConnectionCompareDiffFields('modified', before, after, mockLabels);
+    expect(diffs.map((d) => d.key).sort()).toEqual(['authentication', 'connectionProperties']);
+
+    const authDiff = diffs.find((d) => d.key === 'authentication')!;
+    expect(authDiff.beforeVal).toContain('ManagedServiceIdentity');
+    expect(authDiff.beforeVal).toContain('********');
+    expect(authDiff.beforeVal).toContain('previous sensitive value');
+    expect(authDiff.afterVal).toContain('updated sensitive value');
+    expect(authDiff.beforeVal).not.toContain('old-nested-secret');
+    expect(authDiff.afterVal).not.toContain('new-nested-secret');
+
+    const propsDiff = diffs.find((d) => d.key === 'connectionProperties')!;
+    expect(propsDiff.beforeVal).toContain('********');
+    expect(propsDiff.beforeVal).toContain('previous sensitive value');
+    expect(propsDiff.afterVal).toContain('updated sensitive value');
+    expect(propsDiff.beforeVal).not.toContain('raw-secret-string-before');
+    expect(propsDiff.afterVal).not.toContain('raw-secret-array-after');
+  });
 });

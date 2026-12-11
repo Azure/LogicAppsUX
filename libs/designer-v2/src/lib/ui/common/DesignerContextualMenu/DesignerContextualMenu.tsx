@@ -93,7 +93,7 @@ export const DesignerContextualMenu = () => {
   });
 
   const rootState = useSelector((state: RootState) => state);
-  const editLocked = isWorkflowEditLocked(rootState.designerOptions) || Boolean(rootState.compare?.isCompareView);
+  const editLocked = isWorkflowEditLocked(rootState.designerOptions, rootState.compare);
   const metadata = useNodeMetadata(nodeId);
   const alternateSelectedNodeId = useOperationAlternateSelectedNodeId();
 

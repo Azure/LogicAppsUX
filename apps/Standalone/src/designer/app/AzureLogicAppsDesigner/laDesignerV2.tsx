@@ -222,6 +222,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [useSavedDraft, draftNotes, prodNotes]);
   const [currentNotes, setCurrentNotes] = useState<NotesData>(initialNotes);
   const [currentParameters, setCurrentParameters] = useState<ParametersData>(parameters ?? {});
+  const [currentConnectionReferences, setCurrentConnectionReferences] = useState<Workflow['connectionReferences'] | undefined>();
+  const [codeViewInitialWorkflow, setCodeViewInitialWorkflow] = useState<{ definition: any; kind?: string } | undefined>();
+  const isCompareViewRef = useRef(isCompareView);
+  isCompareViewRef.current = isCompareView;
+  const viewModeGenerationRef = useRef(0);
+  const lastCopilotRequestGenerationRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (customCodeLoading || artifactsLoading) {
@@ -235,6 +241,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
     setCurrentParameters(parameters ?? {});
   }, [parameters, customCodeLoading, artifactsLoading]);
+  useEffect(() => {
+    if (customCodeLoading || artifactsLoading) {
+      return;
+    }
+    setCurrentConnectionReferences(undefined);
+  }, [originalConnectionsData, customCodeLoading, artifactsLoading]);
   const queryClient = getReactQueryClient();
   const [connectionsData, setConnectionsData] = useState<ConnectionsData>({});
   const previousServerConnectionsRef = useRef<ConnectionsData>();
@@ -254,6 +266,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     });
   }, [originalConnectionsData, currentParameters, settingsData?.properties, customCodeLoading, artifactsLoading, settingsLoading]);
   const connectionReferences = WorkflowUtility.convertConnectionsDataToReferences(connectionsData);
+  const effectiveConnectionReferences = currentConnectionReferences ?? connectionReferences;
   const { data: runInstanceData } = useRun(runId);
 
   const addConnectionDataInternal = async (connectionAndSetting: ConnectionAndAppSetting): Promise<void> => {
@@ -277,8 +290,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   );
 
   const switchWorkflowMode = useCallback((draftMode: boolean) => {
+    viewModeGenerationRef.current += 1;
+    setCodeViewInitialWorkflow(undefined);
+    setCurrentConnectionReferences(undefined);
     setIsDraftMode(draftMode);
     if (!draftMode) {
+      isCompareViewRef.current = false;
       setIsCompareView(false);
       setIsDesignerView(true);
     }
@@ -379,6 +396,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [workflowId, saveDraftWorkflow, draftConnectionsData, prodConnectionsData, draftParameters, prodParameters]);
 
   const discardAllChanges = useCallback(async () => {
+    viewModeGenerationRef.current += 1;
+    setCodeViewInitialWorkflow(undefined);
+    setCurrentConnectionReferences(undefined);
     if (isDraftMode) {
       await resetDraftWorkflow();
     }
@@ -398,6 +418,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     workflow: WorkflowJson;
     parameters?: ParametersData;
     notes?: NotesData;
+    connectionReferences?: Workflow['connectionReferences'];
   } | null>(null);
   const skipNextServerWorkflowSyncRef = useRef(false);
 
@@ -412,6 +433,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const showMonitoringView = useCallback(() => {
     if (!isMonitoringView) {
+      setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(false);
       setIsCodeView(false);
       toggleMonitoringView();
@@ -438,6 +460,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
           if (savedCompareDraft.notes) {
             setCurrentNotes(savedCompareDraft.notes);
           }
+          setCurrentConnectionReferences(savedCompareDraft.connectionReferences);
         });
         toggleMonitoringView();
         return true;
@@ -665,6 +688,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         { standardManagement },
         isDraftSave
       );
+      setCurrentConnectionReferences(undefined);
 
       return workflowToSave;
     },
@@ -714,12 +738,28 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
   };
 
+  const getCleanHostDraftSnapshot = (): Workflow => ({
+    definition: workflow?.definition as any,
+    kind: workflow?.kind,
+    connectionReferences: effectiveConnectionReferences,
+    parameters: currentParameters as any,
+    notes: currentNotes,
+  });
+
   const getUpdatedWorkflow = async (): Promise<Workflow> => {
+    if (isCompareViewRef.current) {
+      return getCleanHostDraftSnapshot();
+    }
+    const startGeneration = viewModeGenerationRef.current;
+    lastCopilotRequestGenerationRef.current = startGeneration;
     const designerState = DesignerStore.getState();
     const serializedWorkflow = await serializeBJSWorkflow(designerState, {
       skipValidation: true,
       ignoreNonCriticalErrors: true,
     });
+    if (isCompareViewRef.current || viewModeGenerationRef.current !== startGeneration) {
+      return getCleanHostDraftSnapshot();
+    }
     return serializedWorkflow;
   };
 
@@ -756,10 +796,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (!(await hideMonitoringView())) {
         return;
       }
+      setCodeViewInitialWorkflow(undefined);
       setIsCodeView(true);
     }
 
     if (isCompareView) {
+      viewModeGenerationRef.current += 1;
+      isCompareViewRef.current = false;
+      setCodeViewInitialWorkflow(workflow?.definition ? { definition: workflow.definition, kind: workflow.kind } : undefined);
       setIsDesignerView(false);
       setIsCompareView(false);
       setIsCodeView(true);
@@ -767,6 +811,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isDesignerView) {
+      setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(false);
       setIsCodeView(true);
     }
@@ -781,10 +826,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (!(await hideMonitoringView())) {
         return;
       }
+      setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(true);
     }
 
     if (isCompareView) {
+      viewModeGenerationRef.current += 1;
+      isCompareViewRef.current = false;
+      setCodeViewInitialWorkflow(undefined);
       setIsCompareView(false);
       setIsDesignerView(true);
       return;
@@ -796,6 +845,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         if (codeEditorRef.current?.hasChanges() && !isEqual(codeToConvert, { definition: workflow?.definition, kind: workflow?.kind })) {
           await validateWorkflowStandard(siteResourceId, workflowName, codeToConvert, undefined, undefined, undefined, standardManagement);
         }
+        setCodeViewInitialWorkflow(undefined);
         setWorkflow((prevState) => ({
           ...prevState,
           definition: codeToConvert.definition,
@@ -839,6 +889,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         if (updatedDraft.notes) {
           setCurrentNotes(updatedDraft.notes);
         }
+        if (updatedDraft.connectionReferences) {
+          setCurrentConnectionReferences(updatedDraft.connectionReferences);
+        }
       } catch (error) {
         console.error('Error serializing draft before compare:', error);
         return;
@@ -861,6 +914,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     }
 
+    viewModeGenerationRef.current += 1;
+    isCompareViewRef.current = true;
+    setCodeViewInitialWorkflow(undefined);
     setIsDesignerView(false);
     setIsCodeView(false);
     setIsCompareView(true);
@@ -969,7 +1025,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
           <BJSWorkflowProvider
             workflow={{
               definition: workflow?.definition,
-              connectionReferences,
+              connectionReferences: effectiveConnectionReferences,
               parameters: currentParameters,
               notes: currentNotes,
               kind: workflow?.kind,
@@ -1007,11 +1063,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               saveWorkflowFromCode={saveWorkflowFromCode}
               showMonitoringView={() => {
                 if (isCompareView) {
+                  viewModeGenerationRef.current += 1;
+                  isCompareViewRef.current = false;
                   if (workflow) {
                     compareDraftSnapshotRef.current = {
                       workflow,
                       parameters: currentParameters,
                       notes: currentNotes,
+                      connectionReferences: currentConnectionReferences,
                     };
                   }
                   setIsCompareView(false);
@@ -1044,9 +1103,17 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
                   getUpdatedWorkflow={getUpdatedWorkflow}
                   openFeedbackPanel={() => openPanel('Azure Feedback Panel has been opened')}
                   closeChatBot={() => dispatch(setIsChatBotEnabled(false))}
-                  enableWorkflowEditing={true}
-                  autoApply={true}
+                  enableWorkflowEditing={!isCompareView}
+                  autoApply={!isCompareView}
                   onWorkflowProposed={(newWorkflow, changes) => {
+                    if (
+                      isCompareViewRef.current ||
+                      (lastCopilotRequestGenerationRef.current !== null &&
+                        lastCopilotRequestGenerationRef.current !== viewModeGenerationRef.current)
+                    ) {
+                      return;
+                    }
+                    lastCopilotRequestGenerationRef.current = null;
                     setCurrentNotes(newWorkflow.notes ?? {});
                     if (newWorkflow.parameters) {
                       setCurrentParameters(newWorkflow.parameters as unknown as ParametersData);
@@ -1106,7 +1173,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
                   )}
                 </div>
               )}
-              {isCodeView && <CodeViewEditor ref={codeEditorRef} workflowKind={workflow?.kind} />}
+              {isCodeView && <CodeViewEditor ref={codeEditorRef} workflowKind={workflow?.kind} initialWorkflow={codeViewInitialWorkflow} />}
               <CombineInitializeVariableDialog />
               <TriggerDescriptionDialog workflowId={workflowId} />
             </div>

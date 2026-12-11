@@ -180,7 +180,8 @@ export const deleteOperations = createAsyncThunk(
   'deleteOperations',
   async (deletePayload: DeleteOperationsPayload, { getState, dispatch }) => {
     const { nodeIds } = deletePayload;
-    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+    const state = getState() as RootState;
+    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(state.designerOptions, state.compare)) {
       return;
     }
 

@@ -161,7 +161,7 @@ const CommandBar = ({
       <ActionButton
         iconProps={{ iconName: 'Save' }}
         text="Save"
-        disabled={!isDirty}
+        disabled={!isDirty || !!isCompareView}
         onClick={() => {
           alert("Congrats you saved the workflow! (Not really, you're in standalone)");
           resetDirty();
@@ -170,14 +170,14 @@ const CommandBar = ({
       <ActionButton
         iconProps={{ iconName: 'Clear' }}
         text="Discard"
-        disabled={!isDirty}
+        disabled={!isDirty || !!isCompareView}
         onClick={() => {
           resetDirty();
         }}
       />
       <ActionButton iconProps={{ iconName: 'Parameter' }} text="Workflow Parameters" onClick={() => openPanel('WorkflowParameters')} />
       <ActionButton iconProps={{ iconName: 'Link12' }} text="Connections" onClick={() => openPanel('Connection')} />
-      <ActionButton iconProps={{ iconName: 'Code' }} text="Code View" onClick={serializeCallback} />
+      <ActionButton iconProps={{ iconName: 'Code' }} text="Code View" disabled={!!isCompareView} onClick={serializeCallback} />
       <ActionButton
         iconProps={{
           iconName: haveErrors ? 'StatusErrorFull' : 'ErrorBadge',
@@ -187,8 +187,8 @@ const CommandBar = ({
         onClick={() => openPanel('Error')}
         disabled={!haveErrors}
       />
-      <ActionButton iconProps={{ iconName: 'Undo' }} text="Undo" onClick={undo} disabled={!canUndo} />
-      <ActionButton iconProps={{ iconName: 'Redo' }} text="Redo" onClick={redo} disabled={!canRedo} />
+      <ActionButton iconProps={{ iconName: 'Undo' }} text="Undo" onClick={undo} disabled={!canUndo || !!isCompareView} />
+      <ActionButton iconProps={{ iconName: 'Redo' }} text="Redo" onClick={redo} disabled={!canRedo || !!isCompareView} />
       {onToggleCompare ? (
         <ActionButton
           iconProps={{ iconName: isCompareView && !isCompareDemo ? 'Cancel' : 'BranchCompare' }}
