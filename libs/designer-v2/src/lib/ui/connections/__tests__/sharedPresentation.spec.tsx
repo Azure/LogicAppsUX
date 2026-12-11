@@ -54,6 +54,10 @@ vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useIsDarkMode: () => false,
   useMonitoringView: () => false,
 }));
+vi.mock('../../../core/state/compare', () => ({
+  useEdgeCompareStatus: () => undefined,
+  useNodeCompareStatus: () => undefined,
+}));
 vi.mock('react-redux', () => ({ useDispatch: () => dispatch }));
 vi.mock('react-hotkeys-hook', () => ({ useHotkeys: () => ({ current: null }) }));
 

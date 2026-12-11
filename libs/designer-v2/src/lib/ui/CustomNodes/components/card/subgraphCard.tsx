@@ -7,9 +7,11 @@ import { mergeClasses, Spinner, Text, useRestoreFocusTarget } from '@fluentui/re
 
 import { AddButton } from '../../../connections/addButton';
 import { useCardStyles } from './card.styles';
+import { CardCompareStatusBadge, useCompareStatusLabel } from './cardCompareStatusBadge';
 import { CollapseToggle } from './collapseToggle';
 import { useKeyboardInteraction } from './keyboardInteraction';
 import { CardErrorBadge } from './cardErrorBadge';
+import type { CompareStatus } from '../../../../core/utils/compare';
 
 interface SubgraphCardProps {
   id: string;
@@ -31,6 +33,7 @@ interface SubgraphCardProps {
   isSelected?: boolean;
   isPinned?: boolean;
   active?: boolean;
+  compareStatus?: CompareStatus;
 }
 
 export const SubgraphCard: React.FC<SubgraphCardProps> = ({
@@ -51,6 +54,7 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
   isSelected,
   isPinned,
   active = true,
+  compareStatus,
 }) => {
   const intl = useIntl();
 
@@ -181,6 +185,11 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
     [isLoading, data.iconUri]
   );
 
+  const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
+  const isCompareUnchanged = compareStatus === 'unchanged';
+  const compareStatusLabel = useCompareStatusLabel(activeCompareStatus);
+  const accessibleLabel = compareStatusLabel ? `${cardAltText}, ${compareStatusLabel}` : cardAltText;
+
   if (subgraphType === SUBGRAPH_TYPES['SWITCH_ADD_CASE'] || subgraphType === SUBGRAPH_TYPES['AGENT_ADD_CONDITON']) {
     if (readOnly) {
       return null;
@@ -209,14 +218,19 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
         }}
         role="button"
         id={`msla-node-${id}`}
-        aria-label={cardAltText}
+        aria-label={accessibleLabel}
         className={mergeClasses(
           styles.root,
           styles.scope,
           !active && styles.inactive,
+          isCompareUnchanged && styles.compareUnchanged,
+          activeCompareStatus === 'added' && styles.compareAdded,
+          activeCompareStatus === 'modified' && styles.compareModified,
+          activeCompareStatus === 'removed' && styles.compareRemoved,
           isPinned && styles.pinned,
           isSelected && styles.selected
         )}
+        data-compare-status={compareStatus}
         data-testid={`card-${title}`}
         data-automation-id={`card-${replaceWhiteSpaceWithUnderscore(title)}`}
         onClick={handleTitleClick}
@@ -226,7 +240,11 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
         style={colorVars}
         tabIndex={nodeIndex}
       >
-        {errorMessages?.length > 0 ? <CardErrorBadge messages={errorMessages} /> : null}
+        {activeCompareStatus ? (
+          <CardCompareStatusBadge status={activeCompareStatus} />
+        ) : errorMessages?.length > 0 ? (
+          <CardErrorBadge messages={errorMessages} />
+        ) : null}
         {cardIcon ? <div className={mergeClasses(styles.icon, styles.toolIcon)}>{cardIcon}</div> : null}
         <Text className={mergeClasses(styles.title, styles.scopeTitle)}>{data.title}</Text>
         {isLoading ? <Spinner size={'extra-tiny'} /> : null}
@@ -238,15 +256,17 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
     return (
       <div
         role="button"
-        aria-label={cardAltText}
+        aria-label={accessibleLabel}
         className={mergeClasses(
           styles.root,
           styles.scope,
           styles.small,
           !active && styles.inactive,
+          isCompareUnchanged && styles.compareUnchanged,
           isPinned && styles.pinned,
           isSelected && styles.selected
         )}
+        data-compare-status={compareStatus}
         style={colorVars}
         onClick={(e) => handleCollapse?.(e.shiftKey)}
         onContextMenu={onContextMenu}

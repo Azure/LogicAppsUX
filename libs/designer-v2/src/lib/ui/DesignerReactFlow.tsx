@@ -10,6 +10,7 @@ import type {
   XYPosition,
   OnSelectionChangeParams,
 } from '@xyflow/react';
+import { tokens } from '@fluentui/react-components';
 import { ReactFlow, SelectionMode, useUpdateNodeInternals } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -24,6 +25,8 @@ import {
   type WorkflowNodeType,
 } from '@microsoft/logic-apps-shared';
 import { useDispatch } from 'react-redux';
+import { useCompareEdges, useCompareNodes } from '../core/state/compare';
+import { getEdgeCompareKey } from '../core/utils/compare';
 import { useDebouncedEffect, useResizeObserver } from '@react-hookz/web';
 import { useIntl } from 'react-intl';
 
@@ -62,6 +65,42 @@ import { OnlyEdge } from './connections/onlyEdge';
 import { NodeNavigation } from './NodeNavigation';
 import { designerUiTokens, useNodeOverviewStyles } from '@microsoft/designer-ui-v2';
 import { DESIGNER_MIN_ZOOM, fitSharedDesignerViewport } from './designerViewport';
+
+export const isValidDesignerConnection = (
+  connection: Pick<Connection, 'source' | 'target'>,
+  edges: readonly Pick<Edge, 'source' | 'target'>[],
+  compareNodes?: Record<string, { status: string }>,
+  compareEdges?: Record<string, { status: string }>
+): boolean => {
+  if (!connection.source || !connection.target) {
+    return false;
+  }
+
+  const sourceId = containsIdTag(connection.source) ? removeIdTag(connection.source) : connection.source;
+  const targetId = containsIdTag(connection.target) ? removeIdTag(connection.target) : connection.target;
+  // Prevent self-connection
+  if (sourceId === targetId) {
+    return false;
+  }
+  if (compareNodes?.[sourceId]?.status === 'removed' || compareNodes?.[targetId]?.status === 'removed') {
+    return false;
+  }
+  // Edge already exists (ignore removed comparison edges so users can reconnect live nodes)
+  if (
+    edges.some((edge) => {
+      if (edge.source !== sourceId || edge.target !== targetId) {
+        return false;
+      }
+      const edgeStatus =
+        compareEdges?.[getEdgeCompareKey(edge.source, edge.target)]?.status ??
+        compareEdges?.[getEdgeCompareKey(removeIdTag(edge.source), removeIdTag(edge.target))]?.status;
+      return edgeStatus !== 'removed';
+    })
+  ) {
+    return false;
+  }
+  return true;
+};
 
 const DesignerReactFlow = (props: any) => {
   const { canvasRef } = props;
@@ -299,6 +338,8 @@ const DesignerReactFlow = (props: any) => {
 
   const isA2AWorkflow = useIsA2AWorkflow();
   const allAgentIds = useAllAgentIds();
+  const compareNodes = useCompareNodes();
+  const compareEdges = useCompareEdges();
 
   const [isDraggingConnection, setIsDraggingConnection] = useState(false);
 
@@ -314,6 +355,10 @@ const DesignerReactFlow = (props: any) => {
 
       if (parentId === targetId) {
         // Prevent self-connection
+        return;
+      }
+
+      if ((parentId && compareNodes?.[parentId]?.status === 'removed') || (targetId && compareNodes?.[targetId]?.status === 'removed')) {
         return;
       }
 
@@ -377,28 +422,12 @@ const DesignerReactFlow = (props: any) => {
         }
       }
     },
-    [nodesMetadata, dispatch, isA2AWorkflow, allAgentIds]
+    [nodesMetadata, dispatch, isA2AWorkflow, allAgentIds, compareNodes]
   );
 
   const isValidConnection = useCallback(
-    (connection: Edge | Connection): boolean => {
-      if (!connection.source || !connection.target) {
-        return false;
-      }
-
-      const sourceId = containsIdTag(connection.source) ? removeIdTag(connection.source) : connection.source;
-      const targetId = containsIdTag(connection.target) ? removeIdTag(connection.target) : connection.target;
-      // Prevent self-connection
-      if (sourceId === targetId) {
-        return false;
-      }
-      // Edge already exists
-      if (edges.some((edge) => edge.source === sourceId && edge.target === targetId)) {
-        return false;
-      }
-      return true;
-    },
-    [edges]
+    (connection: Edge | Connection): boolean => isValidDesignerConnection(connection, edges, compareNodes, compareEdges),
+    [edges, compareNodes, compareEdges]
   );
 
   const intl = useIntl();
@@ -690,7 +719,13 @@ const DesignerReactFlow = (props: any) => {
         colorMode={isDarkMode ? 'dark' : 'light'}
         // The flow root, xy variable and <Background> share one canvas role so the pane never shows two tones;
         // outside DesignerUiScope the role falls back to Background1.
-        style={sharedOption ? { backgroundColor: designerUiTokens.canvasBackground } : undefined}
+        style={
+          sharedOption
+            ? { backgroundColor: designerUiTokens.canvasBackground }
+            : isDarkMode
+              ? undefined
+              : { backgroundColor: tokens.colorNeutralBackground2 }
+        }
         ref={canvasRef}
         {...loopGroupHover}
         onPointerMoveCapture={

@@ -1,0 +1,475 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { configureStore, createReducer } from '@reduxjs/toolkit';
+import { Provider } from 'react-redux';
+import type { ComponentProps, PropsWithChildren } from 'react';
+import type { Workflow as DesignerWorkflow } from '@microsoft/logic-apps-designer-v2';
+import type { CoPilotChatbot } from '@microsoft/logic-apps-chatbot';
+import type { VFSObject } from '@microsoft/logic-apps-shared';
+import type { DesignerCommandBar } from '../DesignerCommandBarV2';
+import type { ConnectionsData, NotesData, Workflow as ArtifactResource, WorkflowJson } from '../Models/Workflow';
+import { Artifact, VfsArtifact } from '../Models/Workflow';
+import { changeRunId, setMonitoringView, setReadOnly, setRunHistoryEnabled } from '../../../state/workflowLoadingSlice';
+import DesignerEditor from '../laDesignerV2';
+
+type CustomCodeData = { files: Record<string, WorkflowJson | NotesData>; metadata: Record<string, VFSObject> };
+type CommandBarProps = Pick<
+  ComponentProps<typeof DesignerCommandBar>,
+  'showMonitoringView' | 'showDesignerView' | 'showCodeView' | 'showCompareView' | 'isCompareView' | 'isMonitoringView'
+>;
+type CopilotProps = Pick<
+  ComponentProps<typeof CoPilotChatbot>,
+  'enableWorkflowEditing' | 'autoApply' | 'getUpdatedWorkflow' | 'onWorkflowProposed'
+>;
+
+const mocks = vi.hoisted(() => ({
+  loadArtifacts: vi.fn<() => Promise<ArtifactResource>>(),
+  loadCustomCode: vi.fn<() => Promise<CustomCodeData>>(),
+  serializeBJSWorkflow: vi.fn<() => Promise<DesignerWorkflow>>(),
+  queryClient: undefined as QueryClient | undefined,
+  commandBar: undefined as CommandBarProps | undefined,
+  copilot: undefined as CopilotProps | undefined,
+  workflow: undefined as DesignerWorkflow | undefined,
+  compareWorkflow: undefined as DesignerWorkflow | undefined,
+  isCompareView: false,
+  codeViewInitialWorkflow: undefined as { definition: any; kind?: string } | undefined,
+  codeViewMounted: false,
+  writeConnection: undefined as ((connectionAndSetting: any) => Promise<void>) | undefined,
+  designerStoreState: { workflow: { isDirty: false }, compare: { isCompareView: false }, operations: { operationMetadata: {} } } as any,
+}));
+
+vi.mock('../Services/WorkflowAndArtifacts', async () => {
+  const { useQuery } = await import('@tanstack/react-query');
+  return {
+    useAllCustomCodeFilesWithMetadata: (appId?: string, workflowName?: string) =>
+      useQuery(['customCode', appId, workflowName], mocks.loadCustomCode),
+    useWorkflowAndArtifactsStandard: (workflowId: string) => useQuery(['artifacts', workflowId], mocks.loadArtifacts),
+    useAppSettings: () => ({ data: { properties: {} }, isLoading: false }),
+    useWorkflowApp: () => ({ data: { location: 'West US', properties: {}, identity: { principalId: 'app-id' } }, isLoading: false }),
+    useCurrentTenantId: () => ({ data: 'tenant' }),
+    useCurrentObjectId: () => ({ data: 'object' }),
+    saveWorkflowStandard: vi.fn(),
+    deployArtifacts: vi.fn(),
+    getCustomCodeAppFiles: vi.fn(),
+    getConnectionStandard: vi.fn(),
+    createOrUpdateConnection: vi.fn(),
+    listCallbackUrl: vi.fn(),
+    fetchAgentUrl: vi.fn(),
+    validateWorkflowStandard: vi.fn(),
+    uploadFileToKnowledgeHub: vi.fn(),
+  };
+});
+
+vi.mock('../../../state/workflowLoadingSlice', async () => {
+  const { createAction } = await import('@reduxjs/toolkit');
+  return {
+    changeRunId: createAction<string | undefined>('workflowLoader/changeRunId'),
+    setMonitoringView: createAction<boolean>('workflowLoader/setMonitoringView'),
+    setReadOnly: createAction<boolean>('workflowLoader/setReadOnly'),
+    setRunHistoryEnabled: createAction<boolean>('workflowLoader/setRunHistoryEnabled'),
+    setIsChatBotEnabled: createAction<boolean>('workflowLoader/setIsChatBotEnabled'),
+  };
+});
+
+vi.mock('@microsoft/logic-apps-designer-v2', async () => {
+  const { useLayoutEffect } = await import('react');
+  return {
+    DesignerProvider: ({ children }: PropsWithChildren) => <>{children}</>,
+    BJSWorkflowProvider: ({
+      children,
+      workflow,
+      compareWorkflow,
+      isCompareView,
+    }: PropsWithChildren<{ workflow: DesignerWorkflow; compareWorkflow?: DesignerWorkflow; isCompareView?: boolean }>) => {
+      useLayoutEffect(() => {
+        mocks.workflow = structuredClone(workflow);
+        mocks.compareWorkflow = compareWorkflow ? structuredClone(compareWorkflow) : undefined;
+        mocks.isCompareView = Boolean(isCompareView);
+      }, [workflow, compareWorkflow, isCompareView]);
+      return <>{children}</>;
+    },
+    Designer: () => null,
+    CombineInitializeVariableDialog: () => null,
+    TriggerDescriptionDialog: () => null,
+    getReactQueryClient: () => mocks.queryClient,
+    getSKUDefaultHostOptions: () => ({}),
+    Constants: { SKU: { STANDARD: 'standard' } },
+    store: { dispatch: vi.fn(), getState: () => mocks.designerStoreState },
+    serializeBJSWorkflow: (...args: any[]) => (mocks.serializeBJSWorkflow as any)(...args),
+    isActiveGraphMetadataReady: () => true,
+    getActiveGraphLoadGeneration: () => 1,
+    setIsWorkflowDirty: vi.fn(),
+    setCopilotModifiedNodeIds: vi.fn(),
+    clearCopilotModifiedNodeIds: vi.fn(),
+    setFocusNode: vi.fn(),
+    changePanelNode: vi.fn(),
+    useRun: () => ({ data: undefined }),
+  };
+});
+
+vi.mock('../DesignerCommandBarV2', () => ({
+  DesignerCommandBar: (props: CommandBarProps) => {
+    mocks.commandBar = props;
+    return <div data-testid="command-bar" />;
+  },
+}));
+vi.mock('@microsoft/logic-apps-chatbot', () => ({
+  CoPilotChatbot: (props: CopilotProps) => {
+    mocks.copilot = props;
+    return null;
+  },
+}));
+vi.mock('@microsoft/logic-apps-designer', () => ({}));
+vi.mock('../CodeViewV2', async () => {
+  const { forwardRef, useEffect, useImperativeHandle } = await import('react');
+  const MockCodeView = forwardRef((props: { initialWorkflow?: { definition: any; kind?: string } }, ref) => {
+    useEffect(() => {
+      mocks.codeViewMounted = true;
+      mocks.codeViewInitialWorkflow = props.initialWorkflow ? structuredClone(props.initialWorkflow) : undefined;
+      return () => {
+        mocks.codeViewMounted = false;
+      };
+    }, [props.initialWorkflow]);
+    useImperativeHandle(ref, () => ({ getValue: () => JSON.stringify(props.initialWorkflow ?? {}), hasChanges: () => false }));
+    return <div data-testid="code-view" />;
+  });
+  return { default: MockCodeView };
+});
+vi.mock('../../../../../../../libs/designer-v2/src/lib/ui/FloatingRunButton', () => ({ FloatingRunButton: () => null }));
+vi.mock('../../../../environments/environment', () => ({ environment: {} }));
+
+vi.mock('@microsoft/logic-apps-shared', async () => {
+  const helpers = await import('../../../../../../../libs/logic-apps-shared/src/utils/src/lib/helpers/functions');
+  const connections = await import('../../../../../../../libs/logic-apps-shared/src/utils/src/lib/helpers/connections');
+  const { guid } = await import('../../../../../../../libs/logic-apps-shared/src/utils/src/lib/helpers/guid');
+  class Service {}
+  class ConnectionService {
+    constructor(public options: any) {
+      mocks.writeConnection = options?.writeConnection;
+    }
+  }
+  return {
+    clone: helpers.clone,
+    equals: helpers.equals,
+    optional: helpers.optional,
+    guid,
+    isArmResourceId: connections.isArmResourceId,
+    resolveConnectionsReferences: connections.resolveConnectionsReferences,
+    StandardConnectionService: ConnectionService,
+    BaseApiManagementService: Service,
+    BaseAppServiceService: Service,
+    BaseChatbotService: Service,
+    BaseCopilotWorkflowEditorService: Service,
+    BaseExperimentationService: Service,
+    BaseUserPreferenceService: Service,
+    BaseFunctionService: Service,
+    BaseGatewayService: Service,
+    BaseRoleService: Service,
+    BaseTenantService: Service,
+    StandardConnectorService: Service,
+    StandardCustomCodeService: Service,
+    StandardOperationManifestService: Service,
+    StandardRunService: Service,
+    StandardSearchService: Service,
+    BaseCognitiveServiceService: Service,
+    BaseResourceService: Service,
+    AGENT_MSI_REQUIRED_ROLE_DEFINITION_IDS: [],
+    RoleService: () => ({ addAppRoleAssignmentForResource: vi.fn() }),
+    normalizeAgentConnectionResourceIdForRoleAssignment: (id: string) => id,
+  };
+});
+vi.mock('../Services/HttpClient', () => ({ HttpClient: class {} }));
+vi.mock('../Services/StandardManagement', () => {
+  const management = {};
+  return { useAzureStandardManagement: () => management };
+});
+vi.mock('../Services/Artifact', () => ({ ArtifactService: class {} }));
+vi.mock('../Services/ChildWorkflow', () => ({ ChildWorkflowService: class {} }));
+vi.mock('../Services/FileSystemConnectionCreationClient', () => ({ FileSystemConnectionCreationClient: class {} }));
+vi.mock('../Services/OAuthService', () => ({ StandaloneOAuthService: class {} }));
+vi.mock('../Services/customConnectionParameterEditorServiceV2', () => ({ CustomConnectionParameterEditorServiceV2: class {} }));
+vi.mock('../Services/customEditorService', () => ({ CustomEditorService: class {} }));
+
+const siteId = '/subscriptions/sub/resourceGroups/group/providers/Microsoft.Web/sites/app';
+const vfsFile = (name: string, mtime: string): VFSObject => ({
+  name,
+  mtime,
+  crtime: mtime,
+  size: 1,
+  mime: 'application/json',
+  href: name,
+  path: name,
+});
+const connRef = (provider: string, connectionName: string, connectionId = `/serviceProviders/${provider}`) => ({
+  api: { id: `/serviceProviders/${provider}` },
+  connection: { id: connectionId },
+  connectionName,
+});
+
+const prodWorkflow: WorkflowJson = {
+  kind: 'stateful',
+  definition: {
+    $schema: '',
+    contentVersion: '1.0.0.0',
+    triggers: { Request: { type: 'Request', kind: 'Http', inputs: { schema: {} } } },
+    actions: {
+      Compose: { type: 'Compose', inputs: 'prod', runAfter: {} },
+      ProdGhost: { type: 'Compose', inputs: 'removed-in-draft', runAfter: { Compose: ['Succeeded'] } },
+    },
+  },
+};
+const draftWorkflow: WorkflowJson = {
+  kind: 'stateful',
+  definition: {
+    $schema: '',
+    contentVersion: '1.0.0.0',
+    triggers: { Request: { type: 'Request', kind: 'Http', inputs: { schema: {} } } },
+    actions: { Compose: { type: 'Compose', inputs: 'draft-edited', runAfter: {} } },
+  },
+};
+const baseConnections: ConnectionsData = {
+  serviceProviderConnections: {
+    sql: { serviceProvider: { id: '/serviceProviders/sql' }, displayName: 'SQL prod', parameterValues: { server: 'prod.sql.example' } },
+  },
+};
+const makeSerialized = (connectionReferences: Record<string, any>, definition = draftWorkflow.definition): DesignerWorkflow => ({
+  definition,
+  kind: 'stateful',
+  connectionReferences,
+  parameters: { env: { type: 'String', value: 'draft' } },
+  notes: {},
+});
+
+const renderEditor = () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
+  mocks.queryClient = queryClient;
+  const workflowLoaderReducer = createReducer(
+    {
+      appId: siteId,
+      workflowName: 'workflow',
+      resourcePath: `${siteId}/workflows/workflow`,
+      readOnly: false,
+      isMonitoringView: false,
+      isDarkMode: false,
+      runId: undefined as string | undefined,
+      language: 'en',
+      hostOptions: { enableMultiVariable: false },
+      showChatBot: true,
+      suppressDefaultNodeSelect: false,
+      showPerformanceDebug: false,
+      isFirstDesignerV2Load: false,
+    },
+    (builder) => {
+      builder
+        .addCase(changeRunId, (state, action) => {
+          state.runId = action.payload;
+        })
+        .addCase(setMonitoringView, (state, action) => {
+          state.isMonitoringView = action.payload;
+        })
+        .addCase(setReadOnly, (state, action) => {
+          state.readOnly = action.payload;
+        })
+        .addCase(setRunHistoryEnabled, () => {});
+    }
+  );
+  const store = configureStore({ reducer: { workflowLoader: workflowLoaderReducer } });
+  return render(
+    <Provider store={store}>
+      <QueryClientProvider client={queryClient}>
+        <DesignerEditor />
+      </QueryClientProvider>
+    </Provider>
+  );
+};
+
+const enterCompare = async () => {
+  await act(async () => {
+    await mocks.commandBar?.showCompareView?.();
+  });
+  await waitFor(() => expect(mocks.isCompareView).toBe(true));
+};
+const exitCompare = async () => {
+  await act(async () => {
+    await mocks.commandBar?.showDesignerView?.();
+  });
+  await waitFor(() => expect(mocks.isCompareView).toBe(false));
+};
+
+describe('laDesignerV2 compare view transitions and guards', () => {
+  beforeEach(() => {
+    Object.assign(mocks, {
+      commandBar: undefined,
+      copilot: undefined,
+      workflow: undefined,
+      compareWorkflow: undefined,
+      isCompareView: false,
+      codeViewInitialWorkflow: undefined,
+      codeViewMounted: false,
+      writeConnection: undefined,
+      designerStoreState: { workflow: { isDirty: false }, compare: { isCompareView: false }, operations: { operationMetadata: {} } },
+    });
+    mocks.loadArtifacts.mockResolvedValue({
+      properties: {
+        files: {
+          [Artifact.WorkflowFile]: prodWorkflow,
+          [Artifact.ConnectionsFile]: baseConnections,
+          [Artifact.DraftConnectionsFile]: baseConnections,
+          [Artifact.ParametersFile]: { env: { type: 'String', value: 'prod' } },
+          [Artifact.DraftParametersFile]: { env: { type: 'String', value: 'draft' } },
+        },
+      },
+    } as unknown as ArtifactResource);
+    mocks.loadCustomCode.mockResolvedValue({
+      files: { [Artifact.DraftFile]: draftWorkflow, [VfsArtifact.NotesFile]: {}, [VfsArtifact.DraftNotesFile]: {} },
+      metadata: {
+        [Artifact.WorkflowFile]: vfsFile(Artifact.WorkflowFile, '2026-10-20T12:00:00Z'),
+        [Artifact.DraftFile]: vfsFile(Artifact.DraftFile, '2026-10-26T15:00:00Z'),
+      },
+    });
+    mocks.serializeBJSWorkflow.mockResolvedValue(makeSerialized({ sql: connRef('sql', 'sql') }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('passes clean host draft to CodeView on Compare -> Code without production ghost actions', async () => {
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+    await enterCompare();
+
+    mocks.serializeBJSWorkflow.mockClear();
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+    expect(mocks.codeViewInitialWorkflow?.definition).toEqual(draftWorkflow.definition);
+    expect(mocks.codeViewInitialWorkflow?.definition?.actions?.ProdGhost).toBeUndefined();
+    expect(mocks.serializeBJSWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('preserves unsaved connectionReferences across Compare, Monitoring, and background originalConnectionsData refetches', async () => {
+    const unsavedRefs = { sql: connRef('sql', 'sql'), unsavedBlob: connRef('AzureBlob', 'unsavedBlob') };
+    mocks.serializeBJSWorkflow.mockResolvedValue(makeSerialized(unsavedRefs));
+
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+    await enterCompare();
+    expect(mocks.workflow?.connectionReferences).toEqual(unsavedRefs);
+    expect(mocks.compareWorkflow?.connectionReferences?.unsavedBlob).toBeUndefined();
+
+    // Background React Query refetch during Compare must keep unsaved local refs AND merge unrelated server updates
+    const refreshedConnections: ConnectionsData = {
+      serviceProviderConnections: {
+        ...baseConnections.serviceProviderConnections,
+        serverAddedConn: { displayName: 'Server Added', parameterValues: {}, serviceProvider: { id: '/serviceProviders/serviceBus' } },
+      },
+    };
+    mocks.loadArtifacts.mockResolvedValue({
+      properties: {
+        files: {
+          [Artifact.WorkflowFile]: prodWorkflow,
+          [Artifact.ConnectionsFile]: baseConnections,
+          [Artifact.DraftConnectionsFile]: refreshedConnections,
+          [Artifact.ParametersFile]: { env: { type: 'String', value: 'prod' } },
+          [Artifact.DraftParametersFile]: { env: { type: 'String', value: 'draft' } },
+        },
+      },
+    } as unknown as ArtifactResource);
+    await act(async () => {
+      await mocks.queryClient?.invalidateQueries(['artifacts']);
+    });
+    await waitFor(() => expect(mocks.workflow?.connectionReferences?.serverAddedConn).toBeDefined());
+    expect(mocks.workflow?.connectionReferences?.unsavedBlob).toEqual(unsavedRefs.unsavedBlob);
+
+    // Compare -> Designer and Compare -> Monitoring -> Designer retain both
+    await exitCompare();
+    expect(mocks.workflow?.connectionReferences?.unsavedBlob).toEqual(unsavedRefs.unsavedBlob);
+    expect(mocks.workflow?.connectionReferences?.serverAddedConn).toBeDefined();
+
+    await enterCompare();
+    await act(async () => {
+      mocks.commandBar?.showMonitoringView?.();
+    });
+    await waitFor(() => expect(mocks.commandBar?.isMonitoringView).toBe(true));
+    await act(async () => {
+      await mocks.commandBar?.showDesignerView?.();
+    });
+    await waitFor(() => expect(mocks.commandBar?.isMonitoringView).toBe(false));
+    expect(mocks.workflow?.connectionReferences?.unsavedBlob).toEqual(unsavedRefs.unsavedBlob);
+  });
+
+  it('disables Copilot editing in Compare, returns clean host draft, and rejects stale/in-Compare proposals and Undo closures', async () => {
+    renderEditor();
+    await waitFor(() => expect(mocks.copilot).toBeDefined());
+    expect(mocks.copilot?.enableWorkflowEditing).toBe(true);
+    const epoch0OnWorkflowProposed = mocks.copilot?.onWorkflowProposed;
+
+    const appliedDef = {
+      ...draftWorkflow.definition,
+      actions: { Compose: { type: 'Compose', inputs: 'copilot-applied-0', runAfter: {} } },
+    };
+    const staleDef = { ...draftWorkflow.definition, actions: { Compose: { type: 'Compose', inputs: 'copilot-stale', runAfter: {} } } };
+    await act(async () => {
+      await mocks.copilot?.getUpdatedWorkflow?.();
+      epoch0OnWorkflowProposed?.({ definition: appliedDef, kind: 'stateful' } as any);
+    });
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-0');
+
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce(makeSerialized({}, appliedDef));
+    await enterCompare();
+    expect(mocks.copilot?.enableWorkflowEditing).toBe(false);
+    expect(mocks.copilot?.autoApply).toBe(false);
+
+    mocks.serializeBJSWorkflow.mockClear();
+    expect((await mocks.copilot?.getUpdatedWorkflow?.())?.definition).toEqual(appliedDef);
+    expect(mocks.serializeBJSWorkflow).not.toHaveBeenCalled();
+
+    await act(async () => {
+      mocks.copilot?.onWorkflowProposed?.({ definition: staleDef, kind: 'stateful' } as any);
+      epoch0OnWorkflowProposed?.({ definition: staleDef, kind: 'stateful' } as any);
+    });
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-0');
+
+    await exitCompare();
+    // Both old Undo closure and re-calling getUpdatedWorkflow in the new epoch must keep epoch 0 closure rejected
+    await act(async () => {
+      epoch0OnWorkflowProposed?.({ definition: draftWorkflow.definition, kind: 'stateful' } as any);
+      await mocks.copilot?.getUpdatedWorkflow?.();
+      epoch0OnWorkflowProposed?.({ definition: staleDef, kind: 'stateful' } as any);
+    });
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-0');
+  });
+
+  it('reflects in-place connectionsData mutations and preserves unused site connections omitted by serializer', async () => {
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+
+    await act(async () => {
+      await mocks.writeConnection?.({
+        connectionKey: 'inPlaceBlob',
+        pathLocation: ['serviceProviderConnections'],
+        connectionData: { displayName: 'In-Place Blob', parameterValues: {}, serviceProvider: { id: '/serviceProviders/AzureBlob' } },
+        settings: {},
+      });
+    });
+
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce(
+      makeSerialized({ usedConn: connRef('serviceBus', 'Used Conn', '/serviceProviders/serviceBus/connections/usedConn') })
+    );
+    await enterCompare();
+    const expectedBlob = connRef('AzureBlob', 'In-Place Blob', '/serviceProviders/AzureBlob/connections/inPlaceBlob');
+    expect(mocks.workflow?.connectionReferences?.usedConn).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.sql).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.inPlaceBlob).toEqual(expectedBlob);
+
+    await exitCompare();
+    expect(mocks.workflow?.connectionReferences?.usedConn).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.sql).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.inPlaceBlob).toEqual(expectedBlob);
+  });
+});

@@ -13,7 +13,7 @@ import { xml } from '@codemirror/lang-xml';
 import { yaml } from '@codemirror/lang-yaml';
 import { csharp } from '@codemirror/legacy-modes/mode/clike';
 import { powerShell } from '@codemirror/legacy-modes/mode/powershell';
-import { MergeView } from '@codemirror/merge';
+import { MergeView, unifiedMergeView } from '@codemirror/merge';
 import { useTheme } from '@fluentui/react';
 import { EditorLanguage } from '@microsoft/logic-apps-shared';
 import { createFluentTheme } from './themes/fluent';
@@ -27,12 +27,12 @@ const languageCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
 const keybindingsCompartment = new Compartment();
 
-const getLanguageExtension = (language?: string) => {
+const getLanguageExtension = (language?: string, disableLinting = false) => {
   switch (language) {
     case EditorLanguage.javascript:
       return javascript();
     case EditorLanguage.json:
-      return [json(), linter(jsonParseLinter())];
+      return disableLinting ? [json()] : [json(), linter(jsonParseLinter())];
     case EditorLanguage.xml:
       return xml();
     case EditorLanguage.yaml:
@@ -63,6 +63,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
       value,
       originalValue,
       showMerge,
+      mergeMode = 'side-by-side',
       language,
       height,
       width,
@@ -188,10 +189,10 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
           fontFamily: '"SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
           fontWeight: '500',
         },
-        '.cm-changedLine': {
-          backgroundColor: 'rgba(100, 255, 128, .12) !important',
-        },
       };
+
+      const disableLinting = Boolean(showMerge && readOnly);
+      const isUnifiedMerge = Boolean(showMerge && mergeMode === 'unified');
 
       const editorTheme = EditorView.theme({
         ...baseThemeSpec,
@@ -223,8 +224,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
         // have to scroll after each "Find Next" (default reveals at the nearest edge).
         search({ scrollToMatch: (range) => EditorView.scrollIntoView(range, { y: 'center' }) }),
         themeCompartment.of(createFluentTheme(isInverted)),
-        languageCompartment.of(getLanguageExtension(language)),
-        readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
+        languageCompartment.of(getLanguageExtension(language, disableLinting)),
+        readOnlyCompartment.of([EditorState.readOnly.of(readOnly), ...(isUnifiedMerge && readOnly ? [EditorView.editable.of(false)] : [])]),
         // Add autocompletion for languages that don't have built-in completion
         ...(languageHasBuiltInCompletion(language) ? [] : [autocompletion()]),
         ...createEventExtensions({
@@ -253,7 +254,18 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
         extensions.push(EditorView.lineWrapping);
       }
 
-      if (showMerge) {
+      if (isUnifiedMerge) {
+        extensions.push(
+          unifiedMergeView({
+            original: originalValue ?? '',
+            highlightChanges: true,
+            gutter: true,
+            mergeControls: false,
+          })
+        );
+      }
+
+      if (showMerge && !isUnifiedMerge) {
         const mergeView = new MergeView({
           a: {
             doc: originalValue ?? '',
@@ -261,12 +273,9 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
               EditorView.editable.of(false),
               EditorState.readOnly.of(true),
               themeCompartment.of(createFluentTheme(isInverted)),
-              languageCompartment.of(getLanguageExtension(language)),
+              languageCompartment.of(getLanguageExtension(language, disableLinting)),
               EditorView.theme({
                 ...baseThemeSpec,
-                '.cm-changedLine': {
-                  backgroundColor: 'rgba(255, 128, 100, .12) !important',
-                },
                 '.cm-content': {
                   backgroundColor: isInverted ? '#252423' : '#f3f3f3',
                 },
@@ -313,7 +322,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
         viewRef.current = null;
         isInitializedRef.current = false;
       };
-    }, [showMerge, originalValue]); // Recreate editor when merge values change
+    }, [showMerge, mergeMode, originalValue]); // Recreate editor when merge configuration changes
 
     // Update theme when inverted changes
     useEffect(() => {
@@ -333,7 +342,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
 
     // Update language when it changes
     useEffect(() => {
-      const newLang = getLanguageExtension(language);
+      const newLang = getLanguageExtension(language, Boolean(showMerge && readOnly));
       if (viewRef.current) {
         viewRef.current.dispatch({
           effects: languageCompartment.reconfigure(newLang),
@@ -345,7 +354,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
           effects: languageCompartment.reconfigure(newLang),
         });
       }
-    }, [language]);
+    }, [language, readOnly, showMerge]);
 
     // Update originalValue in merge view panel A when it changes
     useEffect(() => {
@@ -363,11 +372,15 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorRef, CodeMirrorEditor
     // Update readOnly when it changes
     useEffect(() => {
       if (viewRef.current) {
+        const isUnifiedMerge = Boolean(showMerge && mergeMode === 'unified');
         viewRef.current.dispatch({
-          effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
+          effects: readOnlyCompartment.reconfigure([
+            EditorState.readOnly.of(readOnly),
+            ...(isUnifiedMerge && readOnly ? [EditorView.editable.of(false)] : []),
+          ]),
         });
       }
-    }, [readOnly]);
+    }, [mergeMode, readOnly, showMerge]);
 
     // Update keybindings when openTokenPicker changes
     useEffect(() => {

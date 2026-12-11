@@ -75,6 +75,7 @@ export interface SettingTokenFieldProps extends SettingProps {
   placeholder?: string;
   helpText?: string;
   label: string;
+  hideLabel?: boolean;
   readOnly?: boolean;
   tokenEditor: true;
   required?: boolean;
@@ -107,6 +108,7 @@ export const SettingTokenField = ({ ...props }: SettingTokenFieldProps) => {
   const labelId = useId(normalizedLabel);
   const [openPopover, setOpenPopover] = useState(false);
   const hideLabel =
+    Boolean(props.hideLabel) ||
     (isCustomEditor(props) && props.editorOptions?.hideLabel === true) ||
     (props.editorOptions?.hideLabel === true && equals(props.editor?.toLowerCase(), constants.PARAMETER.EDITOR.AGENT_INSTRUCTION)) ||
     equals(props.editor?.toLowerCase(), constants.PARAMETER.EDITOR.FLOATINGACTIONMENU) ||
@@ -126,7 +128,26 @@ export const SettingTokenField = ({ ...props }: SettingTokenFieldProps) => {
 
   return (
     <>
-      {!hideLabel && (
+      {hideLabel ? (
+        props.label ? (
+          <span
+            id={labelId}
+            style={{
+              position: 'absolute',
+              width: 1,
+              height: 1,
+              padding: 0,
+              margin: -1,
+              overflow: 'hidden',
+              clip: 'rect(0, 0, 0, 0)',
+              whiteSpace: 'nowrap',
+              border: 0,
+            }}
+          >
+            {props.label}
+          </span>
+        ) : null
+      ) : (
         <div className="msla-input-parameter-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
           <div className={styles.labelWithHelp}>
             <Label id={labelId} isRequiredField={props.required} text={props.label} />

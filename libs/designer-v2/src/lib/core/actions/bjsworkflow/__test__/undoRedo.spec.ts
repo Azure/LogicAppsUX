@@ -1,9 +1,13 @@
 import { AnyAction } from '@reduxjs/toolkit';
+import { renderHook } from '@testing-library/react';
+import React from 'react';
+import { Provider } from 'react-redux';
 import { ThunkDispatch } from 'redux-thunk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getMockedInitialRootState } from '../../../../__test__/mock-root-state';
 import * as globalReducers from '../../../state/global';
 import * as panelSlice from '../../../state/panel/panelSlice';
+import { useCanRedo, useCanUndo } from '../../../state/undoRedo/undoRedoSelectors';
 import * as undoRedoSlice from '../../../state/undoRedo/undoRedoSlice';
 import { addNode } from '../../../state/workflow/workflowSlice';
 import { RootState } from '../../../store';
@@ -38,6 +42,44 @@ describe('undo redo actions', () => {
       historyAction.pending.type,
       historyAction.fulfilled.type,
     ]);
+  });
+
+  it.each([onUndoClick, onRedoClick])('leaves workflow and history intact when in compare view: $typePrefix', async (historyAction) => {
+    const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
+    const state = {
+      ...mockedInitialRootState,
+      designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: false, isMonitoringView: false },
+      compare: { ...mockedInitialRootState.compare, isCompareView: true },
+      undoRedo: { ...mockedInitialRootState.undoRedo, past: [{ compressedSlices }], future: [{ compressedSlices }] },
+    };
+
+    await historyAction()(dispatch, () => state, undefined);
+
+    expect(vi.mocked(dispatch).mock.calls.map(([action]) => action.type)).toEqual([
+      historyAction.pending.type,
+      historyAction.fulfilled.type,
+    ]);
+  });
+
+  it('returns false from useCanUndo and useCanRedo when in compare view despite non-empty stacks', () => {
+    const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
+    const compareState: RootState = {
+      ...mockedInitialRootState,
+      designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: false, isMonitoringView: false },
+      compare: { ...mockedInitialRootState.compare, isCompareView: true },
+      undoRedo: { ...mockedInitialRootState.undoRedo, past: [{ compressedSlices }], future: [{ compressedSlices }] },
+    };
+    const mockStore = {
+      getState: () => compareState,
+      subscribe: () => () => {},
+      dispatch: vi.fn(),
+    } as any;
+    const wrapper = ({ children }: { children: React.ReactNode }) => React.createElement(Provider, { store: mockStore }, children);
+
+    const { result: undoResult } = renderHook(() => useCanUndo(), { wrapper });
+    const { result: redoResult } = renderHook(() => useCanRedo(), { wrapper });
+    expect(undoResult.current).toBe(false);
+    expect(redoResult.current).toBe(false);
   });
 
   it('should store current state to undo redo history', async () => {

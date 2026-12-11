@@ -29,7 +29,7 @@ import { useDispatch, useSelector } from 'react-redux';
 
 import constants from '../../../../../common/constants';
 import type { AppDispatch, RootState } from '../../../../../core/store';
-import { useHostOptions } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useHostOptions, useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import { setAgentHarnessSandboxConfigurationId } from '../../../../../core/state/operation/operationMetadataSlice';
 import { useAgentHarnessTabStyles } from './agentHarnessTab.styles';
 import { ValueSegmentType } from '@microsoft/designer-ui';
@@ -228,6 +228,7 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
   const intl = useIntl();
   const styles = useAgentHarnessTabStyles();
   const dispatch = useDispatch<AppDispatch>();
+  const effectiveReadOnly = useReadOnly();
   const hostOptions = useHostOptions();
   const integrationAccount = hostOptions.integrationAccount;
 
@@ -236,9 +237,12 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
 
   const onSandboxConfigChange = useCallback(
     (_e: unknown, data: { optionValue?: string }) => {
+      if (effectiveReadOnly) {
+        return;
+      }
       dispatch(setAgentHarnessSandboxConfigurationId({ nodeId, sandboxConfigurationId: data.optionValue || undefined }));
     },
-    [dispatch, nodeId]
+    [dispatch, effectiveReadOnly, nodeId]
   );
 
   // Find the selected sandbox configuration object for status display.
@@ -404,6 +408,7 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
           <Dropdown
             value={harnessData.type === 'GHCP' ? 'GHCP (GitHub Copilot)' : (harnessData.type ?? '')}
             selectedOptions={[harnessData.type ?? 'GHCP']}
+            disabled={effectiveReadOnly}
           >
             <Option value="GHCP">GHCP (GitHub Copilot)</Option>
           </Dropdown>
@@ -452,6 +457,7 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
                 value={selectedSandboxConfig?.name ?? harnessData.sandboxConfigurationId?.split('/').pop() ?? ''}
                 selectedOptions={selectedSandboxConfig?.id ? [selectedSandboxConfig.id] : []}
                 onOptionSelect={onSandboxConfigChange}
+                disabled={effectiveReadOnly}
               >
                 <Option value="">{intlText.nonePlaceholder}</Option>
                 {(sandboxConfigurations ?? []).map((config: any) => (

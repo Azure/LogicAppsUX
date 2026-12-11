@@ -46,6 +46,11 @@ export {
   parseWorkflowParameterValue,
 } from './actions/bjsworkflow/serializer';
 export {
+  getActiveGraphLoadGeneration,
+  isActiveGraphMetadataReady,
+  invalidateGraphLoadGeneration,
+} from './parsers/ParseReduxAction';
+export {
   flushPendingFoundryUpdates,
   hasPendingFoundryUpdates,
   setPendingFoundryUpdate,
@@ -131,3 +136,33 @@ export { setLocation, setSubscription, setResourceGroup } from './state/template
 export { getConsumptionWorkflowPayloadForCreate } from './templates/utils/createhelper';
 export * from './state/modal/modalSelectors';
 export * from './state/modal/modalSlice';
+export {
+  clearCompareState,
+  setCompareState,
+  useCompareLabels,
+  useCompareSummary,
+  useEdgeCompareStatus,
+  useIsCompareView,
+  useNodeCompareData,
+  useNodeCompareStatus,
+  useOrderedChangedNodeIds,
+  type CompareLabels,
+  type CompareState,
+  type ResolvedCompareLabels,
+} from './state/compare';
+export {
+  diffNonWorkflowData,
+  getEdgeCompareKey,
+  mergeDeserializedWorkflows,
+  type CategoryCompareCounts,
+  type CompareDiffResult,
+  type CompareStatus,
+  type CompareSummary,
+  type ConnectionReferenceCompareData,
+  type EdgeCompareData,
+  type MergedCompareWorkflowResult,
+  type NodeCompareData,
+  type NonWorkflowCompareDiff,
+  type NoteCompareData,
+  type WorkflowParameterCompareData,
+} from './utils/compare';

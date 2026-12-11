@@ -41,6 +41,7 @@ export interface PanelTab {
   visible?: boolean;
   order: number;
   hasErrors?: boolean;
+  hasChanges?: boolean;
   content: React.ReactElement;
 }
 

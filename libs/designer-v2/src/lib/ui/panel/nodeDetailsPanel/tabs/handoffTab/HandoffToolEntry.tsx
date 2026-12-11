@@ -200,7 +200,8 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
     tokenState,
     workflowParametersState,
     workflowState,
-    replacedIds
+    replacedIds,
+    false
   );
   const expressionGroup = getExpressionTokenSections();
 

@@ -2,6 +2,7 @@ import type { AppDispatch } from '../../../core';
 import { useNodeDisplayName, useNodeMetadata } from '../../../core';
 import { ErrorLevel } from '../../../core/state/operation/operationMetadataSlice';
 import { useIconUri, useOperationErrorInfo } from '../../../core/state/operation/operationSelector';
+import { useIsCompareView, useNodeCompareStatus } from '../../../core/state/compare';
 import { useSharedNodeUi as useSharedNodeUiSelector } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { setPinnedPanelActiveTab, setSelectedPanelActiveTab } from '../../../core/state/panel/panelSlice';
 import {
@@ -14,7 +15,9 @@ import { useActionMetadata, useNodeDescription, useRunData } from '../../../core
 import { usePanelTabs } from './usePanelTabs';
 import type { PanelNodeData } from '@microsoft/designer-ui';
 import { isBuiltInAgentTool } from '@microsoft/logic-apps-shared';
+import { createElement } from 'react';
 import { useDispatch } from 'react-redux';
+import { CompareStatusBadge } from '../../CustomNodes/components/card/cardCompareStatusBadge';
 import { getPanelOperationGlyph } from '../../sharedNodeGlyph';
 
 // SVG icon for built-in agent tools (code brackets icon: </>)
@@ -37,6 +40,8 @@ export const usePanelNodeData = (nodeId: string | undefined): PanelNodeData | un
   const runData = useRunData(nonNullNodeId);
   const tabs = usePanelTabs({ nodeId: nonNullNodeId });
   const sharedNodeUi = useSharedNodeUiSelector();
+  const isCompareView = useIsCompareView();
+  const compareStatus = useNodeCompareStatus(nonNullNodeId);
 
   const opQuery = useOperationQuery(nonNullNodeId);
 
@@ -50,7 +55,7 @@ export const usePanelNodeData = (nodeId: string | undefined): PanelNodeData | un
   const selectedTab = isPinnedNode ? alternateNodeActiveTab : selectedNodeActiveTab;
   const selectTab = isPinnedNode ? setPinnedPanelActiveTab : setSelectedPanelActiveTab;
   const subgraphType = nodeMetadata?.subgraphType;
-  const isError = errorInfo?.level === ErrorLevel.Critical || opQuery?.isError;
+  const isError = !isCompareView && (errorInfo?.level === ErrorLevel.Critical || opQuery?.isError);
 
   // For built-in tools (like code_interpreter) that have runData but no operationInfo,
   // we don't need to wait for operation metadata to load
@@ -59,7 +64,7 @@ export const usePanelNodeData = (nodeId: string | undefined): PanelNodeData | un
   // Check if this is a built-in agent tool (like code_interpreter) and provide a default icon
   const isBuiltInTool = isBuiltInAgentTool(nonNullNodeId);
   const effectiveIconUri = iconUri || (isBuiltInTool ? BUILT_IN_TOOL_ICON_URI : '');
-  const isLoading = !isError && !subgraphType && !hasRunDataOnly ? opQuery.isLoading : false;
+  const isLoading = !isError && !subgraphType && !hasRunDataOnly && !isCompareView ? opQuery.isLoading : false;
   const operationType = operationInfo?.type || actionMetadata?.type;
   const operationKind = operationInfo?.type ? operationInfo.kind : actionMetadata?.kind;
   const operationIcon =
@@ -67,8 +72,17 @@ export const usePanelNodeData = (nodeId: string | undefined): PanelNodeData | un
       ? getPanelOperationGlyph(operationType, operationKind, nodeMetadata?.isTrigger ? 'trigger' : 'action')
       : undefined;
 
+  const headerBadge =
+    isCompareView && compareStatus && compareStatus !== 'unchanged'
+      ? createElement(CompareStatusBadge, {
+          status: compareStatus,
+          style: { marginLeft: '4px', marginRight: '4px' },
+        })
+      : undefined;
+
   return {
     comment,
+    headerBadge,
     operationIcon,
     displayName,
     errorMessage: errorInfo?.message,

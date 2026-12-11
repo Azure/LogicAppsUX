@@ -59,22 +59,62 @@ export const PanelContent = ({
     id: 'PP63jY',
     description: 'This is a label to access the overflowed panels',
   });
+  const errorsIndicatorLabel = intl.formatMessage({
+    defaultMessage: 'Has validation errors',
+    id: '0u+Tf9',
+    description: 'Accessible label for the validation errors indicator on a panel tab',
+  });
+  const changesIndicatorLabel = intl.formatMessage({
+    defaultMessage: 'Has unsaved comparison changes',
+    id: '8IPkU+',
+    description: 'Accessible label for the comparison changes indicator on a panel tab',
+  });
   return (
     <div id={`msla-node-details-panel-${nodeId}`} className="msla-node-details-panel">
       {tabs.length > 1 ? (
         <Overflow aria-label={overflowLabel}>
           <TabList selectedValue={selectedTabId} onTabSelect={onTabSelected} style={{ margin: '5px 5px 0px 5px' }}>
-            {tabs.map(({ id, visible, hasErrors, title }) =>
+            {tabs.map(({ id, visible, hasErrors, hasChanges, title }) =>
               visible ? (
                 <OverflowItem key={id} id={id} priority={id === selectedTabId ? 2 : 1}>
                   <Tab value={id} role={'tab'}>
                     {title}
-                    {hasErrors && <Badge size="extra-small" color="danger" style={{ marginLeft: '8px' }} />}
+                    {hasErrors ? (
+                      <Badge
+                        size="small"
+                        color="danger"
+                        role="img"
+                        aria-label={errorsIndicatorLabel}
+                        title={errorsIndicatorLabel}
+                        style={{ marginLeft: '6px' }}
+                        data-testid={`panel-tab-errors-badge-${id}`}
+                      >
+                        !
+                      </Badge>
+                    ) : null}
+                    {hasChanges ? (
+                      <Badge
+                        size="small"
+                        color="brand"
+                        role="img"
+                        aria-label={changesIndicatorLabel}
+                        title={changesIndicatorLabel}
+                        style={{ marginLeft: '6px' }}
+                        data-testid={`panel-tab-changes-badge-${id}`}
+                      >
+                        ~
+                      </Badge>
+                    ) : null}
                   </Tab>
                 </OverflowItem>
               ) : null
             )}
-            <OverflowMenu tabs={tabs} onTabSelect={selectTab} />
+            <OverflowMenu
+              tabs={tabs}
+              onTabSelect={selectTab}
+              errorsIndicatorLabel={errorsIndicatorLabel}
+              changesIndicatorLabel={changesIndicatorLabel}
+            />
           </TabList>
         </Overflow>
       ) : null}
@@ -94,10 +134,12 @@ export const PanelContent = ({
 type OverflowMenuProps = {
   tabs: PanelTab[];
   onTabSelect?: (tabId: string) => void;
+  errorsIndicatorLabel: string;
+  changesIndicatorLabel: string;
 };
 
 const OverflowMenu = (props: OverflowMenuProps) => {
-  const { tabs, onTabSelect } = props;
+  const { tabs, onTabSelect, errorsIndicatorLabel, changesIndicatorLabel } = props;
   const { ref, isOverflowing, overflowCount } = useOverflowMenu<HTMLButtonElement>();
 
   const onItemClick = (tabId: string) => onTabSelect?.(tabId);
@@ -114,7 +156,13 @@ const OverflowMenu = (props: OverflowMenuProps) => {
       <MenuPopover>
         <MenuList>
           {tabs.map((tab) => (
-            <OverflowMenuItem key={tab.id} tab={tab} onClick={() => onItemClick(tab.id)} />
+            <OverflowMenuItem
+              key={tab.id}
+              tab={tab}
+              onClick={() => onItemClick(tab.id)}
+              errorsIndicatorLabel={errorsIndicatorLabel}
+              changesIndicatorLabel={changesIndicatorLabel}
+            />
           ))}
         </MenuList>
       </MenuPopover>
@@ -125,10 +173,12 @@ const OverflowMenu = (props: OverflowMenuProps) => {
 type OverflowMenuItemProps = {
   tab: PanelTab;
   onClick: React.MouseEventHandler;
+  errorsIndicatorLabel: string;
+  changesIndicatorLabel: string;
 };
 
 const OverflowMenuItem = (props: OverflowMenuItemProps) => {
-  const { tab, onClick } = props;
+  const { tab, onClick, errorsIndicatorLabel, changesIndicatorLabel } = props;
   const isVisible = useIsOverflowItemVisible(tab.id);
 
   if (isVisible) {
@@ -138,6 +188,32 @@ const OverflowMenuItem = (props: OverflowMenuItemProps) => {
   return (
     <MenuItem key={tab.id} onClick={onClick}>
       {tab.title}
+      {tab.hasErrors ? (
+        <Badge
+          size="small"
+          color="danger"
+          role="img"
+          aria-label={errorsIndicatorLabel}
+          title={errorsIndicatorLabel}
+          style={{ marginLeft: '6px' }}
+          data-testid={`panel-tab-errors-badge-${tab.id}`}
+        >
+          !
+        </Badge>
+      ) : null}
+      {tab.hasChanges ? (
+        <Badge
+          size="small"
+          color="brand"
+          role="img"
+          aria-label={changesIndicatorLabel}
+          title={changesIndicatorLabel}
+          style={{ marginLeft: '6px' }}
+          data-testid={`panel-tab-changes-badge-${tab.id}`}
+        >
+          ~
+        </Badge>
+      ) : null}
     </MenuItem>
   );
 };

@@ -1,5 +1,6 @@
 import constants from '../../common/constants';
 import { moveOperation } from '../../core/actions/bjsworkflow/move';
+import { useNodeCompareStatus } from '../../core/state/compare';
 import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { setNodeContextMenuData, setShowDeleteModalNodeId } from '../../core/state/designerView/designerViewSlice';
 import {
@@ -174,7 +175,8 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
 
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
-  const readOnly = useReadOnly();
+  const compareStatus = useNodeCompareStatus(scopeId);
+  const effectiveReadOnly = useReadOnly();
   const isMonitoringView = useMonitoringView();
 
   const metadata = useNodeMetadata(scopeId);
@@ -377,12 +379,12 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
         isScope: true,
         isAgent: isAgent,
       },
-      canDrag: !readOnly,
+      canDrag: !effectiveReadOnly,
       collect: (monitor) => ({
         isDragging: monitor.isDragging(),
       }),
     }),
-    [readOnly, metadata]
+    [effectiveReadOnly, metadata]
   );
 
   const nodeClick = useCallback(
@@ -641,9 +643,9 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
   const takenOutput = showConditionOutcome
     ? getConditionTakenOutput(normalizedType, inlineResult ?? getExpressionResultFromOutputs(linkedOutputs), node, branchPorts)
     : undefined;
-  const inputSlot = <EdgeDrawTargetHandle contained axis={handleAxis} />;
+  const inputSlot = <EdgeDrawTargetHandle contained axis={handleAxis} readOnly={effectiveReadOnly} />;
   const sourceSlot = isFooter ? (
-    <EdgeDrawSourceHandle axis={handleAxis} contained highlighted={selected || isMultiSelected} />
+    <EdgeDrawSourceHandle axis={handleAxis} contained highlighted={selected || isMultiSelected} readOnly={effectiveReadOnly} />
   ) : (
     <DefaultHandle axis={handleAxis} contained type="source" />
   );
@@ -654,7 +656,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
     <>
       <div className="msla-scope-card nopan" ref={ref as any} style={shared ? { width: presentation.size?.width } : undefined}>
         <div ref={rootRef}>
-          {!shared || presentation.family === 'scope' ? <EdgeDrawTargetHandle axis={handleAxis} /> : null}
+          {!shared || presentation.family === 'scope' ? <EdgeDrawTargetHandle axis={handleAxis} readOnly={effectiveReadOnly} /> : null}
           <Card
             family={presentation.family}
             handleAxis={handleAxis}
@@ -673,10 +675,11 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
             isSelected={selected || isMultiSelected}
             isPinned={isPinned}
             runData={scopedRunData}
-            readOnly={readOnly}
+            compareStatus={compareStatus}
+            readOnly={effectiveReadOnly}
             onContextMenu={onContextMenu}
             onClick={nodeClick}
-            onDeleteClick={deleteClick}
+            onDeleteClick={effectiveReadOnly ? undefined : deleteClick}
             onCopyClick={shared ? copyClick : undefined}
             setFocus={shouldFocus}
             nodeIndex={nodeIndex}
@@ -704,7 +707,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
           {shouldShowPager && !shared ? renderLoopsPager : null}
           {!shared || presentation.family === 'scope' ? (
             isFooter ? (
-              <EdgeDrawSourceHandle axis={handleAxis} highlighted={selected || isMultiSelected} />
+              <EdgeDrawSourceHandle axis={handleAxis} highlighted={selected || isMultiSelected} readOnly={effectiveReadOnly} />
             ) : (
               <DefaultHandle axis={handleAxis} type="source" />
             )
@@ -722,7 +725,7 @@ const ScopeCardNode = ({ id, data }: NodeProps) => {
         </p>
       ) : null}
       {showEmptyGraphComponents ? (
-        readOnly ? (
+        effectiveReadOnly ? (
           <p className="no-actions-text">{intlText.noActions}</p>
         ) : (
           <div className={'edge-drop-zone-container'} style={shared && handleAxis === 'horizontal' ? horizontalTerminalStyle : undefined}>

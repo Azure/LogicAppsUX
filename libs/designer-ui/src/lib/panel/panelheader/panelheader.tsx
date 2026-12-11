@@ -183,7 +183,7 @@ export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
     customIcon,
   } = props;
 
-  const { comment, displayName: title, iconUri: cardIcon, isError, isLoading, nodeId, operationIcon } = nodeData;
+  const { comment, displayName: title, headerBadge, iconUri: cardIcon, isError, isLoading, nodeId, operationIcon } = nodeData;
 
   const intl = useIntl();
   const [isTriggerInfoDismissed, setIsTriggerInfoDismissed] = useState(false);
@@ -258,6 +258,7 @@ export const PanelHeader = (props: PanelHeaderProps): JSX.Element => {
               handleTitleUpdate={(newId) => handleTitleUpdate(nodeId, newId)}
             />
           </div>
+          {headerBadge}
           {onUnpinAction ? (
             <Tooltip content={unpinButtonText} relationship="label">
               <Button appearance="subtle" icon={<PinOffRegular />} onClick={onUnpinAction} />

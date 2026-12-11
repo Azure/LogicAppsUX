@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import renderer from 'react-test-renderer';
 import { WorkflowParametersPanel } from '../workflowParametersPanel';
 import { useReadOnly, useLegacyWorkflowParameters } from '../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useCompareLabels, useIsCompareView, useWorkflowParameterCompareMap } from '../../../../core/state/compare';
 import {
   useWorkflowParameters,
   useWorkflowParameterValidationErrors,
@@ -11,6 +12,12 @@ import { deleteWorkflowParameter } from '../../../../core/actions/bjsworkflow/de
 import type { PanelLocation } from '@microsoft/designer-ui';
 
 // Mock selectors
+vi.mock('../../../../core/state/compare', () => ({
+  useCompareLabels: vi.fn(),
+  useIsCompareView: vi.fn(),
+  useWorkflowParameterCompareMap: vi.fn(),
+}));
+
 vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useReadOnly: vi.fn(),
   useLegacyWorkflowParameters: vi.fn(),
@@ -60,6 +67,9 @@ describe('WorkflowParametersPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     capturedProps = {};
+    (useIsCompareView as Mock).mockReturnValue(false);
+    (useCompareLabels as Mock).mockReturnValue({ beforeLabel: 'Production', afterLabel: 'Draft' });
+    (useWorkflowParameterCompareMap as Mock).mockReturnValue({});
     (useReadOnly as Mock).mockReturnValue(false);
     (useLegacyWorkflowParameters as Mock).mockReturnValue(false);
     (useWorkflowParameters as Mock).mockReturnValue({});
@@ -147,5 +157,31 @@ describe('WorkflowParametersPanel', () => {
 
     expect(updateParameter).toHaveBeenCalledWith(updateEvent);
     expect(mockDispatch).toHaveBeenCalledWith({ type: 'workflowParameters/updateParameter', payload: updateEvent });
+  });
+
+  it('attaches compareDiff, forces read-only, filters $connections, and orders changed parameters first in compare view', () => {
+    (useIsCompareView as Mock).mockReturnValue(true);
+    (useReadOnly as Mock).mockReturnValue(true);
+    (useWorkflowParameters as Mock).mockReturnValue({
+      $connections: { name: '$connections', type: 'Object', value: '{}' },
+      env: { name: 'env', type: 'String', value: 'prod' },
+      threshold: { name: 'threshold', type: 'Int', value: '250' },
+      discount: { name: 'discount', type: 'Float', value: '0.15' },
+    });
+    (useWorkflowParameterCompareMap as Mock).mockReturnValue({
+      env: { name: 'env', status: 'unchanged', before: { type: 'String', value: 'prod' }, after: { type: 'String', value: 'prod' } },
+      threshold: { name: 'threshold', status: 'modified', before: { type: 'Int', value: 100 }, after: { type: 'Int', value: 250 } },
+      discount: { name: 'discount', status: 'added', after: { type: 'Float', value: 0.15 } },
+    });
+
+    renderer.create(<WorkflowParametersPanel {...defaultProps} />);
+
+    expect(capturedProps.isReadOnly).toBe(true);
+    expect(capturedProps.compareLabels).toEqual({ beforeLabel: 'Production', afterLabel: 'Draft' });
+    expect(capturedProps.parameters.map((p: any) => p.id)).toEqual(['discount', 'threshold', 'env']);
+    expect(capturedProps.parameters[1].compareDiff).toEqual({
+      status: 'modified',
+      before: { type: 'Int', value: '100', defaultValue: undefined, description: undefined },
+    });
   });
 });

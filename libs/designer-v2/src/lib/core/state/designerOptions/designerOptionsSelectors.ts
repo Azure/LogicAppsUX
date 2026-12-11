@@ -8,10 +8,15 @@ import { getSupportedChannels } from '../../utils/agent';
 import constants from '../../../common/constants';
 
 export const useReadOnly = () => {
+  return useSelector((state: RootState) => Boolean(state.designerOptions.readOnly) || Boolean(state.compare?.isCompareView));
+};
+
+export const useHostReadOnly = () => {
   return useSelector((state: RootState) => state.designerOptions.readOnly);
 };
 
-export const useSharedNodeUi = () => useSelector((state: RootState) => state.designerOptions.useSharedNodeUi ?? false);
+export const useSharedNodeUi = () =>
+  useSelector((state: RootState) => (state.compare?.isCompareView ? false : (state.designerOptions.useSharedNodeUi ?? false)));
 
 export const useMonitoringView = () => {
   return useSelector((state: RootState) => state.designerOptions.isMonitoringView);

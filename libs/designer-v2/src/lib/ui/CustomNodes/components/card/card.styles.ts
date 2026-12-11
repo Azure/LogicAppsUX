@@ -48,6 +48,20 @@ export const useCardStyles = makeStyles({
   statusError: {
     border: `2px solid ${colors.danger}`,
   },
+  compareAdded: {
+    border: `2px solid ${colors.success}`,
+  },
+  compareModified: {
+    border: `2px solid ${colors.brand}`,
+  },
+  compareRemoved: {
+    border: `2px solid ${colors.danger}`,
+  },
+  compareUnchanged: {
+    backgroundColor: tokens.colorNeutralBackground3,
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    boxShadow: 'none',
+  },
   icon: {
     ...workflowCardStyles.icon,
   },
@@ -111,6 +125,18 @@ export const useCardStyles = makeStyles({
     width: '100%',
     textAlign: 'center',
     lineHeight: '20px',
+  },
+  compareBadgeSymbol: {
+    color: tokens.colorNeutralForegroundInverted,
+    fontSize: '14px',
+    fontWeight: '700',
+    width: '100%',
+    height: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    lineHeight: '1',
+    userSelect: 'none',
   },
   tooltipContent: {
     display: 'flex',

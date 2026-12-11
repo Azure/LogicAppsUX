@@ -9,13 +9,16 @@ export const EdgeDrawSourceHandle = ({
   highlighted,
   contained = false,
   axis = 'vertical',
+  readOnly: readOnlyOverride,
 }: {
   highlighted?: boolean;
   contained?: boolean;
   axis?: 'vertical' | 'horizontal';
+  readOnly?: boolean;
 }) => {
   const styles = useHandleStyles();
-  const readOnly = useReadOnly();
+  const storeReadOnly = useReadOnly();
+  const readOnly = readOnlyOverride ?? storeReadOnly;
   const shared = useHandlePresentation();
   const horizontal = axis === 'horizontal';
 
@@ -39,8 +42,8 @@ export const EdgeDrawSourceHandle = ({
       }
       type="source"
       position={horizontal ? Position.Right : Position.Bottom}
-      isConnectable={true}
-      isConnectableStart={true}
+      isConnectable={!readOnly}
+      isConnectableStart={!readOnly}
       isConnectableEnd={false}
       data-port-contained={(shared && contained) || undefined}
       data-port-interactive={(shared && !contained && !readOnly) || undefined}

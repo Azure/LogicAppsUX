@@ -29,6 +29,12 @@ export const DesignerWrapper = () => {
   const queryCachePersist = useQueryCachePersist();
   const { managementHost } = useStandaloneStandardManagement();
   useEffect(() => {
+    const searchParams = new URLSearchParams(search);
+    if (searchParams.get('compareDemo') === 'true') {
+      dispatch(setHostingPlan('standard'));
+      dispatch(setIsLocalSelected(true));
+    }
+
     const extractionRoute = getWorkflowExtractionRoute(search);
     dispatch(setHostOptions({ enableWorkflowExtraction: extractionRoute.enabled }));
     if (!extractionRoute.enabled) {

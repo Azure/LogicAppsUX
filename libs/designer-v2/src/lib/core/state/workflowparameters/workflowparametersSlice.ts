@@ -151,6 +151,36 @@ export const workflowParametersSlice = createSlice({
       state.isDirty = true;
       state.changeCount += 1;
     },
+    replaceParameter: (state, action: PayloadAction<{ id: string; definition: WorkflowParameterDefinition; useLegacy?: boolean }>) => {
+      const { id, definition, useLegacy = false } = action.payload;
+      const { name, type, value, defaultValue } = definition;
+      state.definitions[id] = definition;
+      const validationErrors: Record<string, string | undefined> = {
+        name: validateParameter(id, { name }, 'name', state.definitions),
+        value: validateParameter(id, { name, type, value, defaultValue }, 'value', state.definitions, !useLegacy),
+        ...(useLegacy
+          ? {
+              defaultValue: validateParameter(id, { name, type, value, defaultValue }, 'defaultValue', state.definitions),
+            }
+          : {}),
+      };
+      if (!validationErrors.name) {
+        delete validationErrors.name;
+      }
+      if (!validationErrors.value) {
+        delete validationErrors.value;
+      }
+      if (!validationErrors.defaultValue) {
+        delete validationErrors.defaultValue;
+      }
+      if (Object.keys(validationErrors).length === 0) {
+        delete state.validationErrors[id];
+      } else {
+        state.validationErrors[id] = validationErrors;
+      }
+      state.isDirty = true;
+      state.changeCount += 1;
+    },
     setIsWorkflowParametersDirty: (state, action: PayloadAction<boolean>) => {
       state.isDirty = action.payload;
       if (action.payload) {
@@ -164,7 +194,7 @@ export const workflowParametersSlice = createSlice({
   },
 });
 
-export const { initializeParameters, addParameter, deleteParameter, updateParameter, setIsWorkflowParametersDirty } =
+export const { initializeParameters, addParameter, deleteParameter, updateParameter, replaceParameter, setIsWorkflowParametersDirty } =
   workflowParametersSlice.actions;
 
 export default workflowParametersSlice.reducer;

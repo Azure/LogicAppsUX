@@ -2,7 +2,12 @@ import { XLargeText } from '../text';
 import ParametersIcon from '../card/images/parameters.svg';
 import Constants from '../constants';
 import { isHighContrastBlack } from '../utils/theme';
-import type { WorkflowParameterDefinition, WorkflowParameterDeleteHandler, WorkflowParameterUpdateHandler } from './workflowparameter';
+import type {
+  WorkflowParameterCompareLabels,
+  WorkflowParameterDefinition,
+  WorkflowParameterDeleteHandler,
+  WorkflowParameterUpdateHandler,
+} from './workflowparameter';
 import { WorkflowParameter } from './workflowparameter';
 import { useWorkflowParametersStyles } from './styles';
 import { useTheme } from '@fluentui/react';
@@ -37,6 +42,7 @@ export interface WorkflowParametersProps {
   isEditable?: boolean;
   isReadOnly?: boolean;
   useLegacy?: boolean;
+  compareLabels?: WorkflowParameterCompareLabels;
   parameters: WorkflowParameterDefinition[];
   validationErrors?: Record<string, Record<string, string | undefined>>;
   onDismiss?: OnClickHandler;
@@ -54,6 +60,7 @@ export function WorkflowParameters({
   parameters = [],
   isReadOnly,
   useLegacy,
+  compareLabels,
   onDismiss,
   onAddParameter,
   onDeleteParameter,
@@ -121,6 +128,7 @@ export function WorkflowParameters({
         definition={item ?? { id: 'id', type: Constants.WORKFLOW_PARAMETER_SERIALIZED_TYPE.ARRAY }}
         isReadOnly={isReadOnly}
         useLegacy={useLegacy}
+        compareLabels={compareLabels}
         isInverted={isInverted}
         onChange={onUpdateParameter}
         onDelete={onDeleteParameter}

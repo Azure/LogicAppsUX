@@ -91,7 +91,8 @@ const EdgeContent = (props: EdgeContentProps) => {
           left: x,
           top: y,
           pointerEvents: 'all',
-          zIndex: 100,
+          // Stay above React Flow's elevated edges (1000 + nesting depth) when a connected nested node is selected.
+          zIndex: 1100,
         }}
       >
         {shared ? (

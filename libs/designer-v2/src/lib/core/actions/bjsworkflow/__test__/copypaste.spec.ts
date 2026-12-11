@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
-import { copyOperations, cutOperations, extendUpstreamNodeIdsForScopePaste } from '../copypaste';
+import { copyOperations, cutOperations, extendUpstreamNodeIdsForScopePaste, pasteOperation, pasteScopeOperation } from '../copypaste';
 import * as serializer from '../serializer';
+import * as addActions from '../add';
+import * as operationDeserializer from '../operationdeserializer';
+import { invalidateGraphLoadGeneration, isActiveGraphMetadataReady } from '../../../parsers/ParseReduxAction';
+import { advanceGraphLoadGeneration, markGraphLoadGenerationReady } from '../../../parsers/graphLoadGeneration';
 import type { RootState } from '../../..';
 import { createWorkflowEdge, createWorkflowNode } from '../../../utils/graph';
 import { clone, LOCAL_STORAGE_KEYS, type LogicAppsV2, WORKFLOW_NODE_TYPES } from '@microsoft/logic-apps-shared';
@@ -274,5 +278,139 @@ describe('copyOperations clipboard payload', () => {
       edges: [],
     });
     expect(localStorage.getItem(LOCAL_STORAGE_KEYS.CLIPBOARD)).toBe('local fallback');
+  });
+});
+
+describe('pasteOperation / pasteScopeOperation compare edit lock', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const makeCompareState = (isCompareView: boolean): RootState => {
+    const state = clone(getMockedInitialRootState());
+    state.designerOptions.readOnly = false;
+    state.designerOptions.isMonitoringView = false;
+    state.compare = { ...(state.compare ?? {}), isCompareView } as any;
+    state.workflow.operations = {};
+    state.workflow.nodesMetadata = { manual: { graphId: 'root', isRoot: true, isTrigger: true } } as any;
+    return state;
+  };
+  const defer = () => {
+    let resolve!: () => void;
+    return { promise: new Promise<void>((r) => (resolve = r)), resolve };
+  };
+  const singlePastePayload = {
+    relationshipIds: { graphId: 'root', parentId: 'manual' },
+    nodeId: 'Compose-copy',
+    nodeData: {
+      id: 'Compose-copy',
+      nodeInputs: { parameterGroups: {} },
+      nodeOutputs: { outputs: {} },
+      nodeDependencies: { inputs: {}, outputs: {} },
+    } as any,
+    nodeTokenData: { tokens: [] } as any,
+    operationInfo: { connectorId: 'connectionProviders/dataOperationNew', operationId: 'compose', type: 'Compose' },
+  };
+  const scopePastePayload = {
+    relationshipIds: { graphId: 'root', parentId: 'manual' },
+    nodeId: 'Scope-copy',
+    serializedValue: { type: 'Scope', actions: {}, runAfter: {} } as LogicAppsV2.OperationDefinition,
+    allConnectionData: {},
+    staticResults: {},
+    upstreamNodeIds: ['manual'],
+  };
+
+  it('is a no-op for pasteOperation and pasteScopeOperation when compare.isCompareView is true', async () => {
+    const state = makeCompareState(true);
+    const dispatch = vi.fn();
+    await pasteOperation(singlePastePayload)(dispatch, () => state, undefined);
+    await pasteScopeOperation(scopePastePayload)(dispatch, () => state, undefined);
+    const types = dispatch.mock.calls.map(([a]) => a?.type);
+    expect(types).not.toContain('workflow/pasteNode');
+    expect(types).not.toContain('workflow/pasteScopeNode');
+    expect(types).not.toContain('panel/setIsPanelLoading');
+  });
+
+  it('blocks scopedDispatch writes and continuations on Compare entry or generation advance, and tracks per-generation readiness', async () => {
+    // 1. pasteOperation: blocks helper writes on Compare entry + clears panel loading, then blocks on generation advance without clearing new panel loading
+    let currentState = makeCompareState(false);
+    let helperDispatch!: any;
+    let d = defer();
+    vi.spyOn(addActions, 'initializeOperationDetails').mockImplementation((_id, _info, _getState, passedDispatch) => {
+      helperDispatch = passedDispatch;
+      return d.promise;
+    });
+
+    const gen1 = advanceGraphLoadGeneration();
+    markGraphLoadGenerationReady(gen1);
+    const dispatch1 = vi.fn();
+    const pending1 = pasteOperation(singlePastePayload)(dispatch1, () => currentState, undefined);
+    await vi.waitFor(() => expect(helperDispatch).toBeDefined());
+    expect(isActiveGraphMetadataReady(currentState)).toBe(false);
+
+    dispatch1.mockClear();
+    currentState = makeCompareState(true);
+    helperDispatch({ type: 'operations/lateHelperWrite' });
+    expect(dispatch1).not.toHaveBeenCalled();
+    d.resolve();
+    await pending1;
+    expect(dispatch1.mock.calls.map(([a]) => a?.type)).toEqual(['panel/setIsPanelLoading', 'pasteOperation/fulfilled']);
+    expect(isActiveGraphMetadataReady(makeCompareState(false))).toBe(true);
+
+    // Superseded generation does not block replacement graph readiness or clear its panel loading
+    currentState = makeCompareState(false);
+    helperDispatch = undefined;
+    d = defer();
+    const dispatchSuperseded = vi.fn();
+    const pendingSuperseded = pasteOperation(singlePastePayload)(dispatchSuperseded, () => currentState, undefined);
+    await vi.waitFor(() => expect(helperDispatch).toBeDefined());
+    expect(isActiveGraphMetadataReady(currentState)).toBe(false);
+
+    const gen2 = advanceGraphLoadGeneration();
+    markGraphLoadGenerationReady(gen2);
+    expect(isActiveGraphMetadataReady(currentState)).toBe(true);
+    dispatchSuperseded.mockClear();
+    helperDispatch({ type: 'operations/staleGenWrite' });
+    d.resolve();
+    await pendingSuperseded;
+    expect(dispatchSuperseded.mock.calls.map(([a]) => a?.type)).toEqual(['pasteOperation/fulfilled']);
+
+    // 2. pasteScopeOperation: blocks helper writes on Compare entry and generation advance during dynamic hydration
+    let metaDispatch!: any;
+    const dMeta = defer();
+    vi.spyOn(operationDeserializer, 'initializeOperationMetadata').mockImplementation((_w, _c, _p, _cc, _k, passedDispatch) => {
+      metaDispatch = passedDispatch;
+      return dMeta.promise;
+    });
+    const initDynamicSpy = vi.spyOn(operationDeserializer, 'initializeDynamicDataInNodes').mockResolvedValue(undefined as any);
+    const dispatchScope1 = vi.fn();
+    const pendingScope1 = pasteScopeOperation(scopePastePayload)(dispatchScope1, () => currentState, undefined);
+    await vi.waitFor(() => expect(metaDispatch).toBeDefined());
+    expect(isActiveGraphMetadataReady(currentState)).toBe(false);
+
+    dispatchScope1.mockClear();
+    currentState = makeCompareState(true);
+    metaDispatch({ type: 'operations/lateScopeMetaWrite' });
+    expect(dispatchScope1).not.toHaveBeenCalled();
+    dMeta.resolve();
+    await pendingScope1;
+    expect(initDynamicSpy).not.toHaveBeenCalled();
+    expect(dispatchScope1.mock.calls.map(([a]) => a?.type)).toEqual(['panel/setIsPanelLoading', 'pasteScopeOperation/fulfilled']);
+
+    currentState = makeCompareState(false);
+    let dynDispatch!: any;
+    const dDyn = defer();
+    vi.spyOn(operationDeserializer, 'initializeOperationMetadata').mockResolvedValue(undefined as any);
+    vi.spyOn(operationDeserializer, 'initializeDynamicDataInNodes').mockImplementation((_getState, passedDispatch) => {
+      dynDispatch = passedDispatch;
+      return dDyn.promise as any;
+    });
+    const dispatchScope2 = vi.fn();
+    const pendingScope2 = pasteScopeOperation(scopePastePayload)(dispatchScope2, () => currentState, undefined);
+    await vi.waitFor(() => expect(dynDispatch).toBeDefined());
+    dispatchScope2.mockClear();
+    invalidateGraphLoadGeneration();
+    dynDispatch({ type: 'operations/lateScopeDynamicWrite' });
+    dDyn.resolve();
+    await pendingScope2;
+    expect(dispatchScope2.mock.calls.map(([a]) => a?.type)).toEqual(['pasteScopeOperation/fulfilled']);
   });
 });

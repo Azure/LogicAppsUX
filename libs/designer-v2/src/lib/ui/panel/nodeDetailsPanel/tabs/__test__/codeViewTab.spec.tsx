@@ -8,6 +8,7 @@ import * as serializer from '../../../../../core/actions/bjsworkflow/serializer'
 import * as updateNodeModule from '../../../../../core/actions/bjsworkflow/updateNodeFromCodeView';
 import * as designerOptionsSelectors from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import * as workflowSelectors from '../../../../../core/state/workflow/workflowSelectors';
+import * as compareSelectors from '../../../../../core/state/compare/compareSelectors';
 
 // Lightweight stand-ins for the designer-ui peek components so we can drive the container's
 // callbacks directly and assert on the props it passes down.
@@ -15,7 +16,11 @@ vi.mock('@microsoft/designer-ui', async (importOriginal) => {
   const original = (await importOriginal()) as Record<string, unknown>;
   return {
     ...original,
-    Peek: ({ input }: { input: string }) => <div data-testid="peek">{input}</div>,
+    Peek: ({ input, originalValue, showDiff }: { input: string; originalValue?: string; showDiff?: boolean }) => (
+      <div data-testid="peek" data-show-diff={String(Boolean(showDiff))} data-original-value={originalValue ?? ''}>
+        {input}
+      </div>
+    ),
     EditableCodeView: ({ value, onChange, onSave, onDiscard, isDirty, isSaving, errorMessage, labels }: any) => (
       <div data-testid="editable-code-view">
         <textarea data-testid="editor" value={value} onChange={(e) => onChange(e.target.value)} />
@@ -46,23 +51,34 @@ const mockUpdateNode = vi.mocked(updateNodeModule.updateNodeFromCodeView);
 
 const originalDefinition = { type: 'Compose', inputs: { value: 'original' } };
 
-const renderTab = (dispatchImpl?: (...args: any[]) => any) => {
+const renderTab = (dispatchImpl?: (...args: any[]) => any, state: any = {}, nodeId = 'Compose') => {
   const dispatch = vi.fn(dispatchImpl ?? (() => ({ unwrap: () => Promise.resolve() })));
+  const listeners = new Set<() => void>();
+  let currentState = state;
   const store = {
-    getState: () => ({}),
+    getState: () => currentState,
     dispatch,
-    subscribe: () => () => undefined,
+    subscribe: (fn: () => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
     replaceReducer: () => undefined,
   } as any;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const utils = render(
     <Provider store={store}>
       <QueryClientProvider client={queryClient}>
-        <CodeViewTab nodeId="Compose" {...({} as any)} />
+        <CodeViewTab nodeId={nodeId} {...({} as any)} />
       </QueryClientProvider>
     </Provider>
   );
-  return { dispatch, ...utils };
+  const setState = (next: any) => {
+    currentState = next;
+    for (const fn of listeners) {
+      fn();
+    }
+  };
+  return { dispatch, setState, ...utils };
 };
 
 describe('CodeViewTab', () => {
@@ -73,6 +89,9 @@ describe('CodeViewTab', () => {
     vi.spyOn(designerOptionsSelectors, 'useReadOnly').mockReturnValue(false);
     vi.spyOn(designerOptionsSelectors, 'useEditableCodeViewEnabled').mockReturnValue(true);
     vi.spyOn(workflowSelectors, 'useActionMetadata').mockReturnValue({ inputs: {} } as any);
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(false);
+    vi.spyOn(compareSelectors, 'useCompareLabels').mockReturnValue({ beforeLabel: 'Production', afterLabel: 'Draft' });
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue(undefined);
     mockUpdateNode.mockReturnValue({ type: 'mock/updateNodeFromCodeView' } as any);
   });
 
@@ -136,5 +155,96 @@ describe('CodeViewTab', () => {
     fireEvent.change(editor, { target: { value: '{ broken' } });
     fireEvent.click(screen.getByTestId('save'));
     expect(mockUpdateNode).not.toHaveBeenCalled();
+  });
+
+  test('renders unified Peek diff banners for modified, added, removed, and unchanged nodes with custom labels', async () => {
+    const before = { type: 'Compose', inputs: { amount: 100 } };
+    const after = { type: 'Compose', inputs: { amount: 250 } };
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useCompareLabels').mockReturnValue({ beforeLabel: 'v1.0', afterLabel: 'v2.0' });
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({ nodeId: 'Compose', status: 'modified', before, after });
+
+    renderTab();
+    expect(screen.getByText('Modified in v2.0')).toBeInTheDocument();
+    expect(screen.getByText('- v1.0')).toBeInTheDocument();
+    expect(screen.getByText('+ v2.0')).toBeInTheDocument();
+    expect(screen.getByTestId('peek')).toHaveAttribute('data-original-value', JSON.stringify(before, null, 2));
+    expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(after, null, 2));
+    expect(screen.queryByTestId('editable-code-view')).not.toBeInTheDocument();
+
+    cleanup();
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({ nodeId: 'Compose', status: 'added', after });
+    renderTab();
+    expect(screen.getByText('Added in v2.0')).toBeInTheDocument();
+    expect(screen.getByTestId('peek')).toHaveAttribute('data-original-value', '');
+
+    cleanup();
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({ nodeId: 'Compose', status: 'removed', before });
+    renderTab();
+    expect(screen.getByText('Removed from v2.0')).toBeInTheDocument();
+    expect(screen.getByTestId('peek').textContent).toBe('');
+
+    cleanup();
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'unchanged',
+      before: originalDefinition,
+      after: originalDefinition,
+    });
+    renderTab();
+    await waitFor(() => expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(originalDefinition, null, 2)));
+    expect(screen.queryByTestId('msla-code-view-compare-diff')).not.toBeInTheDocument();
+  });
+
+  test('reads clean Draft originalDefinition for modified scopes to exclude ghost children and refetches on diffRevision', async () => {
+    const beforeScope = {
+      type: 'Scope',
+      actions: { Kept: { type: 'Compose', inputs: 'same' }, Deleted_Child: { type: 'Compose', inputs: 'prod-only' } },
+      runAfter: {},
+    };
+    const cleanAfterScope = { type: 'Scope', actions: { Kept: { type: 'Compose', inputs: 'same' } }, runAfter: {} };
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'My_Scope',
+      status: 'modified',
+      before: { type: 'Scope', runAfter: {} },
+      after: { type: 'Scope', runAfter: {} },
+    });
+
+    renderTab(
+      undefined,
+      {
+        compare: {
+          baselineWorkflow: { definition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { My_Scope: beforeScope } } },
+        },
+        workflow: {
+          originalDefinition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { My_Scope: cleanAfterScope } },
+        },
+      },
+      'My_Scope'
+    );
+
+    const peek = screen.getByTestId('peek');
+    expect(peek).toHaveAttribute('data-original-value', JSON.stringify(beforeScope, null, 2));
+    expect(peek.textContent).toBe(JSON.stringify(cleanAfterScope, null, 2));
+    expect(peek.textContent).not.toContain('Deleted_Child');
+    expect(mockSerialize).not.toHaveBeenCalled();
+
+    // When originalDefinition is absent, falls back to serializeOperation and refetches on diffRevision increment
+    cleanup();
+    const afterV1 = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v2' } }, runAfter: {} };
+    const afterV2 = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v3' } }, runAfter: {} };
+    mockSerialize.mockResolvedValueOnce(afterV1 as any).mockResolvedValueOnce(afterV2 as any);
+    const initialState = {
+      compare: {
+        diffRevision: 1,
+        baselineWorkflow: { definition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { Compose: beforeScope } } },
+      },
+      workflow: { changeCount: 1 },
+    };
+    const { setState } = renderTab(undefined, initialState, 'Compose');
+    await waitFor(() => expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(afterV1, null, 2)));
+    setState({ ...initialState, compare: { ...initialState.compare, diffRevision: 2 } });
+    await waitFor(() => expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(afterV2, null, 2)));
   });
 });
