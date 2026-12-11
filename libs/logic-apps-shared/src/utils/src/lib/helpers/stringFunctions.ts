@@ -23,7 +23,7 @@ export const wrapTokenValue = (s: string) => `@{${s}}`;
 export const wrapStringInQuotes = (s: string) => `"${s}"`;
 
 export const unwrapQuotesFromString = (s: string) => {
-  if (s.startsWith('"') && s.endsWith('"')) {
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
     return s.slice(1, -1);
   }
   return s;

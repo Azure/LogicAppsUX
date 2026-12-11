@@ -1,4 +1,12 @@
-import { escapeString, idDisplayCase, labelCase, canStringBeConverted, unescapeString, toPascalCase } from '../stringFunctions';
+import {
+  escapeString,
+  idDisplayCase,
+  labelCase,
+  canStringBeConverted,
+  unescapeString,
+  toPascalCase,
+  unwrapQuotesFromString,
+} from '../stringFunctions';
 import { describe, it, expect } from 'vitest';
 describe('label_case', () => {
   it('should replace _ with spaces', () => {
@@ -25,6 +33,22 @@ describe('idDisplayCase', () => {
 
   it('should handle a string with only an ID tag', () => {
     expect(idDisplayCase('-#Scope')).toEqual('');
+  });
+});
+
+describe('unwrapQuotesFromString', () => {
+  const cases = [
+    { input: '"', expected: '"' },
+    { input: '""', expected: '' },
+    { input: '"content"', expected: 'content' },
+    { input: '', expected: '' },
+    { input: 'content', expected: 'content' },
+    { input: '"content', expected: '"content' },
+    { input: 'content"', expected: 'content"' },
+  ];
+
+  it.each(cases)('returns $expected for $input', ({ input, expected }) => {
+    expect(unwrapQuotesFromString(input)).toBe(expected);
   });
 });
 
