@@ -171,6 +171,7 @@ async function main(): Promise<void> {
       click: async (point: { x: number; y: number }) => {
         clicks.push(point);
       },
+      assertForegroundAuthority: async () => undefined,
       capture: async (kind: 'initialize' | 'overwrite') => {
         captures.push(kind);
       },
@@ -190,6 +191,28 @@ async function main(): Promise<void> {
     );
     assert.deepStrictEqual(captures, ['initialize', 'overwrite']);
     assert.strictEqual(foregroundFallbackCalls, 0, 'Foreground success must not reveal Notification Center');
+    const rejectedAuthorityClicks: Array<{ x: number; y: number }> = [];
+    await assert.rejects(
+      confirmRegenerationPromptSequence({
+        ...sequenceOptions,
+        clock: fakeClock(),
+        phase: regenerationDeadline('foreground-authority-rejected', 0),
+        read: async () => ({
+          ready: true,
+          timeOrigin: 1,
+          containers: rejectedAuthorityClicks.length === 0 ? [prompt] : [overwrite],
+        }),
+        assertBeforeOverwrite: () => undefined,
+        click: async (point) => {
+          rejectedAuthorityClicks.push(point);
+        },
+        assertForegroundAuthority: async () => {
+          throw new Error('physical authority unavailable');
+        },
+      }),
+      /physical authority unavailable/
+    );
+    assert.deepStrictEqual(rejectedAuthorityClicks, [], 'No foreground input may occur when physical authority cannot be re-proven');
     checks++;
 
     const delayedForegroundClock = fakeClock();

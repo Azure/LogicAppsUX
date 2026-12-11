@@ -398,7 +398,8 @@ export type RegenerationWorkbenchSampler = (
   pinnedPaths?: readonly PhysicalPathIdentity[]
 ) => Promise<{ before: RegularWorkbenchOwnershipState; raw: RawWorkbenchState; owner: RegularWorkbenchOwnershipState }>;
 
-class PhysicalWorkspaceUnavailable extends Error {}
+export class PhysicalWorkspaceUnavailable extends Error {}
+export class PhysicalWorkspaceMismatch extends Error {}
 export class RegenerationContextGenerationChanged extends Error {}
 
 /** The model and DOM are read in one renderer task; the result is still a discrete sample. */
@@ -444,7 +445,10 @@ export const samplePhysicalRegenerationWorkbench: RegenerationWorkbenchSampler =
         timer = setTimeout(() => reject(new PhysicalWorkspaceUnavailable()), remaining);
       }),
     ]);
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === 'physical workspace mismatch') {
+      throw new PhysicalWorkspaceMismatch();
+    }
     throw new PhysicalWorkspaceUnavailable();
   } finally {
     clearTimeout(timer);
@@ -801,6 +805,9 @@ export async function inspectRegenerationNotificationCenter(options: {
     try {
       state = await sample(bounded, options.expectation, options.deadline, options.pinnedPaths);
     } catch (error) {
+      if (error instanceof PhysicalWorkspaceUnavailable) {
+        throw new NotificationCenterInspectionUnavailable('identity-unavailable');
+      }
       if (
         !(error instanceof RegenerationContextGenerationChanged) ||
         !options.targetActivation ||

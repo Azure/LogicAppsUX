@@ -469,6 +469,7 @@ export async function confirmRegenerationPromptSequence(options: {
   click: (point: { x: number; y: number }) => Promise<void>;
   revealBlocked?: () => Promise<void>;
   activateRetained?: (expectedTimeOrigin: number) => Promise<boolean>;
+  assertForegroundAuthority?: () => Promise<void>;
   clock?: { now: () => number; poll: (remainingMs: number) => Promise<void> };
 }): Promise<{ initializationYesCount: number; overwriteYesCount: number }> {
   const clock = options.clock ?? {
@@ -514,6 +515,7 @@ export async function confirmRegenerationPromptSequence(options: {
     );
     options.assertBeforeOverwrite();
     assert.ok(initial.selection.point);
+    await options.assertForegroundAuthority?.();
     await options.click(initial.selection.point);
     budget();
     timeOrigin = initial.observation.timeOrigin;
@@ -537,6 +539,7 @@ export async function confirmRegenerationPromptSequence(options: {
       const actual = selectRegenerationOverwriteYes(current.containers);
       assert.ok(actual.point, 'The same real overwrite modal must remain enabled immediately before Yes');
       options.assertBeforeOverwrite();
+      await options.assertForegroundAuthority?.();
       await options.click(actual.point);
       budget();
       return { initializationYesCount, overwriteYesCount: 1 };

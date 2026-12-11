@@ -1083,6 +1083,17 @@ export async function runWorkspaceArtifactRegeneration(
                 revealWorkbenchPromptOption(bounded, `Detected an Azure Logic App project "${appDir}"`, ['Yes'], phase.deadline).then(
                   () => undefined
                 ),
+              assertForegroundAuthority: () =>
+                assertRegenerationWorkbenchContinuity({
+                  cdp,
+                  evaluator: bounded,
+                  expectation,
+                  expectedTargetId,
+                  expectedContextGeneration,
+                  expectedTimeOrigin: admittedTimeOrigin,
+                  admittedDocument,
+                  pinnedPaths,
+                }),
               activateRetained: async (expectedTimeOrigin) => {
                 remainingRegenerationBudget(phase);
                 try {

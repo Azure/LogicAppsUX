@@ -23,6 +23,9 @@ import {
   isValidNotificationCenterInspection,
   notificationCenterAffordanceScript,
   notificationCenterScrollStateScript,
+  NotificationCenterInspectionUnavailable,
+  PhysicalWorkspaceMismatch,
+  PhysicalWorkspaceUnavailable,
   regenerationForegroundPromptDomScript,
   retainedNotificationRevealScript,
   regenerationPromptObservationForLog,
@@ -1063,6 +1066,68 @@ async function testSafeDetectorAndInput(root: string, invocation: string, identi
     openedByDiagnostic: true,
   });
   assert.strictEqual(isValidNotificationCenterInspection(inspection), true);
+  const unavailableInspection = await inspectRegenerationNotificationCenter({
+    cdp: inspectionCdp,
+    input: new RegenerationInputTracker(),
+    expectation: { workspaceFilePath: path.join(root, 'unit.code-workspace'), rootPaths: [appDir] },
+    appDir,
+    deadline: Date.now() + 5000,
+    expectedTargetId: 'owned-target',
+    expectedTimeOrigin: 42,
+    expectedContextGeneration: 1,
+    admittedDocument: { targetId: 'owned-target', invalidated: false, dispose: () => undefined },
+    sampler: async () => {
+      throw new PhysicalWorkspaceUnavailable();
+    },
+  });
+  assert.deepStrictEqual(unavailableInspection, {
+    availability: 'unavailable',
+    target: 'unknown',
+    reason: 'identity-unavailable',
+    retainedCount: 0,
+    targetInitializationCount: 0,
+    otherProjectCount: 0,
+    sampleCount: 0,
+    scrollCount: 0,
+    truncated: false,
+    bottomVerified: false,
+    openedByDiagnostic: false,
+  });
+  await assert.rejects(
+    activateRetainedRegenerationInitialization({
+      cdp: inspectionCdp,
+      input: new RegenerationInputTracker(),
+      expectation: { workspaceFilePath: path.join(root, 'unit.code-workspace'), rootPaths: [appDir] },
+      appDir,
+      deadline: Date.now() + 5000,
+      expectedTargetId: 'owned-target',
+      expectedTimeOrigin: 42,
+      expectedContextGeneration: 1,
+      admittedDocument: { targetId: 'owned-target', invalidated: false, dispose: () => undefined },
+      sampler: async () => {
+        throw new PhysicalWorkspaceUnavailable();
+      },
+      capture: async () => undefined,
+    }),
+    (error: unknown) => error instanceof NotificationCenterInspectionUnavailable && error.reason === 'identity-unavailable'
+  );
+  await assert.rejects(
+    inspectRegenerationNotificationCenter({
+      cdp: inspectionCdp,
+      input: new RegenerationInputTracker(),
+      expectation: { workspaceFilePath: path.join(root, 'unit.code-workspace'), rootPaths: [appDir] },
+      appDir,
+      deadline: Date.now() + 5000,
+      expectedTargetId: 'owned-target',
+      expectedTimeOrigin: 42,
+      expectedContextGeneration: 1,
+      admittedDocument: { targetId: 'owned-target', invalidated: false, dispose: () => undefined },
+      sampler: async () => {
+        throw new PhysicalWorkspaceMismatch();
+      },
+    }),
+    PhysicalWorkspaceMismatch
+  );
   assert.strictEqual(
     isValidNotificationCenterInspection({ ...inspection, sampleCount: 0 }),
     false,
