@@ -75,7 +75,7 @@ suite('Stateless variables lifecycle', () => {
           label: 'stateless-variables',
           appType: 'standard',
           wfType: 'Stateless',
-          radioLabel: 'Logic app (Standard)',
+          radioLabel: 'Codeless',
           wsName: uniqueName('clistatelessws'),
           appName: uniqueName('clistatelessapp'),
           wfName: uniqueName('clistatelesswf'),

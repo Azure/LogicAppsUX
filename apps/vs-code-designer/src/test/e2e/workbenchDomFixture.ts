@@ -26,6 +26,7 @@ export function workbenchDomFixture(html: string) {
   window.HTMLElement.prototype.getClientRects = function () {
     return hidden(this) ? [] : [this.getBoundingClientRect()];
   };
+  window.HTMLElement.prototype.scrollIntoView = () => {};
   const hit = (x: number, y: number) =>
     [...document.querySelectorAll('[data-box]')].reverse().find((element: any) => {
       const rect = element.getBoundingClientRect();
@@ -41,7 +42,10 @@ export function workbenchDomFixture(html: string) {
       sent.push({ method, params });
       if (method === 'Input.dispatchMouseEvent') {
         const element = hit(Number(params.x), Number(params.y));
-        if (element && params.type !== 'mouseMoved') {
+        if (element && params.type === 'mouseMoved') {
+          element.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+          element.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+        } else if (element) {
           const type = params.type === 'mousePressed' ? 'mousedown' : 'mouseup';
           const button = params.button === 'right' ? 2 : 0;
           element.dispatchEvent(new window.MouseEvent(type, { bubbles: true, button, buttons: params.buttons }));

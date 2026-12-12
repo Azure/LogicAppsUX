@@ -1,11 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
-import * as binaries from '../app/utils/binaries';
+import { validateAndInstallBinaries } from '../app/commands/binaries/validateAndInstallBinaries';
+import { parameterizeAllConnections } from '../app/commands/parameterizeConnections';
+import { registerCommands } from '../app/commands/registerCommands';
+import { runProjectConsistencyCheck } from '../app/commands/runProjectConsistencyCheck';
 import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsistency';
 import { ensureVSCodeFiles } from '../app/projectConsistency/vscodeConsistency';
+import * as binaries from '../app/utils/binaries';
+import { registerDataMapperV3 } from '../app/utils/mapper';
 import { isDevContainerWorkspace } from '../app/utils/devContainerUtils';
+import { initializeCustomExtensionContext, updateLogicAppsContext } from '../app/utils/extension';
+import { enableLocalManagedIdentityAuth } from '../app/utils/managedIdentity';
+import { shouldRequireStrictDependencyValidation } from '../app/utils/strictDependencyValidation';
 import {
   getWorkspaceSetting,
+  isManagedIdentityAuthEnabled,
   isProjectConsistencyCheckEnabled,
   shouldParameterizeConnections,
   shouldValidateAndInstallRuntimeDependencies,
@@ -13,13 +22,10 @@ import {
 } from '../app/utils/vsCodeConfig/settings';
 import { autoStartDesignTimeSetting, extensionCommand } from '../constants';
 import { ext } from '../extensionVariables';
-import { activate } from '../main';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { validateAndInstallBinaries } from '../app/commands/binaries/validateAndInstallBinaries';
 import { ensureWorkspace } from '../app/commands/ensureWorkspace';
-import { parameterizeAllConnections } from '../app/commands/parameterizeConnections';
 import { registerFuncHostTaskEvents } from '../app/utils/funcCoreTools/funcHostTask';
 import { getGlobalSetting } from '../app/utils/vsCodeConfig/settings';
 import {
@@ -29,10 +35,12 @@ import {
   readBootstrapAttestation,
 } from '../test/e2e/workspaceMultiRootBootstrap';
 import { multiRootRegularLaunch, observeFuncRuntime, assertFuncRuntimeResolution } from '../test/e2e/workspaceMultiRootLaunch';
+import { activate, deactivate } from '../main';
+import { registerEvent } from '@microsoft/vscode-azext-utils';
 
 const mocks = vi.hoisted(() => ({
   callWithTelemetryAndErrorHandling: vi.fn(),
-  codefulProjectsExist: vi.fn(),
+  hasCodefulWorkflowSetting: vi.fn(),
   createAzureSubscriptionProvider: vi.fn(),
   createAzExtOutputChannel: vi.fn(),
   downloadExtensionBundle: vi.fn(),
@@ -46,9 +54,9 @@ const mocks = vi.hoisted(() => ({
   registerEvent: vi.fn(),
   registerFuncHostTaskEvents: vi.fn(),
   runProjectConsistencyCheck: vi.fn(),
-  scheduleStartAllDesignTimeApis: vi.fn(),
   setDebugActivationReady: vi.fn(),
   startDesignTimeApi: vi.fn(),
+  startLogicAppsLanguageClient: vi.fn(),
 }));
 
 // This control needs real IO only for its unit-owned binary fixture; all
@@ -93,6 +101,14 @@ vi.mock('../app/utils/devContainerUtils', () => ({
   isDevContainerWorkspace: vi.fn(),
 }));
 
+vi.mock('../app/utils/mapper', () => ({
+  registerDataMapperV3: vi.fn(),
+}));
+
+vi.mock('../app/utils/legacyDataMapperMigration', () => ({
+  migrateLegacyDataMapperProjects: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock('../app/utils/vsCodeConfig/settings', () => ({
   getGlobalSetting: vi.fn(),
   getWorkspaceSetting: vi.fn(),
@@ -128,7 +144,7 @@ vi.mock('../app/commands/runProjectConsistencyCheck', () => ({
 }));
 
 vi.mock('../app/languageServer/languageClient', () => ({
-  startLogicAppsLanguageClient: vi.fn(),
+  startLogicAppsLanguageClient: mocks.startLogicAppsLanguageClient,
 }));
 
 vi.mock('../app/projectConsistency/projectFilesConsistency', () => ({
@@ -161,7 +177,6 @@ vi.mock('../app/utils/cloudToLocalUtils', () => ({
 }));
 
 vi.mock('../app/utils/codeless/startDesignTimeApi', () => ({
-  scheduleStartAllDesignTimeApis: mocks.scheduleStartAllDesignTimeApis,
   startDesignTimeApi: mocks.startDesignTimeApi,
   stopAllDesignTimeApis: vi.fn(),
 }));
@@ -171,7 +186,7 @@ vi.mock('../app/utils/codeless/urihandler', () => ({
 }));
 
 vi.mock('../app/utils/codeful', () => ({
-  codefulProjectsExist: mocks.codefulProjectsExist,
+  hasCodefulWorkflowSetting: mocks.hasCodefulWorkflowSetting,
 }));
 
 vi.mock('../app/utils/debug', () => ({
@@ -294,21 +309,24 @@ describe('activate design-time startup', () => {
       appendLog: vi.fn(),
       dispose: vi.fn(),
     });
+    mocks.createAzureSubscriptionProvider.mockResolvedValue({});
     mocks.downloadExtensionBundle.mockResolvedValue(undefined);
     mocks.getAzureResourcesExtensionApi.mockResolvedValue({});
     mocks.getResourceGroupsApi.mockResolvedValue({
       appResourceTree: {
-        _rootTreeItem: {},
+        _rootTreeItem: { dispose: vi.fn() },
       },
       registerApplicationResourceResolver: vi.fn(),
     });
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
     mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(false);
     mocks.isManagedIdentityAuthNotificationSuppressed.mockReturnValue(true);
-    mocks.codefulProjectsExist.mockResolvedValue(false);
+    mocks.hasCodefulWorkflowSetting.mockResolvedValue(false);
+    vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(false);
     mocks.startDesignTimeApi.mockResolvedValue(undefined);
     vi.mocked(isDevContainerWorkspace).mockResolvedValue(false);
     vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(false);
+    vi.mocked(isManagedIdentityAuthEnabled).mockReturnValue(true);
     vi.mocked(shouldParameterizeConnections).mockReturnValue(false);
     vi.mocked(isProjectConsistencyCheckEnabled).mockReturnValue(true);
     vi.mocked(getWorkspaceSetting).mockReturnValue(false);
@@ -410,6 +428,11 @@ describe('activate design-time startup', () => {
 
   it('keeps installed dependency paths during normal activation when runtime validation is enabled', async () => {
     vi.stubEnv('LA_E2E_CLI_MINIMAL_ACTIVATION', '0');
+    const projectPath = 'D:\\workspace\\app-one';
+    Object.assign(vscode.workspace, {
+      workspaceFolders: [{ uri: vscode.Uri.file(projectPath), name: 'app-one', index: 0 }],
+    });
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([projectPath]);
     vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
     try {
       await activate(createExtensionContext());
@@ -424,6 +447,64 @@ describe('activate design-time startup', () => {
     }
   });
 
+  it.each([
+    ['blank', [], [], false],
+    ['mapper-only', ['D:\\workspace\\DataMaps'], [], false],
+    ['mapper-only devcontainer', ['D:\\workspace\\DataMaps'], [], true],
+    ['workflow', ['D:\\workspace\\Orders'], ['D:\\workspace\\Orders'], false],
+    ['mixed', ['D:\\workspace\\Orders', 'D:\\workspace\\DataMaps'], ['D:\\workspace\\Orders'], false],
+  ] as const)('registers the embedded mapper and normal designer in a %s workspace', async (_kind, folders, roots, devContainer) => {
+    Object.assign(vscode.workspace, {
+      workspaceFolders: folders.map((folder, index) => ({ uri: vscode.Uri.file(folder), name: folder, index })),
+    });
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([...roots]);
+    vi.mocked(isDevContainerWorkspace).mockResolvedValue(devContainer);
+    vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
+    vi.mocked(shouldParameterizeConnections).mockReturnValue(true);
+    vi.mocked(isManagedIdentityAuthEnabled).mockReturnValue(false);
+    mocks.isManagedIdentityAuthNotificationSuppressed.mockReturnValue(false);
+    vi.mocked(getWorkspaceSetting).mockReturnValue(true);
+    vi.mocked(vscode.window.showInformationMessage).mockResolvedValue('Enable');
+    const context = createExtensionContext();
+
+    await activate(context);
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(registerDataMapperV3).toHaveBeenCalledExactlyOnceWith(context);
+    expect(registerCommands).toHaveBeenCalledOnce();
+    expect(vscode.debug.registerDebugConfigurationProvider).toHaveBeenCalledWith('logicapp', expect.anything());
+    expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
+    expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();
+    if (roots.length === 0) {
+      expect(mocks.downloadExtensionBundle).not.toHaveBeenCalled();
+      expect(validateAndInstallBinaries).not.toHaveBeenCalled();
+      expect(shouldValidateAndInstallRuntimeDependencies).not.toHaveBeenCalled();
+      expect(updateGlobalSetting).not.toHaveBeenCalled();
+      expect(enableLocalManagedIdentityAuth).not.toHaveBeenCalled();
+      expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+      expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+      expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
+      expect(parameterizeAllConnections).not.toHaveBeenCalled();
+      expect(ensureProjectFiles).not.toHaveBeenCalled();
+      expect(ensureVSCodeFiles).not.toHaveBeenCalled();
+      expect(runProjectConsistencyCheck).not.toHaveBeenCalled();
+      const events = mocks.callWithTelemetryAndErrorHandling.mock.calls.map(([event]) => event);
+      expect(events).not.toContain('activate.enableLocalManagedIdentityAuth');
+      expect(events).not.toContain('activate.startDesignTime');
+      expect(events).not.toContain('activate.parameterizeAllConnections');
+      expect(events).not.toContain('activate.ensureVSCodeFiles');
+    } else {
+      expect(mocks.downloadExtensionBundle).toHaveBeenCalledOnce();
+      expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
+      expect(enableLocalManagedIdentityAuth).toHaveBeenCalledOnce();
+      expect(parameterizeAllConnections).toHaveBeenCalledOnce();
+      expect(ensureProjectFiles).toHaveBeenCalledExactlyOnceWith(expect.anything(), roots[0]);
+      expect(ensureVSCodeFiles).toHaveBeenCalledExactlyOnceWith(expect.anything(), [...roots]);
+      expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), roots[0]);
+    }
+  });
+
   it('awaits asynchronous subscription provider creation and assigns the resolved provider', async () => {
     const provider = { isSignedIn: vi.fn() };
     let resolveProvider!: (value: typeof provider) => void;
@@ -432,7 +513,6 @@ describe('activate design-time startup', () => {
         resolveProvider = resolve;
       })
     );
-    ext.subscriptionProvider = undefined as any;
     let activationCompleted = false;
 
     const activation = activate(createExtensionContext()).then(() => {
@@ -464,6 +544,7 @@ describe('activate design-time startup', () => {
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
 
     await activate(createExtensionContext());
+    await flushPromises();
 
     expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
       'Always start the background design-time process at launch? The workflow designer will open faster.',
@@ -478,12 +559,219 @@ describe('activate design-time startup', () => {
     await Promise.all(backgroundOperations);
   });
 
+  it('keeps commands available and picks up new projects while runtime dependencies are still installing', async () => {
+    let finishValidation!: () => void;
+    vi.mocked(validateAndInstallBinaries).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishValidation = resolve;
+      })
+    );
+    vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    mocks.hasCodefulWorkflowSetting.mockImplementation(async (projectPath) => projectPath.endsWith('codeful-app'));
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+    let activated = false;
+    const activation = activate(createExtensionContext()).then(() => {
+      activated = true;
+    });
+
+    try {
+      await flushPromises();
+      expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
+      expect(activated).toBe(true);
+      expect(registerDataMapperV3).toHaveBeenCalledOnce();
+      expect(registerCommands).toHaveBeenCalledOnce();
+      expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
+      expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();
+      expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
+      expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+
+      mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one', 'D:\\workspace\\codeful-app']);
+      await vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!();
+      expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
+      expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+    } finally {
+      finishValidation();
+      await activation;
+      await flushPromises();
+      await Promise.all(backgroundOperations);
+    }
+    expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.anything(), 'D:\\workspace\\codeful-app');
+    expect(mocks.startLogicAppsLanguageClient).toHaveBeenCalledOnce();
+  });
+
+  it('does not start deferred runtimes after deactivation', async () => {
+    let finishValidation!: () => void;
+    vi.mocked(validateAndInstallBinaries).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishValidation = resolve;
+      })
+    );
+    vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    mocks.hasCodefulWorkflowSetting.mockResolvedValue(true);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+    expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
+    await deactivate();
+    finishValidation();
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
+    expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+  });
+
+  it('keeps cancellation scoped to its activation when an older context is disposed', async () => {
+    const previousContext = createExtensionContext();
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
+    await activate(previousContext);
+
+    let finishValidation!: () => void;
+    vi.mocked(validateAndInstallBinaries).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishValidation = resolve;
+      })
+    );
+    vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    mocks.hasCodefulWorkflowSetting.mockResolvedValue(true);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+    await activate(createExtensionContext());
+    await flushPromises();
+
+    for (const subscription of previousContext.subscriptions) {
+      subscription.dispose();
+    }
+    finishValidation();
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledOnce();
+    expect(mocks.startLogicAppsLanguageClient).toHaveBeenCalledOnce();
+  });
+
+  it('still awaits extension-bundle installation in strict validation mode', async () => {
+    let finishDownload!: () => void;
+    mocks.downloadExtensionBundle.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishDownload = resolve;
+      })
+    );
+    vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(true);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    let activated = false;
+    const activation = activate(createExtensionContext()).then(() => {
+      activated = true;
+    });
+
+    try {
+      await flushPromises();
+      expect(mocks.downloadExtensionBundle).toHaveBeenCalledOnce();
+      expect(activated).toBe(false);
+      expect(mocks.getResourceGroupsApi).not.toHaveBeenCalled();
+    } finally {
+      finishDownload();
+      await activation;
+      await flushPromises();
+      await Promise.all(backgroundOperations);
+    }
+    expect(activated).toBe(true);
+  });
+
+  it.each(['project marker', 'workspace folders'])('starts onboarding once after a %s change adds the first Logic App', async (event) => {
+    const context = createExtensionContext();
+    await activate(context);
+    expect(mocks.downloadExtensionBundle).not.toHaveBeenCalled();
+
+    const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1];
+    const onFoldersChanged = vi.mocked(registerEvent).mock.calls[0][2];
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\new-app']);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+
+    const notifyFirst = event === 'project marker' ? () => onProjectMarkerChange!() : () => onFoldersChanged(createActionContext());
+    await Promise.all([notifyFirst(), notifyFirst()]);
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.downloadExtensionBundle).toHaveBeenCalledOnce();
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.any(Object), 'D:\\workspace\\new-app');
+  });
+
+  it.each([false, true])('starts only newly added projects on overlapping refreshes (dev container: %s)', async (devContainer) => {
+    const existingProject = 'D:\\workspace\\existing-app';
+    const newProject = 'D:\\workspace\\codeful-app';
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject]);
+    mocks.hasCodefulWorkflowSetting.mockImplementation(async (projectPath) => projectPath === newProject);
+    vi.mocked(isDevContainerWorkspace).mockResolvedValue(devContainer);
+    vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
+    vi.mocked(getWorkspaceSetting).mockReturnValue(!devContainer);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), existingProject);
+    expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject, newProject, newProject]);
+    const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!;
+    const onFoldersChanged = vi.mocked(registerEvent).mock.calls[0][2];
+    await Promise.all([onProjectMarkerChange(), onFoldersChanged(createActionContext())]);
+    await onProjectMarkerChange();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.downloadExtensionBundle).toHaveBeenCalledOnce();
+    expect(validateAndInstallBinaries).toHaveBeenCalledTimes(devContainer ? 0 : 1);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
+    expect(mocks.startDesignTimeApi).toHaveBeenLastCalledWith(expect.anything(), newProject);
+    expect(mocks.startLogicAppsLanguageClient).toHaveBeenCalledOnce();
+    expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+    expect(updateLogicAppsContext).toHaveBeenCalledTimes(4);
+    expect(runProjectConsistencyCheck).toHaveBeenCalledOnce();
+  });
+
+  it('shares one pending auto-start prompt with projects discovered by later refreshes', async () => {
+    const initialProject = 'D:\\workspace\\initial-app';
+    const addedProject = 'D:\\workspace\\added-app';
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([initialProject]);
+    let acceptPrompt!: () => void;
+    vi.mocked(vscode.window.showWarningMessage).mockImplementation((_message, ...items) => {
+      const confirm = items.find((item): item is vscode.MessageItem => 'title' in item);
+      return new Promise((resolve) => {
+        acceptPrompt = () => resolve(confirm);
+      });
+    });
+
+    await activate(createExtensionContext());
+    await flushPromises();
+
+    const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!;
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([initialProject, addedProject]);
+    await onProjectMarkerChange();
+    expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce();
+    expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
+
+    acceptPrompt();
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(updateGlobalSetting).toHaveBeenCalledWith(autoStartDesignTimeSetting, true);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.anything(), initialProject);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.anything(), addedProject);
+  });
+
   it('resolves debug activation readiness after Func task tracking is registered', async () => {
     let debugActivationReady: Promise<void> | undefined;
     mocks.setDebugActivationReady.mockImplementation((promise: Promise<void>) => {
       debugActivationReady = promise;
     });
 
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
     await activate(createExtensionContext());
 
     expect(mocks.registerFuncHostTaskEvents).toHaveBeenCalledOnce();
@@ -496,12 +784,13 @@ describe('activate design-time startup', () => {
     mocks.setDebugActivationReady.mockImplementation((promise: Promise<void>) => {
       debugActivationReady = promise;
     });
+    vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(true);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
     vi.mocked(updateGlobalSetting).mockRejectedValueOnce(new Error('dependency setup failed'));
 
     await expect(activate(createExtensionContext())).rejects.toThrow('dependency setup failed');
     expect(debugActivationReady).toBeDefined();
     await expect(debugActivationReady!).rejects.toThrow('Logic Apps debug prerequisites failed to initialize.');
-    expect(mocks.registerFuncHostTaskEvents).not.toHaveBeenCalled();
   });
 
   it('skips startup project consistency checks when the setting is disabled', async () => {
@@ -599,6 +888,10 @@ describe('activate design-time startup', () => {
         cleanupVerified: true,
       });
       const launch = multiRootRegularLaunch(admitted, process.env, path.join(root, 'profile'));
+      Object.assign(vscode.workspace, {
+        workspaceFolders: [{ uri: vscode.Uri.file(root), name: 'multi-root', index: 0 }],
+      });
+      mocks.getWorkspaceLogicAppRoots.mockResolvedValue([root]);
       for (const [key, value] of Object.entries(launch.settings)) {
         configured.set(key.replace(/^azureLogicAppsStandard\./, ''), value);
       }

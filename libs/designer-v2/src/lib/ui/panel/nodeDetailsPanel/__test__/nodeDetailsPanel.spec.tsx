@@ -62,6 +62,7 @@ vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () =>
 }));
 vi.mock('../../../../core/state/designerView/designerViewSelectors', () => ({
   useIsA2AWorkflow: () => mocks.isA2A,
+  useIsStatelessWorkflow: () => false,
 }));
 vi.mock('../../../../core/state/designerView/designerViewSlice', () => ({
   setShowDeleteModalNodeId: (payload: string) => ({ type: 'setShowDeleteModalNodeId', payload }),

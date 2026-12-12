@@ -15,72 +15,48 @@ export function filterCreationCases(cases: WorkspaceCreationCase[], caseFilter: 
 
 export function getReviewBackCases(): WorkspaceCreationCase[] {
   return [
-    createWorkspaceCase('review-standard', 'standard', 'Logic app (Standard)', 'Stateful', 'clirvstd'),
-    createWorkspaceCase('review-custom-code', 'customCode', 'Logic app with custom code', 'Stateful', 'clirvcc'),
-    createWorkspaceCase('review-rules-engine', 'rulesEngine', 'Logic app with rules engine', 'Stateful', 'clirvre'),
+    createWorkspaceCase('review-standard', 'standard', 'Codeless', 'Stateful', 'clirvstd'),
+    createWorkspaceCase('review-custom-code', 'customCode', 'Custom Code', 'Stateful', 'clirvcc'),
+    createWorkspaceCase('review-rules-engine', 'rulesEngine', 'Rules Engine', 'Stateful', 'clirvre'),
   ];
 }
 
 export function getCoreCreationCases(): WorkspaceCreationCase[] {
   return [
-    createWorkspaceCase('standard-stateful', 'standard', 'Logic app (Standard)', 'Stateful', 'clistdsf'),
-    createWorkspaceCase('standard-stateless', 'standard', 'Logic app (Standard)', 'Stateless', 'clistdsl'),
-    createWorkspaceCase('custom-code-stateful', 'customCode', 'Logic app with custom code', 'Stateful', 'cliccsf'),
-    createWorkspaceCase('custom-code-stateless', 'customCode', 'Logic app with custom code', 'Stateless', 'cliccsl'),
-    createWorkspaceCase('rules-engine-stateful', 'rulesEngine', 'Logic app with rules engine', 'Stateful', 'cliresf'),
-    createWorkspaceCase('rules-engine-stateless', 'rulesEngine', 'Logic app with rules engine', 'Stateless', 'cliresl'),
+    createWorkspaceCase('standard-stateful', 'standard', 'Codeless', 'Stateful', 'clistdsf'),
+    createWorkspaceCase('standard-stateless', 'standard', 'Codeless', 'Stateless', 'clistdsl'),
+    createWorkspaceCase('custom-code-stateful', 'customCode', 'Custom Code', 'Stateful', 'cliccsf'),
+    createWorkspaceCase('custom-code-stateless', 'customCode', 'Custom Code', 'Stateless', 'cliccsl'),
+    createWorkspaceCase('rules-engine-stateful', 'rulesEngine', 'Rules Engine', 'Stateful', 'cliresf'),
+    createWorkspaceCase('rules-engine-stateless', 'rulesEngine', 'Rules Engine', 'Stateless', 'cliresl'),
   ];
 }
 
 export function getFixtureManifestCreationCases(): WorkspaceCreationCase[] {
   return [
-    createWorkspaceCase('standard-stateful', 'standard', 'Logic app (Standard)', 'Stateful', 'clifixstdsf'),
-    createWorkspaceCase('standard-stateless', 'standard', 'Logic app (Standard)', 'Stateless', 'clifixstdsl'),
-    createWorkspaceCase('custom-code-stateful', 'customCode', 'Logic app with custom code', 'Stateful', 'clifixccsf'),
-    createWorkspaceCase('rules-engine-stateful', 'rulesEngine', 'Logic app with rules engine', 'Stateful', 'clifixresf'),
+    createWorkspaceCase('standard-stateful', 'standard', 'Codeless', 'Stateful', 'clifixstdsf'),
+    createWorkspaceCase('standard-stateless', 'standard', 'Codeless', 'Stateless', 'clifixstdsl'),
+    createWorkspaceCase('custom-code-stateful', 'customCode', 'Custom Code', 'Stateful', 'clifixccsf'),
+    createWorkspaceCase('rules-engine-stateful', 'rulesEngine', 'Rules Engine', 'Stateful', 'clifixresf'),
   ];
 }
 
 export function getPreviewCreationCases(): WorkspaceCreationCase[] {
   return [
-    createWorkspaceCase('standard-autonomous-agent', 'standard', 'Logic app (Standard)', 'Autonomous agents (Preview)', 'clistdaa'),
-    createWorkspaceCase('standard-conversational-agent', 'standard', 'Logic app (Standard)', 'Conversational agents (Preview)', 'clistdca'),
-    createWorkspaceCase(
-      'custom-code-autonomous-agent',
-      'customCode',
-      'Logic app with custom code',
-      'Autonomous agents (Preview)',
-      'cliccaa'
-    ),
-    createWorkspaceCase(
-      'custom-code-conversational-agent',
-      'customCode',
-      'Logic app with custom code',
-      'Conversational agents (Preview)',
-      'cliccca'
-    ),
-    createWorkspaceCase(
-      'rules-engine-autonomous-agent',
-      'rulesEngine',
-      'Logic app with rules engine',
-      'Autonomous agents (Preview)',
-      'clireaa'
-    ),
-    createWorkspaceCase(
-      'rules-engine-conversational-agent',
-      'rulesEngine',
-      'Logic app with rules engine',
-      'Conversational agents (Preview)',
-      'clireca'
-    ),
+    createWorkspaceCase('standard-autonomous-agent', 'standard', 'Codeless', 'Autonomous agents (Preview)', 'clistdaa'),
+    createWorkspaceCase('standard-conversational-agent', 'standard', 'Codeless', 'Conversational agents (Preview)', 'clistdca'),
+    createWorkspaceCase('custom-code-autonomous-agent', 'customCode', 'Custom Code', 'Autonomous agents (Preview)', 'cliccaa'),
+    createWorkspaceCase('custom-code-conversational-agent', 'customCode', 'Custom Code', 'Conversational agents (Preview)', 'cliccca'),
+    createWorkspaceCase('rules-engine-autonomous-agent', 'rulesEngine', 'Rules Engine', 'Autonomous agents (Preview)', 'clireaa'),
+    createWorkspaceCase('rules-engine-conversational-agent', 'rulesEngine', 'Rules Engine', 'Conversational agents (Preview)', 'clireca'),
   ];
 }
 
 export function getCodefulCreationCases(): WorkspaceCreationCase[] {
-  const modern = createWorkspaceCase('codeful-modern-control', 'codeful', 'Logic app (codeful)', 'Stateful', 'clicodemodern');
+  const modern = createWorkspaceCase('codeful-modern-control', 'codeful', 'Codeful', 'Stateful', 'clicodemodern');
   modern.codefulControlVariant = 'modern-control';
 
-  const legacy = createWorkspaceCase('codeful-legacy-control', 'codeful', 'Logic app (codeful)', 'Stateful', 'clicodelegacy');
+  const legacy = createWorkspaceCase('codeful-legacy-control', 'codeful', 'Codeful', 'Stateful', 'clicodelegacy');
   legacy.codefulControlVariant = 'legacy-control';
 
   return [modern, legacy];

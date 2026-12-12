@@ -73,6 +73,33 @@ export async function enterFieldValue(cdp: CdpEvaluator, contextId: number, labe
     value,
     `Expected field "${getLabels(labels).join('/')}" to equal "${value}". State: ${JSON.stringify(result)}`
   );
+  await pressKey(cdp, 'Tab', 'Tab', 9);
+  await delay(50);
+  const blurPoint = await cdp.evaluate<Point | null>(
+    contextId,
+    withField(
+      labels,
+      `const other = visibleInputs.find((candidate) => candidate !== input && candidate.type === 'text');
+      const target = other || document.querySelector('h2');
+      const rect = target?.getBoundingClientRect();
+      return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;`
+    )
+  );
+  if (blurPoint) {
+    await clickPoint(cdp, blurPoint);
+    await delay(50);
+  }
+  await cdp.evaluate(
+    contextId,
+    withField(
+      labels,
+      `if (document.activeElement === input) {
+        input.blur();
+      }
+      return { ok: true, value: input.value };`
+    )
+  );
+  await delay(50);
 }
 
 export async function scrollFieldIntoView(cdp: CdpEvaluator, contextId: number, labels: FieldLabels): Promise<void> {
@@ -233,6 +260,16 @@ export async function assertDropdownHasOptions(
   labelText: string,
   expectedOptions: string[]
 ): Promise<void> {
+  const nativeOptions = await getNativeSelectOptions(cdp, contextId, labelText);
+  if (nativeOptions.length > 0) {
+    for (const expectedOption of expectedOptions) {
+      assert.ok(
+        nativeOptions.includes(expectedOption),
+        `Expected "${labelText}" select to include "${expectedOption}". Options: ${JSON.stringify(nativeOptions)}`
+      );
+    }
+    return;
+  }
   const focusResult = await getDropdownClickPoint(cdp, contextId, labelText);
   assert.strictEqual(focusResult.ok, true, focusResult.reason ?? `Failed to find "${labelText}" dropdown. Text: ${focusResult.text ?? ''}`);
   assert.ok(focusResult.point, `Failed to locate "${labelText}" dropdown click point.`);
@@ -310,6 +347,43 @@ export async function selectRadioOption(cdp: CdpEvaluator, contextId: number, la
   await waitForRadioOptionChecked(cdp, contextId, labelText);
 }
 
+export async function setCheckboxOption(cdp: CdpEvaluator, contextId: number, labelText: string, checked: boolean): Promise<void> {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const state = await cdp.evaluate<{ found: boolean; checked: boolean; point: Point | null; text: string }>(
+      contextId,
+      `(() => {
+        const expected = ${JSON.stringify(labelText)};
+        const normalize = (value) => (value || '').replace(/\\*/g, '').replace(/\\s+/g, ' ').trim();
+        const visible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
+        const inputs = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(visible);
+        const matches = inputs.filter((input) => normalize(input.getAttribute('aria-label')) === normalize(expected));
+        const input = matches.length === 1 ? matches[0] : null;
+        const target = input?.closest('label') || input;
+        if (target instanceof HTMLElement) {
+          target.scrollIntoView({ block: 'center', inline: 'center' });
+        }
+        const rect = target?.getBoundingClientRect();
+        const inViewport = !!rect && rect.width > 0 && rect.height > 0 &&
+          rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+        return {
+          found: !!input && matches.length === 1,
+          checked: !!input?.checked,
+          point: inViewport ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null,
+          text: document.body?.innerText || '',
+        };
+      })()`
+    );
+    assert.ok(state.found && state.point, `Expected one visible checkbox "${labelText}". Text: ${state.text}`);
+    if (state.checked === checked) {
+      return;
+    }
+    await clickPoint(cdp, state.point);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(`Checkbox "${labelText}" did not become ${checked ? 'checked' : 'unchecked'}`);
+}
+
 export async function selectDropdownOption(cdp: CdpEvaluator, contextId: number, labelText: string, optionText: string): Promise<void> {
   if (await isDropdownValueSelected(cdp, contextId, labelText, optionText)) {
     return;
@@ -324,6 +398,18 @@ export async function selectDropdownOption(cdp: CdpEvaluator, contextId: number,
   );
   assert.ok(focusResult.point, `Failed to locate "${labelText}" dropdown click point.`);
   await clickPoint(cdp, focusResult.point);
+  if (focusResult.nativeSelect) {
+    const nativeOptions = await getNativeSelectOptions(cdp, contextId, labelText);
+    const optionIndex = nativeOptions.indexOf(optionText);
+    assert.ok(optionIndex >= 0, `Expected "${labelText}" select to include "${optionText}". Options: ${JSON.stringify(nativeOptions)}`);
+    await pressKey(cdp, 'Home', 'Home', 36);
+    for (let index = 0; index < optionIndex; index++) {
+      await pressKey(cdp, 'ArrowDown', 'ArrowDown', 40);
+    }
+    await pressKey(cdp, 'Enter', undefined, 13);
+    await waitForDropdownValue(cdp, contextId, labelText, optionText);
+    return;
+  }
   await delay(500);
   if (!(await hasDropdownOptions(cdp, contextId))) {
     await dispatchDropdownClickFallback(cdp, contextId, labelText);
@@ -431,8 +517,13 @@ export async function isDropdownValueSelected(
         .sort((a, b) => normalize(a.textContent).length - normalize(b.textContent).length)[0];
       const dropdownId = label?.getAttribute('for');
       const field = label?.closest('[class*="fui-Field"]') || label?.parentElement;
-      const dropdown = (dropdownId ? document.getElementById(dropdownId) : null) || field?.querySelector('button[role="combobox"]');
-      const text = dropdown?.textContent || '';
+      const dropdown =
+        Array.from(document.querySelectorAll('select')).find(
+          (candidate) => normalize(candidate.getAttribute('aria-label')).toLowerCase() === ${JSON.stringify(labelText.toLowerCase())}
+        ) ||
+        (dropdownId ? document.getElementById(dropdownId) : null) ||
+        field?.querySelector('button[role="combobox"], select');
+      const text = dropdown instanceof HTMLSelectElement ? dropdown.selectedOptions[0]?.textContent || '' : dropdown?.textContent || '';
       return { selected: normalize(text).includes(${JSON.stringify(optionText)}) };
     })()`
   );
@@ -531,8 +622,10 @@ export async function getWizardButtonState(cdp: CdpEvaluator, contextId: number,
       const fieldValues = Array.from(document.querySelectorAll('input')).filter(isVisible).map((input) => {
         const label = input.id ? document.querySelector('label[for="' + CSS.escape(input.id) + '"]') : null;
         const field = input.closest('[class*="fui-Field"]') || input.parentElement;
+        const fieldLabel = field?.querySelector('label');
         return {
           label: label?.textContent || '',
+          fieldLabel: fieldLabel?.textContent || '',
           type: input instanceof HTMLInputElement ? input.type : '',
           value: input instanceof HTMLInputElement ? input.value : '',
           checked: input instanceof HTMLInputElement ? input.checked : undefined,
@@ -732,8 +825,8 @@ async function getDropdownClickPoint(
   cdp: CdpEvaluator,
   contextId: number,
   labelText: string
-): Promise<{ ok: boolean; reason?: string; text?: string; point?: Point }> {
-  return cdp.evaluate<{ ok: boolean; reason?: string; text?: string; point?: Point }>(
+): Promise<{ ok: boolean; reason?: string; text?: string; point?: Point; nativeSelect?: boolean }> {
+  return cdp.evaluate<{ ok: boolean; reason?: string; text?: string; point?: Point; nativeSelect?: boolean }>(
     contextId,
     `(() => {
       const normalize = (value) => (value || '').replace(/\\*/g, '').replace(/\\s+/g, ' ').trim();
@@ -750,8 +843,13 @@ async function getDropdownClickPoint(
       }
       const dropdownId = label?.getAttribute('for');
       const field = label?.closest('[class*="fui-Field"]') || label?.parentElement;
-      const dropdown = (dropdownId ? document.getElementById(dropdownId) : null) || field?.querySelector('button[role="combobox"]');
-      if (!(dropdown instanceof HTMLButtonElement)) {
+      const dropdown =
+        Array.from(document.querySelectorAll('select')).find(
+          (candidate) => normalize(candidate.getAttribute('aria-label')).toLowerCase() === ${JSON.stringify(labelText.toLowerCase())}
+        ) ||
+        (dropdownId ? document.getElementById(dropdownId) : null) ||
+        field?.querySelector('button[role="combobox"], select');
+      if (!(dropdown instanceof HTMLButtonElement) && !(dropdown instanceof HTMLSelectElement)) {
         return { ok: false, reason: 'Dropdown button not found', text: document.body?.innerText || '' };
       }
 
@@ -760,9 +858,23 @@ async function getDropdownClickPoint(
       const rect = dropdown.getBoundingClientRect();
       return {
         ok: true,
+        nativeSelect: dropdown instanceof HTMLSelectElement,
         text: document.body?.innerText || '',
         point: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
       };
+    })()`
+  );
+}
+
+async function getNativeSelectOptions(cdp: CdpEvaluator, contextId: number, labelText: string): Promise<string[]> {
+  return cdp.evaluate<string[]>(
+    contextId,
+    `(() => {
+      const normalize = (value) => (value || '').replace(/\\*/g, '').replace(/\\s+/g, ' ').trim();
+      const select = Array.from(document.querySelectorAll('select')).find(
+        (candidate) => normalize(candidate.getAttribute('aria-label')).toLowerCase() === ${JSON.stringify(labelText.toLowerCase())}
+      );
+      return select instanceof HTMLSelectElement ? Array.from(select.options).map((option) => normalize(option.textContent)) : [];
     })()`
   );
 }
@@ -810,16 +922,38 @@ function withField(labels: FieldLabels, action: string): string {
           return labelsToFind.some((expected) => searchableText.includes(expected.toLowerCase()));
         })
         .sort((a, b) => normalize(a.getAttribute('placeholder') || a.getAttribute('aria-label') || a.id).length - normalize(b.getAttribute('placeholder') || b.getAttribute('aria-label') || b.id).length)[0];
-      const visibleTextElements = Array.from(document.querySelectorAll('label, span, div, p'))
+      const inputByExactFieldLabel = visibleInputs
+        .filter((candidate) => {
+          const fieldLabel = normalize(candidate.closest('[class*="fui-Field"]')?.querySelector('label')?.textContent).toLowerCase();
+          return labelsToFind.some((expected) => fieldLabel === expected.toLowerCase());
+        })[0];
+      const inputByFieldText = visibleInputs
+        .filter((candidate) => {
+          const field = candidate.closest('[class*="fui-Field"]');
+          const fieldLabel = normalize(field?.querySelector('label')?.textContent).toLowerCase();
+          return !!field && labelsToFind.some((expected) => fieldLabel.includes(expected.toLowerCase()));
+        })
+        .sort((a, b) => {
+          const fieldA = normalize(a.closest('[class*="fui-Field"]')?.textContent);
+          const fieldB = normalize(b.closest('[class*="fui-Field"]')?.textContent);
+          return fieldA.length - fieldB.length;
+        })[0];
+      const visibleLabels = Array.from(document.querySelectorAll('label'))
         .filter(isVisible)
         .filter((candidate) => {
           const text = normalize(candidate.textContent);
           return text.length > 0 && text.length < 160;
         });
-      const exactLabel = visibleTextElements
+      const visibleTextElements = Array.from(document.querySelectorAll('span, div, p'))
+        .filter(isVisible)
+        .filter((candidate) => {
+          const text = normalize(candidate.textContent);
+          return text.length > 0 && text.length < 160;
+        });
+      const exactLabel = [...visibleLabels, ...visibleTextElements]
         .filter((candidate) => labelsToFind.some((expected) => normalize(candidate.textContent).toLowerCase() === expected.toLowerCase()))
         .sort((a, b) => normalize(a.textContent).length - normalize(b.textContent).length)[0];
-      const partialLabel = visibleTextElements
+      const partialLabel = [...visibleLabels, ...visibleTextElements]
         .filter((candidate) =>
           labelsToFind.some((expected) => normalize(candidate.textContent).toLowerCase().includes(expected.toLowerCase()))
         )
@@ -856,7 +990,13 @@ function withField(labels: FieldLabels, action: string): string {
                   return scoreA - scoreB || a.rect.top - b.rect.top;
                 })[0]?.candidate
             : undefined;
-      const input = inputByAttribute || (inputId ? document.getElementById(inputId) : null) || fieldInput || nearestInput;
+      const input =
+        inputByAttribute ||
+        inputByExactFieldLabel ||
+        inputByFieldText ||
+        (inputId ? document.getElementById(inputId) : null) ||
+        fieldInput ||
+        nearestInput;
       if (!(input instanceof HTMLInputElement)) {
         return { ok: false, reason: 'Field input not found', text: document.body?.innerText || '', labelHtml: label?.outerHTML };
       }

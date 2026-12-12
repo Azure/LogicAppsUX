@@ -15,19 +15,21 @@ import {
   clickText,
   command,
   debugEvents,
-  enterQuickInput,
+  folderCreateNewProject,
   poll,
   readLogicAppRoots,
   readWorkbench,
   readQuickInputState,
   selectFolderDebugConfiguration,
   waitForActivatedMultiRootRuntime,
+  waitForProjectWizardClosed,
 } from './workspaceMultiRootWorkbench';
 import { normalizeFsPath } from './testUtils';
 import { setOperationDiagnosticScope } from './operationDiagnostics';
 import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { readDesignTimeOwners } from './workspaceMultiRootOwnership';
 import { flagUnexpectedWorkbenchPrompt } from './workbenchPrompts';
+import { assertNextButtonEnabled, enterFieldValue, getPageText } from './cdpFormHelpers';
 
 export interface MultiRootWorkspace {
   wsFilePath: string;
@@ -275,50 +277,47 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       nativeInvocation: options.nativeInvocation,
     });
     try {
-      // Navigate through the real Azure view and its real Create data map action.
       await command(workbench, 'View: Close All Editors', mapperPhase);
-      await clickText(
+      const mapName = 'MultiRootMap';
+      const mapperProject = 'data-map';
+      await folderCreateNewProject(workbench, roots[0], mapperPhase, {
+        workspaceFilePath: workspace.wsFilePath,
+        commandLabel: 'Add mapper',
+        checkpoint: async () => undefined,
+      });
+      const { cdp: mapperWizard, contextId: wizardContextId } = await activeWebview(
         workbench,
-        '.activitybar .action-label',
-        process.platform === 'win32' ? 'Azure (Ctrl+Shift+A)' : 'Azure (Shift+Alt+A)',
-        mapperPhase,
-        undefined,
-        true,
-        true
-      );
-      const mapperExpanded = await workbench.evaluate<boolean>(
-        undefined,
-        `Array.from(document.querySelectorAll('.sidebar .pane-header')).some(e =>
-        /Data Mapper/i.test(e.textContent || '') && e.getAttribute('aria-expanded')==='true') ||
-       Array.from(document.querySelectorAll('.sidebar button, .sidebar .monaco-button')).some(e =>
-        /create data map/i.test(e.textContent || '') && !!e.getClientRects().length)`
-      );
-      if (!mapperExpanded) {
-        await clickText(workbench, '.sidebar .pane-header .title', 'Data Mapper', mapperPhase);
-      }
-      await clickText(workbench, '.sidebar button, .sidebar .monaco-button', 'Create data map', mapperPhase);
-      await clickText(workbench, '.quick-input-list .monaco-list-row .label-name', path.basename(roots[0]), mapperPhase);
-      await poll(
-        () =>
-          workbench.evaluate<boolean>(
-            undefined,
-            `(() => {
-        const widget=document.querySelector('.quick-input-widget');
-        return !!widget && /Data Map/i.test((widget.textContent||'')+' '+(widget.querySelector('input')?.placeholder||''));
-      })()`
-          ),
-        Boolean,
+        'Add mapper',
+        ['Configure your Data Map', 'Project name', 'Map name'],
         mapperPhase
       );
-      const mapName = 'MultiRootMap';
-      await enterQuickInput(workbench, mapName, mapperPhase);
-      const { cdp: mapper, contextId } = await activeWebview(workbench, mapName, ['Source', 'Destination', 'Functions'], mapperPhase);
+      try {
+        await enterFieldValue(mapperWizard, wizardContextId, 'Project name', mapperProject);
+        await enterFieldValue(mapperWizard, wizardContextId, 'Map name', mapName);
+        await assertNextButtonEnabled(mapperWizard, wizardContextId, 'Data Map project fields');
+        await clickText(mapperWizard, 'button', 'Next: Review', mapperPhase, wizardContextId);
+        await poll(
+          () => getPageText(mapperWizard, wizardContextId),
+          (text) => /Review and create/i.test(text) && text.includes(mapperProject) && text.includes(mapName),
+          mapperPhase
+        );
+        await clickText(mapperWizard, 'button', 'Create project', mapperPhase, wizardContextId);
+        await waitForProjectWizardClosed(workbench, mapperWizard.targetUrl, mapperPhase);
+      } finally {
+        mapperWizard.dispose();
+      }
+      const { cdp: mapper, contextId } = await activeWebview(
+        workbench,
+        mapName,
+        ['Source Schema', 'Target Schema', 'Functoids'],
+        mapperPhase
+      );
       try {
         const view = boundedCdp(mapper, mapperPhase);
         const state = await view.evaluate<{ text: string; loaded: boolean }>(
           contextId,
           `({text:document.body.innerText,loaded:document.readyState==='complete' &&
-          document.querySelectorAll('[role="radiogroup"]').length===2})`
+          !!document.querySelector('.schema-title')})`
         );
         assertMapper(state.text, state.loaded);
         screenshots.push(await capture('workspace-multi-root-mapper'));

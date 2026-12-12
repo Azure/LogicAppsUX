@@ -90,6 +90,10 @@ function adaptCancelHandoff(handoff, context) {
   );
   const launch = handoff.launch;
   assert.ok(launch && path.isAbsolute(launch.executable), 'Original creation host must supply the resolved Code executable');
+  assert.ok(
+    typeof launch.extensionsDir === 'string' && path.isAbsolute(launch.extensionsDir),
+    'Original creation host must supply the resolved prepared extensions directory'
+  );
   assert.equal(fs.realpathSync(launch.executable), launch.executable, 'Code executable must be its original physical path');
   assert.equal(hashFile(launch.executable), launch.sha256, 'Cached Code bytes changed after the creating host');
   if (context.requestedVersion !== 'stable') {

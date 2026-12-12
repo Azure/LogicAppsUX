@@ -40,8 +40,10 @@ import {
   isDropdownValueSelected,
   isRadioOptionChecked,
   pressKey,
+  scrollFieldIntoView,
   selectDropdownOption,
   selectRadioOption,
+  setCheckboxOption,
   waitForAsyncValidationToSettle,
   waitForFieldVisible,
 } from './cdpFormHelpers';
@@ -92,7 +94,7 @@ const openOverviewCommand = 'azureLogicAppsStandard.openOverview';
 const switchToDotnetProjectCommand = 'azureLogicAppsStandard.switchToDotnetProject';
 const createWorkspaceViewType = 'CreateWorkspace';
 const createWorkspaceTabViewType = `mainThreadWebview-${createWorkspaceViewType}`;
-const createWorkspaceTitle = 'Create workspace';
+const createWorkspaceTitle = 'Create Logic Apps Workspace';
 const designerViewType = 'designerLocal';
 const designerTabViewType = `mainThreadWebview-${designerViewType}`;
 const overviewViewType = 'workflowOverview';
@@ -422,7 +424,7 @@ function getWorkspaceCreationCases(): WorkspaceCreationCase[] {
     {
       label: 'standard',
       appType: 'standard',
-      radioLabel: 'Logic app (Standard)',
+      radioLabel: 'Codeless',
       wsName: uniqueName('clilifestdws'),
       appName: uniqueName('clilifestdapp'),
       wfName: uniqueName('clilifestdwf'),
@@ -430,7 +432,7 @@ function getWorkspaceCreationCases(): WorkspaceCreationCase[] {
     {
       label: 'custom-code',
       appType: 'customCode',
-      radioLabel: 'Logic app with custom code',
+      radioLabel: 'Custom Code',
       wsName: uniqueName('clilifeccws'),
       appName: uniqueName('clilifeccapp'),
       wfName: uniqueName('clilifeccwf'),
@@ -441,7 +443,7 @@ function getWorkspaceCreationCases(): WorkspaceCreationCase[] {
     {
       label: 'rules-engine',
       appType: 'rulesEngine',
-      radioLabel: 'Logic app with rules engine',
+      radioLabel: 'Rules Engine',
       wsName: uniqueName('cliliferews'),
       appName: uniqueName('clilifereapp'),
       wfName: uniqueName('cliliferewf'),
@@ -457,7 +459,7 @@ function getCodefulDebugCreationCases(): WorkspaceCreationCase[] {
     {
       label: 'codeful-modern',
       appType: 'codeful',
-      radioLabel: 'Logic app (codeful)',
+      radioLabel: 'Codeful',
       wsName: uniqueName('clicodemodernws'),
       appName: uniqueName('clicodemodernapp'),
       wfName: uniqueName('clicodemodernwf'),
@@ -466,7 +468,7 @@ function getCodefulDebugCreationCases(): WorkspaceCreationCase[] {
     {
       label: 'codeful-legacy',
       appType: 'codeful',
-      radioLabel: 'Logic app (codeful)',
+      radioLabel: 'Codeful',
       wsName: uniqueName('clicodelegacyws'),
       appName: uniqueName('clicodelegacyapp'),
       wfName: uniqueName('clicodelegacywf'),
@@ -571,8 +573,8 @@ async function openCreateWorkspaceContext(label: string): Promise<{ cdp: CdpEval
         label,
         stage: 'initial',
         fields: [
-          { labels: ['Workspace parent folder path'], value: '' },
           { labels: ['Workspace name'], value: '' },
+          { labels: ['Workspace parent folder'], value: '' },
         ],
         nextButton: 'disabled',
       },
@@ -592,14 +594,14 @@ async function fillWorkspaceCreationFields(
   creationCase: WorkspaceCreationCase,
   parentPath: string
 ): Promise<void> {
-  await enterFieldValue(cdp, contextId, 'Workspace parent folder path', parentPath);
+  await enterFieldValue(cdp, contextId, 'Workspace parent folder', parentPath);
   await waitForAsyncValidationToSettle(cdp, contextId);
   await captureLifecycleScreenshot(`workspace-lifecycle-${creationCase.label}-parent-folder-entered`, {
     expectation: {
       kind: 'createWorkspace',
       label: creationCase.label,
       stage: 'partial-fields',
-      fields: [{ labels: ['Workspace parent folder path'], value: parentPath }],
+      fields: [{ labels: ['Workspace parent folder'], value: parentPath }],
       nextButton: 'disabled',
     },
     semanticCdp: cdp,
@@ -612,44 +614,56 @@ async function fillWorkspaceCreationFields(
       kind: 'createWorkspace',
       label: creationCase.label,
       stage: 'partial-fields',
-      fields: [{ labels: ['Workspace name'], value: creationCase.wsName }],
-      nextButton: 'disabled',
+      fields: [
+        { labels: ['Workspace name'], value: creationCase.wsName },
+        { labels: ['Workspace parent folder'], value: parentPath },
+      ],
+      nextButton: 'enabled',
     },
     semanticCdp: cdp,
     semanticContextId: contextId,
   });
-  await enterFieldValue(cdp, contextId, 'Logic app name', creationCase.appName);
+  await setCheckboxOption(cdp, contextId, 'Logic App', true);
+  await setCheckboxOption(cdp, contextId, 'Custom Code', creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine');
+  await setCheckboxOption(cdp, contextId, 'Data Map', false);
+  await clickWizardButton(cdp, contextId, 'Next: Logic App');
+  await enterFieldValue(cdp, contextId, 'Logic App project name', creationCase.appName);
   await enterFieldValue(cdp, contextId, 'Workflow name', creationCase.wfName);
-  await scrollCreateWorkspaceForm(cdp, contextId, 'bottom', [{ labels: ['Workflow name'] }]);
+  await waitForAsyncValidationToSettle(cdp, contextId);
   await captureLifecycleScreenshot(`workspace-lifecycle-${creationCase.label}-required-fields-entered`, {
     expectation: {
       kind: 'createWorkspace',
       label: creationCase.label,
       stage: 'partial-fields',
       fields: [{ labels: ['Workflow name'], value: creationCase.wfName }],
-      nextButton: 'disabled',
+      nextButton: 'enabled',
     },
     semanticCdp: cdp,
     semanticContextId: contextId,
   });
+  await selectRadioOption(cdp, contextId, creationCase.appType === 'codeful' ? 'Codeful' : 'Codeless');
   await selectDropdownOption(cdp, contextId, 'Workflow type', creationCase.wfType ?? 'Stateful');
-  await selectRadioOption(cdp, contextId, creationCase.radioLabel);
-  await scrollCreateWorkspaceForm(cdp, contextId, 'bottom', [{ labels: ['Workflow name'] }]);
   await captureLifecycleScreenshot(`workspace-lifecycle-${creationCase.label}-type-selected`, {
     expectation: {
       kind: 'createWorkspace',
       label: creationCase.label,
-      stage: creationCase.appType === 'standard' || creationCase.appType === 'codeful' ? 'fields-valid' : 'partial-fields',
-      fields: [{ labels: ['Workflow name'], value: creationCase.wfName }],
-      nextButton: creationCase.appType === 'standard' || creationCase.appType === 'codeful' ? 'enabled' : 'disabled',
+      stage: 'fields-valid',
+      fields: [
+        { labels: ['Logic App project name'], value: creationCase.appName },
+        { labels: ['Workflow name'], value: creationCase.wfName },
+      ],
+      nextButton: 'enabled',
     },
     semanticCdp: cdp,
     semanticContextId: contextId,
   });
-
+  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+    await clickWizardButton(cdp, contextId, 'Next: Custom Code');
+    await selectRadioOption(cdp, contextId, creationCase.appType === 'rulesEngine' ? 'Rules Engine' : 'Custom Code');
+  }
   if (creationCase.appType === 'customCode') {
     await waitForFieldVisible(cdp, contextId, ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']);
-    await selectDropdownOption(cdp, contextId, '.NET Version', '.NET 8');
+    await selectDropdownOption(cdp, contextId, '.NET Version', '.NET 10');
     await enterFieldValue(
       cdp,
       contextId,
@@ -677,14 +691,15 @@ async function assertWorkspaceCreationFields(
   cdp: CdpEvaluator,
   contextId: number,
   creationCase: WorkspaceCreationCase,
-  parentPath: string
+  _parentPath: string
 ): Promise<void> {
-  const expectedFields: Array<{ labels: FieldLabels; value: string }> = [
-    { labels: 'Workspace parent folder path', value: parentPath },
-    { labels: 'Workspace name', value: creationCase.wsName },
-    { labels: 'Logic app name', value: creationCase.appName },
-    { labels: 'Workflow name', value: creationCase.wfName },
-  ];
+  const expectedFields: Array<{ labels: FieldLabels; value: string }> =
+    creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine'
+      ? []
+      : [
+          { labels: ['Logic App project name'], value: creationCase.appName },
+          { labels: 'Workflow name', value: creationCase.wfName },
+        ];
 
   if (creationCase.appType === 'customCode') {
     expectedFields.push(
@@ -715,19 +730,22 @@ async function assertWorkspaceCreationFields(
     );
   }
 
-  if (creationCase.appType !== 'codeful') {
+  if (creationCase.appType === 'standard' || creationCase.appType === 'codeful') {
     assert.ok(
       await isDropdownValueSelected(cdp, contextId, 'Workflow type', creationCase.wfType ?? 'Stateful'),
       `Expected ${creationCase.label} Workflow type dropdown to be ${creationCase.wfType ?? 'Stateful'}`
     );
+    assert.ok(
+      await isRadioOptionChecked(cdp, contextId, creationCase.appType === 'codeful' ? 'Codeful' : 'Codeless'),
+      `Expected ${creationCase.label} Logic App type radio to be checked`
+    );
   }
-  assert.ok(
-    await isRadioOptionChecked(cdp, contextId, creationCase.radioLabel),
-    `Expected ${creationCase.label} app type radio to be checked`
-  );
 
   if (creationCase.appType === 'customCode') {
-    assert.ok(await isDropdownValueSelected(cdp, contextId, '.NET Version', '.NET 8'), 'Expected custom-code .NET Version to be .NET 8');
+    assert.ok(await isDropdownValueSelected(cdp, contextId, '.NET Version', '.NET 10'), 'Expected custom-code .NET Version to be .NET 10');
+    assert.ok(await isRadioOptionChecked(cdp, contextId, 'Custom Code'), 'Expected Custom Code subtype to be checked');
+  } else if (creationCase.appType === 'rulesEngine') {
+    assert.ok(await isRadioOptionChecked(cdp, contextId, 'Rules Engine'), 'Expected Rules Engine subtype to be checked');
   }
 }
 
@@ -735,147 +753,59 @@ async function captureWorkspaceCreationFormScreenshots(
   cdp: CdpEvaluator,
   contextId: number,
   creationCase: WorkspaceCreationCase,
-  parentPath: string,
+  _parentPath: string,
   stage: string
 ): Promise<void> {
-  const fields = getLifecycleCreateWorkspaceFieldContracts(creationCase, parentPath);
-  for (const position of ['top', 'middle', 'bottom'] as const) {
-    const visibleFields =
-      position === 'top'
-        ? fields.slice(0, 1)
-        : position === 'middle'
-          ? fields.slice(fields.length > 4 ? 4 : Math.min(2, fields.length - 1), fields.length > 4 ? 5 : Math.min(3, fields.length))
-          : fields.slice(3, 4);
-    await scrollCreateWorkspaceForm(cdp, contextId, position, visibleFields);
-    await captureLifecycleScreenshot(`workspace-lifecycle-${creationCase.label}-${stage}-${position}`, {
-      expectation: {
-        kind: 'createWorkspace',
-        label: `${creationCase.label}-${stage}-${position}`,
-        stage: 'scrolled',
-        fields: visibleFields,
-        nextButton: 'enabled',
-      },
-      semanticCdp: cdp,
-      semanticContextId: contextId,
-    });
+  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+    await clickWizardButton(cdp, contextId, 'Back');
   }
-}
-
-function getLifecycleCreateWorkspaceFieldContracts(
-  creationCase: WorkspaceCreationCase,
-  parentPath: string
-): Array<{ labels: string[]; value?: string; validationMessage?: string }> {
-  const fields: Array<{ labels: string[]; value?: string; validationMessage?: string }> = [
-    { labels: ['Workspace parent folder path'], value: parentPath },
-    { labels: ['Workspace name'], value: creationCase.wsName },
-    { labels: ['Logic app name'], value: creationCase.appName },
-    { labels: ['Workflow name'], value: creationCase.wfName },
-  ];
-
-  if (creationCase.appType === 'customCode') {
-    fields.push(
-      {
-        labels: ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'],
-        value: requiredValue(creationCase.functionFolderName),
-      },
-      { labels: ['Function namespace', 'Namespace', 'namespace'], value: requiredValue(creationCase.functionNamespace) },
-      { labels: ['Function name'], value: requiredValue(creationCase.functionName) }
-    );
-  } else if (creationCase.appType === 'rulesEngine') {
-    fields.push(
-      { labels: ['Rules engine folder name', 'rules engine folder', 'Folder name'], value: requiredValue(creationCase.functionFolderName) },
-      { labels: ['Function namespace', 'Namespace', 'namespace'], value: requiredValue(creationCase.functionNamespace) },
-      { labels: ['Function name'], value: requiredValue(creationCase.functionName) }
-    );
+  await clickWizardButton(cdp, contextId, 'Back');
+  await captureLifecycleScreenshot(`workspace-lifecycle-${creationCase.label}-${stage}-top`, {
+    expectation: {
+      kind: 'createWorkspace',
+      label: `${creationCase.label}-${stage}-top`,
+      stage: 'fields-valid',
+      fields: [{ labels: ['Workspace name'], value: creationCase.wsName }],
+      nextButton: 'enabled',
+    },
+    semanticCdp: cdp,
+    semanticContextId: contextId,
+  });
+  await clickWizardButton(cdp, contextId, 'Next: Logic App');
+  await captureLifecycleScreenshot(`workspace-lifecycle-${creationCase.label}-${stage}-middle`, {
+    expectation: {
+      kind: 'createWorkspace',
+      label: `${creationCase.label}-${stage}-middle`,
+      stage: 'fields-valid',
+      fields: [{ labels: ['Logic App project name'], value: creationCase.appName }],
+      nextButton: 'enabled',
+    },
+    semanticCdp: cdp,
+    semanticContextId: contextId,
+  });
+  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+    await clickWizardButton(cdp, contextId, 'Next: Custom Code');
+    await scrollFieldIntoView(cdp, contextId, 'Function name');
   }
-
-  return fields;
-}
-
-async function scrollCreateWorkspaceForm(
-  cdp: CdpEvaluator,
-  contextId: number,
-  position: string,
-  fields: Array<{ labels: string[] }> = []
-): Promise<void> {
-  await cdp.evaluate(
-    contextId,
-    `(() => {
-      const position = ${JSON.stringify(position)};
-      const fields = ${JSON.stringify(fields.map((field) => field.labels))};
-      const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-      const hasVisibleStyle = (element) => {
-        if (!(element instanceof HTMLElement)) {
-          return false;
-        }
-        const style = window.getComputedStyle(element);
-        return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || '1') > 0;
-      };
-      const intersectsViewport = (element) => {
-        const rects = Array.from(element.getClientRects());
-        return rects.some((rect) => rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth);
-      };
-      const isVisible = (element) =>
-        element instanceof HTMLElement &&
-        hasVisibleStyle(element) &&
-        (element.offsetWidth || element.offsetHeight || element.getClientRects().length) &&
-        intersectsViewport(element);
-      const scrollableElements = Array.from(document.querySelectorAll('*'))
-        .filter((element) => element instanceof HTMLElement && element.scrollHeight > element.clientHeight + 20 && isVisible(element));
-      const controls = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"], [role="textbox"], [role="combobox"]'));
-      const fieldElements = fields
-        .map((labels) => {
-          const normalizedLabels = labels.map(normalize);
-          return controls.find((control) => {
-            const labelledBy = (control.getAttribute('aria-labelledby') || '')
-              .split(/\\s+/)
-              .map((id) => document.getElementById(id)?.textContent || '')
-              .join(' ');
-            const container = control.closest?.('.ms-TextField, .fui-Field, [class*="field"], [class*="Field"], [role="group"]') || control.parentElement;
-            const identity = [
-              control.getAttribute('aria-label'),
-              control.getAttribute('placeholder'),
-              control.getAttribute('title'),
-              labelledBy,
-              container?.textContent,
-            ].map(normalize).join(' ');
-            return normalizedLabels.some((label) => identity.includes(label));
-          });
-        })
-        .filter((element) => element instanceof HTMLElement);
-      const firstField = fieldElements[0];
-      const nearestScrollable = (element) => {
-        let current = element?.parentElement;
-        while (current instanceof HTMLElement) {
-          if (current.scrollHeight > current.clientHeight + 20) {
-            return current;
-          }
-          current = current.parentElement;
-        }
-        return undefined;
-      };
-      const scrollable =
-        nearestScrollable(firstField) ||
-        scrollableElements.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0] ||
-        document.scrollingElement;
-      if (!scrollable) {
-        return;
-      }
-      const maxScrollTop = scrollable.scrollHeight - scrollable.clientHeight;
-      if (firstField instanceof HTMLElement) {
-        const scrollRect = scrollable.getBoundingClientRect();
-        const fieldRect = firstField.getBoundingClientRect();
-        const currentTop = scrollable === document.scrollingElement ? window.scrollY : scrollable.scrollTop;
-        const preferredOffset = Math.max(24, Math.round(scrollRect.height * 0.28));
-        const anchoredTop = currentTop + fieldRect.top - scrollRect.top - preferredOffset;
-        scrollable.scrollTo({ top: Math.max(0, Math.min(maxScrollTop, Math.round(anchoredTop))), behavior: 'instant' });
-        return;
-      }
-      const top = position === 'top' ? 0 : position === 'middle' ? Math.floor(maxScrollTop / 2) : maxScrollTop;
-      scrollable.scrollTo({ top, behavior: 'instant' });
-    })()`
-  );
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await captureLifecycleScreenshot(`workspace-lifecycle-${creationCase.label}-${stage}-bottom`, {
+    expectation: {
+      kind: 'createWorkspace',
+      label: `${creationCase.label}-${stage}-bottom`,
+      stage: 'fields-valid',
+      fields: [
+        {
+          labels: ['Function name', 'Workflow name'],
+          value:
+            creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine'
+              ? creationCase.functionName
+              : creationCase.wfName,
+        },
+      ],
+      nextButton: 'enabled',
+    },
+    semanticCdp: cdp,
+    semanticContextId: contextId,
+  });
 }
 
 function ensureLocalSettingsForDesigner(appDir: string): void {
@@ -6756,7 +6686,7 @@ function getExpectedActiveTabText(expectation: ScreenshotExpectation | undefined
 
   switch (expectation.kind) {
     case 'createWorkspace':
-      return ['Create Workspace'];
+      return ['Create Logic Apps Workspace'];
     case 'overview':
       return expectation.workflowName ? [expectation.workflowName] : undefined;
     case 'designerCanvas':

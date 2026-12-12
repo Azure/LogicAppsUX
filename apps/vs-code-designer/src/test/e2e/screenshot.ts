@@ -1624,7 +1624,7 @@ function deriveSemanticText(expectation: ScreenshotExpectation): SemanticTextGro
   switch (expectation.kind) {
     case 'createWorkspace':
       return [
-        ...(expectation.stage === 'initial' || expectation.stage === 'review' ? ['Create logic app workspace'] : []),
+        ...(expectation.stage === 'initial' || expectation.stage === 'review' ? ['Create Logic Apps Workspace'] : []),
         ...(expectation.stage === 'validation' ? (expectation.fields ?? []).flatMap((field) => field.labels ?? []) : []),
         ...(expectation.stage === 'fields-valid' || expectation.stage === 'scrolled' ? ['Next'] : []),
         ...(expectation.requiredText ?? []),

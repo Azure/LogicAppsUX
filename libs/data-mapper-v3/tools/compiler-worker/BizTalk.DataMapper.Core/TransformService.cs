@@ -1,5 +1,7 @@
 using System.Text;
 using System.Diagnostics;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Xml;
 
 namespace BizTalk.DataMapper.Core;
@@ -8,7 +10,10 @@ public sealed record TransformRequest(
     string Xslt,
     string InputXml,
     string? ExtensionObjectXml,
-    string? WorkingDirectory);
+    string? WorkingDirectory,
+    string? StylesheetPath = null,
+    string? XsltEngine = null,
+    string? UseXslTransform = null);
 
 public sealed record TransformResult(
     bool Success,
@@ -18,10 +23,83 @@ public sealed record TransformResult(
 
 public sealed class TransformService
 {
+    private static bool RequiresFrameworkForExtensionObjects(string? extensionObjectXml, string workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(extensionObjectXml))
+        {
+            return false;
+        }
+        var document = new XmlDocument();
+        document.LoadXml(extensionObjectXml);
+        var extensionObjects = document.SelectNodes("/ExtensionObjects/ExtensionObject")!;
+        foreach (XmlElement element in extensionObjects)
+        {
+            string assemblyName = element.GetAttribute("AssemblyName");
+            if (string.IsNullOrWhiteSpace(assemblyName))
+            {
+                continue;
+            }
+            string assemblyPath = Path.Combine(workingDirectory, assemblyName);
+            if (!File.Exists(assemblyPath))
+            {
+                assemblyPath += ".dll";
+            }
+            if (File.Exists(assemblyPath) && TargetsModernDotNet(assemblyPath))
+            {
+                return false;
+            }
+        }
+        return extensionObjects.Count > 0;
+    }
+
+    private static bool TargetsModernDotNet(string assemblyPath)
+    {
+        using var stream = File.OpenRead(assemblyPath);
+        using var image = new PEReader(stream);
+        if (!image.HasMetadata)
+        {
+            return false;
+        }
+        MetadataReader metadata = image.GetMetadataReader();
+        foreach (CustomAttributeHandle handle in metadata.GetAssemblyDefinition().GetCustomAttributes())
+        {
+            CustomAttribute attribute = metadata.GetCustomAttribute(handle);
+            if (attribute.Constructor.Kind != HandleKind.MemberReference ||
+                metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent is not
+                    { Kind: HandleKind.TypeReference } attributeType)
+            {
+                continue;
+            }
+            TypeReference type = metadata.GetTypeReference((TypeReferenceHandle)attributeType);
+            if (metadata.StringComparer.Equals(type.Name, "TargetFrameworkAttribute") &&
+                metadata.StringComparer.Equals(type.Namespace, "System.Runtime.Versioning"))
+            {
+                BlobReader value = metadata.GetBlobReader(attribute.Value);
+                return value.ReadUInt16() == 1 &&
+                    value.ReadSerializedString()?.StartsWith(".NETCoreApp,", StringComparison.Ordinal) == true;
+            }
+        }
+        return false;
+    }
+
     public TransformResult Transform(TransformRequest request)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Xslt);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.InputXml);
+
+        if (!string.IsNullOrEmpty(request.XsltEngine) && request.XsltEngine != ".Net Framework")
+        {
+            string message = $"Unsupported XSLT engine '{request.XsltEngine}'. Custom XSLT engine types are not supported. Select '.Net Framework' or clear XsltEngine to use automatic selection.";
+            return new TransformResult(false, null, message, message);
+        }
+
+        bool useLegacyTransform = string.Equals(request.UseXslTransform, "Yes", StringComparison.OrdinalIgnoreCase);
+        bool requiresXslt20 = RequiresXslt20Processor(request.Xslt);
+        if (useLegacyTransform && requiresXslt20)
+        {
+            const string message = "UseXslTransform='Yes' selects the legacy System.Xml.Xsl.XslTransform processor, which supports only XSLT 1.0. Set UseXslTransform to 'No' or 'Undefined' to run XSLT 2.0 or later.";
+            return new TransformResult(false, null, message, message);
+        }
 
         string workingDirectory = string.IsNullOrWhiteSpace(request.WorkingDirectory)
             ? Path.GetTempPath()
@@ -29,7 +107,7 @@ public sealed class TransformService
         Directory.CreateDirectory(workingDirectory);
 
         string operationDirectory = Path.Combine(
-            workingDirectory,
+            Path.GetTempPath(),
             $".biztalk-mapper-{Guid.NewGuid():N}");
         Directory.CreateDirectory(operationDirectory);
 
@@ -40,13 +118,6 @@ public sealed class TransformService
             ? null
             : Path.Combine(operationDirectory, "extension.xml");
 
-        WriteXmlText(xsltPath, request.Xslt);
-        WriteXmlText(inputPath, request.InputXml);
-        if (extensionPath is not null)
-        {
-            WriteXmlText(extensionPath, request.ExtensionObjectXml!);
-        }
-
         var standardOutput = new StringWriter();
         var standardError = new StringWriter();
         TextWriter previousOutput = Console.Out;
@@ -55,16 +126,29 @@ public sealed class TransformService
 
         try
         {
+            string stylesheetBaseUri = new Uri(Path.GetFullPath(Path.Combine(
+                workingDirectory,
+                string.IsNullOrWhiteSpace(request.StylesheetPath) ? "map.xslt" : request.StylesheetPath))).AbsoluteUri;
+            WriteXmlText(xsltPath, request.Xslt);
+            WriteXmlText(inputPath, request.InputXml);
+            if (extensionPath is not null)
+            {
+                WriteXmlText(extensionPath, request.ExtensionObjectXml!);
+            }
+
             string? frameworkHost = FindFrameworkTransformHost();
             bool requiresFrameworkHost =
+                request.XsltEngine == ".Net Framework" ||
+                useLegacyTransform ||
                 ContainsScriptBlock(request.Xslt) ||
-                RequiresXslt20Processor(request.Xslt);
+                requiresXslt20 ||
+                RequiresFrameworkForExtensionObjects(request.ExtensionObjectXml, workingDirectory);
             if (requiresFrameworkHost)
             {
                 if (frameworkHost is null)
                 {
                     const string message =
-                        "The packaged .NET Framework transform host required for scripts and XSLT 2.0 or later was not found.";
+                        "The packaged .NET Framework transform host required for the selected engine, legacy XslTransform, scripts, extension objects, or XSLT 2.0 or later was not found.";
                     return new TransformResult(false, null, message, message);
                 }
 
@@ -73,18 +157,17 @@ public sealed class TransformService
                     xsltPath,
                     inputPath,
                     outputPath,
-                    extensionPath);
+                    extensionPath,
+                    stylesheetBaseUri,
+                    workingDirectory,
+                    request.UseXslTransform);
             }
 
             Console.SetOut(standardOutput);
             Console.SetError(standardError);
             Environment.CurrentDirectory = workingDirectory;
 
-            var args = new List<string> { xsltPath, inputPath, outputPath };
-            if (extensionPath is not null)
-            {
-                args.Add(extensionPath);
-            }
+            var args = new List<string> { xsltPath, inputPath, outputPath, extensionPath ?? "", stylesheetBaseUri };
 
             int exitCode = global::Program.Main(args.ToArray());
             string diagnostics = JoinDiagnostics(standardOutput, standardError);
@@ -187,7 +270,10 @@ public sealed class TransformService
         string xsltPath,
         string inputPath,
         string outputPath,
-        string? extensionPath)
+        string? extensionPath,
+        string stylesheetBaseUri,
+        string workingDirectory,
+        string? useXslTransform)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -196,15 +282,14 @@ public sealed class TransformService
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
-            WorkingDirectory = Path.GetDirectoryName(xsltPath)!
+            WorkingDirectory = workingDirectory
         };
         startInfo.ArgumentList.Add(xsltPath);
         startInfo.ArgumentList.Add(inputPath);
         startInfo.ArgumentList.Add(outputPath);
-        if (extensionPath is not null)
-        {
-            startInfo.ArgumentList.Add(extensionPath);
-        }
+        startInfo.ArgumentList.Add(extensionPath ?? "");
+        startInfo.ArgumentList.Add(stylesheetBaseUri);
+        startInfo.ArgumentList.Add(useXslTransform ?? "");
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the .NET Framework transform host.");

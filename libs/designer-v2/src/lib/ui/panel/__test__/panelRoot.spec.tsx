@@ -89,11 +89,17 @@ vi.mock('@microsoft/designer-ui', async (importOriginal) => {
   };
 });
 
-import { useCurrentPanelMode, useIsPanelCollapsed, useIsPanelLoading } from '../../../core/state/panel/panelSelectors';
+import {
+  useCurrentPanelMode,
+  useIsPanelCollapsed,
+  useIsPanelLoading,
+  useOperationPanelSelectedNodeIds,
+} from '../../../core/state/panel/panelSelectors';
 
 const mockUseCurrentPanelMode = vi.mocked(useCurrentPanelMode);
 const mockUseIsPanelCollapsed = vi.mocked(useIsPanelCollapsed);
 const mockUseIsPanelLoading = vi.mocked(useIsPanelLoading);
+const mockUseOperationPanelSelectedNodeIds = vi.mocked(useOperationPanelSelectedNodeIds);
 
 const createTestStore = () =>
   configureStore({
@@ -219,5 +225,28 @@ describe('PanelRoot', () => {
     // Mocked Panel returns null when isOpen is false (collapsed = true => isOpen = false)
     expect(screen.queryByTestId('fluent-panel')).toBeNull();
     expect(screen.queryByTestId('recommendation-panel')).toBeNull();
+  });
+
+  test('should keep MultiSelectPanel mounted while collapsing and hand off to NodeDetailsPanel when reopening a single node', () => {
+    mockUseCurrentPanelMode.mockReturnValue('Operation');
+    mockUseIsPanelCollapsed.mockReturnValue(false);
+    mockUseOperationPanelSelectedNodeIds.mockReturnValue(['a', 'b', 'c']);
+
+    const { rerender } = render(<PanelRoot {...defaultProps} />, { wrapper: createWrapper() });
+    expect(screen.getByTestId('multi-select-panel')).toBeDefined();
+
+    // Closing multi-select clears selectedNodeIds and collapses the panel; keep MultiSelectPanel mounted for exit motion.
+    mockUseOperationPanelSelectedNodeIds.mockReturnValue([]);
+    mockUseIsPanelCollapsed.mockReturnValue(true);
+    rerender(<PanelRoot {...defaultProps} />);
+    expect(screen.getByTestId('multi-select-panel')).toBeDefined();
+    expect(screen.queryByTestId('node-details-panel')).toBeNull();
+
+    // Opening a single node hands off to NodeDetailsPanel.
+    mockUseOperationPanelSelectedNodeIds.mockReturnValue(['a']);
+    mockUseIsPanelCollapsed.mockReturnValue(false);
+    rerender(<PanelRoot {...defaultProps} />);
+    expect(screen.getByTestId('node-details-panel')).toBeDefined();
+    expect(screen.queryByTestId('multi-select-panel')).toBeNull();
   });
 });

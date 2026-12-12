@@ -81,6 +81,10 @@ try {
   ]) {
     assert.throws(() => adaptCancelHandoff({ ...envelope, ...change }, context));
   }
+  assert.throws(
+    () => adaptCancelHandoff({ ...envelope, launch: { ...envelope.launch, extensionsDir: undefined } }, context),
+    /resolved prepared extensions directory/
+  );
   assert.throws(() => prepareCancelContext(env, parent), /fresh/);
   assert.throws(() => resolveCancelProfile({ LA_E2E_CLI_CANCEL_USER_DATA_DIR: path.join(root, 'x'.repeat(120)) }, 'linux'));
   assert.throws(() => resolveCancelProfile({ LA_E2E_CLI_USER_DATA_PARENT: path.join(root, 'unicode-'.repeat(40)) }, 'linux'));

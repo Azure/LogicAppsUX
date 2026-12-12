@@ -15,18 +15,13 @@ const sourcePath = path.resolve(__dirname, '..', '..', '..', 'src', 'test', 'e2e
 const sourceText = fs.readFileSync(sourcePath, 'utf-8');
 const source = ts.createSourceFile(sourcePath, sourceText, ts.ScriptTarget.Latest, true);
 
-const runtimeFunctionNames = new Set([
-  'getVisibleCreateWorkspaceFieldContracts',
-  'getCreateWorkspaceFieldContracts',
-  'getFunctionNameWorkspaceFieldContract',
-]);
+const runtimeFunctionNames = new Set(['getCurrentCreateWorkspaceStepFieldContracts']);
 
 function main(): void {
   const { exported } = loadRuntimeHarness();
   testCreateWorkspaceContractConstants();
   testCreateWorkspaceDiagnosticCheckpointNormalization();
-  testFunctionNameCheckpointContract(exported);
-  testCoreScrollPositionContractIsPreserved(exported);
+  testCurrentWizardStepFieldContracts(exported);
   console.log('[createWorkspaceDiagnostics.unit] all tests passed');
 }
 
@@ -74,41 +69,30 @@ function loadRuntimeHarness(): { exported: Record<string, any> } {
   return { exported };
 }
 
-function testFunctionNameCheckpointContract(exported: Record<string, any>): void {
+function testCurrentWizardStepFieldContracts(exported: Record<string, any>): void {
+  const standard = workspaceCreationCase('standard');
   const customCode = workspaceCreationCase('customCode');
   const rulesEngine = workspaceCreationCase('rulesEngine');
   const codeful = workspaceCreationCase('codeful');
 
-  assert.deepStrictEqual(toPlainObject(exported.getFunctionNameWorkspaceFieldContract(customCode)), {
-    labels: ['Function name'],
-    value: 'WeatherFunction',
-  });
-  assert.deepStrictEqual(toPlainObject(exported.getFunctionNameWorkspaceFieldContract(rulesEngine)), {
-    labels: ['Function name'],
-    value: 'WeatherFunction',
-  });
-  assert.strictEqual(exported.getFunctionNameWorkspaceFieldContract(codeful), undefined);
-}
-
-function testCoreScrollPositionContractIsPreserved(exported: Record<string, any>): void {
-  const customCode = workspaceCreationCase('customCode');
-  const fields = exported.getCreateWorkspaceFieldContracts(customCode, 'C:\\workspace-parent');
-
-  assert.deepStrictEqual(toPlainObject(exported.getVisibleCreateWorkspaceFieldContracts(fields, 'top')), [
-    { labels: ['Workspace parent folder path'], value: 'C:\\workspace-parent' },
-  ]);
-  assert.deepStrictEqual(toPlainObject(exported.getVisibleCreateWorkspaceFieldContracts(fields, 'middle')), [
-    { labels: ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'], value: 'WeatherCode' },
-  ]);
-  assert.deepStrictEqual(toPlainObject(exported.getVisibleCreateWorkspaceFieldContracts(fields, 'bottom')), [
+  assert.deepStrictEqual(toPlainObject(exported.getCurrentCreateWorkspaceStepFieldContracts(standard)), [
+    { labels: ['Logic App project name'], value: 'WeatherApp' },
     { labels: ['Workflow name'], value: 'WeatherWorkflow' },
   ]);
-  assert.ok(
-    fields.some(
-      (field: { labels: string[]; value?: string }) => field.labels.includes('Function name') && field.value === 'WeatherFunction'
-    ),
-    'Expected full behavior-smoke field contract to include Function name'
-  );
+  assert.deepStrictEqual(toPlainObject(exported.getCurrentCreateWorkspaceStepFieldContracts(codeful)), [
+    { labels: ['Logic App project name'], value: 'WeatherApp' },
+    { labels: ['Workflow name'], value: 'WeatherWorkflow' },
+  ]);
+  assert.deepStrictEqual(toPlainObject(exported.getCurrentCreateWorkspaceStepFieldContracts(customCode)), [
+    { labels: ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'], value: 'WeatherCode' },
+    { labels: ['Function namespace', 'Namespace', 'namespace'], value: 'Contoso.Workflow' },
+    { labels: ['Function name'], value: 'WeatherFunction' },
+  ]);
+  assert.deepStrictEqual(toPlainObject(exported.getCurrentCreateWorkspaceStepFieldContracts(rulesEngine)), [
+    { labels: ['Rules engine folder name', 'rules engine folder', 'Folder name'], value: 'WeatherCode' },
+    { labels: ['Function namespace', 'Namespace', 'namespace'], value: 'Contoso.Workflow' },
+    { labels: ['Function name'], value: 'WeatherFunction' },
+  ]);
 }
 
 function workspaceCreationCase(appType: string): Record<string, string> {
@@ -119,7 +103,7 @@ function workspaceCreationCase(appType: string): Record<string, string> {
     appName: 'WeatherApp',
     wfName: 'WeatherWorkflow',
     workflowType: 'Stateful',
-    radioLabel: 'Logic app (Standard)',
+    radioLabel: 'Codeless',
     functionFolderName: 'WeatherCode',
     functionNamespace: 'Contoso.Workflow',
     functionName: 'WeatherFunction',

@@ -206,7 +206,7 @@ function writeActivationNotes(packageJson) {
       '2. Run `Developer: Show Running Extensions`.',
       '3. Confirm `Azure Logic Apps (Standard)` appears as an activated extension.',
       `4. Confirm its extension path is \`${distPath}\` so you know the locally built development extension loaded.`,
-      '5. Search the Command Palette for `Azure Logic Apps` commands, such as `Create new project...`.',
+      '5. Search the Command Palette for `Azure Logic Apps` commands, such as `Open wizard`.',
       '6. Run `Azure Logic Apps: Create new logic app workspace...` to open the Create Workspace experience manually.',
       '',
       'This window intentionally starts without a folder or `.code-workspace` loaded. The Create Workspace flow should be the first project/workspace entry point.',

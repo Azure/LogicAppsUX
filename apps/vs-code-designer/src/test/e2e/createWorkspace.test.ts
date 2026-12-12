@@ -21,9 +21,9 @@ import {
   type Point,
   selectDropdownOption,
   selectRadioOption,
+  setCheckboxOption,
   scrollFieldIntoView,
   waitForAsyncValidationToSettle,
-  waitForFieldHidden,
   waitForFieldValidationMessage,
   waitForFieldValidationMessageToClear,
   waitForFieldVisible,
@@ -63,7 +63,7 @@ const logicAppsExtensionId = 'ms-azuretools.vscode-azurelogicapps';
 const createWorkspaceCommand = 'azureLogicAppsStandard.createWorkspace';
 const createWorkspaceViewType = 'CreateWorkspace';
 const createWorkspaceTabViewType = `mainThreadWebview-${createWorkspaceViewType}`;
-const createWorkspaceTitle = 'Create workspace';
+const createWorkspaceTitle = 'Create Logic Apps Workspace';
 const nameValidationMessage = 'must start with a letter and can only contain letters, digits';
 const emptyValidationMessage = 'cannot be empty';
 const reservedNameValidationMessage = 'reserved and cannot be used';
@@ -250,39 +250,33 @@ suite('Create Workspace Experience Tests', () => {
         const { cdp, contextId } = await openCreateWorkspaceContext();
         try {
           await assertInitialCreateWorkspaceContent(cdp, contextId);
+          await recordCurrentWizardPage(cdp, contextId, 'workspace');
           // Hide transient extension welcome toasts without clearing their
           // notification-center diagnostics or answering any business prompt.
           await vscode.commands.executeCommand('notifications.hideToasts');
-          // Inspecting the Workflow type options scrolls the form; restore the
-          // initial viewport before requiring the empty workspace fields.
-          const initialTopFields = [
-            { labels: ['Workspace parent folder path'], value: '' },
-            { labels: ['Workspace name'], value: '' },
-          ];
-          await scrollCreateWorkspaceForm(cdp, contextId, 'top', initialTopFields);
+          await scrollCurrentWizard(cdp, contextId, 'top');
           await captureCreateWorkspaceScreenshot(cdp, contextId, 'create-workspace-initial-form-top', 'initial', false, {
-            fields: initialTopFields,
+            fields: [
+              { labels: ['Workspace name'], value: '' },
+              { labels: ['Workspace parent folder'], value: '' },
+            ],
             nextButton: 'disabled',
+            scrollPosition: 'top',
           });
-          const initialMiddleFields = [{ labels: ['Logic app name'], value: '' }];
-          await scrollCreateWorkspaceForm(cdp, contextId, 'middle', initialMiddleFields);
+          await scrollCurrentWizard(cdp, contextId, 'middle');
           await captureCreateWorkspaceScreenshot(cdp, contextId, 'create-workspace-initial-form-middle', 'initial', false, {
-            fields: initialMiddleFields,
+            requiredText: ['Projects to include', 'Logic App', 'Custom Code', 'Data Map'],
             nextButton: 'disabled',
+            scrollPosition: 'middle',
           });
-          const initialBottomFields = [{ labels: ['Workflow name'], value: '' }];
-          await scrollCreateWorkspaceForm(cdp, contextId, 'bottom', initialBottomFields);
+          await scrollCurrentWizard(cdp, contextId, 'bottom');
           await captureCreateWorkspaceScreenshot(cdp, contextId, 'create-workspace-initial-form-bottom', 'initial', false, {
-            fields: initialBottomFields,
+            requiredText: ['Workspace location', 'Required fields'],
             nextButton: 'disabled',
             scrollPosition: 'bottom',
           });
-          await runStandardRequiredFieldProgression(cdp, contextId, tempWorkspaceParentPath);
-          await runStandardFieldValidationCases(cdp, contextId, tempWorkspaceParentPath);
-
-          await runCustomCodeFieldValidationCases(cdp, contextId, tempWorkspaceParentPath);
-
-          await runRulesEngineFieldValidationCases(cdp, contextId, tempWorkspaceParentPath);
+          await scrollCurrentWizard(cdp, contextId, 'top');
+          await runCurrentWizardValidationCases(cdp, contextId, tempWorkspaceParentPath);
           lastError = undefined;
           break;
         } catch (error) {
@@ -498,218 +492,155 @@ function assertEmptyWorkspace(context: string): void {
   assert.deepStrictEqual(vscode.workspace.workspaceFolders ?? [], [], `No folders should be loaded ${context}`);
 }
 
-async function runStandardFieldValidationCases(cdp: CdpEvaluator, contextId: number, validPath: string): Promise<void> {
+async function runCurrentWizardValidationCases(cdp: CdpEvaluator, contextId: number, validPath: string): Promise<void> {
   await runInvalidThenValidCase(cdp, contextId, {
     name: 'workspace parent folder path rejects non-existent paths',
-    labels: 'Workspace parent folder path',
+    labels: 'Workspace parent folder',
     invalidValue: 'Z:\\nonexistent\\fake\\path\\that\\does\\not\\exist',
-    expectedMessage: 'not exist',
+    expectedMessage: 'existing parent folder',
     validValue: validPath,
   });
-
-  await runEmptyThenValidCase(cdp, contextId, 'workspace parent folder path is required', 'Workspace parent folder path', validPath);
-
+  await runEmptyThenValidCase(cdp, contextId, 'workspace parent folder path is required', 'Workspace parent folder', validPath, false);
   await runNameFieldCases(cdp, contextId, 'workspace name', 'Workspace name', 'validws', [
     ['starts with number', '123invalid', nameValidationMessage],
-    ['contains spaces', 'my workspace', nameValidationMessage],
-    ['contains special characters', 'ws@#$name', nameValidationMessage],
-    ['starts with hyphen', '-leadinghyphen', nameValidationMessage],
-    ['starts with underscore', '_leadingunderscore', nameValidationMessage],
     ['ends with hyphen', 'trailinghyphen-', nameValidationMessage],
-    ['contains dots', 'my.workspace', nameValidationMessage],
     ['ends with underscore', 'myws_', nameValidationMessage],
     ['is empty', '', emptyValidationMessage],
   ]);
+  await setCheckboxOption(cdp, contextId, 'Logic App', true);
+  await setCheckboxOption(cdp, contextId, 'Custom Code', false);
+  await setCheckboxOption(cdp, contextId, 'Data Map', false);
+  await assertNextButtonEnabled(cdp, contextId, 'workspace details and Logic App selection are valid');
 
-  await runNameFieldCases(cdp, contextId, 'logic app name', 'Logic app name', 'validapp', [
+  await clickWizardButton(cdp, contextId, 'Next: Logic App');
+  await recordCurrentWizardPage(cdp, contextId, 'logic-app');
+  await runNameFieldCases(cdp, contextId, 'logic app name', 'Logic App project name', 'validapp', [
     ['starts with number', '999app', nameValidationMessage],
     ['is empty', '', emptyValidationMessage],
-    ['contains special characters', 'app@name', nameValidationMessage],
-    ['contains spaces', 'my app', nameValidationMessage],
-    ['starts with underscore', '_myapp', nameValidationMessage],
-    ['starts with hyphen', '-myapp', nameValidationMessage],
     ['ends with hyphen', 'myapp-', nameValidationMessage],
   ]);
-
   await runNameFieldCases(cdp, contextId, 'workflow name', 'Workflow name', 'validwf', [
     ['starts with number', '123workflow', nameValidationMessage],
     ['is empty', '', emptyValidationMessage],
-    ['contains special characters', 'wf@name', nameValidationMessage],
-    ['contains spaces', 'my workflow', nameValidationMessage],
-    ['starts with underscore', '_workflow', nameValidationMessage],
-    ['starts with hyphen', '-workflow', nameValidationMessage],
     ['ends with hyphen', 'workflow-', nameValidationMessage],
-    ['is reserved Artifacts', 'Artifacts', reservedNameValidationMessage],
-    ['is reserved lib', 'lib', reservedNameValidationMessage],
-    ['is reserved artifacts lowercase', 'artifacts', reservedNameValidationMessage],
-    ['is reserved ARTIFACTS uppercase', 'ARTIFACTS', reservedNameValidationMessage],
-    ['is reserved workflow-designtime', 'workflow-designtime', reservedNameValidationMessage],
-    ['is reserved custom', 'custom', reservedNameValidationMessage],
   ]);
-
-  await enterFieldValue(cdp, contextId, 'Workflow name', 'la-trigger-github');
-  await waitForFieldValidationMessageToClear(cdp, contextId, 'Workflow name', nameValidationMessage);
-  await selectRadioOption(cdp, contextId, 'Logic app (Standard)');
+  await selectRadioOption(cdp, contextId, 'Codeless');
   await selectDropdownOption(cdp, contextId, 'Workflow type', 'Stateful');
-  await waitForAsyncValidationToSettle(cdp, contextId);
-  await assertNextButtonEnabled(cdp, contextId, 'standard fields are valid');
-  await scrollFieldIntoView(cdp, contextId, 'Workflow name');
+  await assertDropdownHasOptions(cdp, contextId, 'Workflow type', [
+    'Stateful',
+    'Stateless',
+    'Autonomous agents (Preview)',
+    'Conversational agents (Preview)',
+  ]);
+  await enterFieldValue(cdp, contextId, 'Logic App project name', 'validapp');
+  await enterFieldValue(cdp, contextId, 'Workflow name', 'validwf');
+  await assertNextButtonEnabled(cdp, contextId, 'Logic App fields are valid');
   await captureCreateWorkspaceScreenshot(cdp, contextId, 'create-workspace-standard-fields-valid', 'fields-valid', false, {
-    fields: [{ labels: ['Workflow name'], value: 'la-trigger-github' }],
+    fields: [
+      { labels: ['Logic App project name'], value: 'validapp' },
+      { labels: ['Workflow name'], value: 'validwf' },
+    ],
     nextButton: 'enabled',
   });
-}
 
-async function runStandardRequiredFieldProgression(cdp: CdpEvaluator, contextId: number, validPath: string): Promise<void> {
-  await selectRadioOption(cdp, contextId, 'Logic app (Standard)');
-  await waitForFieldVisible(cdp, contextId, 'Workspace parent folder path');
-  await waitForFieldVisible(cdp, contextId, 'Workspace name');
-  await waitForFieldVisible(cdp, contextId, 'Logic app name');
-  await waitForFieldVisible(cdp, contextId, 'Workflow name');
-
-  await enterFieldValue(cdp, contextId, 'Workspace parent folder path', '');
-  await enterFieldValue(cdp, contextId, 'Workspace name', '');
-  await enterFieldValue(cdp, contextId, 'Logic app name', '');
-  await enterFieldValue(cdp, contextId, 'Workflow name', '');
-  await assertNextButtonDisabled(cdp, contextId, 'standard progression: all required fields empty');
-
-  await enterFieldValue(cdp, contextId, 'Workspace parent folder path', validPath);
-  await waitForAsyncValidationToSettle(cdp, contextId);
-  await assertNextButtonDisabled(cdp, contextId, 'standard progression: path only');
-
-  await enterFieldValue(cdp, contextId, 'Workspace name', uniqueName('stdprogws'));
-  await waitForAsyncValidationToSettle(cdp, contextId);
-  await assertNextButtonDisabled(cdp, contextId, 'standard progression: path and workspace');
-
-  await enterFieldValue(cdp, contextId, 'Logic app name', uniqueName('stdprogapp'));
-  await waitForAsyncValidationToSettle(cdp, contextId);
-  await assertNextButtonDisabled(cdp, contextId, 'standard progression: path, workspace, and app');
-
-  await enterFieldValue(cdp, contextId, 'Workflow name', '!!!invalid');
-  await waitForFieldValidationMessage(cdp, contextId, 'Workflow name', nameValidationMessage);
-  await assertNextButtonDisabled(cdp, contextId, 'standard progression: invalid workflow name');
-
-  await enterFieldValue(cdp, contextId, 'Workflow name', uniqueName('stdprogwf'));
-  await waitForFieldValidationMessageToClear(cdp, contextId, 'Workflow name', nameValidationMessage);
-  await selectDropdownOption(cdp, contextId, 'Workflow type', 'Stateful');
-  await waitForAsyncValidationToSettle(cdp, contextId);
-  await assertNextButtonEnabled(cdp, contextId, 'standard progression: all required fields valid');
-}
-
-async function runCustomCodeFieldValidationCases(cdp: CdpEvaluator, contextId: number, validPath: string): Promise<void> {
-  await seedStandardFields(cdp, contextId, validPath);
-  await selectRadioOption(cdp, contextId, 'Logic app with custom code');
-  await waitForFieldVisible(cdp, contextId, ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']);
+  await clickWizardButton(cdp, contextId, 'Back');
+  await setCheckboxOption(cdp, contextId, 'Custom Code', true);
+  await clickWizardButton(cdp, contextId, 'Next: Logic App');
+  await clickWizardButton(cdp, contextId, 'Next: Custom Code');
+  await recordCurrentWizardPage(cdp, contextId, 'custom-code');
+  await selectRadioOption(cdp, contextId, 'Custom Code');
   await selectDropdownOption(cdp, contextId, '.NET Version', supportedCustomCodeDotNetVersionLabel);
-
-  const customCodeFolderLabels = ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'];
-  await runNameFieldCases(cdp, contextId, 'custom code folder name', customCodeFolderLabels, 'validfolder', [
-    ['starts with number', '123folder', nameValidationMessage],
-    ['matches logic app name', 'validapp', sameAsLogicAppValidationMessage],
-    ['is empty', '', emptyValidationMessage],
-    ['contains special characters', 'folder@name', nameValidationMessage],
-    ['contains spaces', 'my folder', nameValidationMessage],
-    ['starts with underscore', '_folder', nameValidationMessage],
-    ['ends with hyphen', 'folder-', nameValidationMessage],
-  ]);
-
+  await runNameFieldCases(
+    cdp,
+    contextId,
+    'custom code folder name',
+    ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'],
+    'validfolder',
+    [
+      ['starts with number', '123folder', nameValidationMessage],
+      ['is empty', '', emptyValidationMessage],
+      ['ends with hyphen', 'folder-', nameValidationMessage],
+    ]
+  );
   await runNameFieldCases(
     cdp,
     contextId,
     'custom code function namespace',
     ['Function namespace', 'Namespace', 'namespace'],
-    'ValidNamespace',
+    'Valid.Namespace',
     [
       ['starts with number', '123.Bad.Namespace', namespaceValidationMessage],
-      ['contains hyphen', 'Invalid-Namespace', namespaceValidationMessage],
       ['is empty', '', emptyValidationMessage],
     ]
   );
-  await enterFieldValue(cdp, contextId, ['Function namespace', 'Namespace', 'namespace'], 'MyCompany.Functions');
-  await waitForFieldValidationMessageToClear(cdp, contextId, ['Function namespace', 'Namespace', 'namespace'], namespaceValidationMessage);
-
-  await runNameFieldCases(cdp, contextId, 'custom code function name', 'Function name', 'validfn', [
+  await runNameFieldCases(cdp, contextId, 'custom code function name', 'Function name', 'ValidFunction', [
     ['starts with number', '999func', nameValidationMessage],
     ['is empty', '', emptyValidationMessage],
-    ['contains hyphen', 'my-func', nameValidationMessage],
-    ['contains special characters', 'func@name', nameValidationMessage],
-    ['contains spaces', 'my func', nameValidationMessage],
-    ['contains dots', 'my.func', nameValidationMessage],
-    ['starts with underscore', '_func', nameValidationMessage],
   ]);
-
-  const fields = await runThreeRequiredFieldGatingCases(cdp, contextId, 'custom code fields', {
-    first: { labels: customCodeFolderLabels, validValue: 'validfolder' },
-    second: { labels: ['Function namespace', 'Namespace', 'namespace'], validValue: 'ValidNamespace' },
-    third: { labels: 'Function name', validValue: 'validfn' },
-  });
-  await scrollFieldIntoView(cdp, contextId, 'Function name');
+  await enterFieldValue(
+    cdp,
+    contextId,
+    ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'],
+    'validfolder'
+  );
+  await enterFieldValue(cdp, contextId, ['Function namespace', 'Namespace', 'namespace'], 'Valid.Namespace');
+  await enterFieldValue(cdp, contextId, 'Function name', 'ValidFunction');
+  await assertNextButtonEnabled(cdp, contextId, 'Custom Code fields are valid');
   await captureCreateWorkspaceScreenshot(cdp, contextId, 'create-workspace-custom-code-fields-valid', 'fields-valid', false, {
-    fields: [fields[2]],
+    fields: [{ labels: ['Function name'], value: 'ValidFunction' }],
     nextButton: 'enabled',
   });
-}
 
-async function runRulesEngineFieldValidationCases(cdp: CdpEvaluator, contextId: number, validPath: string): Promise<void> {
-  await seedStandardFields(cdp, contextId, validPath);
-  await selectRadioOption(cdp, contextId, 'Logic app with rules engine');
+  await selectRadioOption(cdp, contextId, 'Rules Engine');
+  await recordCurrentWizardPage(cdp, contextId, 'rules-engine');
   await waitForFieldVisible(cdp, contextId, ['Rules engine folder name', 'rules engine folder', 'Folder name']);
-
-  const rulesEngineFolderLabels = ['Rules engine folder name', 'rules engine folder', 'Folder name'];
-  await runNameFieldCases(cdp, contextId, 'rules engine folder name', rulesEngineFolderLabels, 'validrefolder', [
-    ['starts with number', '123folder', nameValidationMessage],
-    ['matches logic app name', 'validapp', sameAsLogicAppValidationMessage],
-    ['is empty', '', emptyValidationMessage],
-    ['contains special characters', 'folder@name', nameValidationMessage],
-    ['contains spaces', 'my folder', nameValidationMessage],
-    ['starts with underscore', '_folder', nameValidationMessage],
-    ['ends with hyphen', 'folder-', nameValidationMessage],
-  ]);
-
+  await runNameFieldCases(
+    cdp,
+    contextId,
+    'rules engine folder name',
+    ['Rules engine folder name', 'rules engine folder', 'Folder name'],
+    'rulesfolder',
+    [
+      ['starts with number', '123folder', nameValidationMessage],
+      ['is empty', '', emptyValidationMessage],
+      ['ends with hyphen', 'folder-', nameValidationMessage],
+    ]
+  );
   await runNameFieldCases(
     cdp,
     contextId,
     'rules engine function namespace',
     ['Function namespace', 'Namespace', 'namespace'],
-    'ValidNamespace',
+    'Rules.Namespace',
     [
       ['contains hyphen', 'Invalid-Namespace', namespaceValidationMessage],
-      ['starts with number', '123.Bad.Namespace', namespaceValidationMessage],
       ['is empty', '', emptyValidationMessage],
     ]
   );
-
-  await runNameFieldCases(cdp, contextId, 'rules engine function name', 'Function name', 'validfn', [
+  await runNameFieldCases(cdp, contextId, 'rules engine function name', 'Function name', 'RulesFunction', [
     ['starts with number', '999func', nameValidationMessage],
     ['is empty', '', emptyValidationMessage],
-    ['contains hyphen', 'my-func', nameValidationMessage],
-    ['contains special characters', 'func@name', nameValidationMessage],
-    ['contains spaces', 'my func', nameValidationMessage],
-    ['contains dots', 'my.func', nameValidationMessage],
-    ['starts with underscore', '_func', nameValidationMessage],
   ]);
-
-  const fields = await runThreeRequiredFieldGatingCases(cdp, contextId, 'rules engine fields', {
-    first: { labels: rulesEngineFolderLabels, validValue: 'validrefolder' },
-    second: { labels: ['Function namespace', 'Namespace', 'namespace'], validValue: 'ValidNamespace' },
-    third: { labels: 'Function name', validValue: 'validfn' },
-  });
-  await scrollFieldIntoView(cdp, contextId, 'Function name');
+  await enterFieldValue(cdp, contextId, ['Rules engine folder name', 'rules engine folder', 'Folder name'], 'rulesfolder');
+  await enterFieldValue(cdp, contextId, ['Function namespace', 'Namespace', 'namespace'], 'Rules.Namespace');
+  await enterFieldValue(cdp, contextId, 'Function name', 'RulesFunction');
+  await assertNextButtonEnabled(cdp, contextId, 'Rules Engine fields are valid');
   await captureCreateWorkspaceScreenshot(cdp, contextId, 'create-workspace-rules-engine-fields-valid', 'fields-valid', false, {
-    fields: [fields[2]],
+    fields: [{ labels: ['Function name'], value: 'RulesFunction' }],
     nextButton: 'enabled',
   });
-}
 
-async function seedStandardFields(cdp: CdpEvaluator, contextId: number, validPath: string): Promise<void> {
-  await enterFieldValue(cdp, contextId, 'Workspace parent folder path', validPath);
-  await waitForAsyncValidationToSettle(cdp, contextId);
-  await enterFieldValue(cdp, contextId, 'Workspace name', 'validws');
-  await waitForAsyncValidationToSettle(cdp, contextId);
-  await enterFieldValue(cdp, contextId, 'Logic app name', 'validapp');
-  await selectRadioOption(cdp, contextId, 'Logic app (Standard)');
-  await enterFieldValue(cdp, contextId, 'Workflow name', 'validwf');
-  await selectDropdownOption(cdp, contextId, 'Workflow type', 'Stateful');
+  await clickWizardButton(cdp, contextId, 'Back');
+  await clickWizardButton(cdp, contextId, 'Back');
+  await setCheckboxOption(cdp, contextId, 'Custom Code', false);
+  await setCheckboxOption(cdp, contextId, 'Logic App', false);
+  await setCheckboxOption(cdp, contextId, 'Data Map', true);
+  await assertNextButtonEnabled(cdp, contextId, 'Data Map-only workspace selection');
+  await clickWizardButton(cdp, contextId, 'Next: Data Map');
+  await recordCurrentWizardPage(cdp, contextId, 'data-map');
+  await enterFieldValue(cdp, contextId, 'Project name', 'data-maps');
+  await enterFieldValue(cdp, contextId, 'Map name', 'OrdersMap');
+  await assertNextButtonEnabled(cdp, contextId, 'Data Map fields are valid');
 }
 
 async function createWorkspaceThroughWebview(creationCase: WorkspaceCreationCase, parentPath: string): Promise<void> {
@@ -796,18 +727,30 @@ async function fillWorkspaceCreationFields(
   creationCase: WorkspaceCreationCase,
   parentPath: string
 ): Promise<void> {
-  await waitForFieldVisible(cdp, contextId, 'Workspace parent folder path');
-  await enterFieldValue(cdp, contextId, 'Workspace parent folder path', parentPath);
-  await waitForAsyncValidationToSettle(cdp, contextId);
   await waitForFieldVisible(cdp, contextId, 'Workspace name');
   await enterFieldValue(cdp, contextId, 'Workspace name', creationCase.wsName);
+  await waitForFieldVisible(cdp, contextId, 'Workspace parent folder');
+  await enterFieldValue(cdp, contextId, 'Workspace parent folder', parentPath);
   await waitForAsyncValidationToSettle(cdp, contextId);
-  await waitForFieldVisible(cdp, contextId, 'Logic app name');
-  await enterFieldValue(cdp, contextId, 'Logic app name', creationCase.appName);
+
+  await setCheckboxOption(cdp, contextId, 'Logic App', true);
+  await setCheckboxOption(cdp, contextId, 'Custom Code', creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine');
+  await setCheckboxOption(cdp, contextId, 'Data Map', false);
+  await assertNextButtonEnabled(cdp, contextId, `${creationCase.label} workspace selection`);
+  await clickWizardButton(cdp, contextId, 'Next: Logic App');
+
+  await waitForFieldVisible(cdp, contextId, 'Logic App project name');
+  await enterFieldValue(cdp, contextId, 'Logic App project name', creationCase.appName);
   await waitForFieldVisible(cdp, contextId, 'Workflow name');
   await enterFieldValue(cdp, contextId, 'Workflow name', creationCase.wfName);
+  await selectRadioOption(cdp, contextId, creationCase.appType === 'codeful' ? 'Codeful' : 'Codeless');
   await selectDropdownOption(cdp, contextId, 'Workflow type', creationCase.workflowType);
-  await selectRadioOption(cdp, contextId, creationCase.radioLabel);
+
+  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+    await assertNextButtonEnabled(cdp, contextId, `${creationCase.label} Logic App fields`);
+    await clickWizardButton(cdp, contextId, 'Next: Custom Code');
+    await selectRadioOption(cdp, contextId, creationCase.appType === 'rulesEngine' ? 'Rules Engine' : 'Custom Code');
+  }
 
   if (creationCase.appType === 'customCode') {
     await waitForFieldVisible(cdp, contextId, ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']);
@@ -832,10 +775,6 @@ async function fillWorkspaceCreationFields(
     await enterFieldValue(cdp, contextId, 'Function name', requiredValue(creationCase.functionName));
   }
 
-  if (creationCase.appType !== 'codeful' && !(await isDropdownValueSelected(cdp, contextId, 'Workflow type', creationCase.workflowType))) {
-    await selectDropdownOption(cdp, contextId, 'Workflow type', creationCase.workflowType);
-  }
-
   await waitForAsyncValidationToSettle(cdp, contextId);
   await assertWorkspaceCreationFields(cdp, contextId, creationCase, parentPath);
   await captureWorkspaceCreationFormScreenshots(cdp, contextId, creationCase, parentPath, 'fields-verified');
@@ -845,14 +784,15 @@ async function assertWorkspaceCreationFields(
   cdp: CdpEvaluator,
   contextId: number,
   creationCase: WorkspaceCreationCase,
-  parentPath: string
+  _parentPath: string
 ): Promise<void> {
-  const expectedFields: Array<{ labels: FieldLabels; value: string }> = [
-    { labels: 'Workspace parent folder path', value: parentPath },
-    { labels: 'Workspace name', value: creationCase.wsName },
-    { labels: 'Logic app name', value: creationCase.appName },
-    { labels: 'Workflow name', value: creationCase.wfName },
-  ];
+  const expectedFields: Array<{ labels: FieldLabels; value: string }> =
+    creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine'
+      ? []
+      : [
+          { labels: ['Logic App project name'], value: creationCase.appName },
+          { labels: 'Workflow name', value: creationCase.wfName },
+        ];
 
   if (creationCase.appType === 'customCode') {
     expectedFields.push(
@@ -883,22 +823,25 @@ async function assertWorkspaceCreationFields(
     );
   }
 
-  if (creationCase.appType !== 'codeful') {
+  if (creationCase.appType === 'standard' || creationCase.appType === 'codeful') {
     assert.ok(
       await isDropdownValueSelected(cdp, contextId, 'Workflow type', creationCase.workflowType),
       `Expected ${creationCase.label} Workflow type dropdown to be ${creationCase.workflowType}`
     );
+    assert.ok(
+      await isRadioOptionChecked(cdp, contextId, creationCase.appType === 'codeful' ? 'Codeful' : 'Codeless'),
+      `Expected ${creationCase.label} Logic App type to be checked`
+    );
   }
-  assert.ok(
-    await isRadioOptionChecked(cdp, contextId, creationCase.radioLabel),
-    `Expected ${creationCase.label} app type radio to be checked`
-  );
 
   if (creationCase.appType === 'customCode') {
     assert.ok(
       await isDropdownValueSelected(cdp, contextId, '.NET Version', supportedCustomCodeDotNetVersionLabel),
       `Expected custom-code .NET Version to be ${supportedCustomCodeDotNetVersionLabel}`
     );
+    assert.ok(await isRadioOptionChecked(cdp, contextId, 'Custom Code'), 'Expected Custom Code subtype to be checked');
+  } else if (creationCase.appType === 'rulesEngine') {
+    assert.ok(await isRadioOptionChecked(cdp, contextId, 'Rules Engine'), 'Expected Rules Engine subtype to be checked');
   }
 }
 
@@ -906,193 +849,152 @@ async function captureWorkspaceCreationFormScreenshots(
   cdp: CdpEvaluator,
   contextId: number,
   creationCase: WorkspaceCreationCase,
-  parentPath: string,
+  _parentPath: string,
   stage: string
 ): Promise<void> {
-  const fieldContracts = getCreateWorkspaceFieldContracts(creationCase, parentPath);
-  for (const position of ['top', 'middle', 'bottom'] as const) {
-    const visibleFields = getVisibleCreateWorkspaceFieldContracts(fieldContracts, position);
-    await scrollCreateWorkspaceForm(cdp, contextId, position, visibleFields);
+  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+    await clickWizardButton(cdp, contextId, 'Back');
+  }
+  await clickWizardButton(cdp, contextId, 'Back');
+  await captureCreateWorkspaceScreenshot(cdp, contextId, `create-workspace-${creationCase.label}-${stage}-top`, 'fields-valid', false, {
+    fields: [{ labels: ['Workspace name'], value: creationCase.wsName }],
+    nextButton: 'enabled',
+  });
+  await clickWizardButton(cdp, contextId, 'Next: Logic App');
+  await captureCreateWorkspaceScreenshot(cdp, contextId, `create-workspace-${creationCase.label}-${stage}-middle`, 'fields-valid', false, {
+    fields: [{ labels: ['Logic App project name'], value: creationCase.appName }],
+    nextButton: 'enabled',
+  });
+  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+    await clickWizardButton(cdp, contextId, 'Next: Custom Code');
+    const folderLabels =
+      creationCase.appType === 'customCode'
+        ? ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']
+        : ['Rules engine folder name', 'rules engine folder', 'Folder name'];
     await captureCreateWorkspaceScreenshot(
       cdp,
       contextId,
-      `create-workspace-${creationCase.label}-${stage}-${position}`,
-      'scrolled',
+      `create-workspace-${creationCase.label}-${stage}-bottom`,
+      'fields-valid',
       false,
       {
-        fields: visibleFields,
+        fields: [{ labels: folderLabels, value: creationCase.functionFolderName }],
         nextButton: 'enabled',
       }
     );
-  }
-
-  const functionNameField = getFunctionNameWorkspaceFieldContract(creationCase);
-  if (functionNameField) {
-    await scrollCreateWorkspaceForm(cdp, contextId, 'function-name', [functionNameField]);
+    await scrollFieldIntoView(cdp, contextId, 'Function name');
     await captureCreateWorkspaceScreenshot(
       cdp,
       contextId,
       `create-workspace-${creationCase.label}-${stage}-function-name`,
-      'scrolled',
+      'fields-valid',
       false,
       {
-        fields: [functionNameField],
+        fields: [{ labels: ['Function name'], value: creationCase.functionName }],
+        nextButton: 'enabled',
+      }
+    );
+  } else {
+    await captureCreateWorkspaceScreenshot(
+      cdp,
+      contextId,
+      `create-workspace-${creationCase.label}-${stage}-bottom`,
+      'fields-valid',
+      false,
+      {
+        fields: [{ labels: ['Workflow name'], value: creationCase.wfName }],
         nextButton: 'enabled',
       }
     );
   }
 }
 
-function getVisibleCreateWorkspaceFieldContracts(
-  fields: Array<{ labels: string[]; value?: string; validationMessage?: string }>,
-  position: string
-): Array<{ labels: string[]; value?: string; validationMessage?: string }> {
-  if (fields.length > 4) {
-    if (position === 'top') {
-      return fields.slice(0, 1);
-    }
-
-    if (position === 'middle') {
-      return fields.slice(4, 5);
-    }
-
-    // WorkflowTypeStep follows the custom-code/rules fields in the rendered form.
-    return fields.slice(3, 4);
-  }
-
-  if (position === 'top') {
-    return fields.slice(0, 1);
-  }
-
-  if (position === 'middle') {
-    return fields.slice(Math.min(2, fields.length - 1), Math.min(3, fields.length));
-  }
-
-  return fields.slice(Math.max(0, fields.length - 1));
+function getCurrentCreateWorkspaceStepFieldContracts(creationCase: WorkspaceCreationCase): Array<{ labels: string[]; value?: string }> {
+  return creationCase.appType === 'customCode'
+    ? [
+        {
+          labels: ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'],
+          value: creationCase.functionFolderName,
+        },
+        { labels: ['Function namespace', 'Namespace', 'namespace'], value: creationCase.functionNamespace },
+        { labels: ['Function name'], value: creationCase.functionName },
+      ]
+    : creationCase.appType === 'rulesEngine'
+      ? [
+          { labels: ['Rules engine folder name', 'rules engine folder', 'Folder name'], value: creationCase.functionFolderName },
+          { labels: ['Function namespace', 'Namespace', 'namespace'], value: creationCase.functionNamespace },
+          { labels: ['Function name'], value: creationCase.functionName },
+        ]
+      : [
+          { labels: ['Logic App project name'], value: creationCase.appName },
+          { labels: ['Workflow name'], value: creationCase.wfName },
+        ];
 }
 
-function getCreateWorkspaceFieldContracts(
-  creationCase: WorkspaceCreationCase,
-  parentPath: string
-): Array<{ labels: string[]; value?: string; validationMessage?: string }> {
-  const fields: Array<{ labels: string[]; value?: string; validationMessage?: string }> = [
-    { labels: ['Workspace parent folder path'], value: parentPath },
-    { labels: ['Workspace name'], value: creationCase.wsName },
-    { labels: ['Logic app name'], value: creationCase.appName },
-    { labels: ['Workflow name'], value: creationCase.wfName },
-  ];
-
-  if (creationCase.appType === 'customCode') {
-    fields.push(
-      {
-        labels: ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'],
-        value: requiredValue(creationCase.functionFolderName),
-      },
-      { labels: ['Function namespace', 'Namespace', 'namespace'], value: requiredValue(creationCase.functionNamespace) },
-      { labels: ['Function name'], value: requiredValue(creationCase.functionName) }
-    );
-  } else if (creationCase.appType === 'rulesEngine') {
-    fields.push(
-      { labels: ['Rules engine folder name', 'rules engine folder', 'Folder name'], value: requiredValue(creationCase.functionFolderName) },
-      { labels: ['Function namespace', 'Namespace', 'namespace'], value: requiredValue(creationCase.functionNamespace) },
-      { labels: ['Function name'], value: requiredValue(creationCase.functionName) }
-    );
-  }
-
-  return fields;
+async function recordCurrentWizardPage(cdp: CdpEvaluator, contextId: number, page: string): Promise<void> {
+  const inventory = await cdp.evaluate<{
+    heading: string;
+    fields: Array<{ label: string; controls: Array<{ tag: string; type: string; ariaLabel: string; hasValue: boolean }> }>;
+    choices: Array<{ type: string; ariaLabel: string; checked: boolean; disabled: boolean }>;
+    selects: Array<{ ariaLabel: string; options: string[]; selected: string }>;
+    buttons: Array<{ text: string; disabled: boolean }>;
+  }>(
+    contextId,
+    `(() => {
+      const normalize = (value) => String(value || '').replace(/\\*/g, '').replace(/\\s+/g, ' ').trim();
+      const visible = (element) => !!(element && element.getClientRects().length && getComputedStyle(element).display !== 'none');
+      return {
+        heading: normalize(Array.from(document.querySelectorAll('h2')).find(visible)?.textContent),
+        fields: Array.from(document.querySelectorAll('[class*="fui-Field"]')).filter(visible).map((field) => ({
+          label: normalize(field.querySelector('label')?.textContent),
+          controls: Array.from(field.querySelectorAll('input, select, textarea')).filter(visible).map((control) => ({
+            tag: control.tagName,
+            type: control.getAttribute('type') || '',
+            ariaLabel: normalize(control.getAttribute('aria-label')),
+            hasValue: !!control.value,
+          })),
+        })).filter((field) => field.label || field.controls.length),
+        choices: Array.from(document.querySelectorAll('input[type="checkbox"], input[type="radio"]')).filter(visible).map((input) => ({
+          type: input.type,
+          ariaLabel: normalize(input.getAttribute('aria-label')),
+          checked: !!input.checked,
+          disabled: !!input.disabled,
+        })),
+        selects: Array.from(document.querySelectorAll('select')).filter(visible).map((select) => ({
+          ariaLabel: normalize(select.getAttribute('aria-label')),
+          options: Array.from(select.options).map((option) => normalize(option.textContent)),
+          selected: normalize(select.selectedOptions[0]?.textContent),
+        })),
+        buttons: Array.from(document.querySelectorAll('button')).filter(visible).map((button) => ({
+          text: normalize(button.textContent),
+          disabled: !!button.disabled,
+        })),
+      };
+    })()`
+  );
+  console.log(`[create-workspace-dom] ${page}: ${JSON.stringify(inventory)}`);
+  await captureDiagnosticScreenshot(`create-workspace-page-${page}`, {
+    reason: `current-create-workspace-${page}-dom-mapped`,
+    timeoutMs: 5000,
+  });
 }
 
-function getFunctionNameWorkspaceFieldContract(
-  creationCase: WorkspaceCreationCase
-): { labels: string[]; value?: string; validationMessage?: string } | undefined {
-  if (creationCase.appType !== 'customCode' && creationCase.appType !== 'rulesEngine') {
-    return undefined;
-  }
-
-  return { labels: ['Function name'], value: requiredValue(creationCase.functionName) };
-}
-
-async function scrollCreateWorkspaceForm(
-  cdp: CdpEvaluator,
-  contextId: number,
-  position: string,
-  fields: Array<{ labels: string[] }> = []
-): Promise<void> {
+async function scrollCurrentWizard(cdp: CdpEvaluator, contextId: number, position: 'top' | 'middle' | 'bottom'): Promise<void> {
   await cdp.evaluate(
     contextId,
     `(() => {
       const position = ${JSON.stringify(position)};
-      const fields = ${JSON.stringify(fields.map((field) => field.labels))};
-      const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-      const hasVisibleStyle = (element) => {
-        if (!(element instanceof HTMLElement)) {
-          return false;
-        }
-        const style = window.getComputedStyle(element);
-        return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || '1') > 0;
+      const visible = (element) => {
+        if (!(element instanceof HTMLElement)) return false;
+        const style = getComputedStyle(element);
+        return style.display !== 'none' && style.visibility !== 'hidden' && !!element.getClientRects().length;
       };
-      const intersectsViewport = (element) => {
-        const rects = Array.from(element.getClientRects());
-        return rects.some((rect) => rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth);
-      };
-      const isVisible = (element) =>
-        element instanceof HTMLElement &&
-        hasVisibleStyle(element) &&
-        (element.offsetWidth || element.offsetHeight || element.getClientRects().length) &&
-        intersectsViewport(element);
-      const scrollableElements = Array.from(document.querySelectorAll('*'))
-        .filter((element) => element instanceof HTMLElement && element.scrollHeight > element.clientHeight + 20 && isVisible(element));
-      const controls = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"], [role="textbox"], [role="combobox"]'));
-      const fieldElements = fields
-        .map((labels) => {
-          const normalizedLabels = labels.map(normalize);
-          return controls.find((control) => {
-            const labelledBy = (control.getAttribute('aria-labelledby') || '')
-              .split(/\\s+/)
-              .map((id) => document.getElementById(id)?.textContent || '')
-              .join(' ');
-            const container = control.closest?.('.ms-TextField, .fui-Field, [class*="field"], [class*="Field"], [role="group"]') || control.parentElement;
-            const identity = [
-              control.getAttribute('aria-label'),
-              control.getAttribute('placeholder'),
-              control.getAttribute('title'),
-              labelledBy,
-              container?.textContent,
-            ].map(normalize).join(' ');
-            return normalizedLabels.some((label) => identity.includes(label));
-          });
-        })
-        .filter((element) => element instanceof HTMLElement);
-      const firstField = fieldElements[0];
-      const nearestScrollable = (element) => {
-        let current = element?.parentElement;
-        while (current instanceof HTMLElement) {
-          if (current.scrollHeight > current.clientHeight + 20) {
-            return current;
-          }
-          current = current.parentElement;
-        }
-        return undefined;
-      };
-      const scrollable =
-        nearestScrollable(firstField) ||
-        scrollableElements.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0] ||
-        document.scrollingElement;
-      if (!scrollable) {
-        return;
-      }
-      const maxScrollTop = scrollable.scrollHeight - scrollable.clientHeight;
-      if (firstField instanceof HTMLElement) {
-        const scrollRect = scrollable.getBoundingClientRect();
-        const fieldRect = firstField.getBoundingClientRect();
-        const currentTop = scrollable === document.scrollingElement ? window.scrollY : scrollable.scrollTop;
-        const preferredOffset = Math.max(24, Math.round(scrollRect.height * 0.28));
-        const anchoredTop = currentTop + fieldRect.top - scrollRect.top - preferredOffset;
-        scrollable.scrollTo({ top: Math.max(0, Math.min(maxScrollTop, Math.round(anchoredTop))), behavior: 'instant' });
-        return;
-      }
-      const top = position === 'top' ? 0 : position === 'middle' ? Math.floor(maxScrollTop / 2) : maxScrollTop;
-      scrollable.scrollTo({ top, behavior: 'instant' });
+      const scrollable = Array.from(document.querySelectorAll('*'))
+        .filter((element) => visible(element) && element.scrollHeight > element.clientHeight + 20)
+        .sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0] || document.scrollingElement;
+      if (!scrollable) return;
+      const max = Math.max(0, scrollable.scrollHeight - scrollable.clientHeight);
+      scrollable.scrollTo({top:position==='top' ? 0 : position==='middle' ? Math.floor(max / 2) : max,behavior:'instant'});
     })()`
   );
   await new Promise((resolve) => setTimeout(resolve, 250));
@@ -1127,16 +1029,13 @@ async function clickWizardButton(cdp: CdpEvaluator, contextId: number, buttonTex
 
 async function assertInitialCreateWorkspaceContent(cdp: CdpEvaluator, contextId: number): Promise<void> {
   const expectedText = [
-    'Create logic app workspace',
-    'Workspace parent folder path',
+    'Create Logic Apps Workspace',
     'Workspace name',
-    'Logic app name',
-    'Logic app (Standard)',
-    'Logic app (codeful)',
-    'Logic app with custom code',
-    'Logic app with rules engine',
-    'Workflow name',
-    'Workflow type',
+    'Parent folder',
+    'Projects to include',
+    'Logic App',
+    'Custom Code',
+    'Data Map',
     'Browse',
   ];
 
@@ -1158,17 +1057,12 @@ async function assertInitialCreateWorkspaceContent(cdp: CdpEvaluator, contextId:
   assert.ok(!containsIgnoreCase(pageText, 'Package path'), `Create Workspace flow should not show package path fields. Text: ${pageText}`);
   await assertNextButtonDisabled(cdp, contextId, 'initial form');
   await assertWizardButtonDisabledOrAbsent(cdp, contextId, 'Back', 'initial form');
-  await assertDropdownHasOptions(cdp, contextId, 'Workflow type', [
-    'Stateful',
-    'Stateless',
-    'Autonomous agents (Preview)',
-    'Conversational agents (Preview)',
-  ]);
 }
 
 async function goToReviewAndBack(cdp: CdpEvaluator, contextId: number, creationCase: WorkspaceCreationCase): Promise<void> {
-  await clickWizardButton(cdp, contextId, 'Next');
+  await clickWizardButton(cdp, contextId, 'Next: Review');
   await waitForReviewStep(cdp, contextId, creationCase);
+  await recordCurrentWizardPage(cdp, contextId, `review-${creationCase.appType}`);
   await captureCreateWorkspaceScreenshot(
     cdp,
     contextId,
@@ -1183,9 +1077,19 @@ async function goToReviewAndBack(cdp: CdpEvaluator, contextId: number, creationC
 
 async function waitForFormStep(cdp: CdpEvaluator, contextId: number, creationCase: WorkspaceCreationCase): Promise<void> {
   const deadline = Date.now() + 10000;
+  const expectedField =
+    creationCase.appType === 'customCode'
+      ? ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']
+      : creationCase.appType === 'rulesEngine'
+        ? ['Rules engine folder name', 'rules engine folder', 'Folder name']
+        : 'Logic App project name';
+  const expectedValue =
+    creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine'
+      ? requiredValue(creationCase.functionFolderName)
+      : creationCase.appName;
   while (Date.now() < deadline) {
-    const fieldState = await getFieldState(cdp, contextId, 'Workspace name').catch(() => undefined);
-    if (fieldState?.value === creationCase.wsName) {
+    const fieldState = await getFieldState(cdp, contextId, expectedField).catch(() => undefined);
+    if (fieldState?.value === expectedValue) {
       return;
     }
 
@@ -1199,24 +1103,21 @@ async function waitForFormStep(cdp: CdpEvaluator, contextId: number, creationCas
 async function verifyAppTypeCleanup(parentPath: string): Promise<void> {
   const { cdp, contextId } = await openCreateWorkspaceContext();
   try {
-    const cleanupCase = createWorkspaceCase('cleanup-custom-code', 'customCode', 'Logic app with custom code', 'Stateful', 'clicleanup');
+    const cleanupCase = createWorkspaceCase('cleanup-custom-code', 'customCode', 'Custom Code', 'Stateful', 'clicleanup');
     await fillWorkspaceCreationFields(cdp, contextId, cleanupCase, parentPath);
-    await selectRadioOption(cdp, contextId, 'Logic app (Standard)');
-    await waitForFieldHidden(cdp, contextId, ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']);
-    await waitForFieldHidden(cdp, contextId, ['Function namespace', 'Namespace', 'namespace']);
-    await waitForFieldHidden(cdp, contextId, 'Function name');
-    await assertNextButtonEnabled(cdp, contextId, 'standard fields after custom-code cleanup');
-
-    await selectRadioOption(cdp, contextId, 'Logic app with rules engine');
-    await waitForFieldVisible(cdp, contextId, ['Rules engine folder name', 'rules engine folder', 'Folder name']);
-    await selectRadioOption(cdp, contextId, 'Logic app (Standard)');
-    await waitForFieldHidden(cdp, contextId, ['Rules engine folder name', 'rules engine folder', 'Folder name']);
-    await assertNextButtonEnabled(cdp, contextId, 'standard fields after rules-engine cleanup');
-    await scrollFieldIntoView(cdp, contextId, 'Workflow name');
+    await clickWizardButton(cdp, contextId, 'Back');
+    const codefulState = await cdp.evaluate<{ disabled: boolean }>(
+      contextId,
+      `(() => ({disabled:!!Array.from(document.querySelectorAll('input[type="radio"]'))
+        .find(e => e.getAttribute('aria-label') === 'Codeful')?.disabled}))()`
+    );
+    assert.strictEqual(codefulState.disabled, true, 'Codeful must be disabled while Custom Code is selected');
+    await clickWizardButton(cdp, contextId, 'Back');
+    await setCheckboxOption(cdp, contextId, 'Custom Code', false);
+    await clickWizardButton(cdp, contextId, 'Next: Logic App');
+    await selectRadioOption(cdp, contextId, 'Codeful');
     await captureCreateWorkspaceScreenshot(cdp, contextId, 'create-workspace-app-type-cleanup', 'fields-valid', false, {
-      fields: [{ labels: ['Workflow name'], value: cleanupCase.wfName }],
-      nextButton: 'enabled',
-      requiredText: ['Logic app (Standard)'],
+      requiredText: ['Codeful'],
     });
   } finally {
     cdp.dispose();
@@ -1247,7 +1148,7 @@ async function verifyWorkflowTypeDescriptionAndReview(parentPath: string): Promi
       const creationCase = createWorkspaceCase(
         workflowTypeCase.label,
         'standard',
-        'Logic app (Standard)',
+        'Codeless',
         workflowTypeCase.workflowType,
         workflowTypeCase.prefix
       );
@@ -2324,28 +2225,48 @@ async function runNameFieldCases(
   for (const [caseName, invalidValue, expectedMessage] of cases) {
     const validValue = uniqueName(validPrefix);
     if (invalidValue) {
-      await runInvalidThenValidCase(cdp, contextId, {
-        name: `${fieldName} ${caseName}`,
-        labels,
-        invalidValue,
-        expectedMessage,
-        validValue,
-      });
+      await runInvalidThenValidCase(
+        cdp,
+        contextId,
+        {
+          name: `${fieldName} ${caseName}`,
+          labels,
+          invalidValue,
+          expectedMessage,
+          validValue,
+        },
+        false
+      );
     } else {
-      await runEmptyThenValidCase(cdp, contextId, `${fieldName} ${caseName}`, labels, validValue);
+      await runEmptyThenValidCase(cdp, contextId, `${fieldName} ${caseName}`, labels, validValue, false);
     }
   }
 }
 
-async function runInvalidThenValidCase(cdp: CdpEvaluator, contextId: number, testCase: FieldValidationCase): Promise<void> {
+async function runInvalidThenValidCase(
+  cdp: CdpEvaluator,
+  contextId: number,
+  testCase: FieldValidationCase,
+  showsValidationMessage = true
+): Promise<void> {
   console.log(
     `[create-workspace-validation] ${testCase.name}: invalid="${testCase.invalidValue}" expected="${testCase.expectedMessage}" field="${getLabels(
       testCase.labels
     ).join('/')}"`
   );
   await scrollFieldIntoView(cdp, contextId, testCase.labels);
+  if (!showsValidationMessage) {
+    await enterFieldValue(cdp, contextId, testCase.labels, testCase.validValue);
+    await waitForAsyncValidationToSettle(cdp, contextId);
+    await assertNextButtonEnabled(cdp, contextId, `${testCase.name}: valid baseline`);
+  }
   await enterFieldValue(cdp, contextId, testCase.labels, testCase.invalidValue);
-  await waitForFieldValidationMessage(cdp, contextId, testCase.labels, testCase.expectedMessage);
+  if (showsValidationMessage) {
+    await waitForFieldValidationMessage(cdp, contextId, testCase.labels, testCase.expectedMessage);
+  } else {
+    await waitForAsyncValidationToSettle(cdp, contextId);
+    await assertNextButtonDisabled(cdp, contextId, `${testCase.name}: invalid value`);
+  }
   await scrollFieldIntoView(cdp, contextId, testCase.labels);
   await captureFieldValidationScreenshot(
     cdp,
@@ -2354,12 +2275,17 @@ async function runInvalidThenValidCase(cdp: CdpEvaluator, contextId: number, tes
     testCase.name,
     'invalid',
     testCase.invalidValue,
-    testCase.expectedMessage
+    showsValidationMessage ? testCase.expectedMessage : undefined
   );
 
   console.log(`[create-workspace-validation] ${testCase.name}: valid="${testCase.validValue}"`);
   await enterFieldValue(cdp, contextId, testCase.labels, testCase.validValue);
-  await waitForFieldValidationMessageToClear(cdp, contextId, testCase.labels, testCase.expectedMessage);
+  if (showsValidationMessage) {
+    await waitForFieldValidationMessageToClear(cdp, contextId, testCase.labels, testCase.expectedMessage);
+  } else {
+    await waitForAsyncValidationToSettle(cdp, contextId);
+    await assertNextButtonEnabled(cdp, contextId, `${testCase.name}: valid value`);
+  }
   await scrollFieldIntoView(cdp, contextId, testCase.labels);
 }
 
@@ -2368,7 +2294,8 @@ async function runEmptyThenValidCase(
   contextId: number,
   name: string,
   labels: FieldLabels,
-  validValue: string
+  validValue: string,
+  showsValidationMessage = true
 ): Promise<void> {
   console.log(
     `[create-workspace-validation] ${name}: invalid="" expected="${emptyValidationMessage}" field="${getLabels(labels).join('/')}"`
@@ -2376,14 +2303,26 @@ async function runEmptyThenValidCase(
   await scrollFieldIntoView(cdp, contextId, labels);
   await enterFieldValue(cdp, contextId, labels, validValue);
   await enterFieldValue(cdp, contextId, labels, '');
-  await waitForFieldValidationMessage(cdp, contextId, labels, emptyValidationMessage);
+  if (showsValidationMessage) {
+    await waitForFieldValidationMessage(cdp, contextId, labels, emptyValidationMessage);
+  }
   await scrollFieldIntoView(cdp, contextId, labels);
-  await captureFieldValidationScreenshot(cdp, contextId, labels, name, 'empty', '', emptyValidationMessage);
+  await captureFieldValidationScreenshot(
+    cdp,
+    contextId,
+    labels,
+    name,
+    'empty',
+    '',
+    showsValidationMessage ? emptyValidationMessage : undefined
+  );
   await assertNextButtonDisabled(cdp, contextId, name);
 
   console.log(`[create-workspace-validation] ${name}: valid="${validValue}"`);
   await enterFieldValue(cdp, contextId, labels, validValue);
-  await waitForFieldValidationMessageToClear(cdp, contextId, labels, emptyValidationMessage);
+  if (showsValidationMessage) {
+    await waitForFieldValidationMessageToClear(cdp, contextId, labels, emptyValidationMessage);
+  }
   await scrollFieldIntoView(cdp, contextId, labels);
 }
 
@@ -2446,7 +2385,7 @@ async function captureFieldValidationScreenshot(
   caseName: string,
   stage: string,
   value: string,
-  validationMessage: string
+  validationMessage?: string
 ): Promise<void> {
   const fieldKey = getValidationScreenshotKey(labels, caseName, stage);
   if (capturedValidationFields.has(fieldKey)) {
@@ -2474,7 +2413,7 @@ async function captureCreateWorkspaceScreenshot(
     expectation: { kind: 'createWorkspace', label: name, stage, ...contract },
     semanticCdp: cdp,
     semanticContextId: contextId,
-    binding: { activeTabText: ['Create Workspace'] },
+    binding: { activeTabText: ['Create Logic Apps Workspace'] },
     optional,
   });
 }

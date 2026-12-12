@@ -870,9 +870,9 @@ export async function hasExactVisibleWorkbenchIframeForTarget(
 
 export async function waitForCreateWorkspaceFrameContext(cdp: CdpConnection, timeoutMs = 15000): Promise<number> {
   return waitForWebviewFrameContext(cdp, {
-    allTextIncludes: ['Create logic app workspace', 'Workspace parent folder path', 'Workspace name'],
+    allTextIncludes: ['Create Logic Apps Workspace', 'Workspace parent folder', 'Workspace name', 'Next: Logic App'],
     description: 'Create Workspace webview DOM context',
-    requiredSelector: 'input, textarea, [contenteditable="true"], [role="textbox"], [role="combobox"]',
+    requiredSelector: 'button',
     timeoutMs,
   });
 }

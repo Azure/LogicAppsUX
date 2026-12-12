@@ -440,8 +440,8 @@ async function testCreateWorkspaceContextRequiresOwnDocumentControls(): Promise<
     {
       id: 1,
       diagnostics: {
-        ownText: 'Create logic app workspace Workspace parent folder path Workspace name',
-        text: 'Create logic app workspace Workspace parent folder path Workspace name',
+        ownText: 'Create Logic Apps Workspace Workspace parent folder Workspace name Next: Logic App',
+        text: 'Create Logic Apps Workspace Workspace parent folder Workspace name Next: Logic App',
         readyState: 'complete',
         location: 'vscode-webview://outer-host/',
         html: '<iframe></iframe>',
@@ -453,8 +453,8 @@ async function testCreateWorkspaceContextRequiresOwnDocumentControls(): Promise<
             src: 'vscode-webview://inner/',
             location: 'vscode-webview://inner/',
             readyState: 'complete',
-            text: 'Create logic app workspace Workspace parent folder path Workspace name',
-            html: '<input aria-label="Workspace parent folder path">',
+            text: 'Create Logic Apps Workspace Workspace parent folder Workspace name Next: Logic App',
+            html: '<button>Next: Logic App</button>',
           },
         ],
         requiredSelectorFound: false,
@@ -463,11 +463,11 @@ async function testCreateWorkspaceContextRequiresOwnDocumentControls(): Promise<
     {
       id: 2,
       diagnostics: {
-        ownText: 'Create logic app workspace Workspace parent folder path Workspace name',
-        text: 'Create logic app workspace Workspace parent folder path Workspace name',
+        ownText: 'Create Logic Apps Workspace Workspace parent folder Workspace name Next: Logic App',
+        text: 'Create Logic Apps Workspace Workspace parent folder Workspace name Next: Logic App',
         readyState: 'complete',
         location: 'vscode-webview://create-workspace/',
-        html: '<input aria-label="Workspace parent folder path">',
+        html: '<button>Next: Logic App</button>',
         scripts: [],
         links: [],
         frames: [],

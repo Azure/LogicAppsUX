@@ -1,5 +1,18 @@
 import type { ILayerProps } from '@fluentui/react';
-import { Divider, mergeClasses, MessageBar, MessageBarBody, Text, Drawer, Spinner, MessageBarTitle } from '@fluentui/react-components';
+import {
+  Divider,
+  mergeClasses,
+  MessageBar,
+  MessageBarBody,
+  Text,
+  Drawer,
+  Spinner,
+  MessageBarTitle,
+  createPresenceComponent,
+  motionTokens,
+} from '@fluentui/react-components';
+import type { DrawerProps } from '@fluentui/react-components';
+import type { CSSProperties } from 'react';
 import { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import { useIntl } from 'react-intl';
 import type { PageActionTelemetryData } from '../telemetry/models';
@@ -13,6 +26,19 @@ import type { PanelNodeData } from './types';
 import { equals, guid, SUBGRAPH_TYPES } from '@microsoft/logic-apps-shared';
 import constants from '../constants';
 import { TeachingPopup } from '../teachingPopup';
+
+// Animate layout width, not just the surface transform, so the canvas follows the drawer.
+const PanelWidthMotion = createPresenceComponent(() => {
+  const keyframes = [{ width: '0px' }, { width: 'var(--msla-panel-width)' }];
+  return {
+    enter: { keyframes, duration: motionTokens.durationFast, easing: motionTokens.curveDecelerateMid },
+    exit: { keyframes: [...keyframes].reverse(), duration: motionTokens.durationFast, easing: motionTokens.curveDecelerateMid },
+  };
+});
+
+const panelSurfaceMotion: DrawerProps['surfaceMotion'] = {
+  children: (_Component, motionProps) => <PanelWidthMotion {...motionProps} appear />,
+};
 
 export type PanelContainerProps = {
   enableNodeNavigation?: boolean;
@@ -29,6 +55,8 @@ export type PanelContainerProps = {
   renderNodeObserver?: (nodeId: string) => React.ReactNode;
   layerProps?: ILayerProps;
   canResubmit?: boolean;
+  resubmitDisabled?: boolean;
+  resubmitDisabledTooltip?: string;
   overrideWidth?: string;
   resubmitOperation?: (nodeId: string) => void;
   onUnpinAction?: () => void;
@@ -56,6 +84,8 @@ export const PanelContainer = ({
   panelScope,
   suppressDefaultNodeSelectFunctionality,
   canResubmit,
+  resubmitDisabled,
+  resubmitDisabledTooltip,
   resubmitOperation,
   onUnpinAction,
   readOnlyMode,
@@ -110,8 +140,11 @@ export const PanelContainer = ({
   );
   const panelRef = useRef<HTMLDivElement>(null);
 
-  // Viewport-aware panel width
+  const open = !isCollapsed && !!(customContent || node || alternateSelectedNode);
+
+  // Viewport- and host-aware panel width so narrow embedded hosts don't clip outer controls.
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  const [hostWidth, setHostWidth] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     const handleResize = () => {
@@ -122,27 +155,53 @@ export const PanelContainer = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Calculate panel width: use manual resize if set, otherwise pick a default based on panel type.
-  const drawerWidth = useMemo(() => {
-    if (isCollapsed) {
-      return PanelSize.Auto;
+  useEffect(() => {
+    const host = panelRef.current?.parentElement;
+    if (!host) {
+      return;
     }
 
-    // If the user has manually resized, honour that width (capped to viewport).
+    const updateHostWidth = () => {
+      const width = host.clientWidth;
+      if (width > 0) {
+        setHostWidth(width);
+      }
+    };
+
+    updateHostWidth();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(updateHostWidth);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [open]);
+
+  // Calculate panel width: use manual resize if set, otherwise pick a default based on panel type.
+  const drawerWidth = useMemo(() => {
+    const maxAvailableWidth = hostWidth ? Math.min(hostWidth, viewportWidth) : viewportWidth;
+
+    // If the user has manually resized, honour that width (capped to viewport and host).
     if (canResize && overrideWidth) {
       const numericWidth = Number.parseInt(overrideWidth, 10);
-      const maxWidth = viewportWidth * 0.9;
+      const maxWidth = Math.min(viewportWidth * 0.9, maxAvailableWidth);
       return `${Math.min(numericWidth, maxWidth)}px`;
     }
 
     // Dual-view (pinned / alternate selected node) → 680px
     if (isDualView) {
-      return PanelSize.DualView;
+      return `${Math.min(Number.parseInt(PanelSize.DualView, 10), maxAvailableWidth)}px`;
     }
 
     // Single-node or multi-select → 480px
-    return '480px';
-  }, [isCollapsed, canResize, overrideWidth, isDualView, viewportWidth]);
+    return `${Math.min(480, maxAvailableWidth)}px`;
+  }, [canResize, overrideWidth, isDualView, viewportWidth, hostWidth]);
+
+  const lastOpenWidth = useRef(drawerWidth);
+  if (open) {
+    lastOpenWidth.current = drawerWidth;
+  }
 
   const renderHeader = useCallback(
     (headerNode: PanelNodeData): JSX.Element => {
@@ -160,6 +219,8 @@ export const PanelContainer = ({
           suppressDefaultNodeSelectFunctionality={suppressDefaultNodeSelectFunctionality}
           readOnlyMode={readOnlyMode}
           canResubmit={canResubmit}
+          resubmitDisabled={resubmitDisabled}
+          resubmitDisabledTooltip={resubmitDisabledTooltip}
           canShowLogicAppRun={canShowLogicAppRun}
           showLogicAppRun={showLogicAppRun}
           onUnpinAction={canUnpin ? onUnpinAction : undefined}
@@ -189,6 +250,8 @@ export const PanelContainer = ({
       suppressDefaultNodeSelectFunctionality,
       readOnlyMode,
       canResubmit,
+      resubmitDisabled,
+      resubmitDisabledTooltip,
       canShowLogicAppRun,
       showLogicAppRun,
       onClose,
@@ -240,7 +303,7 @@ export const PanelContainer = ({
           className={mergeClasses('msla-panel-layout', `msla-panel-border-${type}`, isAlternateSelectedNode && 'msla-panel-layout-pinned')}
           id={isAlternateSelectedNode ? alternateSelectedNodeContainerId : undefined}
         >
-          {renderNodeObserver?.(nodeId)}
+          {open ? renderNodeObserver?.(nodeId) : null}
           {renderHeader(contentsNode)}
           <div className={`${isError ? 'msla-panel-contents--error' : 'msla-panel-contents'}`}>
             {isLoading ? (
@@ -269,6 +332,7 @@ export const PanelContainer = ({
       );
     },
     [
+      open,
       renderHeader,
       renderNodeObserver,
       panelErrorMessage,
@@ -286,14 +350,21 @@ export const PanelContainer = ({
     return null;
   }
 
-  if (isCollapsed) {
-    return null;
-  }
-
-  // Render when there is custom content, a selected node, or a pinned/alternate node on its own.
-  if (!customContent && !node && !alternateSelectedNode) {
-    return null;
-  }
+  const targetWidth = open ? drawerWidth : lastOpenWidth.current;
+  const drawerStyle: CSSProperties & { '--msla-panel-width': string } = {
+    '--msla-panel-width': targetWidth,
+    position: 'relative',
+    maxWidth: '100%',
+    minWidth: 0,
+    flexShrink: 0,
+    // Anchor content to the canvas-facing edge and use clip (not hidden) so focus inside the
+    // opening panel cannot scroll the drawer horizontally and cause a wipe effect.
+    alignItems: isRight ? 'flex-start' : 'flex-end',
+    overflow: 'clip',
+    pointerEvents: open ? undefined : 'none',
+    width: targetWidth,
+    height: '100%',
+  };
 
   return (
     <Drawer
@@ -305,48 +376,46 @@ export const PanelContainer = ({
         className: 'msla-panel-host-container',
         element: mountNode,
       }}
-      open={true}
+      open={open}
+      surfaceMotion={panelSurfaceMotion}
       ref={panelRef}
       position={isRight ? 'end' : 'start'}
-      style={{
-        position: 'relative',
-        maxWidth: '100%',
-        width: drawerWidth,
-        height: '100%',
-      }}
+      style={drawerStyle}
     >
-      {customContent ? (
-        customContent
-      ) : (
-        <div
-          className={mergeClasses(
-            'msla-panel-container-nested',
-            `msla-panel-container-nested-${panelLocation.toLowerCase()}`,
-            isDualView && 'msla-panel-container-nested-dual'
-          )}
-        >
-          {node ? renderPanelContents(node, 'selected', false) : null}
-          {alternateSelectedNode ? (
-            <>
-              {node ? <Divider vertical={true} /> : null}
-              {renderPanelContents(alternateSelectedNode, alternateSelectedNodePersistence, true)}
-              {shouldDisplayPopup && targetElement ? (
-                <TeachingPopup
-                  targetElement={targetElement}
-                  title={toolBranchTitle}
-                  message={toolBranchMessage}
-                  withArrow={true}
-                  handlePopupPrimaryOnClick={() => {
-                    localStorage.setItem(constants.TEACHING_POPOVER_ID.agentToolPanel, 'true');
-                    setShouldDisplayPopup(false);
-                  }}
-                />
-              ) : null}
-            </>
-          ) : null}
-        </div>
-      )}
-      {canResize ? <PanelResizer minWidth={minWidth} panelRef={panelRef} updatePanelWidth={setOverrideWidth} /> : null}
+      {open ? (
+        customContent ? (
+          customContent
+        ) : (
+          <div
+            className={mergeClasses(
+              'msla-panel-container-nested',
+              `msla-panel-container-nested-${panelLocation.toLowerCase()}`,
+              isDualView && 'msla-panel-container-nested-dual'
+            )}
+          >
+            {node ? renderPanelContents(node, 'selected', false) : null}
+            {alternateSelectedNode ? (
+              <>
+                {node ? <Divider vertical={true} /> : null}
+                {renderPanelContents(alternateSelectedNode, alternateSelectedNodePersistence, true)}
+                {shouldDisplayPopup && targetElement ? (
+                  <TeachingPopup
+                    targetElement={targetElement}
+                    title={toolBranchTitle}
+                    message={toolBranchMessage}
+                    withArrow={true}
+                    handlePopupPrimaryOnClick={() => {
+                      localStorage.setItem(constants.TEACHING_POPOVER_ID.agentToolPanel, 'true');
+                      setShouldDisplayPopup(false);
+                    }}
+                  />
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        )
+      ) : null}
+      {open && canResize ? <PanelResizer minWidth={minWidth} panelRef={panelRef} updatePanelWidth={setOverrideWidth} /> : null}
     </Drawer>
   );
 };

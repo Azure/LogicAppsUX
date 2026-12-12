@@ -92,6 +92,7 @@ test.describe('Shared node UI additional Local family acceptance', { tag: ['@moc
       await child.press('Enter');
       await expect(child).toHaveAttribute('data-selected', 'true');
       await page.mouse.move(0, 0);
+      await waitForViewport(page);
       await expectEdgePaint(page, testInfo, 'WorkflowAgent', toolEdgeId);
       const viewport = page.locator('.react-flow__viewport');
       const fitted = await viewport.getAttribute('style');

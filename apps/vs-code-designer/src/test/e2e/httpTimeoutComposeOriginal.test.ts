@@ -81,7 +81,7 @@ suite('HTTP timeout original clauses on one workflow', () => {
           label,
           appType: 'standard',
           wfType: 'Stateless',
-          radioLabel: 'Logic app (Standard)',
+          radioLabel: 'Codeless',
           wsName: uniqueName('httptimeoutws'),
           appName: uniqueName('httptimeoutapp'),
           wfName: uniqueName('httprequestwf'),

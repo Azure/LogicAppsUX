@@ -78,7 +78,7 @@ async function createWorkspace(): Promise<void> {
       label: 'run-after-persistence',
       appType: 'standard',
       wfType: 'Stateful',
-      radioLabel: 'Logic app (Standard)',
+      radioLabel: 'Codeless',
       wsName: uniqueName('clirunafterws'),
       appName: uniqueName('clirunafterapp'),
       wfName: uniqueName('clirunafterwf'),

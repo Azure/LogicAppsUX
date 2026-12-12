@@ -376,9 +376,11 @@ function createWorkspaceBehaviorCatalog(includeValidation) {
               checkpoint,
               'Validation',
               action,
-              checkpoint.endsWith('-fields-valid')
-                ? 'The complete application-specific form is accepted and Next is enabled.'
-                : 'The expected field-level validation is visible and Next remains disabled.'
+              checkpoint === 'create-workspace-validation-workspace-parent-folder-path-is-required-empty'
+                ? 'The parent folder remains empty and Next is disabled without inventing a validation message.'
+                : checkpoint.endsWith('-fields-valid')
+                  ? 'The complete application-specific form is accepted and Next is enabled.'
+                  : 'The invalid value remains bound to the intended field and Next is disabled.'
             )
           ),
         ]

@@ -2,7 +2,6 @@ import * as assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
-import { createRequire } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -57,7 +56,7 @@ import {
   type WorkbenchState,
 } from './workspaceMultiRootWorkbench';
 import { contextMenuDom, workbenchDomFixture } from './workbenchDomFixture';
-import { getFieldState, selectRadioOption, type CdpEvaluator } from './cdpFormHelpers';
+import { enterFieldValue, getFieldState, selectDropdownOption, setCheckboxOption, type CdpEvaluator } from './cdpFormHelpers';
 import type { CdpConnection } from './cdpClient';
 import { createDiagnosticProducer } from '../../../scripts/e2e-cli-diagnostics';
 import { createPopulationDiagnostics } from './workspaceMultiRootPopulationDiagnostics';
@@ -205,49 +204,83 @@ test('multi-root unknown Azure picker captures on the same current CDP exactly o
 
 const executable = path.resolve('func.exe');
 
-const webviewRequire = createRequire(path.resolve(__dirname, '../../../../vs-code-react/package.json'));
-let setupRender = 0;
 function projectSetupDom(): string {
-  // Resolve React, its server renderer and Fluent from the webview's own
-  // package, as the repository's real-component DOM controls do. Never invent
-  // a for/id relationship that the installed Field/Input cohort did not render.
-  const { createElement: h } = webviewRequire('react');
-  const { renderToStaticMarkup } = webviewRequire('react-dom/server');
-  const { Button, Field, Input, Radio, RadioGroup } = webviewRequire('@fluentui/react-components');
-  return renderToStaticMarkup(
-    h(
-      'div',
-      null,
-      h(Field, { label: 'Logic app name', required: true }, h(Input, { placeholder: 'Enter logic app name' })),
-      h(RadioGroup, null, h(Radio, { value: 'logicApp', label: 'Logic app (Standard)' })),
-      h(Field, { label: 'Workflow name', required: true }, h(Input, { placeholder: 'Enter workflow name' })),
-      h(Button, { disabled: true }, 'Next')
-    ),
-    { identifierPrefix: `multi-root-setup-${++setupRender}-` }
-  );
+  return `<h2>Choose projects</h2>
+    <label><input type="checkbox" aria-label="Logic App" checked>Logic App</label>
+    <label><input type="checkbox" aria-label="Custom Code">Custom Code</label>
+    <label><input type="checkbox" aria-label="Data Map">Data Map</label>
+    <button>Next: Logic App</button>`;
 }
 const projectReviewDom = `
-  <h2>Review + create</h2><p>Review your configuration and create your Logic App workspace.</p>
-  <div>Logic app name: <span>multiroot-second</span></div>
-  <div>Logic app type: <span>Logic app (Standard)</span></div>
+  <h2>Review and create</h2><p>Review your configuration and create your Logic App workspace.</p>
+  <div>Logic App project name: <span>multiroot-second</span></div>
+  <div>Logic App type: <span>Codeless</span></div>
   <div>Workflow name: <span>main</span></div><button>Create project</button>`;
 
-test('Create project readiness accepts real Fluent setup controls without inventing native input-label associations', async () => {
+test('wizard field helpers bind inputs through their actual labels regardless of field order', async () => {
+  for (const order of [
+    ['Workspace name', 'Workspace parent folder'],
+    ['Workspace parent folder', 'Workspace name'],
+  ]) {
+    const fixture = workbenchDomFixture(
+      order
+        .map((label) => `<div class="fui-Field"><label>${label} *</label><span class="fui-Input"><input type="text"></span></div>`)
+        .join('')
+    );
+    try {
+      await enterFieldValue(fixture.cdp, 1, 'Workspace name', 'weather-workspace');
+      await enterFieldValue(fixture.cdp, 1, ['Parent folder', 'Workspace parent folder'], 'C:\\workspaces');
+      assert.equal((await getFieldState(fixture.cdp, 1, 'Workspace name')).value, 'weather-workspace');
+      assert.equal((await getFieldState(fixture.cdp, 1, ['Parent folder', 'Workspace parent folder'])).value, 'C:\\workspaces');
+    } finally {
+      fixture.dispose();
+    }
+  }
+  const ambiguous = workbenchDomFixture(
+    '<div class="fui-Field"><label>Function namespace *</label><span><input type="text"></span></div>' +
+      '<div class="fui-Field"><label>Function name *</label><span><input type="text"></span></div>'
+  );
+  try {
+    await enterFieldValue(ambiguous.cdp, 1, 'Function name', 'RunWeather');
+    assert.equal((await getFieldState(ambiguous.cdp, 1, 'Function name')).value, 'RunWeather');
+    assert.equal((await getFieldState(ambiguous.cdp, 1, 'Function namespace')).value, '');
+  } finally {
+    ambiguous.dispose();
+  }
+});
+
+test('wizard dropdown helper recognizes current native selects case-insensitively', async () => {
+  const fixture = workbenchDomFixture(
+    '<div class="fui-Field"><label>.NET version *</label><select aria-label=".NET version">' +
+      '<option>.NET Framework</option><option selected>.NET 10</option></select></div>'
+  );
+  try {
+    await selectDropdownOption(fixture.cdp, 1, '.NET Version', '.NET 10');
+    assert.deepEqual(fixture.sent, [], 'An already-selected native option needs no input');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('wizard checkbox helper scrolls below-fold options into the viewport before clicking', async () => {
+  const fixture = workbenchDomFixture('<label data-box="0,900,100,20"><input type="checkbox" aria-label="Custom Code">Custom Code</label>');
+  let scrolled = false;
+  fixture.window.HTMLElement.prototype.scrollIntoView = function () {
+    scrolled = true;
+    this.setAttribute('data-box', '0,10,100,20');
+  };
+  try {
+    await setCheckboxOption(fixture.cdp, 1, 'Custom Code', true);
+    assert.equal(scrolled, true);
+    assert.equal((fixture.document.querySelector('input[aria-label="Custom Code"]') as { checked: boolean }).checked, true);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('Add project readiness accepts the current project selection controls', async () => {
   const setup = workbenchDomFixture(projectSetupDom());
   try {
-    const inputs = [...setup.document.querySelectorAll('input[type="text"]')];
-    assert.equal(inputs.length, 2);
-    // Both the local rendered cohort and the source lockfile use split Field
-    // contexts. This reproduces the rejected DOM contract, not the uncaptured
-    // per-control ADO DOM. Local and locked transitive cohorts can differ.
-    assert.deepEqual(
-      inputs.map((input: any) => input.labels.length),
-      [0, 0],
-      'Real Fluent rendering must exercise the no-native-label regression'
-    );
-    for (const label of ['Logic app name', 'Workflow name']) {
-      assert.equal((await getFieldState(setup.cdp, 1, label)).ok, true, 'Keep the established real field discovery semantics');
-    }
     await assertProjectSetupForm(setup.cdp, 1);
     assert.deepEqual(setup.sent, []);
   } finally {
@@ -255,89 +288,33 @@ test('Create project readiness accepts real Fluent setup controls without invent
   }
 });
 
-test('Create project readiness requires its own live setup controls, not the previous review page strings', async () => {
+test('Add project readiness requires its own live selection controls, not review text', async () => {
   const review = workbenchDomFixture(projectReviewDom);
   try {
-    await assert.rejects(assertProjectSetupForm(review.cdp, 1), /own enabled setup controls/);
-    // Reproduce the reached error with the real shared helper, without changing
-    // its selector or replaying radio clicks against a summary document.
-    await assert.rejects(selectRadioOption(review.cdp, 1, 'Logic app (Standard)'), /Radio input not found/);
+    await assert.rejects(assertProjectSetupForm(review.cdp, 1), /project selection controls/);
     assert.deepEqual(review.sent, []);
   } finally {
     review.dispose();
   }
 });
 
-test('Create project readiness rejects hidden, disabled, ambiguous or incomplete setup controls', async () => {
-  for (const kind of [
-    'hidden-radio',
-    'hidden-field',
-    'aria-hidden-form',
-    'disabled-field',
-    'disabled-radio',
-    'disabled-fieldset',
-    'readonly-field',
-    'duplicate-fields',
-    'duplicate-controls',
-    'disabled-duplicate-control',
-    'duplicate-label',
-    'duplicate-radio',
-    'missing-label',
-    'missing-input',
-    'foreign-input',
-    'fake-input',
-    'no-next',
-  ] as const) {
+test('Add project readiness rejects hidden, disabled, duplicate, or incomplete selection controls', async () => {
+  for (const kind of ['hidden-checkbox', 'disabled-checkbox', 'duplicate-checkbox', 'missing-checkbox', 'no-next'] as const) {
     const fixture = workbenchDomFixture(projectSetupDom());
     try {
-      const appField = fixture.document.querySelector('.fui-Field');
-      const appInput = appField.querySelector('input');
-      const radio = fixture.document.querySelector('input[type="radio"]');
-      if (kind === 'hidden-radio') {
-        fixture.document.querySelector('.fui-Radio').style.display = 'none';
-      } else if (kind === 'hidden-field') {
-        appField.style.display = 'none';
-      } else if (kind === 'aria-hidden-form') {
-        fixture.document.body.setAttribute('aria-hidden', 'true');
-      } else if (kind === 'disabled-field') {
-        appInput.disabled = true;
-      } else if (kind === 'disabled-radio') {
-        radio.disabled = true;
-      } else if (kind === 'disabled-fieldset') {
-        const fieldset = fixture.document.createElement('fieldset');
-        fieldset.disabled = true;
-        appField.replaceWith(fieldset);
-        fieldset.appendChild(appField);
-      } else if (kind === 'readonly-field') {
-        appInput.readOnly = true;
-      } else if (kind === 'duplicate-fields') {
-        fixture.document.body.insertAdjacentHTML('beforeend', projectSetupDom());
-      } else if (kind === 'duplicate-controls' || kind === 'disabled-duplicate-control') {
-        const duplicate = appInput.cloneNode(true);
-        duplicate.disabled = kind === 'disabled-duplicate-control';
-        appField.appendChild(duplicate);
-      } else if (kind === 'duplicate-label') {
-        appField.appendChild(appField.querySelector('label').cloneNode(true));
-      } else if (kind === 'duplicate-radio') {
-        const duplicate = fixture.document.createElement('div');
-        duplicate.innerHTML = projectSetupDom();
-        fixture.document.body.appendChild(duplicate.querySelector('.fui-Radio'));
-      } else if (kind === 'missing-label') {
-        appField.querySelector('label').remove();
-      } else if (kind === 'missing-input') {
-        appInput.remove();
-      } else if (kind === 'foreign-input') {
-        // A stale Field label must not borrow a real input outside its Field,
-        // even if native association points to that input.
-        appInput.id = 'foreign-input';
-        appField.querySelector('label').htmlFor = appInput.id;
-        fixture.document.body.appendChild(appInput);
-      } else if (kind === 'fake-input') {
-        appInput.replaceWith(fixture.document.createElement('span'));
+      const checkbox = fixture.document.querySelector('input[aria-label="Logic App"]');
+      if (kind === 'hidden-checkbox') {
+        checkbox.closest('label').style.display = 'none';
+      } else if (kind === 'disabled-checkbox') {
+        checkbox.disabled = true;
+      } else if (kind === 'duplicate-checkbox') {
+        fixture.document.body.appendChild(checkbox.cloneNode(true));
+      } else if (kind === 'missing-checkbox') {
+        checkbox.remove();
       } else {
         fixture.document.querySelector('button').remove();
       }
-      await assert.rejects(assertProjectSetupForm(fixture.cdp, 1), /own enabled setup controls/, kind);
+      await assert.rejects(assertProjectSetupForm(fixture.cdp, 1), /project selection controls/, kind);
       assert.deepEqual(fixture.sent, []);
     } finally {
       fixture.dispose();
@@ -345,7 +322,7 @@ test('Create project readiness rejects hidden, disabled, ambiguous or incomplete
   }
 });
 
-test('Create project readiness ignores hidden stale setup controls but never borrows their inputs for a visible summary', async () => {
+test('Add project readiness ignores hidden stale controls but never accepts visible review text', async () => {
   for (const current of ['setup', 'summary'] as const) {
     const fixture = workbenchDomFixture(
       `<div style="display:none">${projectSetupDom()}</div>${current === 'setup' ? projectSetupDom() : projectReviewDom}`
@@ -354,7 +331,7 @@ test('Create project readiness ignores hidden stale setup controls but never bor
       if (current === 'setup') {
         await assertProjectSetupForm(fixture.cdp, 1);
       } else {
-        await assert.rejects(assertProjectSetupForm(fixture.cdp, 1), /own enabled setup controls/);
+        await assert.rejects(assertProjectSetupForm(fixture.cdp, 1), /project selection controls/);
       }
       assert.deepEqual(fixture.sent, []);
     } finally {
@@ -363,26 +340,21 @@ test('Create project readiness ignores hidden stale setup controls but never bor
   }
 });
 
-test('Create project rejection reports only safe per-control counts, not field values, markup or paths', async () => {
+test('Add project rejection reports only safe per-control counts', async () => {
   const fixture = workbenchDomFixture(projectSetupDom());
-  const secret = 'private-field-value-and-path';
   try {
-    const field = fixture.document.querySelector('.fui-Field');
-    const input = field.querySelector('input');
-    input.value = secret;
-    field.setAttribute('data-private', secret);
-    const duplicate = input.cloneNode(true);
-    duplicate.disabled = true;
-    field.appendChild(duplicate);
+    const input = fixture.document.querySelector('input[aria-label="Logic App"]');
+    input.disabled = true;
     await assert.rejects(assertProjectSetupForm(fixture.cdp, 1), (error: unknown) => {
       assert.ok(error instanceof Error);
-      assert.equal(error.message.includes(secret), false);
       assert.equal(error.message.includes('<input'), false);
       const counts = JSON.parse(error.message.split('Counts: ')[1].split('\n')[0]);
       assert.deepEqual(counts, {
-        standardRadio: { labels: 1, controls: 1, enabled: 1 },
-        logicAppName: { fields: 1, labels: 1, controls: 2, enabled: 1 },
-        workflowName: { fields: 1, labels: 1, controls: 1, enabled: 1 },
+        checkboxes: {
+          logicApp: { count: 1, enabled: 0 },
+          customCode: { count: 1, enabled: 1 },
+          dataMap: { count: 1, enabled: 1 },
+        },
         nextButtons: 1,
       });
       return true;
@@ -397,7 +369,7 @@ test('Create project discovery admits only the active owner and a live setup doc
   for (const kind of ['setup', 'review', 'wrong-owner', 'inactive-tab'] as const) {
     const form = workbenchDomFixture(kind === 'review' ? projectReviewDom : projectSetupDom());
     const shell = workbenchDomFixture(`
-      <div role="tab" aria-selected="true">${kind === 'inactive-tab' ? 'Other editor' : 'Create project'}</div>
+      <div role="tab" aria-selected="true">${kind === 'inactive-tab' ? 'Other editor' : 'Add new project'}</div>
       <iframe src="vscode-webview://${kind === 'wrong-owner' ? 'other' : 'project'}/index.html"></iframe>`);
     const candidate = { ...form.cdp, targetUrl: 'vscode-webview://project/index.html' };
     const connection = mock.method(require('./cdpClient'), 'connectToVsCodeCdpByText', async (options: any) => {
@@ -408,8 +380,8 @@ test('Create project discovery admits only the active owner and a live setup doc
       const discover = () =>
         activeWebview(
           shell.cdp,
-          'Create project',
-          ['Logic app name', 'Workflow name'],
+          'Add new project',
+          ['Choose projects', 'Logic App', 'Custom Code', 'Data Map'],
           Date.now() + 2000,
           undefined,
           assertProjectSetupForm
@@ -417,7 +389,7 @@ test('Create project discovery admits only the active owner and a live setup doc
       if (kind === 'setup') {
         assert.equal((await discover()).contextId, 7);
       } else {
-        await assert.rejects(discover(), /own enabled setup controls|visible active iframe|Expected active editor/);
+        await assert.rejects(discover(), /project selection controls|visible active iframe|Expected active editor/);
       }
       assert.deepEqual([...form.sent, ...shell.sent], []);
     } finally {
@@ -431,7 +403,7 @@ test('Create project discovery admits only the active owner and a live setup doc
 test('Create project completion waits for both the old iframe and editor tab to be removed before the next menu', async () => {
   const fixture = workbenchDomFixture(`
     <iframe src="vscode-webview://previous-project/index.html"></iframe>
-    <div role="tab" aria-selected="true">Create project</div>${projectReviewDom}`);
+    <div role="tab" aria-selected="true">Add new project</div>${projectReviewDom}`);
   const evaluate = fixture.cdp.evaluate.bind(fixture.cdp);
   let observations = 0;
   fixture.cdp.evaluate = async <T>(context: number | undefined, expression: string): Promise<T> => {
@@ -459,7 +431,7 @@ test('Create project completion waits for both the old iframe and editor tab to 
 test('Create project completion fails closed for a retained hidden owner or retained inactive tab', async () => {
   for (const html of [
     '<iframe style="display:none" src="vscode-webview://previous-project/index.html"></iframe>',
-    '<div role="tab" aria-selected="false">Create project</div>',
+    '<div role="tab" aria-selected="false">Add new project</div>',
   ]) {
     const fixture = workbenchDomFixture(html);
     try {
@@ -524,10 +496,19 @@ function folderMenuFixture(options: { ignoreFirstClick?: boolean; loseFocus?: bo
     if (event.key !== 'ContextMenu' || list.getAttribute('aria-activedescendant') !== row.id || options.noMenu) {
       return;
     }
-    document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Create new project…' }]));
+    document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Create Project (New)' }]));
     const item = document.querySelector('.action-menu-item');
     item.focus();
-    item.addEventListener('click', () => document.querySelector('.context-view').remove());
+    item.addEventListener('mouseover', () => {
+      if (document.querySelectorAll('.context-view').length === 1) {
+        document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Open wizard' }]));
+        document.querySelectorAll('.action-menu-item')[1].addEventListener('click', () => {
+          for (const menu of document.querySelectorAll('.context-view')) {
+            menu.remove();
+          }
+        });
+      }
+    });
   });
   return {
     ...fixture,
@@ -890,16 +871,24 @@ test('root menu fails closed on lost tree focus, missing menu or stale roots and
   }
 });
 
-test('product contributes Create Project directly to the root Explorer menu, not a submenu', () => {
+test('product contributes the workspace wizard through the root Explorer project submenu', () => {
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../src/package.json'), 'utf8'));
   const command = manifest.contributes.commands.find(
     (entry: { command: string }) => entry.command === 'azureLogicAppsStandard.createProject'
   );
-  const entries = manifest.contributes.menus['explorer/context'].filter((entry: { command?: string }) => entry.command === command.command);
-  assert.equal(command.title, 'Create new project...');
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].when, 'azureLogicAppsStandard.hasProject && explorerResourceIsRoot == true');
-  assert.equal(entries[0].submenu, undefined);
+  const explorerEntries = manifest.contributes.menus['explorer/context'].filter(
+    (entry: { submenu?: string }) => entry.submenu === 'azureLogicAppsStandard.submenus.createProject'
+  );
+  const submenuEntries = manifest.contributes.menus['azureLogicAppsStandard.submenus.createProject'].filter(
+    (entry: { command?: string }) => entry.command === command.command
+  );
+  assert.equal(command.title, 'Open wizard');
+  assert.equal(explorerEntries.length, 1);
+  assert.equal(
+    explorerEntries[0].when,
+    '(!explorerResourceIsFolder && !resourceFilename) || (explorerResourceIsFolder && explorerResourceIsRoot)'
+  );
+  assert.equal(submenuEntries.length, 1);
 });
 
 const bytes = Buffer.from('unit-owned-func-fixture-not-an-executable');
@@ -2227,12 +2216,12 @@ test('hidden/wrong Mapper iframe and wrong active tab fail', () => {
   );
 });
 test('Mapper command discovery/title is not Mapper-open evidence', () => {
-  assert.throws(() => assertMapper('Create data map', true), /Actual Data Mapper/);
-  const mapper = 'Functions Source Select schema Destination Select schema';
+  assert.throws(() => assertMapper('Add mapper', true), /Actual Data Mapper V3/);
+  const mapper = 'Source Schema Target Schema Functoids Test Map';
   assert.throws(() => assertMapper(`${mapper} ENOENT`, true), /failed/);
   assert.throws(() => assertMapper(mapper, false), /did not load/);
-  assert.throws(() => assertMapper('Functions Source Select schema Destination', true), /did not load/);
-  assert.throws(() => assertMapper('Source schema Target schema', true), /did not load/);
+  assert.throws(() => assertMapper('Source Schema Target Schema Functoids', true), /did not load/);
+  assert.throws(() => assertMapper('Source Schema Target Schema Test Map', true), /did not load/);
   assertMapper(mapper, true);
 });
 const debugPair = (folder: string, id: string): DebugEvent[] => [

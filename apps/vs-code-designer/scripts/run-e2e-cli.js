@@ -3245,6 +3245,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
       ...process.env,
       LA_E2E_CLI_LABEL: label ?? '',
       LA_E2E_CLI_USER_DATA_SUFFIX: userDataSuffix,
+      LA_E2E_CLI_EXTENSIONS_DIR: process.env.LA_E2E_CLI_EXTENSIONS_DIR || path.join(__dirname, '..', '.vscode-test', 'extensions'),
       ...(options.visibleDelayMs ? { LA_E2E_CLI_VISIBLE_DELAY_MS: options.visibleDelayMs } : {}),
       ...(deferredWorkspaceParent
         ? {
@@ -3279,7 +3280,17 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
         deferredWorkspaceParent
       )
     : undefined;
-  const cancelContext = cancelRequired ? cancelCheck.prepareCancelContext(childEnv, deferredWorkspaceParent) : undefined;
+  const cancelContext = cancelRequired
+    ? cancelCheck.prepareCancelContext(
+        {
+          ...childEnv,
+          LA_E2E_CLI_CANCEL_DIAGNOSTICS_DIR:
+            childEnv.LA_E2E_CLI_CANCEL_DIAGNOSTICS_DIR ||
+            path.join(childEnv.LA_E2E_CLI_EVIDENCE_DIR || path.join(__dirname, '..', '.vscode-test'), `workspace-cancel-${userDataSuffix}`),
+        },
+        deferredWorkspaceParent
+      )
+    : undefined;
   if (regenerationContext) {
     if (childEnv.LA_E2E_CLI_DIAGNOSTIC_ONLY === 'true') {
       regenerationContext.identity = regenerationDiagnosticIdentity(childEnv);

@@ -149,7 +149,7 @@ export async function folderCreateNewProject(
   cdp: CdpEvaluator,
   folder: string,
   deadline: number,
-  options: { workspaceFilePath: string; checkpoint: (stage: FolderMenuCheckpoint) => Promise<void> }
+  options: { workspaceFilePath: string; checkpoint: (stage: FolderMenuCheckpoint) => Promise<void>; commandLabel?: string }
 ): Promise<void> {
   // Bind presentation to the persisted physical root, including workspace name
   // overrides. A basename match alone must not select a different root.
@@ -166,6 +166,7 @@ export async function folderCreateNewProject(
     'Ambiguous Explorer root labels cannot identify the exact folder'
   );
   const label = matches[0].label;
+  const commandLabel = options.commandLabel ?? 'Open wizard';
   const menuSpan = trace.start('multi-root-folder-create', { text: label, matches: matches.length });
   const expectedLabels = roots.map((root) => root.label).sort();
   const rootState = (reader: CdpEvaluator = cdp) =>
@@ -238,13 +239,20 @@ export async function folderCreateNewProject(
     // Monaco List handles ContextMenu on keyup using its focused element as
     // the anchor. This is native UI input, not a command-service substitute.
     await trace.run('explorer-context-menu-dispatch', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
-    await poll(
-      () => readContextMenuState(cdp, 'Create new project...'),
-      (value) => value.menuCount > 0,
+    const submenu = await poll(
+      () => readContextMenuState(cdp, 'Create Project (New)'),
+      (value) => value.menuCount > 0 && value.point !== null,
       Math.min(deadline, Date.now() + 10000)
     );
     await options.checkpoint('menu-open');
-    await clickContextMenuText(cdp, 'Create new project...', deadline);
+    assert.ok(submenu.point);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...submenu.point });
+    await poll(
+      () => readContextMenuState(cdp, commandLabel),
+      (value) => value.menuCount > 1 && value.point !== null,
+      Math.min(deadline, Date.now() + 10000)
+    );
+    await clickContextMenuText(cdp, commandLabel, deadline);
     await options.checkpoint('menu-invoked');
     menuSpan.end();
   } catch (error) {
@@ -255,7 +263,8 @@ export async function folderCreateNewProject(
       console.error(
         `[multi-root-folder-menu] ${JSON.stringify({
           root: diagnosticState(await rootState()),
-          menu: diagnosticState(await readContextMenuState(cdp, 'Create new project...')),
+          submenu: diagnosticState(await readContextMenuState(cdp, 'Create Project (New)')),
+          command: diagnosticState(await readContextMenuState(cdp, commandLabel)),
         })}`
       );
     } catch (diagnosticError) {
@@ -305,52 +314,29 @@ export async function activeWebview(
 }
 
 export async function assertProjectSetupForm(cdp: CdpEvaluator, contextId: number): Promise<void> {
-  type ControlCounts = { labels: number; controls: number; enabled: number };
-  type FieldCounts = ControlCounts & { fields: number };
   const counts = await cdp.evaluate<{
-    standardRadio: ControlCounts;
-    logicAppName: FieldCounts;
-    workflowName: FieldCounts;
+    checkboxes: Record<string, { count: number; enabled: number }>;
     nextButtons: number;
   }>(
     contextId,
     `(() => { ${visibleScript}
-      const labelText = e => text(e).replace(/\\*/g, '').trim();
       const shown = e => visible(e) && !e.closest('[hidden], [aria-hidden="true"], [inert]');
       const enabled = e => shown(e) && !e.disabled && !e.matches(':disabled') && !e.readOnly &&
         !e.closest('[aria-disabled="true"], fieldset[disabled]');
-      const radioLabels = e => Array.from(e.labels || []).filter(l => shown(l) && labelText(l) === 'Logic app (Standard)');
-      const radios = Array.from(document.querySelectorAll('input[type="radio"]')).filter(e => shown(e) && radioLabels(e).length > 0);
-      const fieldCounts = label => {
-        const fields = Array.from(document.querySelectorAll('.fui-Field')).filter(field => shown(field) &&
-          Array.from(field.querySelectorAll('label')).some(l =>
-            l.closest('.fui-Field') === field && shown(l) && labelText(l) === label));
-        const labels = fields.flatMap(field => Array.from(field.querySelectorAll('label')).filter(l =>
-          l.closest('.fui-Field') === field && shown(l) && labelText(l) === label));
-        // Field-scoped discovery matches the existing field helper. Fluent's
-        // rendered label need not supply a native input.labels association.
-        // Count all real visible text inputs before checking enabled state:
-        // one enabled input plus a second disabled input is still ambiguous.
-        const controls = fields.flatMap(field => Array.from(field.querySelectorAll('input')).filter(e =>
-          e instanceof HTMLInputElement && e.type === 'text' && e.closest('.fui-Field') === field && shown(e)));
-        return {fields:fields.length, labels:labels.length, controls:controls.length, enabled:controls.filter(enabled).length};
+      const checkbox = label => {
+        const controls=Array.from(document.querySelectorAll('input[type="checkbox"]'))
+          .filter(e => shown(e) && e.getAttribute('aria-label')===label);
+        return {count:controls.length,enabled:controls.filter(enabled).length};
       };
       return {
-        standardRadio:{labels:radios.reduce((count, e) => count + radioLabels(e).length, 0), controls:radios.length, enabled:radios.filter(enabled).length},
-        logicAppName:fieldCounts('Logic app name'),
-        workflowName:fieldCounts('Workflow name'),
-        nextButtons:Array.from(document.querySelectorAll('button')).filter(e => shown(e) && text(e) === 'Next').length
+        checkboxes:{logicApp:checkbox('Logic App'),customCode:checkbox('Custom Code'),dataMap:checkbox('Data Map')},
+        nextButtons:Array.from(document.querySelectorAll('button')).filter(e => shown(e) && text(e) === 'Next: Logic App').length
       };
     })()`
   );
-  const uniqueEnabledControl = (state: ControlCounts) => state.labels === 1 && state.controls === 1 && state.enabled === 1;
-  const uniqueField = (state: FieldCounts) => state.fields === 1 && uniqueEnabledControl(state);
   assert.ok(
-    uniqueEnabledControl(counts.standardRadio) &&
-      uniqueField(counts.logicAppName) &&
-      uniqueField(counts.workflowName) &&
-      counts.nextButtons === 1,
-    `Create project must expose its own enabled setup controls, not summary text. Counts: ${JSON.stringify(counts)}`
+    Object.values(counts.checkboxes).every((state) => state.count === 1 && state.enabled === 1) && counts.nextButtons === 1,
+    `Add new project must expose its project selection controls. Counts: ${JSON.stringify(counts)}`
   );
 }
 
@@ -369,7 +355,7 @@ export async function waitForProjectWizardClosed(workbench: CdpEvaluator, target
             try { return new URL(e.src).hostname === ${JSON.stringify(owner)}; } catch { return false; }
           });
           const tabPresent = Array.from(document.querySelectorAll('[role="tab"]')).some(e =>
-            text(e) === 'Create project' || text(e).startsWith('Create project '));
+            text(e) === 'Add new project' || text(e).startsWith('Add new project '));
           return !ownerPresent && !tabPresent;
         })()`
       ),
@@ -503,12 +489,8 @@ export function assertSequentialDebug(events: DebugEvent[], expectedRoots: strin
 
 export function assertMapper(text: string, loaded: boolean): void {
   assert.ok(
-    loaded &&
-      /\bSource\b/.test(text) &&
-      /\bDestination\b/.test(text) &&
-      /\bFunctions\b/.test(text) &&
-      (text.match(/\bSelect schema\b/g) ?? []).length === 2,
-    'Actual Data Mapper source/target UI did not load'
+    loaded && /\bSource Schema\b/.test(text) && /\bTarget Schema\b/.test(text) && /\bFunctoids\b/.test(text) && /\bTest Map\b/.test(text),
+    'Actual Data Mapper V3 editor did not load'
   );
   assert.ok(!/failed to|unable to|error loading|ENOENT/i.test(text), 'Data Mapper failed to load required assets/runtime');
 }

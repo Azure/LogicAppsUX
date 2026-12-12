@@ -7,6 +7,7 @@ import {
   getPageText,
   selectDropdownOption,
   selectRadioOption,
+  setCheckboxOption,
   type CdpEvaluator,
 } from './cdpFormHelpers';
 import {
@@ -38,8 +39,8 @@ export async function addWorkspaceMultiRootProjects(
     });
     const { cdp: wizard, contextId } = await activeWebview(
       workbench,
-      'Create project',
-      ['Logic app name', 'Workflow name'],
+      'Add new project',
+      ['Choose projects', 'Logic App', 'Custom Code', 'Data Map'],
       phase,
       undefined,
       assertProjectSetupForm
@@ -76,8 +77,12 @@ export async function addWorkspaceMultiRootProjects(
           throw error;
         }
       };
-      await selectRadioOption(form, contextId, 'Logic app (Standard)');
-      await enterFieldValue(form, contextId, 'Logic app name', name);
+      await setCheckboxOption(form, contextId, 'Logic App', true);
+      await setCheckboxOption(form, contextId, 'Custom Code', false);
+      await setCheckboxOption(form, contextId, 'Data Map', false);
+      await clickText(form, 'button', 'Next: Logic App', phase, contextId);
+      await selectRadioOption(form, contextId, 'Codeless');
+      await enterFieldValue(form, contextId, 'Logic App project name', name);
       await observeFormOperation('multi-root-workflow-type-select', () =>
         selectDropdownOption(form, contextId, 'Workflow type', 'Stateful')
       );
@@ -85,10 +90,10 @@ export async function addWorkspaceMultiRootProjects(
       await observeFormOperation('multi-root-next-enabled', () =>
         assertNextButtonEnabled(form, contextId, 'multi-root folder Create New Project')
       );
-      await clickText(form, 'button', 'Next', phase, contextId);
+      await clickText(form, 'button', 'Next: Review', phase, contextId);
       await poll(
         () => getPageText(form, contextId),
-        (text) => /Review your configuration/i.test(text) && text.includes(name) && text.includes('main') && text.includes('Stateful'),
+        (text) => /Review and create/i.test(text) && text.includes(name) && text.includes('main') && text.includes('Stateful'),
         phase
       );
       await clickText(form, 'button', 'Create project', phase, contextId);

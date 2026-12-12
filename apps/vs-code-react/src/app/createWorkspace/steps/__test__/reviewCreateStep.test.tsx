@@ -88,6 +88,7 @@ describe('ReviewCreateStep', () => {
     it('should render logic app section', () => {
       renderWithStore({ flowType: 'createWorkspace', logicAppName: 'test-app' });
       expect(screen.getByText('test-app')).toBeInTheDocument();
+      expect(screen.getByText('Logic app (Codeless)')).toBeInTheDocument();
     });
 
     it('should render workflow section', () => {
@@ -107,7 +108,7 @@ describe('ReviewCreateStep', () => {
         workflowType: 'Agentic-Codeful',
       });
 
-      expect(screen.getByText('Logic app (codeful)')).toBeInTheDocument();
+      expect(screen.getByText('Logic app (Codeful)')).toBeInTheDocument();
       expect(screen.getByText('agentic-workflow')).toBeInTheDocument();
       expect(screen.getByText('Autonomous agents (Preview)')).toBeInTheDocument();
     });

@@ -1897,7 +1897,7 @@ function testCreateWorkspaceRequiresActualControlValue(): void {
 function testCreateWorkspaceRejectsPendingPathValidation(): void {
   const pendingDocument = createWorkspaceDocument([
     fieldWithInput({
-      label: 'Workspace parent folder path',
+      label: 'Workspace parent folder',
       value: 'C:\\workspace',
       describedBy: 'workspace-path-status',
       errorText: 'Validating path...',
@@ -1907,7 +1907,7 @@ function testCreateWorkspaceRejectsPendingPathValidation(): void {
     new FakeElement('button', {}, [], 'Next'),
   ]);
   const settledDocument = createWorkspaceDocument([
-    fieldWithInput({ label: 'Workspace parent folder path', value: 'C:\\workspace' }),
+    fieldWithInput({ label: 'Workspace parent folder', value: 'C:\\workspace' }),
     new FakeElement('button', {}, [], 'Browse...'),
     new FakeElement('button', {}, [], 'Next'),
   ]);
@@ -1916,7 +1916,7 @@ function testCreateWorkspaceRejectsPendingPathValidation(): void {
     kind: 'createWorkspace',
     label: 'create-workspace-fields-valid',
     stage: 'fields-valid',
-    fields: [{ labels: ['Workspace parent folder path'], value: 'C:\\workspace' }],
+    fields: [{ labels: ['Workspace parent folder'], value: 'C:\\workspace' }],
     nextButton: 'enabled',
   };
   const rejected = runProbe(pendingDocument, expectation);
@@ -1928,9 +1928,9 @@ function testCreateWorkspaceRejectsPendingPathValidation(): void {
 }
 
 function testCreateWorkspaceRejectsFooterClippedFieldControl(): void {
-  const input = new FakeInputElement('input', { 'aria-label': 'Workspace parent folder path', value: 'C:\\workspace' });
+  const input = new FakeInputElement('input', { 'aria-label': 'Workspace parent folder', value: 'C:\\workspace' });
   input.bounds = { left: 32, top: 382, width: 520, height: 32, right: 552, bottom: 414 };
-  const field = new FakeElement('div', { class: 'ms-TextField' }, [input], 'Workspace parent folder path');
+  const field = new FakeElement('div', { class: 'ms-TextField' }, [input], 'Workspace parent folder');
   field.bounds = { left: 24, top: 352, width: 540, height: 64, right: 564, bottom: 416 };
   const footer = new FakeElement('footer', { class: 'wizard-footer' }, [], 'Next');
   footer.bounds = { left: 0, top: 392, width: 714, height: 22, right: 714, bottom: 414 };
@@ -1942,7 +1942,7 @@ function testCreateWorkspaceRejectsFooterClippedFieldControl(): void {
       kind: 'createWorkspace',
       label: 'create-workspace-top-clipped',
       stage: 'scrolled',
-      fields: [{ labels: ['Workspace parent folder path'], value: 'C:\\workspace' }],
+      fields: [{ labels: ['Workspace parent folder'], value: 'C:\\workspace' }],
     },
     {
       window: {
@@ -1960,12 +1960,12 @@ function testCreateWorkspaceRejectsFooterClippedFieldControl(): void {
 }
 
 function testCreateWorkspaceRejectsOutputPanelClippedFieldControl(): void {
-  const input = new FakeInputElement('input', { 'aria-label': 'Workspace parent folder path', value: 'C:\\workspace' });
+  const input = new FakeInputElement('input', { 'aria-label': 'Workspace parent folder', value: 'C:\\workspace' });
   input.bounds = { left: 32, top: 350, width: 620, height: 32, right: 652, bottom: 382 };
-  const field = new FakeElement('div', { class: 'ms-TextField' }, [input], 'Workspace parent folder path');
+  const field = new FakeElement('div', { class: 'ms-TextField' }, [input], 'Workspace parent folder');
   field.bounds = { left: 24, top: 320, width: 640, height: 64, right: 664, bottom: 384 };
   const scrollContainer = new FakeElement('main', {}, [
-    new FakeElement('h1', {}, [], 'Create logic app workspace'),
+    new FakeElement('h1', {}, [], 'Create Logic Apps Workspace'),
     field,
     new FakeElement('button', {}, [], 'Next'),
   ]);
@@ -1980,7 +1980,7 @@ function testCreateWorkspaceRejectsOutputPanelClippedFieldControl(): void {
       kind: 'createWorkspace',
       label: 'create-workspace-output-panel-clipped',
       stage: 'scrolled',
-      fields: [{ labels: ['Workspace parent folder path'], value: 'C:\\workspace' }],
+      fields: [{ labels: ['Workspace parent folder'], value: 'C:\\workspace' }],
     },
     {
       window: {
@@ -1998,9 +1998,9 @@ function testCreateWorkspaceRejectsOutputPanelClippedFieldControl(): void {
 }
 
 function testCreateWorkspaceAcceptsFullyVisibleAnchoredFieldControl(): void {
-  const input = new FakeInputElement('input', { 'aria-label': 'Workspace parent folder path', value: 'C:\\workspace' });
+  const input = new FakeInputElement('input', { 'aria-label': 'Workspace parent folder', value: 'C:\\workspace' });
   input.bounds = { left: 32, top: 214, width: 520, height: 32, right: 552, bottom: 246 };
-  const field = new FakeElement('div', { class: 'ms-TextField' }, [input], 'Workspace parent folder path');
+  const field = new FakeElement('div', { class: 'ms-TextField' }, [input], 'Workspace parent folder');
   field.bounds = { left: 24, top: 184, width: 540, height: 64, right: 564, bottom: 248 };
   const footer = new FakeElement('footer', { class: 'wizard-footer' }, [], 'Next');
   footer.bounds = { left: 0, top: 392, width: 714, height: 22, right: 714, bottom: 414 };
@@ -2012,7 +2012,7 @@ function testCreateWorkspaceAcceptsFullyVisibleAnchoredFieldControl(): void {
       kind: 'createWorkspace',
       label: 'create-workspace-top-anchored',
       stage: 'scrolled',
-      fields: [{ labels: ['Workspace parent folder path'], value: 'C:\\workspace' }],
+      fields: [{ labels: ['Workspace parent folder'], value: 'C:\\workspace' }],
     },
     {
       window: {
@@ -2152,7 +2152,7 @@ function testCreateWorkspaceRequiresScrollPosition(): void {
     'main',
     {},
     [new FakeElement('button', {}, [], 'Next')],
-    'Create logic app workspace Workspace parent folder path'
+    'Create Logic Apps Workspace Workspace parent folder'
   );
   scrollable.clientHeight = 100;
   scrollable.scrollHeight = 400;
@@ -3151,7 +3151,7 @@ function createWorkspaceDocument(fields: FakeElement[]): FakeDocument {
   return new FakeDocument(
     new FakeElement('body', {}, [
       new FakeElement('main', {}, [
-        new FakeElement('h1', {}, [], 'Create logic app workspace'),
+        new FakeElement('h1', {}, [], 'Create Logic Apps Workspace'),
         ...fields,
         new FakeElement('button', {}, [], 'Next'),
       ]),

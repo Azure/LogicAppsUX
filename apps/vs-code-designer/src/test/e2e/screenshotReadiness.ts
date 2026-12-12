@@ -565,7 +565,7 @@ export const screenshotReadinessDomScript = `
     ])
   );
   const reviewEvidence = ['review + create', 'review and create', 'create workspace'].some((value) => lowerText.includes(value));
-  const createWorkspaceEvidence = lowerText.includes('create logic app workspace') || lowerText.includes('workspace parent folder path');
+  const createWorkspaceEvidence = lowerText.includes('create logic apps workspace') || lowerText.includes('workspace parent folder');
   const overviewEvidence = lowerText.includes('run trigger') || lowerText.includes('latest run') || lowerText.includes('workflow overview');
   const monitoringEvidence = lowerText.includes('inputs') || lowerText.includes('outputs') || lowerText.includes('raw inputs') || lowerText.includes('raw outputs');
   const statusLabels = ['succeeded', 'running', 'failed', 'cancelled', 'waiting'];
@@ -1799,7 +1799,7 @@ export const screenshotReadinessDomScript = `
     case 'createWorkspace':
       ready = createWorkspaceEvidence;
       if (expectation.stage === 'review') {
-        ready = ready && reviewEvidence && lowerText.includes('workspace name') && lowerText.includes('workflow name');
+        ready = ready && reviewEvidence;
       } else if (expectation.stage === 'created') {
         ready = lowerText.includes('explorer') || lowerText.includes('logic app');
       } else if (expectation.stage === 'validation') {

@@ -10,30 +10,9 @@ import type { CreateWorkspaceState } from '../../../state/createWorkspaceSlice';
 import { setLogicAppType, setLogicAppName, setTargetFramework, setWorkflowType } from '../../../state/createWorkspaceSlice';
 import { useIntlMessages, workspaceMessages } from '../../../intl';
 import { useSelector, useDispatch } from 'react-redux';
-import { ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import { nameValidation } from '../utils/validation';
-
-const codelessToCodefulWorkflowType: Readonly<Record<string, WorkflowType>> = {
-  [WorkflowType.stateful]: WorkflowType.statefulCodeful,
-  [WorkflowType.stateless]: WorkflowType.statelessCodeful,
-  [WorkflowType.agentic]: WorkflowType.agenticCodeful,
-  [WorkflowType.agent]: WorkflowType.agentCodeful,
-};
-
-const codefulToCodelessWorkflowType: Readonly<Record<string, WorkflowType>> = {
-  [WorkflowType.statefulCodeful]: WorkflowType.stateful,
-  [WorkflowType.statelessCodeful]: WorkflowType.stateless,
-  [WorkflowType.agenticCodeful]: WorkflowType.agentic,
-  [WorkflowType.agentCodeful]: WorkflowType.agent,
-};
-
-export function translateWorkflowType(workflowType: string, projectType: string): string {
-  const workflowTypeTranslations = projectType === ProjectType.codeful ? codelessToCodefulWorkflowType : codefulToCodelessWorkflowType;
-
-  return Object.prototype.hasOwnProperty.call(workflowTypeTranslations, workflowType)
-    ? workflowTypeTranslations[workflowType]
-    : workflowType;
-}
+import { translateWorkflowType } from '../utils/workflowType';
 
 export const LogicAppTypeStep: React.FC = () => {
   const dispatch = useDispatch();
@@ -204,9 +183,9 @@ export const LogicAppTypeStep: React.FC = () => {
         <div>
           <RadioGroup value={logicAppType} onChange={handleLogicAppTypeChange} className={styles.radioGroup}>
             <div className={styles.radioOption}>
-              <Radio value={ProjectType.logicApp} label={intlText.LOGIC_APP_STANDARD} />
+              <Radio value={ProjectType.logicApp} label={intlText.LOGIC_APP_CODELESS} />
               <Text size={200} style={{ marginLeft: '24px', color: 'var(--colorNeutralForeground2)' }}>
-                {intlText.LOGIC_APP_STANDARD_DESCRIPTION}
+                {intlText.LOGIC_APP_CODELESS_DESCRIPTION}
               </Text>
             </div>
             <div className={styles.radioOption}>

@@ -642,6 +642,9 @@ importers:
       azure-storage:
         specifier: ^2.10.3
         version: 2.10.7
+      btm-data-mapper:
+        specifier: workspace:*
+        version: link:../../libs/data-mapper-v3
       chai:
         specifier: ^4.3.7
         version: 4.5.0
@@ -1211,9 +1214,15 @@ importers:
       redux-undo:
         specifier: 1.1.0
         version: 1.1.0
+      saxes:
+        specifier: ^6.0.0
+        version: 6.0.0
       tslib:
         specifier: ^2.8.1
         version: 2.8.1
+      xml-formatter:
+        specifier: ^3.7.0
+        version: 3.7.1
       xmlbuilder2:
         specifier: ^3.1.1
         version: 3.1.1
@@ -15657,6 +15666,10 @@ packages:
     resolution: {integrity: sha1-HvuhlCXnO+G8byps61Kj0siEwMk=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xdg-basedir/-/xdg-basedir-5.1.0.tgz}
     engines: {node: '>=12'}
 
+  xml-formatter@3.7.1:
+    resolution: {integrity: sha512-km3zE1tfiz7NE+5+h9jK2VvYsumFa6yBlTUZwnJ62IIK/wmZv2nUgu61yFsodOrRCTpjacLb7DqEabGnWlVfng==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xml-formatter/-/xml-formatter-3.7.1.tgz}
+    engines: {node: '>= 20'}
+
   xml-js@1.6.11:
     resolution: {integrity: sha1-kn0vaUf38cGaMW3Y7qNhTosY+Ok=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xml-js/-/xml-js-1.6.11.tgz}
     hasBin: true
@@ -15668,6 +15681,10 @@ packages:
   xml-naming@0.3.0:
     resolution: {integrity: sha1-RsHhi/4oWEeZgt0qzPNNFudJ7aI=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xml-naming/-/xml-naming-0.3.0.tgz}
     engines: {node: '>=16.0.0'}
+
+  xml-parser-xo@4.1.6:
+    resolution: {integrity: sha1-IrstDh9lH5LeBMe3lDOp328UkPI=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xml-parser-xo/-/xml-parser-xo-4.1.6.tgz}
+    engines: {node: '>= 20'}
 
   xml2js@0.5.0:
     resolution: {integrity: sha1-2UQGMfuy7YACA/rRBvJyT2LEk7c=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xml2js/-/xml2js-0.5.0.tgz}
@@ -34459,6 +34476,10 @@ snapshots:
 
   xdg-basedir@5.1.0: {}
 
+  xml-formatter@3.7.1:
+    dependencies:
+      xml-parser-xo: 4.1.6
+
   xml-js@1.6.11:
     dependencies:
       sax: 1.3.0
@@ -34466,6 +34487,8 @@ snapshots:
   xml-name-validator@5.0.0: {}
 
   xml-naming@0.3.0: {}
+
+  xml-parser-xo@4.1.6: {}
 
   xml2js@0.5.0:
     dependencies:
