@@ -684,7 +684,7 @@ function testVscodeTestExtensionsDirRequiresPreparedDirectory() {
   );
   assert.strictEqual(
     resolveActiveVscodeExtensionsDir({ HOME: path.join(tempRoot, 'home') }, () => false),
-    path.join(tempRoot, 'home', '.vscode', 'extensions')
+    path.resolve(__dirname, '..', '.vscode-test', 'extensions')
   );
   assert.strictEqual(
     resolveActiveVscodeExtensionsDir({ HOME: path.join(tempRoot, 'home'), LA_E2E_CLI_EXTENSIONS_DIR: explicit }, () => false),

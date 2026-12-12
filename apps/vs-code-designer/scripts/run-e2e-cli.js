@@ -3246,8 +3246,7 @@ function resolveActiveVscodeExtensionsDir(env = process.env, exists = fs.existsS
   if (preparedDir) {
     return preparedDir;
   }
-  const home = env.USERPROFILE || env.HOME || os.homedir();
-  return path.resolve(home, '.vscode', 'extensions');
+  return path.resolve(__dirname, '..', '.vscode-test', 'extensions');
 }
 
 async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTestCommand } = {}) {
