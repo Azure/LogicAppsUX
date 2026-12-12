@@ -35,7 +35,7 @@ function prepareCancelContext(env, workspaceParent) {
     startedUtc: new Date().toISOString(),
     workspaceParent: fs.realpathSync(workspaceParent),
     requestedVersion: env.LA_E2E_CLI_VSCODE_VERSION || 'stable',
-    extensionsDir: env.LA_E2E_CLI_EXTENSIONS_DIR,
+    extensionsDir: env.LA_E2E_CLI_ACTIVE_EXTENSIONS_DIR || env.LA_E2E_CLI_EXTENSIONS_DIR,
     root,
     handoffPath: path.join(root, 'wizard-handoff.json'),
     resultPath: path.join(root, 'final-result.json'),

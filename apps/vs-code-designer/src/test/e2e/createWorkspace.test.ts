@@ -383,7 +383,7 @@ suite('Create Workspace Experience Tests', () => {
                 executable,
                 sha256: createHash('sha256').update(fs.readFileSync(executable)).digest('hex'),
                 version: vscode.version,
-                extensionsDir: process.env.LA_E2E_CLI_EXTENSIONS_DIR,
+                extensionsDir: process.env.LA_E2E_CLI_ACTIVE_EXTENSIONS_DIR ?? process.env.LA_E2E_CLI_EXTENSIONS_DIR,
               },
             })}\n`,
             { flag: 'wx' }

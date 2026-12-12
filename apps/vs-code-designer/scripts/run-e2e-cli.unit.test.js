@@ -52,6 +52,7 @@ const {
     redactGeneratedWorkspacePlainText,
     readContainmentReceipt,
     requiresDirectFamilyWrapper,
+    resolveActiveVscodeExtensionsDir,
     resolveVscodeTestExtensionsDir,
     finalizeOuterRegenerationStageEvidence,
     publishRegenerationDiagnostics,
@@ -680,6 +681,14 @@ function testVscodeTestExtensionsDirRequiresPreparedDirectory() {
   assert.strictEqual(
     resolveVscodeTestExtensionsDir({}, (candidate) => candidate.endsWith(path.join('.vscode-test', 'extensions'))),
     path.resolve(__dirname, '..', '.vscode-test', 'extensions')
+  );
+  assert.strictEqual(
+    resolveActiveVscodeExtensionsDir({ HOME: path.join(tempRoot, 'home') }, () => false),
+    path.join(tempRoot, 'home', '.vscode', 'extensions')
+  );
+  assert.strictEqual(
+    resolveActiveVscodeExtensionsDir({ HOME: path.join(tempRoot, 'home'), LA_E2E_CLI_EXTENSIONS_DIR: explicit }, () => false),
+    path.resolve(explicit)
   );
 }
 
