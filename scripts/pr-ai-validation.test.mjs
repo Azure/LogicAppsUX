@@ -383,6 +383,8 @@ test('enforces least-privilege two-job workflow separation and preserves require
   assert.ok(!analyze.includes('pull-requests: write'));
   assert.ok(!analyze.includes('issues: write'));
   assert.ok(!analyze.includes('PR_VALIDATION_LOGIC_APP_URL'));
+  assert.ok(analyze.includes('negative_verdict: ${{ steps.mark_negative.outputs.negative_verdict }}'));
+  assert.ok(analyze.includes('- name: Mark negative verdict for failed-job reruns'));
 
   // Job 2 (validate-pr): preserves exact job ID for branch protection, isolated from Copilot CLI execution.
   const validatePr = jobBlock('validate-pr');
@@ -524,11 +526,22 @@ test('extracts and validates verdict JSON from noisy Copilot CLI output, rejecti
       ['oversized message', JSON.stringify({ passes: true, message: 'a'.repeat(60001) })],
       ['nested verdict inside unrelated object', '{"outer": {"passes": true, "message": "nested"}}'],
       ['nested verdict inside JSON array', 'Notes: [{"passes": true, "message": "nested"}]\n'],
+      ['nested verdict inside malformed JSON array', 'Notes: [not-json, {"passes": true, "message": "nested"}]\n'],
+      ['nested verdict inside truncated outer object', '{"outer": {"passes": true, "message": "nested"}'],
+      ['nested verdict inside truncated outer object with brace in string', '{"msg": "}", "inner": {"passes": true, "message": "nested"}'],
+      ['nested verdict inside truncated array', '[not-json, {"passes": true, "message": "nested"}'],
       ['pure JSON array verdict', '[{"passes": true, "message": "nested"}]\n'],
+      ['duplicate keys in whole output', '{"passes": false, "passes": true, "message": "conflicting"}'],
+      ['duplicate keys in fenced block', '```json\n{"passes": false, "passes": true, "message": "conflicting"}\n```\n'],
+      ['duplicate keys in prose output', 'Result: {"passes": false, "passes": true, "message": "conflicting"}\n'],
       ['conflicting top-level verdicts', '{"passes": false, "message": "bad"}\n{"passes": true, "message": "good"}\n'],
       [
         'conflicting fenced verdicts',
         '```json\n{"passes": false, "message": "bad"}\n```\n```json\n{"passes": true, "message": "good"}\n```\n',
+      ],
+      [
+        'multi-verdict fenced block followed by unfenced verdict',
+        '```json\n{"passes": false, "message": "bad"}\n{"passes": false, "message": "also bad"}\n```\n{"passes": true, "message": "good"}\n',
       ],
       [
         'conflicting unfenced and fenced verdicts',
@@ -712,6 +725,9 @@ test('validate-pr gate fails closed on cancellation/analyze failure, re-verifies
     analyzeResult = 'success',
     trusted = 'false',
     untrustedExternal = 'false',
+    cliSuccess = '',
+    expectedPasses = '',
+    negativeVerdict = '',
     existingComments = [],
   } = {}) => {
     const calls = { createdComments: [], outputs: new Map(), failures: [], permissionChecks: [], pullsGet: 0 };
@@ -761,6 +777,9 @@ test('validate-pr gate fails closed on cancellation/analyze failure, re-verifies
         ANALYZE_RESULT: analyzeResult,
         TRUSTED: trusted,
         UNTRUSTED_EXTERNAL: untrustedExternal,
+        CLI_SUCCESS: cliSuccess,
+        EXPECTED_PASSES: expectedPasses,
+        NEGATIVE_VERDICT: negativeVerdict,
         PR_NUMBER: String(pr.number),
       },
     };
@@ -779,6 +798,35 @@ test('validate-pr gate fails closed on cancellation/analyze failure, re-verifies
   assert.equal(failed.outputs.get('proceed'), 'false');
   assert.equal(failed.createdComments.length, 0);
   assert.equal(failed.failures.length, 1);
+
+  // Expected negative-verdict analyze failure proceeds after live trust verification so validate-pr posts the failure report.
+  const expectedNegative = await runGate({
+    analyzeResult: 'failure',
+    trusted: 'true',
+    untrustedExternal: 'false',
+    cliSuccess: 'true',
+    expectedPasses: 'false',
+    negativeVerdict: 'true',
+    login: 'maintainer',
+    permission: 'write',
+  });
+  assert.equal(expectedNegative.outputs.get('proceed'), 'true');
+  assert.deepEqual(expectedNegative.failures, []);
+
+  // Negative-verdict handoff still fails closed if expectedPasses is not false or cliSuccess is not true.
+  for (const badState of [
+    { cliSuccess: 'true', expectedPasses: 'true', negativeVerdict: 'true' },
+    { cliSuccess: 'false', expectedPasses: 'false', negativeVerdict: 'true' },
+  ]) {
+    const mismatch = await runGate({
+      analyzeResult: 'failure',
+      trusted: 'true',
+      untrustedExternal: 'false',
+      ...badState,
+    });
+    assert.equal(mismatch.outputs.get('proceed'), 'false');
+    assert.equal(mismatch.failures.length, 1);
+  }
 
   // Analyze succeeded with trusted != true fails closed.
   const untrustedFallback = await runGate({ analyzeResult: 'success', trusted: 'false', untrustedExternal: 'false' });

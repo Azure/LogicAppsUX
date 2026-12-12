@@ -36,6 +36,7 @@ jobs:
       cli_success: ${{ steps.validate.outputs.cli_success }}
       used_model: ${{ steps.validate.outputs.used_model }}
       passes: ${{ steps.validate.outputs.passes }}
+      negative_verdict: ${{ steps.mark_negative.outputs.negative_verdict }}
     steps:
       - name: Check if contributor is trusted
         id: trust
@@ -333,7 +334,19 @@ jobs:
 
           with open(sys.argv[1], "r", encoding="utf-8") as f:
               text = f.read()
-          decoder = json.JSONDecoder()
+
+          class DuplicateKeyError(ValueError):
+              pass
+
+          def reject_duplicate_keys(pairs):
+              obj = {}
+              for key, value in pairs:
+                  if key in obj:
+                      raise DuplicateKeyError(f"Duplicate JSON key: {key}")
+                  obj[key] = value
+              return obj
+
+          decoder = json.JSONDecoder(object_pairs_hook=reject_duplicate_keys)
 
           def sanitize_verdict(obj):
               if not isinstance(obj, dict):
@@ -350,60 +363,86 @@ jobs:
                   cleaned["advisedRiskLevel"] = risk
               return cleaned
 
-          def parse_exact_verdict(src):
-              try:
-                  obj = json.loads(src.strip())
-              except json.JSONDecodeError:
-                  return None
-              return sanitize_verdict(obj)
-
           def find_top_level_verdicts(src):
-              # Parse any top-level JSON object or array and advance pos = end so objects nested inside
-              # unrelated outer objects or arrays are never extracted as top-level verdicts.
+              # Parse top-level JSON objects/arrays while tracking malformed container nesting
+              # outside JSON strings so children of malformed arrays or truncated objects are never
+              # promoted to top-level verdicts. Raises DuplicateKeyError on duplicate object keys.
               verdicts = []
+              stack = []
+              in_string = False
+              escape = False
               pos = 0
               length = len(src)
               while pos < length:
-                  next_obj = src.find("{", pos)
-                  next_arr = src.find("[", pos)
-                  candidates = [i for i in (next_obj, next_arr) if i >= 0]
-                  if not candidates:
-                      break
-                  idx = min(candidates)
-                  try:
-                      val, end = decoder.raw_decode(src, idx)
-                      if isinstance(val, dict):
-                          cleaned = sanitize_verdict(val)
-                          if cleaned is not None:
-                              verdicts.append(cleaned)
-                      pos = end
-                  except json.JSONDecodeError:
-                      pos = idx + 1
+                  ch = src[pos]
+                  if in_string:
+                      if escape:
+                          escape = False
+                      elif ch == "\\":
+                          escape = True
+                      elif ch == '"':
+                          in_string = False
+                      pos += 1
+                      continue
+
+                  if stack:
+                      if ch == '"':
+                          in_string = True
+                      elif ch in "{[":
+                          stack.append(ch)
+                      elif ch == "}" and "{" in stack:
+                          while stack.pop() != "{":
+                              pass
+                      elif ch == "]" and "[" in stack:
+                          while stack.pop() != "[":
+                              pass
+                      pos += 1
+                      continue
+
+                  if ch in "{[":
+                      try:
+                          val, end = decoder.raw_decode(src, pos)
+                          if isinstance(val, dict):
+                              cleaned = sanitize_verdict(val)
+                              if cleaned is not None:
+                                  verdicts.append(cleaned)
+                          pos = end
+                      except json.JSONDecodeError:
+                          stack.append(ch)
+                          pos += 1
+                      continue
+
+                  pos += 1
               return verdicts
 
           def extract_unambiguous_verdict(src):
-              # If the entire output is valid JSON, only accept it when it is directly a verdict object.
+              # If the entire output is valid JSON, only accept it when it is directly a verdict
+              # object with no duplicate keys.
               try:
-                  whole = json.loads(src.strip())
+                  whole = json.loads(src.strip(), object_pairs_hook=reject_duplicate_keys)
                   return sanitize_verdict(whole)
+              except DuplicateKeyError:
+                  return None
               except json.JSONDecodeError:
                   pass
 
-              # Collect verdicts across both fenced JSON blocks and unfenced top-level JSON values
-              # so a fenced verdict cannot mask a conflicting unfenced verdict (or vice versa).
+              # Scan both fenced JSON blocks and unfenced text with the same top-level extractor
+              # so multi-verdict fenced blocks, nested objects, duplicate keys, or conflicting
+              # unfenced verdicts are all rejected as ambiguous.
               verdicts = []
               unfenced_parts = []
               last_end = 0
-              for match in re.finditer(r"```(?:json)?\s*\n(.*?)```", src, flags=re.IGNORECASE | re.DOTALL):
-                  unfenced_parts.append(src[last_end:match.start()])
-                  block_verdict = parse_exact_verdict(match.group(1))
-                  if block_verdict is not None:
-                      verdicts.append(block_verdict)
-                  last_end = match.end()
-              unfenced_parts.append(src[last_end:])
+              try:
+                  for match in re.finditer(r"```(?:json)?\s*\n(.*?)```", src, flags=re.IGNORECASE | re.DOTALL):
+                      unfenced_parts.append(src[last_end:match.start()])
+                      verdicts.extend(find_top_level_verdicts(match.group(1)))
+                      last_end = match.end()
+                  unfenced_parts.append(src[last_end:])
 
-              for part in unfenced_parts:
-                  verdicts.extend(find_top_level_verdicts(part))
+                  for part in unfenced_parts:
+                      verdicts.extend(find_top_level_verdicts(part))
+              except DuplicateKeyError:
+                  return None
 
               return verdicts[0] if len(verdicts) == 1 else None
 
@@ -440,6 +479,14 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Mark negative verdict for failed-job reruns
+        if: steps.trust.outputs.trusted == 'true' && steps.validate.outputs.cli_success == 'true' && steps.validate.outputs.passes == 'false' && steps.upload_verdict.outcome == 'success'
+        id: mark_negative
+        run: |
+          echo "negative_verdict=true" >> "$GITHUB_OUTPUT"
+          echo "Validation returned passes=false; failing analyze so failed-job retries recompute with live PR metadata."
+          exit 1
+
   # Job 2: Preserves the required status check name `validate-pr` on an isolated clean runner VM.
   validate-pr:
     needs: [analyze]
@@ -459,6 +506,9 @@ jobs:
           ANALYZE_RESULT: ${{ needs.analyze.result }}
           TRUSTED: ${{ needs.analyze.outputs.trusted }}
           UNTRUSTED_EXTERNAL: ${{ needs.analyze.outputs.untrusted_external }}
+          CLI_SUCCESS: ${{ needs.analyze.outputs.cli_success }}
+          EXPECTED_PASSES: ${{ needs.analyze.outputs.passes }}
+          NEGATIVE_VERDICT: ${{ needs.analyze.outputs.negative_verdict }}
         with:
           script: |
             const analyzeResult = process.env.ANALYZE_RESULT;
@@ -492,7 +542,16 @@ jobs:
               return;
             }
 
-            if (analyzeResult !== 'success') {
+            // Negative CLI verdicts intentionally fail `analyze` after uploading the artifact so
+            // "Re-run failed jobs" recomputes with live PR metadata (e.g., after adding a risk:* label).
+            const isExpectedNegativeVerdict =
+              analyzeResult === 'failure' &&
+              process.env.NEGATIVE_VERDICT === 'true' &&
+              process.env.TRUSTED === 'true' &&
+              process.env.CLI_SUCCESS === 'true' &&
+              process.env.EXPECTED_PASSES === 'false';
+
+            if (analyzeResult !== 'success' && !isExpectedNegativeVerdict) {
               core.setOutput('proceed', 'false');
               core.setFailed(`Analyze job did not succeed (result: ${analyzeResult || 'unknown'}); failing closed.`);
               return;
