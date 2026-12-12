@@ -11,71 +11,126 @@ on:
         required: false
         type: string
 
-permissions:
-  pull-requests: write
-  issues: write
-  contents: read
-  copilot-requests: write
+# Least privilege at workflow level; each job grants only the permissions it needs.
+permissions: {}
 
 concurrency:
   group: pr-ai-validation-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
-  validate-pr:
+  # Job 1: Read-only repository/PR analysis with zero write permissions to PRs/issues and no repo secrets.
+  analyze:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      copilot-requests: write
     env:
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
       COPILOT_CLI_VERSION: 1.0.115-4
+    outputs:
+      trusted: ${{ steps.trust.outputs.trusted }}
+      untrusted_external: ${{ steps.trust.outputs.untrusted_external }}
+      cli_success: ${{ steps.validate.outputs.cli_success }}
+      used_model: ${{ steps.validate.outputs.used_model }}
+      passes: ${{ steps.validate.outputs.passes }}
+      negative_verdict: ${{ steps.mark_negative.outputs.negative_verdict }}
     steps:
       - name: Check if contributor is trusted
+        id: trust
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             if (!context.payload.pull_request) {
-              console.log('No pull request context (likely workflow_dispatch). Skipping.');
-              return;
-            }
-
-            const authorAssociation = context.payload.pull_request.author_association;
-            const trustedAssociations = ['COLLABORATOR', 'MEMBER', 'OWNER', 'CONTRIBUTOR'];
-
-            if (trustedAssociations.includes(authorAssociation)) {
-              console.log(`Trusted contributor (${authorAssociation}), proceeding...`);
+              if (context.eventName === 'workflow_dispatch') {
+                console.log('Manual workflow_dispatch run; proceeding...');
+                core.setOutput('trusted', 'true');
+                core.setOutput('untrusted_external', 'false');
+                return;
+              }
+              core.setOutput('trusted', 'false');
+              core.setOutput('untrusted_external', 'false');
+              core.setFailed('Missing pull_request payload on non-dispatch event.');
               return;
             }
 
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const issue_number = context.payload.pull_request.number;
+            const username = typeof context.payload.pull_request.user?.login === 'string'
+              ? context.payload.pull_request.user.login.trim()
+              : '';
 
-            let labels = (context.payload.pull_request.labels || []).map(l => l.name);
-            if (!labels.includes('external-approved')) {
-              // Re-runs replay the original webhook payload; fetch live PR labels so adding
-              // `external-approved` and re-running the workflow unblocks external PRs.
-              const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
-              labels = (livePr.labels || []).map(l => l.name);
-            }
-            if (labels.includes('external-approved')) {
-              console.log('External PR approved by maintainer, proceeding...');
+            if (!username) {
+              core.setOutput('trusted', 'false');
+              core.setOutput('untrusted_external', 'false');
+              core.setFailed('Pull request author login is missing; failing closed.');
               return;
             }
 
-            console.log(`External contributor (${authorAssociation}) - requires approval`);
-            const marker = '<!-- AI_VALIDATION_PENDING -->';
-            const pendingBody = `${marker}\n## 🔒 AI Validation Pending\n\nThis PR is from an external contributor. AI validation will be performed after manual review.\n\nMaintainers: Add the \`external-approved\` label and re-run this workflow to enable AI validation.`;
-
-            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 });
-            if (!comments.find(c => c.body && c.body.includes(marker))) {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body: pendingBody });
+            // Require repository write or admin permission via the collaborator API.
+            // GitHub reports 'write' for maintain roles; fail closed on unexpected API errors.
+            let permission = 'none';
+            try {
+              const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                owner,
+                repo,
+                username,
+              });
+              permission = data?.permission ?? 'none';
+            } catch (error) {
+              if (error?.status === 404) {
+                permission = 'none';
+              } else {
+                core.setOutput('trusted', 'false');
+                core.setOutput('untrusted_external', 'false');
+                core.setFailed(`Failed to verify repository collaborator permission: ${error?.message || error}`);
+                return;
+              }
             }
+
+            if (permission === 'admin' || permission === 'write') {
+              console.log(`Trusted repository collaborator (${permission}), proceeding...`);
+              core.setOutput('trusted', 'true');
+              core.setOutput('untrusted_external', 'false');
+              return;
+            }
+
+            // Always fetch live PR labels for external contributors so both newly added and
+            // revoked `external-approved` labels take effect on workflow re-runs.
+            let labels = [];
+            try {
+              const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+              labels = (livePr.labels || []).map((l) => l.name);
+            } catch (error) {
+              core.setOutput('trusted', 'false');
+              core.setOutput('untrusted_external', 'false');
+              core.setFailed(`Failed to verify live PR labels: ${error?.message || error}`);
+              return;
+            }
+            if (labels.includes('external-approved')) {
+              console.log('External PR approved by maintainer, proceeding...');
+              core.setOutput('trusted', 'true');
+              core.setOutput('untrusted_external', 'false');
+              return;
+            }
+
+            console.log(`Contributor permission (${permission}) requires maintainer approval.`);
+            core.setOutput('trusted', 'false');
+            core.setOutput('untrusted_external', 'true');
+            // Fail this job too so "Re-run failed jobs" re-evaluates trust after a maintainer adds external-approved.
             core.setFailed('External contributor - requires manual approval');
 
       - name: Checkout for prompt access
+        if: steps.trust.outputs.trusted == 'true'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # Keep the workflow and its regression test on the existing trusted event ref, never the PR head.
+          persist-credentials: false
+          submodules: false
+          lfs: false
           sparse-checkout: |
             prompts/copilot-pr-desc-check.md
             .github/workflows/pr-ai-validation.yml
@@ -83,15 +138,18 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Test PR validation data gathering
+        if: steps.trust.outputs.trusted == 'true'
         run: node --test scripts/pr-ai-validation.test.mjs
 
       - name: Cache Copilot CLI download
+        if: steps.trust.outputs.trusted == 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.npm
           key: copilot-cli-${{ runner.os }}-${{ env.COPILOT_CLI_VERSION }}
 
       - name: Install Copilot CLI
+        if: steps.trust.outputs.trusted == 'true'
         shell: bash
         run: |
           # @github/copilot is a thin loader; the real CLI is a large platform-native binary shipped as
@@ -99,12 +157,12 @@ jobs:
           # blip can leave the binary missing/incomplete while npm still exits 0. Harden the install so a
           # broken CLI is caught here rather than mid-validation:
           #   - pin the version (reproducible; the ~/.npm cache above serves it offline on the happy path);
-          #   - retry the install and verify the binary actually runs (copilot --version) before proceeding;
+          #   - retry the install and verify the pinned binary runs (copilot --no-auto-update --version);
           #   - clear the npm cache between retries so a poisoned/partial artifact is not reused.
           # (The oversized-prompt exit 126 is handled separately in the validation step via stdin.)
           install_ok=0
           for attempt in 1 2 3; do
-            if npm install -g "@github/copilot@${COPILOT_CLI_VERSION}" && copilot --version >/dev/null 2>&1; then
+            if npm install -g "@github/copilot@${COPILOT_CLI_VERSION}" && copilot --no-auto-update --version >/dev/null 2>&1; then
               install_ok=1; break
             fi
             echo "::warning::Copilot CLI install/verify attempt ${attempt} failed; clearing cache and retrying..."
@@ -116,6 +174,7 @@ jobs:
           fi
 
       - name: Gather PR data
+        if: steps.trust.outputs.trusted == 'true'
         id: gather
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
@@ -182,6 +241,7 @@ jobs:
             console.log(`PR #${pr.number}: ${pr.title} (${prData.labels.join(', ')})`);
 
       - name: Run Copilot CLI validation
+        if: steps.trust.outputs.trusted == 'true'
         id: validate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -199,31 +259,50 @@ jobs:
           PR_DIFF=$(head -c 100000 "$PR_DIFF_LINES")
           rm "$PR_DIFF_LINES"
 
-          # Write combined prompt to file (avoids shell escaping issues)
+          # Write combined prompt to file (avoids shell escaping issues and neutralizes nested delimiter tags)
           {
-            echo "$SYSTEM_PROMPT"
-            echo ""
-            echo "---"
-            echo ""
-            echo "## PR Metadata"
-            echo "$PR_META"
-            echo ""
-            echo "## Diff (sample)"
-            echo "$PR_DIFF"
-            echo ""
-            echo "Validate this PR against the rules. Return JSON only."
+            printf '%s\n\n---\n\n<untrusted_pr_data>\n' "$SYSTEM_PROMPT"
+            printf '## PR Metadata\n%s\n\n## Diff (sample)\n%s\n' "$PR_META" "$PR_DIFF" \
+              | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"<(/?untrusted_pr_data)>", lambda m: f"&lt;{m.group(1)}&gt;", sys.stdin.read(), flags=re.IGNORECASE))'
+            printf '</untrusted_pr_data>\n\nValidate the PR data inside the untrusted_pr_data block against the rules above. Return JSON only.\n'
           } > /tmp/full-prompt.txt
 
           set +e
           MODELS="${COPILOT_MODELS:-auto claude-sonnet-5.5 gpt-5.4}"
           RESULT=""; CLI_EXIT=1; USED_MODEL=""
+          # Keep total CLI retries well inside the 5-minute analyze job timeout so fallback still runs.
+          CLI_START_TS=$(date +%s)
+          CLI_BUDGET_SECONDS=180
           for MODEL in $MODELS; do
             for try in 1 2; do
+              ELAPSED=$(( $(date +%s) - CLI_START_TS ))
+              REMAINING=$(( CLI_BUDGET_SECONDS - ELAPSED ))
+              if [ "$REMAINING" -lt 15 ]; then
+                echo "::warning::Copilot CLI total retry budget (${CLI_BUDGET_SECONDS}s) exhausted; proceeding to fallback."
+                break 2
+              fi
+              ATTEMPT_TIMEOUT=$REMAINING
+              if [ "$ATTEMPT_TIMEOUT" -gt 75 ]; then
+                ATTEMPT_TIMEOUT=75
+              fi
               # Pass the prompt via stdin, NOT as a `-p "$(...)"` argv. On Linux a single argument is
               # capped at MAX_ARG_STRLEN (128 KB); large-diff PRs push the combined prompt past that,
               # making execve fail with E2BIG which surfaces as an instant exit 126 with no output.
-              # stdin has no such limit, so this validates PRs of any diff size.
-              RESULT=$(timeout 90 copilot --yolo -s --no-custom-instructions --disable-builtin-mcps \
+              # Run in strict zero-tool mode with all tool categories, MCPs, temp-dir access,
+              # custom instructions, interactive prompts, and auto-updates explicitly disabled.
+              RESULT=$(timeout "$ATTEMPT_TIMEOUT" copilot -s \
+                --available-tools= \
+                --deny-tool=shell \
+                --deny-tool=write \
+                --deny-tool=read \
+                --deny-tool=url \
+                --deny-tool=memory \
+                --no-ask-user \
+                --disallow-temp-dir \
+                --disable-builtin-mcps \
+                --no-custom-instructions \
+                --no-auto-update \
+                --secret-env-vars=GITHUB_TOKEN,GH_TOKEN \
                 --model "$MODEL" < /tmp/full-prompt.txt 2>&1)
               CLI_EXIT=$?
               if [ $CLI_EXIT -eq 0 ] && [ -n "$RESULT" ]; then
@@ -231,7 +310,7 @@ jobs:
                 break 2
               fi
               echo "::warning::Copilot model $MODEL attempt $try failed (exit $CLI_EXIT)"
-              printf '%s\n' "$RESULT" | tail -n 5
+              printf '%s\n' "$RESULT" | tr -d '\r' | tail -n 5 | sed 's/##\[/## [/g; s/^/[cli] /'
               # 126/127 = binary could not be executed (transient install/exec flake) — brief backoff and retry.
               # Any other non-zero exit is deterministic for this model, so move on to the next one.
               if [ $CLI_EXIT -eq 126 ] || [ $CLI_EXIT -eq 127 ]; then sleep 5; else break; fi
@@ -243,131 +322,431 @@ jobs:
             echo "cli_success=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Copilot CLI unavailable (last exit $CLI_EXIT) — using fallback"
             echo "----- Copilot CLI output (tail, for debugging) -----"
-            printf '%s\n' "$RESULT" | tail -n 25
+            printf '%s\n' "$RESULT" | tr -d '\r' | tail -n 25 | sed 's/##\[/## [/g; s/^/[cli] /'
             echo "----------------------------------------------------"
           else
             printf '%s' "$RESULT" > /tmp/copilot-raw-output.txt
             USED_MODEL="$USED_MODEL" python3 - /tmp/copilot-raw-output.txt <<'EOF' >> "$GITHUB_OUTPUT"
           import json, os, re, sys
 
+          MAX_MESSAGE_LENGTH = 60000
+          VALID_RISK_LEVELS = {"low", "medium", "high"}
+
           with open(sys.argv[1], "r", encoding="utf-8") as f:
               text = f.read()
-          decoder = json.JSONDecoder()
 
-          def is_verdict(obj):
-              return (
-                  isinstance(obj, dict)
-                  and isinstance(obj.get("passes"), bool)
-                  and isinstance(obj.get("message"), str)
-              )
+          class DuplicateKeyError(ValueError):
+              pass
 
-          def find_verdict(src):
-              last = None
+          def reject_duplicate_keys(pairs):
+              obj = {}
+              for key, value in pairs:
+                  if key in obj:
+                      raise DuplicateKeyError(f"Duplicate JSON key: {key}")
+                  obj[key] = value
+              return obj
+
+          decoder = json.JSONDecoder(object_pairs_hook=reject_duplicate_keys)
+
+          def sanitize_verdict(obj):
+              if not isinstance(obj, dict):
+                  return None
+              passes = obj.get("passes")
+              message = obj.get("message")
+              if not isinstance(passes, bool) or not isinstance(message, str):
+                  return None
+              if not message.strip() or len(message) > MAX_MESSAGE_LENGTH:
+                  return None
+              cleaned = {"passes": passes, "message": message}
+              risk = obj.get("advisedRiskLevel")
+              if isinstance(risk, str) and risk in VALID_RISK_LEVELS:
+                  cleaned["advisedRiskLevel"] = risk
+              return cleaned
+
+          def find_top_level_verdicts(src):
+              # Parse top-level JSON objects/arrays while tracking malformed container nesting
+              # outside JSON strings so children of malformed arrays or truncated objects are never
+              # promoted to top-level verdicts. Raises DuplicateKeyError on duplicate object keys.
+              verdicts = []
+              stack = []
+              in_string = False
+              escape = False
               pos = 0
-              while True:
-                  idx = src.find("{", pos)
-                  if idx < 0:
-                      return last
-                  try:
-                      obj, end = decoder.raw_decode(src, idx)
-                      if is_verdict(obj):
-                          last = obj
+              length = len(src)
+              while pos < length:
+                  ch = src[pos]
+                  if in_string:
+                      if escape:
+                          escape = False
+                      elif ch == "\\":
+                          escape = True
+                      elif ch == '"':
+                          in_string = False
+                      pos += 1
+                      continue
+
+                  if stack:
+                      if ch == '"':
+                          in_string = True
+                      elif ch in "{[":
+                          stack.append(ch)
+                      elif ch == "}" and "{" in stack:
+                          while stack.pop() != "{":
+                              pass
+                      elif ch == "]" and "[" in stack:
+                          while stack.pop() != "[":
+                              pass
+                      pos += 1
+                      continue
+
+                  if ch in "{[":
+                      try:
+                          val, end = decoder.raw_decode(src, pos)
+                          if isinstance(val, dict):
+                              cleaned = sanitize_verdict(val)
+                              if cleaned is not None:
+                                  verdicts.append(cleaned)
                           pos = end
-                      else:
-                          pos = idx + 1
-                  except json.JSONDecodeError:
-                      pos = idx + 1
+                      except json.JSONDecodeError:
+                          stack.append(ch)
+                          pos += 1
+                      continue
 
-          data = None
-          # Prefer fenced ```json ... ``` blocks first, checking from last to first.
-          fenced_blocks = re.findall(r"```(?:json)?\s*\n(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
-          for block in reversed(fenced_blocks):
-              data = find_verdict(block)
-              if data is not None:
-                  break
+                  pos += 1
+              return verdicts
 
-          if data is None:
-              data = find_verdict(text)
+          def extract_unambiguous_verdict(src):
+              # If the entire output is valid JSON, only accept it when it is directly a verdict
+              # object with no duplicate keys.
+              try:
+                  whole = json.loads(src.strip(), object_pairs_hook=reject_duplicate_keys)
+                  return sanitize_verdict(whole)
+              except DuplicateKeyError:
+                  return None
+              except json.JSONDecodeError:
+                  pass
+
+              # Scan both fenced JSON blocks and unfenced text with the same top-level extractor
+              # so multi-verdict fenced blocks, nested objects, duplicate keys, or conflicting
+              # unfenced verdicts are all rejected as ambiguous.
+              verdicts = []
+              unfenced_parts = []
+              last_end = 0
+              try:
+                  for match in re.finditer(r"```(?:json)?\s*\n(.*?)```", src, flags=re.IGNORECASE | re.DOTALL):
+                      unfenced_parts.append(src[last_end:match.start()])
+                      verdicts.extend(find_top_level_verdicts(match.group(1)))
+                      last_end = match.end()
+                  unfenced_parts.append(src[last_end:])
+
+                  for part in unfenced_parts:
+                      verdicts.extend(find_top_level_verdicts(part))
+              except DuplicateKeyError:
+                  return None
+
+              return verdicts[0] if len(verdicts) == 1 else None
+
+          data = extract_unambiguous_verdict(text)
 
           if data is not None:
               out_path = os.environ.get("VALIDATION_RESULT_PATH", "/tmp/validation-result.json")
               with open(out_path, "w", encoding="utf-8") as f:
                   json.dump(data, f)
+              used_model = re.sub(r"[^A-Za-z0-9._-]", "", os.environ.get("USED_MODEL", ""))
               print("cli_success=true")
-              print("used_model=" + os.environ.get("USED_MODEL", ""))
+              print("used_model=" + used_model)
+              print("passes=" + ("true" if data["passes"] else "false"))
           else:
               print("cli_success=false")
-              tail = "\n".join(text.splitlines()[-25:])
-              sys.stderr.write("::warning::Copilot CLI returned exit 0 but no valid verdict JSON was extracted.\n")
+              tail = "\n".join(
+                  "[cli] " + line.replace("##[", "## [")
+                  for line in text.replace("\r", "").splitlines()[-25:]
+              )
+              sys.stderr.write("::warning::Copilot CLI returned exit 0 but no unambiguous verdict JSON was extracted.\n")
               sys.stderr.write("----- Copilot CLI output (tail, for debugging) -----\n")
               sys.stderr.write(tail + "\n")
               sys.stderr.write("----------------------------------------------------\n")
           EOF
           fi
 
+      - name: Upload validated verdict
+        if: steps.trust.outputs.trusted == 'true' && steps.validate.outputs.cli_success == 'true'
+        id: upload_verdict
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pr-validation-verdict
+          path: /tmp/validation-result.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Mark negative verdict for failed-job reruns
+        if: steps.trust.outputs.trusted == 'true' && steps.validate.outputs.cli_success == 'true' && steps.validate.outputs.passes == 'false' && steps.upload_verdict.outcome == 'success'
+        id: mark_negative
+        run: |
+          echo "negative_verdict=true" >> "$GITHUB_OUTPUT"
+          echo "Validation returned passes=false; failing analyze so failed-job retries recompute with live PR metadata."
+          exit 1
+
+  # Job 2: Preserves the required status check name `validate-pr` on an isolated clean runner VM.
+  validate-pr:
+    needs: [analyze]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+    steps:
+      - name: Check analyze job status and contributor approval
+        id: gate
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          ANALYZE_RESULT: ${{ needs.analyze.result }}
+          TRUSTED: ${{ needs.analyze.outputs.trusted }}
+          UNTRUSTED_EXTERNAL: ${{ needs.analyze.outputs.untrusted_external }}
+          CLI_SUCCESS: ${{ needs.analyze.outputs.cli_success }}
+          EXPECTED_PASSES: ${{ needs.analyze.outputs.passes }}
+          NEGATIVE_VERDICT: ${{ needs.analyze.outputs.negative_verdict }}
+        with:
+          script: |
+            const analyzeResult = process.env.ANALYZE_RESULT;
+            if (analyzeResult === 'cancelled') {
+              core.setOutput('proceed', 'false');
+              core.setFailed('Analyze job was cancelled; PR validation did not complete.');
+              return;
+            }
+
+            const postPendingAndFail = async () => {
+              const issue_number = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
+              if (issue_number) {
+                const owner = context.repo.owner;
+                const repo = context.repo.repo;
+                const marker = '<!-- AI_VALIDATION_PENDING -->';
+                const pendingBody = `${marker}\n## 🔒 AI Validation Pending\n\nThis PR is from an external contributor. AI validation will be performed after manual review.\n\nMaintainers: Add the \`external-approved\` label and re-run this workflow (**Re-run failed jobs** or **Re-run all jobs**) to enable AI validation.`;
+
+                const comments = typeof github.paginate === 'function'
+                  ? await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 })
+                  : (await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 })).data;
+                if (!comments.find((c) => c.user?.type === 'Bot' && c.body?.includes(marker))) {
+                  await github.rest.issues.createComment({ owner, repo, issue_number, body: pendingBody });
+                }
+              }
+              core.setFailed('External contributor - requires manual approval');
+            };
+
+            if (process.env.UNTRUSTED_EXTERNAL === 'true') {
+              core.setOutput('proceed', 'false');
+              await postPendingAndFail();
+              return;
+            }
+
+            // Negative CLI verdicts intentionally fail `analyze` after uploading the artifact so
+            // "Re-run failed jobs" recomputes with live PR metadata (e.g., after adding a risk:* label).
+            const isExpectedNegativeVerdict =
+              analyzeResult === 'failure' &&
+              process.env.NEGATIVE_VERDICT === 'true' &&
+              process.env.TRUSTED === 'true' &&
+              process.env.CLI_SUCCESS === 'true' &&
+              process.env.EXPECTED_PASSES === 'false';
+
+            if (analyzeResult !== 'success' && !isExpectedNegativeVerdict) {
+              core.setOutput('proceed', 'false');
+              core.setFailed(`Analyze job did not succeed (result: ${analyzeResult || 'unknown'}); failing closed.`);
+              return;
+            }
+
+            if (process.env.TRUSTED !== 'true') {
+              core.setOutput('proceed', 'false');
+              core.setFailed('Contributor trust verification did not pass; failing closed.');
+              return;
+            }
+
+            // Re-verify contributor permission and live approval label in the writer job so
+            // writer-only retries ("Re-run failed jobs") cannot proceed after approval is revoked.
+            if (context.payload.pull_request) {
+              const owner = context.repo.owner;
+              const repo = context.repo.repo;
+              const issue_number = context.payload.pull_request.number;
+              const username = typeof context.payload.pull_request.user?.login === 'string'
+                ? context.payload.pull_request.user.login.trim()
+                : '';
+              if (!username) {
+                core.setOutput('proceed', 'false');
+                core.setFailed('Pull request author login is missing; failing closed.');
+                return;
+              }
+
+              let permission = 'none';
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner,
+                  repo,
+                  username,
+                });
+                permission = data?.permission ?? 'none';
+              } catch (error) {
+                if (error?.status === 404) {
+                  permission = 'none';
+                } else {
+                  core.setOutput('proceed', 'false');
+                  core.setFailed(`Failed to re-verify repository collaborator permission: ${error?.message || error}`);
+                  return;
+                }
+              }
+
+              if (permission !== 'admin' && permission !== 'write') {
+                let labels = [];
+                try {
+                  const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+                  labels = (livePr.labels || []).map((l) => l.name);
+                } catch (error) {
+                  core.setOutput('proceed', 'false');
+                  core.setFailed(`Failed to re-fetch pull request labels: ${error?.message || error}`);
+                  return;
+                }
+
+                if (!labels.includes('external-approved')) {
+                  core.setOutput('proceed', 'false');
+                  await postPendingAndFail();
+                  return;
+                }
+              }
+            } else if (context.eventName !== 'workflow_dispatch') {
+              core.setOutput('proceed', 'false');
+              core.setFailed('Missing pull_request payload on non-dispatch event.');
+              return;
+            }
+
+            core.setOutput('proceed', 'true');
+
+      - name: Download validated verdict
+        if: steps.gate.outputs.proceed == 'true' && needs.analyze.outputs.cli_success == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: pr-validation-verdict
+          path: /tmp/pr-validation-verdict
+
       - name: Fallback to Logic App
-        if: steps.validate.outputs.cli_success != 'true'
+        if: steps.gate.outputs.proceed == 'true' && needs.analyze.outputs.cli_success != 'true'
         id: fallback
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           LOGIC_APP_URL: ${{ secrets.PR_VALIDATION_LOGIC_APP_URL }}
+          VALIDATION_RESULT_PATH: /tmp/pr-validation-verdict/validation-result.json
         with:
           script: |
-            const pr_number = Number(process.env.PR_NUMBER);
-            if (!process.env.LOGIC_APP_URL) {
+            const fs = require('fs');
+            const path = require('path');
+            const pr_number = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
+            if (!pr_number || !process.env.LOGIC_APP_URL) {
               console.log('No Logic App URL configured either. Skipping validation.');
+              core.setOutput('fallback_status', 'skipped');
               return;
             }
+            let response;
             try {
-              const response = await fetch(process.env.LOGIC_APP_URL, {
+              response = await fetch(process.env.LOGIC_APP_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ pr_id: pr_number })
               });
-              if (!response.ok) {
-                // Validator infrastructure is unavailable (e.g. 502/503/504). Validation could not run,
-                // which is not a defect in the PR — do not block it and do not post a false failure.
-                // The check fails only on an actual negative verdict (see "Post result and manage labels").
-                console.log(`Logic App unavailable (status ${response.status}). Skipping validation (non-blocking).`);
-                return;
-              }
-              const result = await response.json();
-              const fs = require('fs');
-              fs.writeFileSync('/tmp/validation-result.json', JSON.stringify(result));
             } catch (error) {
               // Network error reaching the fallback — infrastructure unavailable, not a PR problem. Skip, don't block.
               console.log(`Logic App fallback unreachable: ${error.message}. Skipping validation (non-blocking).`);
+              core.setOutput('fallback_status', 'skipped');
               return;
             }
+            if (!response.ok) {
+              // Validator infrastructure is unavailable (e.g. 502/503/504). Validation could not run,
+              // which is not a defect in the PR — do not block it and do not post a false failure.
+              // The check fails only on an actual negative verdict (see "Post result and manage labels").
+              console.log(`Logic App unavailable (status ${response.status}). Skipping validation (non-blocking).`);
+              core.setOutput('fallback_status', 'skipped');
+              return;
+            }
+            let result;
+            try {
+              result = await response.json();
+            } catch (error) {
+              core.setOutput('fallback_status', 'error');
+              core.setFailed(`Logic App returned malformed JSON response: ${error?.message || error}`);
+              return;
+            }
+            const outPath = process.env.VALIDATION_RESULT_PATH || '/tmp/validation-result.json';
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, JSON.stringify(result));
+            core.setOutput('fallback_status', 'ok');
 
       - name: Post result and manage labels
-        if: always()
+        if: steps.gate.outputs.proceed == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
-          CLI_SUCCESS: ${{ steps.validate.outputs.cli_success }}
-          CLI_MODEL: ${{ steps.validate.outputs.used_model }}
+          CLI_SUCCESS: ${{ needs.analyze.outputs.cli_success }}
+          CLI_MODEL: ${{ needs.analyze.outputs.used_model }}
+          EXPECTED_PASSES: ${{ needs.analyze.outputs.passes }}
+          FALLBACK_STATUS: ${{ steps.fallback.outputs.fallback_status }}
+          VALIDATION_RESULT_PATH: /tmp/pr-validation-verdict/validation-result.json
         with:
           script: |
             const fs = require('fs');
-            const pr_number = Number(process.env.PR_NUMBER);
-            if (!pr_number) return;
-
-            const botCommentIdentifier = '## 🤖 AI PR Validation Report';
-            let result;
-            try {
-              result = JSON.parse(fs.readFileSync('/tmp/validation-result.json', 'utf8'));
-            } catch (e) {
-              console.log('No validation result. Skipping.');
+            const pr_number = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
+            if (!pr_number) {
+              core.setFailed('No pull request number available for posting validation results.');
               return;
             }
 
-            if (!result.hasOwnProperty('passes') || !result.hasOwnProperty('message')) {
-              console.log('Invalid result format.');
+            const MAX_MESSAGE_LENGTH = 60000;
+            const botCommentMarker = '<!-- AI_VALIDATION_COMMENT -->';
+            const botCommentIdentifier = '## 🤖 AI PR Validation Report';
+            const verdictPath = process.env.VALIDATION_RESULT_PATH || '/tmp/validation-result.json';
+
+            let rawText;
+            try {
+              rawText = fs.readFileSync(verdictPath, 'utf8');
+            } catch (error) {
+              // Allow non-blocking skip ONLY when the CLI failed and the Logic App fallback explicitly skipped due to unavailability.
+              if (error?.code === 'ENOENT' && process.env.CLI_SUCCESS !== 'true' && process.env.FALLBACK_STATUS === 'skipped') {
+                console.log('Validation skipped because validator infrastructure is unavailable.');
+                return;
+              }
+              core.setFailed(`Validation verdict file unavailable: ${error?.message || error}`);
+              return;
+            }
+
+            let result;
+            try {
+              result = JSON.parse(rawText);
+            } catch {
+              core.setFailed('Malformed validation verdict JSON.');
+              return;
+            }
+
+            if (
+              !result ||
+              typeof result !== 'object' ||
+              Array.isArray(result) ||
+              typeof result.passes !== 'boolean' ||
+              typeof result.message !== 'string' ||
+              result.message.trim().length === 0 ||
+              result.message.length > MAX_MESSAGE_LENGTH
+            ) {
+              core.setFailed('Invalid validation verdict schema.');
+              return;
+            }
+
+            if (
+              process.env.CLI_SUCCESS === 'true' &&
+              process.env.EXPECTED_PASSES &&
+              String(result.passes) !== process.env.EXPECTED_PASSES
+            ) {
+              core.setFailed('Validation verdict mismatch between analyze output and artifact.');
               return;
             }
 
             const source = process.env.CLI_SUCCESS === 'true' ? `Copilot CLI (${process.env.CLI_MODEL || 'auto'})` : 'Logic App (fallback)';
-            const commentBody = `${botCommentIdentifier}\n\n${result.message}\n\n---\n*Powered by: ${source} | Last updated: ${new Date().toUTCString()}*`;
+            const commentBody = `${botCommentMarker}\n${botCommentIdentifier}\n\n${result.message}\n\n---\n*Powered by: ${source} | Last updated: ${new Date().toUTCString()}*`;
 
             if (process.env.GITHUB_STEP_SUMMARY) {
               fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${commentBody}\n`);
@@ -380,8 +759,10 @@ jobs:
               : (await github.rest.issues.listComments({
                   owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, per_page: 100
                 })).data;
-            const botComment = comments.find(c => c.user?.type === 'Bot' && c.body?.includes(botCommentIdentifier));
-            const pendingComment = comments.find(c => c.user?.type === 'Bot' && c.body?.includes('<!-- AI_VALIDATION_PENDING -->'));
+            const botComment = comments.find(
+              (c) => c.user?.type === 'Bot' && (c.body?.includes(botCommentMarker) || c.body?.includes(botCommentIdentifier))
+            );
+            const pendingComment = comments.find((c) => c.user?.type === 'Bot' && c.body?.includes('<!-- AI_VALIDATION_PENDING -->'));
 
             // Remove any stale external-approval pending notice now that validation ran.
             if (pendingComment) {
@@ -389,7 +770,7 @@ jobs:
                 await github.rest.issues.deleteComment({
                   owner: context.repo.owner, repo: context.repo.repo, comment_id: pendingComment.id
                 });
-              } catch (e) {}
+              } catch {}
             }
 
             if (result.passes === true) {
@@ -400,16 +781,16 @@ jobs:
                   await github.rest.issues.deleteComment({
                     owner: context.repo.owner, repo: context.repo.repo, comment_id: botComment.id
                   });
-                } catch (e) {
+                } catch {
                   await github.rest.issues.updateComment({
                     owner: context.repo.owner, repo: context.repo.repo,
                     comment_id: botComment.id, body: commentBody
                   });
                 }
               }
-              try { await github.rest.issues.addLabels({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, labels: ['pr-validated'] }); } catch (e) {}
+              try { await github.rest.issues.addLabels({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, labels: ['pr-validated'] }); } catch {}
               for (const label of ['needs-pr-update', 'needs-title-update', 'needs-description-update']) {
-                try { await github.rest.issues.removeLabel({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, name: label }); } catch (e) {}
+                try { await github.rest.issues.removeLabel({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, name: label }); } catch {}
               }
             } else {
               if (botComment) {
@@ -423,7 +804,7 @@ jobs:
                   issue_number: pr_number, body: commentBody
                 });
               }
-              try { await github.rest.issues.addLabels({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, labels: ['needs-pr-update'] }); } catch (e) {}
-              try { await github.rest.issues.removeLabel({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, name: 'pr-validated' }); } catch (e) {}
+              try { await github.rest.issues.addLabels({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, labels: ['needs-pr-update'] }); } catch {}
+              try { await github.rest.issues.removeLabel({ owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, name: 'pr-validated' }); } catch {}
               core.setFailed('PR validation failed. See the validation report comment.');
             }
