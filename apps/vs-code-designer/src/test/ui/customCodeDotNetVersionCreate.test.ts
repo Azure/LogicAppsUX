@@ -37,22 +37,25 @@ import * as os from 'os';
 import { strict as assert } from 'assert';
 import { By, EditorView, type WebDriver, Workbench } from 'vscode-extension-tester';
 import {
-  advanceToWorkspaceReview,
-  ELEMENT_TIMEOUT,
   TEST_TIMEOUT,
   buildManifestEntry,
   captureScreenshot,
+  clearAndType,
   clickCreateWorkspaceButton,
   deepVerifyWorkspace,
   dismissNotifications,
   dumpFormState,
   fillCustomCodeFields,
-  fillStandardFormFields,
   findDropdownByLabel,
+  findInputByLabel,
   selectCreateWorkspaceCommand,
+  selectDropdownOption,
+  selectRadioOption,
   sleep,
   switchToWebviewFrame,
   waitForExtensionReady,
+  waitForNextButton,
+  waitForPathValidation,
 } from './createWorkspaceShared';
 import { deriveCustomCodeDotNetLayout, parseCustomCodeDotNetTarget } from './customCodeDotNetVersionShared';
 
@@ -145,30 +148,28 @@ describe(`Create Workspace: CustomCode dotnet version (${TARGET})`, function () 
     log('Switching to webview...');
     const webview = await switchToWebviewFrame(driver);
 
-    await fillStandardFormFields(driver, WORKSPACE_PARENT_DIR, {
-      wsName: WORKSPACE_NAME,
-      appName: APP_NAME,
-      wfName: WORKFLOW_NAME,
-      additionalProject: 'customCode',
-    });
+    log('Filling workspace fields...');
+    const pathInput = await findInputByLabel(driver, 'Workspace parent folder path');
+    await clearAndType(pathInput, WORKSPACE_PARENT_DIR);
+    await waitForPathValidation(driver);
+
+    const wsNameInput = await findInputByLabel(driver, 'Workspace name');
+    await clearAndType(wsNameInput, WORKSPACE_NAME);
+
+    const appNameInput = await findInputByLabel(driver, 'Logic app name');
+    await clearAndType(appNameInput, APP_NAME);
+
+    log('Selecting custom code radio...');
+    await selectRadioOption(driver, 'Logic app with custom code');
+    await sleep(2000);
 
     if (TARGET === 'net8') {
       const dotNetDropdown = await findDropdownByLabel(driver, '.NET Version');
-      const nativeSelect = (await dotNetDropdown.getTagName()) === 'select';
-      if (!nativeSelect) {
-        await driver.actions().move({ origin: dotNetDropdown }).click().perform();
-      }
-      const options = nativeSelect
-        ? await dotNetDropdown.findElements(By.css('option'))
-        : await driver.wait(
-            async () => {
-              const visible = await driver.findElements(By.css('[role="option"]'));
-              return visible.length ? visible : false;
-            },
-            ELEMENT_TIMEOUT,
-            'No .NET picker options rendered'
-          );
-      const optionTexts = await Promise.all(options.map((option) => option.getText()));
+      await driver.actions().move({ origin: dotNetDropdown }).click().perform();
+      await sleep(500);
+      const optionTexts = await Promise.all(
+        (await driver.findElements(By.css('[role="option"]'))).map((option) => option.getText().catch(() => ''))
+      );
       assert.ok(
         optionTexts.some((option) => option.includes('.NET 10')),
         `.NET 10 should remain available. Options: ${optionTexts.join(', ')}`
@@ -190,8 +191,16 @@ describe(`Create Workspace: CustomCode dotnet version (${TARGET})`, function () 
       functionName: FN_NAME,
     });
 
+    const wfNameInput = await findInputByLabel(driver, 'Workflow name');
+    await clearAndType(wfNameInput, WORKFLOW_NAME);
+
+    const wfTypeDropdown = await findDropdownByLabel(driver, 'Workflow type');
+    await selectDropdownOption(driver, wfTypeDropdown, 'Stateful');
+
     await dumpFormState(driver);
-    await advanceToWorkspaceReview(driver);
+    const nextButton = await waitForNextButton(driver);
+    await nextButton.click();
+    await sleep(2000);
 
     await clickCreateWorkspaceButton(driver, webview, { parentDir: WORKSPACE_PARENT_DIR, wsName: WORKSPACE_NAME });
 

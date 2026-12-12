@@ -4,7 +4,7 @@
 /**
  * Multiple Designers + Add Workflow Test
  *
- * ADO Coverage: Test Case #31054994, Steps 14-15
+ * Coverage: Steps 14-15
  *
  * Flow:
  *   1. Open workspace with an existing logic app
@@ -605,7 +605,7 @@ async function clickEnabledButtonByText(driver: WebDriver, buttonTexts: string[]
 async function fillCreateWorkflowWebview(driver: WebDriver, newWorkflowName: string, expectedProjectName?: string): Promise<boolean> {
   let webview: WebView | undefined;
   try {
-    webview = await switchToWebviewFrame(driver, 'workflow');
+    webview = await switchToWebviewFrame(driver);
     console.log('[multiDesigner] Create workflow webview opened');
 
     // Verify the Project dropdown is visible and has the expected project pre-selected
