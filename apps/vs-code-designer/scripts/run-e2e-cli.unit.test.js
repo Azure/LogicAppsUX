@@ -52,6 +52,7 @@ const {
     redactGeneratedWorkspacePlainText,
     readContainmentReceipt,
     requiresDirectFamilyWrapper,
+    resolveVscodeTestExtensionsDir,
     finalizeOuterRegenerationStageEvidence,
     publishRegenerationDiagnostics,
     publishRegenerationPromptObservations,
@@ -173,6 +174,7 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
     testRegenerationPromptObservationRetention();
     testDiagnosticRegenerationFailurePublication();
     testDirectFamilyShortLinuxProfileParent();
+    testVscodeTestExtensionsDirRequiresPreparedDirectory();
     testCliProfilePreservesPreparedExtensionCohort();
     testPreparedExtensionDependencyCohort();
     testCreatesEmptyIsolatedDependencyRoot();
@@ -663,6 +665,22 @@ function testCliProfilePreservesPreparedExtensionCohort() {
       }
     );
   }
+}
+
+function testVscodeTestExtensionsDirRequiresPreparedDirectory() {
+  const explicit = path.join(tempRoot, 'explicit-extensions');
+  assert.strictEqual(
+    resolveVscodeTestExtensionsDir({ LA_E2E_CLI_EXTENSIONS_DIR: explicit }, () => false),
+    path.resolve(explicit)
+  );
+  assert.strictEqual(
+    resolveVscodeTestExtensionsDir({}, () => false),
+    undefined
+  );
+  assert.strictEqual(
+    resolveVscodeTestExtensionsDir({}, (candidate) => candidate.endsWith(path.join('.vscode-test', 'extensions'))),
+    path.resolve(__dirname, '..', '.vscode-test', 'extensions')
+  );
 }
 
 function testDirectFamilyShortLinuxProfileParent() {

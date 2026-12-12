@@ -3233,10 +3233,19 @@ async function verifySubsequentLifecycleStartup(processCleanup, { env = process.
   return processCleanup;
 }
 
+function resolveVscodeTestExtensionsDir(env = process.env, exists = fs.existsSync) {
+  if (env.LA_E2E_CLI_EXTENSIONS_DIR) {
+    return path.resolve(env.LA_E2E_CLI_EXTENSIONS_DIR);
+  }
+  const defaultDir = path.resolve(__dirname, '..', '.vscode-test', 'extensions');
+  return exists(defaultDir) ? defaultDir : undefined;
+}
+
 async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTestCommand } = {}) {
   const label = getLabelArg(args);
   const userDataSuffix =
     options.extraEnv?.LA_E2E_CLI_USER_DATA_SUFFIX ?? process.env.LA_E2E_CLI_USER_DATA_SUFFIX ?? `run-${Date.now()}-${process.pid}`;
+  const extensionsDir = resolveVscodeTestExtensionsDir();
   const deferredWorkspaceParent = options.workspaceParent ?? getDeferredCreateWorkspaceParent(label);
   const outputFilter = createOutputFilter();
   const { command, commandArgs } = commandForArgs(args);
@@ -3245,7 +3254,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
       ...process.env,
       LA_E2E_CLI_LABEL: label ?? '',
       LA_E2E_CLI_USER_DATA_SUFFIX: userDataSuffix,
-      LA_E2E_CLI_EXTENSIONS_DIR: process.env.LA_E2E_CLI_EXTENSIONS_DIR || path.join(__dirname, '..', '.vscode-test', 'extensions'),
+      ...(extensionsDir ? { LA_E2E_CLI_EXTENSIONS_DIR: extensionsDir } : {}),
       ...(options.visibleDelayMs ? { LA_E2E_CLI_VISIBLE_DELAY_MS: options.visibleDelayMs } : {}),
       ...(deferredWorkspaceParent
         ? {
@@ -4563,6 +4572,7 @@ module.exports = {
   runDirectFamily,
   _test: {
     sanitizeContainedProcessDiagnostics,
+    resolveVscodeTestExtensionsDir,
     resolveOwnedWorkspacePath,
     spawnContainedProcess,
     runVscodeTest,
