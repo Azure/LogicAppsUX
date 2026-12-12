@@ -592,6 +592,7 @@ function testCliProfilePreservesPreparedExtensionCohort() {
        const {default: profiles} = await import(${JSON.stringify(configUrl)});
        for (const profile of profiles) {
          assert.equal(profile.launchArgs.some(arg => arg.startsWith('--disable-extension')), false);
+         assert.ok(profile.installExtensions?.includes('ms-azuretools.vscode-azureresourcegroups'));
        }`,
     ],
     {
@@ -608,6 +609,29 @@ function testCliProfilePreservesPreparedExtensionCohort() {
   assert.strictEqual(settings['extensions.autoUpdate'], false, 'The prepared extension cohort must not update during a native test');
   assert.strictEqual(settings['extensions.autoCheckUpdates'], false);
   assert.strictEqual(settings['extensions.allowed'], undefined, 'Required product activation dependencies stay enabled');
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import assert from 'node:assert/strict';
+       const {default: profiles} = await import(${JSON.stringify(configUrl)});
+       for (const profile of profiles) {
+         assert.equal(profile.skipExtensionDependencies, true);
+         assert.equal(profile.installExtensions, undefined);
+       }`,
+    ],
+    {
+      env: {
+        ...process.env,
+        LA_E2E_CLI_USER_DATA_DIR: profile,
+        LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: path.join(tempRoot, 'cli-profile-runtime'),
+        LA_E2E_CLI_EXTENSIONS_DIR: path.join(tempRoot, 'prepared-extensions'),
+      },
+      encoding: 'utf8',
+      timeout: 10_000,
+    }
+  );
   const product = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'src', 'package.json'), 'utf8'));
   const declaredExtensions = [...(product.extensionDependencies ?? []), ...(product.extensionPack ?? [])];
   assert.ok(declaredExtensions.includes('ms-dotnettools.csharp'));

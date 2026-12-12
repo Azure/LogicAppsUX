@@ -15,6 +15,8 @@ const userDataDir = lifecycleProducer.resolveTestUserDataDir(__dirname, process.
 const extensionDevelopmentPath = path.join(__dirname, 'dist');
 const startupResource = process.env.LA_E2E_CLI_STARTUP_RESOURCE;
 const extensionsDir = process.env.LA_E2E_CLI_EXTENSIONS_DIR;
+const productManifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'src', 'package.json'), 'utf8'));
+const extensionDependencies = Array.isArray(productManifest.extensionDependencies) ? productManifest.extensionDependencies : [];
 const includeWorkspaceLifecycle = process.env.LA_E2E_CLI_INCLUDE_WORKSPACE_LIFECYCLE === '1' || process.argv.includes('workspaceLifecycle');
 const includeNugetConversionLifecycle =
   process.env.LA_E2E_CLI_INCLUDE_NUGET_CONVERSION_LIFECYCLE === '1' || process.argv.includes('nugetConversionLifecycle');
@@ -74,6 +76,7 @@ const baseConfig = {
     ...(extensionsDir ? ['--extensions-dir', extensionsDir] : []),
   ],
   ...(extensionsDir ? { skipExtensionDependencies: true } : {}),
+  ...(!extensionsDir && extensionDependencies.length > 0 ? { installExtensions: extensionDependencies } : {}),
 };
 const lifecycleEnv = lifecycleProducer.bindLifecycleProfile({ ...process.env, ...baseConfig.env }, baseConfig.launchArgs);
 if (lifecycleEnv.LA_E2E_LIFECYCLE_PRODUCER_BINDING) {
