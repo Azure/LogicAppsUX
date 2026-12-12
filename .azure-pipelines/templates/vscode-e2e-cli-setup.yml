@@ -118,6 +118,32 @@ steps:
     inputs:
       workingFile: $(npmrcFile)
 
+  - ${{ if eq(parameters.includeDotNet, true) }}:
+      - pwsh: |
+          $feedBaseUrl = '${{ parameters.feedBaseUrl }}'.TrimEnd('/')
+          $nugetSource = "$feedBaseUrl/nuget/v3/index.json"
+          $rootConfigPath = Join-Path '$(Build.SourcesDirectory)' 'NuGet.config'
+          $dataMapperConfigPath = Join-Path '$(Build.SourcesDirectory)' 'libs/data-mapper-v3/NuGet.config'
+          $config = @(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<configuration>'
+            '  <packageSources>'
+            '    <clear />'
+            "    <add key=`"azcode`" value=`"$nugetSource`" />"
+            '  </packageSources>'
+            '</configuration>'
+          )
+          foreach ($configPath in @($rootConfigPath, $dataMapperConfigPath)) {
+            $config | Set-Content -Path $configPath
+            Write-Host "Configured CFS NuGet source in $configPath"
+          }
+          Write-Host "##vso[task.setvariable variable=nugetConfigFile]$rootConfigPath"
+        displayName: Configure CFS NuGet registry
+        workingDirectory: $(working_directory)
+
+      - task: NuGetAuthenticate@1
+        displayName: Authenticate CFS NuGet registry
+
   - pwsh: |
       $packageManager = (Get-Content 'package.json' -Raw | ConvertFrom-Json).packageManager
       if (-not $packageManager -or -not $packageManager.StartsWith('pnpm@')) {

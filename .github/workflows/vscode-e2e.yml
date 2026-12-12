@@ -71,9 +71,10 @@ jobs:
     # below that, because the fast-failure signal lives in the in-test guards,
     # not here.
     #
-    # Observed: max 3.2 min over 25 runs.
+    # Observed: max 10.1 min after the embedded Data Mapper V3 build became a
+    # required extension-build prerequisite.
     # ---------------------------------------------------------------------
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       build-artifact: extension-build-${{ github.sha }}
     steps:

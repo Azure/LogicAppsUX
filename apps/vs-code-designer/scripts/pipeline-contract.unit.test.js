@@ -1092,8 +1092,14 @@ function testDownloadedVSCodeRuntimeCleanupContract() {
 }
 
 function testE2eDependencyInstallRetryContract() {
+  const setupSource = read('.azure-pipelines/templates/vscode-e2e-cli-setup.yml');
   const setup = parseYaml('.azure-pipelines/templates/vscode-e2e-cli-setup.yml');
   assert.doesNotMatch(JSON.stringify(setup), /pnpm config set --global fetchTimeout/);
+  assert.match(setupSource, /displayName: Configure CFS NuGet registry/);
+  assert.match(setupSource, /task: NuGetAuthenticate@1/);
+  assert.match(setupSource, /libs\/data-mapper-v3\/NuGet\.config/);
+  assert.match(setupSource, /nuget\/v3\/index\.json/);
+  assert.doesNotMatch(setupSource, /nuget\.org/);
   const installSteps = setup.steps.filter((step) => step.displayName === 'Install dependencies with pnpm');
   assert.strictEqual(installSteps.length, 1, 'E2E setup must have one unambiguous pnpm dependency install step');
   const install = installSteps[0];
