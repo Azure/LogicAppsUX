@@ -380,19 +380,23 @@ export async function getFolderItems(
     const { connectorId } = operationInfo;
     const connectionId = connectionReference?.connection.id as string;
     const { operationId, parameters: referenceParameters } = selectedValue ? browse : open;
-    const pickerParameters: Record<string, any> = {};
+    const pickerDefaultParameters: Record<string, any> = {};
+    const navigationParameters: Record<string, any> = {};
     for (const [paramKey, paramValue] of Object.entries(referenceParameters ?? {})) {
       if (paramValue?.selectedItemValuePath || paramValue?.['value-property']) {
-        pickerParameters[paramKey] = getPropertyValue(
+        navigationParameters[paramKey] = getPropertyValue(
           selectedValue,
           paramValue.selectedItemValuePath ?? paramValue['value-property'] ?? ''
         );
       } else {
-        pickerParameters[paramKey] = referenceParameters?.[paramKey];
+        pickerDefaultParameters[paramKey] = paramValue;
       }
     }
 
-    const parameters = { ...definition.extension.parameters, ...pickerParameters };
+    // The file-picker open/browse metadata is connector-wide, so the field's own mappings (for example a
+    // different library than another field on the same action) must win over it. Values taken from the
+    // selected item still win last, so browsing always targets the folder the user chose.
+    const parameters = { ...pickerDefaultParameters, ...definition.extension.parameters, ...navigationParameters };
     const { connector, parsedSwagger } = await getConnectorWithSwagger(connectorId);
     const inputs = getParameterValuesForLegacyDynamicOperation(
       parsedSwagger,

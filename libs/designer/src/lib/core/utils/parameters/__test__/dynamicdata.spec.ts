@@ -1,6 +1,13 @@
-import { DynamicLoadStatus, isBuiltInConnector } from '@microsoft/designer-ui';
-import { getDynamicInputsFromSchema, getDynamicOutputsFromSchema, getDynamicValues } from '../dynamicdata';
-import { InitConnectionService, InitOperationManifestService, InitWorkflowService } from '@microsoft/logic-apps-shared';
+import { createLiteralValueSegment, DynamicLoadStatus, isBuiltInConnector } from '@microsoft/designer-ui';
+import { getDynamicInputsFromSchema, getDynamicOutputsFromSchema, getDynamicValues, getFolderItems } from '../dynamicdata';
+import { getInputDependencies } from '../../../actions/bjsworkflow/initialize';
+import {
+  InitConnectionService,
+  InitOperationManifestService,
+  InitWorkflowService,
+  SwaggerParser,
+  unmap,
+} from '@microsoft/logic-apps-shared';
 import { expect, describe, test, afterEach, vitest } from 'vitest';
 import * as ConnectorQueries from '../../../queries/connector';
 import { getReactQueryClient } from '../../../ReactQueryProvider';
@@ -326,6 +333,227 @@ describe('DynamicData', () => {
         expect.objectContaining(dependencyInfo.definition.extension),
         '',
         undefined
+      );
+    });
+  });
+
+  describe('getFolderItems with legacy file-picker metadata', () => {
+    afterEach(() => {
+      vitest.restoreAllMocks();
+      getReactQueryClient().clear();
+    });
+
+    const deepFreeze = <T>(value: T): T => {
+      if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+        Object.freeze(value);
+        for (const child of Object.values(value as Record<string, unknown>)) {
+          deepFreeze(child);
+        }
+      }
+      return value;
+    };
+
+    const queryParameter = (name: string) => ({ name, in: 'query', required: false, type: 'string' });
+    const createPickerSwagger = (fieldMappings: Record<string, any> | undefined, browseParameters: Record<string, any>) => ({
+      swagger: '2.0',
+      info: { title: 'Picker test connector', version: '1.0' },
+      host: 'example.invalid',
+      basePath: '/apim/pickertest',
+      schemes: ['https'],
+      paths: {
+        '/{connectionId}/run': {
+          post: {
+            operationId: 'RunItem',
+            parameters: [
+              { name: 'connectionId', in: 'path', required: true, type: 'string', 'x-ms-visibility': 'internal' },
+              queryParameter('source'),
+              queryParameter('drive'),
+              queryParameter('itemSource'),
+              queryParameter('itemDrive'),
+              queryParameter('itemFolder'),
+              {
+                ...queryParameter('itemId'),
+                'x-ms-dynamic-values': {
+                  capability: 'file-picker',
+                  operationId: 'ListRoot',
+                  'value-path': 'Id',
+                  ...(fieldMappings ? { parameters: fieldMappings } : {}),
+                },
+              },
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/{connectionId}/root': {
+          get: {
+            operationId: 'ListRoot',
+            'x-ms-visibility': 'internal',
+            parameters: [
+              { name: 'connectionId', in: 'path', required: true, type: 'string', 'x-ms-visibility': 'internal' },
+              queryParameter('source'),
+              queryParameter('drive'),
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+        '/{connectionId}/folders/{folderId}': {
+          get: {
+            operationId: 'ListFolder',
+            'x-ms-visibility': 'internal',
+            parameters: [
+              { name: 'connectionId', in: 'path', required: true, type: 'string', 'x-ms-visibility': 'internal' },
+              { name: 'folderId', in: 'path', required: true, type: 'string' },
+              queryParameter('source'),
+              queryParameter('drive'),
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+      },
+      'x-ms-capabilities': {
+        'file-picker': {
+          open: { operationId: 'ListRoot', parameters: { source: { parameter: 'source' }, drive: { parameter: 'drive' } } },
+          browse: { operationId: 'ListFolder', parameters: browseParameters },
+          'value-title': 'DisplayName',
+          'value-folder-property': 'IsFolder',
+        },
+      },
+    });
+
+    const defaultBrowseParameters = {
+      source: { parameter: 'source' },
+      drive: { parameter: 'drive' },
+      folderId: { 'value-property': 'Id' },
+    };
+    const distinctLibraryMappings = { source: { parameter: 'itemSource' }, drive: { parameter: 'itemDrive' } };
+    const operationInfo = { connectorId: '/connectionProviders/pickertest', operationId: 'RunItem', type: 'ApiConnection' };
+    const connectionReference = { connection: { id: 'picker-connection' }, api: { id: operationInfo.connectorId } };
+
+    const literalParameter = (parameterName: string, value: string) => ({
+      id: parameterName,
+      parameterKey: `inputs.$.${parameterName}`,
+      parameterName,
+      label: parameterName,
+      type: 'string',
+      required: false,
+      info: {},
+      value: [createLiteralValueSegment(value)],
+    });
+    const createNodeInputs = (values: Record<string, string>) =>
+      deepFreeze({
+        dynamicLoadStatus: DynamicLoadStatus.NOTSTARTED,
+        parameterGroups: {
+          default: {
+            id: 'default',
+            rawInputs: [],
+            parameters: Object.entries(values).map(([name, value]) => literalParameter(name, value)),
+          },
+        },
+      }) as any;
+
+    const requestFolderItems = async (
+      swagger: any,
+      nodeValues: Record<string, string>,
+      selectedValue?: any
+    ): Promise<{ operationId: string; request: any }> => {
+      InitConnectionService({
+        getSwaggerFromConnector: () => Promise.resolve(swagger),
+        getConnector: () => Promise.resolve({ id: operationInfo.connectorId, properties: {} }),
+        getConnections: () => Promise.resolve([{ id: connectionReference.connection.id }]),
+      } as any);
+      InitOperationManifestService({ isBuiltInConnector: () => false } as any);
+      InitWorkflowService({} as any);
+
+      const parser = new SwaggerParser(swagger);
+      const nodeInputs = createNodeInputs(nodeValues);
+      const inputs = unmap(
+        parser.getInputParameters('RunItem', { excludeInternalParameters: false, excludeInternalOperations: false }).byId
+      );
+      const dependencies = getInputDependencies(nodeInputs, inputs, /* supportsLegacyExtension */ true, parser);
+      const dependency = deepFreeze(Object.values(dependencies).find((info) => info.dependencyType === 'TreeNavigation'));
+      expect(dependency).toBeDefined();
+
+      const spy = vitest.spyOn(ConnectorQueries, 'getLegacyDynamicTreeItems').mockResolvedValue([]);
+      await getFolderItems(selectedValue, dependency as any, nodeInputs, operationInfo, connectionReference as any, {}, {});
+      expect(spy).toHaveBeenCalledOnce();
+      const [, , operationId, request] = spy.mock.calls[0];
+      return { operationId, request };
+    };
+
+    const libraryValues = {
+      source: 'workbook-site',
+      drive: 'workbook-library',
+      itemSource: 'script-site',
+      itemDrive: 'script-library',
+    };
+
+    test('opens the field library instead of the connector-wide default library', async () => {
+      const { operationId, request } = await requestFolderItems(
+        createPickerSwagger(distinctLibraryMappings, defaultBrowseParameters),
+        libraryValues
+      );
+
+      expect(operationId).toBe('ListRoot');
+      expect(request).toEqual(
+        expect.objectContaining({ method: 'get', path: '/root', queries: { source: 'script-site', drive: 'script-library' } })
+      );
+    });
+
+    test('browses the selected folder in the field library', async () => {
+      const { operationId, request } = await requestFolderItems(
+        createPickerSwagger(distinctLibraryMappings, defaultBrowseParameters),
+        libraryValues,
+        { Id: 'nested-folder', IsFolder: true }
+      );
+
+      expect(operationId).toBe('ListFolder');
+      expect(request).toEqual(
+        expect.objectContaining({
+          method: 'get',
+          path: '/folders/nested-folder',
+          queries: { source: 'script-site', drive: 'script-library' },
+        })
+      );
+    });
+
+    test.each([
+      ['value-property', { 'value-property': 'Id' }],
+      ['selectedItemValuePath', { selectedItemValuePath: 'Id' }],
+    ])('keeps %s navigation when a field mapping uses the same parameter', async (_name, navigation) => {
+      const { request } = await requestFolderItems(
+        createPickerSwagger({ folderId: { parameter: 'itemFolder' } }, { ...defaultBrowseParameters, folderId: navigation }),
+        { ...libraryValues, itemFolder: 'field-folder' },
+        { Id: 'selected-folder', IsFolder: true }
+      );
+
+      expect(request.path).toBe('/folders/selected-folder');
+      expect(request.queries).toEqual({ source: 'workbook-site', drive: 'workbook-library' });
+    });
+
+    test.each([
+      ['absent', undefined],
+      ['empty', {}],
+    ])('keeps connector-wide picker defaults when field mappings are %s', async (_name, fieldMappings) => {
+      const swagger = createPickerSwagger(fieldMappings, defaultBrowseParameters);
+      const root = await requestFolderItems(swagger, libraryValues);
+      getReactQueryClient().clear();
+      vitest.restoreAllMocks();
+      const nested = await requestFolderItems(swagger, libraryValues, { Id: 'nested folder/a', IsFolder: true });
+
+      expect(root.request.queries).toEqual({ source: 'workbook-site', drive: 'workbook-library' });
+      expect(nested.request.queries).toEqual({ source: 'workbook-site', drive: 'workbook-library' });
+      expect(nested.request.path).toBe(`/folders/${encodeURIComponent('nested folder/a')}`);
+    });
+
+    test('keeps single-library requests unchanged when field and default values match', async () => {
+      const sameLibrary = { ...libraryValues, itemSource: 'workbook-site', itemDrive: 'workbook-library' };
+      const { request } = await requestFolderItems(createPickerSwagger(distinctLibraryMappings, defaultBrowseParameters), sameLibrary, {
+        Id: 'nested-folder',
+        IsFolder: true,
+      });
+
+      expect(request).toEqual(
+        expect.objectContaining({ path: '/folders/nested-folder', queries: { source: 'workbook-site', drive: 'workbook-library' } })
       );
     });
   });
