@@ -68,6 +68,7 @@ async function main(): Promise<void> {
   testOperationCardVisibility();
   await testDiscoveryVisibleOperationCard();
   await testSettingsTabPaths();
+  testCurrentSettingsDomMapping();
   testOriginalRunAfterBrowserFormatter();
   await testOriginalRunAfterPredecessorDom();
   await testRunAfterToggleOrderingAndRerenderReacquisition();
@@ -1349,6 +1350,56 @@ async function testSettingsTabPaths(): Promise<void> {
   await assert.rejects(() => ambiguous.waitForSettingsTabTarget('Compose_1', Date.now() + 20), /overflowTriggerCount.*2/);
 }
 
+function testCurrentSettingsDomMapping(): void {
+  const dom = new JSDOM(
+    `<html><body>
+      <section class="msla-panel-layout msla-panel-border-selected" id="layout">
+        <div id="msla-node-details-panel-Compose_1">
+          <button id="settings" role="tab" aria-selected="false"><span>Settings</span></button>
+          <div class="msla-panel-content-container"><div class="msla-setting-section">Run after</div></div>
+        </div>
+      </section>
+      <div id="center-cover">cover</div>
+    </body></html>`,
+    { runScripts: 'outside-only' }
+  );
+  const window = dom.window as any;
+  const { document, HTMLElement } = window;
+  try {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => undefined });
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value() {
+        if (this.id === 'settings') {
+          return { left: 100, top: 100, right: 220, bottom: 140, width: 120, height: 40 };
+        }
+        return { left: 0, top: 0, right: 400, bottom: 400, width: 400, height: 400 };
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'getClientRects', {
+      configurable: true,
+      value() {
+        return [this.getBoundingClientRect()];
+      },
+    });
+    document.elementFromPoint = (x: number, y: number) =>
+      x >= 145 && x <= 175 && y >= 100 && y <= 140 ? document.getElementById('center-cover') : document.getElementById('settings');
+    const state = window.eval(`(() => {
+      ${getStringConstant('visibleDom')}
+      ${getStringConstant('semanticSettingsTabsDom')}
+      ${getStringConstant('designerHitTestablePointDom')}
+      const layout = document.getElementById('layout');
+      const tab = document.getElementById('settings');
+      return { active: settingsTabActive(layout), point: hitTestablePoint(tab) };
+    })()`);
+    assert.strictEqual(state.active, true, 'Rendered Settings sections are the current active tab surface even when Fluent hides its tab');
+    assert.strictEqual(state.point?.x, 130, 'A visible side point must be used when the tab center is covered');
+    assert.strictEqual(state.point?.y, 120, 'A visible side point must be used when the tab center is covered');
+  } finally {
+    dom.window.close();
+  }
+}
+
 function testProvenAdapterUsesUnmodifiedMsnHelper(): void {
   const adapter = getClass('ProvenDesignerCdpActions').getText(actionsSource);
   assert.ok(
@@ -1503,13 +1554,16 @@ function testRunAfterIdentityAndStatusContracts(): void {
   assert.match(settings, /settingsDeadline/);
   assert.match(settings, /closest\('\.msla-panel-layout'\)/);
   assert.match(actionsSourceText, /const semanticSettingsTabs = \(root\)/);
-  assert.match(settings, /semanticSettingsTabs\(panelLayout\)/);
+  assert.match(actionsSourceText, /const settingsTabActive = \(root\)/);
+  assert.match(actionsSourceText, /const hitTestablePoint = \(element\)/);
+  assert.match(settings, /settingsTabActive\(panelLayout\)/);
+  assert.match(settings, /hitTestablePoint\(items\[0\]\)/);
   assert.match(actionsSourceText, /interactiveCandidates/);
   assert.match(settings, /\^\\\\d\+ more tabs\$/);
   assert.match(settings, /aria-controls/);
   assert.match(settings, /\[role="menuitem"\]/);
   assert.match(settings, /aria-disabled/);
-  assert.match(settings, /elementFromPoint/);
+  assert.match(actionsSourceText, /document\.elementFromPoint/);
 
   const predecessor = getMethod('ProvenDesignerCdpActions', 'expandRunAfterPredecessor');
   assert.match(predecessor, /readNodeIdentity\(predecessorNodeId\)/);
@@ -2122,11 +2176,15 @@ function testNodeAndPanelParity(): void {
   assert.match(node, /return result\.id/);
 
   const panel = getMethod('MsnDesignerCdpActions', 'closePanel');
-  assert.match(panel, /document\.querySelectorAll\('\.msla-panel-container'\)/);
+  assert.match(panel, /document\.querySelectorAll\('\.msla-panel-layout\.msla-panel-border-selected'\)/);
   assert.match(panel, /const panel = panels\.at\(-1\)\?\.panel/);
   assert.match(panel, /panel\.querySelectorAll\('\[data-automation-id="msla-panel-header-close-nav"\], button\[aria-label="Close"\]'\)/);
   assert.match(panel, /this\.waitUntil\(async \(\) => !\(await this\.hasDetailsPanel\(\)\), 15000/);
   assert.match(panel, /setTimeout\(resolve, 750\)/);
+  const hasPanel = getMethod('MsnDesignerCdpActions', 'hasDetailsPanel');
+  assert.match(hasPanel, /\.msla-panel-layout\.msla-panel-border-selected/);
+  assert.match(hasPanel, /\[id\^="msla-node-details-panel-"\]/);
+  assert.doesNotMatch(hasPanel, /\.msla-panel-container/);
 }
 
 async function testExactNodeIdentity(): Promise<void> {
@@ -2255,7 +2313,10 @@ async function testDeleteWaitsForExactClickedNode(): Promise<void> {
   const actions = new ProvenDesignerCdpActions(
     {
       evaluate: async <T>(_contextId: number | undefined, expression: string) => {
-        if (expression.includes('[id^="msla-node-details-panel"]')) {
+        if (
+          expression.includes('[id^="msla-node-details-panel"]') ||
+          expression.includes('.msla-panel-layout.msla-panel-border-selected')
+        ) {
           return false as T;
         }
         if (expression.includes('const titles = ["http"]')) {

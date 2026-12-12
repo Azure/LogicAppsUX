@@ -92,3 +92,27 @@ export function contextMenuDom(items: Array<{ label: string; disabled?: boolean 
       </ul>
     </div></div></div>`;
 }
+
+export function contextSubmenuDom(submenuLabel: string, commandLabel: string): string {
+  return `<div class="context-view monaco-menu-container" role="presentation">
+    <div class="monaco-menu" role="presentation"><div class="monaco-action-bar vertical">
+      <ul class="actions-container" role="menu" tabindex="0">
+        <li class="action-item">
+          <a class="action-menu-item" role="menuitem" tabindex="0" aria-haspopup="true"
+            data-box="400,40,250,25">
+            <span class="action-label">${submenuLabel}</span>
+          </a>
+        </li>
+      </ul>
+    </div></div>
+    <div class="monaco-menu" role="presentation"><div class="monaco-action-bar vertical">
+      <ul class="actions-container" role="menu" tabindex="0">
+        <li class="action-item">
+          <a class="action-menu-item" role="menuitem" tabindex="0" data-box="510,40,250,25">
+            <span class="action-label">${commandLabel}</span>
+          </a>
+        </li>
+      </ul>
+    </div></div>
+  </div>`;
+}

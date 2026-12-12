@@ -1419,6 +1419,12 @@ export async function runHttpTimeoutComposeDomControls(control: Control): Promis
     assert.ok(networking.includes("defaultMessage: 'Asynchronous pattern'"));
     assert.ok(networking.includes('ariaLabel: asyncPatternTitle'));
     assert.ok(manifest.includes("title: 'Method'"));
+    const driver = fs.readFileSync(path.resolve(__dirname, '../../../src/test/e2e/httpTimeoutComposeDriver.ts'), 'utf8');
+    assert.ok(driver.includes('semanticSettingsTabsDom'));
+    assert.ok(driver.includes('designerHitTestablePointDom'));
+    assert.ok(driver.includes('settingsTabActive(active.layout)'));
+    assert.ok(driver.includes('titleInputs.length <= 1'));
+    assert.ok(driver.includes("nodeId.toLowerCase() === 'http'"));
     assert.ok(manifest.includes("description: 'Enter method'"));
     assert.ok(manifest.includes("required: ['uri', 'method']"));
     assert.ok(manifest.includes("{ value: 'GET', displayName: 'GET' }"));
@@ -1988,6 +1994,17 @@ export async function runHttpTimeoutComposeDomControls(control: Control): Promis
       await fixture.driver().configureHttpRequestSettings('PT1S');
       assert.ok(fixture.clicked.includes('http-settings'));
       assert.ok(!fixture.clicked.includes('unrelated-settings'));
+      fixture.assertNativeClickSequences();
+    } finally {
+      fixture.dispose();
+    }
+  });
+  await control('HTTP Settings retains the exact stable HTTP node when the editable panel title is not rendered', async () => {
+    const fixture = await httpSettingsPanelDomFixture({ panelOpen: true, panelTitleMode: 'none' });
+    try {
+      await fixture.driver().configureHttpRequestSettings('PT1S');
+      assert.ok(fixture.clicked.includes('http-settings'));
+      assert.ok(!fixture.clicked.includes('msla-node-HTTP'));
       fixture.assertNativeClickSequences();
     } finally {
       fixture.dispose();

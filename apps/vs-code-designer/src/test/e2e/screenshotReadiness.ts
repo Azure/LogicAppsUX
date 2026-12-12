@@ -799,13 +799,18 @@ export const screenshotReadinessDomScript = `
     };
   };
   const slug = (value) => normalize(value).replace(/\\W+/g, '_').replace(/^_+|_+$/g, '').toLowerCase();
+  const compactIdentity = (value) => normalize(value).replace(/[^a-z0-9]+/gi, '').toLowerCase();
   const panelIdentityState = (panel, expectedTitle) => {
     const expectedText = normalize(expectedTitle).toLowerCase();
     const expectedSlug = slug(expectedTitle);
+    const expectedCompactIdentity = compactIdentity(expectedTitle);
     const sources = [];
     const nodeId = normalize(panel?.nodeId || '');
     if (nodeId) {
-      sources.push({ kind: 'stable-id', matches: slug(nodeId) === expectedSlug });
+      sources.push({
+        kind: 'stable-id',
+        matches: slug(nodeId) === expectedSlug || compactIdentity(nodeId) === expectedCompactIdentity,
+      });
     }
     const titles = Array.from(new Set((panel?.titles || []).map(normalize).filter(Boolean)));
     for (const title of titles) {

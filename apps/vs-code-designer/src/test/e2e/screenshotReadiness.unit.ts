@@ -43,6 +43,7 @@ async function main(): Promise<void> {
   testDesignerCanvasPrefersCanvasOverSelectedPanel();
   testDesignerCanvasBlocksScopedLoadersOnly();
   testDesignerPanelRequiresExactFieldValue();
+  testDesignerPanelAcceptsCurrentCompactStableNodeIdentity();
   testDesignerPanelRequiresExactAccessibleFieldSection();
   testDesignerPanelUsesVisibleHeaderFallbackOnlyInsideActivePanel();
   testDesignerPanelRequiresConcreteScopedSemanticText();
@@ -956,6 +957,46 @@ function testDesignerPanelRequiresExactFieldValue(): void {
 
   assert.strictEqual(accepted.ready, true, JSON.stringify(accepted));
   assert.strictEqual(rejected.ready, false, JSON.stringify(rejected));
+}
+
+function testDesignerPanelAcceptsCurrentCompactStableNodeIdentity(): void {
+  const fieldControl = new FakeElement('div', { 'aria-label': 'Location', role: 'textbox' }, [], '98058');
+  const expectation: ScreenshotExpectation = {
+    kind: 'designerPanel',
+    label: 'msn-weather-current-node-identity',
+    actionTitle: 'Get current weather',
+    requiredText: ['Location'],
+    fields: [{ labels: ['Location'], value: '98058' }],
+  };
+  const current = runProbe(
+    new FakeDocument(
+      new FakeElement('body', {}, [
+        designerPanel({
+          title: 'Get current weather',
+          nodeId: 'Getcurrentweather',
+          text: 'Location',
+          fields: [new FakeElement('div', { class: 'ms-TextField' }, [fieldControl], 'Location')],
+        }),
+      ])
+    ),
+    expectation
+  );
+  const foreign = runProbe(
+    new FakeDocument(
+      new FakeElement('body', {}, [
+        designerPanel({
+          title: 'Get current weather',
+          nodeId: 'Getforecast',
+          text: 'Location',
+          fields: [new FakeElement('div', { class: 'ms-TextField' }, [fieldControl], 'Location')],
+        }),
+      ])
+    ),
+    expectation
+  );
+
+  assert.strictEqual(current.ready, true, JSON.stringify(current));
+  assert.strictEqual(foreign.ready, false, JSON.stringify(foreign));
 }
 
 function testDesignerPanelRequiresExactAccessibleFieldSection(): void {

@@ -434,6 +434,20 @@ export interface ContextMenuState {
   quickInputVisible: boolean;
 }
 
+export interface ContextSubmenuState {
+  menuCount: number;
+  candidates: Array<{
+    menuIndex: number;
+    text: string;
+    enabled: boolean;
+    hitTestable: boolean;
+    bounds: { left: number; top: number; right: number; bottom: number };
+  }>;
+  submenuPoint: Point | null;
+  commandPoint: Point | null;
+  quickInputVisible: boolean;
+}
+
 export function readContextMenuState(cdp: CdpEvaluator, label: string): Promise<ContextMenuState> {
   return cdp.evaluate(
     undefined,
@@ -458,6 +472,41 @@ export function readContextMenuState(cdp: CdpEvaluator, label: string): Promise<
           quickInputVisible: Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible),
         };
       })()`
+  );
+}
+
+export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string, commandLabel: string): Promise<ContextSubmenuState> {
+  return cdp.evaluate(
+    undefined,
+    `(() => { ${workbenchVisibleScript}
+      const menus=Array.from(document.querySelectorAll('.context-view .monaco-menu')).filter(visible);
+      const candidates=menus.flatMap((menu,menuIndex) =>
+        Array.from(menu.querySelectorAll('.action-menu-item')).filter(visible).map(element => {
+          const rect=element.getBoundingClientRect();
+          return {
+            menuIndex,
+            element,
+            text:text(element.querySelector('.action-label') || element),
+            enabled:!element.disabled && !element.closest('[aria-disabled="true"], .disabled'),
+            point:point(element),
+            bounds:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom},
+          };
+        }));
+      const exactPoint=label => {
+        const matches=candidates.filter(entry =>
+          normalized(entry.text)===normalized(label.replace(/…/g,'...')) && entry.enabled && entry.point);
+        return matches.length===1 ? matches[0].point : null;
+      };
+      return {
+        menuCount:menus.length,
+        candidates:candidates.map(entry => ({
+          menuIndex:entry.menuIndex,text:entry.text,enabled:entry.enabled,hitTestable:!!entry.point,bounds:entry.bounds
+        })),
+        submenuPoint:exactPoint(${JSON.stringify(submenuLabel)}),
+        commandPoint:exactPoint(${JSON.stringify(commandLabel)}),
+        quickInputVisible:Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible),
+      };
+    })()`
   );
 }
 

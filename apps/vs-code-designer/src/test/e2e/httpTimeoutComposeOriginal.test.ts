@@ -10,6 +10,7 @@ import {
   type CdpConnection,
   waitForWebviewFrameContext,
 } from './cdpClient';
+import type { CdpEvaluator } from './cdpFormHelpers';
 import { closeCopilotChatIfVisible } from './copilotChat';
 import type { DesignerInsertionEvidenceHooks } from './designerCdpActions';
 import { assertNoDialogAttempts, installDialogGuard } from './dialogGuard';
@@ -820,7 +821,14 @@ async function openDesigner(entry: CreatedWorkspace, deadline: number, targetNam
       'actual HTTP timeout request designer tab'
     );
     const tab = getWebviewTabs(httpTimeoutComposeDesignerViewType)[0];
-    const active = await activeWebview(workbench, tab.label, ['Workflow', 'Code', 'Save'], deadline, handlePrompt);
+    const active = await activeWebview(
+      workbench,
+      tab.label,
+      ['Workflow', 'Code', 'Save'],
+      deadline,
+      handlePrompt,
+      assertCurrentDesignerFrame
+    );
     const cdp = active.cdp;
     try {
       const contextId = active.contextId;
@@ -848,6 +856,37 @@ async function openDesigner(entry: CreatedWorkspace, deadline: number, targetNam
   } finally {
     workbench.dispose();
   }
+}
+
+async function assertCurrentDesignerFrame(cdp: CdpEvaluator, contextId: number): Promise<void> {
+  const state = await cdp.evaluate<{ canvasCount: number; toolbarCount: number; text: string }>(
+    contextId,
+    `(() => {
+      const visible = (element) => {
+        if (!(element instanceof HTMLElement)) return false;
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' &&
+          style.visibility !== 'hidden' && style.opacity !== '0';
+      };
+      const canvasCount = Array.from(document.querySelectorAll(
+        '.react-flow, .msla-designer-canvas, [data-automation-id="msla-designer-canvas"]'
+      )).filter(visible).length;
+      const toolbarCount = Array.from(document.querySelectorAll('[role="toolbar"]')).filter(visible).filter((toolbar) =>
+        Array.from(toolbar.querySelectorAll('button, [role="button"]')).filter(visible).some((control) =>
+          [control.getAttribute('aria-label'), control.getAttribute('title'), control.textContent]
+            .map((value) => (value || '').replace(/\\s+/g, ' ').trim())
+            .includes('Save')
+        )
+      ).length;
+      return { canvasCount, toolbarCount, text: (document.body?.innerText || '').slice(0, 500) };
+    })()`
+  );
+  assert.deepStrictEqual(
+    { canvasCount: state.canvasCount, toolbarCount: state.toolbarCount },
+    { canvasCount: 1, toolbarCount: 1 },
+    `HTTP timeout must bind the current active Designer frame, not a wrapper frame. State=${JSON.stringify(state)}`
+  );
 }
 
 function readWorkflow(entry: CreatedWorkspace): {

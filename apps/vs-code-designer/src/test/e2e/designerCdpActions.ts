@@ -612,7 +612,31 @@ const exactVisibleElementByIdDom = `
   };
 `;
 
-const semanticSettingsTabsDom = `
+export const designerHitTestablePointDom = `
+  const hitTestablePoint = (element) => {
+    if (!(element instanceof HTMLElement) || !visible(element)) return null;
+    element.scrollIntoView({ block: 'center', inline: 'center' });
+    const rect = element.getBoundingClientRect();
+    const clip = bounds(element);
+    if (!clip) return null;
+    const left = Math.max(0, rect.left, clip.left);
+    const top = Math.max(0, rect.top, clip.top);
+    const right = Math.min(innerWidth, rect.right, clip.right);
+    const bottom = Math.min(innerHeight, rect.bottom, clip.bottom);
+    if (right <= left || bottom <= top) return null;
+    const xs = [(left + right) / 2, left + (right - left) * 0.25, left + (right - left) * 0.75];
+    const ys = [(top + bottom) / 2, top + (bottom - top) * 0.25, top + (bottom - top) * 0.75];
+    for (const y of ys) {
+      for (const x of xs) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (hit === element || element.contains(hit))) return { x, y };
+      }
+    }
+    return null;
+  };
+`;
+
+export const semanticSettingsTabsDom = `
   const semanticSettingsTabs = (root) => {
     const owners = Array.from(root.querySelectorAll('*'))
       .filter((element) =>
@@ -622,6 +646,15 @@ const semanticSettingsTabsDom = `
       .map((element) => element.matches('button, [role="tab"]') ? element : element.closest('button, [role="tab"]'))
       .filter((element) => element instanceof HTMLElement && root.contains(element));
     return owners.filter((element, index) => owners.indexOf(element) === index);
+  };
+  const settingsTabActive = (root) => {
+    const tabs = semanticSettingsTabs(root);
+    if (tabs.length !== 1) return false;
+    if (tabs[0].getAttribute('aria-selected') === 'true') return true;
+    const content = root.querySelector('.msla-panel-content-container');
+    return content instanceof HTMLElement &&
+      visible(content) &&
+      Array.from(content.querySelectorAll('.msla-setting-section')).some(visible);
   };
 `;
 
@@ -1336,7 +1369,9 @@ export class MsnDesignerCdpActions {
       this.contextId,
       `(() => {
         const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
-        return Array.from(document.querySelectorAll('[id^="msla-node-details-panel"], .msla-panel-container')).some(isVisible);
+        const selectedLayouts = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected')).filter(isVisible);
+        return selectedLayouts.length === 1 &&
+          Array.from(selectedLayouts[0].querySelectorAll('[id^="msla-node-details-panel-"]')).filter(isVisible).length === 1;
       })()`
     );
   }
@@ -1358,7 +1393,7 @@ export class MsnDesignerCdpActions {
       `(() => {
         const normalize = (value) => (value || '').replace(/\\s+/g, ' ').trim();
         const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
-        const panels = Array.from(document.querySelectorAll('.msla-panel-container'))
+        const panels = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected'))
           .filter(isVisible)
           .map((panel) => ({ panel, rect: panel.getBoundingClientRect() }))
           .filter(({ rect }) => rect.width > 250 && rect.height > 200)
@@ -1373,7 +1408,7 @@ export class MsnDesignerCdpActions {
               ' @ ' + Math.round(rect.left) + ',' + Math.round(rect.top);
           });
         if (!(panel instanceof HTMLElement)) {
-          return { ok: false, reason: 'Visible details panel container not found', candidates, panelText: document.body?.innerText || '' };
+          return { ok: false, reason: 'Visible selected details panel layout not found', candidates, panelText: document.body?.innerText || '' };
         }
 
         const closeButton = Array.from(panel.querySelectorAll('[data-automation-id="msla-panel-header-close-nav"], button[aria-label="Close"]'))
@@ -2591,6 +2626,7 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
         `(() => {
           ${visibleDom}
           ${exactVisibleElementByIdDom}
+          ${designerHitTestablePointDom}
           const panel = exactVisibleElementById(${JSON.stringify(`msla-node-details-panel-${nodeId}`)});
           if (!(panel instanceof HTMLElement) || !visible(panel)) return null;
           const panelLayout = panel.closest('.msla-panel-layout');
@@ -2611,12 +2647,7 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
             .filter((item) => normalize(item.textContent || item.getAttribute('aria-label')) === 'Settings')
             .filter((item) => !item.disabled && item.getAttribute('aria-disabled') !== 'true');
           if (items.length !== 1) return null;
-          const item = items[0];
-          item.scrollIntoView({ block: 'center', inline: 'center' });
-          const rect = item.getBoundingClientRect();
-          const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-          const hit = document.elementFromPoint(point.x, point.y);
-          return hit && (hit === item || item.contains(hit)) ? point : null;
+          return hitTestablePoint(items[0]);
         })()`,
         `Settings overflow menu item for Designer node ${nodeId}`,
         settingsDeadline
@@ -2633,8 +2664,7 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
         if (!(panel instanceof HTMLElement) || !visible(panel)) return false;
         const panelLayout = panel.closest('.msla-panel-layout');
         if (!(panelLayout instanceof HTMLElement)) return false;
-        const tabs = semanticSettingsTabs(panelLayout);
-        return tabs.length === 1 && tabs[0].getAttribute('aria-selected') === 'true';
+        return settingsTabActive(panelLayout);
       })()`,
       `active Settings tab for Designer node ${nodeId}`,
       settingsDeadline
@@ -2660,6 +2690,7 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
         ${visibleDom}
         ${exactVisibleElementByIdDom}
         ${semanticSettingsTabsDom}
+        ${designerHitTestablePointDom}
         const panel = exactVisibleElementById(${JSON.stringify(`msla-node-details-panel-${nodeId}`)});
         if (!(panel instanceof HTMLElement) || !visible(panel)) {
           return { directSettingsCount: 0, overflowTriggerCount: 0, panelFound: false, panelLayoutFound: false };
@@ -2682,7 +2713,7 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
             candidate.role === 'tab'
           )
           .slice(0, 12);
-        if (settingsTabs.length === 1 && settingsTabs[0].getAttribute('aria-selected') === 'true') {
+        if (settingsTabActive(panelLayout)) {
           return {
             kind: 'selected',
             directSettingsCount: 1,
@@ -2697,11 +2728,8 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
           .filter((tab) => !tab.disabled && tab.getAttribute('aria-disabled') !== 'true');
         if (visibleSettingsTabs.length === 1) {
           const tab = visibleSettingsTabs[0];
-          tab.scrollIntoView({ block: 'center', inline: 'center' });
-          const rect = tab.getBoundingClientRect();
-          const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-          const hit = document.elementFromPoint(point.x, point.y);
-          if (hit && (hit === tab || tab.contains(hit))) {
+          const point = hitTestablePoint(tab);
+          if (point) {
             return {
               kind: 'direct',
               point,
@@ -2719,11 +2747,8 @@ export class ProvenDesignerCdpActions extends DesignerCdpActions {
           .filter((tab) => !tab.disabled && tab.getAttribute('aria-disabled') !== 'true');
         if (overflowTriggers.length === 1) {
           const trigger = overflowTriggers[0];
-          trigger.scrollIntoView({ block: 'center', inline: 'center' });
-          const rect = trigger.getBoundingClientRect();
-          const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-          const hit = document.elementFromPoint(point.x, point.y);
-          if (hit && (hit === trigger || trigger.contains(hit))) {
+          const point = hitTestablePoint(trigger);
+          if (point) {
             return {
               kind: 'overflow',
               point,

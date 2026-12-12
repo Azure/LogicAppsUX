@@ -15,6 +15,7 @@ import {
   command as workbenchCommand,
   poll,
   readContextMenuState,
+  readContextSubmenuState,
   workbenchVisibleScript as visibleScript,
 } from './workbenchCdpActions';
 
@@ -239,19 +240,22 @@ export async function folderCreateNewProject(
     // Monaco List handles ContextMenu on keyup using its focused element as
     // the anchor. This is native UI input, not a command-service substitute.
     await trace.run('explorer-context-menu-dispatch', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
-    const submenu = await poll(
-      () => readContextMenuState(cdp, 'Create Project (New)'),
-      (value) => value.menuCount > 0 && value.point !== null,
+    let submenu = await poll(
+      () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+      (value) => (value.menuCount > 1 && value.commandPoint !== null) || value.submenuPoint !== null,
       Math.min(deadline, Date.now() + 10000)
     );
     await options.checkpoint('menu-open');
-    assert.ok(submenu.point);
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...submenu.point });
-    await poll(
-      () => readContextMenuState(cdp, commandLabel),
-      (value) => value.menuCount > 1 && value.point !== null,
-      Math.min(deadline, Date.now() + 10000)
-    );
+    if (!submenu.commandPoint) {
+      assert.ok(submenu.submenuPoint);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...submenu.submenuPoint });
+      submenu = await poll(
+        () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+        (value) => value.menuCount > 1 && value.commandPoint !== null,
+        Math.min(deadline, Date.now() + 10000)
+      );
+    }
+    assert.ok(submenu.commandPoint, 'Create Project submenu must expose the exact current command geometry');
     await clickContextMenuText(cdp, commandLabel, deadline);
     await options.checkpoint('menu-invoked');
     menuSpan.end();
@@ -263,7 +267,7 @@ export async function folderCreateNewProject(
       console.error(
         `[multi-root-folder-menu] ${JSON.stringify({
           root: diagnosticState(await rootState()),
-          submenu: diagnosticState(await readContextMenuState(cdp, 'Create Project (New)')),
+          submenu: diagnosticState(await readContextSubmenuState(cdp, 'Create Project (New)', commandLabel)),
           command: diagnosticState(await readContextMenuState(cdp, commandLabel)),
         })}`
       );

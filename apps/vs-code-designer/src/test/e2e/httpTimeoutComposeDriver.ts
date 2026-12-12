@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import type { CdpConnection } from './cdpClient';
 import { clickPoint, type CdpEvaluator, type Point } from './cdpFormHelpers';
-import { ProvenDesignerCdpActions } from './designerCdpActions';
+import { designerHitTestablePointDom, ProvenDesignerCdpActions, semanticSettingsTabsDom } from './designerCdpActions';
 import {
   assembleHttpTimeoutComposeCode,
   type HttpTimeoutComposeContext,
@@ -55,22 +55,27 @@ const httpPanelIdentityDom = `
     const titleInputs = Array.from(layout.querySelectorAll(
       '.msla-panel-header input[aria-label="Card title"], .msla-panel-header input[id$="-title"]'
     )).filter(visible);
+    const headerTitles = Array.from(layout.querySelectorAll(
+      '.msla-panel-header .msla-panel-card-title-container, .msla-panel-header [role="heading"]'
+    )).filter(visible);
     const nodeId = nodePanels.length === 1
       ? normalize(nodePanels[0].id || '').replace(/^msla-node-details-panel-/, '')
       : '';
     const titleInput = titleInputs.length === 1 ? titleInputs[0] : undefined;
-    const title = normalize(
-      titleInput instanceof HTMLInputElement ? titleInput.value : titleInput?.getAttribute('value') || ''
-    );
+    const titles = Array.from(new Set([
+      normalize(titleInput instanceof HTMLInputElement ? titleInput.value : titleInput?.getAttribute('value') || ''),
+      ...headerTitles.map((element) => normalize(element.textContent))
+    ].filter(Boolean)));
+    const title = titles.length === 1 ? titles[0] : '';
     return {
       nodeId,
       title,
-      values: [nodeId, title].filter(Boolean),
+      values: [nodeId, ...titles].filter(Boolean),
       isHttp:
         nodePanels.length === 1 &&
-        titleInputs.length === 1 &&
+        titleInputs.length <= 1 &&
         nodeId.toLowerCase() === 'http' &&
-        title.toLowerCase() === 'http',
+        titles.every((candidate) => candidate.toLowerCase() === 'http'),
     };
   };
 `;
@@ -426,6 +431,7 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
     return localActions.evaluate<HttpRequestOptionsTimeoutObservation>(`(() => {
       ${visibleDom}
       ${httpPanelIdentityDom}
+      ${semanticSettingsTabsDom}
       const selectedLayouts = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected')).filter(visible);
       const identities = selectedLayouts.map(readPanelIdentity);
       const selectedNodeIdentity = identities.flatMap((identity) => identity.values);
@@ -459,11 +465,8 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
         );
       }
       const nodePanel = nodePanels[0];
-      const settingsTabs = Array.from(layout.querySelectorAll('[role="tab"]')).filter(visible).filter((tab) => {
-        const identity = normalize(tab.textContent || tab.getAttribute('aria-label') || tab.getAttribute('title'));
-        return identity.toLowerCase().startsWith('settings');
-      });
-      if (settingsTabs.length !== 1 || settingsTabs[0].getAttribute('aria-selected') !== 'true') {
+      const settingsTabs = semanticSettingsTabs(layout);
+      if (settingsTabs.length !== 1 || !settingsTabActive(layout)) {
         return empty(
           settingsTabs.length !== 1 ? 'Scoped Settings tab was missing or ambiguous' : 'Scoped Settings tab is not selected',
           true
@@ -1602,15 +1605,15 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
             continue;
           }
         }
+        if (observation.httpPanelOpen && observation.settingsSelected) {
+          console.log(
+            `[http-timeout][http-panel] Settings ready elapsedMs=${Date.now() - startedAt} selected=${JSON.stringify(
+              observation.selectedNodeIdentity
+            )} tabs=${JSON.stringify(observation.tabText)} overlays=${JSON.stringify(observation.overlays)}`
+          );
+          return;
+        }
         if (observation.httpPanelOpen && observation.settingsPoint) {
-          if (observation.settingsSelected) {
-            console.log(
-              `[http-timeout][http-panel] Settings ready elapsedMs=${Date.now() - startedAt} selected=${JSON.stringify(
-                observation.selectedNodeIdentity
-              )} tabs=${JSON.stringify(observation.tabText)} overlays=${JSON.stringify(observation.overlays)}`
-            );
-            return;
-          }
           if (!settingsClickDispatched) {
             console.log(
               `[http-timeout][http-panel] Clicking scoped Settings tab selected=${JSON.stringify(
@@ -1648,6 +1651,8 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
       `(() => {
       ${visibleDom}
       ${httpPanelIdentityDom}
+      ${semanticSettingsTabsDom}
+      ${designerHitTestablePointDom}
       const selectedLayouts = Array.from(document.querySelectorAll('.msla-panel-layout.msla-panel-border-selected'))
         .filter(visible)
         .map((layout) => {
@@ -1661,17 +1666,12 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
         tab.getAttribute('aria-label'),
         tab.getAttribute('title')
       ].map(normalize).find(Boolean) || '';
-      const settings = tabs.find((tab) => tabIdentity(tab).toLowerCase().startsWith('settings'));
-      let settingsPoint;
-      if (settings instanceof HTMLElement && !settings.disabled && settings.getAttribute('aria-disabled') !== 'true') {
-        settings.scrollIntoView({ block: 'center', inline: 'center' });
-        const rect = settings.getBoundingClientRect();
-        const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        const hit = document.elementFromPoint(point.x, point.y);
-        if (hit && (hit === settings || settings.contains(hit))) {
-          settingsPoint = point;
-        }
-      }
+      const settingsTabs = active ? semanticSettingsTabs(active.layout) : [];
+      const settings = settingsTabs.length === 1 ? settingsTabs[0] : undefined;
+      const settingsPoint =
+        settings instanceof HTMLElement && !settings.disabled && settings.getAttribute('aria-disabled') !== 'true'
+          ? hitTestablePoint(settings)
+          : undefined;
       const overlays = Array.from(document.querySelectorAll(
         '[role="menu"], .fui-MenuPopover, [role="dialog"], .fui-PopoverSurface, .ms-Callout'
       )).filter(visible).slice(0, 12).map((element) => {
@@ -1687,7 +1687,7 @@ export class HttpTimeoutComposeDriver extends ProvenDesignerCdpActions {
         panelText: selectedLayouts.map((entry) => normalize(entry.layout.textContent).slice(0, 1200)).join(' || '),
         tabText: tabs.map(tabIdentity).filter(Boolean),
         settingsPoint,
-        settingsSelected: settings?.getAttribute('aria-selected') === 'true',
+        settingsSelected: !!active && settingsTabActive(active.layout),
         overlays,
       };
     })()`

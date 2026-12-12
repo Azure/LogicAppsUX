@@ -190,21 +190,7 @@ function main() {
     }
     const run = requiresDirectFamilyWrapper(process.env)
       ? runDirectFamily('workspaceArtifactRegeneration')
-      : (beginDirectRegenerationEvidence(),
-        runVscodeTest(['--label', 'createWorkspaceCoreMatrix'], {
-          retainWorkspaceForSupplement: process.env.LA_E2E_CLI_SUITE_WRAPPER_CHILD === '1',
-          extraEnv: {
-            LA_E2E_CLI_ORDERED_EVIDENCE_ENABLED: '0',
-            LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '1',
-            LA_E2E_CLI_REQUIRE_WORKSPACE_CANCEL: '0',
-            LA_E2E_CLI_CREATE_WORKSPACE_CASE: 'standard-stateful',
-            LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1',
-            LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1',
-            LA_E2E_CLI_AUTO_START_DESIGN_TIME: '0',
-            LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
-            LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '0',
-          },
-        }));
+      : runWorkspaceArtifactRegeneration();
     Promise.resolve(run)
       .then((code) => process.exit(code))
       .catch(exitWithError);
@@ -1890,6 +1876,60 @@ async function runWorkspaceLifecycle(visibleDelayMs) {
   }
 
   await cleanupOwnedWorkspaceParent(workspaceParent, 'workspace lifecycle');
+}
+
+async function runWorkspaceArtifactRegeneration({ run = runVscodeTest, waitForRuntime = waitForFuncCoreToolsAtDependencyRoot } = {}) {
+  beginDirectRegenerationEvidence();
+  const runtimeDependenciesRoot = process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
+  assert.ok(runtimeDependenciesRoot, 'Workspace artifact regeneration requires the direct family runtime dependency root');
+  fs.mkdirSync(runtimeDependenciesRoot, { recursive: true });
+  const runtimeEmpty = fs.readdirSync(runtimeDependenciesRoot).length === 0;
+  const preparationRoot = getLifecycleArtifactDir('workspace-artifact-regeneration');
+  fs.mkdirSync(preparationRoot, { recursive: true });
+  const preparationId = randomUUID();
+  const bootstrapExit = await run(['--label', 'runtimeDependencyBootstrap'], {
+    extraEnv: {
+      LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
+      LA_E2E_CLI_ORDERED_EVIDENCE_ENABLED: '0',
+      LA_E2E_CLI_INCLUDE_RUNTIME_DEPENDENCY_BOOTSTRAP: '1',
+      LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: runtimeEmpty ? '1' : '0',
+      LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: runtimeEmpty ? '1' : '0',
+      LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '0',
+      LA_E2E_CLI_REQUIRE_WORKSPACE_CANCEL: '0',
+      LA_E2E_CLI_CREATE_WORKSPACE_CASE: '',
+      LA_E2E_CLI_MINIMAL_ACTIVATION: '1',
+      LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1',
+      LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1',
+      LA_E2E_CLI_AUTO_START_DESIGN_TIME: '0',
+      LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: '',
+      LA_E2E_CLI_SUITE_TERMINAL_RESULT_PATH: path.join(
+        preparationRoot,
+        `runtime-dependency-bootstrap-${preparationId}.terminal-result.json`
+      ),
+      LA_E2E_CLI_SUITE_CLEANUP_LEDGER_PATH: path.join(preparationRoot, `runtime-dependency-bootstrap-${preparationId}.cleanup-ledger.json`),
+      LA_E2E_CLI_PROFILE_PHASE: 'workspace-artifact-regeneration-bootstrap',
+      LA_E2E_CLI_USER_DATA_SUFFIX: `workspace-artifact-regeneration-bootstrap-${preparationId}`,
+    },
+  });
+  assert.equal(bootstrapExit, 0, 'Workspace artifact regeneration runtime dependency bootstrap failed');
+  await waitForRuntime(runtimeDependenciesRoot, {
+    context: 'Workspace artifact regeneration dependency bootstrap',
+    timeoutMs: 30_000,
+  });
+  return run(['--label', 'createWorkspaceCoreMatrix'], {
+    retainWorkspaceForSupplement: process.env.LA_E2E_CLI_SUITE_WRAPPER_CHILD === '1',
+    extraEnv: {
+      LA_E2E_CLI_ORDERED_EVIDENCE_ENABLED: '0',
+      LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '1',
+      LA_E2E_CLI_REQUIRE_WORKSPACE_CANCEL: '0',
+      LA_E2E_CLI_CREATE_WORKSPACE_CASE: 'standard-stateful',
+      LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1',
+      LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1',
+      LA_E2E_CLI_AUTO_START_DESIGN_TIME: '0',
+      LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
+      LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '0',
+    },
+  });
 }
 
 async function runHttpTimeoutLifecycle({

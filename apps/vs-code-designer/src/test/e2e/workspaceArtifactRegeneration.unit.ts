@@ -1123,6 +1123,31 @@ async function main(): Promise<void> {
       'Registered phases must exactly match the real host sequence'
     );
     assert.strictEqual(regenerationPhaseIds.length, 14, 'Wizard create, baseline, six regeneration and six reopen phases');
+    assert.ok(
+      registration.expectedPhases.every((phaseId) => !phaseId.startsWith('runtimeDependencyBootstrap:')),
+      'Runtime dependency preparation must not receive regeneration phase credit'
+    );
+    const preparationRunnerSource = fs.readFileSync(runner, 'utf8');
+    const preparationStart = preparationRunnerSource.indexOf('async function runWorkspaceArtifactRegeneration');
+    const preparationEnd = preparationRunnerSource.indexOf('async function runHttpTimeoutLifecycle', preparationStart);
+    const preparation = preparationRunnerSource.slice(preparationStart, preparationEnd);
+    assert.ok(preparationStart >= 0 && preparationEnd > preparationStart);
+    assert.ok(preparation.includes("run(['--label', 'runtimeDependencyBootstrap']"));
+    assert.ok(preparation.includes("LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: ''"));
+    assert.ok(preparation.includes('runtime-dependency-bootstrap-${preparationId}.terminal-result.json'));
+    assert.ok(preparation.includes('runtime-dependency-bootstrap-${preparationId}.cleanup-ledger.json'));
+    assert.ok(preparation.includes("LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '0'"));
+    assert.ok(preparation.includes("LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1'"));
+    assert.ok(preparation.includes('await waitForRuntime(runtimeDependenciesRoot'));
+    assert.ok(preparation.includes("run(['--label', 'createWorkspaceCoreMatrix']"));
+    assert.ok(preparation.includes("LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '1'"));
+    assert.ok(
+      preparation.indexOf("run(['--label', 'runtimeDependencyBootstrap']") <
+        preparation.indexOf('await waitForRuntime(runtimeDependenciesRoot') &&
+        preparation.indexOf('await waitForRuntime(runtimeDependenciesRoot') <
+          preparation.indexOf("run(['--label', 'createWorkspaceCoreMatrix']"),
+      'Approved runtime dependency bootstrap and verification must precede the unchanged regeneration wizard phase'
+    );
     for (const platform of ['win32', 'linux']) {
       assert.deepStrictEqual(
         batch.normalizeSuiteSelection('workspaceArtifactRegeneration', { platform }).map((suite) => suite.id),

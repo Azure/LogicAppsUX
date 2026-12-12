@@ -249,6 +249,9 @@ async function main(): Promise<void> {
     assert.ok(source.includes('await capture(rebound.cdp, rebound.contextId)'));
     assert.ok(source.includes('await capture(session.cdp, session.contextId)'));
     assert.ok(source.includes("binding: { activeTabText: [entry.wfName, 'Workspace'], semanticText }"));
+    assert.ok(source.includes('assertCurrentDesignerFrame'));
+    assert.ok(source.includes('\'.react-flow, .msla-designer-canvas, [data-automation-id="msla-designer-canvas"]\''));
+    assert.ok(source.includes('{ canvasCount: 1, toolbarCount: 1 }'));
   });
   await control('PT1S evidence binds empty history, triggered run, failed run, and failed HTTP action to live webviews', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../../src/test/e2e/httpTimeoutComposeOriginal.test.ts'), 'utf8');

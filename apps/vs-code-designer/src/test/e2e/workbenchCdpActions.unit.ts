@@ -15,12 +15,13 @@ import {
   matchesRegularWorkbenchOwnership,
   reloadOwnedRegularWorkbench,
   readContextMenuState,
+  readContextSubmenuState,
   poll,
   type RegularWorkbenchOwnershipExpectation,
   type RegularWorkbenchOwnershipState,
 } from './workbenchCdpActions';
 import { normalizeFsPath } from './testUtils';
-import { contextMenuDom, workbenchDomFixture } from './workbenchDomFixture';
+import { contextMenuDom, contextSubmenuDom, workbenchDomFixture } from './workbenchDomFixture';
 
 const expectation: RegularWorkbenchOwnershipExpectation = {
   workspaceFilePath: path.resolve('unit.code-workspace'),
@@ -425,6 +426,25 @@ test('production-shaped menu uses the label without keybindings, ancestor disabl
       ['mouseMoved', 'mousePressed', 'mouseReleased']
     );
     assert.equal((await readContextMenuState(fixture.cdp, 'Create new project...')).menuCount, 0);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('current Create Project submenu geometry accepts the already-open child menu when it occludes the parent item center', async () => {
+  const fixture = workbenchDomFixture(contextSubmenuDom('Create Project (New)', 'Open wizard'));
+  try {
+    const state = await readContextSubmenuState(fixture.cdp, 'Create Project (New)', 'Open wizard');
+    assert.equal(state.menuCount, 2);
+    assert.equal(state.submenuPoint, null, 'The open child menu intentionally covers the parent submenu center');
+    assert.ok(state.commandPoint, 'The exact current child command remains independently hit-testable');
+    assert.deepEqual(
+      state.candidates.map(({ menuIndex, text, hitTestable }) => ({ menuIndex, text, hitTestable })),
+      [
+        { menuIndex: 0, text: 'Create Project (New)', hitTestable: false },
+        { menuIndex: 1, text: 'Open wizard', hitTestable: true },
+      ]
+    );
   } finally {
     fixture.dispose();
   }
