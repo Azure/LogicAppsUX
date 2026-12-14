@@ -148,12 +148,38 @@ export function readWorkbench(cdp: CdpEvaluator): Promise<WorkbenchState> {
 
 export type FolderMenuCheckpoint = 'root-selected' | 'menu-open' | 'menu-invoked' | 'menu-failure';
 
+export interface FolderCreateResult {
+  ownerHost?: string;
+  preexistingProjectTabCount: number;
+}
+
+interface ProjectWizardShellState {
+  tabCount: number;
+  active: boolean;
+  visibleOwnerUrls: string[];
+}
+
+function readProjectWizardShell(cdp: CdpEvaluator): Promise<ProjectWizardShellState> {
+  return cdp.evaluate(
+    undefined,
+    `(() => { ${visibleScript}
+      const tabs=Array.from(document.querySelectorAll('[role="tab"]'))
+        .filter(e => text(e)==='Add new project' || text(e).startsWith('Add new project '));
+      return {
+        tabCount:tabs.length,
+        active:tabs.some(e => e.getAttribute('aria-selected')==='true' && visible(e)),
+        visibleOwnerUrls:Array.from(document.querySelectorAll('iframe')).filter(visible).map(e=>e.src),
+      };
+    })()`
+  );
+}
+
 export async function folderCreateNewProject(
   cdp: CdpEvaluator,
   folder: string,
   deadline: number,
   options: { workspaceFilePath: string; checkpoint: (stage: FolderMenuCheckpoint) => Promise<void>; commandLabel?: string }
-): Promise<void> {
+): Promise<FolderCreateResult> {
   // Bind presentation to the persisted physical root, including workspace name
   // overrides. A basename match alone must not select a different root.
   const workspace: { folders: Array<{ path: string; name?: string }> } = JSON.parse(fs.readFileSync(options.workspaceFilePath, 'utf8'));
@@ -170,6 +196,8 @@ export async function folderCreateNewProject(
   );
   const label = matches[0].label;
   const commandLabel = options.commandLabel ?? 'Open wizard';
+  const projectWizard = commandLabel === 'Open wizard';
+  const wizardBefore = projectWizard ? await readProjectWizardShell(cdp) : undefined;
   const menuSpan = trace.start('multi-root-folder-create', { text: label, matches: matches.length });
   const expectedLabels = roots.map((root) => root.label).sort();
   const rootState = (reader: CdpEvaluator = cdp) =>
@@ -261,21 +289,48 @@ export async function folderCreateNewProject(
     assert.ok(submenu.commandPoint, 'Exact child-menu command must be visible, enabled, and hit-testable');
     const commandPoint = submenu.commandPoint;
     await clickPoint(cdp, commandPoint);
-    const firstActivation = await poll(
-      () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-      (value) =>
-        value.menuCount === 0 ||
-        (value.menuCount === 2 &&
-          value.activeMenuIndex === 1 &&
-          value.activeCommandExact &&
-          value.commandPoint?.x === commandPoint.x &&
-          value.commandPoint?.y === commandPoint.y),
-      Math.min(deadline, Date.now() + 2000),
-      { operation: 'context-submenu-pointer-first-result', parentOperation: menuSpan.id }
-    );
-    if (firstActivation.menuCount !== 0) {
-      assert.ok(firstActivation.commandPoint, 'Focused child command must retain its exact physical point');
-      await clickPoint(cdp, firstActivation.commandPoint);
+    const readFirstActivation = async () => {
+      const [menu, wizard] = await Promise.all([
+        readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+        projectWizard ? readProjectWizardShell(cdp) : Promise.resolve(undefined),
+      ]);
+      const newOwnerUrls = wizard?.visibleOwnerUrls.filter((url) => !wizardBefore?.visibleOwnerUrls.includes(url)) ?? [];
+      return { menu, wizard, newOwnerUrls };
+    };
+    const firstResultDeadline = Math.min(deadline, Date.now() + 2000);
+    const firstResultSpan = trace.start('context-submenu-pointer-first-result', undefined, menuSpan.id);
+    let firstActivation: Awaited<ReturnType<typeof readFirstActivation>> | undefined;
+    let focusedActivation: Awaited<ReturnType<typeof readFirstActivation>> | undefined;
+    while (Date.now() < firstResultDeadline) {
+      const current = await readFirstActivation();
+      const ownerAppeared =
+        current.wizard?.active === true && current.wizard.tabCount > (wizardBefore?.tabCount ?? 0) && current.newOwnerUrls.length === 1;
+      if (current.menu.menuCount === 0 || ownerAppeared) {
+        firstActivation = current;
+        break;
+      }
+      if (
+        current.menu.menuCount === 2 &&
+        current.menu.activeMenuIndex === 1 &&
+        current.menu.activeCommandExact &&
+        current.menu.commandPoint?.x === commandPoint.x &&
+        current.menu.commandPoint?.y === commandPoint.y
+      ) {
+        focusedActivation = current;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, firstResultDeadline - Date.now())));
+    }
+    firstActivation ??= focusedActivation;
+    assert.ok(firstActivation, 'First child activation must close the menu, open one exact wizard owner, or focus the unchanged command');
+    firstResultSpan.end(firstActivation);
+    const ownerUrl = firstActivation.newOwnerUrls[0];
+    if (ownerUrl) {
+      if (firstActivation.menu.menuCount !== 0) {
+        await pressKey(cdp, 'Escape', 'Escape', 27);
+      }
+    } else if (firstActivation.menu.menuCount !== 0) {
+      assert.ok(firstActivation.menu.commandPoint, 'Focused child command must retain its exact physical point');
+      await clickPoint(cdp, firstActivation.menu.commandPoint);
     }
     await poll(
       () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
@@ -285,6 +340,10 @@ export async function folderCreateNewProject(
     );
     await options.checkpoint('menu-invoked');
     menuSpan.end();
+    return {
+      ownerHost: ownerUrl ? new URL(ownerUrl).hostname : undefined,
+      preexistingProjectTabCount: wizardBefore?.tabCount ?? 0,
+    };
   } catch (error) {
     menuSpan.fail(error);
     trace.summary('failed', 'unknown');
@@ -328,7 +387,8 @@ export async function activeWebview(
   texts: string[],
   deadline: number,
   beforePoll?: () => void | Promise<void>,
-  acceptForm?: (cdp: CdpEvaluator, contextId: number) => Promise<void>
+  acceptForm?: (cdp: CdpEvaluator, contextId: number) => Promise<void>,
+  expectedOwnerHost?: string
 ) {
   const result = await connectToVsCodeCdpByText({
     targetName: tab,
@@ -336,6 +396,9 @@ export async function activeWebview(
     timeoutMs: remainingBudget(deadline),
     beforePoll,
     acceptCandidate: async (cdp, contextId) => {
+      if (expectedOwnerHost) {
+        assert.equal(new URL(cdp.targetUrl ?? '').hostname, expectedOwnerHost, 'Discovered webview must match the invocation owner');
+      }
       assertActiveWebview(await readWorkbench(boundedCdp(workbench, deadline)), cdp.targetUrl, tab);
       await acceptForm?.(boundedCdp(cdp, deadline), contextId);
     },
@@ -370,7 +433,12 @@ export async function assertProjectSetupForm(cdp: CdpEvaluator, contextId: numbe
   );
 }
 
-export async function waitForProjectWizardClosed(workbench: CdpEvaluator, targetUrl: string | undefined, deadline: number): Promise<void> {
+export async function waitForProjectWizardClosed(
+  workbench: CdpEvaluator,
+  targetUrl: string | undefined,
+  deadline: number,
+  preexistingProjectTabCount = 0
+): Promise<void> {
   assert.ok(targetUrl, 'Created project wizard owner is required');
   const owner = new URL(targetUrl).hostname;
   // Generated files precede createHandler completion. The cached panel is only
@@ -384,9 +452,9 @@ export async function waitForProjectWizardClosed(workbench: CdpEvaluator, target
           const ownerPresent = Array.from(document.querySelectorAll('iframe')).some(e => {
             try { return new URL(e.src).hostname === ${JSON.stringify(owner)}; } catch { return false; }
           });
-          const tabPresent = Array.from(document.querySelectorAll('[role="tab"]')).some(e =>
-            text(e) === 'Add new project' || text(e).startsWith('Add new project '));
-          return !ownerPresent && !tabPresent;
+          const tabCount = Array.from(document.querySelectorAll('[role="tab"]')).filter(e =>
+            text(e) === 'Add new project' || text(e).startsWith('Add new project ')).length;
+          return !ownerPresent && tabCount <= ${preexistingProjectTabCount};
         })()`
       ),
     Boolean,
