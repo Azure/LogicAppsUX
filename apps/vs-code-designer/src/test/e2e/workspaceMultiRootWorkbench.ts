@@ -126,6 +126,7 @@ export interface WorkbenchState {
   activeTabs: string[];
   visibleWebviews: string[];
   debugToolbar: boolean;
+  activatingExtensions: boolean;
 }
 
 export function readWorkbench(cdp: CdpEvaluator): Promise<WorkbenchState> {
@@ -138,7 +139,9 @@ export function readWorkbench(cdp: CdpEvaluator): Promise<WorkbenchState> {
         roots:Array.from(document.querySelectorAll('.explorer-folders-view .monaco-list-row[aria-level="1"] .label-name')).filter(visible).map(text),
         activeTabs:Array.from(document.querySelectorAll('[role="tab"][aria-selected="true"]')).filter(visible).map(text),
         visibleWebviews:Array.from(document.querySelectorAll('iframe')).filter(visible).map(e=>e.src),
-        debugToolbar:Array.from(document.querySelectorAll('.debug-toolbar')).some(visible)};
+        debugToolbar:Array.from(document.querySelectorAll('.debug-toolbar')).some(visible),
+        activatingExtensions:Array.from(document.querySelectorAll('.statusbar-item')).filter(visible)
+          .some(e=>normalized(text(e))==='activating extensions...')};
     })()`
   );
 }
@@ -256,7 +259,24 @@ export async function folderCreateNewProject(
     }
     assert.equal(submenu.menuCount, 2, 'Create Project must own exactly one parent menu and one child menu');
     assert.ok(submenu.commandPoint, 'Exact child-menu command must be visible, enabled, and hit-testable');
-    await clickPoint(cdp, submenu.commandPoint);
+    const commandPoint = submenu.commandPoint;
+    await clickPoint(cdp, commandPoint);
+    const firstActivation = await poll(
+      () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+      (value) =>
+        value.menuCount === 0 ||
+        (value.menuCount === 2 &&
+          value.activeMenuIndex === 1 &&
+          value.activeCommandExact &&
+          value.commandPoint?.x === commandPoint.x &&
+          value.commandPoint?.y === commandPoint.y),
+      Math.min(deadline, Date.now() + 2000),
+      { operation: 'context-submenu-pointer-first-result', parentOperation: menuSpan.id }
+    );
+    if (firstActivation.menuCount !== 0) {
+      assert.ok(firstActivation.commandPoint, 'Focused child command must retain its exact physical point');
+      await clickPoint(cdp, firstActivation.commandPoint);
+    }
     await poll(
       () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
       (value) => value.menuCount === 0,

@@ -17,9 +17,20 @@ import {
   clickText,
   folderCreateNewProject,
   poll,
+  readWorkbench,
   waitForProjectWizardClosed,
   type FolderMenuCheckpoint,
+  type WorkbenchState,
 } from './workspaceMultiRootWorkbench';
+
+export function shouldRetryProjectWizardOpen(error: unknown, state: WorkbenchState): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    /CDP connection deadline exceeded|Workbench action deadline exhausted/.test(message) &&
+    state.activatingExtensions &&
+    !state.activeTabs.some((tab) => tab === 'Add new project' || tab.startsWith('Add new project '))
+  );
+}
 
 // UI stage only. Both the protected full family and the local diagnostic use
 // this exact native context-menu/form/disposal path. No runtime collection,
@@ -37,14 +48,38 @@ export async function addWorkspaceMultiRootProjects(
       workspaceFilePath: workspace.wsFilePath,
       checkpoint: (stage) => checkpoint(name, stage),
     });
-    const { cdp: wizard, contextId } = await activeWebview(
-      workbench,
-      'Add new project',
-      ['Choose projects', 'Logic App', 'Custom Code', 'Data Map'],
-      phase,
-      undefined,
-      assertProjectSetupForm
-    );
+    const connectWizard = (connectionDeadline: number) =>
+      activeWebview(
+        workbench,
+        'Add new project',
+        ['Choose projects', 'Logic App', 'Custom Code', 'Data Map'],
+        connectionDeadline,
+        undefined,
+        assertProjectSetupForm
+      );
+    let wizardConnection: Awaited<ReturnType<typeof connectWizard>>;
+    try {
+      wizardConnection = await connectWizard(Math.min(phase, Date.now() + 15000));
+    } catch (error) {
+      const state = await readWorkbench(boundedCdp(workbench, phase));
+      if (!shouldRetryProjectWizardOpen(error, state)) {
+        throw error;
+      }
+      trace.emit('multi-root-project-wizard-retry', 'sample', {
+        state: {
+          activatingExtensions: state.activatingExtensions,
+          activeTabs: state.activeTabs,
+          visibleWebviewCount: state.visibleWebviews.length,
+        },
+        error,
+      });
+      await folderCreateNewProject(workbench, createdRoots[0], phase, {
+        workspaceFilePath: workspace.wsFilePath,
+        checkpoint: async () => undefined,
+      });
+      wizardConnection = await connectWizard(phase);
+    }
+    const { cdp: wizard, contextId } = wizardConnection;
     try {
       const bounded = boundedCdp(wizard, phase);
       let lastFormState: unknown;

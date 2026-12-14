@@ -450,6 +450,8 @@ export interface ContextSubmenuState {
   submenuPoint: Point | null;
   commandPoint: Point | null;
   activeElement: { tag: string; role: string | null; className: string } | null;
+  activeMenuIndex: number;
+  activeCommandExact: boolean;
   quickInputVisible: boolean;
 }
 
@@ -534,6 +536,14 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
         return matches.length===1 ? matches[0].point : null;
       };
       const active=document.activeElement;
+      const activeItem=active?.closest?.('.action-menu-item');
+      const activeMenu=activeItem?.closest?.('.monaco-menu');
+      const activeLabel=activeItem?.querySelector?.('.action-label');
+      const activeLabels=[
+        activeLabel ? text(activeLabel) : '',
+        activeItem?.getAttribute?.('aria-label') || '',
+        activeItem?.getAttribute?.('title') || '',
+      ].filter(Boolean);
       return {
         menuCount:menus.length,
         candidates:candidates.map(entry => ({
@@ -542,6 +552,9 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
         submenuPoint:menus.length >= 1 ? exactPoint(${JSON.stringify(submenuLabel)},0) : null,
         commandPoint:menus.length === 2 ? exactPoint(${JSON.stringify(commandLabel)},1) : null,
         activeElement:active ? {tag:active.tagName,role:active.getAttribute('role'),className:active.className} : null,
+        activeMenuIndex:activeMenu ? menus.indexOf(activeMenu) : -1,
+        activeCommandExact:activeLabels.some(value =>
+          menuLabel(value)===menuLabel(${JSON.stringify(commandLabel.replace(/…/g, '...'))})),
         quickInputVisible:Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible),
       };
     })()`

@@ -64,6 +64,7 @@ import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { workbenchPromptDomScript } from './workbenchPrompts';
 import { setScreenshotFileSystemForTests } from './screenshot';
 import { boundedCdp, type ContextSubmenuState } from './workbenchCdpActions';
+import { shouldRetryProjectWizardOpen } from './workspaceMultiRootProjectUi';
 
 test('multi-root debug setup reuses the approved existing group and exact per-root affirmative UI policy', async () => {
   const fixture = folderMenuFixture();
@@ -126,6 +127,29 @@ test('multi-root debug setup reuses the approved existing group and exact per-ro
     mocks.forEach((entry) => entry.mock.restore());
     fixture.dispose();
   }
+});
+
+test('project wizard open retries only a timed-out absent tab while extension activation remains visible', () => {
+  const state: WorkbenchState = {
+    timeOrigin: 1,
+    title: 'workbench',
+    ready: true,
+    roots: ['root'],
+    activeTabs: [],
+    visibleWebviews: [],
+    debugToolbar: false,
+    activatingExtensions: true,
+  };
+  assert.equal(shouldRetryProjectWizardOpen(new Error('CDP connection deadline exceeded'), state), true);
+  assert.equal(shouldRetryProjectWizardOpen(new Error('different failure'), state), false);
+  assert.equal(
+    shouldRetryProjectWizardOpen(new Error('CDP connection deadline exceeded'), { ...state, activatingExtensions: false }),
+    false
+  );
+  assert.equal(
+    shouldRetryProjectWizardOpen(new Error('CDP connection deadline exceeded'), { ...state, activeTabs: ['Add new project'] }),
+    false
+  );
 });
 
 test('multi-root debug setup preserves approved fixture admission failure without starting UI or substituting a fixture', async () => {
@@ -447,7 +471,13 @@ test('Create project completion fails closed for a retained hidden owner or reta
 });
 
 function folderMenuFixture(
-  options: { ignoreFirstClick?: boolean; loseFocus?: boolean; noMenu?: boolean; delayedProductionSubmenu?: boolean } = {}
+  options: {
+    ignoreFirstClick?: boolean;
+    loseFocus?: boolean;
+    noMenu?: boolean;
+    delayedProductionSubmenu?: boolean;
+    requireSecondCommandActivation?: boolean;
+  } = {}
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-menu-unit-'));
   const folder = path.join(root, 'physical-first');
@@ -495,6 +525,7 @@ function folderMenuFixture(
   // Monaco List's production keyboard context-menu route uses keyup and the
   // focused element as its anchor (not the last pointer position).
   let delayedSubmenuReads = 0;
+  let commandActivations = 0;
   const observedProductionSubmenuStates: Array<{
     candidateCount: number;
     activeElement: { tag: string; role: string | null; className: string } | null;
@@ -526,6 +557,11 @@ function folderMenuFixture(
     );
     assert.ok(command);
     command.closest('.action-item').addEventListener('click', () => {
+      commandActivations++;
+      if (options.requireSecondCommandActivation && commandActivations === 1) {
+        command.focus();
+        return;
+      }
       for (const menu of document.querySelectorAll('.context-view')) {
         menu.remove();
       }
@@ -615,6 +651,7 @@ function folderMenuFixture(
     workspaceFilePath,
     writeWorkspace,
     delayedSubmenuReadCount: () => delayedSubmenuReads,
+    commandActivationCount: () => commandActivations,
     productionSubmenuStates: () => observedProductionSubmenuStates,
     dispose: () => {
       window.close();
@@ -849,6 +886,31 @@ test('root menu waits for the production child command hit target after its subm
       'The delayed child command must be clicked physically instead of using focus-dependent keyboard fallback'
     );
     assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Exact root and child command clicks');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('root menu repeats the exact physical child activation only after the first click focuses the same owner', async () => {
+  const fixture = folderMenuFixture({ delayedProductionSubmenu: true, requireSecondCommandActivation: true });
+  try {
+    await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 3000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      checkpoint: async () => undefined,
+    });
+    assert.equal(fixture.commandActivationCount(), 2);
+    assert.equal(
+      fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length,
+      3,
+      'One exact root click and two exact child-owner activations'
+    );
+    assert.deepEqual(
+      fixture.sent
+        .filter((entry) => entry.method === 'Input.dispatchKeyEvent')
+        .map((entry) => entry.params.code)
+        .filter((code) => code !== 'ContextMenu'),
+      []
+    );
   } finally {
     fixture.dispose();
   }
@@ -2340,6 +2402,7 @@ const view = (overrides: Partial<WorkbenchState> = {}): WorkbenchState => ({
   activeTabs: ['MultiRootMap'],
   visibleWebviews: ['vscode-webview://mapper/index.html'],
   debugToolbar: false,
+  activatingExtensions: false,
   ...overrides,
 });
 test('hidden/wrong Mapper iframe and wrong active tab fail', () => {
