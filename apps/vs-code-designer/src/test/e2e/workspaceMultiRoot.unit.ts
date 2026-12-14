@@ -63,7 +63,7 @@ import { createPopulationDiagnostics } from './workspaceMultiRootPopulationDiagn
 import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { workbenchPromptDomScript } from './workbenchPrompts';
 import { setScreenshotFileSystemForTests } from './screenshot';
-import { boundedCdp } from './workbenchCdpActions';
+import { boundedCdp, type ContextSubmenuState } from './workbenchCdpActions';
 
 test('multi-root debug setup reuses the approved existing group and exact per-root affirmative UI policy', async () => {
   const fixture = folderMenuFixture();
@@ -446,7 +446,9 @@ test('Create project completion fails closed for a retained hidden owner or reta
   }
 });
 
-function folderMenuFixture(options: { ignoreFirstClick?: boolean; loseFocus?: boolean; noMenu?: boolean } = {}) {
+function folderMenuFixture(
+  options: { ignoreFirstClick?: boolean; loseFocus?: boolean; noMenu?: boolean; delayedProductionSubmenu?: boolean } = {}
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-menu-unit-'));
   const folder = path.join(root, 'physical-first');
   fs.mkdirSync(folder);
@@ -492,30 +494,128 @@ function folderMenuFixture(options: { ignoreFirstClick?: boolean; loseFocus?: bo
   });
   // Monaco List's production keyboard context-menu route uses keyup and the
   // focused element as its anchor (not the last pointer position).
+  let delayedSubmenuReads = 0;
+  const observedProductionSubmenuStates: Array<{
+    candidateCount: number;
+    activeElement: { tag: string; role: string | null; className: string } | null;
+  }> = [];
+  const appendProductionChildCommands = () => {
+    const list = document.querySelector('#production-create-project-commands');
+    if (!list || list.querySelector('.action-item')) {
+      return;
+    }
+    list.insertAdjacentHTML(
+      'beforeend',
+      [
+        ['Add mapper', 440],
+        ['Add custom code', 470],
+        ['Add Logic App', 500],
+        ['Open wizard', 530],
+      ]
+        .map(
+          ([label, top]) => `<li class="action-item" data-box="650,${top},225,25">
+            <a class="action-menu-item" role="menuitem" tabindex="0" aria-label="${label}">
+              <span class="action-label">${label}</span>
+            </a>
+          </li>`
+        )
+        .join('')
+    );
+    const command = (Array.from(list.querySelectorAll('.action-menu-item')) as any[]).find(
+      (element) => element.getAttribute('aria-label') === 'Open wizard'
+    );
+    assert.ok(command);
+    command.closest('.action-item').addEventListener('click', () => {
+      for (const menu of document.querySelectorAll('.context-view')) {
+        menu.remove();
+      }
+    });
+  };
   list.addEventListener('keyup', (event: any) => {
     if (event.key !== 'ContextMenu' || list.getAttribute('aria-activedescendant') !== row.id || options.noMenu) {
       return;
     }
-    document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Create Project (New)' }]));
-    const item = document.querySelector('.action-menu-item');
+    const parentItems = options.delayedProductionSubmenu
+      ? [
+          'New File...',
+          'New Folder...',
+          'Open Containing Folder',
+          'Open in Images Preview',
+          'Open in Integrated Terminal',
+          'Add Folder to Workspace...',
+          'Open Folder Settings',
+          'Remove Folder from Workspace',
+          'Find in Folder...',
+          'Open Timeline',
+          'Add Folder to Chat',
+          'Paste',
+          'Copy Path',
+          'Copy Relative Path',
+          'Deploy to logic app...',
+          'Generate deployment scripts...',
+          'Create workflow...',
+          'Update debug mode for stateless workflow',
+          'Convert to NuGet-based logic app project',
+          'Use SQL storage for your logic app project',
+          'Create Project (New)',
+        ].map((label) => ({ label, disabled: label === 'Paste' }))
+      : [{ label: 'Create Project (New)' }];
+    document.body.insertAdjacentHTML('beforeend', contextMenuDom(parentItems));
+    const item = (Array.from(document.querySelectorAll('.action-menu-item')) as any[]).find(
+      (element) => element.querySelector('.action-label')?.textContent === 'Create Project (New)'
+    );
+    assert.ok(item);
     item.focus();
     item.addEventListener('mouseover', () => {
       if (document.querySelectorAll('.context-view').length === 1) {
-        document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Open wizard' }]));
-        document.querySelectorAll('.action-menu-item')[1].addEventListener('click', () => {
-          for (const menu of document.querySelectorAll('.context-view')) {
-            menu.remove();
-          }
-        });
+        if (options.delayedProductionSubmenu) {
+          document.querySelector('.context-view .monaco-menu')?.insertAdjacentHTML(
+            'beforeend',
+            `<div class="context-view monaco-menu-container" role="presentation">
+              <div class="monaco-menu" role="presentation"><div class="monaco-action-bar vertical">
+                <ul id="production-create-project-commands" class="actions-container" role="menu" tabindex="0"></ul>
+              </div></div>
+            </div>`
+          );
+          document.querySelector('#production-create-project-commands')?.focus();
+        } else {
+          document.body.insertAdjacentHTML('beforeend', contextMenuDom([{ label: 'Open wizard' }]));
+          document.querySelectorAll('.action-menu-item')[1].addEventListener('click', () => {
+            for (const menu of document.querySelectorAll('.context-view')) {
+              menu.remove();
+            }
+          });
+        }
       }
     });
   });
+  const originalEvaluate = fixture.cdp.evaluate.bind(fixture.cdp);
+  if (options.delayedProductionSubmenu) {
+    fixture.cdp.evaluate = async <T>(contextId: number | undefined, expression: string, evaluateOptions?: { timeoutMs?: number }) => {
+      const value = await originalEvaluate<T>(contextId, expression, evaluateOptions);
+      if (
+        expression.includes("document.querySelectorAll('.context-view .monaco-menu')") &&
+        document.querySelectorAll('.context-view').length === 2
+      ) {
+        const state = value as ContextSubmenuState;
+        observedProductionSubmenuStates.push({
+          candidateCount: state.candidates.length,
+          activeElement: state.activeElement,
+        });
+        delayedSubmenuReads++;
+        appendProductionChildCommands();
+      }
+      return value;
+    };
+  }
   return {
     ...fixture,
     root,
     folder,
     workspaceFilePath,
     writeWorkspace,
+    delayedSubmenuReadCount: () => delayedSubmenuReads,
+    productionSubmenuStates: () => observedProductionSubmenuStates,
     dispose: () => {
       window.close();
       fs.rmSync(root, { recursive: true, force: true });
@@ -715,6 +815,40 @@ test('root menu uses exact persisted root alias, focused-tree context gesture, o
       'An already exact Explorer needs no palette input; Create Project still uses its real context menu'
     );
     assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Exact root and actual menu item clicks');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('root menu waits for the production child command hit target after its submenu shell appears', async () => {
+  const fixture = folderMenuFixture({ delayedProductionSubmenu: true });
+  const checkpoints: FolderMenuCheckpoint[] = [];
+  try {
+    await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 3000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      checkpoint: async (stage) => {
+        checkpoints.push(stage);
+      },
+    });
+    assert.deepEqual(checkpoints, ['root-selected', 'menu-open', 'menu-invoked']);
+    assert.ok(fixture.delayedSubmenuReadCount() >= 2, 'The child shell must be observed before its exact command becomes actionable');
+    const states = fixture.productionSubmenuStates();
+    assert.equal(states[0].candidateCount, 21, 'The empty child shell must not duplicate parent action items');
+    assert.equal(states.at(-1)?.candidateCount, 25, 'Twenty-five physical parent/child actions must be enumerated exactly once');
+    assert.deepEqual(states.at(-1)?.activeElement, {
+      tag: 'UL',
+      role: 'menu',
+      className: 'actions-container',
+    });
+    assert.deepEqual(
+      fixture.sent
+        .filter((entry) => entry.method === 'Input.dispatchKeyEvent')
+        .map((entry) => entry.params.code)
+        .filter((code) => code !== 'ContextMenu'),
+      [],
+      'The delayed child command must be clicked physically instead of using focus-dependent keyboard fallback'
+    );
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Exact root and child command clicks');
   } finally {
     fixture.dispose();
   }
