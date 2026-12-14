@@ -46,12 +46,20 @@ export async function addWorkspaceMultiRootProjects(
   const createdRoots = [fs.realpathSync(workspace.appDir)];
   for (const name of ['multiroot-second', 'multiroot-third']) {
     const phase = Math.min(deadline, Date.now() + 120000);
-    await folderCreateNewProject(workbench, createdRoots[0], phase, {
+    let folderInvocation = await folderCreateNewProject(workbench, createdRoots[0], phase, {
       workspaceFilePath: workspace.wsFilePath,
       checkpoint: (stage) => checkpoint(name, stage),
     });
     const connectWizard = (connectionDeadline: number) =>
-      activeWebview(workbench, 'Add new project', multiRootProjectWizardText, connectionDeadline, undefined, assertProjectSetupForm);
+      activeWebview(
+        workbench,
+        'Add new project',
+        multiRootProjectWizardText,
+        connectionDeadline,
+        undefined,
+        assertProjectSetupForm,
+        folderInvocation.ownerHost
+      );
     let wizardConnection: Awaited<ReturnType<typeof connectWizard>>;
     try {
       wizardConnection = await connectWizard(Math.min(phase, Date.now() + 15000));
@@ -68,7 +76,7 @@ export async function addWorkspaceMultiRootProjects(
         },
         error,
       });
-      await folderCreateNewProject(workbench, createdRoots[0], phase, {
+      folderInvocation = await folderCreateNewProject(workbench, createdRoots[0], phase, {
         workspaceFilePath: workspace.wsFilePath,
         checkpoint: async () => undefined,
       });
@@ -127,7 +135,7 @@ export async function addWorkspaceMultiRootProjects(
         phase
       );
       await clickText(form, 'button', 'Create project', phase, contextId);
-      await waitForProjectWizardClosed(workbench, wizard.targetUrl, phase);
+      await waitForProjectWizardClosed(workbench, wizard.targetUrl, phase, folderInvocation.preexistingProjectTabCount);
     } finally {
       wizard.dispose();
     }

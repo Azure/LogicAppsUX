@@ -479,6 +479,29 @@ test('Create project completion waits for both the old iframe and editor tab to 
   }
 });
 
+test('Create project completion closes only the invocation owner while preserving recorded pre-existing tabs', async () => {
+  const fixture = workbenchDomFixture(`
+    <div role="tab" aria-selected="false">Add new project</div>
+    <div id="invocation-tab" role="tab" aria-selected="true">Add new project</div>
+    <iframe src="vscode-webview://invocation/index.html"></iframe>`);
+  const evaluate = fixture.cdp.evaluate.bind(fixture.cdp);
+  let observations = 0;
+  fixture.cdp.evaluate = async <T>(context: number | undefined, expression: string): Promise<T> => {
+    observations++;
+    if (observations === 2) {
+      fixture.document.querySelector('iframe').remove();
+      fixture.document.querySelector('#invocation-tab').remove();
+    }
+    return evaluate<T>(context, expression);
+  };
+  try {
+    await waitForProjectWizardClosed(fixture.cdp, 'vscode-webview://invocation/index.html', Date.now() + 2000, 1);
+    assert.equal(fixture.document.querySelectorAll('[role="tab"]').length, 1);
+  } finally {
+    fixture.dispose();
+  }
+});
+
 test('Create project completion fails closed for a retained hidden owner or retained inactive tab', async () => {
   for (const html of [
     '<iframe style="display:none" src="vscode-webview://previous-project/index.html"></iframe>',
@@ -504,6 +527,7 @@ function folderMenuFixture(
     noMenu?: boolean;
     delayedProductionSubmenu?: boolean;
     requireSecondCommandActivation?: boolean;
+    openWizardBeforeMenuCloses?: boolean;
   } = {}
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-menu-unit-'));
@@ -585,12 +609,27 @@ function folderMenuFixture(
     assert.ok(command);
     command.closest('.action-item').addEventListener('click', () => {
       commandActivations++;
+      if (options.openWizardBeforeMenuCloses && commandActivations === 1) {
+        document.body.insertAdjacentHTML(
+          'beforeend',
+          '<div role="tab" aria-selected="true">Add new project</div><iframe src="vscode-webview://project/index.html"></iframe>'
+        );
+        command.focus();
+        return;
+      }
       if (options.requireSecondCommandActivation && commandActivations === 1) {
         command.focus();
         return;
       }
       for (const menu of document.querySelectorAll('.context-view')) {
         menu.remove();
+      }
+    });
+    document.addEventListener('keyup', (event: any) => {
+      if (event.key === 'Escape') {
+        for (const menu of document.querySelectorAll('.context-view')) {
+          menu.remove();
+        }
       }
     });
   };
@@ -921,7 +960,7 @@ test('root menu waits for the production child command hit target after its subm
 test('root menu repeats the exact physical child activation only after the first click focuses the same owner', async () => {
   const fixture = folderMenuFixture({ delayedProductionSubmenu: true, requireSecondCommandActivation: true });
   try {
-    await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 3000, {
+    await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 5000, {
       workspaceFilePath: fixture.workspaceFilePath,
       checkpoint: async () => undefined,
     });
@@ -937,6 +976,27 @@ test('root menu repeats the exact physical child activation only after the first
         .map((entry) => entry.params.code)
         .filter((code) => code !== 'ContextMenu'),
       []
+    );
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('root menu never replays the child click after the first activation opens its exact wizard owner', async () => {
+  const fixture = folderMenuFixture({ delayedProductionSubmenu: true, openWizardBeforeMenuCloses: true });
+  try {
+    const result = await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 3000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      checkpoint: async () => undefined,
+    });
+    assert.equal(fixture.commandActivationCount(), 1);
+    assert.equal(result.ownerHost, 'project');
+    assert.equal(result.preexistingProjectTabCount, 0);
+    assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Root and child are each clicked once');
+    assert.equal(
+      fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent' && entry.params.code === 'Escape').length,
+      2,
+      'The retained menu is dismissed without replaying the command'
     );
   } finally {
     fixture.dispose();
