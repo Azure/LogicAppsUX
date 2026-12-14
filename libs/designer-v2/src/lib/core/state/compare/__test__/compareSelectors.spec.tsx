@@ -16,6 +16,8 @@ import {
   useOrderedChangedNodeIds,
 } from '../compareSelectors';
 import { compareSlice, setCompareBaselineData, setCompareState } from '../compareSlice';
+import { useRootTriggerId } from '../../workflow/workflowSelectors';
+import { useNodeConnectionId } from '../../connection/connectionSelector';
 
 const createWrapper = (
   isCompareView: boolean,
@@ -92,5 +94,90 @@ describe('compareSelectors', () => {
       beforeLabel: 'Live v1',
       afterLabel: 'Brouillon',
     });
+  });
+
+  it('useRootTriggerId skips removed Production triggers in Compare mode and falls back if no live trigger exists', () => {
+    const store = configureStore({
+      reducer: {
+        compare: compareSlice.reducer,
+        workflow: () => ({
+          nodesMetadata: {
+            Old_Trigger: { graphId: 'root', isTrigger: true },
+            New_Trigger: { graphId: 'root', isTrigger: true },
+          },
+        }),
+      },
+    });
+    store.dispatch(
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: {
+            Old_Trigger: { nodeId: 'Old_Trigger', status: 'removed', before: { type: 'Request' } },
+            New_Trigger: { nodeId: 'New_Trigger', status: 'added', after: { type: 'Recurrence' } },
+          },
+          edges: {},
+          summary: { added: 1, modified: 0, removed: 1, unchanged: 0, edgeChanges: 0 },
+        },
+      })
+    );
+    const wrapper = ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+    expect(renderHook(() => useRootTriggerId(), { wrapper }).result.current).toBe('New_Trigger');
+
+    // Falls back to removed trigger if there is no live trigger
+    const removedOnlyStore = configureStore({
+      reducer: {
+        compare: compareSlice.reducer,
+        workflow: () => ({ nodesMetadata: { Old_Trigger: { graphId: 'root', isTrigger: true } } }),
+      },
+    });
+    removedOnlyStore.dispatch(
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: { Old_Trigger: { nodeId: 'Old_Trigger', status: 'removed', before: { type: 'Request' } } },
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 1, unchanged: 0, edgeChanges: 0 },
+        },
+      })
+    );
+    const removedOnlyWrapper = ({ children }: { children: React.ReactNode }) => <Provider store={removedOnlyStore}>{children}</Provider>;
+    expect(renderHook(() => useRootTriggerId(), { wrapper: removedOnlyWrapper }).result.current).toBe('Old_Trigger');
+  });
+
+  it('useNodeConnectionId resolves Production baseline connection metadata for removed nodes when shared reference key changed in Draft', () => {
+    const store = configureStore({
+      reducer: {
+        compare: compareSlice.reducer,
+        connections: () => ({
+          connectionsMapping: { Removed_Sql: 'sql', Live_Sql: 'sql' },
+          connectionReferences: {
+            sql: { api: { id: '/apis/sql' }, connection: { id: '/connections/draft-sql' }, connectionName: 'draft-sql' },
+          },
+        }),
+      },
+    });
+    store.dispatch(
+      setCompareState({
+        isCompareView: true,
+        baselineWorkflow: {
+          definition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: {} },
+          connectionReferences: {
+            sql: { api: { id: '/apis/sql' }, connection: { id: '/connections/prod-sql' }, connectionName: 'prod-sql' },
+          },
+        },
+        diff: {
+          nodes: {
+            Removed_Sql: { nodeId: 'Removed_Sql', status: 'removed', before: { type: 'ApiConnection' } },
+            Live_Sql: { nodeId: 'Live_Sql', status: 'unchanged', before: { type: 'ApiConnection' }, after: { type: 'ApiConnection' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 1, unchanged: 1, edgeChanges: 0 },
+        },
+      })
+    );
+    const wrapper = ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+    expect(renderHook(() => useNodeConnectionId('Removed_Sql'), { wrapper }).result.current).toBe('/connections/prod-sql');
+    expect(renderHook(() => useNodeConnectionId('Live_Sql'), { wrapper }).result.current).toBe('/connections/draft-sql');
   });
 });

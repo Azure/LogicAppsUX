@@ -230,8 +230,38 @@ describe('CodeViewTab', () => {
     expect(peek.textContent).not.toContain('Deleted_Child');
     expect(mockSerialize).not.toHaveBeenCalled();
 
+    // Unchanged scope header in Compare mode still reads clean Draft originalDefinition (no deleted ghost children)
+    cleanup();
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'My_Scope',
+      status: 'unchanged',
+      before: { type: 'Scope', runAfter: {} },
+      after: { type: 'Scope', runAfter: {} },
+    });
+    renderTab(
+      undefined,
+      {
+        compare: {
+          baselineWorkflow: { definition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { My_Scope: beforeScope } } },
+        },
+        workflow: {
+          originalDefinition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: { My_Scope: cleanAfterScope } },
+        },
+      },
+      'My_Scope'
+    );
+    expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(cleanAfterScope, null, 2));
+    expect(screen.getByTestId('peek').textContent).not.toContain('Deleted_Child');
+    expect(mockSerialize).not.toHaveBeenCalled();
+
     // When originalDefinition is absent, falls back to serializeOperation and refetches on diffRevision increment
     cleanup();
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'modified',
+      before: { type: 'Scope', runAfter: {} },
+      after: { type: 'Scope', runAfter: {} },
+    });
     const afterV1 = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v2' } }, runAfter: {} };
     const afterV2 = { type: 'Scope', actions: { Child_A: { type: 'Compose', inputs: 'v3' } }, runAfter: {} };
     mockSerialize.mockResolvedValueOnce(afterV1 as any).mockResolvedValueOnce(afterV2 as any);

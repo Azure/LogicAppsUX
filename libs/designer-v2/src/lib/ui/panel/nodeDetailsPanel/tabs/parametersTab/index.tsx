@@ -180,6 +180,8 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
   const nodesInitialized = useNodesInitialized();
   const nodeCompareData = useNodeCompareData(selectedNodeId);
   const beforeNodeInputs = useBeforeInputParameters(selectedNodeId);
+  const isRemovedInCompare = nodeCompareData?.status === 'removed';
+  const effectiveInputs = isRemovedInCompare && beforeNodeInputs ? beforeNodeInputs : inputs;
   const compareBeforeInputs = nodeCompareData?.status === 'modified' ? beforeNodeInputs : undefined;
   const effectiveReadOnly = Boolean(readOnly || isTabReadOnly);
 
@@ -214,18 +216,18 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     if (!nodesInitialized) {
       return true;
     }
-    if (inputs?.dynamicLoadStatus === DynamicLoadStatus.LOADING) {
+    if (effectiveInputs?.dynamicLoadStatus === DynamicLoadStatus.LOADING) {
       return true;
     }
     return false;
-  }, [inputs?.dynamicLoadStatus, nodeMetadata?.subgraphType, nodesInitialized, operationInfo]);
+  }, [effectiveInputs?.dynamicLoadStatus, nodeMetadata?.subgraphType, nodesInitialized, operationInfo]);
 
   const noVisibleParams = useMemo(() => {
     return (
-      !hasParametersToAuthor(inputs?.parameterGroups ?? {}) &&
+      !hasParametersToAuthor(effectiveInputs?.parameterGroups ?? {}) &&
       !(compareBeforeInputs && hasParametersToAuthor(compareBeforeInputs.parameterGroups ?? {}))
     );
-  }, [compareBeforeInputs, inputs?.parameterGroups]);
+  }, [compareBeforeInputs, effectiveInputs?.parameterGroups]);
   const showNoParamsMessage = useMemo(() => {
     const haveDynamicInputsError = errorInfo?.level === ErrorLevel.DynamicInputs;
     return noVisibleParams && !haveDynamicInputsError;
@@ -274,12 +276,12 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
           </MessageBarBody>
         </MessageBar>
       ) : null}
-      {Object.keys(inputs?.parameterGroups ?? {}).map((sectionName) => (
+      {Object.keys(effectiveInputs?.parameterGroups ?? {}).map((sectionName) => (
         <div key={sectionName}>
           <ParameterSection
             key={selectedNodeId}
             nodeId={selectedNodeId}
-            group={inputs.parameterGroups[sectionName]}
+            group={effectiveInputs.parameterGroups[sectionName]}
             beforeNodeInputs={compareBeforeInputs}
             readOnly={effectiveReadOnly}
             tokenGroup={tokenGroup}

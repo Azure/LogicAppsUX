@@ -20,8 +20,6 @@ const STRUCTURAL_SUBGRAPH_TYPES = new Set<string>([
   SUBGRAPH_TYPES.CONDITIONAL_FALSE,
   SUBGRAPH_TYPES.SWITCH_DEFAULT,
   SUBGRAPH_TYPES.SWITCH_ADD_CASE,
-  SUBGRAPH_TYPES.UNTIL_DO,
-  SUBGRAPH_TYPES.MCP_CLIENT,
 ]);
 
 const isPlainObject = (value: unknown): value is Record<string, any> =>
@@ -97,7 +95,7 @@ const getSubgraphDefinition = (subgraphId: string, metadata: NodesMetadata, acti
 
 const getComparableOperation = (nodeId: string, metadata: NodesMetadata, actionData: Operations): Record<string, any> | undefined => {
   const meta = metadata[nodeId];
-  if (meta?.subgraphType) {
+  if (meta?.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE || meta?.subgraphType === SUBGRAPH_TYPES.AGENT_CONDITION) {
     return getSubgraphDefinition(nodeId, metadata, actionData);
   }
   const op = actionData[nodeId] as Record<string, any> | undefined;

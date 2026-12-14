@@ -472,4 +472,34 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     expect(mocks.workflow?.connectionReferences?.sql).toBeDefined();
     expect(mocks.workflow?.connectionReferences?.inPlaceBlob).toEqual(expectedBlob);
   });
+
+  it('aborts pending Compare transition if the user switches to Code view before serialization resolves', async () => {
+    let resolveSerialize!: (wf: DesignerWorkflow) => void;
+    mocks.serializeBJSWorkflow.mockImplementationOnce(
+      () =>
+        new Promise<DesignerWorkflow>((resolve) => {
+          resolveSerialize = resolve;
+        })
+    );
+
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+
+    let comparePromise!: Promise<void>;
+    await act(async () => {
+      comparePromise = mocks.commandBar?.showCompareView?.() ?? Promise.resolve();
+    });
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+
+    await act(async () => {
+      resolveSerialize(makeSerialized({ sql: connRef('sql', 'sql') }));
+      await comparePromise;
+    });
+
+    expect(mocks.isCompareView).toBe(false);
+    expect(mocks.codeViewMounted).toBe(true);
+  });
 });

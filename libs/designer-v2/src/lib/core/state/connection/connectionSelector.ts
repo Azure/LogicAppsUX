@@ -25,6 +25,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSelector } from 'react-redux';
 import type { ConnectionsStoreState, CopiedConnectionData } from './connectionSlice';
 import Constants from '../../../common/constants';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 
 export const useConnector = (connectorId?: string, enabled = true, useCachedData = false): UseQueryResult<Connector | undefined, unknown> =>
   useQuery(
@@ -99,9 +100,17 @@ export const useConnectorByNodeId = (nodeId: string): Connector | undefined => {
   return connectorFromService ?? connectorFromManifest;
 };
 
+const useEffectiveConnectionRefs = (nodeId: string): ConnectionReferences => {
+  const connectionReferences = useConnectionRefs();
+  const baselineConnectionReferences = useSelector((state: RootState) =>
+    isNodeRemovedInCompare(state.compare, nodeId) ? state.compare?.baselineWorkflow?.connectionReferences : undefined
+  );
+  return baselineConnectionReferences ?? connectionReferences;
+};
+
 export const useNodeConnectionId = (nodeId: string): string => {
   const connectionsMapping = useConnectionMapping();
-  const connectionReferences = useConnectionRefs();
+  const connectionReferences = useEffectiveConnectionRefs(nodeId);
   return useMemo(() => {
     const reference = getConnectionReference({ connectionsMapping, connectionReferences }, nodeId);
     if (reference?.connection?.id.startsWith('__MOCK')) {
@@ -144,7 +153,12 @@ export const useShowIdentitySelectorQuery = (nodeId: string) => {
   const connectionId = useNodeConnectionId(nodeId);
   const { data: connection, isLoading } = useConnectionResource(connectionId);
   const operationInfo = useOperationInfo(nodeId);
-  const connectionReference = useSelector((state: RootState) => getConnectionReference(state.connections, nodeId));
+  const connectionsMapping = useConnectionMapping();
+  const connectionReferences = useEffectiveConnectionRefs(nodeId);
+  const connectionReference = useMemo(
+    () => getConnectionReference({ connectionsMapping, connectionReferences }, nodeId),
+    [connectionsMapping, connectionReferences, nodeId]
+  );
 
   return useMemo(() => {
     if (!connectionId || !connector?.id) {

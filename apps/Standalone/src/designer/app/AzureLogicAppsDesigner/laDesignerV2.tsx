@@ -923,8 +923,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       return;
     }
 
+    const startEpoch = viewModeEpochRef.current;
+
     if (isMonitoringView) {
-      if (!(await hideMonitoringView())) {
+      if (!(await hideMonitoringView()) || viewModeEpochRef.current !== startEpoch) {
         return;
       }
     }
@@ -932,7 +934,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     if (isDesignerView) {
       try {
         const updatedDraft = await serializeDraftForViewTransition();
-        if (!updatedDraft) {
+        if (!updatedDraft || viewModeEpochRef.current !== startEpoch) {
           return;
         }
         setWorkflow((prevState) => ({

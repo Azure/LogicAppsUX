@@ -35,10 +35,10 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   const isRemovedInCompare = showCompareDiff && nodeCompareData?.status === 'removed';
   const cleanDraftOperation = useMemo(
     () =>
-      showCompareDiff && !isRemovedInCompare && originalDefinition
+      isCompareView && !isRemovedInCompare && originalDefinition
         ? findOperationInDefinition(originalDefinition, nodeId)?.operation
         : undefined,
-    [isRemovedInCompare, nodeId, originalDefinition, showCompareDiff]
+    [isCompareView, isRemovedInCompare, nodeId, originalDefinition]
   );
   const nodeMetaData = useActionMetadata(nodeId) as any;
   // Read the store directly so that each (re)serialization—including the refetch after a
@@ -65,10 +65,10 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     }
   );
 
-  const serializedContent = useMemo(
-    () => JSON.stringify(isNullOrEmpty(queryData.data) ? { inputs: nodeMetaData?.inputs ?? {} } : queryData.data, null, 2),
-    [queryData.data, nodeMetaData?.inputs]
-  );
+  const serializedContent = useMemo(() => {
+    const resolvedOperation = cleanDraftOperation ?? queryData.data;
+    return JSON.stringify(isNullOrEmpty(resolvedOperation) ? { inputs: nodeMetaData?.inputs ?? {} } : resolvedOperation, null, 2);
+  }, [cleanDraftOperation, queryData.data, nodeMetaData?.inputs]);
 
   const { compareBeforeText, compareAfterText } = useMemo(() => {
     if (!showCompareDiff || !nodeCompareData) {
@@ -232,7 +232,7 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     );
   }
 
-  if (queryData.isLoading) {
+  if (!cleanDraftOperation && queryData.isLoading) {
     return <Peek input={'Loading ...'} />;
   }
 

@@ -84,8 +84,8 @@ describe('SettingsSection compare diff rendering', () => {
     );
 
     expect(screen.getByText('Modified')).toBeInTheDocument();
-    expect(screen.getByText('Before (Production)')).toBeInTheDocument();
-    expect(screen.getByText('After (Draft)')).toBeInTheDocument();
+    expect(screen.getAllByText('Before (Production)')).toHaveLength(2);
+    expect(screen.getAllByText('After (Draft)')).toHaveLength(2);
     expect(screen.getByTestId('mock-token-field-param-mod-compare-before')).toHaveTextContent('100');
     expect(screen.getByTestId('mock-token-field-param-mod')).toHaveTextContent('250');
     expect(screen.getByTestId('mock-token-field-param-add')).toHaveTextContent('v2');

@@ -66,7 +66,7 @@ describe('workflowDiff', () => {
     expect(mergedWorkflow.graph.edges?.some((e) => e.source === 'Middle' && e.target === 'End')).toBe(false);
     expect(diff.edges[getEdgeCompareKey('Start', 'Removed_Mid')].status).toBe('unchanged');
     expect(diff.edges[getEdgeCompareKey('Added_1', 'Added_2')].status).toBe('unchanged');
-    expect(diff.summary).toEqual({ added: 2, modified: 1, removed: 1, unchanged: 3, edgeChanges: 0 });
+    expect(diff.summary).toEqual({ added: 2, modified: 3, removed: 1, unchanged: 1, edgeChanges: 0 });
 
     // Genuine rewiring between existing nodes + runAfter status modification
     const rewireProd = buildDefinition({
@@ -230,5 +230,50 @@ describe('workflowDiff', () => {
     expect(isWorkflowParameterRemovedInCompare(compare, 'Live_Param')).toBe(false);
     expect(isNoteRemovedInCompare(compare, 'note_removed')).toBe(true);
     expect(isConnectionReferenceRemovedInCompare(compare, 'conn_removed')).toBe(true);
+  });
+
+  it('tracks real Until (UNTIL_DO) and MCP tool (MCP_CLIENT) actions as diffable nodes', () => {
+    const prodDef = buildDefinition({
+      Retry_Loop: {
+        type: 'Until',
+        expression: '@equals(1, 1)',
+        limit: { count: 10, timeout: 'PT1H' },
+        actions: { Step: compose('same') },
+        runAfter: {},
+      },
+      My_Agent: {
+        type: 'Agent',
+        inputs: { parameters: { messages: 'hi' } },
+        tools: {
+          Mcp_Tool: { type: 'McpClientTool', kind: 'Builtin', inputs: { parameters: { url: 'https://v1' } } },
+        },
+        runAfter: { Retry_Loop: ['Succeeded'] },
+      },
+    });
+    const draftDef = buildDefinition({
+      Retry_Loop: {
+        type: 'Until',
+        expression: '@equals(1, 2)',
+        limit: { count: 20, timeout: 'PT1H' },
+        actions: { Step: compose('same') },
+        runAfter: {},
+      },
+      My_Agent: {
+        type: 'Agent',
+        inputs: { parameters: { messages: 'hi' } },
+        tools: {
+          Mcp_Tool: { type: 'McpClientTool', kind: 'Builtin', inputs: { parameters: { url: 'https://v2' } } },
+        },
+        runAfter: { Retry_Loop: ['Succeeded'] },
+      },
+    });
+
+    const { diff } = deserializePair(draftDef, prodDef);
+    expect(diff.nodes.Retry_Loop?.status).toBe('modified');
+    expect(diff.nodes.Retry_Loop?.before?.expression).toBe('@equals(1, 1)');
+    expect(diff.nodes.Retry_Loop?.after?.expression).toBe('@equals(1, 2)');
+    expect(diff.nodes.Mcp_Tool?.status).toBe('modified');
+    expect(diff.nodes.Mcp_Tool?.before?.inputs?.parameters?.url).toBe('https://v1');
+    expect(diff.nodes.Mcp_Tool?.after?.inputs?.parameters?.url).toBe('https://v2');
   });
 });
