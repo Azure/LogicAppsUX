@@ -4,6 +4,7 @@ import {
   isNullOrUndefined,
   type LogicAppsV2,
   type Run,
+  type RunError,
   type RunFilterOptions,
   RunService,
 } from '@microsoft/logic-apps-shared';
@@ -139,15 +140,33 @@ export const useRun = (runId: string | undefined, enabled = true) => {
   );
 };
 
+export class RunNotFoundError extends Error {
+  constructor(runId: string) {
+    super(`Run '${runId}' not found`);
+    this.name = 'RunNotFoundError';
+  }
+}
+
+const isNotFoundError = (error: any): boolean => {
+  const status = error?.status ?? error?.httpStatusCode ?? error?.response?.status;
+  const code = error?.error?.code ?? error?.code;
+  return status === 404 || (typeof code === 'string' && /notfound/i.test(code));
+};
+
 export const useRunsByIds = (runIds: string[]) => {
   const queryClient = useQueryClient();
   const results = useQueries({
     queries: runIds.map((runId) => ({
       queryKey: [runsQueriesKeys.run, runId],
       queryFn: async () => {
-        const fetchedRun = await RunService().getRun(runId);
+        let fetchedRun: Run | RunError;
+        try {
+          fetchedRun = await RunService().getRun(runId);
+        } catch (error) {
+          throw isNotFoundError(error) ? new RunNotFoundError(runId) : error;
+        }
         if (isRunError(fetchedRun)) {
-          throw new Error('Run not found');
+          throw isNotFoundError(fetchedRun) ? new RunNotFoundError(runId) : new Error(fetchedRun.error.message);
         }
         queryClient.setQueryData([runsQueriesKeys.allRuns], (old: Record<string, Run> | undefined) => ({
           ...old,
@@ -156,6 +175,7 @@ export const useRunsByIds = (runIds: string[]) => {
         return fetchedRun;
       },
       ...queryOpts,
+      retry: (failureCount: number, error: unknown) => !(error instanceof RunNotFoundError) && failureCount < 3,
       enabled: !!runId,
     })),
   });
@@ -165,6 +185,8 @@ export const useRunsByIds = (runIds: string[]) => {
       data: results.filter((r) => r.isSuccess && r.data).map((r) => r.data as Run),
       isFetching: results.some((r) => r.isFetching),
       isError: results.some((r) => r.isError),
+      // Lookup failures other than "run not found" (e.g. auth or network errors)
+      error: results.find((r) => r.isError && !(r.error instanceof RunNotFoundError))?.error,
       refetch: () => results.forEach((r) => r.refetch()),
     }),
     [results]
