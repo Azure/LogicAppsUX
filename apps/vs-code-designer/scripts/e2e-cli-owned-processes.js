@@ -378,7 +378,8 @@ function createOwnedProcessCleanup({
           continue;
         }
       }
-      // Reparenting is admissible only for this same identity captured before teardown.
+      // Reparenting is admissible only for the identity captured before teardown.
+      // A same-PID successor must instead prove its current dependency scope and ancestry above.
       if (typeof terminateExact !== 'function') {
         fail('owned-process-still-alive-observation-only');
       }
