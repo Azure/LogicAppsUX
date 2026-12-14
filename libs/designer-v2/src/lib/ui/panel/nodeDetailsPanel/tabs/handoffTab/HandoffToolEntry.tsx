@@ -69,17 +69,17 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
   const toolWorkflowNode = useWorkflowNode(toolId);
 
   const removeHandoff = useCallback(() => {
-    if (!handoffAction || !toolWorkflowNode) {
+    if (isReadOnly || !handoffAction || !toolWorkflowNode) {
       return;
     }
     dispatch(removeAgentHandoff({ agentId, toolId }));
-  }, [agentId, dispatch, handoffAction, toolId, toolWorkflowNode]);
+  }, [agentId, dispatch, handoffAction, isReadOnly, toolId, toolWorkflowNode]);
 
   const descriptionParameter = useOperationParameterByName(toolId, 'description');
 
   const onDescriptionChange = useCallback(
     (newDescription: string) => {
-      if (!handoffAction) {
+      if (isReadOnly || !handoffAction) {
         return;
       }
       // Update the handoff tool "description" parameter value
@@ -100,7 +100,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
         })
       );
     },
-    [handoffAction, dispatch, toolId, descriptionParameter?.id]
+    [handoffAction, dispatch, isReadOnly, toolId, descriptionParameter?.id]
   );
 
   const intlText = useMemo(
@@ -151,6 +151,9 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
 
   const onToolNameChange = useCallback(
     (newToolName: string) => {
+      if (isReadOnly) {
+        return;
+      }
       // Validate tool name
       if (!newToolName.trim()) {
         setToolNameError(intlText.toolNameRequiredError);
@@ -182,7 +185,15 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
         })
       );
     },
-    [toolId, dispatch, workflowOperations, intlText.toolNameRequiredError, intlText.toolNameLengthError, intlText.toolNameConflictError]
+    [
+      isReadOnly,
+      toolId,
+      dispatch,
+      workflowOperations,
+      intlText.toolNameRequiredError,
+      intlText.toolNameLengthError,
+      intlText.toolNameConflictError,
+    ]
   );
 
   const styles = useHandoffTabStyles();
@@ -218,7 +229,13 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
           {targetAgentName}
         </Button>
         <Tooltip relationship="label" content={intlText.deleteLabel}>
-          <Button icon={<DeleteIcon />} appearance="subtle" onClick={removeHandoff} aria-label={intlText.deleteLabel} />
+          <Button
+            icon={<DeleteIcon />}
+            appearance="subtle"
+            onClick={removeHandoff}
+            disabled={!!isReadOnly}
+            aria-label={intlText.deleteLabel}
+          />
         </Tooltip>
       </div>
       {expanded && (
@@ -246,6 +263,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
                   id={`${toolId}-description`}
                   placeholder={intlText.handoffDescriptionPlaceholder}
                   onBlur={(e) => onDescriptionChange(e.target.value)}
+                  disabled={!!isReadOnly}
                   defaultValue={handoffAction?.toolDescription}
                 />
               </Field>

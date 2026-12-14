@@ -88,7 +88,51 @@ export const workflowParametersSlice = createSlice({
   initialState,
   reducers: {
     initializeParameters: (state, action: PayloadAction<Record<string, WorkflowParameterDefinition>>) => {
-      state.definitions = action.payload;
+      const prevDefinitions = state.definitions;
+      const prevValidationErrors = state.validationErrors;
+      const nextDefinitions = action.payload;
+      const nextValidationErrors: Record<string, Record<string, string | undefined>> = {};
+
+      for (const [oldId, oldErrors] of Object.entries(prevValidationErrors)) {
+        if (!oldErrors || Object.keys(oldErrors).length === 0) {
+          continue;
+        }
+
+        const oldDef = prevDefinitions[oldId];
+        let targetId: string | undefined;
+        if (oldId in nextDefinitions) {
+          targetId = oldId;
+        } else if (oldDef?.name) {
+          targetId = Object.keys(nextDefinitions).find((candidateId) => equals(nextDefinitions[candidateId].name, oldDef.name));
+        }
+
+        if (!targetId) {
+          continue;
+        }
+
+        const targetDef = nextDefinitions[targetId];
+        const carriedErrors: Record<string, string | undefined> = {};
+
+        if (oldErrors.name) {
+          const nameError = validateParameter(targetId, targetDef, 'name', nextDefinitions);
+          if (nameError) {
+            carriedErrors.name = nameError;
+          }
+        }
+        if (oldErrors.value && oldDef && targetDef.value === oldDef.value && targetDef.type === oldDef.type) {
+          carriedErrors.value = oldErrors.value;
+        }
+        if (oldErrors.defaultValue && oldDef && targetDef.defaultValue === oldDef.defaultValue && targetDef.type === oldDef.type) {
+          carriedErrors.defaultValue = oldErrors.defaultValue;
+        }
+
+        if (Object.keys(carriedErrors).length > 0) {
+          nextValidationErrors[targetId] = carriedErrors;
+        }
+      }
+
+      state.definitions = nextDefinitions;
+      state.validationErrors = nextValidationErrors;
     },
     addParameter: (state) => {
       const parameterId = guid();

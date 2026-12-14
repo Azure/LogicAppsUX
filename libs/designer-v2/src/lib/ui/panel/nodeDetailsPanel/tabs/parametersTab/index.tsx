@@ -675,7 +675,7 @@ export const ParameterSection = ({
   // Skip instructions sync when pending edits exist (restored from module store after panel reopen).
   const hasInitializedVersion = useRef(false);
   useEffect(() => {
-    if (!effectiveFoundryVersion || hasInitializedVersion.current) {
+    if (readOnly || !effectiveFoundryVersion || hasInitializedVersion.current) {
       return;
     }
     hasInitializedVersion.current = true;
@@ -721,10 +721,13 @@ export const ParameterSection = ({
         }
       }
     }
-  }, [effectiveFoundryVersion, foundryVersions, selectedFoundryAgent, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
+  }, [readOnly, effectiveFoundryVersion, foundryVersions, selectedFoundryAgent, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
 
   // After a save, Foundry creates a new version — auto-select it
   useEffect(() => {
+    if (readOnly) {
+      return;
+    }
     if (foundryVersions?.length && needsVersionRefresh(nodeId)) {
       // Always consume the flag to prevent leaks (even if version didn't change)
       consumeVersionRefresh(nodeId);
@@ -738,7 +741,7 @@ export const ParameterSection = ({
         }
       }
     }
-  }, [foundryVersions, nodeInputs.parameterGroups, group.id, nodeId, dispatch, selectedFoundryVersion]);
+  }, [readOnly, foundryVersions, nodeInputs.parameterGroups, group.id, nodeId, dispatch, selectedFoundryVersion]);
 
   // Reset pending overrides when the user switches to a different agent (not on initial load).
   // On remount, selectedFoundryAgent?.id goes undefined → actual ID as React Query resolves;
@@ -751,7 +754,8 @@ export const ParameterSection = ({
   );
   const prevRawAgentNameRef = useRef<string | undefined>(rawFoundryAgentName);
   useEffect(() => {
-    if (!isAgentServiceConnection) {
+    if (readOnly || !isAgentServiceConnection) {
+      prevRawAgentNameRef.current = rawFoundryAgentName;
       return;
     }
     const prevId = prevRawAgentNameRef.current;
@@ -775,11 +779,14 @@ export const ParameterSection = ({
         dispatchParamUpdate(dispatch, nodeId, group.id, versionParam, '');
       }
     }
-  }, [isAgentServiceConnection, rawFoundryAgentName, nodeId, nodeInputs.parameterGroups, group.id, dispatch]);
+  }, [readOnly, isAgentServiceConnection, rawFoundryAgentName, nodeId, nodeInputs.parameterGroups, group.id, dispatch]);
 
   // Sync pending Foundry changes to the update store for save-time flushing
   const handleFoundryModelChange = useCallback(
     (modelId: string) => {
+      if (readOnly) {
+        return;
+      }
       setPendingFoundryModel(modelId);
       dispatch(setIsWorkflowDirty(true));
       if (foundryProjectEndpoint && selectedFoundryAgent) {
@@ -797,6 +804,7 @@ export const ParameterSection = ({
       }
     },
     [
+      readOnly,
       foundryProjectEndpoint,
       selectedFoundryAgent,
       nodeId,
@@ -810,6 +818,9 @@ export const ParameterSection = ({
 
   const handleFoundryInstructionsChange = useCallback(
     (instructions: string) => {
+      if (readOnly) {
+        return;
+      }
       setPendingFoundryInstructions(instructions);
       dispatch(setIsWorkflowDirty(true));
       if (foundryProjectEndpoint && selectedFoundryAgent) {
@@ -829,6 +840,7 @@ export const ParameterSection = ({
       }
     },
     [
+      readOnly,
       foundryProjectEndpoint,
       selectedFoundryAgent,
       nodeId,
@@ -843,7 +855,7 @@ export const ParameterSection = ({
   // Sync deploymentId and foundryAgentName when the selected Foundry agent changes
   const prevFoundryAgentIdRef = useRef<string | undefined>(selectedFoundryAgent?.id);
   useEffect(() => {
-    if (!selectedFoundryAgent || selectedFoundryAgent.id === prevFoundryAgentIdRef.current) {
+    if (readOnly || !selectedFoundryAgent || selectedFoundryAgent.id === prevFoundryAgentIdRef.current) {
       prevFoundryAgentIdRef.current = selectedFoundryAgent?.id;
       return;
     }
@@ -860,11 +872,14 @@ export const ParameterSection = ({
     if (nameParam) {
       dispatchParamUpdate(dispatch, nodeId, group.id, nameParam, selectedFoundryAgent.name ?? selectedFoundryAgent.id);
     }
-  }, [selectedFoundryAgent, pendingFoundryModel, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
+  }, [readOnly, selectedFoundryAgent, pendingFoundryModel, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
 
   // Handle version selection — update model/instructions to match the selected version
   const handleFoundryVersionChange = useCallback(
     (version: FoundryAgentVersion) => {
+      if (readOnly) {
+        return;
+      }
       setSelectedFoundryVersion(version.version);
       dispatch(setIsWorkflowDirty(true));
 
@@ -907,6 +922,7 @@ export const ParameterSection = ({
       }
     },
     [
+      readOnly,
       nodeInputs.parameterGroups,
       group.id,
       dispatch,
@@ -925,6 +941,9 @@ export const ParameterSection = ({
 
   const handleCreateFoundryAgent = useCallback(
     async (options: CreateFoundryAgentOptions) => {
+      if (readOnly) {
+        return;
+      }
       const newAgent = await createFoundryAgent.mutateAsync(options);
       const foundryAgentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.foundryAgentName');
 
@@ -951,6 +970,7 @@ export const ParameterSection = ({
       return newAgent;
     },
     [
+      readOnly,
       createFoundryAgent,
       nodeInputs,
       group.id,
@@ -1745,6 +1765,7 @@ export const ParameterSection = ({
                 selectedInstructions={pendingFoundryInstructions}
                 onModelChange={handleFoundryModelChange}
                 onInstructionsChange={handleFoundryInstructionsChange}
+                disabled={readOnly}
                 versions={foundryVersions}
                 versionsLoading={foundryVersionsLoading}
                 selectedVersion={effectiveFoundryVersion}
