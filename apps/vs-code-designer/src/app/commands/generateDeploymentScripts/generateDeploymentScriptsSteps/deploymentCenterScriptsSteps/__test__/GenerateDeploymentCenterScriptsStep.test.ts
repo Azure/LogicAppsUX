@@ -7,6 +7,8 @@ import * as syncCloudSettings from '../../../../syncCloudSettings';
 import { ext } from '../../../../../../extensionVariables';
 import { IAzureDeploymentScriptsContext } from '../../../generateDeploymentScripts';
 import { assetsFolderName, deploymentDirectory, deploymentScriptTemplatesFolderName } from '../../../../../../constants';
+import { DeploymentTargetType } from '@microsoft/vscode-extension-logic-apps';
+import type { SlotTreeItem } from '../../../../../tree/slotsTree/SlotTreeItem';
 
 describe('GenerateDeploymentCenterScriptsStep', () => {
   let context: IAzureDeploymentScriptsContext;
@@ -62,7 +64,8 @@ describe('GenerateDeploymentCenterScriptsStep', () => {
     vi.spyOn(ext.outputChannel, 'appendLog').mockImplementation(() => {});
   });
 
-  it('should generate deployment scripts and update workspace folders', async () => {
+  it.each([undefined, DeploymentTargetType.standard])('generates Standard deployment scripts with target %s', async (target) => {
+    context.deploymentTarget = target;
     const step = new GenerateDeploymentCenterScriptsStep();
     await step.execute(context);
 
@@ -97,5 +100,37 @@ describe('GenerateDeploymentCenterScriptsStep', () => {
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(
       expect.stringContaining('Custom deployment script for Azure Deployment Center generated successfully')
     );
+  });
+
+  it.each([
+    { name: 'explicit Hybrid deployment target', state: { deploymentTarget: DeploymentTargetType.hybrid } },
+    {
+      name: 'Hybrid tree item with a stale Standard target',
+      state: {
+        deploymentTarget: DeploymentTargetType.standard,
+        logicAppNode: { isHybridLogicApp: true } as SlotTreeItem,
+      },
+    },
+    {
+      name: 'Hybrid resource metadata without the tree item flag',
+      state: {
+        logicAppNode: {
+          hybridSite: { id: '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/containerApps/hybrid-app' },
+        } as SlotTreeItem,
+      },
+    },
+  ])('rejects $name before any generation side effects', async ({ state }) => {
+    Object.assign(context, state);
+
+    await expect(new GenerateDeploymentCenterScriptsStep().execute(context)).rejects.toThrow(
+      'Azure Deployment Center does not support Hybrid Logic Apps. Generate an Azure DevOps pipeline for Hybrid deployment instead.'
+    );
+
+    expect(fse.readFile).not.toHaveBeenCalled();
+    expect(fse.ensureDir).not.toHaveBeenCalled();
+    expect(writeFileSpy).not.toHaveBeenCalled();
+    expect(vscode.workspace.updateWorkspaceFolders).not.toHaveBeenCalled();
+    expect(syncCloudSettings.syncCloudSettings).not.toHaveBeenCalled();
+    expect(ext.outputChannel.appendLog).not.toHaveBeenCalled();
   });
 });
