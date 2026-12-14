@@ -3,7 +3,7 @@ import constants from '../../../../../common/constants';
 import { MessageBarBody, Radio, RadioGroup, type RadioGroupOnChangeData } from '@fluentui/react-components';
 import { useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState, AppDispatch } from '../../../../../core/store';
 import { Link, MessageBar, MessageBarType } from '@fluentui/react';
 import { deinitializeNodes, initializeNodeOperationInputsData } from '../../../../../core/state/operation/operationMetadataSlice';
@@ -11,11 +11,14 @@ import { getAllNodeData } from '../../../../../core/configuretemplate/utils/help
 import { initializeOperationDetails } from '../../../../../core/templates/utils/parametershelper';
 import { setIsWorkflowParametersDirty } from '../../../../../core/state/workflowparameters/workflowparametersSlice';
 import { useReadOnly, useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { isWorkflowEditLocked } from '../../../../../core/state/designerOptions/workflowEditLock';
+import { getActiveGraphLoadGeneration } from '../../../../../core/parsers/graphLoadGeneration';
 import { equals } from '@microsoft/logic-apps-shared';
 
 export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
   const effectiveReadOnly = useReadOnly();
   const supportedChannels = useSupportedChannels(selectedNodeId);
   const channel = useMemo(() => (supportedChannels.length > 0 ? supportedChannels[0] : undefined), [supportedChannels]);
@@ -133,75 +136,87 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
       if (!channel) {
         return;
       }
+      const startGeneration = getActiveGraphLoadGeneration();
       setIsLoading(true);
-      const { input, output } = channel;
-      const { type: inputOperationType } = input;
-      const { type: outputOperationType } = output;
+      try {
+        const { input, output } = channel;
+        const { type: inputOperationType } = input;
+        const { type: outputOperationType } = output;
 
-      const operationsData = await getAllNodeData([
-        initializeOperationDetails(
-          inputNodeId,
-          {
-            type: inputOperationType,
-          },
-          undefined,
-          true,
-          [],
-          {}
-        ),
-        initializeOperationDetails(
-          outputNodeId,
-          {
-            type: outputOperationType,
-          },
-          undefined,
-          false,
-          [],
-          {}
-        ),
-      ]);
+        const operationsData = await getAllNodeData([
+          initializeOperationDetails(
+            inputNodeId,
+            {
+              type: inputOperationType,
+            },
+            undefined,
+            true,
+            [],
+            {}
+          ),
+          initializeOperationDetails(
+            outputNodeId,
+            {
+              type: outputOperationType,
+            },
+            undefined,
+            false,
+            [],
+            {}
+          ),
+        ]);
 
-      const updatedOperationsData = [];
-
-      if (operationOptions.input) {
-        if (inputChannelParameters) {
-          operationsData[0].nodeInputs = inputChannelParameters;
-        } else if (operationsData[0].nodeInputs.parameterGroups['default']) {
-          for (const [key, defaultValue] of Object.entries(channel?.input.default ?? {})) {
-            const index = operationsData[0].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
-            if (index >= 0) {
-              operationsData[0].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
-
-              operationsData[0].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
-            }
-          }
+        const currentState = store.getState();
+        if (
+          getActiveGraphLoadGeneration() !== startGeneration ||
+          isWorkflowEditLocked(currentState.designerOptions, currentState.compare)
+        ) {
+          return;
         }
 
-        updatedOperationsData.push(operationsData[0]);
-      }
+        const updatedOperationsData = [];
 
-      if (operationOptions.output) {
-        if (outputChannelParameters) {
-          operationsData[1].nodeInputs = outputChannelParameters;
-        } else if (operationsData[1].nodeInputs.parameterGroups['default']) {
-          for (const [key, defaultValue] of Object.entries(channel?.output.default ?? {})) {
-            const index = operationsData[1].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
-            if (index >= 0) {
-              operationsData[1].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
-              operationsData[1].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
+        if (operationOptions.input) {
+          if (inputChannelParameters) {
+            operationsData[0].nodeInputs = inputChannelParameters;
+          } else if (operationsData[0].nodeInputs.parameterGroups['default']) {
+            for (const [key, defaultValue] of Object.entries(channel?.input.default ?? {})) {
+              const index = operationsData[0].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
+              if (index >= 0) {
+                operationsData[0].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
+
+                operationsData[0].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
+              }
             }
           }
+
+          updatedOperationsData.push(operationsData[0]);
         }
 
-        updatedOperationsData.push(operationsData[1]);
-      }
+        if (operationOptions.output) {
+          if (outputChannelParameters) {
+            operationsData[1].nodeInputs = outputChannelParameters;
+          } else if (operationsData[1].nodeInputs.parameterGroups['default']) {
+            for (const [key, defaultValue] of Object.entries(channel?.output.default ?? {})) {
+              const index = operationsData[1].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
+              if (index >= 0) {
+                operationsData[1].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
+                operationsData[1].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
+              }
+            }
+          }
 
-      setIsLoading(false);
-      dispatch(initializeNodeOperationInputsData(updatedOperationsData));
-      // TODO: Need to handle content change
-      dispatch(setIsWorkflowParametersDirty(true));
+          updatedOperationsData.push(operationsData[1]);
+        }
+
+        dispatch(initializeNodeOperationInputsData(updatedOperationsData));
+        // TODO: Need to handle content change
+        dispatch(setIsWorkflowParametersDirty(true));
+      } finally {
+        setIsLoading(false);
+      }
     },
-    [dispatch, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters]
+    [dispatch, store, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters]
   );
 
   const onOptionChange = useCallback(
