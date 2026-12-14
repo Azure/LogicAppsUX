@@ -57,10 +57,11 @@ describe('compareSlice', () => {
     const withBaseline = compareSlice.reducer(
       active,
       setCompareBaselineData({
-        beforeInputParameters: { Action_1: { default: { id: 'default', parameters: [] } } },
+        beforeInputParameters: { Action_1: { parameterGroups: { default: { id: 'default', parameters: [] } } } },
         beforeSettings: { Action_1: { timeout: { isSupported: true, value: 'PT1M' } } },
       })
     );
+    expect(withBaseline.beforeInputParameters.Action_1?.parameterGroups.default?.id).toBe('default');
     expect(withBaseline.beforeSettings.Action_1?.timeout?.value).toBe('PT1M');
 
     const cleared = compareSlice.reducer(withBaseline, clearCompareState());
