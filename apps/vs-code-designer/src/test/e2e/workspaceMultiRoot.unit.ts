@@ -64,7 +64,7 @@ import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { workbenchPromptDomScript } from './workbenchPrompts';
 import { setScreenshotFileSystemForTests } from './screenshot';
 import { boundedCdp, type ContextSubmenuState } from './workbenchCdpActions';
-import { shouldRetryProjectWizardOpen } from './workspaceMultiRootProjectUi';
+import { multiRootProjectWizardText, shouldRetryProjectWizardOpen } from './workspaceMultiRootProjectUi';
 
 test('multi-root debug setup reuses the approved existing group and exact per-root affirmative UI policy', async () => {
   const fixture = folderMenuFixture();
@@ -229,7 +229,7 @@ test('multi-root unknown Azure picker captures on the same current CDP exactly o
 const executable = path.resolve('func.exe');
 
 function projectSetupDom(): string {
-  return `<h2>Choose projects</h2>
+  return `<div>AZURE LOGIC APPS</div><h1>Create project</h1><h2>Projects to include</h2>
     <label><input type="checkbox" aria-label="Logic App" checked>Logic App</label>
     <label><input type="checkbox" aria-label="Custom Code">Custom Code</label>
     <label><input type="checkbox" aria-label="Data Map">Data Map</label>
@@ -402,14 +402,7 @@ test('Create project discovery admits only the active owner and a live setup doc
     });
     try {
       const discover = () =>
-        activeWebview(
-          shell.cdp,
-          'Add new project',
-          ['Choose projects', 'Logic App', 'Custom Code', 'Data Map'],
-          Date.now() + 2000,
-          undefined,
-          assertProjectSetupForm
-        );
+        activeWebview(shell.cdp, 'Add new project', multiRootProjectWizardText, Date.now() + 2000, undefined, assertProjectSetupForm);
       if (kind === 'setup') {
         assert.equal((await discover()).contextId, 7);
       } else {
@@ -421,6 +414,40 @@ test('Create project discovery admits only the active owner and a live setup doc
       form.dispose();
       shell.dispose();
     }
+  }
+});
+
+test('Create project discovery waits for an initially blank Add new project owner to render current content', async () => {
+  const form = workbenchDomFixture('');
+  const shell = workbenchDomFixture(`
+    <div role="tab" aria-selected="true">Add new project</div>
+    <iframe src="vscode-webview://project/index.html"></iframe>`);
+  const candidate = { ...form.cdp, targetUrl: 'vscode-webview://project/index.html' };
+  let blankObserved = false;
+  const connection = mock.method(require('./cdpClient'), 'connectToVsCodeCdpByText', async (options: any) => {
+    blankObserved = form.document.body.textContent === '';
+    form.document.body.innerHTML = projectSetupDom();
+    assert.deepEqual(options.allTextIncludes, multiRootProjectWizardText);
+    assert.ok(options.allTextIncludes.every((text: string) => form.document.body.textContent.includes(text)));
+    await options.acceptCandidate(candidate, 7);
+    return { cdp: candidate, contextId: 7 };
+  });
+  try {
+    const result = await activeWebview(
+      shell.cdp,
+      'Add new project',
+      multiRootProjectWizardText,
+      Date.now() + 2000,
+      undefined,
+      assertProjectSetupForm
+    );
+    assert.equal(result.contextId, 7);
+    assert.equal(blankObserved, true);
+    assert.deepEqual([...form.sent, ...shell.sent], []);
+  } finally {
+    connection.mock.restore();
+    form.dispose();
+    shell.dispose();
   }
 });
 
