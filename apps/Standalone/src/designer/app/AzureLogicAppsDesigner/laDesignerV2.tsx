@@ -240,13 +240,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, []);
 
   useEffect(() => {
-    if (customCodeLoading || artifactsLoading) {
+    if (isCompareViewRef.current || customCodeLoading || artifactsLoading) {
       return;
     }
     setCurrentNotes(initialNotes);
   }, [initialNotes, customCodeLoading, artifactsLoading]);
   useEffect(() => {
-    if (customCodeLoading || artifactsLoading) {
+    if (isCompareViewRef.current || customCodeLoading || artifactsLoading) {
       return;
     }
     setCurrentParameters(parameters ?? {});
@@ -479,7 +479,6 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (savedCompareDraft) {
         compareDraftSnapshotRef.current = null;
         skipNextServerWorkflowSyncRef.current = true;
-        bumpViewModeEpoch();
         flushSync(() => {
           setWorkflow(savedCompareDraft.workflow);
           if (savedCompareDraft.parameters) {
@@ -519,7 +518,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     }
     return true;
-  }, [bumpViewModeEpoch, isMonitoringView, toggleMonitoringView, isDraftMode, customCodeRefetch, artifactsRefetch]);
+  }, [isMonitoringView, toggleMonitoringView, isDraftMode, customCodeRefetch, artifactsRefetch]);
 
   const onRun = useCallback(
     (runId: string | undefined) => {
@@ -966,17 +965,46 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
     if (isCodeView) {
       try {
-        const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
+        const rawCode = codeEditorRef.current?.getValue() ?? '';
+        const codeToConvert = JSON.parse(rawCode);
+        if (
+          !codeToConvert ||
+          typeof codeToConvert !== 'object' ||
+          !codeToConvert.definition ||
+          typeof codeToConvert.definition !== 'object' ||
+          Array.isArray(codeToConvert.definition)
+        ) {
+          alert('Error converting code to workflow: workflow JSON must contain a valid "definition" object.');
+          return;
+        }
+        if (codeEditorRef.current?.hasChanges() && !isEqual(codeToConvert, { definition: workflow?.definition, kind: workflow?.kind })) {
+          try {
+            await validateWorkflowStandard(
+              siteResourceId,
+              workflowName,
+              codeToConvert,
+              undefined,
+              undefined,
+              undefined,
+              standardManagement
+            );
+          } catch (validationError: any) {
+            if (validationError?.status !== 404) {
+              throw validationError;
+            }
+          }
+          if (viewModeEpochRef.current !== startEpoch || (codeEditorRef.current?.getValue() ?? '') !== rawCode) {
+            return;
+          }
+        }
         setWorkflow((prevState) => ({
           ...prevState,
           definition: codeToConvert.definition,
-          kind: codeToConvert.kind,
+          kind: codeToConvert.kind ?? prevState?.kind,
         }));
       } catch (error: any) {
-        if (error.status !== 404) {
-          alert(`Error converting code to workflow ${error}`);
-          return;
-        }
+        alert(`Error converting code to workflow ${error}`);
+        return;
       }
     }
 
@@ -1012,7 +1040,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [isMonitoringView, runInstanceData, prodWorkflow]);
 
   useEffect(() => {
-    if (isMonitoringView || customCodeLoading || artifactsLoading || !prodWorkflow) {
+    if (isMonitoringView || isCompareViewRef.current || customCodeLoading || artifactsLoading || !prodWorkflow) {
       return;
     }
     if (skipNextServerWorkflowSyncRef.current) {

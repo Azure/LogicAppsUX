@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   loadArtifacts: vi.fn<() => Promise<ArtifactResource>>(),
   loadCustomCode: vi.fn<() => Promise<CustomCodeData>>(),
   serializeBJSWorkflow: vi.fn<() => Promise<DesignerWorkflow>>(),
+  validateWorkflowStandard: vi.fn<() => Promise<void>>(),
   queryClient: undefined as QueryClient | undefined,
   commandBar: undefined as CommandBarProps | undefined,
   copilot: undefined as CopilotProps | undefined,
@@ -36,20 +37,26 @@ const mocks = vi.hoisted(() => ({
   isCompareView: false,
   codeViewInitialWorkflow: undefined as { definition: any; kind?: string } | undefined,
   codeViewMounted: false,
+  codeEditorValue: undefined as string | undefined,
+  codeEditorHasChanges: false,
   writeConnection: undefined as ((connectionAndSetting: any) => Promise<void>) | undefined,
   designerStoreState: { workflow: { isDirty: false }, compare: { isCompareView: false }, operations: { operationMetadata: {} } } as any,
 }));
 
 vi.mock('../Services/WorkflowAndArtifacts', async () => {
   const { useQuery } = await import('@tanstack/react-query');
+  const appSettingsResult = { data: { properties: {} }, isLoading: false };
+  const workflowAppResult = { data: { location: 'West US', properties: {}, identity: { principalId: 'app-id' } }, isLoading: false };
+  const tenantIdResult = { data: 'tenant' };
+  const objectIdResult = { data: 'object' };
   return {
     useAllCustomCodeFilesWithMetadata: (appId?: string, workflowName?: string) =>
       useQuery(['customCode', appId, workflowName], mocks.loadCustomCode),
     useWorkflowAndArtifactsStandard: (workflowId: string) => useQuery(['artifacts', workflowId], mocks.loadArtifacts),
-    useAppSettings: () => ({ data: { properties: {} }, isLoading: false }),
-    useWorkflowApp: () => ({ data: { location: 'West US', properties: {}, identity: { principalId: 'app-id' } }, isLoading: false }),
-    useCurrentTenantId: () => ({ data: 'tenant' }),
-    useCurrentObjectId: () => ({ data: 'object' }),
+    useAppSettings: () => appSettingsResult,
+    useWorkflowApp: () => workflowAppResult,
+    useCurrentTenantId: () => tenantIdResult,
+    useCurrentObjectId: () => objectIdResult,
     saveWorkflowStandard: vi.fn(),
     deployArtifacts: vi.fn(),
     getCustomCodeAppFiles: vi.fn(),
@@ -57,7 +64,7 @@ vi.mock('../Services/WorkflowAndArtifacts', async () => {
     createOrUpdateConnection: vi.fn(),
     listCallbackUrl: vi.fn(),
     fetchAgentUrl: vi.fn(),
-    validateWorkflowStandard: vi.fn(),
+    validateWorkflowStandard: (...args: any[]) => (mocks.validateWorkflowStandard as any)(...args),
     uploadFileToKnowledgeHub: vi.fn(),
   };
 });
@@ -132,7 +139,10 @@ vi.mock('../CodeViewV2', async () => {
         mocks.codeViewMounted = false;
       };
     }, [props.initialWorkflow]);
-    useImperativeHandle(ref, () => ({ getValue: () => JSON.stringify(props.initialWorkflow ?? {}), hasChanges: () => false }));
+    useImperativeHandle(ref, () => ({
+      getValue: () => mocks.codeEditorValue ?? JSON.stringify(props.initialWorkflow ?? {}),
+      hasChanges: () => mocks.codeEditorHasChanges,
+    }));
     return <div data-testid="code-view" />;
   });
   return { default: MockCodeView };
@@ -501,5 +511,95 @@ describe('laDesignerV2 compare view transitions and guards', () => {
 
     expect(mocks.isCompareView).toBe(false);
     expect(mocks.codeViewMounted).toBe(true);
+  });
+
+  it('completes Compare -> Monitoring -> Compare transition without aborting and preserves captured draft across artifact refreshes', async () => {
+    const editedDef = {
+      ...draftWorkflow.definition,
+      actions: { Compose: { type: 'Compose', inputs: 'unsaved-local-edit', runAfter: {} } },
+    };
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce(makeSerialized({ sql: connRef('sql', 'sql') }, editedDef));
+
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+    await enterCompare();
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('unsaved-local-edit');
+
+    // Refetch artifacts during Compare must not overwrite the captured unsaved draft definition
+    await act(async () => {
+      await mocks.queryClient?.invalidateQueries(['artifacts']);
+      await mocks.queryClient?.invalidateQueries(['customCode']);
+    });
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('unsaved-local-edit');
+
+    // Compare -> Monitoring -> Compare must succeed and retain the captured draft
+    await act(async () => {
+      mocks.commandBar?.showMonitoringView?.();
+    });
+    await waitFor(() => expect(mocks.commandBar?.isMonitoringView).toBe(true));
+
+    await act(async () => {
+      await mocks.commandBar?.showCompareView?.();
+    });
+    await waitFor(() => expect(mocks.isCompareView).toBe(true));
+    expect(mocks.commandBar?.isMonitoringView).toBe(false);
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('unsaved-local-edit');
+  });
+
+  it('validates Code -> Compare JSON and rejects invalid definitions or stale validation results', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    mocks.validateWorkflowStandard.mockResolvedValue(undefined);
+
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCodeView).toBeDefined());
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+
+    // Invalid workflow JSON ({}) must keep Code view open and not clear workflow.definition
+    mocks.codeEditorValue = '{}';
+    mocks.codeEditorHasChanges = true;
+    await act(async () => {
+      await mocks.commandBar?.showCompareView?.();
+    });
+    expect(mocks.isCompareView).toBe(false);
+    expect(mocks.codeViewMounted).toBe(true);
+    expect(alertSpy).toHaveBeenCalled();
+
+    // Stale async validation must be rejected when editor contents change before validation resolves
+    let resolveValidation!: () => void;
+    mocks.validateWorkflowStandard.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveValidation = resolve;
+        })
+    );
+    const validCodeA = JSON.stringify({
+      definition: { ...draftWorkflow.definition, actions: { Compose: { type: 'Compose', inputs: 'code-edit-a', runAfter: {} } } },
+      kind: 'Stateful',
+    });
+    const validCodeB = JSON.stringify({
+      definition: { ...draftWorkflow.definition, actions: { Compose: { type: 'Compose', inputs: 'newer-edit', runAfter: {} } } },
+      kind: 'Stateful',
+    });
+    mocks.codeEditorValue = validCodeA;
+    mocks.codeEditorHasChanges = true;
+
+    let comparePromise!: Promise<void>;
+    await act(async () => {
+      comparePromise = mocks.commandBar?.showCompareView?.() ?? Promise.resolve();
+    });
+    mocks.codeEditorValue = validCodeB;
+    await act(async () => {
+      resolveValidation();
+      await comparePromise;
+    });
+    expect(mocks.isCompareView).toBe(false);
+    expect(mocks.codeViewMounted).toBe(true);
+
+    mocks.codeEditorValue = undefined;
+    mocks.codeEditorHasChanges = false;
+    alertSpy.mockRestore();
   });
 });

@@ -51,4 +51,30 @@ describe('workflowParametersSlice initializeParameters validationErrors reconcil
 
     expect(next.validationErrors).toEqual({});
   });
+
+  it('preserves invalid Int errors when Compare serialization normalizes string values to numbers', () => {
+    const prevState: WorkflowParametersState = {
+      definitions: {
+        'uuid-1': { name: 'ratio', type: 'Int', value: '1.5', defaultValue: '2.5', isEditable: true },
+      },
+      validationErrors: {
+        'uuid-1': {
+          value: 'Enter a valid integer.',
+          defaultValue: 'Enter a valid integer.',
+        },
+      },
+      isDirty: true,
+      changeCount: 1,
+    };
+
+    const next = workflowParametersReducer(
+      prevState,
+      initializeParameters({
+        ratio: { name: 'ratio', type: 'Int', value: 1.5 as unknown as string, defaultValue: 2.5 as unknown as string, isEditable: true },
+      })
+    );
+
+    expect(next.validationErrors.ratio?.value).toBeTruthy();
+    expect(next.validationErrors.ratio?.defaultValue).toBeTruthy();
+  });
 });

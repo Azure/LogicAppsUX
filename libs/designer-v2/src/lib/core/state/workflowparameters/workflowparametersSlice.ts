@@ -83,6 +83,23 @@ export const validateParameter = (
   }
 };
 
+const normalizeParameterFieldValue = (val: unknown): string | undefined => {
+  if (val === undefined || val === null) {
+    return undefined;
+  }
+  if (typeof val === 'string') {
+    return val;
+  }
+  if (typeof val === 'object') {
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return String(val);
+    }
+  }
+  return String(val);
+};
+
 export const workflowParametersSlice = createSlice({
   name: 'workflowParameters',
   initialState,
@@ -111,19 +128,31 @@ export const workflowParametersSlice = createSlice({
         }
 
         const targetDef = nextDefinitions[targetId];
+        const normalizedTarget = {
+          name: targetDef.name,
+          type: targetDef.type,
+          value: normalizeParameterFieldValue(targetDef.value),
+          defaultValue: normalizeParameterFieldValue(targetDef.defaultValue),
+        };
         const carriedErrors: Record<string, string | undefined> = {};
 
         if (oldErrors.name) {
-          const nameError = validateParameter(targetId, targetDef, 'name', nextDefinitions);
+          const nameError = validateParameter(targetId, normalizedTarget, 'name', nextDefinitions);
           if (nameError) {
             carriedErrors.name = nameError;
           }
         }
-        if (oldErrors.value && oldDef && targetDef.value === oldDef.value && targetDef.type === oldDef.type) {
-          carriedErrors.value = oldErrors.value;
+        if (oldErrors.value) {
+          const valueError = validateParameter(targetId, normalizedTarget, 'value', nextDefinitions);
+          if (valueError) {
+            carriedErrors.value = valueError;
+          }
         }
-        if (oldErrors.defaultValue && oldDef && targetDef.defaultValue === oldDef.defaultValue && targetDef.type === oldDef.type) {
-          carriedErrors.defaultValue = oldErrors.defaultValue;
+        if (oldErrors.defaultValue) {
+          const defaultValueError = validateParameter(targetId, normalizedTarget, 'defaultValue', nextDefinitions);
+          if (defaultValueError) {
+            carriedErrors.defaultValue = defaultValueError;
+          }
         }
 
         if (Object.keys(carriedErrors).length > 0) {
