@@ -10,7 +10,6 @@ import { normalizeFsPath } from './testUtils';
 import { operationDiagnostics as trace } from './operationDiagnostics';
 import { diagnosticState } from '../../../scripts/e2e-cli-diagnostics';
 import {
-  activateContextSubmenuCommandByKeyboard,
   boundedCdp,
   command as workbenchCommand,
   poll,
@@ -242,7 +241,7 @@ export async function folderCreateNewProject(
     await trace.run('explorer-context-menu-dispatch', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
     let submenu = await poll(
       () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-      (value) => (value.menuCount > 1 && value.commandPoint !== null) || value.submenuPoint !== null,
+      (value) => (value.menuCount === 2 && value.commandPoint !== null) || (value.menuCount === 1 && value.submenuPoint !== null),
       Math.min(deadline, Date.now() + 10000)
     );
     await options.checkpoint('menu-open');
@@ -251,21 +250,19 @@ export async function folderCreateNewProject(
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...submenu.submenuPoint });
       submenu = await poll(
         () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-        (value) => value.menuCount > 1,
+        (value) => value.menuCount === 2 && value.commandPoint !== null,
         Math.min(deadline, Date.now() + 10000)
       );
     }
-    if (submenu.commandPoint) {
-      await clickPoint(cdp, submenu.commandPoint);
-      await poll(
-        () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-        (value) => value.menuCount === 0,
-        deadline,
-        { operation: 'context-submenu-pointer-closed', parentOperation: menuSpan.id }
-      );
-    } else {
-      await activateContextSubmenuCommandByKeyboard(cdp, commandLabel, deadline);
-    }
+    assert.equal(submenu.menuCount, 2, 'Create Project must own exactly one parent menu and one child menu');
+    assert.ok(submenu.commandPoint, 'Exact child-menu command must be visible, enabled, and hit-testable');
+    await clickPoint(cdp, submenu.commandPoint);
+    await poll(
+      () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+      (value) => value.menuCount === 0,
+      deadline,
+      { operation: 'context-submenu-pointer-closed', parentOperation: menuSpan.id }
+    );
     await options.checkpoint('menu-invoked');
     menuSpan.end();
   } catch (error) {

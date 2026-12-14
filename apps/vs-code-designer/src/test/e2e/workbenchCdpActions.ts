@@ -449,6 +449,7 @@ export interface ContextSubmenuState {
   }>;
   submenuPoint: Point | null;
   commandPoint: Point | null;
+  activeElement: { tag: string; role: string | null; className: string } | null;
   quickInputVisible: boolean;
 }
 
@@ -464,7 +465,8 @@ export function readContextMenuState(cdp: CdpEvaluator, label: string): Promise<
     undefined,
     `(() => { ${workbenchVisibleScript}
         const menus=Array.from(document.querySelectorAll('.context-view .monaco-menu')).filter(visible);
-        const candidates=menus.flatMap(menu => Array.from(menu.querySelectorAll('.action-menu-item')))
+          const candidates=menus.flatMap(menu =>
+            Array.from(menu.querySelectorAll('.action-menu-item')).filter(element => element.closest('.monaco-menu')===menu))
           .filter(visible)
           .map(e => {
             const actionLabel=e.querySelector('.action-label');
@@ -503,7 +505,10 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
     `(() => { ${workbenchVisibleScript}
       const menus=Array.from(document.querySelectorAll('.context-view .monaco-menu')).filter(visible);
       const candidates=menus.flatMap((menu,menuIndex) =>
-        Array.from(menu.querySelectorAll('.action-menu-item')).filter(visible).map(element => {
+        Array.from(menu.querySelectorAll('.action-menu-item'))
+          .filter(element => element.closest('.monaco-menu')===menu)
+          .filter(visible)
+          .map(element => {
           const owner=element.closest('.action-item') || element;
           const rect=owner.getBoundingClientRect();
           const actionLabel=element.querySelector('.action-label');
@@ -528,13 +533,15 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
           entry.labels.some(value => menuLabel(value)===menuLabel(label.replace(/…/g,'...'))) && entry.enabled && entry.point);
         return matches.length===1 ? matches[0].point : null;
       };
+      const active=document.activeElement;
       return {
         menuCount:menus.length,
         candidates:candidates.map(entry => ({
           menuIndex:entry.menuIndex,text:entry.text,enabled:entry.enabled,hitTestable:!!entry.point,bounds:entry.bounds
         })),
-        submenuPoint:exactPoint(${JSON.stringify(submenuLabel)}),
-        commandPoint:menus.length > 1 ? exactPoint(${JSON.stringify(commandLabel)},menus.length-1) : null,
+        submenuPoint:menus.length >= 1 ? exactPoint(${JSON.stringify(submenuLabel)},0) : null,
+        commandPoint:menus.length === 2 ? exactPoint(${JSON.stringify(commandLabel)},1) : null,
+        activeElement:active ? {tag:active.tagName,role:active.getAttribute('role'),className:active.className} : null,
         quickInputVisible:Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible),
       };
     })()`
