@@ -23,6 +23,8 @@ import {
   type WorkbenchState,
 } from './workspaceMultiRootWorkbench';
 
+export const multiRootProjectWizardText = ['Create project', 'Projects to include', 'Logic App', 'Custom Code', 'Data Map'];
+
 export function shouldRetryProjectWizardOpen(error: unknown, state: WorkbenchState): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return (
@@ -49,14 +51,7 @@ export async function addWorkspaceMultiRootProjects(
       checkpoint: (stage) => checkpoint(name, stage),
     });
     const connectWizard = (connectionDeadline: number) =>
-      activeWebview(
-        workbench,
-        'Add new project',
-        ['Choose projects', 'Logic App', 'Custom Code', 'Data Map'],
-        connectionDeadline,
-        undefined,
-        assertProjectSetupForm
-      );
+      activeWebview(workbench, 'Add new project', multiRootProjectWizardText, connectionDeadline, undefined, assertProjectSetupForm);
     let wizardConnection: Awaited<ReturnType<typeof connectWizard>>;
     try {
       wizardConnection = await connectWizard(Math.min(phase, Date.now() + 15000));
