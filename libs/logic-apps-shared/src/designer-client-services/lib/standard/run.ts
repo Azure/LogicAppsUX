@@ -13,6 +13,7 @@ import {
   parseErrorMessage,
 } from '../../../utils/src';
 import { hybridApiVersion, isHybridLogicApp } from './hybrid';
+import { createHttpRequestError } from '../helpers';
 import { LogEntryLevel } from '../logging/logEntry';
 import { LoggerService } from '../logger';
 import { isStandardManagementError, StandardManagementError, type StandardManagementHttpClient } from './management';
@@ -156,7 +157,7 @@ export class StandardRunService implements IRunService {
       if (isStandardManagementError(e)) {
         throw e;
       }
-      throw new Error(e.message);
+      throw createHttpRequestError(e);
     }
   }
 

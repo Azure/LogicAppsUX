@@ -7,6 +7,7 @@ import {
   useConditionOutputs,
   parseFailedRepetitions,
   runsQueriesKeys,
+  useRunsByIds,
 } from '../runs';
 import { RunService, InitRunService } from '@microsoft/logic-apps-shared';
 import constants from '../../../common/constants';
@@ -471,6 +472,56 @@ describe('runs queries', () => {
     test('should handle empty repetitions array', () => {
       const result = parseFailedRepetitions([], 'testScope');
       expect(result).toEqual([]);
+    });
+  });
+
+  describe('useRunsByIds', () => {
+    const runId = '08584222487129015244CU91';
+
+    test('returns found runs', async () => {
+      const run = { id: `/workflows/wf/runs/${runId}`, name: runId, properties: {} };
+      mockRunService.getRun = vi.fn().mockResolvedValue(run);
+
+      const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
+
+      await waitFor(() => expect(result.current.data).toEqual([run]));
+      expect(result.current.error).toBeUndefined();
+    });
+
+    test('treats a 404 as not found without retrying or reporting an error', async () => {
+      mockRunService.getRun = vi.fn().mockRejectedValue(Object.assign(new Error('Not found'), { status: 404 }));
+
+      const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.data).toEqual([]);
+      expect(result.current.error).toBeUndefined();
+      expect(mockRunService.getRun).toHaveBeenCalledTimes(1);
+    });
+
+    test('treats a run error response with a not-found code as not found', async () => {
+      mockRunService.getRun = vi.fn().mockResolvedValue({ error: { code: 'WorkflowRunNotFound', message: 'Not found' } });
+
+      const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.error).toBeUndefined();
+    });
+
+    test('reports lookup failures other than not found', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const authError = Object.assign(new Error('Forbidden'), { status: 403 });
+        mockRunService.getRun = vi.fn().mockRejectedValue(authError);
+
+        const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
+
+        await vi.advanceTimersByTimeAsync(30000);
+        await waitFor(() => expect(result.current.error).toBe(authError));
+        expect(result.current.data).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

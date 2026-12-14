@@ -163,6 +163,9 @@ export const RunHistoryPanel = () => {
       .filter((id) => runIdRegex.test(id));
   }, [filters]);
   const runsByIdsQuery = useRunsByIds(runIdFilterIds);
+  const isRunIdLookup = runIdFilterIds.length > 0;
+  const isFetchingRunList = isRunIdLookup ? runsByIdsQuery.isFetching : runsQuery.isFetching;
+  const runIdLookupError = isRunIdLookup ? runsByIdsQuery.error : undefined;
 
   const selectedRunInstance = useRunInstance();
   const runQuery = useRun(selectedRunInstance?.id);
@@ -273,6 +276,12 @@ export const RunHistoryPanel = () => {
     defaultMessage: 'Failed to load runs',
     description: 'Error message title when runs fail to load',
     id: 'bPyWVY',
+  });
+
+  const runLookupErrorMessageTitle = intl.formatMessage({
+    defaultMessage: 'Failed to look up run',
+    description: 'Error message title when searching for a run by its ID fails for a reason other than the run not existing',
+    id: 'O4tnG4',
   });
 
   const runErrorMessageTitle = intl.formatMessage({
@@ -1106,7 +1115,15 @@ export const RunHistoryPanel = () => {
       <DrawerBody>
         {inRunList ? (
           <div style={{ margin: '4px -16px' }}>
-            {!runsQuery.isFetching && filteredRuns?.length === 0 ? (
+            {runIdLookupError ? (
+              <MessageBar intent={'error'} layout={'multiline'}>
+                <MessageBarBody>
+                  <MessageBarTitle>{runLookupErrorMessageTitle}</MessageBarTitle>
+                  {parseErrorMessage(runIdLookupError)}
+                </MessageBarBody>
+              </MessageBar>
+            ) : null}
+            {!isFetchingRunList && !runIdLookupError && filteredRuns?.length === 0 ? (
               <Text className={styles.noRunsText} align={'center'}>
                 {noRunsText}
               </Text>
@@ -1149,7 +1166,11 @@ export const RunHistoryPanel = () => {
                 )}
               </>
             )}
-            {(runsQuery.isLoading || runsQuery.isFetchingNextPage) && <Spinner style={{ padding: '16px' }} />}
+            {(isRunIdLookup
+              ? runsByIdsQuery.isFetching && filteredRuns.length === 0
+              : runsQuery.isLoading || runsQuery.isFetchingNextPage) && (
+              <Spinner data-testid="run-list-spinner" style={{ padding: '16px' }} />
+            )}
           </div>
         ) : runQuery.error ? (
           <MessageBar intent={'error'} layout={'multiline'}>
