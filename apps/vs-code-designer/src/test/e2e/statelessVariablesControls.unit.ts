@@ -803,6 +803,15 @@ function testNativeWiring(): void {
       (native.match(/deadlineMs: deadline/g) ?? []).length >= 4,
       'Stateless stage screenshots must stay inside the existing positive lifecycle deadline'
     );
+    const initializedVariablesNormalization =
+      "normalizeDesignerCanvasViewport(\n      cdp,\n      context,\n      'Stateless initialized variables evidence',\n      [request.nodeId, initialize.nodeId],\n      deadline\n    )";
+    assert.ok(
+      native.includes(initializedVariablesNormalization) &&
+        native.indexOf('await designer.closePanel();') < native.indexOf(initializedVariablesNormalization) &&
+        native.indexOf(initializedVariablesNormalization) <
+          native.indexOf("captureLifecycleScreenshot('stateless-variables-initialize-two-variables'"),
+      'Initialized-variable evidence must normalize both authored nodes after the animated panel closes'
+    );
     assert.ok(
       native.includes(
         "normalizeDesignerCanvasViewport(cdp, context, 'Stateless complete persisted workflow evidence', savedNodeIds, deadline)"

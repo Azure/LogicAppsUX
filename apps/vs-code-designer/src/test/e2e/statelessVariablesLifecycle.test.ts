@@ -423,6 +423,13 @@ async function authorVariablesThroughDesigner(
     await configureVariable(designer, cdp, context, 1, 'v2', 'String', 'foo', deadline);
     logStatelessStage('initialize-configured', 'Both variable rows reached their exact semantic values', deadline, signal);
     await designer.closePanel();
+    await helpers.normalizeDesignerCanvasViewport(
+      cdp,
+      context,
+      'Stateless initialized variables evidence',
+      [request.nodeId, initialize.nodeId],
+      deadline
+    );
     await helpers.captureLifecycleScreenshot('stateless-variables-initialize-two-variables', {
       expectation: { kind: 'designerCanvas', label: entry.label, requiredNodeIds: [initialize.nodeId] },
       semanticCdp: cdp,
