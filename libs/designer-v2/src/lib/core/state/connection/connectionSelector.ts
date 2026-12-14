@@ -102,10 +102,27 @@ export const useConnectorByNodeId = (nodeId: string): Connector | undefined => {
 
 const useEffectiveConnectionRefs = (nodeId: string): ConnectionReferences => {
   const connectionReferences = useConnectionRefs();
-  const baselineConnectionReferences = useSelector((state: RootState) =>
-    isNodeRemovedInCompare(state.compare, nodeId) ? state.compare?.baselineWorkflow?.connectionReferences : undefined
-  );
-  return baselineConnectionReferences ?? connectionReferences;
+  const isRemoved = useSelector((state: RootState) => isNodeRemovedInCompare(state.compare, nodeId));
+  const compareConnectionDiff = useSelector((state: RootState) => state.compare?.connectionReferences);
+  const rawBaselineRefs = useSelector((state: RootState) => state.compare?.baselineWorkflow?.connectionReferences);
+
+  return useMemo(() => {
+    if (!isRemoved) {
+      return connectionReferences;
+    }
+    if (compareConnectionDiff) {
+      const beforeRefs: ConnectionReferences = {};
+      for (const [key, entry] of Object.entries(compareConnectionDiff)) {
+        if (entry?.before) {
+          beforeRefs[key] = entry.before;
+        }
+      }
+      if (Object.keys(beforeRefs).length > 0) {
+        return beforeRefs;
+      }
+    }
+    return rawBaselineRefs ?? connectionReferences;
+  }, [compareConnectionDiff, connectionReferences, isRemoved, rawBaselineRefs]);
 };
 
 export const useNodeConnectionId = (nodeId: string): string => {

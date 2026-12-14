@@ -179,5 +179,38 @@ describe('compareSelectors', () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
     expect(renderHook(() => useNodeConnectionId('Removed_Sql'), { wrapper }).result.current).toBe('/connections/prod-sql');
     expect(renderHook(() => useNodeConnectionId('Live_Sql'), { wrapper }).result.current).toBe('/connections/draft-sql');
+
+    // Consumption baseline without baselineWorkflow.connectionReferences reads normalized nonWorkflowDiff.connectionReferences before entries
+    store.dispatch(
+      setCompareState({
+        isCompareView: true,
+        baselineWorkflow: { definition: { $schema: '', contentVersion: '1.0.0.0', triggers: {}, actions: {} } },
+        diff: {
+          nodes: {
+            Removed_Sql: { nodeId: 'Removed_Sql', status: 'removed', before: { type: 'ApiConnection' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 1, unchanged: 0, edgeChanges: 0 },
+        },
+        nonWorkflowDiff: {
+          notes: {},
+          workflowParameters: {},
+          connectionReferences: {
+            sql: {
+              referenceKey: 'sql',
+              status: 'modified',
+              before: { api: { id: '/apis/sql' }, connection: { id: '/connections/consumption-prod-sql' }, connectionName: 'prod-sql' },
+              after: { api: { id: '/apis/sql' }, connection: { id: '/connections/draft-sql' }, connectionName: 'draft-sql' },
+            },
+          },
+          counts: {
+            notes: { added: 0, modified: 0, removed: 0, unchanged: 0 },
+            workflowParameters: { added: 0, modified: 0, removed: 0, unchanged: 0 },
+            connectionReferences: { added: 0, modified: 1, removed: 0, unchanged: 0 },
+          },
+        },
+      })
+    );
+    expect(renderHook(() => useNodeConnectionId('Removed_Sql'), { wrapper }).result.current).toBe('/connections/consumption-prod-sql');
   });
 });
