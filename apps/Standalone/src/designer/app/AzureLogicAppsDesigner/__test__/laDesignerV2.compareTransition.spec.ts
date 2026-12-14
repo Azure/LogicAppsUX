@@ -99,4 +99,67 @@ describe('laDesignerV2 compare view transition serialization guards', () => {
     await expect(first).rejects.toThrow('serialization boom');
     expect(inFlightRef.current).toBe(false);
   });
+
+  it('rejects transitions when workflow parameters contain empty or duplicate names', async () => {
+    const serialize = vi.fn(async () => fixture);
+    const inFlightRef = { current: false };
+
+    const emptyParamState = {
+      ...mockState(),
+      workflowParameters: {
+        definitions: {
+          p1: { name: '  ', type: 'String', value: 'a' },
+        },
+      },
+    } as unknown as DesignerRootState;
+    expect(
+      await serializeFreshDraftWorkflow({
+        getState: () => emptyParamState,
+        isReady: () => true,
+        getLoadGeneration: () => 1,
+        serialize,
+        inFlightRef,
+      })
+    ).toBeNull();
+
+    const duplicateParamState = {
+      ...mockState(),
+      workflowParameters: {
+        definitions: {
+          p1: { name: 'Env', type: 'String', value: 'dev' },
+          p2: { name: 'env', type: 'String', value: 'prod' },
+        },
+      },
+    } as unknown as DesignerRootState;
+    expect(
+      await serializeFreshDraftWorkflow({
+        getState: () => duplicateParamState,
+        isReady: () => true,
+        getLoadGeneration: () => 1,
+        serialize,
+        inFlightRef,
+      })
+    ).toBeNull();
+    expect(serialize).not.toHaveBeenCalled();
+
+    const uniqueParamState = {
+      ...mockState(),
+      workflowParameters: {
+        definitions: {
+          p1: { name: 'Env', type: 'String', value: 'dev' },
+          p2: { name: 'Region', type: 'String', value: 'westus' },
+        },
+      },
+    } as unknown as DesignerRootState;
+    expect(
+      await serializeFreshDraftWorkflow({
+        getState: () => uniqueParamState,
+        isReady: () => true,
+        getLoadGeneration: () => 1,
+        serialize,
+        inFlightRef,
+      })
+    ).toEqual(fixture);
+    expect(serialize).toHaveBeenCalledTimes(1);
+  });
 });

@@ -14,6 +14,22 @@ const DRAFT_RELEVANT_SLICE_KEYS = [
 export const hasDraftStateChanged = (snapshot: DesignerRootState, latestState: DesignerRootState): boolean =>
   DRAFT_RELEVANT_SLICE_KEYS.some((key) => snapshot[key] !== latestState[key]);
 
+export const hasInvalidWorkflowParameterNames = (state: DesignerRootState): boolean => {
+  const definitions = state.workflowParameters?.definitions;
+  if (!definitions) {
+    return false;
+  }
+  const seenNames = new Set<string>();
+  for (const param of Object.values(definitions)) {
+    const normalized = param?.name?.trim().toLowerCase() ?? '';
+    if (!normalized || seenNames.has(normalized)) {
+      return true;
+    }
+    seenNames.add(normalized);
+  }
+  return false;
+};
+
 export const serializeFreshDraftWorkflow = async ({
   getState,
   isReady,
@@ -31,7 +47,7 @@ export const serializeFreshDraftWorkflow = async ({
     return null;
   }
   const snapshot = getState();
-  if (!isReady(snapshot)) {
+  if (!isReady(snapshot) || hasInvalidWorkflowParameterNames(snapshot)) {
     return null;
   }
   const loadGen = getLoadGeneration();
@@ -42,6 +58,7 @@ export const serializeFreshDraftWorkflow = async ({
     if (
       getLoadGeneration() !== loadGen ||
       !isReady(latestState) ||
+      hasInvalidWorkflowParameterNames(latestState) ||
       hasDraftStateChanged(snapshot, latestState) ||
       !serialized?.definition
     ) {
