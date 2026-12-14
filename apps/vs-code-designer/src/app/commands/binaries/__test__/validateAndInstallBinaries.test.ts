@@ -228,7 +228,7 @@ describe('validateAndInstallBinaries', () => {
       'Error in dependencies validation and installation: "Node validation failed"...'
     );
     expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
-      expect.stringContaining('The Validation and Installation of Runtime Dependencies encountered an error.')
+      expect.stringContaining('[here](https://aka.ms/lastandard/onboarding#troubleshoot)')
     );
     expect(recordDependencyUpdateCheck).not.toHaveBeenCalled();
   });
