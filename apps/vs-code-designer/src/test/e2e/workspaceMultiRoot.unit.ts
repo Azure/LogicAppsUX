@@ -64,7 +64,7 @@ import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { workbenchPromptDomScript } from './workbenchPrompts';
 import { setScreenshotFileSystemForTests } from './screenshot';
 import { boundedCdp, type ContextSubmenuState } from './workbenchCdpActions';
-import { multiRootProjectWizardText, shouldRetryProjectWizardOpen } from './workspaceMultiRootProjectUi';
+import { multiRootProjectWizardText, resolveCreatedProjectPath, shouldRetryProjectWizardOpen } from './workspaceMultiRootProjectUi';
 
 test('multi-root debug setup reuses the approved existing group and exact per-root affirmative UI policy', async () => {
   const fixture = folderMenuFixture();
@@ -150,6 +150,11 @@ test('project wizard open retries only a timed-out absent tab while extension ac
     shouldRetryProjectWizardOpen(new Error('CDP connection deadline exceeded'), { ...state, activeTabs: ['Add new project'] }),
     false
   );
+});
+
+test('created project materialization is resolved under the exact clicked Explorer root', () => {
+  const clickedRoot = path.join('workspace', 'original-app');
+  assert.equal(resolveCreatedProjectPath(clickedRoot, 'multiroot-second'), path.join(clickedRoot, 'multiroot-second'));
 });
 
 test('multi-root debug setup preserves approved fixture admission failure without starting UI or substituting a fixture', async () => {
