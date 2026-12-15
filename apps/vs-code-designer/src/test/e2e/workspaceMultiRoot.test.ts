@@ -22,6 +22,7 @@ import {
   readQuickInputState,
   selectFolderDebugConfiguration,
   waitForActivatedMultiRootRuntime,
+  waitForMultiRootDebugStart,
   waitForProjectWizardClosed,
 } from './workspaceMultiRootWorkbench';
 import { normalizeFsPath } from './testUtils';
@@ -224,24 +225,15 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       );
       await command(workbench, 'Debug: Select and Start Debugging', phase);
       await selectFolderDebugConfiguration(workbench, { workspaceFilePath: workspace.wsFilePath, folder, name: config.name }, phase);
-      const debugState = await poll(
-        async () => {
-          await azureSetup.handle(workbench, folder, phase);
-          const events = debugEvents(options.eventsFile).filter(
-            (event) =>
-              event.kind === 'started' &&
-              typeof event.folder === 'string' &&
-              normalizePhysicalPath(event.folder) === normalizePhysicalPath(folder)
-          );
-          // A secondary UI observation never substitutes for the recorder's
-          // real start event or masks a recorder/read failure.
-          const quickInput = await readQuickInputState(workbench).catch(() => undefined);
-          return { ...quickInput, events, count: events.length };
-        },
-        (state) => state.events.length > 0,
-        phase,
-        { operation: 'subsequent-runtime-startup' }
-      );
+      const debugState = await waitForMultiRootDebugStart({
+        folder,
+        deadline: phase,
+        handlePrompt: () => azureSetup.handle(workbench, folder, phase),
+        readEvents: () => debugEvents(options.eventsFile),
+        // A secondary UI observation never substitutes for the recorder's
+        // real start event or masks a recorder/read failure.
+        readQuickInput: () => readQuickInputState(workbench).catch(() => undefined),
+      });
       const started = debugState.events;
       assert.equal(started.length, 1);
       assert.equal(started[0].boot, activation.boot, 'Debug evidence came from a replaced extension host');

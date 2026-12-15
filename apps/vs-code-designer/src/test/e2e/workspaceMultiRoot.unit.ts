@@ -52,6 +52,7 @@ import {
   type DebugEvent,
   readLogicAppRoots,
   waitForActivatedMultiRootRuntime,
+  waitForMultiRootDebugStart,
   waitForProjectWizardClosed,
   type WorkbenchState,
 } from './workspaceMultiRootWorkbench';
@@ -150,6 +151,71 @@ test('project wizard open retries only a timed-out absent tab while extension ac
     shouldRetryProjectWizardOpen(new Error('CDP connection deadline exceeded'), { ...state, activeTabs: ['Add new project'] }),
     false
   );
+});
+
+test('sanitized 16319235 replay identifies prompt completion without debug continuation', async () => {
+  let now = 0;
+  let promptRead = 0;
+  const promptStates = [
+    { rows: 0, interactive: false, matched: false },
+    { rows: 0, interactive: false, matched: false },
+    { rows: 17, interactive: true, matched: true },
+    { rows: 0, interactive: false, matched: false },
+  ];
+  await assert.rejects(
+    waitForMultiRootDebugStart({
+      folder: path.resolve('root-one'),
+      deadline: 1000,
+      handlePrompt: async () => {
+        const state = promptStates[Math.min(promptRead++, promptStates.length - 1)];
+        return state.rows > 0 && state.interactive && state.matched;
+      },
+      readEvents: () => [],
+      readQuickInput: async () =>
+        ({
+          quickInputVisible: promptRead < promptStates.length,
+        }) as Awaited<ReturnType<typeof readQuickInputState>>,
+      now: () => now,
+      pause: async (ms) => {
+        now += ms;
+      },
+    }),
+    /promptHandled=true; quickInputVisible=false; recorderStarted=0/
+  );
+});
+
+test('debug continuation waits through delayed approved prompt rows and admits only the exact root recorder event', async () => {
+  let now = 0;
+  let reads = 0;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-debug-replay-'));
+  const folder = path.join(root, 'root-one');
+  const other = path.join(root, 'root-two');
+  fs.mkdirSync(folder);
+  fs.mkdirSync(other);
+  try {
+    const result = await waitForMultiRootDebugStart({
+      folder,
+      deadline: 1000,
+      handlePrompt: async () => reads++ >= 2,
+      readEvents: () =>
+        reads < 4
+          ? [{ kind: 'started', boot: 'current', folder: other }]
+          : [
+              { kind: 'started', boot: 'current', folder: other },
+              { kind: 'started', boot: 'current', folder },
+            ],
+      readQuickInput: async () => undefined,
+      now: () => now,
+      pause: async (ms) => {
+        now += ms;
+      },
+    });
+    assert.equal(result.promptHandled, true);
+    assert.equal(result.events.length, 1);
+    assert.equal(result.events[0].folder, folder);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('created project materialization is resolved under the exact clicked Explorer root', () => {

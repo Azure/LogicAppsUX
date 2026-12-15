@@ -511,6 +511,41 @@ export interface DebugEvent {
   error?: string;
 }
 
+export async function waitForMultiRootDebugStart(options: {
+  folder: string;
+  deadline: number;
+  handlePrompt: () => Promise<boolean>;
+  readEvents: () => DebugEvent[];
+  readQuickInput: () => Promise<Awaited<ReturnType<typeof readQuickInputState>> | undefined>;
+  now?: () => number;
+  pause?: (ms: number) => Promise<void>;
+}): Promise<{ events: DebugEvent[]; promptHandled: boolean; quickInput?: Awaited<ReturnType<typeof readQuickInputState>> }> {
+  const now = options.now ?? Date.now;
+  const pause = options.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let promptHandled = false;
+  let quickInput: Awaited<ReturnType<typeof readQuickInputState>> | undefined;
+  while (now() < options.deadline) {
+    promptHandled = (await options.handlePrompt()) || promptHandled;
+    const events = options
+      .readEvents()
+      .filter(
+        (event) =>
+          event.kind === 'started' &&
+          typeof event.folder === 'string' &&
+          normalizePhysicalPath(event.folder) === normalizePhysicalPath(options.folder)
+      );
+    quickInput = await options.readQuickInput();
+    if (events.length > 0) {
+      return { events, promptHandled, quickInput };
+    }
+    await pause(Math.min(200, Math.max(0, options.deadline - now())));
+  }
+  assert.fail(
+    `Multi-root debug did not continue after prompt handling. promptHandled=${promptHandled}; ` +
+      `quickInputVisible=${quickInput?.quickInputVisible ?? false}; recorderStarted=0`
+  );
+}
+
 export async function waitForActivatedMultiRootRuntime(
   readEvents: () => DebugEvent[],
   boot: string,
