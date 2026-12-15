@@ -999,5 +999,69 @@ describe('RunHistoryPanel', () => {
       expect(screen.getByText('Authorization failed')).toBeInTheDocument();
       expect(screen.queryByText('No runs found')).not.toBeInTheDocument();
     });
+
+    it('should refetch run ID lookup when refresh button is clicked during run ID lookup', () => {
+      const mockRunsByIdsRefetch = vi.fn();
+      (RunsQueries.useRunsByIds as Mock).mockImplementation((ids: string[]) => ({
+        data: [],
+        isFetching: false,
+        isError: ids.length > 0,
+        error: ids.length > 0 ? new Error('Transient error') : undefined,
+        refetch: mockRunsByIdsRefetch,
+      }));
+      renderPanel();
+
+      fireEvent.change(screen.getByPlaceholderText('Enter run ID'), { target: { value: validRunId } });
+      mockRefetch.mockClear();
+      mockRunRefetch.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+
+      expect(mockRunsByIdsRefetch).toHaveBeenCalledTimes(1);
+      expect(mockRunRefetch).toHaveBeenCalledTimes(1);
+      expect(mockRefetch).not.toHaveBeenCalled();
+    });
+
+    it('should disable refresh button while run ID lookup is fetching', () => {
+      (RunsQueries.useRunsByIds as Mock).mockImplementation((ids: string[]) => ({
+        data: [],
+        isFetching: ids.length > 0,
+        isError: false,
+        error: undefined,
+        refetch: vi.fn(),
+      }));
+      renderPanel();
+
+      expect(screen.getByRole('button', { name: 'Refresh' })).not.toBeDisabled();
+
+      fireEvent.change(screen.getByPlaceholderText('Enter run ID'), { target: { value: validRunId } });
+
+      expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+    });
+
+    it('should hide stale paginated runs error banner during an active run ID lookup', () => {
+      (RunsQueries.useRunsInfiniteQuery as Mock).mockReturnValue({
+        data: null,
+        error: new Error('Paginated list failed'),
+        isLoading: false,
+        isFetching: false,
+        isRefetching: false,
+        isFetchingNextPage: false,
+        hasNextPage: false,
+        refetch: mockRefetch,
+        fetchNextPage: vi.fn(),
+      });
+      renderPanel();
+
+      expect(screen.getByText('Failed to load runs')).toBeInTheDocument();
+
+      const searchBox = screen.getByPlaceholderText('Enter run ID');
+      fireEvent.change(searchBox, { target: { value: validRunId } });
+
+      expect(screen.queryByText('Failed to load runs')).not.toBeInTheDocument();
+
+      fireEvent.change(searchBox, { target: { value: '' } });
+
+      expect(screen.getByText('Failed to load runs')).toBeInTheDocument();
+    });
   });
 });

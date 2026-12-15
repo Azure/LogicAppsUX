@@ -777,12 +777,22 @@ export const RunHistoryPanel = () => {
     <Tooltip content={refreshAria} relationship="label">
       <Button
         appearance="subtle"
-        disabled={runsQuery.isFetching}
+        disabled={isFetchingRunList}
         onClick={() => {
-          runsQuery.refetch();
+          if (isRunIdLookup) {
+            runsByIdsQuery.refetch();
+          } else {
+            runsQuery.refetch();
+          }
           runQuery.refetch();
         }}
-        icon={(runsQuery.isRefetching && !runsQuery.isLoading) || isFetchingFilteredRun ? <Spinner size={'tiny'} /> : <RefreshIcon />}
+        icon={
+          (isRunIdLookup ? isFetchingFilteredRun : runsQuery.isRefetching && !runsQuery.isLoading) ? (
+            <Spinner size={'tiny'} />
+          ) : (
+            <RefreshIcon />
+          )
+        }
         aria-label={refreshAria}
       />
     </Tooltip>
@@ -1090,7 +1100,7 @@ export const RunHistoryPanel = () => {
                 </div>
               </div>
             )}
-            {runsQuery.error ? (
+            {!isRunIdLookup && runsQuery.error ? (
               <MessageBar intent={'error'} layout={'multiline'}>
                 <MessageBarBody>
                   <MessageBarTitle>{runsErrorMessageTitle}</MessageBarTitle>

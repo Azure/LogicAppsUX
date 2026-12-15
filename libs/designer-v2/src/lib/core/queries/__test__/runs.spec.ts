@@ -488,8 +488,10 @@ describe('runs queries', () => {
       expect(result.current.error).toBeUndefined();
     });
 
-    test('treats a 404 as not found without retrying or reporting an error', async () => {
-      mockRunService.getRun = vi.fn().mockRejectedValue(Object.assign(new Error('Not found'), { status: 404 }));
+    test('treats WorkflowRunNotFound as not found without retrying or reporting an error', async () => {
+      mockRunService.getRun = vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('Not found'), { status: 404, code: 'workflowrunnotfound' }));
 
       const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
 
@@ -499,13 +501,52 @@ describe('runs queries', () => {
       expect(mockRunService.getRun).toHaveBeenCalledTimes(1);
     });
 
-    test('treats a run error response with a not-found code as not found', async () => {
+    test('treats a run error response with WorkflowRunNotFound as not found', async () => {
       mockRunService.getRun = vi.fn().mockResolvedValue({ error: { code: 'WorkflowRunNotFound', message: 'Not found' } });
 
       const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
 
       await waitFor(() => expect(result.current.isError).toBe(true));
       expect(result.current.error).toBeUndefined();
+      expect(mockRunService.getRun).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['bare 404', Object.assign(new Error('Not found'), { status: 404 })],
+      ['WorkflowNotFound', Object.assign(new Error('Workflow not found'), { status: 404, code: 'WorkflowNotFound' })],
+      ['ResourceGroupNotFound', Object.assign(new Error('Resource group not found'), { status: 404, code: 'ResourceGroupNotFound' })],
+      ['ResourceNotFound', Object.assign(new Error('Resource not found'), { status: 404, code: 'ResourceNotFound' })],
+      ['SubscriptionNotFound', Object.assign(new Error('Subscription not found'), { status: 404, code: 'SubscriptionNotFound' })],
+    ])('surfaces %s as a lookup error instead of treating it as run not found', async (_label, err) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        mockRunService.getRun = vi.fn().mockRejectedValue(err);
+
+        const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
+
+        await vi.advanceTimersByTimeAsync(30000);
+        await waitFor(() => expect(result.current.error).toBe(err));
+        expect(result.current.data).toEqual([]);
+        expect(mockRunService.getRun).toHaveBeenCalledTimes(4);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('surfaces a non-run RunError not-found response as a lookup error', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        mockRunService.getRun = vi.fn().mockResolvedValue({ error: { code: 'WorkflowNotFound', message: 'Workflow not found' } });
+
+        const { result } = renderHook(() => useRunsByIds([runId]), { wrapper: createWrapper });
+
+        await vi.advanceTimersByTimeAsync(30000);
+        await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
+        expect((result.current.error as Error).message).toBe('Workflow not found');
+        expect(result.current.data).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     test('reports lookup failures other than not found', async () => {
