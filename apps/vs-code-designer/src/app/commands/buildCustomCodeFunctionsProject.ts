@@ -18,8 +18,7 @@ import { isPathEqual } from '../utils/fs';
  * @returns {Promise<boolean>} - A promise that resolves to true if a custom code functions project was built, otherwise false.
  */
 export async function tryBuildCustomCodeFunctionsProject(context: IActionContext, node?: vscode.Uri): Promise<boolean> {
-  const workspaceFolderPath = await getWorkspaceRoot(context);
-  const nodePath = node?.fsPath || workspaceFolderPath;
+  const nodePath = node?.fsPath ?? (await getWorkspaceRoot(context));
 
   if (isNullOrUndefined(nodePath)) {
     return false;

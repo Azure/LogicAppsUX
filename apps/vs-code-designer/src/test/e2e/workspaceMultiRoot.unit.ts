@@ -180,8 +180,38 @@ test('sanitized 16319235 replay identifies prompt completion without debug conti
         now += ms;
       },
     }),
-    /promptHandled=true; quickInputVisible=false; recorderStarted=0/
+    /promptHandled=true; quickInputVisible=false; recorderStarted=0; taskProcessStarted=0; taskProcessEnded=0/
   );
+});
+
+test('debug continuation reports an exact-root task process that starts without a debug session', async () => {
+  let now = 0;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-task-replay-'));
+  const folder = path.join(root, 'root-one');
+  const other = path.join(root, 'root-two');
+  fs.mkdirSync(folder);
+  fs.mkdirSync(other);
+  try {
+    await assert.rejects(
+      waitForMultiRootDebugStart({
+        folder,
+        deadline: 1000,
+        handlePrompt: async () => false,
+        readEvents: () => [
+          { kind: 'taskProcessStarted', boot: 'current', folder: other, name: 'func: host start', processId: 41 },
+          { kind: 'taskProcessStarted', boot: 'current', folder, name: 'func: host start', processId: 42 },
+        ],
+        readQuickInput: async () => undefined,
+        now: () => now,
+        pause: async (ms) => {
+          now += ms;
+        },
+      }),
+      /recorderStarted=0; taskProcessStarted=1; taskProcessEnded=0/
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('debug continuation waits through delayed approved prompt rows and admits only the exact root recorder event', async () => {
@@ -1373,6 +1403,7 @@ test('initial Explorer actions wait for same-boot product activation, not just r
         },
         extensions: { getExtension: () => ({ activate: () => activation }) },
         debug: { onDidStartDebugSession: () => ({}), onDidTerminateDebugSession: () => ({}) },
+        tasks: { onDidStartTaskProcess: () => ({}), onDidEndTaskProcess: () => ({}) },
       },
       'node:fs': { appendFileSync: (_file: string, line: string) => events.push(JSON.parse(line)) },
       'node:crypto': { randomUUID: () => 'current-boot' },
@@ -2584,7 +2615,15 @@ const debugPair = (folder: string, id: string): DebugEvent[] => [
   { kind: 'terminated', boot: 'reloaded', folder, id, name: 'Run logic app', type: 'coreclr' },
 ];
 test('every folder actually starts and terminates sequentially', () => {
-  assertSequentialDebug([...debugPair('one', '1'), ...debugPair('two', '2')], ['one', 'two']);
+  assertSequentialDebug(
+    [
+      { kind: 'taskProcessStarted', boot: 'reloaded', folder: 'one', name: 'func: host start', processId: 41 },
+      ...debugPair('one', '1'),
+      { kind: 'taskProcessEnded', boot: 'reloaded', folder: 'one', name: 'func: host start', processId: 41, exitCode: 0 },
+      ...debugPair('two', '2'),
+    ],
+    ['one', 'two']
+  );
   assertSequentialDebug(debugPair('d:\\unit\\app', 'windows'), ['D:\\Unit\\App'], 'win32');
   assert.throws(() => assertSequentialDebug(debugPair('/unit/app', 'linux'), ['/Unit/App'], 'linux'), /Wrong-folder/);
 });

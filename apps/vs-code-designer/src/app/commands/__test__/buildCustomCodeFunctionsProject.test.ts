@@ -89,6 +89,15 @@ describe('tryBuildCustomCodeFunctionsProject', () => {
     expect(context.telemetry.properties.lastStep).toBe('tryGetLogicAppCustomCodeFunctionsProjects');
   });
 
+  it('should not discover the workspace root when the selected project URI is supplied', async () => {
+    vi.spyOn(workspaceUtils, 'getWorkspaceRoot').mockRejectedValue(new Error('unused multi-root discovery'));
+    vi.spyOn(customCodeUtils, 'isCustomCodeFunctionsProject').mockResolvedValue(false);
+    vi.spyOn(customCodeUtils, 'tryGetLogicAppCustomCodeFunctionsProjects').mockResolvedValue([]);
+
+    await expect(tryBuildCustomCodeFunctionsProject(context, Uri.file(testWorkspaceFolder))).resolves.toBe(false);
+    expect(workspaceUtils.getWorkspaceRoot).not.toHaveBeenCalled();
+  });
+
   it('should build a custom code functions project successfully', async () => {
     const projectPath = path.join('test', 'project');
     const mockTask = { name: 'build', scope: { uri: { fsPath: projectPath } } };

@@ -500,13 +500,15 @@ export function readLogicAppRoots(workspaceFile: string, expected: string[]): st
 export interface DebugEvent {
   hostPid?: number;
   hostBirthSha256?: string;
-  kind: 'activation' | 'runtimeResolution' | 'started' | 'terminated';
+  kind: 'activation' | 'runtimeResolution' | 'started' | 'terminated' | 'taskProcessStarted' | 'taskProcessEnded';
   boot: string;
   roots?: string[];
   id?: string;
   name?: string;
   folder?: string;
   type?: string;
+  processId?: number;
+  exitCode?: number;
   resolution?: FuncRuntimeResolution;
   error?: string;
 }
@@ -526,23 +528,24 @@ export async function waitForMultiRootDebugStart(options: {
   let quickInput: Awaited<ReturnType<typeof readQuickInputState>> | undefined;
   while (now() < options.deadline) {
     promptHandled = (await options.handlePrompt()) || promptHandled;
-    const events = options
-      .readEvents()
-      .filter(
-        (event) =>
-          event.kind === 'started' &&
-          typeof event.folder === 'string' &&
-          normalizePhysicalPath(event.folder) === normalizePhysicalPath(options.folder)
-      );
+    const allEvents = options.readEvents();
+    const matchesFolder = (event: DebugEvent) =>
+      typeof event.folder === 'string' && normalizePhysicalPath(event.folder) === normalizePhysicalPath(options.folder);
+    const events = allEvents.filter((event) => event.kind === 'started' && matchesFolder(event));
     quickInput = await options.readQuickInput();
     if (events.length > 0) {
       return { events, promptHandled, quickInput };
     }
     await pause(Math.min(200, Math.max(0, options.deadline - now())));
   }
+  const rootEvents = options
+    .readEvents()
+    .filter((event) => typeof event.folder === 'string' && normalizePhysicalPath(event.folder) === normalizePhysicalPath(options.folder));
+  const count = (kind: DebugEvent['kind']) => rootEvents.filter((event) => event.kind === kind).length;
   assert.fail(
     `Multi-root debug did not continue after prompt handling. promptHandled=${promptHandled}; ` +
-      `quickInputVisible=${quickInput?.quickInputVisible ?? false}; recorderStarted=0`
+      `quickInputVisible=${quickInput?.quickInputVisible ?? false}; recorderStarted=${count('started')}; ` +
+      `taskProcessStarted=${count('taskProcessStarted')}; taskProcessEnded=${count('taskProcessEnded')}`
   );
 }
 
@@ -592,6 +595,9 @@ export function assertSequentialDebug(events: DebugEvent[], expectedRoots: strin
       if (debugBoot) {
         assert.equal(event.boot, debugBoot, 'Extension host replaced between sequential debug sessions');
       }
+      continue;
+    }
+    if (event.kind === 'taskProcessStarted' || event.kind === 'taskProcessEnded') {
       continue;
     }
     assert.ok(event.id && event.folder && event.name && event.type, 'Missing folder-qualified native debug evidence');

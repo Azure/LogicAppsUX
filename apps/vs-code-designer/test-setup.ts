@@ -8,7 +8,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 afterEach(() => cleanup());
 
 vi.mock('@microsoft/vscode-azext-azureutils', () => ({
-  // mock implementation or empty object
+  ResourceGroupListStep: class ResourceGroupListStep {},
 }));
 
 vi.mock('@microsoft/vscode-azext-azureauth', () => ({

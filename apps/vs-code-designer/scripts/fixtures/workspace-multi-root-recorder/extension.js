@@ -57,8 +57,21 @@ exports.activate = (context) => {
   );
   const record = (kind, session) =>
     append({ kind, id: session.id, name: session.name, folder: session.workspaceFolder?.uri.fsPath, type: session.type });
+  const recordTask = (kind, event) => {
+    const task = event.execution.task;
+    append({
+      kind,
+      name: task.name,
+      folder: task.scope?.uri?.fsPath,
+      type: task.definition?.type,
+      processId: event.processId,
+      exitCode: event.exitCode,
+    });
+  };
   context.subscriptions.push(
     vscode.debug.onDidStartDebugSession((session) => record('started', session)),
-    vscode.debug.onDidTerminateDebugSession((session) => record('terminated', session))
+    vscode.debug.onDidTerminateDebugSession((session) => record('terminated', session)),
+    vscode.tasks.onDidStartTaskProcess((event) => recordTask('taskProcessStarted', event)),
+    vscode.tasks.onDidEndTaskProcess((event) => recordTask('taskProcessEnded', event))
   );
 };
