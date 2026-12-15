@@ -502,6 +502,7 @@ export interface DebugEvent {
   hostBirthSha256?: string;
   kind: 'activation' | 'runtimeResolution' | 'started' | 'terminated' | 'taskProcessStarted' | 'taskProcessEnded';
   boot: string;
+  at?: number;
   roots?: string[];
   id?: string;
   name?: string;
@@ -513,12 +514,60 @@ export interface DebugEvent {
   error?: string;
 }
 
+export interface DebugContinuationState {
+  terminalVisible: boolean;
+  terminalTextLength: number;
+  hostStarted: boolean;
+  portUnavailable: boolean;
+  storageError: boolean;
+  bundleError: boolean;
+  workerError: boolean;
+  commandNotFound: boolean;
+  debugTimeoutNotification: boolean;
+  taskFailureNotification: boolean;
+  visibleNotificationCount: number;
+}
+
+export function readDebugContinuationState(cdp: CdpEvaluator): Promise<DebugContinuationState> {
+  return cdp.evaluate(
+    undefined,
+    `(() => { ${visibleScript}
+      const terminalText=Array.from(document.querySelectorAll('.xterm-rows, .xterm-accessibility-tree'))
+        .filter(visible).map(e=>e.textContent || '').join('\\n');
+      const notifications=Array.from(document.querySelectorAll(
+        '.notifications-toasts .notification-toast, .notifications-center .notification-list-item'
+      )).filter(visible).map(e=>e.textContent || '').join('\\n');
+      const compactText=(value)=>(value || '').replace(/\\s+/g,' ').trim();
+      const terminal=compactText(terminalText);
+      const notice=compactText(notifications);
+      return {
+        terminalVisible:terminal.length>0,
+        terminalTextLength:terminal.length,
+        hostStarted:/host started|host lock lease acquired|job host started/i.test(terminal),
+        portUnavailable:/address already in use|port .* is unavailable|only one usage of each socket address/i.test(terminal),
+        storageError:/azurewebjobsstorage|storage emulator|azurite|blob service|queue service/i.test(terminal) &&
+          /error|fail|unavailable|refused/i.test(terminal),
+        bundleError:/extension bundle|bundle download|bundle path/i.test(terminal) && /error|fail|unavailable/i.test(terminal),
+        workerError:/language worker|worker process|worker failed/i.test(terminal) && /error|fail|unable/i.test(terminal),
+        commandNotFound:/command not found|is not recognized as an internal or external command|no such file or directory/i.test(terminal),
+        debugTimeoutNotification:/failed to (detect running|start the) functions host/i.test(notice),
+        taskFailureNotification:/error exists after running prelaunchtask|view task output/i.test(notice),
+        visibleNotificationCount:Array.from(document.querySelectorAll(
+          '.notifications-toasts .notification-toast, .notifications-center .notification-list-item'
+        )).filter(visible).length,
+      };
+    })()`,
+    { timeoutMs: 1000 }
+  );
+}
+
 export async function waitForMultiRootDebugStart(options: {
   folder: string;
   deadline: number;
   handlePrompt: () => Promise<boolean>;
   readEvents: () => DebugEvent[];
   readQuickInput: () => Promise<Awaited<ReturnType<typeof readQuickInputState>> | undefined>;
+  readContinuation?: () => Promise<DebugContinuationState | undefined>;
   now?: () => number;
   pause?: (ms: number) => Promise<void>;
 }): Promise<{ events: DebugEvent[]; promptHandled: boolean; quickInput?: Awaited<ReturnType<typeof readQuickInputState>> }> {
@@ -542,10 +591,12 @@ export async function waitForMultiRootDebugStart(options: {
     .readEvents()
     .filter((event) => typeof event.folder === 'string' && normalizePhysicalPath(event.folder) === normalizePhysicalPath(options.folder));
   const count = (kind: DebugEvent['kind']) => rootEvents.filter((event) => event.kind === kind).length;
+  const continuation = await options.readContinuation?.();
   assert.fail(
     `Multi-root debug did not continue after prompt handling. promptHandled=${promptHandled}; ` +
       `quickInputVisible=${quickInput?.quickInputVisible ?? false}; recorderStarted=${count('started')}; ` +
-      `taskProcessStarted=${count('taskProcessStarted')}; taskProcessEnded=${count('taskProcessEnded')}`
+      `taskProcessStarted=${count('taskProcessStarted')}; taskProcessEnded=${count('taskProcessEnded')}; ` +
+      `continuation=${JSON.stringify(continuation)}`
   );
 }
 

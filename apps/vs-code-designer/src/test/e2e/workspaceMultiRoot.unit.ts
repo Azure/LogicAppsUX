@@ -45,6 +45,7 @@ import {
   assertMapper,
   assertSequentialDebug,
   folderCreateNewProject,
+  readDebugContinuationState,
   readQuickInputState,
   selectFolderDebugConfiguration,
   command as multiRootCommand,
@@ -180,7 +181,7 @@ test('sanitized 16319235 replay identifies prompt completion without debug conti
         now += ms;
       },
     }),
-    /promptHandled=true; quickInputVisible=false; recorderStarted=0; taskProcessStarted=0; taskProcessEnded=0/
+    /promptHandled=true; quickInputVisible=false; recorderStarted=0; taskProcessStarted=0; taskProcessEnded=0; continuation=undefined/
   );
 });
 
@@ -207,10 +208,35 @@ test('debug continuation reports an exact-root task process that starts without 
           now += ms;
         },
       }),
-      /recorderStarted=0; taskProcessStarted=1; taskProcessEnded=0/
+      /recorderStarted=0; taskProcessStarted=1; taskProcessEnded=0; continuation=undefined/
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('debug continuation diagnostics classify terminal and notification boundaries without publishing raw text', async () => {
+  const fixture = workbenchDomFixture(`
+    <div class="panel"><div class="xterm-rows">Azure Functions Core Tools Host started</div></div>
+    <div class="notifications-toasts">
+      <div class="notification-toast">Failed to detect running Functions host within 60 seconds. View task output.</div>
+    </div>`);
+  try {
+    assert.deepEqual(await readDebugContinuationState(fixture.cdp), {
+      terminalVisible: true,
+      terminalTextLength: 39,
+      hostStarted: true,
+      portUnavailable: false,
+      storageError: false,
+      bundleError: false,
+      workerError: false,
+      commandNotFound: false,
+      debugTimeoutNotification: true,
+      taskFailureNotification: true,
+      visibleNotificationCount: 1,
+    });
+  } finally {
+    fixture.dispose();
   }
 });
 

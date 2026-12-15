@@ -14,7 +14,7 @@ exports.activate = (context) => {
     throw new Error('Current multi-root invocation event path is required');
   }
   const boot = randomUUID();
-  const append = (event) => fs.appendFileSync(file, `${JSON.stringify({ ...event, boot })}\n`);
+  const append = (event) => fs.appendFileSync(file, `${JSON.stringify({ ...event, at: Date.now(), boot })}\n`);
   let hostBinding;
   try {
     hostBinding = require('../../e2e-cli-diagnostics').readDesignTimeHostBinding();

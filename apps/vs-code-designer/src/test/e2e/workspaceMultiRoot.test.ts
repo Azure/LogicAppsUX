@@ -17,6 +17,7 @@ import {
   debugEvents,
   folderCreateNewProject,
   poll,
+  readDebugContinuationState,
   readLogicAppRoots,
   readWorkbench,
   readQuickInputState,
@@ -225,15 +226,28 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       );
       await command(workbench, 'Debug: Select and Start Debugging', phase);
       await selectFolderDebugConfiguration(workbench, { workspaceFilePath: workspace.wsFilePath, folder, name: config.name }, phase);
-      const debugState = await waitForMultiRootDebugStart({
-        folder,
-        deadline: phase,
-        handlePrompt: () => azureSetup.handle(workbench, folder, phase),
-        readEvents: () => debugEvents(options.eventsFile),
-        // A secondary UI observation never substitutes for the recorder's
-        // real start event or masks a recorder/read failure.
-        readQuickInput: () => readQuickInputState(workbench).catch(() => undefined),
-      });
+      let debugState: Awaited<ReturnType<typeof waitForMultiRootDebugStart>>;
+      try {
+        debugState = await waitForMultiRootDebugStart({
+          folder,
+          deadline: phase,
+          handlePrompt: () => azureSetup.handle(workbench, folder, phase),
+          readEvents: () => debugEvents(options.eventsFile),
+          // Secondary UI observations never substitute for the recorder's
+          // real start event or mask a recorder/read failure.
+          readQuickInput: () => readQuickInputState(workbench).catch(() => undefined),
+          readContinuation: () => readDebugContinuationState(workbench).catch(() => undefined),
+        });
+      } catch (error) {
+        const label = `workspace-multi-root-debug-root-${String(rootIndex + 1).padStart(2, '0')}-failure`;
+        await captureCdpScreenshot(cdp, label, {
+          classification: 'diagnostic',
+          expectation: { kind: 'diagnostic', label, reason: 'Debug continuation did not emit an exact-root debug session' },
+          timeoutMs: 5000,
+          deadlineMs: Math.min(deadline, Date.now() + 5000),
+        }).catch(() => undefined);
+        throw error;
+      }
       const started = debugState.events;
       assert.equal(started.length, 1);
       assert.equal(started[0].boot, activation.boot, 'Debug evidence came from a replaced extension host');
