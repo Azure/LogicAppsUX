@@ -147,10 +147,11 @@ export class RunNotFoundError extends Error {
   }
 }
 
-const isNotFoundError = (error: any): boolean => {
-  const status = error?.status ?? error?.httpStatusCode ?? error?.response?.status;
-  const code = error?.error?.code ?? error?.code;
-  return status === 404 || (typeof code === 'string' && /notfound/i.test(code));
+const RUN_NOT_FOUND_CODES = new Set(['workflowrunnotfound']);
+
+const isRunNotFoundError = (error: any): boolean => {
+  const code = error?.error?.code ?? error?.response?.data?.error?.code ?? error?.code;
+  return typeof code === 'string' && RUN_NOT_FOUND_CODES.has(code.toLowerCase());
 };
 
 export const useRunsByIds = (runIds: string[]) => {
@@ -163,10 +164,10 @@ export const useRunsByIds = (runIds: string[]) => {
         try {
           fetchedRun = await RunService().getRun(runId);
         } catch (error) {
-          throw isNotFoundError(error) ? new RunNotFoundError(runId) : error;
+          throw isRunNotFoundError(error) ? new RunNotFoundError(runId) : error;
         }
         if (isRunError(fetchedRun)) {
-          throw isNotFoundError(fetchedRun) ? new RunNotFoundError(runId) : new Error(fetchedRun.error.message);
+          throw isRunNotFoundError(fetchedRun) ? new RunNotFoundError(runId) : new Error(fetchedRun.error.message);
         }
         queryClient.setQueryData([runsQueriesKeys.allRuns], (old: Record<string, Run> | undefined) => ({
           ...old,
