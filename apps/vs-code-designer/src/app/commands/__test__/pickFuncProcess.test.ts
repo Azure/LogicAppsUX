@@ -485,6 +485,50 @@ describe('pickFuncProcessInternal', () => {
     expect(listeners.size).toBe(0);
   });
 
+  it('starts only the selected workspace Func task after connector refresh completes', async () => {
+    const otherFolder = { uri: { fsPath: 'D:\\workspace\\OtherLogicApp' }, name: 'OtherLogicApp', index: 0 } as vscode.WorkspaceFolder;
+    const selectedFolder = {
+      uri: { fsPath: 'D:\\workspace\\SelectedLogicApp' },
+      name: 'SelectedLogicApp',
+      index: 1,
+    } as vscode.WorkspaceFolder;
+    const otherTask = { ...funcTask, scope: otherFolder } as vscode.Task;
+    const selectedTask = { ...funcTask, scope: selectedFolder } as vscode.Task;
+    vi.mocked(getProjFiles).mockResolvedValue([]);
+    vi.mocked(hasCodefulWorkflowSetting).mockResolvedValue(false);
+    vi.mocked(vscode.tasks.fetchTasks).mockResolvedValue([otherTask, selectedTask]);
+    vi.mocked(scopeMatchesWorkspace).mockImplementation((scope, folder) => scope?.uri.fsPath === folder.uri.fsPath);
+    let releaseConnectionRefresh!: () => void;
+    vi.mocked(refreshConnectionKeys).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseConnectionRefresh = resolve;
+        })
+    );
+    vi.mocked(executeIfNotActive).mockImplementation(async (task) => {
+      expect(task).toBe(selectedTask);
+      throw new Error('selected Func task reached');
+    });
+
+    const result = pickFuncProcessModule.pickFuncProcessInternal(
+      context,
+      { type: 'coreclr', preLaunchTask: funcTask.name, noDebug: true },
+      selectedFolder,
+      selectedFolder.uri.fsPath
+    );
+    await vi.waitFor(() => expect(refreshConnectionKeys).toHaveBeenCalledOnce());
+
+    expect(preDebugValidate).not.toHaveBeenCalled();
+    expect(vscode.tasks.fetchTasks).not.toHaveBeenCalled();
+
+    releaseConnectionRefresh();
+
+    await expect(result).rejects.toThrow('selected Func task reached');
+    expect(preDebugValidate).toHaveBeenCalledWith(context, selectedFolder.uri.fsPath);
+    expect(scopeMatchesWorkspace).toHaveBeenCalledWith(otherFolder, selectedFolder);
+    expect(scopeMatchesWorkspace).toHaveBeenCalledWith(selectedFolder, selectedFolder);
+  });
+
   it.each([
     { projectType: ProjectType.logicApp, hasFuncBinaries: true },
     { projectType: ProjectType.logicApp, hasFuncBinaries: false },
