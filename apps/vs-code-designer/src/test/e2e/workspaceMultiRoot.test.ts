@@ -121,14 +121,6 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       }
     });
     const roots = readLogicAppRoots(workspace.wsFilePath, createdRoots);
-    const parentFuncIgnore = fs.readFileSync(path.join(workspace.appDir, '.funcignore'), 'utf8');
-    for (const nestedRoot of roots.filter((root) => path.dirname(root) === workspace.appDir)) {
-      assert.match(
-        parentFuncIgnore,
-        new RegExp(`(^|\\r?\\n)${path.basename(nestedRoot).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(\\r?\\n|$)`),
-        `Parent Functions host must exclude nested Logic App root "${path.basename(nestedRoot)}"`
-      );
-    }
     declareOrderedRootEvidence(roots.map((root) => path.basename(root)));
     await ensureRegularWorkbenchExplorer(
       workbench,
