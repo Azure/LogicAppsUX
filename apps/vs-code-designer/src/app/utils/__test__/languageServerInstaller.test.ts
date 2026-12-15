@@ -1,7 +1,6 @@
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultDependencyPathValue } from '../../../constants';
-import { ext } from '../../../extensionVariables';
 import { ensureRuntimeDependenciesDir } from '../binaries';
 import { type LspAssetsManifest, lspServerDirectoryName, lspServerRevisionMarkerName } from '../languageServerAssetConstants';
 import { formatLockedFileError, installLogicAppsLanguageServerAssets } from '../languageServerInstaller';
@@ -22,6 +21,8 @@ const mocks = vi.hoisted(() => {
     readJson: vi.fn(),
     readdir: vi.fn(),
     remove: vi.fn(),
+    restartLogicAppsLanguageClients: vi.fn(),
+    stopAllLogicAppsLanguageClients: vi.fn(),
     writeFile: vi.fn(),
   };
 });
@@ -43,9 +44,15 @@ vi.mock('../binaries', () => ({
   ensureRuntimeDependenciesDir: vi.fn(async () => 'D:\\runtime-dependencies'),
 }));
 
+vi.mock('../../languageServer/languageClient', () => ({
+  logicAppsLanguageClients: {
+    restartDesiredClients: mocks.restartLogicAppsLanguageClients,
+    stopAll: mocks.stopAllLogicAppsLanguageClients,
+  },
+}));
+
 vi.mock('../../../extensionVariables', () => ({
   ext: {
-    languageClient: undefined,
     outputChannel: {
       appendLog: vi.fn(),
     },
@@ -74,8 +81,9 @@ describe('installLogicAppsLanguageServerAssets', () => {
     mocks.readdir.mockResolvedValue([]);
     mocks.remove.mockResolvedValue(undefined);
     mocks.writeFile.mockResolvedValue(undefined);
+    mocks.restartLogicAppsLanguageClients.mockResolvedValue(undefined);
+    mocks.stopAllLogicAppsLanguageClients.mockResolvedValue(undefined);
     lspServerExtracted = false;
-    ext.languageClient = undefined;
   });
 
   afterEach(() => {
@@ -158,26 +166,33 @@ describe('installLogicAppsLanguageServerAssets', () => {
     expect(mocks.remove).toHaveBeenCalledWith(staleVersionedLspFolder);
   });
 
-  it('stops the language client before replacing server files', async () => {
-    const stop = vi.fn().mockResolvedValue(undefined);
-    ext.languageClient = { stop } as any;
-
+  it('stops, replaces, and restarts desired language clients', async () => {
     await installLogicAppsLanguageServerAssets();
 
-    expect(stop).toHaveBeenCalledOnce();
-    expect(stop.mock.invocationCallOrder[0]).toBeLessThan(mocks.extractAllTo.mock.invocationCallOrder[0]);
-    expect(ext.languageClient).toBeUndefined();
+    expect(mocks.stopAllLogicAppsLanguageClients).toHaveBeenCalledOnce();
+    expect(mocks.restartLogicAppsLanguageClients).toHaveBeenCalledOnce();
+    expect(mocks.stopAllLogicAppsLanguageClients.mock.invocationCallOrder[0]).toBeLessThan(mocks.extractAllTo.mock.invocationCallOrder[0]);
+    expect(mocks.extractAllTo.mock.invocationCallOrder[0]).toBeLessThan(mocks.writeFile.mock.invocationCallOrder[0]);
+    expect(mocks.writeFile.mock.invocationCallOrder[0]).toBeLessThan(mocks.restartLogicAppsLanguageClients.mock.invocationCallOrder[0]);
   });
 
-  it('does not stop the language client when the installed server is current', async () => {
-    const stop = vi.fn().mockResolvedValue(undefined);
-    ext.languageClient = { stop } as any;
+  it('does not stop or restart language clients when the installed server is current', async () => {
     setExistingPaths([lspServerDllPath, revisionMarker]);
     mocks.readFile.mockResolvedValue(assetManifest.serverSha256);
 
     await installLogicAppsLanguageServerAssets();
 
-    expect(stop).not.toHaveBeenCalled();
+    expect(mocks.stopAllLogicAppsLanguageClients).not.toHaveBeenCalled();
+    expect(mocks.restartLogicAppsLanguageClients).not.toHaveBeenCalled();
+  });
+
+  it('does not replace or restart clients when stopping fails', async () => {
+    mocks.stopAllLogicAppsLanguageClients.mockRejectedValue(new Error('stop failed'));
+
+    await expect(installLogicAppsLanguageServerAssets()).rejects.toThrow('Error stopping language clients before update');
+
+    expect(mocks.extractAllTo).not.toHaveBeenCalled();
+    expect(mocks.restartLogicAppsLanguageClients).not.toHaveBeenCalled();
   });
 
   it('retries locked server directory removal', async () => {
@@ -200,6 +215,7 @@ describe('installLogicAppsLanguageServerAssets', () => {
     });
 
     await expect(installLogicAppsLanguageServerAssets()).rejects.toThrow('Error extracting LSP server: Error: zip failed');
+    expect(mocks.restartLogicAppsLanguageClients).not.toHaveBeenCalled();
   });
 
   it('reports actionable guidance for locked server files', () => {

@@ -27,7 +27,7 @@ import { registerEvent } from '@microsoft/vscode-azext-utils';
 
 const mocks = vi.hoisted(() => ({
   callWithTelemetryAndErrorHandling: vi.fn(),
-  hasCodefulWorkflowSetting: vi.fn(),
+  hasCodefulSdkReference: vi.fn(),
   createAzureSubscriptionProvider: vi.fn(),
   createAzExtOutputChannel: vi.fn(),
   downloadExtensionBundle: vi.fn(),
@@ -41,7 +41,8 @@ const mocks = vi.hoisted(() => ({
   registerFuncHostTaskEvents: vi.fn(),
   setDebugActivationReady: vi.fn(),
   startDesignTimeApi: vi.fn(),
-  startLogicAppsLanguageClient: vi.fn(),
+  reconcileLogicAppsLanguageClients: vi.fn(),
+  disposeLogicAppsLanguageClients: vi.fn(),
 }));
 
 vi.mock('@microsoft/vscode-azext-azureappservice', () => ({
@@ -122,7 +123,10 @@ vi.mock('../app/commands/runProjectConsistencyCheck', () => ({
 }));
 
 vi.mock('../app/languageServer/languageClient', () => ({
-  startLogicAppsLanguageClient: mocks.startLogicAppsLanguageClient,
+  logicAppsLanguageClients: {
+    dispose: mocks.disposeLogicAppsLanguageClients,
+    reconcile: mocks.reconcileLogicAppsLanguageClients,
+  },
 }));
 
 vi.mock('../app/projectConsistency/projectFilesConsistency', () => ({
@@ -164,7 +168,7 @@ vi.mock('../app/utils/codeless/urihandler', () => ({
 }));
 
 vi.mock('../app/utils/codeful', () => ({
-  hasCodefulWorkflowSetting: mocks.hasCodefulWorkflowSetting,
+  hasCodefulSdkReference: mocks.hasCodefulSdkReference,
 }));
 
 vi.mock('../app/utils/debug', () => ({
@@ -299,7 +303,9 @@ describe('activate design-time startup', () => {
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
     mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(false);
     mocks.isManagedIdentityAuthNotificationSuppressed.mockReturnValue(true);
-    mocks.hasCodefulWorkflowSetting.mockResolvedValue(false);
+    mocks.hasCodefulSdkReference.mockResolvedValue(false);
+    mocks.reconcileLogicAppsLanguageClients.mockResolvedValue(undefined);
+    mocks.disposeLogicAppsLanguageClients.mockResolvedValue(undefined);
     vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(false);
     mocks.startDesignTimeApi.mockResolvedValue(undefined);
     vi.mocked(isDevContainerWorkspace).mockResolvedValue(false);
@@ -434,7 +440,7 @@ describe('activate design-time startup', () => {
     );
     vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
-    mocks.hasCodefulWorkflowSetting.mockImplementation(async (projectPath) => projectPath.endsWith('codeful-app'));
+    mocks.hasCodefulSdkReference.mockImplementation(async (projectPath) => projectPath.endsWith('codeful-app'));
     vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
     let activated = false;
     const activation = activate(createExtensionContext()).then(() => {
@@ -450,12 +456,12 @@ describe('activate design-time startup', () => {
       expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
       expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();
       expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
-      expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+      expect(mocks.reconcileLogicAppsLanguageClients).not.toHaveBeenCalled();
 
       mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one', 'D:\\workspace\\codeful-app']);
       await vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!();
       expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
-      expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+      expect(mocks.reconcileLogicAppsLanguageClients).not.toHaveBeenCalled();
     } finally {
       finishValidation();
       await activation;
@@ -465,7 +471,10 @@ describe('activate design-time startup', () => {
     expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
     expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.anything(), 'D:\\workspace\\codeful-app');
-    expect(mocks.startLogicAppsLanguageClient).toHaveBeenCalledOnce();
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith(
+      ['D:\\workspace\\app-one', 'D:\\workspace\\codeful-app'],
+      ['D:\\workspace\\codeful-app']
+    );
   });
 
   it('does not start deferred runtimes after deactivation', async () => {
@@ -477,7 +486,7 @@ describe('activate design-time startup', () => {
     );
     vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
-    mocks.hasCodefulWorkflowSetting.mockResolvedValue(true);
+    mocks.hasCodefulSdkReference.mockResolvedValue(true);
     vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
 
     await activate(createExtensionContext());
@@ -489,7 +498,32 @@ describe('activate design-time startup', () => {
     await Promise.all(backgroundOperations);
 
     expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
-    expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+    expect(mocks.reconcileLogicAppsLanguageClients).not.toHaveBeenCalled();
+    expect(mocks.disposeLogicAppsLanguageClients).toHaveBeenCalledOnce();
+  });
+
+  it('does not reconcile language clients after deactivation during codeful discovery', async () => {
+    let finishCodefulDiscovery!: (value: boolean) => void;
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    mocks.hasCodefulSdkReference.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finishCodefulDiscovery = resolve;
+      })
+    );
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+    expect(mocks.hasCodefulSdkReference).toHaveBeenCalledOnce();
+
+    const deactivation = deactivate();
+    finishCodefulDiscovery(true);
+    await deactivation;
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.reconcileLogicAppsLanguageClients).not.toHaveBeenCalled();
+    expect(mocks.disposeLogicAppsLanguageClients).toHaveBeenCalledOnce();
   });
 
   it('keeps cancellation scoped to its activation when an older context is disposed', async () => {
@@ -505,7 +539,7 @@ describe('activate design-time startup', () => {
     );
     vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
-    mocks.hasCodefulWorkflowSetting.mockResolvedValue(true);
+    mocks.hasCodefulSdkReference.mockResolvedValue(true);
     vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
     await activate(createExtensionContext());
     await flushPromises();
@@ -518,7 +552,7 @@ describe('activate design-time startup', () => {
     await Promise.all(backgroundOperations);
 
     expect(mocks.startDesignTimeApi).toHaveBeenCalledOnce();
-    expect(mocks.startLogicAppsLanguageClient).toHaveBeenCalledOnce();
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith(['D:\\workspace\\app-one'], ['D:\\workspace\\app-one']);
   });
 
   it('still awaits extension-bundle installation in strict validation mode', async () => {
@@ -572,7 +606,7 @@ describe('activate design-time startup', () => {
     const existingProject = 'D:\\workspace\\existing-app';
     const newProject = 'D:\\workspace\\codeful-app';
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject]);
-    mocks.hasCodefulWorkflowSetting.mockImplementation(async (projectPath) => projectPath === newProject);
+    mocks.hasCodefulSdkReference.mockImplementation(async (projectPath) => projectPath === newProject);
     vi.mocked(isDevContainerWorkspace).mockResolvedValue(devContainer);
     vi.mocked(shouldValidateAndInstallRuntimeDependencies).mockReturnValue(true);
     vi.mocked(getWorkspaceSetting).mockReturnValue(!devContainer);
@@ -581,7 +615,7 @@ describe('activate design-time startup', () => {
     await flushPromises();
     await Promise.all(backgroundOperations);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), existingProject);
-    expect(mocks.startLogicAppsLanguageClient).not.toHaveBeenCalled();
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith([existingProject], []);
 
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject, newProject, newProject]);
     const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!;
@@ -594,10 +628,34 @@ describe('activate design-time startup', () => {
     expect(validateAndInstallBinaries).toHaveBeenCalledTimes(devContainer ? 0 : 1);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
     expect(mocks.startDesignTimeApi).toHaveBeenLastCalledWith(expect.anything(), newProject);
-    expect(mocks.startLogicAppsLanguageClient).toHaveBeenCalledOnce();
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenLastCalledWith([existingProject, newProject], [newProject]);
     expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
     expect(updateLogicAppsContext).toHaveBeenCalledTimes(4);
     expect(runProjectConsistencyCheck).toHaveBeenCalledOnce();
+  });
+
+  it('reconciles every codeful root and removes clients when workspace roots disappear', async () => {
+    const firstCodefulProject = 'D:\\workspace\\codeful-one';
+    const codelessProject = 'D:\\workspace\\codeless';
+    const secondCodefulProject = 'D:\\workspace\\codeful-two';
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([firstCodefulProject, codelessProject, secondCodefulProject]);
+    mocks.hasCodefulSdkReference.mockImplementation(async (projectPath) => projectPath !== codelessProject);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledWith(
+      [firstCodefulProject, codelessProject, secondCodefulProject],
+      [firstCodefulProject, secondCodefulProject]
+    );
+
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
+    const onFoldersChanged = vi.mocked(registerEvent).mock.calls[0][2];
+    await onFoldersChanged(createActionContext());
+
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenLastCalledWith([], []);
   });
 
   it('shares one pending auto-start prompt with projects discovered by later refreshes', async () => {

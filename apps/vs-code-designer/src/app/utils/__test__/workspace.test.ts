@@ -40,6 +40,16 @@ describe('getWorkspaceFolder', () => {
     vi.restoreAllMocks();
     (vscode.workspace as any).workspaceFolders = undefined;
     (vscode.workspace as any).workspaceFile = undefined;
+    (vscode.workspace as any).getWorkspaceFolder = vi.fn((uri: vscode.Uri) => {
+      return [...((vscode.workspace.workspaceFolders as vscode.WorkspaceFolder[] | undefined) ?? [])]
+        .sort((left, right) => right.uri.fsPath.length - left.uri.fsPath.length)
+        .find((folder) => {
+          const relativePath = path.relative(folder.uri.fsPath, uri.fsPath);
+          return (
+            relativePath === '' || (!relativePath.startsWith(`..${path.sep}`) && relativePath !== '..' && !path.isAbsolute(relativePath))
+          );
+        });
+    });
   });
 
   afterEach(() => {

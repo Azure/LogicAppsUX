@@ -6,6 +6,7 @@ import { lspServerDirectoryName, lspServerRevisionMarkerName } from './languageS
 import AdmZip from 'adm-zip';
 import { ensureRuntimeDependenciesDir } from './binaries';
 import { readLspAssetsManifest } from './languageServerAssets';
+import { logicAppsLanguageClients } from '../languageServer/languageClient';
 
 export { lspServerDirectoryName, lspServerRevisionMarkerName };
 const lockedFileErrorCodes = new Set(['EBUSY', 'EPERM']);
@@ -25,7 +26,11 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
   const shouldExtract = await shouldUpdateFromRevision(assetManifest.serverSha256, serverRevisionMarkerFile, lspServerDllPath);
 
   if (shouldExtract) {
-    await stopLanguageClientForUpdate();
+    try {
+      await logicAppsLanguageClients.stopAll();
+    } catch (error) {
+      throw new Error(`Error stopping language clients before update: ${error}`);
+    }
   }
 
   if (shouldExtract) {
@@ -47,6 +52,8 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
     } catch (error) {
       throw new Error(`Error extracting LSP server: ${formatLockedFileError(error)}`);
     }
+
+    await logicAppsLanguageClients.restartDesiredClients();
   }
 }
 
@@ -90,22 +97,6 @@ async function cleanupStaleLspServerFolders(targetDirectory: string): Promise<vo
     );
   } catch (error) {
     ext.outputChannel?.appendLog(`Unable to clean stale LSP server folders: ${error}`);
-  }
-}
-
-async function stopLanguageClientForUpdate(): Promise<void> {
-  const languageClient = ext.languageClient;
-  if (!languageClient) {
-    return;
-  }
-
-  try {
-    await languageClient.stop();
-    if (ext.languageClient === languageClient) {
-      ext.languageClient = undefined;
-    }
-  } catch (error) {
-    throw new Error(`Error stopping language client before update: ${error}`);
   }
 }
 

@@ -38,9 +38,9 @@ import { createAzureSubscriptionProvider } from './app/utils/services/VSCodeAzur
 import { logExtensionSettings, logSubscriptions } from './app/utils/telemetry';
 import { registerAzureUtilsExtensionVariables } from '@microsoft/vscode-azext-azureutils';
 import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
-import { startLogicAppsLanguageClient } from './app/languageServer/languageClient';
+import { logicAppsLanguageClients } from './app/languageServer/languageClient';
 import { runPostExtractStepsFromCache } from './app/utils/cloudToLocalUtils';
-import { hasCodefulWorkflowSetting } from './app/utils/codeful';
+import { hasCodefulSdkReference } from './app/utils/codeful';
 import { logicAppDebugConfigProvider, setDebugActivationReady } from './app/utils/debug';
 import { enableLocalManagedIdentityAuth } from './app/utils/managedIdentity';
 import { localize } from './localize';
@@ -74,8 +74,8 @@ interface RuntimeInitializationState {
   cancelled: boolean;
   onboardingStarted: boolean;
   isDevContainer?: boolean;
-  languageClientStarted: boolean;
   scheduledDesignTimeProjects: Set<string>;
+  latestLanguageClientRefreshId: number;
   designTimePrompt?: Promise<boolean> | null;
   resolveDebugActivation: () => void;
   rejectDebugActivation: (reason?: unknown) => void;
@@ -230,8 +230,8 @@ function createRuntimeInitializationState(): RuntimeInitializationState {
   return {
     cancelled: false,
     onboardingStarted: false,
-    languageClientStarted: false,
     scheduledDesignTimeProjects: new Set(),
+    latestLanguageClientRefreshId: 0,
     resolveDebugActivation,
     rejectDebugActivation,
   };
@@ -257,7 +257,8 @@ async function initializeRuntimeForWorkspace(initialization: RuntimeInitializati
     return;
   }
   if (initialization.isDevContainer !== undefined) {
-    await startWorkspaceProjectServices(initialization, initialization.isDevContainer);
+    await startWorkspaceDesignTimeServices(initialization, initialization.isDevContainer);
+    await refreshWorkspaceLanguageClients(initialization);
     return;
   }
   if (initialization.onboardingStarted || !(await getWorkspaceLogicAppRoots()).length) {
@@ -313,10 +314,11 @@ async function initializeRuntime(runtimeContext: IActionContext, initialization:
   initialization.isDevContainer = isDevContainer;
   initialization.resolveDebugActivation();
 
-  await startWorkspaceProjectServices(initialization, isDevContainer, runtimeContext);
+  await startWorkspaceDesignTimeServices(initialization, isDevContainer, runtimeContext);
+  await refreshWorkspaceLanguageClients(initialization, runtimeContext);
 }
 
-async function startWorkspaceProjectServices(
+async function startWorkspaceDesignTimeServices(
   initialization: RuntimeInitializationState,
   isDevContainer: boolean,
   runtimeContext?: IActionContext
@@ -334,18 +336,20 @@ async function startWorkspaceProjectServices(
     actionContext.telemetry.properties.isActivationEvent = 'true';
     await startWorkspaceDesignTimeApis(actionContext, initialization, isDevContainer, projectPaths);
   });
+}
 
-  if (initialization.languageClientStarted) {
+async function refreshWorkspaceLanguageClients(initialization: RuntimeInitializationState, runtimeContext?: IActionContext): Promise<void> {
+  const refreshId = ++initialization.latestLanguageClientRefreshId;
+  const projectPaths = [...new Set(await getWorkspaceLogicAppRoots())];
+  if (runtimeContext) {
+    runtimeContext.telemetry.properties.lastStep = 'reconcileLogicAppsLanguageClients';
+  }
+  const codefulProjectChecks = await Promise.all(projectPaths.map(hasCodefulSdkReference));
+  if (initialization.cancelled || refreshId !== initialization.latestLanguageClientRefreshId) {
     return;
   }
-  if (runtimeContext) {
-    runtimeContext.telemetry.properties.lastStep = 'startLogicAppsLanguageClient';
-  }
-  const codefulProjects = await Promise.all(projectPaths.map(hasCodefulWorkflowSetting));
-  if (codefulProjects.some(Boolean) && !initialization.cancelled && !initialization.languageClientStarted) {
-    initialization.languageClientStarted = true;
-    startLogicAppsLanguageClient();
-  }
+  const codefulProjectPaths = projectPaths.filter((_projectPath, index) => codefulProjectChecks[index]);
+  await logicAppsLanguageClients.reconcile(projectPaths, codefulProjectPaths);
 }
 
 async function startWorkspaceDesignTimeApis(
@@ -546,9 +550,8 @@ export async function deactivate(): Promise<void> {
   runtimeInitialization = undefined;
   await stopAllDesignTimeApis();
   try {
-    await ext.languageClient?.stop();
+    await logicAppsLanguageClients.dispose();
   } finally {
-    ext.languageClient = undefined;
     ext.telemetryReporter.dispose();
   }
 }

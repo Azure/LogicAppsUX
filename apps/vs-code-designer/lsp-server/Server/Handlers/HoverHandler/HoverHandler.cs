@@ -14,12 +14,20 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 using LogicAppsLanguageServer.Services.DynamicInvoke;
 using LogicAppsLanguageServer.Services.Connections;
+using LogicAppsLanguageServer.Services;
 using LogicAppsLanguageServer.Services.Telemetry;
 using LogicAppsLanguageServer.Store.DynamicData;
 
 namespace LogicAppsLanguageServer.Handlers.HoverHandler;
 
-public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBufferStore documentBufferStore, ConnectionsService connectionsService, DynamicInvokeClient dynamicInvokeClient, DynamicDataStore dynamicDataStore, ITelemetryService telemetryService) : HoverHandlerBase
+public class HoverHandler(
+    WorkflowSdkMetadataIndex? sdkMetadataIndex,
+    DocumentBufferStore documentBufferStore,
+    ConnectionsService connectionsService,
+    DynamicInvokeClient dynamicInvokeClient,
+    DynamicDataStore dynamicDataStore,
+    ITelemetryService telemetryService,
+    ProjectRootService? projectRootService = null) : HoverHandlerBase
 {
     internal const string ApplyEditsCommand = "azureLogicAppsStandard.sdklsp.applyEdits";
 
@@ -41,6 +49,7 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
     private readonly DynamicInvokeClient dynamicInvokeClient = dynamicInvokeClient;
     private readonly DynamicDataStore dynamicDataStore = dynamicDataStore;
     private readonly ITelemetryService telemetry = telemetryService;
+    private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private int hoverRequestCount = 0;
 
     // Performance optimization: Cache Roslyn compilations per document
@@ -63,11 +72,7 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
         DynamicOperationsRegistry.Initialize(sdkMetadataIndex);
     }
 
-    private readonly TextDocumentSelector documentSelector = new(
-    new TextDocumentFilter()
-    {
-        Pattern = "**/*.cs",
-    });
+    internal static TextDocumentSelector? DocumentSelector => HandlerRegistrationOptions.ClientDocumentSelector;
 
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
@@ -77,6 +82,11 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
     [RequiresAssemblyFiles]
     public override async Task<Hover?> Handle(HoverParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return null;
+        }
+
         // Ensure dynamic operations registry is initialized
         EnsureRegistryInitialized();
 
@@ -1253,7 +1263,7 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
     {
         return new HoverRegistrationOptions
         {
-            DocumentSelector = documentSelector,
+            DocumentSelector = DocumentSelector,
         };
     }
 

@@ -18,6 +18,7 @@ import {
 } from '../../../constants';
 import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
+import { logicAppsLanguageClients } from '../../languageServer/languageClient';
 import { addOrUpdateLocalAppSettings } from '../../utils/appSettings/localSettings';
 import { setConnectorSetupSkipped } from '../../state/connectors';
 
@@ -106,12 +107,17 @@ class SaveAzureContext extends AzureWizardExecuteStep<IAzureConnectorsContext> {
     valuesToUpdateInSettings[workflowManagementBaseURIKey] = environment.resourceManagerEndpointUrl;
     valuesToUpdateInSettings[workflowsDynamicConnectionDefaultAuthAudienceKey] = defaultMsiAudience;
 
-    ext?.languageClient?.sendNotification('custom/updateApiConfig', {
-      subscriptionId: subscriptionId,
-      resourceGroup: resourceGroup?.name || '',
-    });
-
     await addOrUpdateLocalAppSettings(context, this._projectPath, valuesToUpdateInSettings);
+    try {
+      await logicAppsLanguageClients.sendNotification(this._projectPath, 'custom/updateApiConfig', {
+        subscriptionId: subscriptionId,
+        resourceGroup: resourceGroup?.name || '',
+      });
+    } catch (error) {
+      ext.outputChannel?.appendLog(
+        localize('lspApiConfigUpdateFailed', 'Failed to update the Logic Apps language server configuration: {0}', String(error))
+      );
+    }
   }
 
   public shouldExecute(context: IAzureConnectorsContext): boolean {

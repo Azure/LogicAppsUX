@@ -8,6 +8,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 using LogicAppsLanguageServer.Handlers.HoverHandler;
+using LogicAppsLanguageServer.Services;
 using LogicAppsLanguageServer.Services.DynamicInvoke;
 using LogicAppsLanguageServer.Services.Connections;
 using LogicAppsLanguageServer.Services.Telemetry;
@@ -21,7 +22,14 @@ namespace LogicAppsLanguageServer.Handlers.CompletionHandler;
 /// (e.g., Msnweather) based on the SDK assemblies loaded via <see cref="WorkflowSdkMetadataIndex"/>.
 /// Can also make dynamic API calls to fetch additional completion suggestions.
 /// </summary>
-public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBufferStore documentBufferStore, ConnectionsService connectionsService, DynamicInvokeClient dynamicInvokeClient, DynamicDataStore dynamicDataStore, ITelemetryService telemetryService) : CompletionHandlerBase
+public class CompletionHandler(
+    WorkflowSdkMetadataIndex? sdkMetadataIndex,
+    DocumentBufferStore documentBufferStore,
+    ConnectionsService connectionsService,
+    DynamicInvokeClient dynamicInvokeClient,
+    DynamicDataStore dynamicDataStore,
+    ITelemetryService telemetryService,
+    ProjectRootService? projectRootService = null) : CompletionHandlerBase
 {
     private readonly WorkflowSdkMetadataIndex? sdkMetadataIndex = sdkMetadataIndex;
     private readonly DocumentBufferStore documentBufferStore = documentBufferStore;
@@ -29,10 +37,10 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
     private readonly DynamicInvokeClient dynamicInvokeClient = dynamicInvokeClient;
     private readonly DynamicDataStore dynamicDataStore = dynamicDataStore;
     private readonly ITelemetryService telemetry = telemetryService;
+    private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private int completionRequestCount = 0;
 
-    public TextDocumentSelector DocumentSelector { get; } = new(
-        new TextDocumentFilter { Pattern = "**/*.cs" });
+    internal static TextDocumentSelector? DocumentSelector => HandlerRegistrationOptions.ClientDocumentSelector;
 
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
@@ -60,6 +68,11 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
     [System.Diagnostics.CodeAnalysis.RequiresAssemblyFiles]
     public override async Task<CompletionList> Handle(CompletionParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return new CompletionList();
+        }
+
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         // Sample completion requests at 25%
@@ -315,7 +328,7 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
 
     /// <summary>
     /// Handles completion when the cursor is inside a string literal that represents a connection parameter.
-    /// Provides a list of available connections from connections.json.
+    /// Provides a list of connections supplied by the language client.
     /// </summary>
     private async Task<List<CompletionItem>?> HandleConnectionCompletionAsync(SyntaxToken stringToken, SyntaxTree tree, CancellationToken cancellationToken)
     {
