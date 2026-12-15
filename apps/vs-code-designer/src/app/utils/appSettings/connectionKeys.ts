@@ -16,12 +16,6 @@ import { getConnectionsAndSettingsToUpdate, getConnectionsJson, saveConnectionRe
  */
 export async function refreshConnectionKeys(context: IActionContext, projectPath: string): Promise<void> {
   if (workspace.workspaceFolders && workspace.workspaceFolders.length > 0) {
-    const azureConnectorDetails = await getAzureConnectorDetailsForLocalProject(context, projectPath);
-    if (!azureConnectorDetails.enabled) {
-      ext.outputChannel.appendLog(localize('azureConnectorsDisabled', 'Azure connectors are disabled. Skipping connection key refresh.'));
-      return;
-    }
-
     try {
       const connectionsJson = await getConnectionsJson(projectPath);
       if (isEmptyString(connectionsJson)) {
@@ -29,20 +23,27 @@ export async function refreshConnectionKeys(context: IActionContext, projectPath
         return;
       }
       const connections: ConnectionsData = JSON.parse(connectionsJson);
-      const parametersData = await getParametersJson(projectPath);
-
-      if (connections.managedApiConnections && Object.keys(connections.managedApiConnections!).length !== 0) {
-        const connectionsAndSettingsToUpdate = await getConnectionsAndSettingsToUpdate(
-          context,
-          projectPath,
-          connections.managedApiConnections,
-          azureConnectorDetails.tenantId!,
-          azureConnectorDetails.workflowManagementBaseUrl!,
-          parametersData
-        );
-
-        await saveConnectionReferences(context, projectPath, connectionsAndSettingsToUpdate);
+      if (!connections.managedApiConnections || Object.keys(connections.managedApiConnections).length === 0) {
+        ext.outputChannel.appendLog(localize('noManagedApiConnectionsFound', 'No managed API connections found.'));
+        return;
       }
+
+      const azureConnectorDetails = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+      if (!azureConnectorDetails.enabled) {
+        ext.outputChannel.appendLog(localize('azureConnectorsDisabled', 'Azure connectors are disabled. Skipping connection key refresh.'));
+        return;
+      }
+      const parametersData = await getParametersJson(projectPath);
+      const connectionsAndSettingsToUpdate = await getConnectionsAndSettingsToUpdate(
+        context,
+        projectPath,
+        connections.managedApiConnections,
+        azureConnectorDetails.tenantId!,
+        azureConnectorDetails.workflowManagementBaseUrl!,
+        parametersData
+      );
+
+      await saveConnectionReferences(context, projectPath, connectionsAndSettingsToUpdate);
     } catch (error) {
       const errorMessage = localize(
         'errorRefreshingConnectionKeys',

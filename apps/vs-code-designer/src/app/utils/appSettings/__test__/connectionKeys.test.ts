@@ -73,6 +73,16 @@ describe('refreshConnectionKeys', () => {
     vi.spyOn(connection, 'getConnectionsJson').mockResolvedValue('');
     await refreshConnectionKeys(testContext, testLogicAppProjectPath1);
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(localize('noConnectionKeysFound', 'No connection keys found.'));
+    expect(azureConnectorDetails.getAzureConnectorDetailsForLocalProject).not.toHaveBeenCalled();
+  });
+
+  it('should not request Azure context when no managed API connections exist', async () => {
+    vi.spyOn(connection, 'getConnectionsJson').mockResolvedValue(JSON.stringify({ managedApiConnections: {} }));
+
+    await refreshConnectionKeys(testContext, testLogicAppProjectPath1);
+
+    expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(localize('noManagedApiConnectionsFound', 'No managed API connections found.'));
+    expect(azureConnectorDetails.getAzureConnectorDetailsForLocalProject).not.toHaveBeenCalled();
   });
 
   it('should save connection references when connections exist', async () => {
@@ -116,7 +126,7 @@ describe('refreshConnectionKeys', () => {
 
     await refreshConnectionKeys(testContext, testLogicAppProjectPath1);
 
-    expect(getConnectionsJsonSpy).not.toHaveBeenCalled();
+    expect(getConnectionsJsonSpy).toHaveBeenCalledWith(testLogicAppProjectPath1);
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith('Azure connectors are disabled. Skipping connection key refresh.');
   });
 
