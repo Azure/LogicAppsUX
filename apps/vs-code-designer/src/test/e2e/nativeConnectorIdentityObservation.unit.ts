@@ -41,11 +41,10 @@ function getAzureDevOpsFederatedCredentialConfig() {
 }
 async function getAzureConnectorDetailsForLocalProject(context4, projectPath) {
   let tenantId2 = globalThis.${fixtureKey}.tenant;
-  let subscriptionId = "synthetic-subscription";
   let clientId;
   const authData = await getAuthData(tenantId2);
   const federatedConfig = getAzureDevOpsFederatedCredentialConfig();
-  if (subscriptionId && federatedConfig) {
+  if (federatedConfig) {
     tenantId2 ??= federatedConfig.domain;
     clientId = federatedConfig.clientId;
   } else if (authData?.account?.id) {
@@ -172,21 +171,7 @@ async function testSyntheticExecutionAndPrivacy(): Promise<void> {
 }
 
 async function testMissingOrAmbiguousSourceIsRejected(): Promise<void> {
-  assert.throws(
-    () => connectorIdentityProbes(source.replace('if (subscriptionId && federatedConfig)', 'if (federatedConfig)'), 'safe'),
-    /anchor/
-  );
-  assert.throws(
-    () =>
-      connectorIdentityProbes(
-        source.replace(
-          'if (subscriptionId && federatedConfig)',
-          'if (subscriptionId && federatedConfig) {}\n  if (subscriptionId && federatedConfig)'
-        ),
-        'safe'
-      ),
-    /ambiguous/
-  );
+  assert.throws(() => connectorIdentityProbes(source.replace('if (federatedConfig)', 'if (changedFederatedConfig)'), 'safe'), /anchor/);
   assert.throws(() => connectorIdentityProbes(`${source}\n${source}`, 'safe'), /ambiguous/);
   await withSyntheticBundle(async (bundlePath) => {
     fs.appendFileSync(bundlePath, '\n// changed after load');

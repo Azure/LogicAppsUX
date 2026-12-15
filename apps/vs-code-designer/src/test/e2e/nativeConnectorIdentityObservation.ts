@@ -64,14 +64,6 @@ function uniqueOffset(source: string, marker: string): number {
   return offset;
 }
 
-function uniquePatternOffset(source: string, pattern: RegExp): number {
-  const matches = [...source.matchAll(new RegExp(pattern.source, 'g'))];
-  if (matches.length !== 1 || matches[0].index === undefined) {
-    throw new Error('Connector identity observer: compiled source anchor is missing or ambiguous');
-  }
-  return matches[0].index;
-}
-
 function functionSource(source: string, start: string, end: string): { text: string; offset: number } {
   const offset = uniqueOffset(source, start);
   const limit = uniqueOffset(source, end);
@@ -97,12 +89,12 @@ export function connectorIdentityProbes(source: string, key: string): Probe[] {
     { block: auth, marker: 'if (providerAuthData)', call: `${receiver}.provider(providerAuthData)` },
     {
       block: details,
-      marker: /if \(subscriptionId[$\w]* && federatedConfig\)/,
+      marker: 'if (federatedConfig)',
       call: `${receiver}.input(projectPath, ${tenant}, authData)`,
     },
     { block: details, marker: 'return details;', call: `${receiver}.output(projectPath, details)` },
   ].map(({ block, marker, call }) => {
-    const offset = block.offset + (typeof marker === 'string' ? uniqueOffset(block.text, marker) : uniquePatternOffset(block.text, marker));
+    const offset = block.offset + uniqueOffset(block.text, marker);
     const before = source.slice(0, offset);
     return {
       lineNumber: before.split('\n').length - 1,
