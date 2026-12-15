@@ -119,12 +119,15 @@ export const DesignerCommandBar = ({
   isDesignerView,
   isMonitoringView,
   isCodeView,
+  isCompareView,
   isDarkMode,
   isDraftMode,
+  prodWorkflow,
   enableCopilot,
   showMonitoringView,
   showDesignerView,
   showCodeView,
+  showCompareView,
   switchWorkflowMode,
 }: {
   id: string;
@@ -141,6 +144,7 @@ export const DesignerCommandBar = ({
   isDesignerView?: boolean;
   isMonitoringView?: boolean;
   isCodeView?: boolean;
+  isCompareView?: boolean;
   isDarkMode: boolean;
   isDraftMode?: boolean;
   prodWorkflow?: Workflow;
@@ -148,6 +152,7 @@ export const DesignerCommandBar = ({
   showMonitoringView: () => void;
   showDesignerView: () => void;
   showCodeView: () => void;
+  showCompareView?: () => void;
   switchWorkflowMode: (draftMode: boolean) => void;
 }) => {
   const styles = useStyles();
@@ -249,13 +254,13 @@ export const DesignerCommandBar = ({
   // Auto-save every 5 seconds if needed
   useThrottledEffect(
     () => {
-      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView) {
+      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView || isCompareView) {
         return;
       }
       setNeedsSaved(false);
       saveWorkflowMutate(true);
     },
-    [isDraftMode, isSaving, isMonitoringView, needsSaved, saveWorkflowMutate, isCodeView, isDiscarding],
+    [isDraftMode, isSaving, isMonitoringView, isCompareView, needsSaved, saveWorkflowMutate, isCodeView, isDiscarding],
     5000
   );
 
@@ -311,10 +316,13 @@ export const DesignerCommandBar = ({
     haveSettingsErrors ||
     !designerIsDirty ||
     isMonitoringView ||
+    isCompareView ||
     isWorkflowEmpty;
 
-  const isUndoDisabled = !useCanUndo();
-  const isRedoDisabled = !useCanRedo();
+  const canUndo = useCanUndo();
+  const canRedo = useCanRedo();
+  const isUndoDisabled = Boolean(isCompareView) || !canUndo;
+  const isRedoDisabled = Boolean(isCompareView) || !canRedo;
 
   const ViewModeSelect = () => (
     <Card className={styles.viewModeContainer}>
@@ -342,6 +350,20 @@ export const DesignerCommandBar = ({
       >
         Code
       </Button>
+      {isDraftMode && prodWorkflow && showCompareView ? (
+        <Button
+          appearance={isCompareView ? 'primary' : 'subtle'}
+          className={mergeClasses(styles.viewButton, isCompareView ? styles.selectedButton : '')}
+          size="small"
+          onClick={() => {
+            showCompareView();
+            dispatch(collapsePanel());
+            dispatch(resetDesignerView());
+          }}
+        >
+          Compare
+        </Button>
+      ) : null}
       <Button
         appearance={isMonitoringView ? 'primary' : 'subtle'}
         className={mergeClasses(styles.viewButton, isMonitoringView ? styles.selectedButton : '')}
@@ -396,7 +418,7 @@ export const DesignerCommandBar = ({
           setIsDiscarding(false);
         }
       }}
-      disabled={isDiscarding || isSaving || isMonitoringView || !designerIsDirty}
+      disabled={isDiscarding || isSaving || isMonitoringView || isCompareView || !designerIsDirty}
     />
   );
 

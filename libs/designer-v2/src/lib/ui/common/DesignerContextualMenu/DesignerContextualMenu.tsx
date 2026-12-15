@@ -93,7 +93,8 @@ export const DesignerContextualMenu = () => {
   });
 
   const rootState = useSelector((state: RootState) => state);
-  const editLocked = isWorkflowEditLocked(rootState.designerOptions);
+  const editLocked = isWorkflowEditLocked(rootState.designerOptions, rootState.compare);
+  const metadata = useNodeMetadata(nodeId);
   const alternateSelectedNodeId = useOperationAlternateSelectedNodeId();
 
   const selectedNodeIds = useOperationPanelSelectedNodeIds();
@@ -141,7 +142,6 @@ export const DesignerContextualMenu = () => {
   }, [nodeId, dispatch]);
 
   const operationFromWorkflow = getRecordEntry(rootState.workflow.operations, nodeId) as LogicAppsV2.OperationDefinition;
-  const metadata = useNodeMetadata(nodeId);
   const isTrigger = useMemo(() => metadata?.isTrigger ?? false, [metadata]);
   const operationInfo = useOperationInfo(nodeId);
   const isScopeNode = useMemo(() => isScopeOperation(operationInfo?.type), [operationInfo?.type]);

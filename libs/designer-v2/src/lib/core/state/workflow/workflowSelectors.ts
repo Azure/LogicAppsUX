@@ -27,6 +27,7 @@ import { ErrorLevel } from '../operation/errorLevel';
 import type { OperationMetadataState } from '../operation/operationMetadataSlice';
 import { getOperationsState } from '../selectors/actionMetadataSelector';
 import { getAgentRepetitionIdentity, getLoopRepetition, getScopeRepetitionName, isSameLoopRepetition } from '../../utils/loopRepetitions';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 
 export const getWorkflowState = (state: RootState): WorkflowState => state.workflow;
 
@@ -805,14 +806,23 @@ export const useParentNodeId = (id: string | undefined): string | undefined => {
   );
 };
 
-const selectRootTriggerId = createSelector(getWorkflowState, (state: WorkflowState) => {
-  for (const [id, node] of Object.entries(state.nodesMetadata)) {
-    if (node?.isTrigger ?? false) {
-      return id;
+const selectRootTriggerId = createSelector(
+  [getWorkflowState, (state: RootState) => state.compare],
+  (state: WorkflowState, compareState) => {
+    let fallbackTriggerId = '';
+    for (const [id, node] of Object.entries(state.nodesMetadata)) {
+      if (node?.isTrigger ?? false) {
+        if (!isNodeRemovedInCompare(compareState, id)) {
+          return id;
+        }
+        if (!fallbackTriggerId) {
+          fallbackTriggerId = id;
+        }
+      }
     }
+    return fallbackTriggerId;
   }
-  return '';
-});
+);
 
 export const useRootTriggerId = (): string => useSelector(selectRootTriggerId);
 

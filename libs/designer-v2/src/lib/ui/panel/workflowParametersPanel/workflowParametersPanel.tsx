@@ -1,27 +1,104 @@
-import type { AppDispatch } from '../../../core/state/templates/store';
+import type { AppDispatch } from '../../../core/store';
 import { deleteWorkflowParameter } from '../../../core/actions/bjsworkflow/delete';
+import { useCompareLabels, useIsCompareView, useWorkflowParameterCompareMap } from '../../../core/state/compare';
 import { useLegacyWorkflowParameters, useReadOnly } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { addParameter, updateParameter } from '../../../core/state/workflowparameters/workflowparametersSlice';
 import {
   useWorkflowParameters,
   useWorkflowParameterValidationErrors,
 } from '../../../core/state/workflowparameters/workflowparametersselector';
-import type { CommonPanelProps, WorkflowParameterUpdateEvent } from '@microsoft/designer-ui';
+import type { CommonPanelProps, WorkflowParameterCompareInfo, WorkflowParameterUpdateEvent } from '@microsoft/designer-ui';
 import { WorkflowParameters } from '@microsoft/designer-ui';
 import { useCallback, useMemo } from 'react';
 import { useDispatch } from 'react-redux';
 
+const REMOVED_WORKFLOW_PARAM_ID_PREFIX = '__compare_removed_param__:';
+
+const stringifyCompareField = (value: unknown): string | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  return typeof value === 'string' ? value : JSON.stringify(value);
+};
+
 export const WorkflowParametersPanel = (props: CommonPanelProps) => {
   const dispatch = useDispatch<AppDispatch>();
   const readOnly = useReadOnly();
+  const isCompareView = useIsCompareView();
+  const compareLabels = useCompareLabels();
   const useLegacy = useLegacyWorkflowParameters();
   const workflowParameters = useWorkflowParameters();
   const workflowParametersValidationErrors = useWorkflowParameterValidationErrors();
+  const parameterCompareMap = useWorkflowParameterCompareMap();
 
-  const mappedWorkflowParameters = useMemo(
-    () => Object.entries(workflowParameters).map(([key, value]) => ({ id: key, ...value })),
-    [workflowParameters]
-  );
+  const mappedWorkflowParameters = useMemo(() => {
+    const presentNames = new Set<string>();
+    const mapped = Object.entries(workflowParameters)
+      .filter(([key]) => !(isCompareView && key === '$connections'))
+      .map(([key, value]) => {
+        if (value.name) {
+          presentNames.add(value.name);
+        }
+        if (!isCompareView) {
+          return { id: key, ...value };
+        }
+        const compareLookupKey = value.name || key;
+        const compareEntry = parameterCompareMap[compareLookupKey];
+        const compareDiff: WorkflowParameterCompareInfo | undefined = compareEntry
+          ? {
+              status: compareEntry.status,
+              before: compareEntry.before
+                ? {
+                    type: compareEntry.before.type,
+                    value: stringifyCompareField(compareEntry.before.value),
+                    defaultValue: stringifyCompareField(compareEntry.before.defaultValue),
+                    description: compareEntry.before.description,
+                  }
+                : undefined,
+            }
+          : undefined;
+        return {
+          id: key,
+          ...value,
+          ...(compareDiff ? { compareDiff } : {}),
+        };
+      });
+
+    if (!isCompareView) {
+      return mapped;
+    }
+
+    // Include baseline parameters removed in draft so they remain inspectable in Compare view.
+    for (const [paramName, compareEntry] of Object.entries(parameterCompareMap)) {
+      if (compareEntry.status === 'removed' && compareEntry.before && !presentNames.has(paramName)) {
+        mapped.push({
+          id: `${REMOVED_WORKFLOW_PARAM_ID_PREFIX}${paramName}`,
+          name: paramName,
+          type: compareEntry.before.type,
+          value: stringifyCompareField(compareEntry.before.value),
+          defaultValue: stringifyCompareField(compareEntry.before.defaultValue),
+          description: compareEntry.before.description,
+          isEditable: true,
+          compareDiff: {
+            status: 'removed',
+            before: {
+              type: compareEntry.before.type,
+              value: stringifyCompareField(compareEntry.before.value),
+              defaultValue: stringifyCompareField(compareEntry.before.defaultValue),
+              description: compareEntry.before.description,
+            },
+          },
+        });
+      }
+    }
+
+    const statusOrder: Record<string, number> = { added: 0, modified: 1, removed: 2, unchanged: 3 };
+    return mapped.sort((a, b) => {
+      const aRank = statusOrder[a.compareDiff?.status ?? 'unchanged'] ?? 3;
+      const bRank = statusOrder[b.compareDiff?.status ?? 'unchanged'] ?? 3;
+      return aRank - bRank;
+    });
+  }, [isCompareView, parameterCompareMap, workflowParameters]);
 
   const onWorkflowParameterAdd = useCallback(() => dispatch(addParameter()), [dispatch]);
   const onDeleteWorkflowParameter = useCallback((event: { id: string }) => dispatch(deleteWorkflowParameter(event.id)), [dispatch]);
@@ -32,6 +109,7 @@ export const WorkflowParametersPanel = (props: CommonPanelProps) => {
       parameters={mappedWorkflowParameters}
       isReadOnly={readOnly}
       useLegacy={useLegacy}
+      compareLabels={isCompareView ? compareLabels : undefined}
       onDismiss={props.toggleCollapse}
       validationErrors={workflowParametersValidationErrors}
       onAddParameter={onWorkflowParameterAdd}

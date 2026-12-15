@@ -17,6 +17,7 @@ let harnessParameterPresent = true;
 
 vi.mock('../../../../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useHostOptions: () => mockHostOptions(),
+  useReadOnly: () => false,
 }));
 
 vi.mock('@microsoft/logic-apps-shared', async (importOriginal) => {

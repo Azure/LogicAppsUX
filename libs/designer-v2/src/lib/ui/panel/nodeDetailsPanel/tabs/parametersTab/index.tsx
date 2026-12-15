@@ -1,14 +1,16 @@
 import constants from '../../../../../common/constants';
+import { useBeforeInputParameters, useNodeCompareData } from '../../../../../core/state/compare/compareSelectors';
 import { useConnectorByNodeId, useShowIdentitySelectorQuery } from '../../../../../core/state/connection/connectionSelector';
 import { addOrUpdateCustomCode, renameCustomCodeFile } from '../../../../../core/state/customcode/customcodeSlice';
 import { useHostOptions, useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
-import type { ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
+import type { NodeInputs, ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
 import {
   DynamicLoadStatus,
   ErrorLevel,
   updateAgentParametersInNode,
   updateNodeParameters,
 } from '../../../../../core/state/operation/operationMetadataSlice';
+import { findMatchingBeforeParameter, getParameterCompareStatus, isParameterEffectivelyEmpty } from '../../../../../core/utils/compare';
 import { useDependencies, useNodesInitialized, useOperationErrorInfo } from '../../../../../core/state/operation/operationSelector';
 import { useIsPanelInPinnedViewMode, usePanelLocation } from '../../../../../core/state/panel/panelSelectors';
 import {
@@ -174,8 +176,14 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     workflowState: state.workflow,
   }));
   const nodeType = useSelector((state: RootState) => state.operations.operationInfo[selectedNodeId]?.type);
-  const readOnly = useReadOnly() || isTabReadOnly;
+  const readOnly = useReadOnly();
   const nodesInitialized = useNodesInitialized();
+  const nodeCompareData = useNodeCompareData(selectedNodeId);
+  const beforeNodeInputs = useBeforeInputParameters(selectedNodeId);
+  const isRemovedInCompare = nodeCompareData?.status === 'removed';
+  const effectiveInputs = isRemovedInCompare && beforeNodeInputs ? beforeNodeInputs : inputs;
+  const compareBeforeInputs = nodeCompareData?.status === 'modified' ? beforeNodeInputs : undefined;
+  const effectiveReadOnly = Boolean(readOnly || isTabReadOnly);
 
   const connectionName = useNodeConnectionName(selectedNodeId);
   const operationInfo = useOperationInfo(selectedNodeId);
@@ -208,15 +216,18 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     if (!nodesInitialized) {
       return true;
     }
-    if (inputs?.dynamicLoadStatus === DynamicLoadStatus.LOADING) {
+    if (effectiveInputs?.dynamicLoadStatus === DynamicLoadStatus.LOADING) {
       return true;
     }
     return false;
-  }, [inputs?.dynamicLoadStatus, nodeMetadata?.subgraphType, nodesInitialized, operationInfo]);
+  }, [effectiveInputs?.dynamicLoadStatus, nodeMetadata?.subgraphType, nodesInitialized, operationInfo]);
 
   const noVisibleParams = useMemo(() => {
-    return !hasParametersToAuthor(inputs?.parameterGroups ?? {});
-  }, [inputs?.parameterGroups]);
+    return (
+      !hasParametersToAuthor(effectiveInputs?.parameterGroups ?? {}) &&
+      !(compareBeforeInputs && hasParametersToAuthor(compareBeforeInputs.parameterGroups ?? {}))
+    );
+  }, [compareBeforeInputs, effectiveInputs?.parameterGroups]);
   const showNoParamsMessage = useMemo(() => {
     const haveDynamicInputsError = errorInfo?.level === ErrorLevel.DynamicInputs;
     return noVisibleParams && !haveDynamicInputsError;
@@ -265,13 +276,14 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
           </MessageBarBody>
         </MessageBar>
       ) : null}
-      {Object.keys(inputs?.parameterGroups ?? {}).map((sectionName) => (
+      {Object.keys(effectiveInputs?.parameterGroups ?? {}).map((sectionName) => (
         <div key={sectionName}>
           <ParameterSection
             key={selectedNodeId}
             nodeId={selectedNodeId}
-            group={inputs.parameterGroups[sectionName]}
-            readOnly={readOnly}
+            group={effectiveInputs.parameterGroups[sectionName]}
+            beforeNodeInputs={compareBeforeInputs}
+            readOnly={effectiveReadOnly}
             tokenGroup={tokenGroup}
             expressionGroup={expressionGroup}
           />
@@ -284,14 +296,14 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
             connectionName={connectionName.result}
             nodeId={selectedNodeId}
             isLoading={connectionName.isLoading}
-            readOnly={!!readOnly || isPaneInPinnedViewMode}
+            readOnly={effectiveReadOnly || isPaneInPinnedViewMode}
             readOnlyReason={isPaneInPinnedViewMode ? cannotUpdateConnectionIfPinnedMessage : undefined}
             hasError={errorInfo?.level === ErrorLevel.Connection}
           />
         </>
       ) : null}
       {!showIdentitySelector.isLoading && showIdentitySelector.result ? (
-        <IdentitySelector nodeId={selectedNodeId} readOnly={!!readOnly} />
+        <IdentitySelector nodeId={selectedNodeId} readOnly={effectiveReadOnly} />
       ) : null}
     </>
   );
@@ -455,12 +467,14 @@ const RefreshIcon = bundleIcon(ArrowClockwise16Filled, ArrowClockwise16Regular);
 export const ParameterSection = ({
   nodeId,
   group,
+  beforeNodeInputs,
   readOnly,
   tokenGroup,
   expressionGroup,
 }: {
   nodeId: string;
   group: ParameterGroup;
+  beforeNodeInputs?: NodeInputs;
   readOnly: boolean | undefined;
   tokenGroup: TokenGroup[];
   expressionGroup: TokenGroup[];
@@ -661,7 +675,7 @@ export const ParameterSection = ({
   // Skip instructions sync when pending edits exist (restored from module store after panel reopen).
   const hasInitializedVersion = useRef(false);
   useEffect(() => {
-    if (!effectiveFoundryVersion || hasInitializedVersion.current) {
+    if (readOnly || !effectiveFoundryVersion || hasInitializedVersion.current) {
       return;
     }
     hasInitializedVersion.current = true;
@@ -707,10 +721,13 @@ export const ParameterSection = ({
         }
       }
     }
-  }, [effectiveFoundryVersion, foundryVersions, selectedFoundryAgent, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
+  }, [readOnly, effectiveFoundryVersion, foundryVersions, selectedFoundryAgent, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
 
   // After a save, Foundry creates a new version — auto-select it
   useEffect(() => {
+    if (readOnly) {
+      return;
+    }
     if (foundryVersions?.length && needsVersionRefresh(nodeId)) {
       // Always consume the flag to prevent leaks (even if version didn't change)
       consumeVersionRefresh(nodeId);
@@ -724,7 +741,7 @@ export const ParameterSection = ({
         }
       }
     }
-  }, [foundryVersions, nodeInputs.parameterGroups, group.id, nodeId, dispatch, selectedFoundryVersion]);
+  }, [readOnly, foundryVersions, nodeInputs.parameterGroups, group.id, nodeId, dispatch, selectedFoundryVersion]);
 
   // Reset pending overrides when the user switches to a different agent (not on initial load).
   // On remount, selectedFoundryAgent?.id goes undefined → actual ID as React Query resolves;
@@ -737,7 +754,8 @@ export const ParameterSection = ({
   );
   const prevRawAgentNameRef = useRef<string | undefined>(rawFoundryAgentName);
   useEffect(() => {
-    if (!isAgentServiceConnection) {
+    if (readOnly || !isAgentServiceConnection) {
+      prevRawAgentNameRef.current = rawFoundryAgentName;
       return;
     }
     const prevId = prevRawAgentNameRef.current;
@@ -761,11 +779,14 @@ export const ParameterSection = ({
         dispatchParamUpdate(dispatch, nodeId, group.id, versionParam, '');
       }
     }
-  }, [isAgentServiceConnection, rawFoundryAgentName, nodeId, nodeInputs.parameterGroups, group.id, dispatch]);
+  }, [readOnly, isAgentServiceConnection, rawFoundryAgentName, nodeId, nodeInputs.parameterGroups, group.id, dispatch]);
 
   // Sync pending Foundry changes to the update store for save-time flushing
   const handleFoundryModelChange = useCallback(
     (modelId: string) => {
+      if (readOnly) {
+        return;
+      }
       setPendingFoundryModel(modelId);
       dispatch(setIsWorkflowDirty(true));
       if (foundryProjectEndpoint && selectedFoundryAgent) {
@@ -783,6 +804,7 @@ export const ParameterSection = ({
       }
     },
     [
+      readOnly,
       foundryProjectEndpoint,
       selectedFoundryAgent,
       nodeId,
@@ -796,6 +818,9 @@ export const ParameterSection = ({
 
   const handleFoundryInstructionsChange = useCallback(
     (instructions: string) => {
+      if (readOnly) {
+        return;
+      }
       setPendingFoundryInstructions(instructions);
       dispatch(setIsWorkflowDirty(true));
       if (foundryProjectEndpoint && selectedFoundryAgent) {
@@ -815,6 +840,7 @@ export const ParameterSection = ({
       }
     },
     [
+      readOnly,
       foundryProjectEndpoint,
       selectedFoundryAgent,
       nodeId,
@@ -829,7 +855,7 @@ export const ParameterSection = ({
   // Sync deploymentId and foundryAgentName when the selected Foundry agent changes
   const prevFoundryAgentIdRef = useRef<string | undefined>(selectedFoundryAgent?.id);
   useEffect(() => {
-    if (!selectedFoundryAgent || selectedFoundryAgent.id === prevFoundryAgentIdRef.current) {
+    if (readOnly || !selectedFoundryAgent || selectedFoundryAgent.id === prevFoundryAgentIdRef.current) {
       prevFoundryAgentIdRef.current = selectedFoundryAgent?.id;
       return;
     }
@@ -846,11 +872,14 @@ export const ParameterSection = ({
     if (nameParam) {
       dispatchParamUpdate(dispatch, nodeId, group.id, nameParam, selectedFoundryAgent.name ?? selectedFoundryAgent.id);
     }
-  }, [selectedFoundryAgent, pendingFoundryModel, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
+  }, [readOnly, selectedFoundryAgent, pendingFoundryModel, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
 
   // Handle version selection — update model/instructions to match the selected version
   const handleFoundryVersionChange = useCallback(
     (version: FoundryAgentVersion) => {
+      if (readOnly) {
+        return;
+      }
       setSelectedFoundryVersion(version.version);
       dispatch(setIsWorkflowDirty(true));
 
@@ -893,6 +922,7 @@ export const ParameterSection = ({
       }
     },
     [
+      readOnly,
       nodeInputs.parameterGroups,
       group.id,
       dispatch,
@@ -911,6 +941,9 @@ export const ParameterSection = ({
 
   const handleCreateFoundryAgent = useCallback(
     async (options: CreateFoundryAgentOptions) => {
+      if (readOnly) {
+        return;
+      }
       const newAgent = await createFoundryAgent.mutateAsync(options);
       const foundryAgentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.foundryAgentName');
 
@@ -937,6 +970,7 @@ export const ParameterSection = ({
       return newAgent;
     },
     [
+      readOnly,
       createFoundryAgent,
       nodeInputs,
       group.id,
@@ -1394,124 +1428,172 @@ export const ParameterSection = ({
     | string
     | undefined;
 
+  const buildSettingTokenFieldProp = (param: ParameterInfo, forceReadOnly?: boolean, forceVisible?: boolean) => {
+    const {
+      id,
+      label,
+      value,
+      required,
+      showTokens,
+      placeholder,
+      helpText,
+      editorViewModel,
+      dynamicData,
+      conditionalVisibility,
+      validationErrors,
+      parameterKey,
+      agentUrlMetadata,
+    } = param;
+
+    const remappedEditorViewModel = isRecordNotEmpty(idReplacements)
+      ? remapEditorViewModelWithNewIds(editorViewModel, idReplacements)
+      : editorViewModel;
+
+    const paramSubset = {
+      id,
+      label,
+      required,
+      showTokens,
+      placeholder,
+      helpText,
+      editorViewModel: remappedEditorViewModel,
+      conditionalVisibility: forceVisible && conditionalVisibility === false ? true : conditionalVisibility,
+      parameterKey,
+      agentUrlMetadata,
+    };
+
+    const { editor, editorOptions } = getEditorAndOptions(
+      operationInfo,
+      param,
+      upstreamNodeIds ?? [],
+      variables,
+      deploymentsForCognitiveServiceAccount ?? [],
+      isA2AWorkflow,
+      foundryAgentsForNode ?? []
+    );
+
+    const createNewResourceEditorProps = getCustomEditorForNewResource(
+      operationInfo,
+      param,
+      cognitiveServiceAccountId,
+      refetchAndSetDeploymentForCognitiveServiceAccount,
+      currentAgentModelType
+    );
+
+    const { value: remappedValues } = isRecordNotEmpty(idReplacements) ? remapValueSegmentsWithNewIds(value, idReplacements) : { value };
+
+    const isCodeEditor = editor?.toLowerCase() === constants.EDITOR.CODE;
+
+    const { subMenu, subComponent } = getConnectionElements(param);
+    const effectiveFieldReadOnly = Boolean(forceReadOnly || readOnly);
+    return {
+      ...paramSubset,
+      readOnly: effectiveFieldReadOnly || editorOptions?.readOnly,
+      value: remappedValues,
+      editor,
+      editorOptions,
+      tokenEditor: true as const,
+      isDynamic: dynamicData !== undefined,
+      isLoading:
+        dynamicData?.status === DynamicLoadStatus.LOADING ||
+        (isAgentConnectorAndFoundryAgentName(operationInfo.connectorId ?? '', param.parameterName ?? '') && !foundryAgentsForNode),
+      errorDetails: dynamicData?.error ? { message: dynamicData.error.message } : undefined,
+      validationErrors: effectiveFieldReadOnly ? undefined : validationErrors,
+      tokenMapping,
+      loadParameterValueFromString,
+      onValueChange: effectiveFieldReadOnly
+        ? () => undefined
+        : (newState: ChangeState, skipStateSave?: boolean) => onValueChange(id, newState, skipStateSave),
+      onComboboxMenuOpen: effectiveFieldReadOnly ? undefined : () => onComboboxMenuOpen(param),
+      onFileNameChange: effectiveFieldReadOnly ? undefined : fileNameChange,
+      pickerCallbacks: getPickerCallbacks(param),
+      tokenpickerButtonProps: {
+        location: panelLocation === PanelLocation.Left ? TokenPickerButtonLocation.Right : TokenPickerButtonLocation.Left,
+        hideButtonOptions: {
+          hideDynamicContent: isAgentServiceConnection,
+          hideExpression: isAgentServiceConnection,
+        },
+      },
+      agentParameterButtonProps: { showAgentParameterButton },
+      hostOptions: {
+        suppressCastingForSerialize,
+        isMultiVariableEnabled: enableMultiVariable,
+      },
+      onCastParameter: (value: ValueSegment[], type?: string, format?: string, suppressCasting?: boolean) =>
+        parameterValueToString(
+          {
+            value,
+            type: type ?? 'string',
+            info: { format },
+            suppressCasting,
+          } as ParameterInfo,
+          false,
+          idReplacements,
+          shouldEncodeParameterValueForOperationBasedOnMetadata(operationInfo)
+        ) ?? '',
+      getTokenPicker: (
+        editorId: string,
+        labelId: string,
+        tokenPickerMode?: TokenPickerMode,
+        editorType?: string,
+        tokenClickedCallback?: (token: ValueSegment) => void
+      ) => getTokenPicker(param, editorId, labelId, tokenPickerMode, editorType, isCodeEditor, tokenClickedCallback),
+      subComponent: effectiveFieldReadOnly ? undefined : subComponent,
+      subMenu: effectiveFieldReadOnly ? undefined : subMenu,
+      newResourceProps: effectiveFieldReadOnly ? undefined : createNewResourceEditorProps,
+      hideTokenPicker: effectiveFieldReadOnly || !isWithinAgenticLoop /* only used in python code editor */,
+    };
+  };
+
+  const matchedBeforeKeys = new Set<string>();
   const settings: Settings[] = group?.parameters
     .filter((x) => !x.hideInUI && shouldUseParameterInGroup(x, group.parameters))
-    .map((param) => {
-      const {
-        id,
-        label,
-        value,
-        required,
-        showTokens,
-        placeholder,
-        helpText,
-        editorViewModel,
-        dynamicData,
-        conditionalVisibility,
-        validationErrors,
-        parameterKey,
-        agentUrlMetadata,
-      } = param;
+    .map((param): Settings => {
+      if (beforeNodeInputs) {
+        const beforeParam = findMatchingBeforeParameter(beforeNodeInputs, param);
+        if (beforeParam) {
+          matchedBeforeKeys.add(beforeParam.parameterKey);
+        }
+        const diffStatus = getParameterCompareStatus(beforeParam, param);
+        if (diffStatus !== 'unchanged') {
+          const beforeSettingProp =
+            beforeParam && (diffStatus === 'modified' || diffStatus === 'removed')
+              ? buildSettingTokenFieldProp(beforeParam, true, true)
+              : undefined;
+          return {
+            settingType: 'SettingTokenField',
+            settingProp: buildSettingTokenFieldProp(param, false, true),
+            compareDiff: {
+              status: diffStatus,
+              beforeSettingProp,
+            },
+          };
+        }
+      }
 
-      const remappedEditorViewModel = isRecordNotEmpty(idReplacements)
-        ? remapEditorViewModelWithNewIds(editorViewModel, idReplacements)
-        : editorViewModel;
-
-      const paramSubset = {
-        id,
-        label,
-        required,
-        showTokens,
-        placeholder,
-        helpText,
-        editorViewModel: remappedEditorViewModel,
-        conditionalVisibility,
-        parameterKey,
-        agentUrlMetadata,
-      };
-
-      const { editor, editorOptions } = getEditorAndOptions(
-        operationInfo,
-        param,
-        upstreamNodeIds ?? [],
-        variables,
-        deploymentsForCognitiveServiceAccount ?? [],
-        isA2AWorkflow,
-        foundryAgentsForNode ?? []
-      );
-
-      const createNewResourceEditorProps = getCustomEditorForNewResource(
-        operationInfo,
-        param,
-        cognitiveServiceAccountId,
-        refetchAndSetDeploymentForCognitiveServiceAccount,
-        currentAgentModelType
-      );
-
-      const { value: remappedValues } = isRecordNotEmpty(idReplacements) ? remapValueSegmentsWithNewIds(value, idReplacements) : { value };
-
-      const isCodeEditor = editor?.toLowerCase() === constants.EDITOR.CODE;
-
-      const { subMenu, subComponent } = getConnectionElements(param);
       return {
         settingType: 'SettingTokenField',
-        settingProp: {
-          ...paramSubset,
-          readOnly: editorOptions?.readOnly || readOnly,
-          value: remappedValues,
-          editor,
-          editorOptions,
-          tokenEditor: true,
-          isDynamic: dynamicData !== undefined,
-          isLoading:
-            dynamicData?.status === DynamicLoadStatus.LOADING ||
-            (isAgentConnectorAndFoundryAgentName(operationInfo.connectorId ?? '', param.parameterName ?? '') && !foundryAgentsForNode),
-          errorDetails: dynamicData?.error ? { message: dynamicData.error.message } : undefined,
-          validationErrors,
-          tokenMapping,
-          loadParameterValueFromString,
-          onValueChange: (newState: ChangeState, skipStateSave?: boolean) => onValueChange(id, newState, skipStateSave),
-          onComboboxMenuOpen: () => onComboboxMenuOpen(param),
-          onFileNameChange: fileNameChange,
-          pickerCallbacks: getPickerCallbacks(param),
-          tokenpickerButtonProps: {
-            location: panelLocation === PanelLocation.Left ? TokenPickerButtonLocation.Right : TokenPickerButtonLocation.Left,
-            hideButtonOptions: {
-              hideDynamicContent: isAgentServiceConnection,
-              hideExpression: isAgentServiceConnection,
-            },
-          },
-          agentParameterButtonProps: { showAgentParameterButton },
-          hostOptions: {
-            suppressCastingForSerialize,
-            isMultiVariableEnabled: enableMultiVariable,
-          },
-          onCastParameter: (value: ValueSegment[], type?: string, format?: string, suppressCasting?: boolean) =>
-            parameterValueToString(
-              {
-                value,
-                type: type ?? 'string',
-                info: { format },
-                suppressCasting,
-              } as ParameterInfo,
-              false,
-              idReplacements,
-              shouldEncodeParameterValueForOperationBasedOnMetadata(operationInfo)
-            ) ?? '',
-          getTokenPicker: (
-            editorId: string,
-            labelId: string,
-            tokenPickerMode?: TokenPickerMode,
-            editorType?: string,
-            tokenClickedCallback?: (token: ValueSegment) => void
-          ) => getTokenPicker(param, editorId, labelId, tokenPickerMode, editorType, isCodeEditor, tokenClickedCallback),
-          subComponent: subComponent,
-          subMenu: subMenu,
-          newResourceProps: createNewResourceEditorProps,
-          hideTokenPicker: !isWithinAgenticLoop /* only used in python code editor */,
-        },
+        settingProp: buildSettingTokenFieldProp(param),
       };
     });
+
+  if (beforeNodeInputs) {
+    const beforeGroup = beforeNodeInputs.parameterGroups?.[group.id];
+    for (const beforeParam of beforeGroup?.parameters ?? []) {
+      if (beforeParam.hideInUI || matchedBeforeKeys.has(beforeParam.parameterKey) || isParameterEffectivelyEmpty(beforeParam)) {
+        continue;
+      }
+      const beforeSettingProp = buildSettingTokenFieldProp(beforeParam, true, true);
+      settings.push({
+        settingType: 'SettingTokenField',
+        settingProp: beforeSettingProp,
+        compareDiff: {
+          status: 'removed',
+          beforeSettingProp,
+        },
+      });
+    }
+  }
 
   // Hide AI model and system instructions when Foundry manages them
   const filterFoundryManagedSettings = (items: typeof settings) =>
@@ -1683,6 +1765,7 @@ export const ParameterSection = ({
                 selectedInstructions={pendingFoundryInstructions}
                 onModelChange={handleFoundryModelChange}
                 onInstructionsChange={handleFoundryInstructionsChange}
+                disabled={readOnly}
                 versions={foundryVersions}
                 versionsLoading={foundryVersionsLoading}
                 selectedVersion={effectiveFoundryVersion}
@@ -1774,6 +1857,7 @@ export const ParameterSection = ({
       sectionName={group.description}
       title={group.description}
       settings={settings}
+      isReadOnly={readOnly}
       showHeading={!!group.description}
       expanded={sectionExpanded}
       onHeaderClick={onExpandSection}

@@ -56,6 +56,7 @@ import {
   useIsCopilotModifiedNode,
   useSelectedLoopRepetition,
 } from '../../core/state/workflow/workflowSelectors';
+import { useNodeCompareStatus } from '../../core/state/compare';
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { setRepetitionRunData } from '../../core/state/workflow/workflowSlice';
 import { getAgentRepetitionIdentity, getScopeRepetitionName, useRepetitionName } from '../common/LoopsPager/helper';
@@ -178,7 +179,6 @@ export const NodeRunDataSync = ({
 };
 
 const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
-  const readOnly = useReadOnly();
   const sharedOption = useSharedNodeUi();
   const shared = data?.presentation?.shared ?? sharedOption;
   const isMonitoringView = useMonitoringView();
@@ -197,6 +197,8 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   const parentNodeId = useParentNodeId(id);
   const isLoadingDynamicData = useIsNodeLoadingDynamicData(id);
   const copilotModified = useIsCopilotModifiedNode(id);
+  const compareStatus = useNodeCompareStatus(id);
+  const effectiveReadOnly = useReadOnly();
   const initialMountSettled = useInitialMountSettled();
 
   const suppressDefaultNodeSelect = useSuppressDefaultNodeSelectFunctionality();
@@ -283,12 +285,12 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
         loopSources,
         graphId: metadata?.graphId,
       },
-      canDrag: !readOnly && !isTrigger && !isMcpClient,
+      canDrag: !effectiveReadOnly && !isTrigger && !isMcpClient,
       collect: (monitor) => ({
         isDragging: monitor.isDragging(),
       }),
     }),
-    [readOnly, metadata, dependencies]
+    [effectiveReadOnly, metadata, dependencies]
   );
 
   const isSelected = useIsNodeSelectedInOperationPanel(id);
@@ -297,7 +299,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   const isLeaf = useIsLeafNode(id);
   const label = useNodeDisplayName(id);
 
-  const showLeafComponents = useMemo(() => !readOnly && isLeaf && !isMcpClient, [readOnly, isLeaf, isMcpClient]);
+  const showLeafComponents = useMemo(() => !effectiveReadOnly && isLeaf && !isMcpClient, [effectiveReadOnly, isLeaf, isMcpClient]);
 
   const { iconUri } = useOperationVisuals(id);
 
@@ -440,7 +442,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   const canEditTestData =
     shared &&
     !isTrigger &&
-    !readOnly &&
+    !effectiveReadOnly &&
     !isMonitoringView &&
     !suppressDefaultNodeSelect &&
     hasTestDataSchema &&
@@ -469,7 +471,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   return (
     <>
       <div className="nopan" ref={ref as any}>
-        <EdgeDrawTargetHandle axis={handleAxis} />
+        <EdgeDrawTargetHandle axis={handleAxis} readOnly={effectiveReadOnly} />
         <OperationNodeCard
           id={id}
           sharedPresentation={data?.presentation?.shared}
@@ -493,10 +495,11 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
           isSelected={isSelected || isMultiSelected}
           isPinned={isPinned}
           runData={scopedRunData}
-          readOnly={readOnly}
+          compareStatus={compareStatus}
+          readOnly={effectiveReadOnly}
           onClick={nodeClick}
           onContextMenu={onContextMenu}
-          onDeleteClick={readOnly || isMonitoringView ? undefined : deleteClick}
+          onDeleteClick={effectiveReadOnly || isMonitoringView ? undefined : deleteClick}
           onCopyClick={copyClick}
           setFocus={shouldFocus}
           staticResultsEnabled={!!staticResults && staticResults.staticResultOptions === StaticResultOption.ENABLED}
@@ -510,7 +513,9 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
           copilotModified={copilotModified}
         />
         {showCopyCallout ? <CopyTooltip id={id} targetRef={ref} hideTooltip={clearCopyTooltip} /> : null}
-        {!isMcpClient && <EdgeDrawSourceHandle axis={handleAxis} highlighted={isSelected || isMultiSelected} />}
+        {!isMcpClient && (
+          <EdgeDrawSourceHandle axis={handleAxis} highlighted={isSelected || isMultiSelected} readOnly={effectiveReadOnly} />
+        )}
       </div>
       {showLeafComponents && initialMountSettled ? (
         <div className={'edge-drop-zone-container'} style={shared && handleAxis === 'horizontal' ? horizontalTerminalStyle : undefined}>

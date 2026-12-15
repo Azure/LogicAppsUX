@@ -50,7 +50,7 @@ const MultiSelectPanelBody = ({ panelLocation, onClose }: MultiSelectPanelBodyPr
 
   const selectedNodeIds = useOperationPanelSelectedNodeIds();
   const canWrap = useCanWrapSelectedNodes();
-  const editLocked = useSelector((state: RootState) => isWorkflowEditLocked(state.designerOptions));
+  const editLocked = useSelector((state: RootState) => isWorkflowEditLocked(state.designerOptions, state.compare));
 
   const copyButtonRef = useRef<HTMLButtonElement>(null);
   const [showCopyCallout, setShowCopyCallout] = useState(false);

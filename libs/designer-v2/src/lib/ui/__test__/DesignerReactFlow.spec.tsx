@@ -5,6 +5,7 @@ import { useDebouncedEffect } from '@react-hookz/web';
 import { getViewportForBounds } from '@xyflow/react';
 import { DESIGNER_MIN_ZOOM } from '../designerViewport';
 import { designerUiTokens } from '@microsoft/designer-ui-v2';
+import { tokens } from '@fluentui/react-components';
 
 // ── Mock state toggles ──────────────────────────────────────────────────────
 let mockIsInitialized = true;
@@ -226,7 +227,7 @@ describe('DesignerReactFlow (designer-v2)', () => {
       expect(capturedReactFlowProps.colorMode).toBe(dark ? 'dark' : 'light');
       mockSharedNodeUi = false;
       view.rerender(<DesignerReactFlow canvasRef={createCanvasRef()} />);
-      expect(capturedReactFlowProps.style).toBeUndefined();
+      expect(capturedReactFlowProps.style).toEqual(dark ? undefined : { backgroundColor: tokens.colorNeutralBackground2 });
       expect(capturedReactFlowProps.colorMode).toBe(dark ? 'dark' : 'light');
     });
 

@@ -10,10 +10,12 @@ let mockReadOnly = false;
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
+  useSelector: (selector: (state: any) => any) => selector({}),
 }));
 
 vi.mock('../parsers/ParseReduxAction', () => ({
   initializeGraphState: vi.fn((payload: unknown) => ({ type: 'initializeGraphState', payload })),
+  invalidateGraphLoadGeneration: vi.fn(),
 }));
 
 vi.mock('../state/customcode/customcodeSlice', () => ({
@@ -25,6 +27,7 @@ vi.mock('../state/designerOptions/designerOptionsSelectors', () => ({
   useAreServicesInitialized: () => true,
   useMonitoringView: () => mockIsMonitoringView,
   useReadOnly: () => mockReadOnly,
+  useHostReadOnly: () => mockReadOnly,
 }));
 
 vi.mock('../state/designerOptions/designerOptionsSlice', () => ({
@@ -40,6 +43,7 @@ vi.mock('../state/workflow/workflowSlice', () => ({
 
 vi.mock('../state/global', () => ({
   resetWorkflowState: vi.fn(() => ({ type: 'resetWorkflowState' })),
+  resetNodesLoadStatus: vi.fn(() => ({ type: 'resetNodesLoadStatus' })),
 }));
 
 vi.mock('../utils/workflow', () => ({
@@ -80,7 +84,9 @@ vi.mock('@tanstack/react-query', () => ({
 }));
 
 vi.mock('../state/panel/panelSlice', () => ({
+  clearPanel: vi.fn(() => ({ type: 'clearPanel' })),
   initRunInPanel: vi.fn((payload: unknown) => ({ type: 'initRunInPanel', payload })),
+  setIsPanelLoading: vi.fn((payload: unknown) => ({ type: 'setIsPanelLoading', payload })),
 }));
 
 vi.mock('../actions/bjsworkflow/initialize', () => ({
@@ -284,5 +290,73 @@ describe('BJSWorkflowProvider', () => {
     expect(dispatchedActionTypes).not.toContain('setHasUnsupportedMultipleTriggers');
     expect(dispatchedActionTypes).not.toContain('resetWorkflowState');
     expect(initializeGraphState).not.toHaveBeenCalled();
+  });
+
+  it('clears stale panel loading state when reloading or replacing the graph', () => {
+    renderProvider({ definition: { triggers: { manual: {} }, actions: {} } });
+
+    const dispatchedActions = mockDispatch.mock.calls.map(([action]) => action);
+    const panelLoadingFalseIdx = dispatchedActions.findIndex((action) => action?.type === 'setIsPanelLoading' && action?.payload === false);
+    const initGraphIdx = dispatchedActions.findIndex((action) => action?.type === 'initializeGraphState');
+
+    expect(panelLoadingFalseIdx).toBeGreaterThanOrEqual(0);
+    expect(initGraphIdx).toBeGreaterThan(panelLoadingFalseIdx);
+  });
+
+  it('preserves Redux custom-code edits across Compare enter and exit while resetting on non-compare reload', () => {
+    const draftWorkflow: Workflow = {
+      definition: { triggers: { manual: {} }, actions: {} },
+      connectionReferences: {},
+    };
+    const prodWorkflow: Workflow = {
+      definition: { triggers: { manual: {} }, actions: {} },
+      connectionReferences: {},
+    };
+    const initialCustomCode = { 'script.csx': 'console.log("server");' };
+
+    const { rerender } = render(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('initCustomCode');
+
+    // Entering Compare with the same customCode prop preserves unsaved Redux custom-code edits
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode} compareWorkflow={prodWorkflow} isCompareView={true}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('initCustomCode');
+
+    // Exiting Compare with the same customCode prop also preserves unsaved Redux custom-code edits
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode} compareWorkflow={undefined} isCompareView={false}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('initCustomCode');
+
+    // A non-compare reload (e.g. Discard) still dispatches initCustomCode to reset server state
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider
+          workflow={{ ...draftWorkflow, definition: { triggers: { manual: {} }, actions: { Reset: { type: 'Compose', inputs: 1 } } } }}
+          customCode={initialCustomCode}
+        >
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('initCustomCode');
   });
 });

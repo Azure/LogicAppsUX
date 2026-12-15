@@ -1,16 +1,17 @@
 import type { Workflow } from '../common/models/workflow';
 import { ProviderWrappedContext } from './ProviderWrappedContext';
 import { initializeDynamicDataInNodes } from './actions/bjsworkflow/operationdeserializer';
-import { initializeGraphState } from './parsers/ParseReduxAction';
+import { initializeGraphState, invalidateGraphLoadGeneration } from './parsers/ParseReduxAction';
+import type { CompareLabels } from './state/compare/compareSlice';
 import { initCustomCode } from './state/customcode/customcodeSlice';
 import {
   useAreDesignerOptionsInitialized,
   useAreServicesInitialized,
+  useHostReadOnly,
   useMonitoringView,
-  useReadOnly,
 } from './state/designerOptions/designerOptionsSelectors';
 import { initializeServices } from './state/designerOptions/designerOptionsSlice';
-import { resetWorkflowState } from './state/global';
+import { resetNodesLoadStatus, resetWorkflowState } from './state/global';
 import { setWorkflowKind, setRunInstance, setHasUnsupportedMultipleTriggers, initWorkflowSpec } from './state/workflow/workflowSlice';
 import type { AppDispatch, RootState } from './store';
 import { parseWorkflowKind } from './utils/workflow';
@@ -22,7 +23,7 @@ import type React from 'react';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { isCancelledError, useQuery } from '@tanstack/react-query';
 import { useDispatch } from 'react-redux';
-import { initRunInPanel } from './state/panel/panelSlice';
+import { clearPanel, initRunInPanel, setIsPanelLoading } from './state/panel/panelSlice';
 import { initializeDiscoveryPanelFavoriteOperations } from './actions/bjsworkflow/initialize';
 import { clearAllErrors } from './state/operation/operationMetadataSlice';
 
@@ -41,6 +42,12 @@ export interface BJSWorkflowProviderProps {
   // used to force a workflow rerender when switching from code view
   workflowId?: string;
   workflow: Workflow;
+  /** Optional baseline (e.g., production) workflow to compare against the current draft workflow. */
+  compareWorkflow?: Workflow;
+  /** Enables combined draft-vs-prod compare view when `compareWorkflow` is provided. Defaults to `Boolean(compareWorkflow)`. */
+  isCompareView?: boolean;
+  /** Optional display labels for the baseline (`beforeLabel`, default "Production") and target (`afterLabel`, default "Draft") versions in compare view. */
+  compareLabels?: CompareLabels;
   customCode?: Record<string, string>;
   runInstance?: LogicAppsV2.RunInstanceDefinition | null;
   children?: React.ReactNode;
@@ -53,6 +60,9 @@ export interface BJSWorkflowProviderProps {
 const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   workflowId,
   workflow,
+  compareWorkflow,
+  isCompareView,
+  compareLabels,
   children,
   runInstance,
   customCode,
@@ -63,22 +73,40 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   const dispatch = useDispatch<AppDispatch>();
   const connectionService = useContext(ProviderWrappedContext)?.connectionService;
 
-  const isReadOnly = useReadOnly();
+  const isHostReadOnly = useHostReadOnly();
   const isMonitoringView = useMonitoringView();
   const initialized = useRef(false);
   const acknowledgedWorkflow = useRef<Workflow>();
   const lastValidatedConnectionService = useRef(connectionService);
 
+  const effectiveCompareWorkflow = useMemo(() => (isCompareView === false ? undefined : compareWorkflow), [compareWorkflow, isCompareView]);
+  const isCompareActive = Boolean(effectiveCompareWorkflow);
+  const prevCompareActive = useRef(isCompareActive);
+  const prevWorkflowId = useRef(workflowId);
+  const lastInitializedCustomCode = useRef(customCode);
+
   // Computed synchronously during render (not in the effect below) and exposed via context so
   // Designer can pick the fallback on its very first render for this workflow -- see
   // useIsUnsupportedMultipleTriggers's doc comment for why the Redux-effect-derived flag is too late.
-  const isUnsupportedMultipleTriggers = useMemo(() => hasMultipleTriggers(workflow?.definition), [workflow]);
+  const isUnsupportedMultipleTriggers = useMemo(
+    () => hasMultipleTriggers(workflow?.definition) || (isCompareActive && hasMultipleTriggers(effectiveCompareWorkflow?.definition)),
+    [workflow, isCompareActive, effectiveCompareWorkflow]
+  );
 
   // Workflow schemas may define a non-callable property named toString, which breaks the default deep comparator.
   useCustomCompareEffect(
     () => {
+      const compareToggled = prevCompareActive.current !== isCompareActive;
+      const isSameWorkflow = prevWorkflowId.current === workflowId;
+      const shouldPreserveCustomCodeEdits =
+        initialized.current && compareToggled && isSameWorkflow && isEqual(lastInitializedCustomCode.current, customCode);
+      prevCompareActive.current = isCompareActive;
+      prevWorkflowId.current = workflowId;
+
       const alreadyApplied =
         initialized.current &&
+        !compareToggled &&
+        !isCompareActive &&
         !isUnsupportedMultipleTriggers &&
         externallyAppliedWorkflow &&
         acknowledgedWorkflow.current !== externallyAppliedWorkflow &&
@@ -96,6 +124,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       // canvas is never rendered against unsupported data (see BJSDeserializer's RENDER_MULTIPLE_TRIGGERS
       // guard, which this pre-check is intended to make unreachable in the normal designer flow).
       if (isUnsupportedMultipleTriggers) {
+        invalidateGraphLoadGeneration();
         // Clear any graph/operation/panel-selection state left over from a previously-loaded workflow in
         // this same DesignerProvider instance (e.g. switching from code view back to designer view after
         // editing in a second trigger, without the id/workflowId changing). Without this, the canvas
@@ -106,20 +135,57 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
         dispatch(resetWorkflowState());
       }
 
+      if (compareToggled) {
+        invalidateGraphLoadGeneration();
+        dispatch(clearPanel());
+        dispatch(resetNodesLoadStatus());
+      }
+
+      dispatch(setIsPanelLoading(false));
       dispatch(clearAllErrors());
       dispatch(initWorkflowSpec('BJS'));
       dispatch(setWorkflowKind(parseWorkflowKind(workflow?.kind)));
       dispatch(setRunInstance(runInstance ?? null));
       dispatch(initRunInPanel(runInstance ?? null));
-      dispatch(initCustomCode(customCode));
+      if (!shouldPreserveCustomCodeEdits) {
+        lastInitializedCustomCode.current = customCode;
+        dispatch(initCustomCode(customCode));
+      }
       dispatch(setHasUnsupportedMultipleTriggers(isUnsupportedMultipleTriggers));
 
       if (!isUnsupportedMultipleTriggers) {
-        dispatch(initializeGraphState({ workflowDefinition: workflow, runInstance, isMultiVariableEnabled }));
+        dispatch(
+          initializeGraphState({
+            workflowDefinition: workflow,
+            runInstance,
+            isMultiVariableEnabled,
+            compareWorkflow: effectiveCompareWorkflow,
+            compareLabels,
+          })
+        );
       }
     },
-    [workflowId, runInstance, workflow, customCode, isReadOnly, isMonitoringView, isUnsupportedMultipleTriggers, externallyAppliedWorkflow],
+    [
+      workflowId,
+      runInstance,
+      workflow,
+      effectiveCompareWorkflow,
+      isCompareActive,
+      compareLabels,
+      customCode,
+      isHostReadOnly,
+      isMonitoringView,
+      isUnsupportedMultipleTriggers,
+      externallyAppliedWorkflow,
+    ],
     isEqual
+  );
+
+  useEffect(
+    () => () => {
+      invalidateGraphLoadGeneration();
+    },
+    []
   );
 
   useEffect(() => {

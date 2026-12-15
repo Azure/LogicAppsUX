@@ -179,4 +179,62 @@ describe('graph initialization orchestration', () => {
     expect(store.getState().workflow.operations.Nested).toEqual({ type: 'Compose', inputs: 'inside' });
     expect(metadata.initializeDynamicDataInNodes).not.toHaveBeenCalled();
   });
+
+  it('passes production connection references (not merged draft overrides) to deserializeCompareBaselineMetadata', async () => {
+    const baselineSpy = vi.spyOn(metadata, 'deserializeCompareBaselineMetadata').mockResolvedValue({});
+    const prodConnections = {
+      shared_office365: {
+        api: { id: '/managedApis/office365' },
+        connection: { id: '/connections/prod-office365' },
+        connectionName: 'prod-office365',
+      },
+    };
+    const draftConnections = {
+      shared_office365: {
+        api: { id: '/managedApis/office365' },
+        connection: { id: '/connections/draft-office365' },
+        connectionName: 'draft-office365',
+      },
+    };
+    const prodWorkflow: Workflow = {
+      kind: 'Stateful',
+      connectionReferences: prodConnections,
+      definition: {
+        ...initialWorkflowState.originalDefinition,
+        triggers: { manual: { type: 'Request', kind: 'Http', inputs: {} } },
+        actions: { Step_A: { type: 'Compose', inputs: 'prod-value' } },
+      },
+    };
+    const draftWorkflow: Workflow = {
+      kind: 'Stateful',
+      connectionReferences: draftConnections,
+      definition: {
+        ...initialWorkflowState.originalDefinition,
+        triggers: { manual: { type: 'Request', kind: 'Http', inputs: {} } },
+        actions: { Step_A: { type: 'Compose', inputs: 'draft-value' } },
+      },
+    };
+
+    const { createStore } = setup();
+    const store = createStore();
+    await store
+      .dispatch(
+        initializeGraphState({
+          workflowDefinition: draftWorkflow,
+          compareWorkflow: prodWorkflow,
+          runInstance: null,
+        })
+      )
+      .unwrap();
+    await settleInitialization();
+
+    expect(baselineSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Set),
+      prodConnections,
+      expect.anything(),
+      expect.anything(),
+      undefined
+    );
+  });
 });

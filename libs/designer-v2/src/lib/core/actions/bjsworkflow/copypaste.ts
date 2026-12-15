@@ -38,6 +38,7 @@ import type { WorkflowNode } from '../../parsers/models/workflowNode';
 import type { NodeTokens } from '../../state/tokens/tokensSlice';
 import { addDynamicTokens } from '../../state/tokens/tokensSlice';
 import { getConnectionReferenceForNodeId } from '../../state/connection/connectionSelector';
+import { beginActivePasteOperation, endActivePasteOperation, getActiveGraphLoadGeneration } from '../../parsers/graphLoadGeneration';
 import { getStaticResultForNodeId } from '../../state/staticresultschema/staitcresultsSelector';
 import { initScopeCopiedStaticResultProperties } from '../../state/staticresultschema/staticresultsSlice';
 import { storeStateToUndoRedoHistory } from './undoRedo';
@@ -213,7 +214,8 @@ export const copyOperations = createAsyncThunk('copyOperations', async (payload:
 // Cut = copy to clipboard then delete. Re-uses copyOperations logic, then dispatches deleteOperations.
 export const cutOperations = createAsyncThunk('cutOperations', async (payload: CopyOperationsPayload, { dispatch, getState }) => {
   const { nodeIds } = payload;
-  if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+  const initialState = getState() as RootState;
+  if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions, initialState.compare)) {
     return;
   }
 
@@ -222,8 +224,9 @@ export const cutOperations = createAsyncThunk('cutOperations', async (payload: C
 
   // Then delete — import is inline to avoid circular dependency
   const { deleteOperations } = await import('./delete');
-  // The host can enter monitoring while the selection is being serialized for Copy.
-  if (isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+  // The host can enter monitoring or compare while the selection is being serialized for Copy.
+  const currentState = getState() as RootState;
+  if (isWorkflowEditLocked(currentState.designerOptions, currentState.compare)) {
     return;
   }
   dispatch(storeStateToUndoRedoHistory({ type: cutOperations.pending } as any));
@@ -251,19 +254,40 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
   if (!actionId || !relationshipIds || !nodeData) {
     throw new Error('Operation does not exist');
   }
+  const initialState = getState() as RootState;
+  if (isWorkflowEditLocked(initialState.designerOptions, initialState.compare)) {
+    return;
+  }
+
+  const startLoadGeneration = getActiveGraphLoadGeneration();
+  const isPasteStillValid = (): boolean => {
+    const currentState = getState() as RootState;
+    return (
+      getActiveGraphLoadGeneration() === startLoadGeneration && !isWorkflowEditLocked(currentState.designerOptions, currentState.compare)
+    );
+  };
+  const scopedDispatch = ((action: Parameters<typeof dispatch>[0]) => {
+    if (!isPasteStillValid()) {
+      return undefined;
+    }
+    return dispatch(action);
+  }) as typeof dispatch;
 
   const isStandalonePaste = !payload.skipUndoSnapshot;
   if (isStandalonePaste) {
     activeStandalonePastes += 1;
   }
+  beginActivePasteOperation(startLoadGeneration);
+  let panelLoadingStarted = false;
 
   try {
     const nodeId = getNonDuplicateNodeId((getState() as RootState).workflow.nodesMetadata, actionId);
 
-    dispatch(setIsPanelLoading(true));
+    panelLoadingStarted = true;
+    scopedDispatch(setIsPanelLoading(true));
 
     // update workflow
-    dispatch(
+    scopedDispatch(
       pasteNode({
         nodeId: nodeId,
         relationshipIds: relationshipIds,
@@ -273,14 +297,17 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
       })
     );
 
-    dispatch(setFocusNode(nodeId));
-    dispatch(initializeOperationInfo({ id: nodeId, ...operationInfo }));
+    scopedDispatch(setFocusNode(nodeId));
+    scopedDispatch(initializeOperationInfo({ id: nodeId, ...operationInfo }));
     if (!isExpressionConnectionMapping(connectionData)) {
-      await initializeOperationDetails(nodeId, operationInfo, getState as () => RootState, dispatch);
+      await initializeOperationDetails(nodeId, operationInfo, getState as () => RootState, scopedDispatch);
+      if (!isPasteStillValid()) {
+        return;
+      }
     }
 
     // replace new nodeId if there exists a copy of the copied node
-    dispatch(initializeNodes({ nodes: [{ ...nodeData, id: nodeId }] }));
+    scopedDispatch(initializeNodes({ nodes: [{ ...nodeData, id: nodeId }] }));
 
     const updatedTokens = (nodeTokenData?.tokens ?? []).map((token) => {
       // Modify the actionName to a unique value
@@ -293,7 +320,7 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
       };
     });
 
-    dispatch(
+    scopedDispatch(
       addDynamicTokens({
         nodeId,
         tokens: updatedTokens,
@@ -301,17 +328,20 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
     );
 
     if (connectionData) {
-      dispatch(initCopiedConnectionMap({ connectionReferences: { [nodeId]: connectionData } }));
+      scopedDispatch(initCopiedConnectionMap({ connectionReferences: { [nodeId]: connectionData } }));
     }
     if (comment) {
-      dispatch(setNodeDescription({ nodeId, description: comment }));
+      scopedDispatch(setNodeDescription({ nodeId, description: comment }));
     }
 
-    updateAllUpstreamNodes(getState() as RootState, dispatch);
-    dispatch(setIsPanelLoading(false));
+    updateAllUpstreamNodes(getState() as RootState, scopedDispatch);
 
     return nodeId;
   } finally {
+    if (panelLoadingStarted && getActiveGraphLoadGeneration() === startLoadGeneration) {
+      dispatch(setIsPanelLoading(false));
+    }
+    endActivePasteOperation(startLoadGeneration);
     if (isStandalonePaste) {
       activeStandalonePastes = Math.max(0, activeStandalonePastes - 1);
     }
@@ -344,13 +374,33 @@ export const pasteScopeOperation = createAsyncThunk(
     if (!actionId || !relationshipIds || !serializedValue) {
       throw new Error('Operation does not exist');
     }
+    const state = getState() as RootState;
+    if (isWorkflowEditLocked(state.designerOptions, state.compare)) {
+      return;
+    }
+
+    const startLoadGeneration = getActiveGraphLoadGeneration();
+    const isPasteStillValid = (): boolean => {
+      const currentState = getState() as RootState;
+      return (
+        getActiveGraphLoadGeneration() === startLoadGeneration && !isWorkflowEditLocked(currentState.designerOptions, currentState.compare)
+      );
+    };
+    const scopedDispatch = ((action: Parameters<typeof dispatch>[0]) => {
+      if (!isPasteStillValid()) {
+        return undefined;
+      }
+      return dispatch(action);
+    }) as typeof dispatch;
+
     const isStandalonePaste = !payload.skipUndoSnapshot;
     if (isStandalonePaste) {
       activeStandalonePastes += 1;
     }
+    beginActivePasteOperation(startLoadGeneration);
+    let panelLoadingStarted = false;
     try {
       const { graphId, parentId } = relationshipIds;
-      const state = getState() as RootState;
       const idReplacements = state.workflow.idReplacements;
       const existingNodesMetadata = replaceIdsOfExistingNodes(state.workflow.nodesMetadata, idReplacements);
       const nodeId = getNonDuplicateNodeId(existingNodesMetadata, actionId);
@@ -389,7 +439,7 @@ export const pasteScopeOperation = createAsyncThunk(
             };
           }
         }
-        dispatch(initScopeCopiedConnections(copiedConnections));
+        scopedDispatch(initScopeCopiedConnections(copiedConnections));
       }
       for (const [id, action] of Object.entries(actions)) {
         const connectionName = (action as LogicAppsV2.ServiceProvider).inputs?.serviceProviderConfiguration?.connectionName;
@@ -400,7 +450,7 @@ export const pasteScopeOperation = createAsyncThunk(
         ) {
           const mapping = getServiceProviderConnectionMapping(connectionName);
           if (isExpressionConnectionMapping(mapping)) {
-            dispatch(
+            scopedDispatch(
               setNodeConnectionMapping({
                 nodeId: id,
                 mapping: { ...mapping, expression: remapConnectionExpression(mapping.expression, pasteParams.renamedNodes) },
@@ -414,9 +464,9 @@ export const pasteScopeOperation = createAsyncThunk(
         }
       }
       if (Object.keys(staticResults).length > 0) {
-        dispatch(initScopeCopiedStaticResultProperties(replaceIdsOfExistingNodes(staticResults, pasteParams.renamedNodes)));
+        scopedDispatch(initScopeCopiedStaticResultProperties(replaceIdsOfExistingNodes(staticResults, pasteParams.renamedNodes)));
       }
-      dispatch(
+      scopedDispatch(
         pasteScopeNode({
           relationshipIds,
           scopeNode: nodes[0],
@@ -427,9 +477,10 @@ export const pasteScopeOperation = createAsyncThunk(
         })
       );
 
-      dispatch(setIsPanelLoading(true));
+      panelLoadingStarted = true;
+      scopedDispatch(setIsPanelLoading(true));
 
-      dispatch(setFocusNode(nodeId));
+      scopedDispatch(setFocusNode(nodeId));
 
       const connectionReference = (getState() as RootState).connections.connectionReferences;
       const workflowParameters = state.workflowParameters.definitions;
@@ -455,17 +506,26 @@ export const pasteScopeOperation = createAsyncThunk(
           workflowParameters,
           {},
           workflowKind,
-          dispatch,
+          scopedDispatch,
           { ...pasteParams, existingOutputTokens: upstreamOutputTokens, rootTriggerId: triggerId }
         ),
       ]);
-      await initializeDynamicDataInNodes(getState as () => RootState, dispatch, pasteParams.pasteActionNames);
+      if (!isPasteStillValid()) {
+        return;
+      }
+      await initializeDynamicDataInNodes(getState as () => RootState, scopedDispatch, pasteParams.pasteActionNames);
+      if (!isPasteStillValid()) {
+        return;
+      }
 
-      updateAllUpstreamNodes(getState() as RootState, dispatch);
-      dispatch(setIsPanelLoading(false));
+      updateAllUpstreamNodes(getState() as RootState, scopedDispatch);
 
       return nodeId;
     } finally {
+      if (panelLoadingStarted && getActiveGraphLoadGeneration() === startLoadGeneration) {
+        dispatch(setIsPanelLoading(false));
+      }
+      endActivePasteOperation(startLoadGeneration);
       if (isStandalonePaste) {
         activeStandalonePastes = Math.max(0, activeStandalonePastes - 1);
       }
@@ -571,7 +631,7 @@ export const duplicateOperations = createAsyncThunk(
   async (payload: DuplicateOperationsPayload, { dispatch, getState, requestId }) => {
     const { nodeIds } = payload;
     const initialState = getState() as RootState;
-    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions)) {
+    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions, initialState.compare)) {
       return;
     }
 
@@ -606,7 +666,7 @@ export const duplicateOperations = createAsyncThunk(
       for (const nodeId of nodeIds) {
         // Re-read state each iteration because prior pastes mutate the workflow graph.
         const state = getState() as RootState;
-        if (isWorkflowEditLocked(state.designerOptions)) {
+        if (isWorkflowEditLocked(state.designerOptions, state.compare)) {
           return;
         }
         const graphId = getRecordEntry(state.workflow.nodesMetadata, nodeId)?.graphId;
@@ -622,7 +682,8 @@ export const duplicateOperations = createAsyncThunk(
 
         if (isScopeOperation(operationInfo?.type ?? '')) {
           const entry = await buildScopeClipboardEntry(state, nodeId);
-          if (isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+          const postEntryState = getState() as RootState;
+          if (isWorkflowEditLocked(postEntryState.designerOptions, postEntryState.compare)) {
             return;
           }
           const upstreamNodeIds = getRecordEntry(state.tokens.outputTokens, removeIdTag(nodeId))?.upstreamNodeIds ?? [];

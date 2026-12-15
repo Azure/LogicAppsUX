@@ -7,6 +7,7 @@ import * as designerViewSelectors from '../../../../core/state/designerView/desi
 import * as panelSelectors from '../../../../core/state/panel/panelSelectors';
 import * as workflowSelectors from '../../../../core/state/workflow/workflowSelectors';
 import * as designerOptionsSelectors from '../../../../core/state/designerOptions/designerOptionsSelectors';
+import * as compareSelectors from '../../../../core/state/compare/compareSelectors';
 import * as operationInfoHook from '../../../../core/state/selectors/actionMetadataSelector';
 import { RUN_AFTER_PANEL_TAB } from '../../../../ui/CustomNodes/constants';
 

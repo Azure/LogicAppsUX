@@ -17,6 +17,10 @@ export interface PanelNodeData {
   tabs: PanelTab[];
   /** Optional icon for a loaded operation; pending and error states use the existing header artwork. */
   operationIcon?: ReactNode;
+  /** Optional status badge rendered in the panel header to the left of action buttons (e.g. compare status). */
+  headerBadge?: ReactNode;
+  /** Optional per-node read-only override for dual-view panels (e.g. a removed ghost node in compare mode). */
+  readOnly?: boolean;
 }
 
 export type SearchResultSortOption = 'unsorted' | 'ascending' | 'descending';
