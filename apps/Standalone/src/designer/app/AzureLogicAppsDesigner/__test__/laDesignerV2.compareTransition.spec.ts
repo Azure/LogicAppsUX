@@ -161,5 +161,27 @@ describe('laDesignerV2 compare view transition serialization guards', () => {
       })
     ).toEqual(fixture);
     expect(serialize).toHaveBeenCalledTimes(1);
+
+    // Removed compare workflow parameters are excluded from validation
+    const removedGhostParamState = {
+      ...mockState(),
+      compare: { isCompareView: true, workflowParameters: { Env: { status: 'removed' } } },
+      workflowParameters: {
+        definitions: {
+          Env: { name: '', type: 'String', value: 'old' },
+          'p-live': { name: 'Region', type: 'String', value: 'westus' },
+        },
+      },
+    } as unknown as DesignerRootState;
+    expect(
+      await serializeFreshDraftWorkflow({
+        getState: () => removedGhostParamState,
+        isReady: () => true,
+        getLoadGeneration: () => 1,
+        serialize,
+        inFlightRef,
+      })
+    ).toEqual(fixture);
+    expect(serialize).toHaveBeenCalledTimes(2);
   });
 });

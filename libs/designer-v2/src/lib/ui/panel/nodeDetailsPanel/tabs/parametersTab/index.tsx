@@ -1,8 +1,15 @@
 import constants from '../../../../../common/constants';
-import { useBeforeInputParameters, useNodeCompareData } from '../../../../../core/state/compare/compareSelectors';
+import { storeStateToUndoRedoHistory } from '../../../../../core/actions/bjsworkflow/undoRedo';
+import { bumpCompareRevertVersion } from '../../../../../core/state/compare/compareSlice';
+import {
+  useBeforeInputParameters,
+  useIsCompareEditable,
+  useIsNodeReadOnly,
+  useNodeCompareData,
+} from '../../../../../core/state/compare/compareSelectors';
 import { useConnectorByNodeId, useShowIdentitySelectorQuery } from '../../../../../core/state/connection/connectionSelector';
 import { addOrUpdateCustomCode, renameCustomCodeFile } from '../../../../../core/state/customcode/customcodeSlice';
-import { useHostOptions, useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useHostOptions } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import type { NodeInputs, ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
 import {
   DynamicLoadStatus,
@@ -10,7 +17,13 @@ import {
   updateAgentParametersInNode,
   updateNodeParameters,
 } from '../../../../../core/state/operation/operationMetadataSlice';
-import { findMatchingBeforeParameter, getParameterCompareStatus, isParameterEffectivelyEmpty } from '../../../../../core/utils/compare';
+import {
+  cloneCompareValue,
+  findMatchingBeforeParameter,
+  getParameterCompareStatus,
+  isNodeRemovedInCompare,
+  isParameterEffectivelyEmpty,
+} from '../../../../../core/utils/compare';
 import { useDependencies, useNodesInitialized, useOperationErrorInfo } from '../../../../../core/state/operation/operationSelector';
 import { useIsPanelInPinnedViewMode, usePanelLocation } from '../../../../../core/state/panel/panelSelectors';
 import {
@@ -170,20 +183,22 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
   const styles = useParametersTabStyles();
   const nodeMetadata = useNodeMetadata(selectedNodeId);
   const inputs = useSelector((state: RootState) => state.operations.inputParameters[selectedNodeId]);
-  const { tokenState, workflowParametersState, workflowState } = useSelector((state: RootState) => ({
+  const { tokenState, workflowParametersState, workflowState, compareState } = useSelector((state: RootState) => ({
     tokenState: state.tokens,
     workflowParametersState: state.workflowParameters,
     workflowState: state.workflow,
+    compareState: state.compare,
   }));
   const nodeType = useSelector((state: RootState) => state.operations.operationInfo[selectedNodeId]?.type);
-  const readOnly = useReadOnly();
+  const isNodeReadOnly = useIsNodeReadOnly(selectedNodeId);
   const nodesInitialized = useNodesInitialized();
   const nodeCompareData = useNodeCompareData(selectedNodeId);
+  const isCompareEditable = useIsCompareEditable();
   const beforeNodeInputs = useBeforeInputParameters(selectedNodeId);
   const isRemovedInCompare = nodeCompareData?.status === 'removed';
   const effectiveInputs = isRemovedInCompare && beforeNodeInputs ? beforeNodeInputs : inputs;
   const compareBeforeInputs = nodeCompareData?.status === 'modified' ? beforeNodeInputs : undefined;
-  const effectiveReadOnly = Boolean(readOnly || isTabReadOnly);
+  const effectiveReadOnly = Boolean(isNodeReadOnly || isTabReadOnly);
 
   const connectionName = useNodeConnectionName(selectedNodeId);
   const operationInfo = useOperationInfo(selectedNodeId);
@@ -247,7 +262,9 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     tokenState,
     workflowParametersState,
     workflowState,
-    replacedIds
+    replacedIds,
+    false,
+    compareState
   );
   const expressionGroup = getExpressionTokenSections();
 
@@ -284,6 +301,7 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
             group={effectiveInputs.parameterGroups[sectionName]}
             beforeNodeInputs={compareBeforeInputs}
             readOnly={effectiveReadOnly}
+            isCompareEditable={isCompareEditable}
             tokenGroup={tokenGroup}
             expressionGroup={expressionGroup}
           />
@@ -469,6 +487,7 @@ export const ParameterSection = ({
   group,
   beforeNodeInputs,
   readOnly,
+  isCompareEditable,
   tokenGroup,
   expressionGroup,
 }: {
@@ -476,6 +495,7 @@ export const ParameterSection = ({
   group: ParameterGroup;
   beforeNodeInputs?: NodeInputs;
   readOnly: boolean | undefined;
+  isCompareEditable?: boolean;
   tokenGroup: TokenGroup[];
   expressionGroup: TokenGroup[];
 }) => {
@@ -577,20 +597,29 @@ export const ParameterSection = ({
     existingPendingUpdate?.updates?.instructions
   );
 
-  const { variables, upstreamNodeIds, operationDefinition, connectionReference, idReplacements, workflowParameters, nodesMetadata } =
-    useSelector((state: RootState) => {
-      return {
-        upstreamNodeIds: getRecordEntry(state.tokens.outputTokens, nodeId)?.upstreamNodeIds,
-        variables: state.tokens.variables,
-        operationDefinition: getRecordEntry(state.workflow.newlyAddedOperations, nodeId)
-          ? undefined
-          : getRecordEntry(state.workflow.operations, nodeId),
-        connectionReference: getConnectionReference(state.connections, nodeId),
-        idReplacements: state.workflow.idReplacements,
-        workflowParameters: state.workflowParameters.definitions,
-        nodesMetadata: state.workflow.nodesMetadata,
-      };
-    });
+  const {
+    variables,
+    upstreamNodeIds,
+    operationDefinition,
+    connectionReference,
+    idReplacements,
+    workflowParameters,
+    nodesMetadata,
+    compareState,
+  } = useSelector((state: RootState) => {
+    return {
+      upstreamNodeIds: getRecordEntry(state.tokens.outputTokens, nodeId)?.upstreamNodeIds,
+      variables: state.tokens.variables,
+      operationDefinition: getRecordEntry(state.workflow.newlyAddedOperations, nodeId)
+        ? undefined
+        : getRecordEntry(state.workflow.operations, nodeId),
+      connectionReference: getConnectionReference(state.connections, nodeId),
+      idReplacements: state.workflow.idReplacements,
+      workflowParameters: state.workflowParameters.definitions,
+      nodesMetadata: state.workflow.nodesMetadata,
+      compareState: state.compare,
+    };
+  });
   const nodeGraphId = getRecordEntry(nodesMetadata, nodeId)?.graphId;
   const isWithinAgenticLoop = useIsWithinAgenticLoop(nodeGraphId);
   const isA2AWorkflow = useIsA2AWorkflow();
@@ -1462,10 +1491,15 @@ export const ParameterSection = ({
       agentUrlMetadata,
     };
 
+    const effectiveUpstreamNodeIds =
+      compareState?.isCompareView && !isNodeRemovedInCompare(compareState, nodeId)
+        ? (upstreamNodeIds ?? []).filter((upstreamId) => !isNodeRemovedInCompare(compareState, upstreamId))
+        : (upstreamNodeIds ?? []);
+
     const { editor, editorOptions } = getEditorAndOptions(
       operationInfo,
       param,
-      upstreamNodeIds ?? [],
+      effectiveUpstreamNodeIds,
       variables,
       deploymentsForCognitiveServiceAccount ?? [],
       isA2AWorkflow,
@@ -1545,6 +1579,78 @@ export const ParameterSection = ({
     };
   };
 
+  const handleRevertParameter = useCallback(
+    (param: ParameterInfo, beforeParam: ParameterInfo | undefined, diffStatus: 'added' | 'modified' | 'removed') => {
+      if (readOnly || !isCompareEditable) {
+        return;
+      }
+      dispatch(storeStateToUndoRedoHistory({ type: updateNodeParameters.type }));
+      const clonedBeforeValue = Array.isArray(beforeParam?.value) ? cloneCompareValue(beforeParam.value) : [];
+      const clonedBeforeViewModel = beforeParam?.editorViewModel !== undefined ? cloneCompareValue(beforeParam.editorViewModel) : undefined;
+      const clonedPreservedValue = beforeParam?.preservedValue !== undefined ? cloneCompareValue(beforeParam.preservedValue) : undefined;
+
+      const propertiesToUpdate: Partial<ParameterInfo> =
+        diffStatus === 'added'
+          ? beforeParam
+            ? {
+                value: clonedBeforeValue,
+                preservedValue: clonedPreservedValue,
+                editorViewModel: clonedBeforeViewModel,
+                conditionalVisibility: param.conditionalVisibility !== undefined ? (beforeParam.conditionalVisibility ?? false) : undefined,
+              }
+            : {
+                value: [],
+                preservedValue: undefined,
+                editorViewModel: undefined,
+                conditionalVisibility: param.conditionalVisibility === true ? false : param.conditionalVisibility,
+              }
+          : beforeParam
+            ? {
+                value: clonedBeforeValue,
+                preservedValue: clonedPreservedValue,
+                editorViewModel: clonedBeforeViewModel,
+                conditionalVisibility: param.conditionalVisibility !== undefined ? true : undefined,
+              }
+            : {
+                value: [],
+                preservedValue: undefined,
+                editorViewModel: undefined,
+              };
+
+      dispatch(
+        updateNodeParameters({
+          nodeId,
+          parameters: [
+            {
+              groupId: group.id,
+              parameterId: param.id,
+              propertiesToUpdate,
+            },
+          ],
+          isUserAction: true,
+        })
+      );
+
+      if (isInitializeVariableOperation(operationInfo)) {
+        const variablesList = beforeParam?.editorViewModel?.variables;
+        if (Array.isArray(variablesList)) {
+          dispatch(
+            updateVariableInfo({
+              id: nodeId,
+              variables: variablesList.map((v: InitializeVariableProps) => ({
+                name: v.name?.[0]?.value ?? '',
+                type: v.type?.[0]?.value ?? '',
+              })),
+            })
+          );
+        }
+      }
+
+      dispatch(bumpCompareRevertVersion());
+    },
+    [dispatch, group.id, isCompareEditable, nodeId, operationInfo, readOnly]
+  );
+
   const matchedBeforeKeys = new Set<string>();
   const settings: Settings[] = group?.parameters
     .filter((x) => !x.hideInUI && shouldUseParameterInGroup(x, group.parameters))
@@ -1566,6 +1672,7 @@ export const ParameterSection = ({
             compareDiff: {
               status: diffStatus,
               beforeSettingProp,
+              onRevert: isCompareEditable && !readOnly ? () => handleRevertParameter(param, beforeParam, diffStatus) : undefined,
             },
           };
         }
@@ -1584,12 +1691,17 @@ export const ParameterSection = ({
         continue;
       }
       const beforeSettingProp = buildSettingTokenFieldProp(beforeParam, true, true);
+      const matchingDraftParam = group?.parameters.find((p) => p.parameterKey === beforeParam.parameterKey || p.id === beforeParam.id);
       settings.push({
         settingType: 'SettingTokenField',
         settingProp: beforeSettingProp,
         compareDiff: {
           status: 'removed',
           beforeSettingProp,
+          onRevert:
+            isCompareEditable && !readOnly && matchingDraftParam
+              ? () => handleRevertParameter(matchingDraftParam, beforeParam, 'removed')
+              : undefined,
         },
       });
     }

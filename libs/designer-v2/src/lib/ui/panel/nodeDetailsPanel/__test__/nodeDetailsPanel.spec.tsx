@@ -67,6 +67,16 @@ vi.mock('../../../../core/state/designerView/designerViewSelectors', () => ({
 vi.mock('../../../../core/state/designerView/designerViewSlice', () => ({
   setShowDeleteModalNodeId: (payload: string) => ({ type: 'setShowDeleteModalNodeId', payload }),
 }));
+vi.mock('../../../../core/actions/bjsworkflow/compareRevert', () => ({
+  revertCompareNode: (payload: unknown) => ({ type: 'revertCompareNode', payload }),
+}));
+vi.mock('../../../../core/state/compare/compareSelectors', () => ({
+  useCompareLabels: () => ({ beforeLabel: 'Production', afterLabel: 'Draft' }),
+  useCompareRevertVersion: () => 0,
+  useIsCompareEditable: () => false,
+  useIsCompareView: () => false,
+  useNodeCompareStatus: () => undefined,
+}));
 vi.mock('../../../../core/state/panel/panelSelectors', () => ({
   useIsPanelCollapsed: () => mocks.collapsed,
   useOperationAlternateSelectedNode: () => mocks.alternate,

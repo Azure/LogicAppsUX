@@ -10,16 +10,18 @@ import { deinitializeNodes, initializeNodeOperationInputsData } from '../../../.
 import { getAllNodeData } from '../../../../../core/configuretemplate/utils/helper';
 import { initializeOperationDetails } from '../../../../../core/templates/utils/parametershelper';
 import { setIsWorkflowParametersDirty } from '../../../../../core/state/workflowparameters/workflowparametersSlice';
-import { useReadOnly, useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
 import { isWorkflowEditLocked } from '../../../../../core/state/designerOptions/workflowEditLock';
 import { getActiveGraphLoadGeneration } from '../../../../../core/parsers/graphLoadGeneration';
+import { isNodeRemovedInCompare } from '../../../../../core/utils/compare';
 import { equals } from '@microsoft/logic-apps-shared';
 
 export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const dispatch = useDispatch<AppDispatch>();
   const store = useStore<RootState>();
-  const effectiveReadOnly = useReadOnly();
+  const effectiveReadOnly = useIsNodeReadOnly(selectedNodeId);
   const supportedChannels = useSupportedChannels(selectedNodeId);
   const channel = useMemo(() => (supportedChannels.length > 0 ? supportedChannels[0] : undefined), [supportedChannels]);
   const [isLoading, setIsLoading] = useState(false);
@@ -169,7 +171,8 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
         const currentState = store.getState();
         if (
           getActiveGraphLoadGeneration() !== startGeneration ||
-          isWorkflowEditLocked(currentState.designerOptions, currentState.compare)
+          isWorkflowEditLocked(currentState.designerOptions) ||
+          isNodeRemovedInCompare(currentState.compare, selectedNodeId)
         ) {
           return;
         }
@@ -216,7 +219,7 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
         setIsLoading(false);
       }
     },
-    [dispatch, store, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters]
+    [dispatch, store, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters, selectedNodeId]
   );
 
   const onOptionChange = useCallback(

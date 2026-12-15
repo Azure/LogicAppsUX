@@ -316,13 +316,10 @@ export const DesignerCommandBar = ({
     haveSettingsErrors ||
     !designerIsDirty ||
     isMonitoringView ||
-    isCompareView ||
     isWorkflowEmpty;
 
-  const canUndo = useCanUndo();
-  const canRedo = useCanRedo();
-  const isUndoDisabled = Boolean(isCompareView) || !canUndo;
-  const isRedoDisabled = Boolean(isCompareView) || !canRedo;
+  const isUndoDisabled = !useCanUndo();
+  const isRedoDisabled = !useCanRedo();
 
   const ViewModeSelect = () => (
     <Card className={styles.viewModeContainer}>
@@ -386,7 +383,7 @@ export const DesignerCommandBar = ({
         appearance="primary"
         disabled={saveIsDisabled}
         onClick={() => {
-          if (isDesignerView) {
+          if (isDesignerView || isCompareView) {
             saveWorkflowMutate(false);
           } else {
             saveWorkflowFromCode(() => dispatch(resetDesignerDirtyState(undefined)));

@@ -236,13 +236,14 @@ export const ConnectionExpressionEditor = ({ nodeId, value, label, labelId, read
         state.workflowParameters,
         state.workflow,
         state.workflow.idReplacements,
-        false
+        false,
+        state.compare
       ).map((group) => ({
         ...group,
         // Array-property tokens require implicit loop binding. Use explicit items(...) expressions instead.
         tokens: group.tokens.filter((token) => !token.outputInfo.arrayDetails),
       })),
-    [nodeId, nodeType, state.tokens, state.workflowParameters, state.workflow]
+    [nodeId, nodeType, state.tokens, state.workflowParameters, state.workflow, state.compare]
   );
   const expressionGroup = useMemo(() => getExpressionTokenSections(), []);
   const parameter: ParameterInfo = {

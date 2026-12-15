@@ -142,6 +142,7 @@ export {
   useCompareLabels,
   useCompareSummary,
   useEdgeCompareStatus,
+  useIsCompareEditable,
   useIsCompareView,
   useNodeCompareData,
   useNodeCompareStatus,

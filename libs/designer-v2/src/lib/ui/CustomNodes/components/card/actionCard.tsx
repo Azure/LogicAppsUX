@@ -144,7 +144,6 @@ export const ActionCard: React.FC<ActionCardProps> = ({
   );
 
   const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
-  const isCompareUnchanged = compareStatus === 'unchanged';
   const compareStatusLabel = useCompareStatusLabel(activeCompareStatus);
   const accessibleLabel = compareStatusLabel ? `${cardAltText}, ${compareStatusLabel}` : cardAltText;
 
@@ -161,7 +160,6 @@ export const ActionCard: React.FC<ActionCardProps> = ({
       className={mergeClasses(
         styles.root,
         !active && styles.inactive,
-        isCompareUnchanged && styles.compareUnchanged,
         runData?.status === 'Succeeded' && styles.statusSuccess,
         runData?.status === 'Failed' && styles.statusError,
         activeCompareStatus === 'added' && styles.compareAdded,

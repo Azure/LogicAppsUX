@@ -229,7 +229,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       }
     | undefined
   >();
-  const [codeViewInitialWorkflow, setCodeViewInitialWorkflow] = useState<{ definition: any; kind?: string } | undefined>();
+  const [codeViewInitialWorkflow, setCodeViewInitialWorkflow] = useState<
+    { definition: any; kind?: string; connectionReferences?: any; parameters?: any } | undefined
+  >();
   const isCompareViewRef = useRef(isCompareView);
   isCompareViewRef.current = isCompareView;
   const [viewModeEpoch, setViewModeEpoch] = useState(0);
@@ -839,6 +841,57 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       inFlightRef: isTransitionSerializingRef,
     });
 
+  const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<Workflow | null> => {
+    const startEpoch = viewModeEpochRef.current;
+    try {
+      const updatedDraft = await serializeDraftForViewTransition();
+      if (!updatedDraft || viewModeEpochRef.current !== startEpoch) {
+        return null;
+      }
+      const nextWorkflow: WorkflowJson = {
+        ...workflow,
+        definition: updatedDraft.definition,
+        kind: updatedDraft.kind ?? workflow?.kind ?? 'Stateful',
+      };
+      const nextParameters = updatedDraft.parameters as unknown as ParametersData | undefined;
+      const nextNotes = updatedDraft.notes as unknown as NotesData | undefined;
+      const reduxConnectionReferences = DesignerStore.getState().connections?.connectionReferences;
+      const nextConnectionReferencesOverride =
+        updatedDraft.connectionReferences || (reduxConnectionReferences && Object.keys(reduxConnectionReferences).length > 0)
+          ? {
+              baseline: connectionReferencesOverride?.baseline ?? clone(connectionReferences),
+              draft: clone({
+                ...reduxConnectionReferences,
+                ...updatedDraft.connectionReferences,
+              }),
+            }
+          : connectionReferencesOverride;
+      if (preserveSnapshotForMonitoring) {
+        compareDraftSnapshotRef.current = {
+          workflow: nextWorkflow,
+          parameters: nextParameters ?? currentParameters,
+          notes: nextNotes ?? currentNotes,
+          connectionReferencesOverride: nextConnectionReferencesOverride,
+        };
+      }
+      setWorkflow(nextWorkflow);
+      if (nextParameters) {
+        setCurrentParameters(nextParameters);
+      }
+      if (nextNotes) {
+        setCurrentNotes(nextNotes);
+      }
+      if (nextConnectionReferencesOverride !== connectionReferencesOverride) {
+        setConnectionReferencesOverride(nextConnectionReferencesOverride);
+      }
+      return updatedDraft;
+    } catch (error) {
+      console.error('Error serializing draft before exiting compare:', error);
+      alert(`Unable to serialize draft changes from compare view: ${error}`);
+      return null;
+    }
+  };
+
   const showCodeView = async () => {
     if (isCodeView) {
       return;
@@ -854,9 +907,18 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isCompareView) {
+      const updatedDraft = await syncDraftFromCompare();
+      if (!updatedDraft) {
+        return;
+      }
       bumpViewModeEpoch();
       isCompareViewRef.current = false;
-      setCodeViewInitialWorkflow(workflow?.definition ? { definition: workflow.definition, kind: workflow.kind } : undefined);
+      setCodeViewInitialWorkflow({
+        definition: updatedDraft.definition,
+        kind: updatedDraft.kind ?? workflow?.kind,
+        connectionReferences: updatedDraft.connectionReferences,
+        parameters: updatedDraft.parameters,
+      });
       setIsDesignerView(false);
       setIsCompareView(false);
       setIsCodeView(true);
@@ -886,6 +948,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
 
     if (isCompareView) {
+      if (!(await syncDraftFromCompare())) {
+        return;
+      }
       bumpViewModeEpoch();
       isCompareViewRef.current = false;
       setCodeViewInitialWorkflow(undefined);
@@ -1155,18 +1220,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               isCompareView={isCompareView}
               enableCopilot={() => dispatch(setIsChatBotEnabled(!showChatBot))}
               saveWorkflowFromCode={saveWorkflowFromCode}
-              showMonitoringView={() => {
+              showMonitoringView={async () => {
                 if (isCompareView) {
+                  if (!(await syncDraftFromCompare(true))) {
+                    return;
+                  }
                   bumpViewModeEpoch();
                   isCompareViewRef.current = false;
-                  if (workflow) {
-                    compareDraftSnapshotRef.current = {
-                      workflow,
-                      parameters: currentParameters,
-                      notes: currentNotes,
-                      connectionReferencesOverride,
-                    };
-                  }
                   setIsCompareView(false);
                 }
                 showMonitoringView();

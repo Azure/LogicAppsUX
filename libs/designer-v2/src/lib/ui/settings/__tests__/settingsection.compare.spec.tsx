@@ -1,6 +1,6 @@
 import { InitOperationManifestService } from '@microsoft/logic-apps-shared';
 import type React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { Provider } from 'react-redux';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -129,5 +129,35 @@ describe('SettingsSection compare diff rendering', () => {
     );
 
     expect(screen.getByTestId('mock-text-field-timeoutDuration')).toHaveTextContent('PT10S');
+  });
+
+  it('renders CompareRevertButton and invokes onRevert for editable compare settings', () => {
+    vi.spyOn(PanelSelectors, 'useOperationPanelSelectedNodeId').mockReturnValue('Init_Order');
+    const onRevert = vi.fn();
+
+    renderWithProviders(
+      <SettingsSection
+        id="Init_Order"
+        expanded={true}
+        showHeading={false}
+        settings={[
+          {
+            settingType: 'SettingTokenField',
+            visible: true,
+            settingProp: { ...tokenProp('param-mod', 'Value', '250'), readOnly: false } as any,
+            compareDiff: {
+              status: 'modified',
+              beforeSettingProp: tokenProp('param-mod', 'Value', '100') as any,
+              onRevert,
+            },
+          },
+        ]}
+      />,
+      { ...baseState, designerOptions: { readOnly: false, hostOptions: {} } }
+    );
+
+    const revertButton = screen.getByRole('button', { name: 'Revert' });
+    fireEvent.click(revertButton);
+    expect(onRevert).toHaveBeenCalledTimes(1);
   });
 });

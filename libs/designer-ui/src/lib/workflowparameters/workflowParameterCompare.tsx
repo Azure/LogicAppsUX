@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useIntl } from 'react-intl';
-import { Badge, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
-import { Add12Filled, EditFilled, Subtract12Filled } from '@fluentui/react-icons';
+import { Badge, Button, makeStyles, mergeClasses, tokens, Tooltip, type ButtonProps } from '@fluentui/react-components';
+import { Add12Filled, ArrowUndo16Regular, EditFilled, Subtract12Filled } from '@fluentui/react-icons';
 
 type ActiveCompareStatus = 'added' | 'modified' | 'removed';
 
@@ -39,6 +39,13 @@ const useWorkflowParameterCompareStyles = makeStyles({
     fontSize: tokens.fontSizeBase100,
     fontWeight: tokens.fontWeightSemibold,
     color: tokens.colorStatusSuccessForeground1,
+  },
+  revertButton: {
+    minWidth: 'auto',
+    height: '20px',
+    padding: '0 6px',
+    fontSize: tokens.fontSizeBase100,
+    flexShrink: 0,
   },
 });
 
@@ -203,5 +210,62 @@ export const WorkflowParameterCompareDiffField: React.FC<WorkflowParameterCompar
         </div>
       ) : null}
     </div>
+  );
+};
+
+export interface WorkflowParameterCompareRevertButtonProps {
+  onClick: () => void;
+  label?: string;
+  tooltip?: string;
+  appearance?: ButtonProps['appearance'];
+  size?: ButtonProps['size'];
+  iconSize?: number;
+  className?: string;
+  stopPropagation?: boolean;
+  'data-testid'?: string;
+}
+
+export const WorkflowParameterCompareRevertButton: React.FC<WorkflowParameterCompareRevertButtonProps> = ({
+  onClick,
+  label,
+  tooltip,
+  appearance = 'subtle',
+  size = 'small',
+  iconSize = 12,
+  className,
+  stopPropagation = true,
+  'data-testid': dataTestId,
+}) => {
+  const intl = useIntl();
+  const styles = useWorkflowParameterCompareStyles();
+
+  const defaultLabel = intl.formatMessage({
+    defaultMessage: 'Revert',
+    id: 'zIew1G',
+    description: 'Button label to revert a changed item back to baseline in compare view',
+  });
+
+  const buttonLabel = label ?? defaultLabel;
+  const tooltipContent = tooltip ?? buttonLabel;
+
+  return (
+    <Tooltip content={tooltipContent} relationship="description">
+      <Button
+        appearance={appearance}
+        size={size}
+        icon={<ArrowUndo16Regular fontSize={iconSize} />}
+        className={mergeClasses(styles.revertButton, className)}
+        aria-label={buttonLabel}
+        data-testid={dataTestId}
+        onClick={(e) => {
+          if (stopPropagation) {
+            e.stopPropagation();
+          }
+          onClick();
+        }}
+      >
+        {buttonLabel}
+      </Button>
+    </Tooltip>
   );
 };

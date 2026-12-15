@@ -347,19 +347,34 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     vi.clearAllMocks();
   });
 
-  it('passes clean host draft to CodeView on Compare -> Code without production ghost actions', async () => {
+  it('syncs editable Compare changes to CodeView and Designer without production ghost actions', async () => {
     renderEditor();
     await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
     await enterCompare();
 
+    const compareEditedDef = {
+      ...draftWorkflow.definition,
+      actions: { Compose: { type: 'Compose', inputs: 'edited-in-compare', runAfter: {} } },
+    };
     mocks.serializeBJSWorkflow.mockClear();
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce(makeSerialized({ sql: connRef('sql', 'sql') }, compareEditedDef));
     await act(async () => {
       await mocks.commandBar?.showCodeView?.();
     });
     await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
-    expect(mocks.codeViewInitialWorkflow?.definition).toEqual(draftWorkflow.definition);
+    expect(mocks.serializeBJSWorkflow).toHaveBeenCalledTimes(1);
+    expect(mocks.codeViewInitialWorkflow?.definition).toEqual(compareEditedDef);
     expect(mocks.codeViewInitialWorkflow?.definition?.actions?.ProdGhost).toBeUndefined();
-    expect(mocks.serializeBJSWorkflow).not.toHaveBeenCalled();
+
+    // Return to Compare from CodeView (reads code editor, does not serialize), make another edit, and verify Compare -> Designer preserves it
+    await enterCompare();
+    const compareEditedDef2 = {
+      ...draftWorkflow.definition,
+      actions: { Compose: { type: 'Compose', inputs: 'edited-in-compare-2', runAfter: {} } },
+    };
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce(makeSerialized({ sql: connRef('sql', 'sql') }, compareEditedDef2));
+    await exitCompare();
+    expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('edited-in-compare-2');
   });
 
   it('preserves unsaved connectionReferences across Compare, Monitoring, and background originalConnectionsData refetches', async () => {
@@ -430,7 +445,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     });
     expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('copilot-applied-0');
 
-    mocks.serializeBJSWorkflow.mockResolvedValueOnce(makeSerialized({}, appliedDef));
+    mocks.serializeBJSWorkflow.mockResolvedValue(makeSerialized({}, appliedDef));
     await enterCompare();
     expect(mocks.copilot?.enableWorkflowEditing).toBe(false);
     expect(mocks.copilot?.autoApply).toBe(false);
@@ -468,7 +483,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       });
     });
 
-    mocks.serializeBJSWorkflow.mockResolvedValueOnce(
+    mocks.serializeBJSWorkflow.mockResolvedValue(
       makeSerialized({ usedConn: connRef('serviceBus', 'Used Conn', '/serviceProviders/serviceBus/connections/usedConn') })
     );
     await enterCompare();
@@ -518,7 +533,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       ...draftWorkflow.definition,
       actions: { Compose: { type: 'Compose', inputs: 'unsaved-local-edit', runAfter: {} } },
     };
-    mocks.serializeBJSWorkflow.mockResolvedValueOnce(makeSerialized({ sql: connRef('sql', 'sql') }, editedDef));
+    mocks.serializeBJSWorkflow.mockResolvedValue(makeSerialized({ sql: connRef('sql', 'sql') }, editedDef));
 
     renderEditor();
     await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());

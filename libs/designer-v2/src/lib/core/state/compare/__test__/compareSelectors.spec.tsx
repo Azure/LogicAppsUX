@@ -11,7 +11,9 @@ import {
   useCompareLabels,
   useCompareSummary,
   useEdgeCompareStatus,
+  useIsCompareEditable,
   useIsCompareView,
+  useIsNodeReadOnly,
   useNodeCompareStatus,
   useOrderedChangedNodeIds,
 } from '../compareSelectors';
@@ -212,5 +214,46 @@ describe('compareSelectors', () => {
       })
     );
     expect(renderHook(() => useNodeConnectionId('Removed_Sql'), { wrapper }).result.current).toBe('/connections/consumption-prod-sql');
+  });
+
+  it('useIsCompareEditable and useIsNodeReadOnly allow editing live nodes in editable compare while locking removed nodes and host readOnly', () => {
+    const createEditableStore = (hostReadOnly: boolean, isCompareView: boolean) => {
+      const store = configureStore({
+        reducer: {
+          compare: compareSlice.reducer,
+          designerOptions: () => ({ readOnly: hostReadOnly, isMonitoringView: false }),
+        },
+      });
+      if (isCompareView) {
+        store.dispatch(
+          setCompareState({
+            isCompareView: true,
+            diff: {
+              nodes: {
+                Live_Action: { nodeId: 'Live_Action', status: 'modified', before: { type: 'Compose' }, after: { type: 'Compose' } },
+                Removed_Action: { nodeId: 'Removed_Action', status: 'removed', before: { type: 'Compose' } },
+              },
+              edges: {},
+              summary: { added: 0, modified: 1, removed: 1, unchanged: 0, edgeChanges: 0 },
+            },
+          })
+        );
+      }
+      return ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+    };
+
+    const editableCompare = createEditableStore(false, true);
+    expect(renderHook(() => useIsCompareEditable(), { wrapper: editableCompare }).result.current).toBe(true);
+    expect(renderHook(() => useIsNodeReadOnly('Live_Action'), { wrapper: editableCompare }).result.current).toBe(false);
+    expect(renderHook(() => useIsNodeReadOnly('Removed_Action'), { wrapper: editableCompare }).result.current).toBe(true);
+    expect(renderHook(() => useIsNodeReadOnly('Removed_Action-#scope'), { wrapper: editableCompare }).result.current).toBe(true);
+
+    const hostLockedCompare = createEditableStore(true, true);
+    expect(renderHook(() => useIsCompareEditable(), { wrapper: hostLockedCompare }).result.current).toBe(false);
+    expect(renderHook(() => useIsNodeReadOnly('Live_Action'), { wrapper: hostLockedCompare }).result.current).toBe(true);
+
+    const normalDesigner = createEditableStore(false, false);
+    expect(renderHook(() => useIsCompareEditable(), { wrapper: normalDesigner }).result.current).toBe(false);
+    expect(renderHook(() => useIsNodeReadOnly('Removed_Action'), { wrapper: normalDesigner }).result.current).toBe(false);
   });
 });

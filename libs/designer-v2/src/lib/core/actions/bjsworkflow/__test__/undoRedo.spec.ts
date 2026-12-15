@@ -44,42 +44,59 @@ describe('undo redo actions', () => {
     ]);
   });
 
-  it.each([onUndoClick, onRedoClick])('leaves workflow and history intact when in compare view: $typePrefix', async (historyAction) => {
+  it.each([onUndoClick, onRedoClick])(
+    'leaves workflow and history intact when in read-only compare view: $typePrefix',
+    async (historyAction) => {
+      const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
+      const state = {
+        ...mockedInitialRootState,
+        designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: true, isMonitoringView: false },
+        compare: { ...mockedInitialRootState.compare, isCompareView: true },
+        undoRedo: { ...mockedInitialRootState.undoRedo, past: [{ compressedSlices }], future: [{ compressedSlices }] },
+      };
+
+      await historyAction()(dispatch, () => state, undefined);
+
+      expect(vi.mocked(dispatch).mock.calls.map(([action]) => action.type)).toEqual([
+        historyAction.pending.type,
+        historyAction.fulfilled.type,
+      ]);
+    }
+  );
+
+  it('enables useCanUndo and useCanRedo in editable compare view and disables them when host is read-only', () => {
     const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
-    const state = {
+    const editableCompareState: RootState = {
       ...mockedInitialRootState,
       designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: false, isMonitoringView: false },
       compare: { ...mockedInitialRootState.compare, isCompareView: true },
       undoRedo: { ...mockedInitialRootState.undoRedo, past: [{ compressedSlices }], future: [{ compressedSlices }] },
     };
-
-    await historyAction()(dispatch, () => state, undefined);
-
-    expect(vi.mocked(dispatch).mock.calls.map(([action]) => action.type)).toEqual([
-      historyAction.pending.type,
-      historyAction.fulfilled.type,
-    ]);
-  });
-
-  it('returns false from useCanUndo and useCanRedo when in compare view despite non-empty stacks', () => {
-    const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
-    const compareState: RootState = {
-      ...mockedInitialRootState,
-      designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: false, isMonitoringView: false },
-      compare: { ...mockedInitialRootState.compare, isCompareView: true },
-      undoRedo: { ...mockedInitialRootState.undoRedo, past: [{ compressedSlices }], future: [{ compressedSlices }] },
-    };
-    const mockStore = {
-      getState: () => compareState,
+    const editableStore = {
+      getState: () => editableCompareState,
       subscribe: () => () => {},
       dispatch: vi.fn(),
     } as any;
-    const wrapper = ({ children }: { children: React.ReactNode }) => React.createElement(Provider, { store: mockStore }, children);
+    const editableWrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(Provider, { store: editableStore }, children);
 
-    const { result: undoResult } = renderHook(() => useCanUndo(), { wrapper });
-    const { result: redoResult } = renderHook(() => useCanRedo(), { wrapper });
-    expect(undoResult.current).toBe(false);
-    expect(redoResult.current).toBe(false);
+    expect(renderHook(() => useCanUndo(), { wrapper: editableWrapper }).result.current).toBe(true);
+    expect(renderHook(() => useCanRedo(), { wrapper: editableWrapper }).result.current).toBe(true);
+
+    const readOnlyCompareState: RootState = {
+      ...editableCompareState,
+      designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: true, isMonitoringView: false },
+    };
+    const readOnlyStore = {
+      getState: () => readOnlyCompareState,
+      subscribe: () => () => {},
+      dispatch: vi.fn(),
+    } as any;
+    const readOnlyWrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(Provider, { store: readOnlyStore }, children);
+
+    expect(renderHook(() => useCanUndo(), { wrapper: readOnlyWrapper }).result.current).toBe(false);
+    expect(renderHook(() => useCanRedo(), { wrapper: readOnlyWrapper }).result.current).toBe(false);
   });
 
   it('should store current state to undo redo history', async () => {

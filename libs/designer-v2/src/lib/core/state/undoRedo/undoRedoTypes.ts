@@ -45,15 +45,25 @@ export type UndoRedoSliceName = (typeof UNDO_REDO_SLICE_NAMES)[number];
 // Per-slice compressed data. Absent entries mean the slice was unchanged from the previous snapshot.
 export type CompressedSliceMap = Partial<Record<UndoRedoSliceName, Uint8Array>>;
 
+export interface CompareRemovedMembership {
+  nodeIds: string[];
+  workflowParameterNames: string[];
+  noteIds: string[];
+  connectionReferenceKeys: string[];
+}
+
 export interface StateHistoryItem {
   compressedSlices: CompressedSliceMap;
+  compareRemovedMembership?: CompareRemovedMembership;
   // Track which panel triggered the state save to set it back on undo/redo to show users where the change was.
   editedPanelTab?: string;
   editedPanelNode?: string;
 }
 
 // Omitted slices: designerView, designerOptions, dev, undoRedo
-export type UndoRedoPartialRootState = Pick<RootState, UndoRedoSliceName>;
+export type UndoRedoPartialRootState = Pick<RootState, UndoRedoSliceName> & {
+  compareRemovedMembership?: CompareRemovedMembership;
+};
 
 export const undoableWorkflowActionTypes = [
   addNode,

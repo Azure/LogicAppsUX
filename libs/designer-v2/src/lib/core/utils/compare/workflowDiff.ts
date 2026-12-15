@@ -677,9 +677,11 @@ export const findOperationInDefinition = (
     return undefined;
   }
 
+  const cleanId = removeIdTag(nodeId);
+
   const triggers = (definition.triggers ?? {}) as Record<string, any>;
-  if (Object.prototype.hasOwnProperty.call(triggers, nodeId)) {
-    return { operation: triggers[nodeId], isTrigger: true };
+  if (Object.prototype.hasOwnProperty.call(triggers, cleanId)) {
+    return { operation: triggers[cleanId], isTrigger: true };
   }
 
   const searchActions = (actions: Record<string, any> | undefined): FoundOperationInDefinition | undefined => {
@@ -687,8 +689,8 @@ export const findOperationInDefinition = (
       return undefined;
     }
 
-    if (Object.prototype.hasOwnProperty.call(actions, nodeId)) {
-      return { operation: actions[nodeId], isTrigger: false, parentActions: actions };
+    if (Object.prototype.hasOwnProperty.call(actions, cleanId)) {
+      return { operation: actions[cleanId], isTrigger: false, parentActions: actions };
     }
 
     for (const action of Object.values(actions)) {

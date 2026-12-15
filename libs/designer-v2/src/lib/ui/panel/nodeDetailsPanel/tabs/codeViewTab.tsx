@@ -1,8 +1,8 @@
 import constants from '../../../../common/constants';
 import { serializeOperation } from '../../../../core/actions/bjsworkflow/serializer';
 import { updateNodeFromCodeView } from '../../../../core/actions/bjsworkflow/updateNodeFromCodeView';
-import { useCompareLabels, useIsCompareView, useNodeCompareData } from '../../../../core/state/compare';
-import { useReadOnly, useEditableCodeViewEnabled } from '../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useCompareLabels, useIsCompareView, useIsNodeReadOnly, useNodeCompareData } from '../../../../core/state/compare';
+import { useEditableCodeViewEnabled } from '../../../../core/state/designerOptions/designerOptionsSelectors';
 import { useActionMetadata } from '../../../../core/state/workflow/workflowSelectors';
 import type { AppDispatch, RootState } from '../../../../core/store';
 import { findOperationInDefinition } from '../../../../core/utils/compare';
@@ -22,24 +22,16 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
   const compareStyles = useCodeViewCompareStyles();
-  const readOnly = useReadOnly();
+  const readOnly = useIsNodeReadOnly(nodeId);
   const editableCodeViewEnabled = useEditableCodeViewEnabled();
   const isCompareView = useIsCompareView();
   const { beforeLabel, afterLabel } = useCompareLabels();
   const nodeCompareData = useNodeCompareData(nodeId);
   const baselineWorkflow = useSelector((state: RootState) => state.compare?.baselineWorkflow);
-  const originalDefinition = useSelector((state: RootState) => state.workflow?.originalDefinition);
   const compareDiffRevision = useSelector((state: RootState) => state.compare?.diffRevision ?? 0);
   const workflowChangeCount = useSelector((state: RootState) => state.workflow?.changeCount ?? 0);
   const showCompareDiff = Boolean(isCompareView && nodeCompareData && nodeCompareData.status !== 'unchanged');
   const isRemovedInCompare = showCompareDiff && nodeCompareData?.status === 'removed';
-  const cleanDraftOperation = useMemo(
-    () =>
-      isCompareView && !isRemovedInCompare && originalDefinition
-        ? findOperationInDefinition(originalDefinition, nodeId)?.operation
-        : undefined,
-    [isCompareView, isRemovedInCompare, nodeId, originalDefinition]
-  );
   const nodeMetaData = useActionMetadata(nodeId) as any;
   // Read the store directly so that each (re)serialization—including the refetch after a
   // save—reflects the latest state rather than a snapshot captured at render time.
@@ -56,7 +48,7 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     ],
     () => serializeOperation(store.getState(), nodeId),
     {
-      enabled: !isRemovedInCompare && !cleanDraftOperation,
+      enabled: !isRemovedInCompare,
       retry: false,
       cacheTime: 0,
       refetchOnMount: false,
@@ -65,10 +57,10 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     }
   );
 
-  const serializedContent = useMemo(() => {
-    const resolvedOperation = cleanDraftOperation ?? queryData.data;
-    return JSON.stringify(isNullOrEmpty(resolvedOperation) ? { inputs: nodeMetaData?.inputs ?? {} } : resolvedOperation, null, 2);
-  }, [cleanDraftOperation, queryData.data, nodeMetaData?.inputs]);
+  const serializedContent = useMemo(
+    () => JSON.stringify(isNullOrEmpty(queryData.data) ? { inputs: nodeMetaData?.inputs ?? {} } : queryData.data, null, 2),
+    [queryData.data, nodeMetaData?.inputs]
+  );
 
   const { compareBeforeText, compareAfterText } = useMemo(() => {
     if (!showCompareDiff || !nodeCompareData) {
@@ -76,20 +68,16 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     }
     // Resolve complete definitions (preserving nested scope actions/cases/else/tools)
     // instead of the stripped comparison summaries stored on nodeCompareData.
-    // For After, read from the clean Draft originalDefinition so removed ghost children
-    // merged into the Compare display graph are never serialized as still present.
     const fullBefore =
       baselineWorkflow?.definition && nodeCompareData.before
         ? (findOperationInDefinition(baselineWorkflow.definition, nodeId)?.operation ?? nodeCompareData.before)
         : nodeCompareData.before;
-    const fullAfter = isRemovedInCompare
-      ? undefined
-      : (cleanDraftOperation ?? (isNullOrEmpty(queryData.data) ? nodeCompareData.after : queryData.data));
+    const fullAfter = !isRemovedInCompare && !isNullOrEmpty(queryData.data) ? queryData.data : nodeCompareData.after;
     return {
       compareBeforeText: fullBefore ? JSON.stringify(fullBefore, null, 2) : '',
       compareAfterText: fullAfter ? JSON.stringify(fullAfter, null, 2) : '',
     };
-  }, [baselineWorkflow?.definition, cleanDraftOperation, isRemovedInCompare, nodeCompareData, nodeId, queryData.data, showCompareDiff]);
+  }, [baselineWorkflow?.definition, isRemovedInCompare, nodeCompareData, nodeId, queryData.data, showCompareDiff]);
 
   const [editedContent, setEditedContent] = useState<string>(serializedContent);
   const [isSaving, setIsSaving] = useState(false);
@@ -232,7 +220,7 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
     );
   }
 
-  if (!cleanDraftOperation && queryData.isLoading) {
+  if (queryData.isLoading) {
     return <Peek input={'Loading ...'} />;
   }
 

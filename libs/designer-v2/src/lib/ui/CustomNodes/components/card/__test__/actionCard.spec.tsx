@@ -291,20 +291,21 @@ describe('ActionCard', () => {
     }
   });
 
-  it('dims unchanged cards in compare mode and keeps removed cards full opacity', () => {
-    const { rerender } = render(<ActionCard {...defaultProps} compareStatus="unchanged" />);
+  it('keeps normal card styling for unchanged cards in compare mode and keeps removed cards full opacity', () => {
+    const { rerender } = render(<ActionCard {...defaultProps} compareStatus={undefined} />);
     const card = screen.getByTestId('card-Test Action');
+    const normalClasses = card.className;
+    expect(card).not.toHaveAttribute('data-compare-status');
+
+    rerender(<ActionCard {...defaultProps} compareStatus="unchanged" />);
     expect(card).toHaveAttribute('data-compare-status', 'unchanged');
-    const unchangedClasses = card.className;
+    expect(card.className).toBe(normalClasses);
 
     rerender(<ActionCard {...defaultProps} compareStatus="removed" />);
     expect(card).toHaveAttribute('data-compare-status', 'removed');
-    expect(card.className).not.toBe(unchangedClasses);
+    expect(card.className).not.toBe(normalClasses);
     expect(getComputedStyle(card).opacity).not.toBe('0.85');
     expect(getComputedStyle(card).opacity).not.toBe('0.45');
-
-    rerender(<ActionCard {...defaultProps} compareStatus={undefined} />);
-    expect(card).not.toHaveAttribute('data-compare-status');
   });
 
   it('applies compare status border and supports selected state in compare view', () => {

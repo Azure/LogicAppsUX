@@ -7,10 +7,15 @@ import type { Workflow } from '../../common/models/workflow';
 const mockDispatch = vi.fn();
 let mockHasMultipleTriggers = false;
 let mockReadOnly = false;
+let mockSelectorState: Record<string, any> = {};
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
-  useSelector: (selector: (state: any) => any) => selector({}),
+  useSelector: (selector: (state: any) => any) => selector(mockSelectorState),
+}));
+
+vi.mock('../actions/bjsworkflow/compareRevert', () => ({
+  recomputeCompareDiff: vi.fn(() => ({ type: 'compare/recomputeDiff' })),
 }));
 
 vi.mock('../parsers/ParseReduxAction', () => ({
@@ -99,6 +104,7 @@ vi.mock('../state/operation/operationMetadataSlice', () => ({
 
 import { BJSWorkflowProvider, useIsUnsupportedMultipleTriggers } from '../BJSWorkflowProvider';
 import { ProviderWrappedContext } from '../ProviderWrappedContext';
+import { recomputeCompareDiff } from '../actions/bjsworkflow/compareRevert';
 import { initializeGraphState } from '../parsers/ParseReduxAction';
 import { setHasUnsupportedMultipleTriggers } from '../state/workflow/workflowSlice';
 
@@ -107,6 +113,11 @@ describe('BJSWorkflowProvider', () => {
     vi.clearAllMocks();
     mockHasMultipleTriggers = false;
     mockReadOnly = false;
+    mockSelectorState = {
+      operations: { loadStatus: { nodesInitialized: false } },
+      compare: { isCompareView: false },
+      customCode: { files: {} },
+    };
     mockRunDeepCompareEffect = true;
     mockUseRealCompareEffect = false;
     mockIsMonitoringView = false;
@@ -358,5 +369,53 @@ describe('BJSWorkflowProvider', () => {
       </ProviderWrappedContext.Provider>
     );
     expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('initCustomCode');
+  });
+
+  it('dispatches recomputeCompareDiff when editable compare state slices change', () => {
+    vi.useFakeTimers();
+    try {
+      const workflow: Workflow = { definition: { triggers: { manual: {} }, actions: {} }, connectionReferences: {} };
+      const initialInputs = { Action_1: { parameterGroups: {} } };
+      mockSelectorState = {
+        compare: { isCompareView: true },
+        workflow: { operations: {}, nodesMetadata: {}, isDirty: false },
+        operations: { inputParameters: initialInputs, settings: {}, loadStatus: { nodesInitialized: true } },
+        connections: { connectionsMapping: {}, connectionReferences: {} },
+        notes: { notes: {} },
+        workflowParameters: { definitions: {} },
+        staticResults: { properties: {} },
+        customCode: { files: {} },
+      };
+
+      const { rerender } = render(
+        <ProviderWrappedContext.Provider value={{} as any}>
+          <BJSWorkflowProvider workflow={workflow} compareWorkflow={workflow} isCompareView={true}>
+            <div data-testid="shell-child" />
+          </BJSWorkflowProvider>
+        </ProviderWrappedContext.Provider>
+      );
+      vi.advanceTimersByTime(300);
+      expect(recomputeCompareDiff).not.toHaveBeenCalled();
+
+      mockSelectorState = {
+        ...mockSelectorState,
+        operations: {
+          ...mockSelectorState.operations,
+          inputParameters: { Action_1: { parameterGroups: { default: { id: 'default', parameters: [] } } } },
+        },
+      };
+      rerender(
+        <ProviderWrappedContext.Provider value={{} as any}>
+          <BJSWorkflowProvider workflow={workflow} compareWorkflow={workflow} isCompareView={true}>
+            <div data-testid="shell-child" />
+          </BJSWorkflowProvider>
+        </ProviderWrappedContext.Provider>
+      );
+
+      vi.advanceTimersByTime(200);
+      expect(recomputeCompareDiff).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

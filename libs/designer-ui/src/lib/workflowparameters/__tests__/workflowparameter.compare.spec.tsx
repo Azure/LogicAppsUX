@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkflowParameter } from '../workflowparameter';
 
 const renderWrapped = (ui: React.ReactElement) =>
@@ -149,5 +149,57 @@ describe('WorkflowParameter compare view', () => {
     expect(screen.getByDisplayValue('prod-value-edited')).toBe(inputBefore);
     expect(document.activeElement).toBe(inputBefore);
     expect(screen.getByTestId('workflow-parameter-before-liveParam-value')).toHaveTextContent('prod-value');
+  });
+
+  it('invokes onRevert for whole-parameter and field-level revert buttons when editable, and hides them when read-only', () => {
+    const onRevert = vi.fn();
+    renderWrapped(
+      <>
+        <WorkflowParameter
+          isReadOnly={false}
+          onRevert={onRevert}
+          definition={{
+            id: 'modParam',
+            name: 'modParam',
+            type: 'Int',
+            value: '250',
+            compareDiff: { status: 'modified', before: { type: 'Int', value: '100' } },
+          }}
+        />
+        <WorkflowParameter
+          isReadOnly={false}
+          onRevert={onRevert}
+          definition={{
+            id: 'remParam',
+            name: 'remParam',
+            type: 'String',
+            value: 'legacy',
+            compareDiff: { status: 'removed', before: { type: 'String', value: 'legacy' } },
+          }}
+        />
+        <WorkflowParameter
+          isReadOnly={true}
+          onRevert={onRevert}
+          definition={{
+            id: 'lockedParam',
+            name: 'lockedParam',
+            type: 'Int',
+            value: '2',
+            compareDiff: { status: 'modified', before: { type: 'Int', value: '1' } },
+          }}
+        />
+      </>
+    );
+
+    fireEvent.click(screen.getByTestId('workflow-parameter-compare-revert-modParam'));
+    expect(onRevert).toHaveBeenCalledWith({ id: 'modParam' });
+
+    fireEvent.click(screen.getByTestId('workflow-parameter-revert-modParam-value'));
+    expect(onRevert).toHaveBeenCalledWith({ id: 'modParam', field: 'value' });
+
+    fireEvent.click(screen.getByTestId('workflow-parameter-compare-revert-remParam'));
+    expect(onRevert).toHaveBeenCalledWith({ id: 'remParam' });
+
+    expect(screen.queryByTestId('workflow-parameter-compare-revert-lockedParam')).not.toBeInTheDocument();
   });
 });

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { compareSlice, clearCompareState, setCompareBaselineData, setCompareState } from '../compareSlice';
+import { setStateAfterUndoRedo } from '../../global';
+import {
+  bumpCompareRevertVersion,
+  compareSlice,
+  clearCompareState,
+  mergeCompareBaselineData,
+  setCompareBaselineData,
+  setCompareState,
+} from '../compareSlice';
 import { getEdgeCompareKey } from '../../../utils/compare';
 
 const emptyDiff = {
@@ -77,5 +85,82 @@ describe('compareSlice', () => {
       connectionReferences: {},
       summary: emptyDiff.summary,
     });
+  });
+
+  it('merges baseline data when active, increments revertVersion, and restores compareRemovedMembership on undo/redo', () => {
+    const active = compareSlice.reducer(
+      undefined,
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: {
+            Action_1: { nodeId: 'Action_1', status: 'removed', before: { type: 'Compose', inputs: 'a' } },
+            Action_2: { nodeId: 'Action_2', status: 'removed', before: { type: 'Compose', inputs: 'b' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 2, unchanged: 0, edgeChanges: 0 },
+        },
+        nonWorkflowDiff: {
+          notes: { n1: { noteId: 'n1', status: 'removed', before: { content: 'old', color: '#fff', metadata: {} as any } } },
+          workflowParameters: { p1: { name: 'p1', status: 'removed', before: { type: 'String', value: 'v1' } } },
+          connectionReferences: { c1: { referenceKey: 'c1', status: 'removed', before: { api: { id: '/a' }, connection: { id: '/c' } } } },
+          counts: {
+            notes: { added: 0, modified: 0, removed: 1, unchanged: 0 },
+            workflowParameters: { added: 0, modified: 0, removed: 1, unchanged: 0 },
+            connectionReferences: { added: 0, modified: 0, removed: 1, unchanged: 0 },
+          },
+        },
+      })
+    );
+
+    const withBaseline = compareSlice.reducer(
+      active,
+      setCompareBaselineData({
+        beforeInputParameters: { Action_1: { parameterGroups: {} } as any },
+        beforeSettings: { Action_1: { timeout: { isSupported: true, value: 'PT1M' } } as any },
+      })
+    );
+    const merged = compareSlice.reducer(
+      withBaseline,
+      mergeCompareBaselineData({
+        beforeInputParameters: { Action_2: { parameterGroups: {} } as any },
+        beforeSettings: { Action_2: { timeout: { isSupported: true, value: 'PT5M' } } as any },
+      })
+    );
+    expect(merged.beforeInputParameters.Action_1).toBeDefined();
+    expect(merged.beforeInputParameters.Action_2).toBeDefined();
+    expect(merged.beforeSettings.Action_2?.timeout?.value).toBe('PT5M');
+
+    const ignoredWhenInactive = compareSlice.reducer(
+      undefined,
+      mergeCompareBaselineData({ beforeInputParameters: { Action_2: { parameterGroups: {} } as any } })
+    );
+    expect(ignoredWhenInactive.beforeInputParameters).toEqual({});
+
+    const bumped = compareSlice.reducer(merged, bumpCompareRevertVersion());
+    expect(bumped.revertVersion).toBe(merged.revertVersion + 1);
+
+    const restored = compareSlice.reducer(
+      bumped,
+      setStateAfterUndoRedo({
+        workflow: {
+          operations: { Action_1: { type: 'Compose', inputs: 'a' }, Action_2: { type: 'Compose', inputs: 'b' } },
+        },
+        workflowParameters: { definitions: { p1: { name: 'p1', type: 'String', value: 'v1' } } },
+        notes: { notes: { n1: { content: 'old' } } },
+        connections: { connectionReferences: { c1: { api: { id: '/a' }, connection: { id: '/c' } } } },
+        compareRemovedMembership: {
+          nodeIds: ['Action_2'],
+          workflowParameterNames: [],
+          noteIds: [],
+          connectionReferenceKeys: [],
+        },
+      } as any)
+    );
+    expect(restored.nodes.Action_1.status).toBe('unchanged');
+    expect(restored.nodes.Action_2.status).toBe('removed');
+    expect(restored.workflowParameters.p1.status).toBe('unchanged');
+    expect(restored.notes.n1.status).toBe('unchanged');
+    expect(restored.connectionReferences.c1.status).toBe('unchanged');
   });
 });
