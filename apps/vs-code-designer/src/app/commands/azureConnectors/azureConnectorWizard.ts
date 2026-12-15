@@ -74,11 +74,38 @@ class GetSubscriptionDetailsStep extends AzureWizardPromptStep<IAzureConnectorsC
         azurePromptSteps.push(subscriptionPromptStep);
       }
 
-      azurePromptSteps.push(new ResourceGroupListStep());
+      azurePromptSteps.push(new ConnectorResourceGroupListStep());
 
       return { promptSteps: azurePromptSteps };
     }
     return undefined;
+  }
+}
+
+class ConnectorResourceGroupListStep extends ResourceGroupListStep<IAzureConnectorsContext> {
+  public override async prompt(context: IAzureConnectorsContext): Promise<void> {
+    const resourceGroups = await ResourceGroupListStep.getResourceGroups(context);
+    const picks: IAzureQuickPickItem<(typeof resourceGroups)[number] | undefined>[] = [
+      {
+        label: localize('createNewResourceGroup', '$(plus) Create new resource group'),
+        description: '',
+        data: undefined,
+      },
+      ...resourceGroups
+        .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
+        .map((resourceGroup) => ({
+          id: resourceGroup.id,
+          label: resourceGroup.name ?? '',
+          description: resourceGroup.location,
+          data: resourceGroup,
+        })),
+    ];
+    context.resourceGroup = (
+      await context.ui.showQuickPick(picks, {
+        placeHolder: 'Select a resource group for new resources.',
+        id: `ResourceGroupListStep/${context.subscriptionId}`,
+      })
+    ).data;
   }
 }
 
