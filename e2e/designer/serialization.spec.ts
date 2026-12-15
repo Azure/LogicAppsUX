@@ -4,8 +4,9 @@ import { getSerializedWorkflowFromState, getSerializedWorkflowFromStateV2 } from
 import panelData from '../../__mocks__/workflows/Panel.json' with { type: 'json' };
 import switchData from '../../__mocks__/workflows/Switch.json' with { type: 'json' };
 import unicodeKeysData from '../../__mocks__/workflows/UnicodeKeys.json' with { type: 'json' };
-import foreachData from '../../__mocks__/workflows/simpleForeach.json' with { type: 'json' };
+import allScopeNodesData from '../../__mocks__/workflows/AllScopeNodes.json' with { type: 'json' };
 import runAfterData from '../../__mocks__/workflows/RunAfter.json' with { type: 'json' };
+import { openSharedWorkflow } from './utils/sharedNodeUi';
 
 test.describe(
   'Serialization Tests',
@@ -49,34 +50,22 @@ test.describe(
     });
 
     test('V2 preserves nested and empty foreach definitions through a round trip', async ({ page }) => {
-      await page.goto('/v2');
-      await GoToMockWorkflow(page, 'ForEach');
+      await openSharedWorkflow(page, 'All Scope Nodes', 'omitted');
 
       const serialized = await getSerializedWorkflowFromStateV2(page);
-      const { Foreach, Foreach_empty } = foreachData.definition.actions;
-      const { Increment_variable_2, Foreach_nested } = Foreach.actions;
+      const actual = serialized.definition.actions.Switch.cases.ForEach_Case.actions.ForEach;
+      const expected = structuredClone(allScopeNodesData.definition.actions.Switch.cases.ForEach_Case.actions.ForEach);
 
-      // The serializer omits empty runAfter maps for the first actions inside a loop.
-      expect(serialized.definition.actions.Foreach).toEqual({
-        ...Foreach,
-        actions: {
-          ...Foreach.actions,
-          Increment_variable_2: { ...Increment_variable_2, runAfter: undefined },
-          Foreach_nested: {
-            ...Foreach_nested,
-            actions: {
-              ...Foreach_nested.actions,
-              Increment_variable_4: { ...Foreach_nested.actions.Increment_variable_4, runAfter: undefined },
-            },
-          },
-        },
-      });
-      expect(serialized.definition.actions.Foreach_empty).toEqual(Foreach_empty);
+      // The serializer omits empty runAfter maps on the first action in each nested graph.
+      Reflect.deleteProperty(expected, 'runAfter');
+      Reflect.deleteProperty(expected.actions.ForEach_Action_1, 'runAfter');
+      Reflect.deleteProperty(expected.actions.ForEach_nested.actions.ForEach_Action_2, 'runAfter');
+
+      expect(actual).toStrictEqual(expected);
     });
 
     test('V2 preserves multi-predecessor run-after statuses and response settings through a round trip', async ({ page }) => {
-      await page.goto('/v2');
-      await GoToMockWorkflow(page, 'General Run After');
+      await openSharedWorkflow(page, 'General Run After', 'omitted');
 
       const serialized = await getSerializedWorkflowFromStateV2(page);
       const response = serialized.definition.actions.Response;
