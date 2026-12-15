@@ -16,8 +16,8 @@ import { getConnectionsAndSettingsToUpdate, getConnectionsJson, saveConnectionRe
  */
 export async function refreshConnectionKeys(context: IActionContext, projectPath: string): Promise<void> {
   if (workspace.workspaceFolders && workspace.workspaceFolders.length > 0) {
-    const azureConnectorScope = await getAzureConnectorDetailsForLocalProject(context, projectPath, { includeAccessToken: false });
-    if (!azureConnectorScope.enabled) {
+    const azureConnectorDetails = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    if (!azureConnectorDetails.enabled) {
       ext.outputChannel.appendLog(localize('azureConnectorsDisabled', 'Azure connectors are disabled. Skipping connection key refresh.'));
       return;
     }
@@ -32,7 +32,6 @@ export async function refreshConnectionKeys(context: IActionContext, projectPath
       const parametersData = await getParametersJson(projectPath);
 
       if (connections.managedApiConnections && Object.keys(connections.managedApiConnections!).length !== 0) {
-        const azureConnectorDetails = await getAzureConnectorDetailsForLocalProject(context, projectPath);
         const connectionsAndSettingsToUpdate = await getConnectionsAndSettingsToUpdate(
           context,
           projectPath,

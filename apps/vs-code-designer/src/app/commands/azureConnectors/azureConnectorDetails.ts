@@ -24,16 +24,10 @@ import type { AzureConnectorDetails } from '@microsoft/vscode-extension-logic-ap
 const azureDetailsCache = new Map<string, { timestamp: number; details: AzureConnectorDetails }>();
 const AZURE_DETAILS_CACHE_TTL = 300000; // 5 minutes
 
-interface AzureConnectorDetailsOptions {
-  includeAccessToken?: boolean;
-}
-
 export async function getAzureConnectorDetailsForLocalProject(
   context: IActionContext,
-  projectPath: string,
-  options: AzureConnectorDetailsOptions = {}
+  projectPath: string
 ): Promise<AzureConnectorDetails> {
-  const includeAccessToken = options.includeAccessToken ?? true;
   if (!projectPath) {
     context.telemetry.properties.azureConnectorDetailsProjectPathMissing = 'true';
     return {
@@ -44,11 +38,7 @@ export async function getAzureConnectorDetailsForLocalProject(
   // Check cache first
   const cached = azureDetailsCache.get(projectPath);
   const now = Date.now();
-  if (
-    cached &&
-    now - cached.timestamp < AZURE_DETAILS_CACHE_TTL &&
-    (!includeAccessToken || !cached.details.enabled || !!cached.details.accessToken)
-  ) {
+  if (cached && now - cached.timestamp < AZURE_DETAILS_CACHE_TTL) {
     return cached.details;
   }
 
@@ -94,18 +84,16 @@ export async function getAzureConnectorDetailsForLocalProject(
   }
 
   // Get auth token if we have a valid subscription (whether from wizard or local.settings.json)
-  if (subscriptionId && includeAccessToken) {
+  if (subscriptionId) {
     const authData = await getAuthData(tenantId);
     accessToken = `Bearer ${authData?.accessToken}`;
-    if (authData?.account?.id) {
+    const federatedConfig = getAzureDevOpsFederatedCredentialConfig();
+    if (federatedConfig) {
+      tenantId ??= federatedConfig.domain;
+      clientId = federatedConfig.clientId;
+    } else if (authData?.account?.id) {
       [clientId] = authData.account.id.split('.');
     }
-  }
-
-  const federatedConfig = getAzureDevOpsFederatedCredentialConfig();
-  if (subscriptionId && federatedConfig) {
-    tenantId ??= federatedConfig.domain;
-    clientId = federatedConfig.clientId;
   }
 
   // Compute enabled AFTER the wizard block — subscriptionId may now have a value
