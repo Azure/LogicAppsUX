@@ -25,6 +25,10 @@ import {
 
 export const multiRootProjectWizardText = ['Create project', 'Projects to include', 'Logic App', 'Custom Code', 'Data Map'];
 
+export function resolveCreatedProjectPath(selectedRoot: string, projectName: string): string {
+  return path.join(selectedRoot, projectName);
+}
+
 export function shouldRetryProjectWizardOpen(error: unknown, state: WorkbenchState): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return (
@@ -139,7 +143,7 @@ export async function addWorkspaceMultiRootProjects(
     } finally {
       wizard.dispose();
     }
-    const folder = path.join(path.dirname(workspace.wsFilePath), name);
+    const folder = resolveCreatedProjectPath(createdRoots[0], name);
     await poll(
       async () =>
         ['host.json', 'local.settings.json', '.vscode/launch.json', 'main/workflow.json'].every((file) =>
