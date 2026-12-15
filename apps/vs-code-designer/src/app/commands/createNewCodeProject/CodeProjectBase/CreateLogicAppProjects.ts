@@ -21,6 +21,7 @@ import {
 import { devContainerFolderName, devContainerFileName } from '../../../../constants';
 import { ext } from '../../../../extensionVariables';
 import { addCustomCodeDotNetVersionSetting } from '../../../utils/appSettings/localSettings';
+import { updateFuncIgnore } from '../../../utils/codeless/common';
 
 export async function createLogicAppProject(context: IActionContext, options: any, workspaceRootFolder: any): Promise<void> {
   addLocalFuncTelemetry(context);
@@ -30,6 +31,7 @@ export async function createLogicAppProject(context: IActionContext, options: an
   const workspaceFolder = workspaceRootFolder;
   // Path to the logic app folder
   const logicAppFolderPath = path.join(workspaceFolder, webviewProjectContext.logicAppName);
+  const workspaceRootIsLogicApp = await isLogicAppProject(workspaceFolder);
 
   // Check if the logic app directory already exists
   const logicAppExists = await fse.pathExists(logicAppFolderPath);
@@ -95,6 +97,10 @@ export async function createLogicAppProject(context: IActionContext, options: an
 
   if (doesLogicAppExist) {
     await addCustomCodeDotNetVersionSetting(context, mySubContext.projectPath, mySubContext.projectType, mySubContext.targetFramework);
+  }
+
+  if (workspaceRootIsLogicApp) {
+    await updateFuncIgnore(workspaceFolder, [`${webviewProjectContext.logicAppName}/`]);
   }
 
   ext.outputChannel.appendLog(localize('finishedCreating', 'Finished creating project.'));

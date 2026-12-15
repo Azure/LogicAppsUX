@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, type Mock } from 'vitest';
 import { createLogicAppProject } from '../CreateLogicAppProjects';
 import * as vscode from 'vscode';
+import * as os from 'os';
 import * as path from 'path';
 import { addLocalFuncTelemetry } from '../../../../utils/funcCoreTools/funcVersion';
 import { gitInit, isGitInstalled, isInsideRepo } from '../../../../utils/git';
@@ -17,7 +18,7 @@ import { createLogicAppVsCodeContents } from '../CreateLogicAppVSCodeContents';
 import { ProjectType, TargetFramework, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { IWebviewProjectContext, IProjectWizardContext } from '@microsoft/vscode-extension-logic-apps';
-import { customCodeDotNetVersionSettingKey, hostFileName } from '../../../../../constants';
+import { customCodeDotNetVersionSettingKey, funcIgnoreFileName, hostFileName } from '../../../../../constants';
 import * as assetUtils from '../../../../utils/assets';
 import { generateLocalSettingsJson } from '../../../../projectConsistency/fileGenerators';
 
@@ -186,6 +187,27 @@ describe('createLogicAppProject', () => {
     expect(createLogicAppAndWorkflow).toHaveBeenCalledWith(mockOptions, logicAppFolderPath, mockContext);
     expect(createLogicAppVsCodeContents).toHaveBeenCalledWith(mockOptions, logicAppFolderPath);
     expect(createLocalConfigurationFiles).toHaveBeenCalledWith(mockOptions, logicAppFolderPath);
+  });
+
+  it('excludes a newly added nested Logic App from the parent runtime host', async () => {
+    await fse.writeJson(path.join(workspaceRootFolder, hostFileName), {
+      version: '2.0',
+      extensionBundle: { id: 'Microsoft.Azure.Functions.ExtensionBundle.Workflows' },
+    });
+    const parentWorkflowPath = path.join(workspaceRootFolder, 'ParentWorkflow');
+    await fse.ensureDir(parentWorkflowPath);
+    await fse.writeJson(path.join(parentWorkflowPath, 'workflow.json'), {
+      definition: {
+        $schema: 'https://schema.management.azure.com/schemas/2016-06-01/Microsoft.Logic/workflowdefinition.json#',
+      },
+    });
+    await fse.writeFile(path.join(workspaceRootFolder, funcIgnoreFileName), 'workflow-designtime/');
+
+    await createLogicAppProject(mockContext, mockOptions, workspaceRootFolder);
+
+    expect(await fse.readFile(path.join(workspaceRootFolder, funcIgnoreFileName), 'utf8')).toBe(
+      `workflow-designtime/${os.EOL}TestLogicApp/`
+    );
   });
 
   it.each([undefined, 'net8'])('does not reinitialize an existing regular logic app with custom-code version=%s', async (version) => {
