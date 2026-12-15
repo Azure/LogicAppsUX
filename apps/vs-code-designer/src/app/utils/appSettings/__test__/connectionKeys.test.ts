@@ -72,6 +72,9 @@ describe('refreshConnectionKeys', () => {
   it('should log message when connectionsJson is empty', async () => {
     vi.spyOn(connection, 'getConnectionsJson').mockResolvedValue('');
     await refreshConnectionKeys(testContext, testLogicAppProjectPath1);
+    expect(azureConnectorDetails.getAzureConnectorDetailsForLocalProject).toHaveBeenCalledWith(testContext, testLogicAppProjectPath1, {
+      includeAccessToken: false,
+    });
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith(localize('noConnectionKeysFound', 'No connection keys found.'));
   });
 
@@ -84,7 +87,9 @@ describe('refreshConnectionKeys', () => {
       tenantId: '4bb01b15-004c-4b95-9568-5165b5f89c41',
       workflowManagementBaseUrl: 'https://management.azure.com/',
     };
-    vi.spyOn(azureConnectorDetails, 'getAzureConnectorDetailsForLocalProject').mockResolvedValue(azureDetails);
+    vi.spyOn(azureConnectorDetails, 'getAzureConnectorDetailsForLocalProject')
+      .mockResolvedValueOnce({ ...azureDetails, accessToken: undefined })
+      .mockResolvedValueOnce(azureDetails);
 
     const parametersData = { param: { type: 'string', value: 'test' } };
     vi.spyOn(parameter, 'getParametersJson').mockResolvedValue(parametersData);
@@ -95,6 +100,13 @@ describe('refreshConnectionKeys', () => {
 
     await refreshConnectionKeys(testContext, testLogicAppProjectPath1);
 
+    expect(azureConnectorDetails.getAzureConnectorDetailsForLocalProject).toHaveBeenNthCalledWith(
+      1,
+      testContext,
+      testLogicAppProjectPath1,
+      { includeAccessToken: false }
+    );
+    expect(azureConnectorDetails.getAzureConnectorDetailsForLocalProject).toHaveBeenNthCalledWith(2, testContext, testLogicAppProjectPath1);
     expect(connection.getConnectionsAndSettingsToUpdate).toHaveBeenCalledWith(
       testContext,
       testLogicAppProjectPath1,
@@ -116,6 +128,9 @@ describe('refreshConnectionKeys', () => {
 
     await refreshConnectionKeys(testContext, testLogicAppProjectPath1);
 
+    expect(azureConnectorDetails.getAzureConnectorDetailsForLocalProject).toHaveBeenCalledWith(testContext, testLogicAppProjectPath1, {
+      includeAccessToken: false,
+    });
     expect(getConnectionsJsonSpy).not.toHaveBeenCalled();
     expect(ext.outputChannel.appendLog).toHaveBeenCalledWith('Azure connectors are disabled. Skipping connection key refresh.');
   });
