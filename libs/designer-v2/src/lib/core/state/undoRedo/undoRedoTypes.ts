@@ -1,5 +1,6 @@
 import type { Workflow } from '../../../common/models/workflow';
 import { addForeachToNode } from '../../../core/utils/loops';
+import type { PendingFoundryUpdate } from '../../actions/bjsworkflow/foundryUpdates';
 import type { RootState } from '../../store';
 import { updateParameterAndDependencies } from '../../utils/parameters/helper';
 import { updateStaticResults } from '../operation/operationMetadataSlice';
@@ -62,6 +63,8 @@ export interface CompareRemovedMembership {
 export interface StateHistoryItem {
   compressedSlices: CompressedSliceMap;
   compareRemovedMembership?: CompareRemovedMembership;
+  // Snapshot of queued Foundry agent model/instruction updates so Undo/Redo restores or discards them cleanly.
+  pendingFoundryUpdates?: Record<string, PendingFoundryUpdate>;
   // Set when captured while a graph reload/re-merge hydration was still in flight,
   // so restoring this snapshot rehydrates operation metadata from `workflow.operations`.
   requiresMetadataRehydration?: boolean;

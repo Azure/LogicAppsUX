@@ -30,6 +30,8 @@ import {
   revertCompareWorkflowParameter,
   wouldCreateRunAfterCycle,
 } from '../compareRevert';
+import { collectPreservableLiveNodeIds } from '../compare/recomputeDiff';
+import { getPendingFoundryUpdate, restorePendingFoundryUpdates, setPendingFoundryUpdate } from '../foundryUpdates';
 import { onRedoClick, onUndoClick, storeStateToUndoRedoHistory } from '../undoRedo';
 import { getReactQueryClient } from '../../../ReactQueryProvider';
 import { selectAllConnectionErrors } from '../../../state/operation/operationSelector';
@@ -4465,6 +4467,273 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(areLiveOperationsInitialized(makeState(SUBGRAPH_TYPES.MCP_CLIENT, true))).toBe(true);
       // Pure structural subgraphs (e.g. CONDITIONAL_FALSE) are still skipped
       expect(areLiveOperationsInitialized(makeState(SUBGRAPH_TYPES.CONDITIONAL_FALSE, false))).toBe(true);
+    });
+
+    it('excludes consumer nodes referencing renamed action IDs from preserveExistingNodeIds so reload remaps them (Round 11)', async () => {
+      const composeManifest = {
+        properties: {
+          iconUri: '',
+          brandColor: '#8c6cff',
+          description: 'Compose',
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: { type: 'any', title: 'Inputs' },
+            },
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          settings: { trackedProperties: {} },
+        },
+      };
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'compose',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn().mockResolvedValue({
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'compose',
+        }),
+        getOperationManifest: vi.fn().mockResolvedValue(composeManifest),
+        getOperation: vi.fn(),
+        isAliasingSupported: () => false,
+      } as any);
+
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'hello', runAfter: {} },
+            Consumer_Token: { type: 'Compose', inputs: "@outputs('Step_A')", runAfter: { Step_A: ['Succeeded'] } },
+            Consumer_Conn: { type: 'Compose', inputs: 'conn', runAfter: { Step_A: ['Succeeded'] } },
+            Unrelated_Step: { type: 'Compose', inputs: 'keep', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'hello', runAfter: {} },
+            Consumer_Token: { type: 'Compose', inputs: "@outputs('Step_A')", runAfter: { Step_A: ['Succeeded'] } },
+            Consumer_Conn: { type: 'Compose', inputs: 'conn', runAfter: { Step_A: ['Succeeded'] } },
+            Unrelated_Step: { type: 'Compose', inputs: 'keep', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'Consumer_Token',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'inputs',
+                        parameterKey: 'inputs.$',
+                        parameterName: '$',
+                        label: 'Inputs',
+                        type: 'any',
+                        required: true,
+                        info: { isDynamic: false },
+                        value: [
+                          {
+                            id: 'seg-1',
+                            type: ValueSegmentType.TOKEN,
+                            value: "outputs('Step_A')",
+                            token: {
+                              key: 'outputs.$.body',
+                              name: 'outputs',
+                              tokenType: TokenType.OUTPUTS,
+                              actionName: 'Step_A',
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+          clearExisting: false,
+        })
+      );
+      store.dispatch(
+        setNodeConnectionMapping({
+          nodeId: 'Consumer_Conn',
+          mapping: { kind: 'expression', expression: "@outputs('Step_A')" },
+        })
+      );
+
+      // Rename baseline Step_A -> Step_B
+      store.dispatch(replaceId({ originalId: 'Step_A', newId: 'Step_B' }));
+
+      const preservable = collectPreservableLiveNodeIds(
+        store.getState() as any,
+        ['manual', 'Step_A', 'Step_B', 'Consumer_Token', 'Consumer_Conn', 'Unrelated_Step'],
+        new Set(['Step_A'])
+      );
+      expect(preservable).toContain('Unrelated_Step');
+      expect(preservable).toContain('manual');
+      expect(preservable).not.toContain('Step_A');
+      expect(preservable).not.toContain('Step_B');
+      expect(preservable).not.toContain('Consumer_Token');
+      expect(preservable).not.toContain('Consumer_Conn');
+
+      // Run recomputeCompareDiff so the rename collision reload executes, clears idReplacements,
+      // and rehydrates Consumer_Token with the remapped reference rather than preserving stale Step_A.
+      await store.dispatch(recomputeCompareDiff() as any);
+      // Wait for initializeGraphState's async hydration batch to complete
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(store.getState().workflow.idReplacements).toEqual({});
+      expect((store.getState().workflow.operations.Consumer_Token as any)?.inputs).toBe("@outputs('Step_B')");
+      const reserialized = await serializeWorkflow(store.getState() as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      expect((reserialized.definition.actions?.Consumer_Token as any)?.inputs).toBe("@outputs('Step_B')");
+    });
+
+    it('blocks all compare revert thunks while graph metadata hydration is pending so untagged hydration writes are not dropped (Round 11)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: ['Succeeded'] } },
+          },
+        },
+        parameters: { myParam: { type: 'String', value: 'v1' } },
+        notes: {
+          'note-1': { content: 'v1', color: '#fff', metadata: { position: { x: 0, y: 0 }, width: 100, height: 100 } },
+        },
+        connectionReferences: {},
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v2', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: {} },
+          },
+        },
+        parameters: { myParam: { type: 'String', value: 'v2' } },
+        notes: {
+          'note-1': { content: 'v2', color: '#fff', metadata: { position: { x: 0, y: 0 }, width: 100, height: 100 } },
+        },
+        connectionReferences: {},
+      };
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      const pendingGen = advanceGraphLoadGeneration('full');
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+
+      await store.dispatch(revertCompareNode({ nodeId: 'Step_A' }) as any);
+      await store.dispatch(revertCompareRunAfter({ nodeId: 'Step_B' }) as any);
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'myParam' }) as any);
+      await store.dispatch(revertCompareNote({ noteId: 'note-1' }) as any);
+
+      // No revert mutated state, started a history transaction, or saved undo snapshots
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(0);
+      expect(store.getState().undoRedo.past).toHaveLength(0);
+      expect((store.getState().workflow.operations.Step_A as any)?.inputs).toBe('v2');
+      expect((store.getState().workflow.operations.Step_B as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({});
+      expect(store.getState().workflowParameters.definitions.myParam?.value).toBe('v2');
+      expect(store.getState().notes.notes['note-1']?.content).toBe('v2');
+
+      // An untagged metadata hydration write completes unobstructed
+      store.dispatch(initializeOperationInfo({ id: 'Step_A', connectorId: 'c', operationId: 'compose', type: 'Compose' }));
+      expect(store.getState().operations.operationInfo.Step_A?.operationId).toBe('compose');
+      markGraphLoadGenerationReady(pendingGen);
+    });
+
+    it('clears queued Foundry updates when reverting added or modified nodes and restores/clears them on Undo/Redo (Round 11)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Keep_Agent: { type: 'Compose', inputs: 'keep', runAfter: {} },
+            Modified_Agent: { type: 'Compose', inputs: 'v1', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Keep_Agent: { type: 'Compose', inputs: 'keep', runAfter: {} },
+            Modified_Agent: { type: 'Compose', inputs: 'v2', runAfter: {} },
+            Added_Agent: { type: 'Compose', inputs: 'new', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      try {
+        restorePendingFoundryUpdates({});
+        const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+        setPendingFoundryUpdate('Added_Agent', {
+          projectEndpoint: 'https://foundry.example/proj',
+          agentId: 'agent-added',
+          updates: { model: 'gpt-4o' },
+        });
+        setPendingFoundryUpdate('Keep_Agent', {
+          projectEndpoint: 'https://foundry.example/proj',
+          agentId: 'agent-keep',
+          updates: { model: 'gpt-4o-mini' },
+        });
+        setPendingFoundryUpdate('Modified_Agent', {
+          projectEndpoint: 'https://foundry.example/proj',
+          agentId: 'agent-mod',
+          updates: { instructions: 'updated' },
+        });
+
+        // Reverting an added node clears its queued Foundry update without touching unrelated agents
+        await store.dispatch(revertCompareNode({ nodeId: 'Added_Agent' }) as any);
+        expect(getPendingFoundryUpdate('Added_Agent')).toBeUndefined();
+        expect(getPendingFoundryUpdate('Keep_Agent')?.agentId).toBe('agent-keep');
+        expect(getPendingFoundryUpdate('Modified_Agent')?.agentId).toBe('agent-mod');
+
+        // Undo restores the reverted node's queued Foundry update; Redo discards it again
+        await store.dispatch(onUndoClick() as any);
+        expect(getPendingFoundryUpdate('Added_Agent')?.agentId).toBe('agent-added');
+        expect(getPendingFoundryUpdate('Keep_Agent')?.agentId).toBe('agent-keep');
+
+        await store.dispatch(onRedoClick() as any);
+        expect(getPendingFoundryUpdate('Added_Agent')).toBeUndefined();
+        expect(getPendingFoundryUpdate('Keep_Agent')?.agentId).toBe('agent-keep');
+
+        // Reverting a modified node also clears its queued Foundry update, and Undo restores it
+        await store.dispatch(revertCompareNode({ nodeId: 'Modified_Agent' }) as any);
+        expect(getPendingFoundryUpdate('Modified_Agent')).toBeUndefined();
+        expect(getPendingFoundryUpdate('Keep_Agent')?.agentId).toBe('agent-keep');
+
+        await store.dispatch(onUndoClick() as any);
+        expect(getPendingFoundryUpdate('Modified_Agent')?.agentId).toBe('agent-mod');
+      } finally {
+        restorePendingFoundryUpdates({});
+      }
     });
   });
 });

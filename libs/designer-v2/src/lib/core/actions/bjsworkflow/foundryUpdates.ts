@@ -1,7 +1,7 @@
-import { updateFoundryAgentViaProxy, CognitiveServiceService } from '@microsoft/logic-apps-shared';
+import { clone, updateFoundryAgentViaProxy, CognitiveServiceService } from '@microsoft/logic-apps-shared';
 import type { UpdateFoundryAgentOptions } from '@microsoft/logic-apps-shared';
 
-interface PendingFoundryUpdate {
+export interface PendingFoundryUpdate {
   projectEndpoint: string;
   agentId: string;
   updates: UpdateFoundryAgentOptions;
@@ -93,4 +93,24 @@ export function hasPendingFoundryUpdates(): boolean {
 /** Retrieve the pending update for a specific node (if any). */
 export function getPendingFoundryUpdate(nodeId: string): PendingFoundryUpdate | undefined {
   return pendingUpdates.get(nodeId);
+}
+
+/** Snapshot all pending Foundry updates as a detached plain record (used by Undo/Redo). */
+export function getAllPendingFoundryUpdates(): Record<string, PendingFoundryUpdate> {
+  const snapshot: Record<string, PendingFoundryUpdate> = {};
+  for (const [nodeId, update] of pendingUpdates.entries()) {
+    snapshot[nodeId] = clone(update);
+  }
+  return snapshot;
+}
+
+/** Replace the pending Foundry updates map from a previously captured Undo/Redo snapshot. */
+export function restorePendingFoundryUpdates(snapshot?: Record<string, PendingFoundryUpdate>): void {
+  pendingUpdates.clear();
+  if (!snapshot) {
+    return;
+  }
+  for (const [nodeId, update] of Object.entries(snapshot)) {
+    pendingUpdates.set(nodeId, clone(update));
+  }
 }

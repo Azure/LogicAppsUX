@@ -1,5 +1,5 @@
 import constants from '../../../../common/constants';
-import type { Workflow } from '../../../../common/models/workflow';
+import { isExpressionConnectionMapping, type Workflow } from '../../../../common/models/workflow';
 import type { DeserializedWorkflow } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import type { WorkflowEdge, WorkflowNode } from '../../../parsers/models/workflowNode';
@@ -23,8 +23,10 @@ import {
   isWorkflowParameterRemovedInCompare,
   mergeDeserializedWorkflows,
 } from '../../../utils/compare';
+import { remapConnectionExpression } from '../../../utils/connectors/connectionExpression';
 import { getWorkflowEdgeId } from '../../../utils/graph';
-import { getCustomCodeFilesWithData } from '../../../utils/parameters/helper';
+import { getCustomCodeFilesWithData, remapValueSegmentsWithNewIds } from '../../../utils/parameters/helper';
+import { isValueSegmentArray } from '../../../utils/parameters/segment';
 import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
 import { getWorkflowParameters, serializeWorkflow } from '../serializer';
 import {
@@ -51,6 +53,127 @@ const getCachedDeserializedBaseline = (definition: LogicAppsV2.WorkflowDefinitio
 };
 
 let latestRecomputeSeq = 0;
+
+const containsRenamedReference = (
+  value: unknown,
+  activeIdReplacements: Record<string, string>,
+  oldIdNeedlesLower: string[],
+  seen = new Set<unknown>()
+): boolean => {
+  if (typeof value === 'string') {
+    const lower = value.toLowerCase();
+    return oldIdNeedlesLower.some((needle) => lower.includes(needle));
+  }
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    if (isValueSegmentArray(value) && remapValueSegmentsWithNewIds(value, activeIdReplacements).didRemap) {
+      return true;
+    }
+    return value.some((item) => containsRenamedReference(item, activeIdReplacements, oldIdNeedlesLower, seen));
+  }
+  return Object.entries(value).some(
+    ([key, entry]) =>
+      containsRenamedReference(key, activeIdReplacements, oldIdNeedlesLower, seen) ||
+      containsRenamedReference(entry, activeIdReplacements, oldIdNeedlesLower, seen)
+  );
+};
+
+const doesNodeReferenceRenamedIds = (
+  rootState: RootState,
+  nodeId: string,
+  activeIdReplacements: Record<string, string>,
+  oldIdNeedlesLower: string[]
+): boolean => {
+  const connectionMapping = getRecordEntry(rootState.connections.connectionsMapping, nodeId);
+  if (isExpressionConnectionMapping(connectionMapping)) {
+    if (
+      remapConnectionExpression(connectionMapping.expression, activeIdReplacements) !== connectionMapping.expression ||
+      containsRenamedReference(connectionMapping.expression, activeIdReplacements, oldIdNeedlesLower)
+    ) {
+      return true;
+    }
+  }
+
+  const nodeInputs = getRecordEntry(rootState.operations.inputParameters, nodeId);
+  if (nodeInputs?.parameterGroups) {
+    for (const group of Object.values(nodeInputs.parameterGroups)) {
+      for (const param of group.parameters ?? []) {
+        if (param.schema?.['x-ms-is-node-id']) {
+          const oldValue = param.value?.[0]?.value ?? '';
+          if (oldValue && getRecordEntry(activeIdReplacements, oldValue)) {
+            return true;
+          }
+        }
+        if (param.value && remapValueSegmentsWithNewIds(param.value, activeIdReplacements).didRemap) {
+          return true;
+        }
+        if (
+          containsRenamedReference(param.value, activeIdReplacements, oldIdNeedlesLower) ||
+          containsRenamedReference(param.editorViewModel, activeIdReplacements, oldIdNeedlesLower) ||
+          containsRenamedReference(param.preservedValue, activeIdReplacements, oldIdNeedlesLower)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+
+  const nodeSettings = getRecordEntry(rootState.operations.settings, nodeId);
+  if (nodeSettings && containsRenamedReference(nodeSettings, activeIdReplacements, oldIdNeedlesLower)) {
+    return true;
+  }
+
+  const workflowOperation = getRecordEntry(rootState.workflow.operations, nodeId);
+  if (workflowOperation && containsRenamedReference(workflowOperation, activeIdReplacements, oldIdNeedlesLower)) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Selects live initialized nodes that are safe to preserve across a partial `initializeGraphState`
+ * reload. Nodes that were renamed, targeted by a rename, or reference any renamed store ID in their
+ * parameters, view models, settings, or connection expressions are excluded so they rehydrate from
+ * the already-remapped draft definition before `initWorkflowSpec` clears `workflow.idReplacements`.
+ */
+export const collectPreservableLiveNodeIds = (
+  rootState: RootState,
+  candidateNodeIds: string[],
+  excludedNodeIds?: ReadonlySet<string>
+): string[] => {
+  const activeIdReplacements: Record<string, string> = {};
+  const renamedIds = new Set<string>();
+  const oldIdNeedlesLower: string[] = [];
+  for (const [storeId, newName] of Object.entries(rootState.workflow.idReplacements ?? {})) {
+    if (newName && storeId !== newName) {
+      activeIdReplacements[storeId] = newName;
+      renamedIds.add(storeId);
+      renamedIds.add(newName);
+      const lowerStoreId = storeId.toLowerCase();
+      oldIdNeedlesLower.push(`'${lowerStoreId}'`, `"${lowerStoreId}"`);
+    }
+  }
+  const hasActiveRenames = oldIdNeedlesLower.length > 0;
+
+  return candidateNodeIds.filter(
+    (nodeId) =>
+      nodeId !== constants.NODE.TYPE.PLACEHOLDER_TRIGGER &&
+      !excludedNodeIds?.has(nodeId) &&
+      !renamedIds.has(nodeId) &&
+      !isNodeRemovedInCompare(rootState.compare, nodeId) &&
+      Boolean(getRecordEntry(rootState.workflow.operations, nodeId)) &&
+      Boolean(getRecordEntry(rootState.operations.operationInfo, nodeId)) &&
+      Boolean(getRecordEntry(rootState.operations.inputParameters, nodeId)) &&
+      (!hasActiveRenames || !doesNodeReferenceRenamedIds(rootState, nodeId, activeIdReplacements, oldIdNeedlesLower))
+  );
+};
 
 export const extractLiveDraftNonWorkflowData = (rootState: RootState) => {
   const compare = rootState.compare;
@@ -245,24 +368,15 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
       parameters: draftParameters,
       connectionReferences: draftConnectionReferences,
     };
-    const renamedStoreIds = new Set<string>();
-    const renamedTargetIds = new Set<string>();
-    for (const [storeId, newName] of Object.entries(idReplacements)) {
-      if (newName && storeId !== newName) {
-        renamedStoreIds.add(storeId);
-        renamedTargetIds.add(newName);
-      }
-    }
-    const preserveExistingNodeIds = Object.keys(mergedWorkflow.actionData).filter(
-      (nodeId) =>
-        nodeId !== constants.NODE.TYPE.PLACEHOLDER_TRIGGER &&
-        !isNodeRemovedInCompare(postSerializeState.compare, nodeId) &&
-        diff.nodes[nodeId]?.status !== 'removed' &&
-        !renamedStoreIds.has(nodeId) &&
-        !renamedTargetIds.has(nodeId) &&
-        Boolean(getRecordEntry(postSerializeState.workflow.operations, nodeId)) &&
-        Boolean(getRecordEntry(postSerializeState.operations.operationInfo, nodeId)) &&
-        Boolean(getRecordEntry(postSerializeState.operations.inputParameters, nodeId))
+    const removedDiffIds = new Set(
+      Object.values(diff.nodes)
+        .filter((node) => node.status === 'removed')
+        .map((node) => node.nodeId)
+    );
+    const preserveExistingNodeIds = collectPreservableLiveNodeIds(
+      postSerializeState,
+      Object.keys(mergedWorkflow.actionData),
+      removedDiffIds
     );
     const beforeReloadGen = getActiveGraphLoadGeneration();
     const expectedReloadGen = beforeReloadGen + 1;

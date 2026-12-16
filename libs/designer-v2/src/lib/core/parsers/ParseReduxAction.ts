@@ -1,7 +1,7 @@
 import constants from '../../common/constants';
 import type { Workflow } from '../../common/models/workflow';
 import { getConnectionsApiAndMapping } from '../actions/bjsworkflow/connections';
-import { updateWorkflowParameters } from '../actions/bjsworkflow/initialize';
+import { updateAllUpstreamNodes, updateWorkflowParameters } from '../actions/bjsworkflow/initialize';
 import {
   deserializeCompareBaselineMetadata,
   initializeOperationMetadata,
@@ -280,10 +280,11 @@ export const initializeGraphState = createAsyncThunk<
         if (staleNodeIds.length > 0) {
           dispatch(deinitializeNodes(staleNodeIds));
         }
-        for (const id of Object.keys(currentState.tokens.variables)) {
-          if (!preserveSet.has(id)) {
-            dispatch(deinitializeTokensAndVariables({ id }));
-          }
+        const staleTokenIds = Array.from(
+          new Set([...Object.keys(currentState.tokens.outputTokens), ...Object.keys(currentState.tokens.variables)])
+        ).filter((id) => !preserveSet.has(id));
+        for (const id of staleTokenIds) {
+          dispatch(deinitializeTokensAndVariables({ id }));
         }
         for (const id of Object.keys(currentState.connections.connectionsMapping)) {
           if (!preserveSet.has(id)) {
@@ -328,6 +329,9 @@ export const initializeGraphState = createAsyncThunk<
             if (isStaleLoad()) {
               LoggerService().endTrace(traceId, { status: Status.Success });
               return;
+            }
+            if (preserveSet && preserveSet.size > 0) {
+              updateAllUpstreamNodes(getState(), guardedDispatch);
             }
             markGraphLoadGenerationReady(loadGeneration);
             onMetadataReady?.();

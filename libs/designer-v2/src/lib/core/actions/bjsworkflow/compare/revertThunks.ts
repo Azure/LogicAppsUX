@@ -1,9 +1,7 @@
-import constants from '../../../../common/constants';
 import type { Workflow, WorkflowParameter } from '../../../../common/models/workflow';
 import { revalidateNodeSettings } from '../../../../ui/settings/validation/validation';
-import { hasActivePasteOperations } from '../../../parsers/graphLoadGeneration';
 import type { WorkflowNode } from '../../../parsers/models/workflowNode';
-import { getActiveGraphLoadGeneration, initializeGraphState } from '../../../parsers/ParseReduxAction';
+import { getActiveGraphLoadGeneration, initializeGraphState, isActiveGraphMetadataReady } from '../../../parsers/ParseReduxAction';
 import {
   bumpCompareRevertVersion,
   restoreCompareRemovedConnectionReference,
@@ -31,11 +29,17 @@ import { getRemovedCompareNodeIds, isNodeRemovedInCompare, isRevertibleCompareNo
 import { getAllParentsForNode, isTriggerNode } from '../../../utils/graph';
 import { withHistoryTransaction } from '../../../utils/middleware';
 import { deleteGraphNode, deleteOperation, deleteWorkflowParameter, replaceTriggerOperation } from '../delete';
+import { clearPendingFoundryUpdate } from '../foundryUpdates';
 import { updateAllUpstreamNodes } from '../initialize';
 import { serializeOperation, serializeWorkflow as serializeBJSWorkflow } from '../serializer';
 import { storeStateToUndoRedoHistory } from '../undoRedo';
 import { updateNodeFromCodeView } from '../updateNodeFromCodeView';
-import { extractLiveDraftNonWorkflowData, getBaselineConnectionReferences, recomputeCompareDiff } from './recomputeDiff';
+import {
+  collectPreservableLiveNodeIds,
+  extractLiveDraftNonWorkflowData,
+  getBaselineConnectionReferences,
+  recomputeCompareDiff,
+} from './recomputeDiff';
 import {
   filterAcyclicRunAfter,
   findOperationInDefinition,
@@ -282,7 +286,7 @@ export const revertCompareNode = createAsyncThunk(
       !compare.baselineWorkflow ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
-      hasActivePasteOperations() ||
+      !isActiveGraphMetadataReady(rootState) ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;
@@ -322,6 +326,10 @@ export const revertCompareNode = createAsyncThunk(
         }
         if (nodeMetadata?.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT && nodeMetadata.graphId) {
           txDispatch(deleteAgentTool({ toolId: nodeId, agentId: nodeMetadata.graphId }));
+        }
+        clearPendingFoundryUpdate(nodeId);
+        if (cleanId !== nodeId) {
+          clearPendingFoundryUpdate(cleanId);
         }
         if (isStale()) {
           return;
@@ -479,7 +487,10 @@ export const revertCompareNode = createAsyncThunk(
           const removedSubtreeSet = new Set(removedSubtreeIds);
           for (const removedId of removedSubtreeIds) {
             txDispatch(setValidationError({ nodeId: removedId, errors: [] }));
+            clearPendingFoundryUpdate(removedId);
           }
+          clearPendingFoundryUpdate(cleanId);
+          clearPendingFoundryUpdate(serializedNodeName);
           const selectedNodeId = preRebuildState.panel.operationContent.selectedNodeId;
           if (selectedNodeId && selectedNodeId !== cleanId && removedSubtreeSet.has(selectedNodeId)) {
             txDispatch(clearPanel());
@@ -493,21 +504,10 @@ export const revertCompareNode = createAsyncThunk(
             connectionReferences: draftConnectionReferences,
           };
 
-          const renamedIds = new Set<string>();
-          for (const [storeId, newName] of Object.entries(preRebuildState.workflow.idReplacements ?? {})) {
-            if (newName && storeId !== newName) {
-              renamedIds.add(storeId);
-              renamedIds.add(newName);
-            }
-          }
-          const preserveExistingNodeIds = Object.keys(preRebuildState.workflow.operations).filter(
-            (id) =>
-              id !== constants.NODE.TYPE.PLACEHOLDER_TRIGGER &&
-              !removedSubtreeSet.has(id) &&
-              !renamedIds.has(id) &&
-              !isNodeRemovedInCompare(preRebuildState.compare, id) &&
-              Boolean(getRecordEntry(preRebuildState.operations.operationInfo, id)) &&
-              Boolean(getRecordEntry(preRebuildState.operations.inputParameters, id))
+          const preserveExistingNodeIds = collectPreservableLiveNodeIds(
+            preRebuildState,
+            Object.keys(preRebuildState.workflow.operations),
+            removedSubtreeSet
           );
 
           let resolveHydrationSettled: (() => void) | undefined;
@@ -539,6 +539,10 @@ export const revertCompareNode = createAsyncThunk(
           await txDispatch(updateNodeFromCodeView({ nodeId, serializedOperation: baselineOp }));
           if (isStale()) {
             return;
+          }
+          clearPendingFoundryUpdate(nodeId);
+          if (cleanId !== nodeId) {
+            clearPendingFoundryUpdate(cleanId);
           }
 
           if (didReparent && !found.isTrigger) {
@@ -672,7 +676,7 @@ export const revertCompareRunAfter = createAsyncThunk(
       !compare.baselineWorkflow ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
-      hasActivePasteOperations() ||
+      !isActiveGraphMetadataReady(rootState) ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;
@@ -757,7 +761,7 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
       !compare?.isCompareView ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
-      hasActivePasteOperations() ||
+      !isActiveGraphMetadataReady(rootState) ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;
@@ -860,7 +864,7 @@ export const revertCompareNote = createAsyncThunk(
       !compare.baselineWorkflow ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
-      hasActivePasteOperations() ||
+      !isActiveGraphMetadataReady(rootState) ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;

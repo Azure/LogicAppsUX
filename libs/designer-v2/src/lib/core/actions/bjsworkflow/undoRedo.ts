@@ -26,6 +26,7 @@ import {
   shouldSkipSavingStateToHistory,
 } from '../../utils/undoredo';
 import { getConnectionsApiAndMapping } from './connections';
+import { getAllPendingFoundryUpdates, restorePendingFoundryUpdates } from './foundryUpdates';
 import { initializeDynamicDataInNodes, initializeOperationMetadata } from './operationdeserializer';
 
 export const storeStateToUndoRedoHistory = createAsyncThunk(
@@ -44,12 +45,14 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
       const editedPanelNode = getEditedPanelNode(action.type, rootState);
       const compressedSlices = getCompressedSlicesFromRootState(rootState);
       const compareRemovedMembership = getCompareRemovedMembership(rootState);
+      const pendingFoundryUpdates = getAllPendingFoundryUpdates();
       const requiresMetadataRehydration = isFullGraphReloadPending();
       dispatch(
         saveStateToHistory({
           stateHistoryItem: {
             compressedSlices,
             ...(compareRemovedMembership ? { compareRemovedMembership } : {}),
+            ...(Object.keys(pendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates } : {}),
             ...(requiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
             editedPanelTab,
             editedPanelNode,
@@ -216,6 +219,7 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
   const previousDecompressedState = getRootStateFromCompressedSlices(previousStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
+  const currentPendingFoundryUpdates = getAllPendingFoundryUpdates();
   const currentRequiresMetadataRehydration = isFullGraphReloadPending();
 
   // Change current state to previous state
@@ -226,6 +230,7 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
         : previousDecompressedState
     )
   );
+  restorePendingFoundryUpdates(previousStateHistoryItem.pendingFoundryUpdates);
   reconcileHydrationAfterUndoRedo(dispatch, getState, Boolean(previousStateHistoryItem.requiresMetadataRehydration));
 
   // Store current state to state history
@@ -233,6 +238,7 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
     updateStateHistoryOnUndoClick({
       compressedSlices: currentCompressedSlices,
       ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
+      ...(Object.keys(currentPendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates: currentPendingFoundryUpdates } : {}),
       ...(currentRequiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
     })
   );
@@ -284,6 +290,7 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
   const nextDecompressedState = getRootStateFromCompressedSlices(nextStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
+  const currentPendingFoundryUpdates = getAllPendingFoundryUpdates();
   const currentRequiresMetadataRehydration = isFullGraphReloadPending();
 
   // Change current state to next state
@@ -294,6 +301,7 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
         : nextDecompressedState
     )
   );
+  restorePendingFoundryUpdates(nextStateHistoryItem.pendingFoundryUpdates);
   reconcileHydrationAfterUndoRedo(dispatch, getState, Boolean(nextStateHistoryItem.requiresMetadataRehydration));
 
   // Store current state to state history
@@ -301,6 +309,7 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
     updateStateHistoryOnRedoClick({
       compressedSlices: currentCompressedSlices,
       ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
+      ...(Object.keys(currentPendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates: currentPendingFoundryUpdates } : {}),
       ...(currentRequiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
     })
   );

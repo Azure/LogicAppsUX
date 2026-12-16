@@ -14,6 +14,7 @@ import { clearFocusNode, deleteMcpServer, deleteNode, replaceTriggerNode } from 
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
 import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare, isWorkflowParameterRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName } from '../../utils/parameters/helper';
+import { clearPendingFoundryUpdate } from './foundryUpdates';
 import { updateAllUpstreamNodes } from './initialize';
 import { WORKFLOW_NODE_TYPES, getRecordEntry } from '@microsoft/logic-apps-shared';
 import type { Dispatch } from '@reduxjs/toolkit';
@@ -119,6 +120,7 @@ const deleteOperationDetails = async (nodeId: string, dispatch: Dispatch, state:
   dispatch(deinitializeOperationInfo({ id: nodeId }));
   dispatch(setValidationError({ nodeId, errors: [] }));
   dispatch(deinitializeStaticResultProperty({ id: nodeId + 0 }));
+  clearPendingFoundryUpdate(nodeId);
 };
 
 export const removeAllTokensFromNode = (
