@@ -6,12 +6,14 @@ import {
   InitConnectionService,
   InitWorkflowService,
   InitLoggerService,
+  InitExperimentationServiceService,
   RUN_AFTER_STATUS,
   SUBGRAPH_TYPES,
   type LogicAppsV2,
 } from '@microsoft/logic-apps-shared';
 import { deleteOperation, deleteWorkflowParameter } from '../delete';
 import { moveOperation } from '../move';
+import * as addActions from '../add';
 import { copyOperation, duplicateOperations, pasteOperation } from '../copypaste';
 import { isNodeOrAncestorRemovedInCompare, isRevertibleCompareNode } from '../../../utils/compare/compareFilters';
 import { configureStore } from '@reduxjs/toolkit';
@@ -140,6 +142,17 @@ const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow, options
       })
     );
   }
+  store.dispatch(
+    initializeNodes({
+      nodes: Object.keys(mergedWorkflow.actionData).map((nodeId) => ({
+        id: nodeId,
+        nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+        nodeOutputs: { outputs: {} },
+        nodeDependencies: { inputs: {}, outputs: {} },
+        settings: {},
+      })),
+    })
+  );
 
   // Merge prod + draft parameters and notes just like ParseReduxAction does
   const mergedParams: Record<string, any> = {};
@@ -197,6 +210,10 @@ describe('compareRevert & Draft-only serialization', () => {
     } as any);
     InitWorkflowService({
       getDefinitionSchema: () => undefined,
+    } as any);
+    InitExperimentationServiceService({
+      isFeatureEnabled: () => Promise.resolve(false),
+      getFeatureValue: () => Promise.resolve(undefined),
     } as any);
     InitLoggerService([
       {
@@ -1553,6 +1570,7 @@ describe('compareRevert & Draft-only serialization', () => {
         },
         operations: {
           operationInfo: {},
+          inputParameters: {},
           errors: {},
         },
       } as any;
@@ -1560,6 +1578,9 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(areLiveOperationsInitialized(partialState)).toBe(false);
 
       partialState.operations.operationInfo.LiveA = { connectorId: 'c', operationId: 'o' };
+      expect(areLiveOperationsInitialized(partialState)).toBe(false);
+
+      partialState.operations.inputParameters.LiveA = { parameterGroups: {} };
       expect(areLiveOperationsInitialized(partialState)).toBe(true);
     });
   });
@@ -3432,6 +3453,387 @@ describe('compareRevert & Draft-only serialization', () => {
       // Step_Pasted must have its metadata hydrated while preserving its copied connection mapping override
       expect(store.getState().operations.operationInfo.Step_Pasted).toBeDefined();
       expect(store.getState().connections.connectionsMapping.Step_Pasted).toBe('conn_pasted_override');
+    });
+
+    it('blocks Undo during a delayed pasteOperation while operationInfo is present without inputParameters and preserves copied data on subsequent Undo/Redo (Round 9)', async () => {
+      const baseWorkflow: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_Source: {
+              type: 'Compose',
+              inputs: 'copied-secret-payload',
+              runAfter: {},
+            },
+          },
+        },
+        connectionReferences: {
+          conn_copied: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_copied' },
+          },
+        },
+        parameters: {},
+      };
+
+      const store = buildTestStore(baseWorkflow, baseWorkflow, { withHistoryGuard: true });
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestDelayedPasteTest',
+          type: 'Request',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Step_Source',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeDelayedPasteTest',
+          type: 'Compose',
+        })
+      );
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_Source',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'inputs',
+                        parameterKey: 'inputs.$',
+                        parameterName: 'inputs',
+                        info: { isDynamic: false },
+                        label: 'Inputs',
+                        required: false,
+                        type: 'any',
+                        value: [{ id: 'seg-src', type: ValueSegmentType.LITERAL, value: 'copied-secret-payload' }],
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+
+      // Record pre-paste history snapshot (simulating storeStateToUndoRedoHistory on pasteNode)
+      await store.dispatch(
+        storeStateToUndoRedoHistory(
+          pasteNode({
+            nodeId: 'Step_Source-copy',
+            relationshipIds: { graphId: 'root', parentId: 'Step_Source' },
+            operation: { type: 'Compose' } as any,
+          })
+        ) as any
+      );
+      expect(store.getState().undoRedo.past).toHaveLength(1);
+
+      let resolveDetails!: () => void;
+      const detailsPromise = new Promise<void>((resolve) => {
+        resolveDetails = resolve;
+      });
+      const detailsSpy = vi.spyOn(addActions, 'initializeOperationDetails').mockReturnValue(detailsPromise);
+
+      try {
+        const startGeneration = getActiveGraphLoadGeneration();
+        const pastePromise = store.dispatch(
+          pasteOperation({
+            relationshipIds: { graphId: 'root', parentId: 'Step_Source' },
+            nodeId: 'Step_Source-copy',
+            nodeData: {
+              id: 'Step_Source-copy',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'inputs',
+                        parameterKey: 'inputs.$',
+                        parameterName: 'inputs',
+                        info: { isDynamic: false },
+                        label: 'Inputs',
+                        required: false,
+                        type: 'any',
+                        value: [{ id: 'seg-copy', type: ValueSegmentType.LITERAL, value: 'copied-secret-payload' }],
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            } as any,
+            operationInfo: {
+              connectorId: 'connectionProviders/dataOperationNew',
+              operationId: 'composeDelayedPasteTest',
+              type: 'Compose',
+            },
+            connectionData: 'conn_copied',
+            comment: 'copied comment',
+          }) as any
+        );
+
+        // Wait until pasteOperation has dispatched operationInfo and is awaiting initializeOperationDetails
+        await vi.waitFor(() => {
+          expect(store.getState().operations.operationInfo['Step_Source-copy']).toBeDefined();
+        });
+        expect(store.getState().operations.inputParameters['Step_Source-copy']).toBeUndefined();
+        expect(areLiveOperationsInitialized(store.getState() as any)).toBe(false);
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+
+        // Clicking Undo during the active paste metadata wait must be blocked (no history pop, no generation advance)
+        await store.dispatch(onUndoClick() as any);
+        expect(getActiveGraphLoadGeneration()).toBe(startGeneration);
+        expect(store.getState().undoRedo.past).toHaveLength(1);
+        expect(store.getState().undoRedo.future).toHaveLength(0);
+        expect(store.getState().workflow.operations['Step_Source-copy']).toBeDefined();
+
+        // Let the paste finish committing copied nodeData, connectionData, and comment
+        resolveDetails();
+        await pastePromise;
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+        expect(store.getState().operations.inputParameters['Step_Source-copy']?.parameterGroups.default.parameters[0].value[0].value).toBe(
+          'copied-secret-payload'
+        );
+        expect(store.getState().connections.connectionsMapping['Step_Source-copy']).toBe('conn_copied');
+
+        // Once paste completes, Undo removes the pasted action and Redo restores all copied data intact
+        await store.dispatch(onUndoClick() as any);
+        expect(store.getState().workflow.operations['Step_Source-copy']).toBeUndefined();
+
+        await store.dispatch(onRedoClick() as any);
+        expect(store.getState().workflow.operations['Step_Source-copy']).toBeDefined();
+        expect(store.getState().operations.inputParameters['Step_Source-copy']?.parameterGroups.default.parameters[0].value[0].value).toBe(
+          'copied-secret-payload'
+        );
+        expect(store.getState().connections.connectionsMapping['Step_Source-copy']).toBe('conn_copied');
+        expect(store.getState().workflow.operations['Step_Source-copy']?.description).toBe('copied comment');
+      } finally {
+        detailsSpy.mockRestore();
+      }
+    });
+
+    it('preserves edited inputs and connection mappings across repeated Undo/Redo while partial hydration is pending with delayed metadata (Round 9)', async () => {
+      getReactQueryClient().clear();
+      const spManifest = {
+        properties: {
+          connector: { id: '/serviceProviders/serviceBus', properties: { displayName: 'Service Bus' } },
+          inputs: {
+            type: 'object',
+            properties: {
+              queueName: { type: 'string', title: 'Queue Name' },
+            },
+          },
+          inputsLocation: ['inputs', 'parameters'],
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+
+      const manifestResolvers: Array<(val: any) => void> = [];
+      InitOperationManifestService({
+        isSupported: () => true,
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: async (definition: any) => {
+          const type = String(definition?.type ?? '').toLowerCase();
+          if (type === 'request') {
+            return { connectorId: 'connectionProviders/request', operationId: 'requestRepeatedPartialTest' };
+          }
+          return { connectorId: '/serviceProviders/serviceBus', operationId: 'sendMessageRepeatedPartialTest' };
+        },
+        getOperationManifest: async (_connectorId: string, operationId: string) => {
+          if (operationId.toLowerCase() === 'requestrepeatedpartialtest') {
+            return {
+              properties: {
+                connector: { id: 'connectionProviders/request', properties: { displayName: 'Request' } },
+                inputs: { type: 'object', properties: {} },
+                outputs: { type: 'object', properties: {} },
+                isInputsOptional: true,
+                isOutputsOptional: true,
+              },
+            } as any;
+          }
+          return new Promise((resolve) => {
+            manifestResolvers.push(resolve);
+          });
+        },
+        getOperation: async () => ({ properties: {} }) as any,
+      } as any);
+
+      const baseWorkflow: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_Existing: {
+              type: 'ServiceProvider',
+              inputs: {
+                parameters: { queueName: 'stale-queue' },
+                serviceProviderConfiguration: {
+                  connectionName: 'conn_stale',
+                  operationId: 'sendMessageRepeatedPartialTest',
+                  serviceProviderId: '/serviceProviders/serviceBus',
+                },
+              },
+              runAfter: {},
+            },
+          },
+        },
+        connectionReferences: {
+          conn_stale: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_stale' },
+          },
+          conn_edited: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_edited' },
+          },
+          conn_new: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_new' },
+          },
+        },
+        parameters: {},
+      };
+
+      const store = buildTestStore(baseWorkflow, baseWorkflow, { withHistoryGuard: true });
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestRepeatedPartialTest',
+          type: 'Request',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Step_Existing',
+          connectorId: '/serviceProviders/serviceBus',
+          operationId: 'sendMessageRepeatedPartialTest',
+          type: 'ServiceProvider',
+        })
+      );
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_Existing',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'queueName',
+                        parameterKey: 'inputs.$.parameters.queueName',
+                        parameterName: 'queueName',
+                        info: { isDynamic: false },
+                        label: 'Queue Name',
+                        required: false,
+                        type: 'string',
+                        value: [{ id: 'seg-edited', type: ValueSegmentType.LITERAL, value: 'edited-queue' }],
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+      store.dispatch(setNodeConnectionMapping({ nodeId: 'Step_Existing', mapping: 'conn_edited' }));
+
+      const stepNewDef = {
+        type: 'ServiceProvider',
+        inputs: {
+          parameters: { queueName: 'new-queue' },
+          serviceProviderConfiguration: {
+            connectionName: 'conn_new',
+            operationId: 'sendMessageRepeatedPartialTest',
+            serviceProviderId: '/serviceProviders/serviceBus',
+          },
+        },
+        runAfter: { Step_Existing: ['Succeeded'] },
+      } as any;
+      const pasteNewAction = pasteNode({
+        nodeId: 'Step_New',
+        relationshipIds: { graphId: 'root', parentId: 'Step_Existing' },
+        operation: stepNewDef,
+      });
+      await store.dispatch(storeStateToUndoRedoHistory(pasteNewAction) as any);
+      store.dispatch(pasteNewAction);
+      store.dispatch(replaceOperationDefinition({ nodeId: 'Step_New', operationDefinition: stepNewDef }));
+
+      // First Undo -> Redo starts partial hydration for Step_New, blocked on delayed manifest fetch
+      await store.dispatch(onUndoClick() as any);
+      await store.dispatch(onRedoClick() as any);
+      await vi.waitFor(() => {
+        expect(manifestResolvers.length).toBeGreaterThanOrEqual(1);
+      });
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+
+      // Second Undo WHILE partial hydration is still pending must NOT promote snapshot to full rehydration
+      await store.dispatch(onUndoClick() as any);
+      expect(store.getState().undoRedo.future[0]?.requiresMetadataRehydration).toBeUndefined();
+      expect(store.getState().workflow.operations.Step_New).toBeUndefined();
+
+      // Resolve the stale first manifest request and perform a second Redo
+      manifestResolvers.splice(0).forEach((resolve) => resolve(spManifest));
+      getReactQueryClient().clear();
+
+      await store.dispatch(onRedoClick() as any);
+      await vi.waitFor(() => {
+        expect(manifestResolvers.length).toBeGreaterThanOrEqual(1);
+      });
+      manifestResolvers.splice(0).forEach((resolve) => resolve(spManifest));
+
+      await vi.waitFor(() => {
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+      });
+
+      // Already-initialized Step_Existing must keep BOTH its edited inputs and edited connection mapping
+      expect(store.getState().connections.connectionsMapping.Step_Existing).toBe('conn_edited');
+      expect(store.getState().operations.inputParameters.Step_Existing?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        'edited-queue'
+      );
+      // Step_New must finish partial hydration cleanly
+      expect(store.getState().operations.errors.Step_New).toBeUndefined();
+      expect(store.getState().operations.operationInfo.Step_New).toBeDefined();
+      expect(store.getState().operations.inputParameters.Step_New).toBeDefined();
+      expect(store.getState().connections.connectionsMapping.Step_New).toBe('conn_new');
     });
   });
 });

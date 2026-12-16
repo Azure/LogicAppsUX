@@ -7,7 +7,8 @@ import {
   advanceGraphLoadGeneration,
   areLiveOperationsInitialized,
   getActiveGraphLoadGeneration,
-  isGraphLoadGenerationReady,
+  hasActivePasteOperations,
+  isFullGraphReloadPending,
   markGraphLoadGenerationReady,
 } from '../../parsers/graphLoadGeneration';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
@@ -43,7 +44,7 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
       const editedPanelNode = getEditedPanelNode(action.type, rootState);
       const compressedSlices = getCompressedSlicesFromRootState(rootState);
       const compareRemovedMembership = getCompareRemovedMembership(rootState);
-      const requiresMetadataRehydration = !isGraphLoadGenerationReady();
+      const requiresMetadataRehydration = isFullGraphReloadPending();
       dispatch(
         saveStateToHistory({
           stateHistoryItem: {
@@ -72,17 +73,19 @@ const reconcileHydrationAfterUndoRedo = (
   getState: () => unknown,
   requiresMetadataRehydration: boolean
 ): void => {
-  const nextGeneration = advanceGraphLoadGeneration();
   const restoredState = getState() as RootState;
   const hasUninitializedLiveOps = !areLiveOperationsInitialized(restoredState);
 
   if (!requiresMetadataRehydration && !hasUninitializedLiveOps) {
+    const nextGeneration = advanceGraphLoadGeneration('full');
     markGraphLoadGenerationReady(nextGeneration);
     return;
   }
 
+  const nextGeneration = advanceGraphLoadGeneration(requiresMetadataRehydration ? 'full' : 'partial');
   const graph = restoredState.workflow?.graph;
   if (!graph) {
+    markGraphLoadGenerationReady(nextGeneration);
     return;
   }
 
@@ -179,7 +182,11 @@ const reconcileHydrationAfterUndoRedo = (
 
 export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch, getState }): Promise<void> => {
   const currentRootState = getState() as RootState;
-  if (isWorkflowEditLocked(currentRootState.designerOptions) || currentRootState.undoRedo.activeHistoryTransactions) {
+  if (
+    isWorkflowEditLocked(currentRootState.designerOptions) ||
+    currentRootState.undoRedo.activeHistoryTransactions ||
+    hasActivePasteOperations()
+  ) {
     return;
   }
   const undoRedoState = currentRootState.undoRedo;
@@ -209,7 +216,7 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
   const previousDecompressedState = getRootStateFromCompressedSlices(previousStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
-  const currentRequiresMetadataRehydration = !isGraphLoadGenerationReady();
+  const currentRequiresMetadataRehydration = isFullGraphReloadPending();
 
   // Change current state to previous state
   dispatch(
@@ -243,7 +250,11 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
 
 export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch, getState }): Promise<void> => {
   const currentRootState = getState() as RootState;
-  if (isWorkflowEditLocked(currentRootState.designerOptions) || currentRootState.undoRedo.activeHistoryTransactions) {
+  if (
+    isWorkflowEditLocked(currentRootState.designerOptions) ||
+    currentRootState.undoRedo.activeHistoryTransactions ||
+    hasActivePasteOperations()
+  ) {
     return;
   }
   const undoRedoState = currentRootState.undoRedo;
@@ -273,7 +284,7 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
   const nextDecompressedState = getRootStateFromCompressedSlices(nextStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
-  const currentRequiresMetadataRehydration = !isGraphLoadGenerationReady();
+  const currentRequiresMetadataRehydration = isFullGraphReloadPending();
 
   // Change current state to next state
   dispatch(
