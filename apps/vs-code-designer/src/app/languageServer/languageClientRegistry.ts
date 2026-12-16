@@ -155,6 +155,7 @@ export class LogicAppsLanguageClientRegistry {
     }
 
     const startPromise = callWithTelemetryAndErrorHandling(onStartLanguageClient, async (context: IActionContext) => {
+      context.errorHandling.rethrow = true;
       const handle = await createLogicAppsLanguageClient(context, desiredClient.projectRoot, desiredClient.workspaceFolder);
       if (handle) {
         this.clients.set(workspaceFolderKey, handle);

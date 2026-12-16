@@ -11,7 +11,18 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@microsoft/vscode-azext-utils', () => ({
-  callWithTelemetryAndErrorHandling: vi.fn((_eventName: string, callback: (context: unknown) => Promise<void>) => callback({})),
+  callWithTelemetryAndErrorHandling: vi.fn(
+    async (_eventName: string, callback: (context: { errorHandling: { rethrow: boolean } }) => Promise<void>) => {
+      const context = { errorHandling: { rethrow: false } };
+      try {
+        await callback(context);
+      } catch (error) {
+        if (context.errorHandling.rethrow) {
+          throw error;
+        }
+      }
+    }
+  ),
 }));
 
 vi.mock('../../utils/workspace', () => ({

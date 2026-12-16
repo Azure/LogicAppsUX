@@ -137,8 +137,19 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.registerUriHandler(new UriHandler());
 
     logExtensionSettings(activateContext);
-  }).catch((error) => {
+  }).catch(async (error) => {
     cancelRuntimeInitialization(initialization);
+    try {
+      await ext.languageClientRegistry.dispose();
+    } catch (cleanupError) {
+      ext.outputChannel?.appendLog(
+        localize(
+          'activationLanguageClientCleanupFailed',
+          'Failed to clean up language clients after activation failure: {0}',
+          String(cleanupError)
+        )
+      );
+    }
     throw error;
   });
 }

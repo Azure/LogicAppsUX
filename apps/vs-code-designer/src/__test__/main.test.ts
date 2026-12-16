@@ -807,6 +807,21 @@ describe('activate design-time startup', () => {
     await expect(debugActivationReady!).rejects.toThrow('Logic Apps debug prerequisites failed to initialize.');
   });
 
+  it('disposes language clients when activation fails after reconciliation', async () => {
+    const projectPath = 'D:\\workspace\\codeful-app';
+    const activationError = new Error('resource registration failed');
+    vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(true);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([projectPath]);
+    mocks.hasCodefulSdkReference.mockResolvedValue(true);
+    mocks.getResourceGroupsApi.mockRejectedValueOnce(activationError);
+
+    await expect(activate(createExtensionContext())).rejects.toBe(activationError);
+
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledWith([projectPath]);
+    expect(mocks.disposeLogicAppsLanguageClients).toHaveBeenCalledOnce();
+  });
+
   it('skips startup project consistency checks when the setting is disabled', async () => {
     (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' }, name: 'workspace', index: 0 }];
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
