@@ -133,7 +133,8 @@ export const initializeOperationMetadata = async (
   customCode: CustomCodeFileNameMapping,
   workflowKind: WorkflowKind,
   dispatch: Dispatch,
-  pasteParams?: PasteScopeAdditionalParams
+  pasteParams?: PasteScopeAdditionalParams,
+  preserveExistingNodeIds?: ReadonlySet<string>
 ): Promise<void> => {
   initializeConnectorsForReferences(references);
 
@@ -222,9 +223,11 @@ export const initializeOperationMetadata = async (
     }
   }
 
+  const nodesToInitialize = preserveExistingNodeIds ? allNodeData.filter((data) => !preserveExistingNodeIds.has(data.id)) : allNodeData;
+
   dispatch(
     initializeNodes({
-      nodes: allNodeData.map((data) => {
+      nodes: nodesToInitialize.map((data) => {
         const { id, nodeInputs, nodeOutputs, nodeDependencies, settings, operationMetadata, staticResult, supportedChannels } = data;
         return {
           id,
@@ -239,14 +242,14 @@ export const initializeOperationMetadata = async (
           repetitionInfo: getRecordEntry(repetitionInfos, id),
         };
       }),
-      clearExisting: !pasteParams,
+      clearExisting: !pasteParams && !preserveExistingNodeIds,
     })
   );
 
-  const variables = initializeVariables(operations, allNodeData);
-  const agentParameters = initializeAgentParameters(nodesMetadata, allNodeData);
+  const variables = initializeVariables(operations, nodesToInitialize);
+  const agentParameters = initializeAgentParameters(nodesMetadata, nodesToInitialize);
   const outputTokens = initializeOutputTokensForOperations(
-    allNodeData,
+    nodesToInitialize,
     operations,
     graph,
     nodesMetadata,

@@ -1,17 +1,21 @@
-import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
-import { type AnyAction, createAsyncThunk } from '@reduxjs/toolkit';
+import { getRecordEntry, LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
+import { type AnyAction, createAsyncThunk, type ThunkDispatch } from '@reduxjs/toolkit';
 import { default as CONSTANTS } from '../../../common/constants';
+import type { WorkflowParameter } from '../../../common/models/workflow';
+import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import {
   advanceGraphLoadGeneration,
   areLiveOperationsInitialized,
+  getActiveGraphLoadGeneration,
   isGraphLoadGenerationReady,
   markGraphLoadGenerationReady,
 } from '../../parsers/graphLoadGeneration';
+import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
 import { setStateAfterUndoRedo } from '../../state/global';
 import { changePanelNode, setSelectedPanelActiveTab } from '../../state/panel/panelSlice';
 import { saveStateToHistory, updateStateHistoryOnRedoClick, updateStateHistoryOnUndoClick } from '../../state/undoRedo/undoRedoSlice';
 import type { RootState } from '../../store';
-import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
+import { getCustomCodeFilesWithData } from '../../utils/parameters/helper';
 import {
   getCompareRemovedMembership,
   getCompressedSlicesFromRootState,
@@ -20,6 +24,8 @@ import {
   getRootStateFromCompressedSlices,
   shouldSkipSavingStateToHistory,
 } from '../../utils/undoredo';
+import { getConnectionsApiAndMapping } from './connections';
+import { initializeDynamicDataInNodes, initializeOperationMetadata } from './operationdeserializer';
 
 export const storeStateToUndoRedoHistory = createAsyncThunk(
   'storeStateToUndoRedoHistory',
@@ -37,11 +43,13 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
       const editedPanelNode = getEditedPanelNode(action.type, rootState);
       const compressedSlices = getCompressedSlicesFromRootState(rootState);
       const compareRemovedMembership = getCompareRemovedMembership(rootState);
+      const requiresMetadataRehydration = !isGraphLoadGenerationReady();
       dispatch(
         saveStateToHistory({
           stateHistoryItem: {
             compressedSlices,
             ...(compareRemovedMembership ? { compareRemovedMembership } : {}),
+            ...(requiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
             editedPanelTab,
             editedPanelNode,
           },
@@ -59,12 +67,103 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
   }
 );
 
-const cancelPendingHydrationAfterUndoRedo = (restoredState: RootState): void => {
-  const wasGenerationReady = isGraphLoadGenerationReady();
+const reconcileHydrationAfterUndoRedo = (
+  dispatch: ThunkDispatch<unknown, unknown, AnyAction>,
+  getState: () => unknown,
+  requiresMetadataRehydration: boolean
+): void => {
   const nextGeneration = advanceGraphLoadGeneration();
-  if (wasGenerationReady || areLiveOperationsInitialized(restoredState)) {
+  const restoredState = getState() as RootState;
+  const hasUninitializedLiveOps = !areLiveOperationsInitialized(restoredState);
+
+  if (!requiresMetadataRehydration && !hasUninitializedLiveOps) {
     markGraphLoadGenerationReady(nextGeneration);
+    return;
   }
+
+  const graph = restoredState.workflow?.graph;
+  if (!graph) {
+    return;
+  }
+
+  const isStaleLoad = () => nextGeneration !== getActiveGraphLoadGeneration();
+  const guardedDispatch = ((action: AnyAction) => {
+    if (isStaleLoad()) {
+      return action;
+    }
+    return dispatch(action);
+  }) as typeof dispatch;
+
+  const deserializedWorkflow: DeserializedWorkflow = {
+    graph,
+    actionData: restoredState.workflow.operations,
+    nodesMetadata: restoredState.workflow.nodesMetadata,
+    staticResults: restoredState.staticResults?.properties ?? {},
+  };
+
+  const liveWorkflowParameters = Object.entries(restoredState.workflowParameters?.definitions ?? {}).reduce<
+    Record<string, WorkflowParameter>
+  >((acc, [key, param]) => {
+    if (param) {
+      acc[param.name || key] = param;
+    }
+    return acc;
+  }, {});
+  const mergedParameters = restoredState.compare?.isCompareView
+    ? { ...(restoredState.compare.baselineWorkflow?.parameters ?? {}), ...liveWorkflowParameters }
+    : liveWorkflowParameters;
+  const customCodeWithData = getCustomCodeFilesWithData(restoredState.customCode);
+  const connectionReferences = restoredState.connections?.connectionReferences ?? {};
+  const workflowKind = restoredState.workflow.workflowKind;
+
+  // When the snapshot was NOT captured during a full graph reload/re-merge (e.g. an in-flight
+  // addOperation), preserve already-initialized nodes so any unsaved in-memory parameter edits
+  // on other nodes are not overwritten from `workflow.operations`.
+  let preserveExistingNodeIds: Set<string> | undefined;
+  if (!requiresMetadataRehydration) {
+    preserveExistingNodeIds = new Set<string>();
+    const operationInfo = restoredState.operations?.operationInfo ?? {};
+    const inputParameters = restoredState.operations?.inputParameters ?? {};
+    for (const nodeId of Object.keys(restoredState.workflow.operations)) {
+      if (getRecordEntry(operationInfo, nodeId) && getRecordEntry(inputParameters, nodeId)) {
+        preserveExistingNodeIds.add(nodeId);
+      }
+    }
+  }
+
+  const asyncRehydrate = async () => {
+    try {
+      if (isStaleLoad()) {
+        return;
+      }
+      await Promise.all([
+        initializeOperationMetadata(
+          deserializedWorkflow,
+          connectionReferences,
+          mergedParameters,
+          customCodeWithData,
+          workflowKind,
+          guardedDispatch,
+          undefined,
+          preserveExistingNodeIds
+        ),
+        getConnectionsApiAndMapping(deserializedWorkflow, guardedDispatch),
+      ]);
+      if (isStaleLoad()) {
+        return;
+      }
+      markGraphLoadGenerationReady(nextGeneration);
+      await initializeDynamicDataInNodes(() => getState() as RootState, guardedDispatch);
+    } catch (error) {
+      LoggerService().log({
+        level: LogEntryLevel.Error,
+        area: 'reconcileHydrationAfterUndoRedo',
+        error: error instanceof Error ? error : undefined,
+        message: 'Failed to rehydrate operation metadata after undo/redo',
+      });
+    }
+  };
+  asyncRehydrate();
 };
 
 export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch, getState }): Promise<void> => {
@@ -99,6 +198,7 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
   const previousDecompressedState = getRootStateFromCompressedSlices(previousStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
+  const currentRequiresMetadataRehydration = !isGraphLoadGenerationReady();
 
   // Change current state to previous state
   dispatch(
@@ -108,13 +208,14 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
         : previousDecompressedState
     )
   );
-  cancelPendingHydrationAfterUndoRedo(getState() as RootState);
+  reconcileHydrationAfterUndoRedo(dispatch, getState, Boolean(previousStateHistoryItem.requiresMetadataRehydration));
 
   // Store current state to state history
   dispatch(
     updateStateHistoryOnUndoClick({
       compressedSlices: currentCompressedSlices,
       ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
+      ...(currentRequiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
     })
   );
 
@@ -161,6 +262,7 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
   const nextDecompressedState = getRootStateFromCompressedSlices(nextStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
+  const currentRequiresMetadataRehydration = !isGraphLoadGenerationReady();
 
   // Change current state to next state
   dispatch(
@@ -170,13 +272,14 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
         : nextDecompressedState
     )
   );
-  cancelPendingHydrationAfterUndoRedo(getState() as RootState);
+  reconcileHydrationAfterUndoRedo(dispatch, getState, Boolean(nextStateHistoryItem.requiresMetadataRehydration));
 
   // Store current state to state history
   dispatch(
     updateStateHistoryOnRedoClick({
       compressedSlices: currentCompressedSlices,
       ...(currentCompareRemovedMembership ? { compareRemovedMembership: currentCompareRemovedMembership } : {}),
+      ...(currentRequiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
     })
   );
 

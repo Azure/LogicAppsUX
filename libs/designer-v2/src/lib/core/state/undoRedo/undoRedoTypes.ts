@@ -62,6 +62,9 @@ export interface CompareRemovedMembership {
 export interface StateHistoryItem {
   compressedSlices: CompressedSliceMap;
   compareRemovedMembership?: CompareRemovedMembership;
+  // Set when captured while a graph reload/re-merge hydration was still in flight,
+  // so restoring this snapshot rehydrates operation metadata from `workflow.operations`.
+  requiresMetadataRehydration?: boolean;
   // Track which panel triggered the state save to set it back on undo/redo to show users where the change was.
   editedPanelTab?: string;
   editedPanelNode?: string;

@@ -28,7 +28,8 @@ import {
   revertCompareWorkflowParameter,
   wouldCreateRunAfterCycle,
 } from '../compareRevert';
-import { onRedoClick, onUndoClick } from '../undoRedo';
+import { onRedoClick, onUndoClick, storeStateToUndoRedoHistory } from '../undoRedo';
+import { getReactQueryClient } from '../../../ReactQueryProvider';
 import { selectAllConnectionErrors } from '../../../state/operation/operationSelector';
 import { advanceGraphLoadGeneration, markGraphLoadGenerationReady } from '../../../parsers/graphLoadGeneration';
 import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
@@ -2959,10 +2960,260 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(store.getState().compare.beforeInputParameters.Moved_Step).toBeDefined();
       expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
 
-      // Redo also advances activeGraphLoadGeneration so any pending hydration is cancelled
+      // Redo also advances activeGraphLoadGeneration and rehydrates the interrupted revert snapshot
+      delayComposeManifest = false;
       const generationBeforeRedo = getActiveGraphLoadGeneration();
       await store.dispatch(onRedoClick() as any);
       expect(getActiveGraphLoadGeneration()).not.toBe(generationBeforeRedo);
+      await vi.waitFor(() => {
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+      });
+      expect(store.getState().workflow.operations.Added_Scope).toBeUndefined();
+      expect(store.getState().operations.inputParameters.Moved_Step?.parameterGroups.default.parameters[0].value[0].value).toBe('baseline');
+    });
+
+    it('rewires every surviving successor to all draft predecessors when deleting a multi-parent node', async () => {
+      const prod: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: {} },
+            Step_D: { type: 'Compose', inputs: 'd', runAfter: { Step_A: ['Succeeded'], Step_C: ['Failed'] } },
+            Step_E: { type: 'Compose', inputs: 'e', runAfter: { Step_A: ['Failed'], Step_C: ['Failed'] } },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draft: Workflow = {
+        ...prod,
+        definition: {
+          ...prod.definition,
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: ['Succeeded'], Step_C: ['Failed'] } },
+            Step_D: { type: 'Compose', inputs: 'd', runAfter: { Step_B: ['Succeeded'] } },
+            Step_E: { type: 'Compose', inputs: 'e', runAfter: { Step_B: ['Succeeded'], Step_A: ['Failed'] } },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      await store.dispatch(revertCompareNode({ nodeId: 'Step_B' }) as any);
+
+      const state = store.getState();
+      expect(state.workflow.operations.Step_B).toBeUndefined();
+      expect((state.workflow.operations.Step_D as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Step_A: ['Succeeded'],
+        Step_C: ['Failed'],
+      });
+      expect((state.workflow.operations.Step_E as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Step_A: ['Failed'],
+        Step_C: ['Failed'],
+      });
+      expect(state.workflow.nodesMetadata.Step_D?.isRoot).toBeFalsy();
+      expect(state.workflow.nodesMetadata.Step_E?.isRoot).toBeFalsy();
+
+      const edges = state.workflow.graph?.edges ?? [];
+      for (const [source, target] of [
+        ['Step_A', 'Step_D'],
+        ['Step_C', 'Step_D'],
+        ['Step_A', 'Step_E'],
+        ['Step_C', 'Step_E'],
+      ]) {
+        expect(edges.some((e) => e.source === source && e.target === target)).toBe(true);
+      }
+    });
+
+    it('rehydrates missing live operation metadata on Redo after Undo interrupts a rename re-merge', async () => {
+      const pendingManifestResolvers: Array<(value: any) => void> = [];
+      let delayRenamedManifest = false;
+
+      const renamedComposeManifest = {
+        properties: {
+          connector: { id: 'connectionProviders/dataOperationNew', properties: { displayName: 'Data Operations' } },
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: { title: 'Inputs', type: 'any' },
+            },
+            required: ['inputs'],
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          settings: {
+            trackedProperties: {},
+          },
+          isInputsOptional: false,
+          isOutputsOptional: true,
+        },
+      };
+
+      InitOperationManifestService({
+        isSupported: () => true,
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: async (definition: any) => {
+          const type = String(definition?.type ?? '').toLowerCase();
+          if (type === 'request') {
+            return { connectorId: 'connectionProviders/request', operationId: 'requestRedoRehydrateTest' };
+          }
+          if (definition?.inputs === 'renamed-value') {
+            return { connectorId: 'connectionProviders/dataOperationNew', operationId: 'composeRedoRehydrateRenamedTest' };
+          }
+          return { connectorId: 'connectionProviders/dataOperationNew', operationId: 'composeRedoRehydrateBaseTest' };
+        },
+        getOperationManifest: async (_connectorId: string, operationId: string) => {
+          const normalizedId = operationId.toLowerCase();
+          if (normalizedId === 'requestredorehydratetest') {
+            return {
+              properties: {
+                connector: { id: 'connectionProviders/request', properties: { displayName: 'Request' } },
+                inputs: { type: 'object', properties: {} },
+                outputs: { type: 'object', properties: {} },
+              },
+            } as any;
+          }
+          if (normalizedId === 'composeredorehydraterenamedtest' && delayRenamedManifest) {
+            return new Promise((resolve) => {
+              pendingManifestResolvers.push(resolve);
+            }) as any;
+          }
+          return renamedComposeManifest as any;
+        },
+        getOperation: async () => ({ properties: {} }) as any,
+      } as any);
+
+      const prod: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'renamed-value', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const makeInputParams = (val: string) => ({
+        parameterGroups: {
+          default: {
+            id: 'default',
+            parameters: [
+              {
+                id: 'inputs',
+                parameterKey: 'inputs.$',
+                parameterName: 'inputs',
+                info: { isDynamic: false },
+                label: 'Inputs',
+                required: true,
+                type: 'any',
+                value: [{ id: 'seg-1', type: ValueSegmentType.LITERAL, value: val }],
+              },
+            ],
+          },
+        },
+      });
+
+      const store = buildTestStore(prod, prod, { withHistoryGuard: true });
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestRedoRehydrateTest',
+          type: 'Request',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Step_A',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeRedoRehydrateBaseTest',
+          type: 'Compose',
+        })
+      );
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_A',
+              nodeInputs: makeInputParams('renamed-value'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+
+      // Save pre-rename snapshot into undo history, rename Step_A -> Step_B, and trigger re-merge while Step_B's manifest hangs
+      const renameAction = replaceId({ originalId: 'Step_A', newId: 'Step_B' });
+      await store.dispatch(storeStateToUndoRedoHistory(renameAction) as any);
+      store.dispatch(renameAction);
+
+      delayRenamedManifest = true;
+      await store.dispatch(recomputeCompareDiff() as any);
+      await vi.waitFor(() => {
+        expect(pendingManifestResolvers.length).toBeGreaterThanOrEqual(1);
+      });
+
+      // Step_B is in workflow.operations without completed operation metadata yet
+      expect(store.getState().workflow.operations.Step_B).toBeDefined();
+      expect(store.getState().operations.operationInfo.Step_B).toBeUndefined();
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+
+      // Undo interrupts the in-flight re-merge hydration and restores Step_A ready immediately
+      await store.dispatch(onUndoClick() as any);
+      expect(store.getState().workflow.operations.Step_A).toBeDefined();
+      expect(store.getState().workflow.operations.Step_B).toBeUndefined();
+      expect(store.getState().operations.operationInfo.Step_A).toBeDefined();
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+
+      // Resolving the stale pre-Undo manifest must NOT overwrite Step_A
+      const staleResolvers = pendingManifestResolvers.splice(0);
+      for (const resolve of staleResolvers) {
+        resolve(renamedComposeManifest);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(store.getState().operations.operationInfo.Step_B).toBeUndefined();
+      expect(store.getState().operations.operationInfo.Step_A).toBeDefined();
+
+      // Clear query cache so Redo's rehydration also pauses on the manifest before resolving
+      getReactQueryClient().clear();
+
+      // Redo restores the incomplete Step_B snapshot and restarts generation-guarded rehydration
+      await store.dispatch(onRedoClick() as any);
+      expect(store.getState().workflow.operations.Step_B).toBeDefined();
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+
+      await vi.waitFor(() => {
+        expect(pendingManifestResolvers.length).toBeGreaterThanOrEqual(1);
+      });
+      delayRenamedManifest = false;
+      for (const resolve of pendingManifestResolvers.splice(0)) {
+        resolve(renamedComposeManifest);
+      }
+
+      await vi.waitFor(() => {
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+      });
+      expect(store.getState().operations.operationInfo.Step_B).toBeDefined();
+      expect(store.getState().operations.inputParameters.Step_B?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        'renamed-value'
+      );
     });
   });
 });

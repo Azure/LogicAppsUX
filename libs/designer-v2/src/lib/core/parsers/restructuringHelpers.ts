@@ -314,18 +314,19 @@ export const rewireDeletedNodeByDraftDependencies = (
   remainingRemovedIds.add(nodeId);
 
   if (multipleParents) {
-    const primaryChildId = draftChildren[0];
-    if (primaryChildId) {
-      const nodeRunAfter = (getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition)?.runAfter ?? {};
-      const childOp = getRecordEntry(state.operations, primaryChildId) as LogicAppsV2.ActionDefinition | undefined;
+    const nodeRunAfter = (getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition)?.runAfter ?? {};
+    for (const childId of draftChildren) {
+      const childOp = getRecordEntry(state.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
       if (childOp) {
         const nextRunAfter: LogicAppsV2.RunAfter = { ...(childOp.runAfter ?? {}) };
         delete nextRunAfter[nodeId];
         for (const parentId of draftActionParents) {
-          if (parentId !== primaryChildId && !nextRunAfter[parentId]) {
-            nextRunAfter[parentId] = nodeRunAfter[parentId] ?? [RUN_AFTER_STATUS.SUCCEEDED];
+          if (parentId !== childId) {
+            if (!nextRunAfter[parentId]) {
+              nextRunAfter[parentId] = [...(nodeRunAfter[parentId] ?? [RUN_AFTER_STATUS.SUCCEEDED])];
+            }
+            ensureWorkflowEdge(workflowGraph, parentId, childId);
           }
-          ensureWorkflowEdge(workflowGraph, parentId, primaryChildId);
         }
         if (Object.keys(nextRunAfter).length > 0) {
           childOp.runAfter = nextRunAfter;
@@ -333,10 +334,6 @@ export const rewireDeletedNodeByDraftDependencies = (
           delete childOp.runAfter;
         }
       }
-    }
-    // Remove any remaining dangling references to `nodeId` from other live children.
-    for (let i = 1; i < draftChildren.length; i++) {
-      moveRunAfterSource(state, draftChildren[i], nodeId, '', false);
     }
   } else {
     const parentId = draftActionParents[0] ?? getStructuralParentId(state, workflowGraph, nodeId, removedIds);

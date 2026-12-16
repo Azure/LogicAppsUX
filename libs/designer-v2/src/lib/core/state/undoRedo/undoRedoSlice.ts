@@ -37,6 +37,7 @@ export const undoRedoSlice = createSlice({
       const newStateItem: StateHistoryItem = {
         compressedSlices: action.payload.compressedSlices,
         ...(action.payload.compareRemovedMembership ? { compareRemovedMembership: action.payload.compareRemovedMembership } : {}),
+        ...(action.payload.requiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
         editedPanelTab: state.currentEditedPanelTab,
         editedPanelNode: state.currentEditedPanelNode,
       };
@@ -54,6 +55,7 @@ export const undoRedoSlice = createSlice({
       const newStateItem: StateHistoryItem = {
         compressedSlices: action.payload.compressedSlices,
         ...(action.payload.compareRemovedMembership ? { compareRemovedMembership: action.payload.compareRemovedMembership } : {}),
+        ...(action.payload.requiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
         editedPanelTab: state.currentEditedPanelTab,
         editedPanelNode: state.currentEditedPanelNode,
       };
