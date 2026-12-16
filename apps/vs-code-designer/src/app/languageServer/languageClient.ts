@@ -27,7 +27,6 @@ export interface WorkflowMetadata {
 
 export interface LogicAppsLanguageClient {
   projectRoot: string;
-  workspaceFolderKey: string;
   sendNotification(method: string, params: unknown): Promise<void>;
   getWorkflowMetadata(workflowFilePath: string, workflowName?: string): Promise<WorkflowMetadata | undefined>;
   dispose(): Promise<void>;
@@ -221,7 +220,6 @@ export async function createLogicAppsLanguageClient(
 
   return {
     projectRoot: normalizedProjectRoot,
-    workspaceFolderKey,
     sendNotification: (method, params) => languageClient.sendNotification(method, params),
     getWorkflowMetadata: async (workflowFilePath, workflowName) => {
       try {

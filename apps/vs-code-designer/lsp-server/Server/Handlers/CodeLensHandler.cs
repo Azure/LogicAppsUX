@@ -36,9 +36,6 @@ public class CodeLensHandler(
     private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private int codeLensRequestCount = 0;
 
-    // Concise short type format (e.g., string, int, List<T>) without namespaces
-    internal static TextDocumentSelector? DocumentSelector => HandlerRegistrationOptions.ClientDocumentSelector;
-
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
         return new TextDocumentAttributes(uri, "csharp");
@@ -1145,7 +1142,7 @@ public class CodeLensHandler(
     {
         return new CodeLensRegistrationOptions
         {
-            DocumentSelector = DocumentSelector,
+            DocumentSelector = null,
             ResolveProvider = false, // We provide all data immediately
         };
     }

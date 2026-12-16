@@ -32,8 +32,6 @@ internal class TextDocumentSyncHandler(
 
     public TextDocumentSyncKind Change { get; } = TextDocumentSyncKind.Full;
 
-    internal static TextDocumentSelector? DocumentSelector => HandlerRegistrationOptions.ClientDocumentSelector;
-
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
         return new TextDocumentAttributes(uri, "csharp");
@@ -50,7 +48,7 @@ internal class TextDocumentSyncHandler(
 
         return new TextDocumentSyncRegistrationOptions()
         {
-            DocumentSelector = DocumentSelector,
+            DocumentSelector = null,
             Change = Change,
             Save = new SaveOptions() { IncludeText = true }
         };

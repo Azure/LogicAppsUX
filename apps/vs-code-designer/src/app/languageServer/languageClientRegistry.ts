@@ -1,6 +1,5 @@
 import { callWithTelemetryAndErrorHandling } from '@microsoft/vscode-azext-utils';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
-import { window } from 'vscode';
 import type { WorkspaceFolder } from 'vscode';
 import { onStartLanguageClient } from '../../constants';
 import { ext } from '../../extensionVariables';
@@ -13,7 +12,6 @@ import type { LogicAppsLanguageClient, WorkflowMetadata } from './languageClient
 interface DesiredLanguageClient {
   projectRoot: string;
   workspaceFolder: WorkspaceFolder;
-  workspaceFolderKey: string;
 }
 
 interface PendingLanguageClientNotification {
@@ -30,15 +28,12 @@ export class LogicAppsLanguageClientRegistry {
   private readonly startingClients = new Map<string, Promise<void>>();
   private readonly stoppingClients = new Map<string, Promise<void>>();
   private desiredClients = new Map<string, DesiredLanguageClient>();
-  private reportedDuplicateSignatures = new Set<string>();
   private reconciliationQueue = Promise.resolve();
   private desiredProjectRoots: string[] = [];
-  private desiredCodefulProjectRoots: string[] = [];
 
-  public reconcile(projectRoots: string[], codefulProjectRoots: string[]): Promise<void> {
+  public reconcile(projectRoots: string[]): Promise<void> {
     this.desiredProjectRoots = [...projectRoots];
-    this.desiredCodefulProjectRoots = [...codefulProjectRoots];
-    const desiredClients = this.getDesiredClients(projectRoots, codefulProjectRoots);
+    const desiredClients = this.getDesiredClients(projectRoots);
     this.desiredClients = desiredClients;
     this.clearUndesiredNotificationQueues(desiredClients);
     const reconciliation = this.reconciliationQueue.then(() => this.reconcileCore(desiredClients));
@@ -47,7 +42,7 @@ export class LogicAppsLanguageClientRegistry {
   }
 
   public restartDesiredClients(): Promise<void> {
-    return this.reconcile(this.desiredProjectRoots, this.desiredCodefulProjectRoots);
+    return this.reconcile(this.desiredProjectRoots);
   }
 
   public async stopAll(): Promise<void> {
@@ -62,9 +57,7 @@ export class LogicAppsLanguageClientRegistry {
 
   public async dispose(): Promise<void> {
     this.desiredProjectRoots = [];
-    this.desiredCodefulProjectRoots = [];
     this.desiredClients.clear();
-    this.reportedDuplicateSignatures.clear();
     this.rejectAllPendingNotifications(new Error('Logic Apps language clients were disposed.'));
     await this.stopAll();
   }
@@ -119,7 +112,7 @@ export class LogicAppsLanguageClientRegistry {
     for (const [workspaceFolderKey, desiredClient] of desiredClients) {
       if (!this.clients.has(workspaceFolderKey)) {
         try {
-          await this.start(desiredClient);
+          await this.start(workspaceFolderKey, desiredClient);
         } catch (error) {
           startFailures.push(error);
         }
@@ -135,8 +128,8 @@ export class LogicAppsLanguageClientRegistry {
     }
   }
 
-  private getDesiredClients(projectRoots: string[], codefulProjectRoots: string[]): Map<string, DesiredLanguageClient> {
-    const projectsByWorkspaceFolder = new Map<string, { projectRoots: Map<string, string>; workspaceFolder: WorkspaceFolder }>();
+  private getDesiredClients(projectRoots: string[]): Map<string, DesiredLanguageClient> {
+    const desiredClients = new Map<string, DesiredLanguageClient>();
     for (const projectRoot of projectRoots) {
       const workspaceFolder = getContainingWorkspaceFolder(projectRoot);
       if (!workspaceFolder) {
@@ -146,50 +139,12 @@ export class LogicAppsLanguageClientRegistry {
         continue;
       }
       const workspaceFolderKey = getPathKey(workspaceFolder.uri.fsPath);
-      const group = projectsByWorkspaceFolder.get(workspaceFolderKey) ?? {
-        projectRoots: new Map<string, string>(),
-        workspaceFolder,
-      };
-      group.projectRoots.set(getPathKey(projectRoot), projectRoot);
-      projectsByWorkspaceFolder.set(workspaceFolderKey, group);
+      desiredClients.set(workspaceFolderKey, { projectRoot, workspaceFolder });
     }
-
-    const codefulProjectKeys = new Set(codefulProjectRoots.map(getPathKey));
-    const desiredClients = new Map<string, DesiredLanguageClient>();
-    const currentDuplicateSignatures = new Set<string>();
-    for (const [workspaceFolderKey, group] of projectsByWorkspaceFolder) {
-      const groupedProjectRoots = [...group.projectRoots.values()];
-      if (groupedProjectRoots.length > 1) {
-        const duplicateSignature = `${workspaceFolderKey}:${[...group.projectRoots.keys()].sort().join('|')}`;
-        currentDuplicateSignatures.add(duplicateSignature);
-        if (!this.reportedDuplicateSignatures.has(duplicateSignature)) {
-          const message = localize(
-            'lspMultipleProjectsInWorkspaceFolder',
-            'Logic Apps language server requires one Logic Apps project per workspace folder. Workspace folder "{0}" contains: {1}. No language server was started for this folder.',
-            group.workspaceFolder.uri.fsPath,
-            groupedProjectRoots.join(', ')
-          );
-          ext.outputChannel?.appendLog(message);
-          window.showWarningMessage(message);
-        }
-        continue;
-      }
-
-      const projectRoot = groupedProjectRoots[0];
-      if (projectRoot && codefulProjectKeys.has(getPathKey(projectRoot))) {
-        desiredClients.set(workspaceFolderKey, {
-          projectRoot,
-          workspaceFolder: group.workspaceFolder,
-          workspaceFolderKey,
-        });
-      }
-    }
-    this.reportedDuplicateSignatures = currentDuplicateSignatures;
     return desiredClients;
   }
 
-  private async start(desiredClient: DesiredLanguageClient): Promise<void> {
-    const { workspaceFolderKey } = desiredClient;
+  private async start(workspaceFolderKey: string, desiredClient: DesiredLanguageClient): Promise<void> {
     if (this.clients.has(workspaceFolderKey)) {
       return;
     }

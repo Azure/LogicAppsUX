@@ -8,21 +8,10 @@ const mocks = vi.hoisted(() => ({
   appendLog: vi.fn(),
   createLogicAppsLanguageClient: vi.fn(),
   getContainingWorkspaceFolder: vi.fn(),
-  showWarningMessage: vi.fn(),
 }));
 
 vi.mock('@microsoft/vscode-azext-utils', () => ({
   callWithTelemetryAndErrorHandling: vi.fn((_eventName: string, callback: (context: unknown) => Promise<void>) => callback({})),
-}));
-
-vi.mock('vscode', () => ({
-  window: {
-    showWarningMessage: mocks.showWarningMessage,
-  },
-  workspace: {
-    getWorkspaceFolder: vi.fn(),
-    workspaceFolders: [],
-  },
 }));
 
 vi.mock('../../utils/workspace', () => ({
@@ -60,7 +49,6 @@ describe('Logic Apps language client registry', () => {
     getWorkflowMetadata: vi.fn(),
     projectRoot,
     sendNotification: vi.fn().mockResolvedValue(undefined),
-    workspaceFolderKey: workspaceFolder.uri.fsPath.toLowerCase(),
   });
 
   const setWorkspaceFolders = (folders: WorkspaceFolder[]) => {
@@ -92,33 +80,6 @@ describe('Logic Apps language client registry', () => {
     await logicAppsLanguageClients.dispose();
   });
 
-  it('reports duplicate projects in one workspace folder and starts valid sibling folders', async () => {
-    const duplicateProject = 'D:\\workspace-a\\logic-app-two';
-    const secondWorkspaceFolder: WorkspaceFolder = {
-      index: 1,
-      name: 'workspace-b',
-      uri: { fsPath: 'D:\\workspace-b' } as any,
-    };
-    const secondProject = 'D:\\workspace-b\\logic-app';
-    setWorkspaceFolders([workspaceFolder, secondWorkspaceFolder]);
-
-    await logicAppsLanguageClients.reconcile(
-      [projectPath, duplicateProject, secondProject],
-      [projectPath, duplicateProject, secondProject]
-    );
-    await logicAppsLanguageClients.reconcile(
-      [projectPath, duplicateProject, secondProject],
-      [projectPath, duplicateProject, secondProject]
-    );
-
-    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
-    expect(mocks.createLogicAppsLanguageClient.mock.calls[0][2]).toBe(secondWorkspaceFolder);
-    expect(mocks.showWarningMessage).toHaveBeenCalledOnce();
-    expect(mocks.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining('D:\\workspace-a'));
-    expect(mocks.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining(projectPath));
-    expect(mocks.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining(duplicateProject));
-  });
-
   it('routes metadata and notifications by workspace folder and disposes only a removed folder', async () => {
     const secondWorkspaceFolder: WorkspaceFolder = {
       index: 1,
@@ -132,10 +93,10 @@ describe('Logic Apps language client registry', () => {
     vi.mocked(secondClient.getWorkflowMetadata).mockResolvedValue({ workflowName: 'two', triggerName: 'trigger-two' });
     mocks.createLogicAppsLanguageClient.mockResolvedValueOnce(firstClient).mockResolvedValueOnce(secondClient);
 
-    await logicAppsLanguageClients.reconcile([projectPath, secondProject], [projectPath, secondProject]);
+    await logicAppsLanguageClients.reconcile([projectPath, secondProject]);
     await logicAppsLanguageClients.getWorkflowMetadata(path.join(secondProject, 'Workflows.cs'));
     await logicAppsLanguageClients.sendNotification(secondProject, 'custom/updateApiConfig', { subscriptionId: 'two' });
-    await logicAppsLanguageClients.reconcile([secondProject], [secondProject]);
+    await logicAppsLanguageClients.reconcile([secondProject]);
 
     expect(secondClient.getWorkflowMetadata).toHaveBeenCalledOnce();
     expect(firstClient.getWorkflowMetadata).not.toHaveBeenCalled();
@@ -154,7 +115,7 @@ describe('Logic Apps language client registry', () => {
       })
     );
 
-    const reconcilePromise = logicAppsLanguageClients.reconcile([projectPath], [projectPath]);
+    const reconcilePromise = logicAppsLanguageClients.reconcile([projectPath]);
     const firstNotification = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
       subscriptionId: 'one',
     });
@@ -191,7 +152,7 @@ describe('Logic Apps language client registry', () => {
       })
     );
 
-    const reconcilePromise = logicAppsLanguageClients.reconcile([projectPath], [projectPath]);
+    const reconcilePromise = logicAppsLanguageClients.reconcile([projectPath]);
     const notificationA = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
       subscriptionId: 'A',
     });
@@ -228,7 +189,7 @@ describe('Logic Apps language client registry', () => {
     );
     const restartedClient = createHandle();
     mocks.createLogicAppsLanguageClient.mockResolvedValueOnce(initialClient).mockResolvedValueOnce(restartedClient);
-    await logicAppsLanguageClients.reconcile([projectPath], [projectPath]);
+    await logicAppsLanguageClients.reconcile([projectPath]);
 
     const stopPromise = logicAppsLanguageClients.stopAll();
     await flushPromises();
@@ -251,7 +212,7 @@ describe('Logic Apps language client registry', () => {
     const retryClient = createHandle();
     mocks.createLogicAppsLanguageClient.mockRejectedValueOnce(new Error('startup failed')).mockResolvedValueOnce(retryClient);
 
-    const reconciliation = logicAppsLanguageClients.reconcile([projectPath], [projectPath]);
+    const reconciliation = logicAppsLanguageClients.reconcile([projectPath]);
     const notification = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
       subscriptionId: 'stale',
     });
@@ -259,7 +220,7 @@ describe('Logic Apps language client registry', () => {
 
     await expect(reconciliation).rejects.toThrow('startup failed');
     await notificationExpectation;
-    await logicAppsLanguageClients.reconcile([projectPath], [projectPath]);
+    await logicAppsLanguageClients.reconcile([projectPath]);
 
     expect(retryClient.sendNotification).not.toHaveBeenCalled();
   });
@@ -279,12 +240,10 @@ describe('Logic Apps language client registry', () => {
       .mockResolvedValueOnce(secondClient)
       .mockResolvedValueOnce(retryClient);
 
-    await expect(logicAppsLanguageClients.reconcile([projectPath, secondProject], [projectPath, secondProject])).rejects.toThrow(
-      'startup failed'
-    );
+    await expect(logicAppsLanguageClients.reconcile([projectPath, secondProject])).rejects.toThrow('startup failed');
     expect(secondClient.dispose).not.toHaveBeenCalled();
 
-    await logicAppsLanguageClients.reconcile([projectPath, secondProject], [projectPath, secondProject]);
+    await logicAppsLanguageClients.reconcile([projectPath, secondProject]);
 
     expect(retryClient.sendNotification).not.toHaveBeenCalled();
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledTimes(3);
@@ -294,10 +253,10 @@ describe('Logic Apps language client registry', () => {
     const languageClient = createHandle();
     vi.mocked(languageClient.dispose).mockRejectedValueOnce(new Error('shutdown timed out')).mockResolvedValueOnce(undefined);
     mocks.createLogicAppsLanguageClient.mockResolvedValue(languageClient);
-    await logicAppsLanguageClients.reconcile([projectPath], [projectPath]);
+    await logicAppsLanguageClients.reconcile([projectPath]);
 
-    await expect(logicAppsLanguageClients.reconcile([], [])).rejects.toThrow('shutdown timed out');
-    await logicAppsLanguageClients.reconcile([], []);
+    await expect(logicAppsLanguageClients.reconcile([])).rejects.toThrow('shutdown timed out');
+    await logicAppsLanguageClients.reconcile([]);
 
     expect(languageClient.dispose).toHaveBeenCalledTimes(2);
   });
@@ -313,7 +272,7 @@ describe('Logic Apps language client registry', () => {
     const firstClient = createHandle();
     const secondClient = createHandle(secondProject);
     mocks.createLogicAppsLanguageClient.mockResolvedValueOnce(firstClient).mockResolvedValueOnce(secondClient);
-    await logicAppsLanguageClients.reconcile([projectPath, secondProject], [projectPath, secondProject]);
+    await logicAppsLanguageClients.reconcile([projectPath, secondProject]);
 
     await logicAppsLanguageClients.stopAll();
     await logicAppsLanguageClients.stopAll();
@@ -334,7 +293,7 @@ describe('Logic Apps language client registry', () => {
     vi.mocked(firstClient.dispose).mockRejectedValueOnce(new Error('shutdown failed')).mockResolvedValueOnce(undefined);
     const secondClient = createHandle(secondProject);
     mocks.createLogicAppsLanguageClient.mockResolvedValueOnce(firstClient).mockResolvedValueOnce(secondClient);
-    await logicAppsLanguageClients.reconcile([projectPath, secondProject], [projectPath, secondProject]);
+    await logicAppsLanguageClients.reconcile([projectPath, secondProject]);
 
     await expect(logicAppsLanguageClients.stopAll()).rejects.toThrow('shutdown failed');
 

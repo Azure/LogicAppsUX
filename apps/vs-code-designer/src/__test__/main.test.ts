@@ -483,10 +483,7 @@ describe('activate design-time startup', () => {
     expect(validateAndInstallBinaries).toHaveBeenCalledOnce();
     expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.anything(), 'D:\\workspace\\codeful-app');
-    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith(
-      ['D:\\workspace\\app-one', 'D:\\workspace\\codeful-app'],
-      ['D:\\workspace\\codeful-app']
-    );
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith(['D:\\workspace\\codeful-app']);
   });
 
   it('does not start deferred runtimes after deactivation', async () => {
@@ -589,7 +586,7 @@ describe('activate design-time startup', () => {
     await Promise.all(backgroundOperations);
 
     expect(mocks.startDesignTimeApi).toHaveBeenCalledOnce();
-    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith(['D:\\workspace\\app-one'], ['D:\\workspace\\app-one']);
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith(['D:\\workspace\\app-one']);
   });
 
   it('still awaits extension-bundle installation in strict validation mode', async () => {
@@ -652,9 +649,9 @@ describe('activate design-time startup', () => {
     await flushPromises();
     await Promise.all(backgroundOperations);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), existingProject);
-    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith([existingProject], []);
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith([]);
 
-    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject, newProject, newProject]);
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject, newProject]);
     const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!;
     const onFoldersChanged = vi.mocked(registerEvent).mock.calls[0][2];
     await Promise.all([onProjectMarkerChange(), onFoldersChanged(createActionContext())]);
@@ -665,10 +662,38 @@ describe('activate design-time startup', () => {
     expect(validateAndInstallBinaries).toHaveBeenCalledTimes(devContainer ? 0 : 1);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
     expect(mocks.startDesignTimeApi).toHaveBeenLastCalledWith(expect.anything(), newProject);
-    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenLastCalledWith([existingProject, newProject], [newProject]);
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenLastCalledWith([newProject]);
     expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
     expect(updateLogicAppsContext).toHaveBeenCalledTimes(4);
     expect(runProjectConsistencyCheck).toHaveBeenCalledOnce();
+  });
+
+  it('uses one workspace snapshot for design-time and language-client refresh', async () => {
+    const existingProject = 'D:\\workspace\\existing-app';
+    const newProject = 'D:\\workspace\\codeful-app';
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject]);
+    mocks.hasCodefulSdkReference.mockResolvedValue(true);
+    vi.mocked(getWorkspaceSetting).mockImplementation((key: string) => key === autoStartDesignTimeSetting);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!;
+    mocks.getWorkspaceLogicAppRoots.mockClear();
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([existingProject, newProject]);
+    mocks.hasCodefulSdkReference.mockClear();
+    mocks.reconcileLogicAppsLanguageClients.mockClear();
+    mocks.startDesignTimeApi.mockClear();
+
+    await onProjectMarkerChange();
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(mocks.getWorkspaceLogicAppRoots).toHaveBeenCalledOnce();
+    expect(mocks.hasCodefulSdkReference.mock.calls.map(([projectPath]) => projectPath)).toEqual([existingProject, newProject]);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), newProject);
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledExactlyOnceWith([existingProject, newProject]);
   });
 
   it('reconciles every codeful root and removes clients when workspace roots disappear', async () => {
@@ -683,16 +708,13 @@ describe('activate design-time startup', () => {
     await flushPromises();
     await Promise.all(backgroundOperations);
 
-    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledWith(
-      [firstCodefulProject, codelessProject, secondCodefulProject],
-      [firstCodefulProject, secondCodefulProject]
-    );
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenCalledWith([firstCodefulProject, secondCodefulProject]);
 
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
     const onFoldersChanged = vi.mocked(registerEvent).mock.calls[0][2];
     await onFoldersChanged(createActionContext());
 
-    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenLastCalledWith([], []);
+    expect(mocks.reconcileLogicAppsLanguageClients).toHaveBeenLastCalledWith([]);
   });
 
   it('shares one pending auto-start prompt with projects discovered by later refreshes', async () => {
@@ -724,6 +746,37 @@ describe('activate design-time startup', () => {
     expect(mocks.startDesignTimeApi).toHaveBeenCalledTimes(2);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.anything(), initialProject);
     expect(mocks.startDesignTimeApi).toHaveBeenCalledWith(expect.anything(), addedProject);
+  });
+
+  it('does not start a project removed by a newer refresh while the shared auto-start prompt is pending', async () => {
+    const removedProject = 'D:\\workspace\\removed-app';
+    const currentProject = 'D:\\workspace\\current-app';
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([removedProject]);
+    let acceptPrompt!: () => void;
+    vi.mocked(vscode.window.showWarningMessage).mockImplementation((_message, ...items) => {
+      const confirm = items.find((item): item is vscode.MessageItem => 'title' in item);
+      return new Promise((resolve) => {
+        acceptPrompt = () => resolve(confirm);
+      });
+    });
+
+    await activate(createExtensionContext());
+    await flushPromises();
+
+    const onProjectMarkerChange = vi.mocked(initializeCustomExtensionContext).mock.calls[0][1]!;
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue([currentProject]);
+    await onProjectMarkerChange();
+
+    expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce();
+    expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
+
+    acceptPrompt();
+    await flushPromises();
+    await Promise.all(backgroundOperations);
+
+    expect(updateGlobalSetting).toHaveBeenCalledWith(autoStartDesignTimeSetting, true);
+    expect(mocks.startDesignTimeApi).toHaveBeenCalledExactlyOnceWith(expect.anything(), currentProject);
+    expect(mocks.startDesignTimeApi).not.toHaveBeenCalledWith(expect.anything(), removedProject);
   });
 
   it('resolves debug activation readiness after Func task tracking is registered', async () => {

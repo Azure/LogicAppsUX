@@ -40,8 +40,6 @@ public class CompletionHandler(
     private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private int completionRequestCount = 0;
 
-    internal static TextDocumentSelector? DocumentSelector => HandlerRegistrationOptions.ClientDocumentSelector;
-
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
         return new TextDocumentAttributes(uri, "csharp");
@@ -969,7 +967,7 @@ public class CompletionHandler(
     {
         return new CompletionRegistrationOptions
         {
-            DocumentSelector = DocumentSelector,
+            DocumentSelector = null,
             TriggerCharacters = new Container<string>(".", "\""),  // Trigger on dot and quotes
             ResolveProvider = false,
         };

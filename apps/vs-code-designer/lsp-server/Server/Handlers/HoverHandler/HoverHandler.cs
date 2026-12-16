@@ -72,8 +72,6 @@ public class HoverHandler(
         DynamicOperationsRegistry.Initialize(sdkMetadataIndex);
     }
 
-    internal static TextDocumentSelector? DocumentSelector => HandlerRegistrationOptions.ClientDocumentSelector;
-
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
         return new TextDocumentAttributes(uri, "csharp");
@@ -1263,7 +1261,7 @@ public class HoverHandler(
     {
         return new HoverRegistrationOptions
         {
-            DocumentSelector = DocumentSelector,
+            DocumentSelector = null,
         };
     }
 
