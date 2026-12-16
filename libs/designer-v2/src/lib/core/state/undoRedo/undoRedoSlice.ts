@@ -1,4 +1,5 @@
-import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { createSlice, original, type PayloadAction } from '@reduxjs/toolkit';
+import { clearCompareState, setCompareState } from '../compare/compareSlice';
 import { resetWorkflowState } from '../global';
 import { initWorkflowSpec } from '../workflow/workflowSlice';
 import type { StateHistory, StateHistoryItem } from './undoRedoTypes';
@@ -8,6 +9,8 @@ export const initialState: StateHistory = {
   future: [],
   undoRedoClickToggle: 0,
   activeHistoryTransactions: 0,
+  isCompareHistory: false,
+  compareBaseline: undefined,
 };
 
 export const undoRedoSlice = createSlice({
@@ -70,6 +73,33 @@ export const undoRedoSlice = createSlice({
     // clear any in-flight history transaction counter so Undo/Redo/Duplicate cannot stay locked.
     builder.addCase(initWorkflowSpec, (state) => {
       state.activeHistoryTransactions = 0;
+    });
+    // Clear undo/redo history when entering Compare view or switching to a different baseline,
+    // while preserving history across in-place Compare reloads against the same baseline.
+    builder.addCase(setCompareState, (state, action) => {
+      const nextIsCompare = Boolean(action.payload.isCompareView);
+      const nextBaseline = action.payload.baselineWorkflow;
+      const prevBaseline = state.compareBaseline ? original(state.compareBaseline) : undefined;
+      if (Boolean(state.isCompareHistory) !== nextIsCompare || prevBaseline !== nextBaseline) {
+        state.past = [];
+        state.future = [];
+        state.currentEditedPanelTab = undefined;
+        state.currentEditedPanelNode = undefined;
+      }
+      state.isCompareHistory = nextIsCompare;
+      state.compareBaseline = nextBaseline;
+    });
+    // Clear undo/redo history when leaving Compare view so ghost-containing Compare snapshots
+    // cannot be restored into regular Designer mode.
+    builder.addCase(clearCompareState, (state) => {
+      if (state.isCompareHistory) {
+        state.past = [];
+        state.future = [];
+        state.currentEditedPanelTab = undefined;
+        state.currentEditedPanelNode = undefined;
+      }
+      state.isCompareHistory = false;
+      state.compareBaseline = undefined;
     });
   },
 });

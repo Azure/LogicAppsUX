@@ -233,4 +233,28 @@ describe('CodeViewTab', () => {
     setState({ ...initialState, compare: { ...initialState.compare, diffRevision: 2 } });
     await waitFor(() => expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(afterV2, null, 2)));
   });
+
+  test('refetches serialized code view for unchanged compare nodes when workflow.changeCount increments', async () => {
+    const v1 = { type: 'Compose', inputs: { value: 'v1' } };
+    const v2 = { type: 'Compose', inputs: { value: 'v2' } };
+    vi.spyOn(compareSelectors, 'useIsCompareView').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareData').mockReturnValue({
+      nodeId: 'Compose',
+      status: 'unchanged',
+      before: v1,
+      after: v1,
+    });
+    mockSerialize.mockResolvedValueOnce(v1 as any).mockResolvedValueOnce(v2 as any);
+
+    const initialState = {
+      compare: { diffRevision: 1 },
+      workflow: { changeCount: 1 },
+    };
+    const { setState } = renderTab(undefined, initialState, 'Compose');
+    const peek = await screen.findByTestId('peek');
+    expect(peek.textContent).toBe(JSON.stringify(v1, null, 2));
+
+    setState({ compare: { diffRevision: 1 }, workflow: { changeCount: 2 } });
+    await waitFor(() => expect(screen.getByTestId('peek').textContent).toBe(JSON.stringify(v2, null, 2)));
+  });
 });

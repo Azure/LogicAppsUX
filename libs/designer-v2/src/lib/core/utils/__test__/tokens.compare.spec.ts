@@ -288,4 +288,79 @@ describe('getOutputTokenSections in compare mode (#5)', () => {
     expect(allTokenNames).not.toContain('Removed Body');
     expect(allTokenNames).not.toContain('removedVar');
   });
+
+  it('traverses inside scopes via the full operationMap even when idReplacements is empty (#8)', () => {
+    // LiveUpstream is inside Upstream_Scope (unchanged), which runs before LiveAction at root.
+    // Because idReplacements is empty, passing idReplacements alone to getAllNodesInsideNode would
+    // fail to resolve Upstream_Scope's inner nodes and drop LiveUpstream's tokens.
+    const scopedCompareState: CompareState = {
+      ...compareState,
+      nodes: {
+        Upstream_Scope: { nodeId: 'Upstream_Scope', status: 'unchanged' },
+        LiveUpstream: { nodeId: 'LiveUpstream', status: 'unchanged' },
+        RemovedUpstream: { nodeId: 'RemovedUpstream', status: 'removed' },
+        LiveAction: { nodeId: 'LiveAction', status: 'modified' },
+      },
+    };
+    const scopedWorkflowState: any = {
+      ...workflowState,
+      idReplacements: {},
+      nodesMetadata: {
+        Trigger: { graphId: 'root', isRoot: true },
+        Upstream_Scope: { graphId: 'root' },
+        LiveUpstream: { graphId: 'Upstream_Scope', parentNodeId: 'Upstream_Scope' },
+        RemovedUpstream: { graphId: 'Upstream_Scope', parentNodeId: 'Upstream_Scope' },
+        LiveAction: { graphId: 'root' },
+      },
+      operations: {
+        Trigger: { type: 'Request', kind: 'Http' },
+        Upstream_Scope: { type: 'Scope', runAfter: {} },
+        LiveUpstream: { type: 'Compose', inputs: 'inside', runAfter: {} },
+        RemovedUpstream: { type: 'Compose', inputs: 'gone', runAfter: {} },
+        LiveAction: { type: 'Compose', inputs: 'after', runAfter: { Upstream_Scope: ['Succeeded'] } },
+      },
+      graph: {
+        id: 'root',
+        type: 'GRAPH_NODE',
+        children: [
+          { id: 'Trigger', type: 'OPERATION_NODE' },
+          {
+            id: 'Upstream_Scope',
+            type: 'GRAPH_NODE',
+            children: [
+              { id: 'Upstream_Scope-#scope', type: 'SCOPE_CARD_NODE' },
+              { id: 'LiveUpstream', type: 'OPERATION_NODE' },
+              { id: 'RemovedUpstream', type: 'OPERATION_NODE' },
+            ],
+            edges: [
+              { id: 'Upstream_Scope-#scope-LiveUpstream', source: 'Upstream_Scope-#scope', target: 'LiveUpstream' },
+              { id: 'Upstream_Scope-#scope-RemovedUpstream', source: 'Upstream_Scope-#scope', target: 'RemovedUpstream' },
+            ],
+          },
+          { id: 'LiveAction', type: 'OPERATION_NODE' },
+        ],
+        edges: [
+          { id: 'Trigger-Upstream_Scope', source: 'Trigger', target: 'Upstream_Scope' },
+          { id: 'Upstream_Scope-LiveAction', source: 'Upstream_Scope', target: 'LiveAction' },
+        ],
+      },
+    };
+
+    const sections = getOutputTokenSections(
+      'LiveAction',
+      'action',
+      tokenState,
+      workflowParametersState,
+      scopedWorkflowState,
+      {},
+      false,
+      scopedCompareState
+    );
+
+    const allTokenNames = sections.flatMap((s) => s.tokens.map((t) => t.title));
+    expect(allTokenNames).toContain('Live Body');
+    expect(allTokenNames).toContain('liveVar');
+    expect(allTokenNames).not.toContain('Removed Body');
+    expect(allTokenNames).not.toContain('removedVar');
+  });
 });

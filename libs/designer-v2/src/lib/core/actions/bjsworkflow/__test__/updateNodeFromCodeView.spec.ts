@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { InitOperationManifestService, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import { updateNodeFromCodeView } from '../updateNodeFromCodeView';
+import { invalidateGraphLoadGeneration } from '../../../parsers/ParseReduxAction';
 import workflowReducer from '../../../state/workflow/workflowSlice';
 import operationsReducer, { initializeNodes } from '../../../state/operation/operationMetadataSlice';
 import tokensReducer, { initializeTokensAndVariables } from '../../../state/tokens/tokensSlice';
@@ -319,6 +320,32 @@ describe('updateNodeFromCodeView', () => {
     await store.dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: composeWithoutRunAfter }));
 
     // The finally block resets it back to false once the mutation completes.
+    expect(store.getState().panel.isLoading).toBe(false);
+  });
+
+  test('aborts stale metadata and token writes if graph load generation advances mid-flight', async () => {
+    let resolveManifest!: (value: any) => void;
+    let notifyManifestStarted!: () => void;
+    const manifestStarted = new Promise<void>((resolve) => {
+      notifyManifestStarted = resolve;
+    });
+    mockManifest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveManifest = resolve;
+          notifyManifestStarted();
+        })
+    );
+    const staleVars = [{ name: 'staleVar', type: 'String' }];
+    mockInitializeVariables.mockReturnValue({ C: staleVars } as any);
+
+    const promise = store.dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: composeWithoutRunAfter }));
+    await manifestStarted;
+    invalidateGraphLoadGeneration();
+    resolveManifest([makeNodeData('C')]);
+    await promise;
+
+    expect((store.getState().tokens.variables as any).C).toBeUndefined();
     expect(store.getState().panel.isLoading).toBe(false);
   });
 });

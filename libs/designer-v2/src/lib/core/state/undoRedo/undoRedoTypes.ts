@@ -1,3 +1,4 @@
+import type { Workflow } from '../../../common/models/workflow';
 import { addForeachToNode } from '../../../core/utils/loops';
 import type { RootState } from '../../store';
 import { updateParameterAndDependencies } from '../../utils/parameters/helper';
@@ -25,6 +26,10 @@ export interface StateHistory {
   // On undo/redo, we don't want to lose track of what the edited panel was for past/future state when we change the current state
   currentEditedPanelTab?: string;
   currentEditedPanelNode?: string;
+  // Tracks whether the stored history belongs to Compare view and which baseline it targets,
+  // so toggling between Designer and Compare (or switching baselines) resets incompatible snapshots.
+  isCompareHistory?: boolean;
+  compareBaseline?: Workflow;
 }
 
 export const UNDO_REDO_SLICE_NAMES = [

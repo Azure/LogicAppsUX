@@ -9,7 +9,7 @@ import {
 } from '../../parsers/addNodeToWorkflow';
 import type { DeleteNodePayload } from '../../parsers/deleteNodeFromWorkflow';
 import { deleteWorkflowNode, deleteNodeFromWorkflow, deleteMcpServerNodeFromWorkflow } from '../../parsers/deleteNodeFromWorkflow';
-import type { WorkflowNode } from '../../parsers/models/workflowNode';
+import type { WorkflowEdge, WorkflowNode } from '../../parsers/models/workflowNode';
 import { isWorkflowNode } from '../../parsers/models/workflowNode';
 import type { MoveNodePayload } from '../../parsers/moveNodeInWorkflow';
 import { moveNodeInWorkflow } from '../../parsers/moveNodeInWorkflow';
@@ -296,6 +296,150 @@ export const workflowSlice = createSlice({
       state.operations[nodeId] = operationDefinition;
       const newRunAfter = (operationDefinition as LogicAppsV2.ActionDefinition).runAfter ?? undefined;
       reconcileRunAfterEdges(state, nodeId, oldRunAfter, newRunAfter);
+    },
+    /**
+     * Reconciles each container's display edges against the merged Compare graph without replacing
+     * node objects, dimensions, collapse state, or incrementing `changeCount`/`isDirty`.
+     */
+    syncCompareDisplayEdges: (state: WorkflowState, action: PayloadAction<Record<string, WorkflowEdge[]>>) => {
+      if (!state.graph) {
+        return;
+      }
+      const edgesByContainer = action.payload;
+      const stack: WorkflowNode[] = [state.graph];
+      while (stack.length > 0) {
+        const container = stack.pop() as WorkflowNode;
+        const incoming = edgesByContainer[container.id];
+        if (incoming) {
+          const children = container.children ?? [];
+          const childIds = new Set(children.map((child) => child.id));
+          const placeholderIds = new Set(
+            children.filter((child) => child.type === WORKFLOW_NODE_TYPES.PLACEHOLDER_NODE).map((child) => child.id)
+          );
+          const filtered = incoming.filter((edge) => childIds.has(edge.source) && childIds.has(edge.target));
+          const existing = container.edges ?? [];
+          for (const edge of existing) {
+            if (
+              (placeholderIds.has(edge.source) || placeholderIds.has(edge.target)) &&
+              childIds.has(edge.source) &&
+              childIds.has(edge.target) &&
+              !filtered.some((candidate) => candidate.source === edge.source && candidate.target === edge.target)
+            ) {
+              filtered.push(edge);
+            }
+          }
+          const isSame =
+            existing.length === filtered.length &&
+            existing.every(
+              (edge, index) =>
+                edge.source === filtered[index].source && edge.target === filtered[index].target && edge.type === filtered[index].type
+            );
+          if (!isSame) {
+            container.edges = filtered;
+          }
+        }
+        for (const child of container.children ?? []) {
+          if (child.children && child.children.length > 0) {
+            stack.push(child);
+          }
+        }
+      }
+    },
+    /**
+     * Reparents a node from its current container back to `targetGraphId` during Compare revert,
+     * cleanly detaching and rewiring outgoing edges/runAfters in the old container (including
+     * multi-parent/multi-child nodes) and attaching an initial header/trigger edge in the target.
+     */
+    reparentCompareNode: (state: WorkflowState, action: PayloadAction<{ nodeId: string; targetGraphId: string }>) => {
+      if (!state.graph) {
+        return;
+      }
+      const { nodeId, targetGraphId } = action.payload;
+      const nodeMeta = getRecordEntry(state.nodesMetadata, nodeId);
+      const oldGraphId = nodeMeta?.graphId;
+      if (!oldGraphId || oldGraphId === targetGraphId) {
+        return;
+      }
+      const oldGraph = getWorkflowNodeFromGraphState(state, oldGraphId);
+      const newGraph = getWorkflowNodeFromGraphState(state, targetGraphId);
+      const currentNode = oldGraph?.children?.find((child) => child.id === nodeId);
+      if (!oldGraph || !newGraph || !currentNode) {
+        return;
+      }
+
+      const isFlowEdge = (edge: WorkflowEdge) =>
+        edge.type === WORKFLOW_EDGE_TYPES.BUTTON_EDGE || edge.type === WORKFLOW_EDGE_TYPES.HEADING_EDGE;
+      const incomingEdges = (oldGraph.edges ?? []).filter((edge) => edge.target === nodeId && isFlowEdge(edge));
+      const outgoingEdges = (oldGraph.edges ?? []).filter((edge) => edge.source === nodeId && isFlowEdge(edge));
+      oldGraph.edges = (oldGraph.edges ?? []).filter((edge) => edge.source !== nodeId && edge.target !== nodeId);
+
+      const allowRunAfterTrigger = isA2AWorkflow(state);
+      for (const outEdge of outgoingEdges) {
+        const childId = outEdge.target;
+        const childOp = getRecordEntry(state.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
+        const previousStatuses = childOp?.runAfter?.[nodeId];
+        if (childOp?.runAfter) {
+          delete childOp.runAfter[nodeId];
+        }
+        for (const inEdge of incomingEdges) {
+          const parentId = inEdge.source;
+          if (!oldGraph.edges.some((edge) => edge.source === parentId && edge.target === childId)) {
+            oldGraph.edges.push(createWorkflowEdge(parentId, childId, inEdge.type));
+          }
+          const isHeaderParent = containsIdTag(parentId);
+          const isTriggerParent = Boolean(getRecordEntry(state.nodesMetadata, parentId)?.isTrigger);
+          if (childOp && !isHeaderParent && (allowRunAfterTrigger || !isTriggerParent)) {
+            if (!childOp.runAfter) {
+              childOp.runAfter = {};
+            }
+            if (!childOp.runAfter[parentId]) {
+              childOp.runAfter[parentId] = previousStatuses ? [...previousStatuses] : [RUN_AFTER_STATUS.SUCCEEDED];
+            }
+          }
+        }
+      }
+
+      oldGraph.children = (oldGraph.children ?? []).filter((child) => child.id !== nodeId);
+      if (state.nodesMetadata[oldGraph.id]) {
+        state.nodesMetadata[oldGraph.id].actionCount = Math.max(0, (state.nodesMetadata[oldGraph.id].actionCount ?? 1) - 1);
+      }
+      applyIsRootNode(state, oldGraph, state.nodesMetadata);
+
+      newGraph.children = [...(newGraph.children ?? []), currentNode];
+      const newParentNodeId = targetGraphId !== 'root' ? targetGraphId : undefined;
+      state.nodesMetadata[nodeId] = {
+        ...nodeMeta,
+        graphId: targetGraphId,
+        parentNodeId: newParentNodeId,
+      };
+      delete state.nodesMetadata[nodeId].isRoot;
+
+      const movedOp = getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition | undefined;
+      if (movedOp && !nodeMeta?.isTrigger) {
+        movedOp.runAfter = {};
+      }
+
+      if (!newGraph.edges) {
+        newGraph.edges = [];
+      }
+      if (equals(targetGraphId, 'root')) {
+        const triggerNodeId = Object.entries(state.nodesMetadata).find(([, meta]) => meta?.isTrigger ?? false)?.[0];
+        if (triggerNodeId && triggerNodeId !== nodeId) {
+          newGraph.edges.push(createWorkflowEdge(triggerNodeId, nodeId));
+        }
+      } else {
+        const headerNode = newGraph.children.find(
+          (child) => child.type === WORKFLOW_NODE_TYPES.SCOPE_CARD_NODE || child.type === WORKFLOW_NODE_TYPES.SUBGRAPH_CARD_NODE
+        );
+        if (headerNode) {
+          newGraph.edges.push(createWorkflowEdge(headerNode.id, nodeId, WORKFLOW_EDGE_TYPES.HEADING_EDGE));
+        }
+      }
+
+      if (state.nodesMetadata[newGraph.id]) {
+        state.nodesMetadata[newGraph.id].actionCount = (state.nodesMetadata[newGraph.id].actionCount ?? 0) + 1;
+      }
+      applyIsRootNode(state, newGraph, state.nodesMetadata);
     },
     addNode: (state: WorkflowState, action: PayloadAction<AddNodePayload>) => {
       if (!state.graph) {
@@ -1379,6 +1523,7 @@ export const workflowSlice = createSlice({
       state.graph = deserializedWorkflow.graph;
       state.operations = deserializedWorkflow.actionData;
       state.nodesMetadata = deserializedWorkflow.nodesMetadata;
+      state.idReplacements = {};
     });
     // Defense-in-depth: BJSWorkflowProvider checks for multiple triggers before dispatching this thunk,
     // so this should be unreachable in the normal designer flow. Kept as a safety net for any other
@@ -1511,6 +1656,7 @@ export const workflowSlice = createSlice({
         pasteScopeNode,
         setNodeDescription,
         replaceOperationDefinition,
+        reparentCompareNode,
         updateRunAfter,
         removeRunAfter,
         addRunAfter,
@@ -1546,6 +1692,8 @@ export const {
   updateNodeSizes,
   setNodeDescription,
   replaceOperationDefinition,
+  syncCompareDisplayEdges,
+  reparentCompareNode,
   toggleCollapsedGraphId,
   addSwitchCase,
   addAgentTool,

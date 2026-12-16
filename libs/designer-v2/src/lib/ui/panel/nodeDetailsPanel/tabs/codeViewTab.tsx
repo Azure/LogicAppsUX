@@ -42,8 +42,8 @@ export const CodeViewTab: React.FC<PanelTabProps> = (props) => {
       {
         nodeId,
         compareAfter: showCompareDiff ? nodeCompareData?.after : undefined,
-        compareDiffRevision: showCompareDiff ? compareDiffRevision : undefined,
-        workflowChangeCount: showCompareDiff ? workflowChangeCount : undefined,
+        compareDiffRevision: isCompareView ? compareDiffRevision : undefined,
+        workflowChangeCount: isCompareView ? workflowChangeCount : undefined,
       },
     ],
     () => serializeOperation(store.getState(), nodeId),

@@ -30,7 +30,7 @@ import { collectReferencedStaticResultNames, serializeWorkflow } from '../serial
 import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
-import workflowReducer, { replaceOperationDefinition, setWorkflowKind } from '../../../state/workflow/workflowSlice';
+import workflowReducer, { replaceId, replaceOperationDefinition, setWorkflowKind } from '../../../state/workflow/workflowSlice';
 import {
   getActiveGraphLoadGeneration,
   initializeGraphState,
@@ -1669,6 +1669,281 @@ describe('compareRevert & Draft-only serialization', () => {
       } as any;
 
       expect(selectAllConnectionErrors(state)).toEqual({ LiveNode: 'Missing connection' });
+    });
+  });
+
+  describe('Round 2 compare correctness regressions', () => {
+    const schemaHeader = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+    };
+
+    it('clears stale workflow.idReplacements when initializeGraphState.fulfilled runs (#1)', () => {
+      const def = {
+        ...schemaHeader,
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: { Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+      };
+      const store = buildTestStore({ definition: def }, { definition: def });
+      store.dispatch(replaceId({ originalId: 'Step_A', newId: 'Step_A_Renamed' }));
+      expect(store.getState().workflow.idReplacements.Step_A).toBe('Step_A_Renamed');
+
+      const freshDeserialized = BJSDeserialize(def, null, false);
+      store.dispatch(
+        initializeGraphState.fulfilled({ deserializedWorkflow: freshDeserialized, originalDefinition: def } as any, 'req-reload', {} as any)
+      );
+      expect(store.getState().workflow.idReplacements).toEqual({});
+    });
+
+    it('reconciles workflow.graph.edges with merged compare display edges without bumping changeCount (#4)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      // Simulate user removing Step_A from Step_B.runAfter in draft
+      store.dispatch(
+        replaceOperationDefinition({
+          nodeId: 'Step_B',
+          operationDefinition: { type: 'Compose', inputs: 'b', runAfter: {} },
+        })
+      );
+      const changeCountBefore = store.getState().workflow.changeCount;
+      await store.dispatch(recomputeCompareDiff() as any);
+
+      // Recompute must not bump changeCount (prevents CompareEditWatcher feedback loop)
+      expect(store.getState().workflow.changeCount).toBe(changeCountBefore);
+      // Compare diff records Step_A -> Step_B as removed AND workflow.graph.edges contains it for canvas rendering
+      expect(store.getState().compare.edges['Step_A->Step_B']?.status).toBe('removed');
+      expect(store.getState().workflow.graph?.edges?.some((e) => e.source === 'Step_A' && e.target === 'Step_B')).toBe(true);
+
+      // Reverting Step_B runAfter restores Step_A -> Step_B as unchanged and drops manual -> Step_B added edge
+      await store.dispatch(revertCompareRunAfter({ nodeId: 'Step_B' }) as any);
+      expect(store.getState().compare.edges['Step_A->Step_B']?.status).toBe('unchanged');
+      expect(store.getState().workflow.graph?.edges?.some((e) => e.source === 'Step_A' && e.target === 'Step_B')).toBe(true);
+      expect(store.getState().workflow.graph?.edges?.some((e) => e.source === 'manual' && e.target === 'Step_B')).toBe(false);
+    });
+
+    it('reparents a moved modified node back to its live baseline scope on revert (#5)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Scope_A: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Target: { type: 'Compose', inputs: 'baseline', runAfter: {} },
+              },
+            },
+            Scope_B: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Sibling_B: { type: 'Compose', inputs: 'b', runAfter: {} },
+              },
+            },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Scope_A: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {},
+            },
+            Scope_B: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Sibling_B: { type: 'Compose', inputs: 'b', runAfter: {} },
+                Target: { type: 'Compose', inputs: 'edited', runAfter: { Sibling_B: [RUN_AFTER_STATUS.SUCCEEDED] } },
+              },
+            },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'scope',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn(),
+        getOperationManifest: vi.fn().mockResolvedValue({
+          properties: {
+            allowChildOperations: true,
+            childOperationsLocation: ['actions'],
+            inputs: {},
+            outputs: {},
+            connector: {},
+          },
+        }),
+        getOperation: vi.fn(),
+      } as any);
+      expect(store.getState().compare.nodes.Target?.status).toBe('modified');
+      expect(store.getState().compare.nodes.Target?.movedFromParent).toBe('Scope_A');
+      expect(store.getState().workflow.nodesMetadata.Target?.graphId).toBe('Scope_B');
+
+      await store.dispatch(revertCompareNode({ nodeId: 'Target' }) as any);
+
+      expect(store.getState().workflow.nodesMetadata.Target?.graphId).toBe('Scope_A');
+      expect(store.getState().compare.nodes.Target?.status).toBe('unchanged');
+      expect(store.getState().undoRedo.activeHistoryTransactions ?? 0).toBe(0);
+
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      const scopeA = serialized.definition.actions?.Scope_A as LogicAppsV2.ScopeAction;
+      const scopeB = serialized.definition.actions?.Scope_B as LogicAppsV2.ScopeAction;
+      expect((scopeA.actions?.Target as any)?.inputs).toBe('baseline');
+      expect(scopeB.actions?.Target).toBeUndefined();
+    });
+
+    it('revives a removed baseline scope before reparenting a moved modified node back into it (#5)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Removed_Scope: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Moved_Action: { type: 'Compose', inputs: 'v1', runAfter: {} },
+              },
+            },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Moved_Action: { type: 'Compose', inputs: 'v2', runAfter: {} },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'scope',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn(),
+        getOperationManifest: vi.fn().mockResolvedValue({
+          properties: {
+            allowChildOperations: true,
+            childOperationsLocation: ['actions'],
+            inputs: {},
+            outputs: {},
+            connector: {},
+          },
+        }),
+        getOperation: vi.fn(),
+      } as any);
+      expect(store.getState().compare.nodes.Removed_Scope?.status).toBe('removed');
+      expect(store.getState().compare.nodes.Moved_Action?.movedFromParent).toBe('Removed_Scope');
+      expect(store.getState().workflow.nodesMetadata.Moved_Action?.graphId).toBe('root');
+
+      await store.dispatch(revertCompareNode({ nodeId: 'Moved_Action' }) as any);
+
+      expect(store.getState().compare.nodes.Removed_Scope?.status).not.toBe('removed');
+      expect(store.getState().workflow.nodesMetadata.Moved_Action?.graphId).toBe('Removed_Scope');
+      expect(store.getState().compare.nodes.Moved_Action?.status).toBe('unchanged');
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      const scope = serialized.definition.actions?.Removed_Scope as LogicAppsV2.ScopeAction;
+      expect((scope?.actions?.Moved_Action as any)?.inputs).toBe('v1');
+      expect(serialized.definition.actions?.Moved_Action).toBeUndefined();
+    });
+
+    it('preserves allowedValues and metadata when reverting a whole workflow parameter (#6)', async () => {
+      const def = {
+        ...schemaHeader,
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: { Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+      };
+      const prod: Workflow = {
+        definition: def,
+        parameters: {
+          envParam: {
+            type: 'String',
+            value: 'prod',
+            allowedValues: ['prod', 'stage'],
+            metadata: { owner: 'platform' },
+          } as any,
+        },
+      };
+      const draft: Workflow = {
+        definition: def,
+        parameters: {
+          envParam: {
+            type: 'String',
+            value: 'dev',
+          } as any,
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      expect(store.getState().compare.workflowParameters.envParam?.status).toBe('modified');
+
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'envParam' }) as any);
+
+      const revertedDef = Object.values(store.getState().workflowParameters.definitions).find((d) => d.name === 'envParam') as any;
+      expect(revertedDef.value).toBe('prod');
+      expect(revertedDef.allowedValues).toEqual(['prod', 'stage']);
+      expect(revertedDef.metadata).toEqual({ owner: 'platform' });
+      expect(store.getState().compare.workflowParameters.envParam?.status).toBe('unchanged');
+    });
+
+    it('wraps revertCompareNode in a history transaction and aborts cleanly if load generation changes mid-flight (#2)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: { Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: { Step_A: { type: 'Compose', inputs: 'v2', runAfter: {} } },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      const observedTxCounts: number[] = [];
+      const unsubscribe = store.subscribe(() => {
+        observedTxCounts.push(store.getState().undoRedo.activeHistoryTransactions ?? 0);
+      });
+
+      const revertPromise = store.dispatch(revertCompareNode({ nodeId: 'Step_A' }) as any);
+      invalidateGraphLoadGeneration();
+      await revertPromise;
+      unsubscribe();
+
+      expect(observedTxCounts.some((count) => count > 0)).toBe(true);
+      expect(store.getState().undoRedo.activeHistoryTransactions ?? 0).toBe(0);
     });
   });
 });

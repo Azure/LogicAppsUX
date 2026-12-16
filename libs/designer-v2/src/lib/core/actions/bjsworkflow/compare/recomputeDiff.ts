@@ -1,6 +1,7 @@
 import type { Workflow } from '../../../../common/models/workflow';
 import type { DeserializedWorkflow } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
+import type { WorkflowEdge, WorkflowNode } from '../../../parsers/models/workflowNode';
 import {
   areLiveOperationsInitialized,
   buildConnectionReferencesFromConnectionsParameter,
@@ -11,7 +12,7 @@ import {
 import { mergeCompareBaselineData, updateCompareDiff } from '../../../state/compare/compareSlice';
 import { initializeNotes } from '../../../state/notes/notesSlice';
 import type { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
-import { setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
+import { setIsWorkflowDirty, syncCompareDisplayEdges } from '../../../state/workflow/workflowSlice';
 import type { AppDispatch, RootState } from '../../../store';
 import {
   diffNonWorkflowData,
@@ -21,6 +22,7 @@ import {
   isWorkflowParameterRemovedInCompare,
   mergeDeserializedWorkflows,
 } from '../../../utils/compare';
+import { getWorkflowEdgeId } from '../../../utils/graph';
 import { getCustomCodeFilesWithData } from '../../../utils/parameters/helper';
 import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
 import { getWorkflowParameters, serializeWorkflow } from '../serializer';
@@ -97,6 +99,51 @@ const hasDraftSliceChanged = (before: RootState, after: RootState): boolean =>
   before.staticResults !== after.staticResults ||
   before.customCode !== after.customCode;
 
+const collectMergedDisplayEdgesByContainer = (
+  mergedGraph: WorkflowNode,
+  serializedNameToStoreId: Record<string, string>
+): Record<string, WorkflowEdge[]> => {
+  const hasRenames = Object.keys(serializedNameToStoreId).length > 0;
+  const remapNodeId = (id: string): string => {
+    if (!hasRenames) {
+      return id;
+    }
+    if (serializedNameToStoreId[id]) {
+      return serializedNameToStoreId[id];
+    }
+    const clean = removeIdTag(id);
+    if (clean !== id && serializedNameToStoreId[clean]) {
+      return `${serializedNameToStoreId[clean]}${id.slice(clean.length)}`;
+    }
+    return id;
+  };
+
+  const result: Record<string, WorkflowEdge[]> = {};
+  const stack: WorkflowNode[] = [mergedGraph];
+  while (stack.length > 0) {
+    const container = stack.pop() as WorkflowNode;
+    const containerId = remapNodeId(container.id);
+    result[containerId] = (container.edges ?? []).map((edge) => {
+      const source = remapNodeId(edge.source);
+      const target = remapNodeId(edge.target);
+      return source === edge.source && target === edge.target
+        ? edge
+        : {
+            ...edge,
+            id: getWorkflowEdgeId(source, target),
+            source,
+            target,
+          };
+    });
+    for (const child of container.children ?? []) {
+      if (child.children && child.children.length > 0) {
+        stack.push(child);
+      }
+    }
+  }
+  return result;
+};
+
 /**
  * Recomputes the compare diff against the stored baseline workflow using the live edited draft state.
  * Preserves existing panel selection and editor focus for in-place edits; re-merges the graph only
@@ -137,7 +184,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
 
   const draftDeserialized = BJSDeserialize(currentDraft.definition, null, false, currentDraft.kind);
   const prodDeserialized = getCachedDeserializedBaseline(baselineWorkflow.definition, baselineWorkflow.kind ?? currentDraft.kind);
-  const { diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
+  const { mergedWorkflow, diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
 
   const { draftNotes, draftParameters, draftConnectionReferences } = extractLiveDraftNonWorkflowData(postSerializeState);
   const prodConnectionReferences = getBaselineConnectionReferences(baselineWorkflow);
@@ -278,6 +325,8 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
     return;
   }
 
+  const mergedEdgesByContainer = collectMergedDisplayEdgesByContainer(mergedWorkflow.graph, serializedNameToStoreId);
+  dispatch(syncCompareDisplayEdges(mergedEdgesByContainer));
   dispatch(updateCompareDiff({ diff, nonWorkflowDiff }));
 
   // Keep manually deleted baseline notes visible on the canvas as Removed ghosts (without

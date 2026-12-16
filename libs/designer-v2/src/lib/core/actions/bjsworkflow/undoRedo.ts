@@ -70,6 +70,18 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
   }
 
   const previousStateHistoryItem = undoRedoState.past[undoRedoState.past.length - 1];
+  const isCompareView = Boolean(currentRootState.compare?.isCompareView);
+  if (
+    Boolean(undoRedoState.isCompareHistory) !== isCompareView ||
+    isCompareView !== Boolean(previousStateHistoryItem.compareRemovedMembership)
+  ) {
+    LoggerService().log({
+      level: LogEntryLevel.Warning,
+      area: 'onUndoClick',
+      message: 'Skipping incompatible undo snapshot across Compare/Designer mode boundary.',
+    });
+    return;
+  }
   const previousDecompressedState = getRootStateFromCompressedSlices(previousStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);
@@ -119,6 +131,18 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
   }
 
   const nextStateHistoryItem = undoRedoState.future[0];
+  const isCompareView = Boolean(currentRootState.compare?.isCompareView);
+  if (
+    Boolean(undoRedoState.isCompareHistory) !== isCompareView ||
+    isCompareView !== Boolean(nextStateHistoryItem.compareRemovedMembership)
+  ) {
+    LoggerService().log({
+      level: LogEntryLevel.Warning,
+      area: 'onRedoClick',
+      message: 'Skipping incompatible redo snapshot across Compare/Designer mode boundary.',
+    });
+    return;
+  }
   const nextDecompressedState = getRootStateFromCompressedSlices(nextStateHistoryItem.compressedSlices, currentRootState);
   const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
   const currentCompareRemovedMembership = getCompareRemovedMembership(currentRootState);

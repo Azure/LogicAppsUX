@@ -324,6 +324,11 @@ const getDraftReachableUpstreamIds = (
     }
   }
 
+  const operationMap: Record<string, string> = {
+    ...Object.fromEntries(Object.keys(workflowState.operations ?? {}).map((id) => [id, id])),
+    ...(workflowState.idReplacements ?? {}),
+  };
+
   while (queue.length > 0) {
     const current = queue.shift() as string;
     if (visited.has(current) || isNodeRemovedInCompare(compareState, current)) {
@@ -331,7 +336,7 @@ const getDraftReachableUpstreamIds = (
     }
     visited.add(current);
     if (workflowState.graph) {
-      for (const childId of getAllNodesInsideNode(current, workflowState.graph, workflowState.idReplacements)) {
+      for (const childId of getAllNodesInsideNode(current, workflowState.graph, operationMap)) {
         if (!isNodeRemovedInCompare(compareState, childId)) {
           visited.add(childId);
         }
@@ -343,7 +348,7 @@ const getDraftReachableUpstreamIds = (
   // Allow self (includeSelf repetition) and live descendants (selfReference e.g. Until)
   visited.add(nodeId);
   if (workflowState.graph) {
-    for (const childId of getAllNodesInsideNode(nodeId, workflowState.graph, workflowState.idReplacements)) {
+    for (const childId of getAllNodesInsideNode(nodeId, workflowState.graph, operationMap)) {
       if (!isNodeRemovedInCompare(compareState, childId)) {
         visited.add(childId);
       }

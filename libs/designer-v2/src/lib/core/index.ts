@@ -137,6 +137,14 @@ export { getConsumptionWorkflowPayloadForCreate } from './templates/utils/create
 export * from './state/modal/modalSelectors';
 export * from './state/modal/modalSlice';
 export {
+  REMOVED_WORKFLOW_PARAM_ID_PREFIX,
+  recomputeCompareDiff,
+  revertCompareNode,
+  revertCompareNote,
+  revertCompareRunAfter,
+  revertCompareWorkflowParameter,
+} from './actions/bjsworkflow/compare';
+export {
   clearCompareState,
   setCompareState,
   useCompareLabels,
