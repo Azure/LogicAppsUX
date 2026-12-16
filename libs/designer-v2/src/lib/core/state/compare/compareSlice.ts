@@ -15,7 +15,7 @@ import {
   type NoteCompareData,
   type WorkflowParameterCompareData,
 } from '../../utils/compare';
-import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { createSlice, isDraft, original, type PayloadAction } from '@reduxjs/toolkit';
 
 export interface CompareLabels {
   beforeLabel?: string;
@@ -85,6 +85,13 @@ export const compareSlice = createSlice({
         baselineWorkflow?: Workflow;
       }>
     ) => {
+      const prevBaseline =
+        state.baselineWorkflow && isDraft(state.baselineWorkflow) ? original(state.baselineWorkflow) : state.baselineWorkflow;
+      const isSameBaseline =
+        Boolean(state.isCompareView) &&
+        Boolean(action.payload.isCompareView) &&
+        prevBaseline !== undefined &&
+        prevBaseline === action.payload.baselineWorkflow;
       state.isCompareView = action.payload.isCompareView;
       const beforeLabel = action.payload.labels?.beforeLabel?.trim() || undefined;
       const afterLabel = action.payload.labels?.afterLabel?.trim() || undefined;
@@ -100,8 +107,10 @@ export const compareSlice = createSlice({
       state.workflowParameters = action.payload.nonWorkflowDiff?.workflowParameters ?? {};
       state.connectionReferences = action.payload.nonWorkflowDiff?.connectionReferences ?? {};
       state.nonWorkflowCounts = action.payload.nonWorkflowDiff?.counts ?? emptyNonWorkflowCounts();
-      state.beforeInputParameters = {};
-      state.beforeSettings = {};
+      if (!isSameBaseline) {
+        state.beforeInputParameters = {};
+        state.beforeSettings = {};
+      }
       state.diffRevision += 1;
     },
     updateCompareDiff: (

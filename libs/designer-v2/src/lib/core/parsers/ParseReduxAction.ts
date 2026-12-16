@@ -19,19 +19,13 @@ import { initializeConnectionReferences } from '../state/connection/connectionSl
 import { openCombineVariableModal } from '../state/modal/modalSlice';
 import { initializeNotes } from '../state/notes/notesSlice';
 import { initializeStaticResultProperties } from '../state/staticresultschema/staticresultsSlice';
-import { ErrorLevel } from '../state/operation/operationMetadataSlice';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
-import {
-  cloneCompareValue,
-  diffNonWorkflowData,
-  isNodeRemovedInCompare,
-  mergeCompareNotes,
-  mergeDeserializedWorkflows,
-} from '../utils/compare';
+import { cloneCompareValue, diffNonWorkflowData, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
 import {
   advanceGraphLoadGeneration,
+  areLiveOperationsInitialized,
   beginActivePasteOperation,
   endActivePasteOperation,
   getActiveGraphLoadGeneration,
@@ -60,25 +54,12 @@ interface InitWorkflowPayload {
   originalDefinition: LogicAppsV2.WorkflowDefinition;
 }
 
-export { beginActivePasteOperation, endActivePasteOperation, getActiveGraphLoadGeneration, invalidateGraphLoadGeneration };
-
-export const areLiveOperationsInitialized = (rootState: RootState): boolean => {
-  const operations = rootState.workflow?.operations ?? {};
-  const operationInfo = rootState.operations?.operationInfo ?? {};
-  const errors = rootState.operations?.errors ?? {};
-  for (const nodeId of Object.keys(operations)) {
-    if (nodeId === constants.NODE.TYPE.PLACEHOLDER_TRIGGER || isNodeRemovedInCompare(rootState.compare, nodeId)) {
-      continue;
-    }
-    const meta = getRecordEntry(rootState.workflow.nodesMetadata, nodeId);
-    if (meta?.subgraphType) {
-      continue;
-    }
-    if (!getRecordEntry(operationInfo, nodeId) && !getRecordEntry(errors, nodeId)?.[ErrorLevel.Critical]) {
-      return false;
-    }
-  }
-  return true;
+export {
+  areLiveOperationsInitialized,
+  beginActivePasteOperation,
+  endActivePasteOperation,
+  getActiveGraphLoadGeneration,
+  invalidateGraphLoadGeneration,
 };
 
 export const isActiveGraphMetadataReady = (rootState: RootState): boolean => {

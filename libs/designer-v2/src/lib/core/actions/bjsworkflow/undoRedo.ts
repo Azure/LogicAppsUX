@@ -1,6 +1,12 @@
 import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import { type AnyAction, createAsyncThunk } from '@reduxjs/toolkit';
 import { default as CONSTANTS } from '../../../common/constants';
+import {
+  advanceGraphLoadGeneration,
+  areLiveOperationsInitialized,
+  isGraphLoadGenerationReady,
+  markGraphLoadGenerationReady,
+} from '../../parsers/graphLoadGeneration';
 import { setStateAfterUndoRedo } from '../../state/global';
 import { changePanelNode, setSelectedPanelActiveTab } from '../../state/panel/panelSlice';
 import { saveStateToHistory, updateStateHistoryOnRedoClick, updateStateHistoryOnUndoClick } from '../../state/undoRedo/undoRedoSlice';
@@ -53,6 +59,14 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
   }
 );
 
+const cancelPendingHydrationAfterUndoRedo = (restoredState: RootState): void => {
+  const wasGenerationReady = isGraphLoadGenerationReady();
+  const nextGeneration = advanceGraphLoadGeneration();
+  if (wasGenerationReady || areLiveOperationsInitialized(restoredState)) {
+    markGraphLoadGenerationReady(nextGeneration);
+  }
+};
+
 export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch, getState }): Promise<void> => {
   const currentRootState = getState() as RootState;
   if (isWorkflowEditLocked(currentRootState.designerOptions) || currentRootState.undoRedo.activeHistoryTransactions) {
@@ -94,6 +108,7 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
         : previousDecompressedState
     )
   );
+  cancelPendingHydrationAfterUndoRedo(getState() as RootState);
 
   // Store current state to state history
   dispatch(
@@ -155,6 +170,7 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
         : nextDecompressedState
     )
   );
+  cancelPendingHydrationAfterUndoRedo(getState() as RootState);
 
   // Store current state to state history
   dispatch(

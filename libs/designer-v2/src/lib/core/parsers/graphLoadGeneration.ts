@@ -1,3 +1,9 @@
+import { getRecordEntry } from '@microsoft/logic-apps-shared';
+import constants from '../../common/constants';
+import { ErrorLevel } from '../state/operation/operationMetadataSlice';
+import type { RootState } from '../store';
+import { isNodeRemovedInCompare } from '../utils/compare/compareFilters';
+
 let activeGraphLoadGeneration = 0;
 let readyGraphLoadGeneration = 0;
 const activePasteOperationsByGeneration = new Map<number, number>();
@@ -19,6 +25,25 @@ export const markGraphLoadGenerationReady = (generation: number): void => {
 
 export const isGraphLoadGenerationReady = (): boolean =>
   activeGraphLoadGeneration === 0 || readyGraphLoadGeneration === activeGraphLoadGeneration;
+
+export const areLiveOperationsInitialized = (rootState: RootState): boolean => {
+  const operations = rootState.workflow?.operations ?? {};
+  const operationInfo = rootState.operations?.operationInfo ?? {};
+  const errors = rootState.operations?.errors ?? {};
+  for (const nodeId of Object.keys(operations)) {
+    if (nodeId === constants.NODE.TYPE.PLACEHOLDER_TRIGGER || isNodeRemovedInCompare(rootState.compare, nodeId)) {
+      continue;
+    }
+    const meta = getRecordEntry(rootState.workflow.nodesMetadata, nodeId);
+    if (meta?.subgraphType) {
+      continue;
+    }
+    if (!getRecordEntry(operationInfo, nodeId) && !getRecordEntry(errors, nodeId)?.[ErrorLevel.Critical]) {
+      return false;
+    }
+  }
+  return true;
+};
 
 export const beginActivePasteOperation = (generation = activeGraphLoadGeneration): void => {
   activePasteOperationsByGeneration.set(generation, (activePasteOperationsByGeneration.get(generation) ?? 0) + 1);

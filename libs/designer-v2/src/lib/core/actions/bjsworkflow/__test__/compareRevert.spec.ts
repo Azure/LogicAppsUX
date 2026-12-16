@@ -28,11 +28,11 @@ import {
   revertCompareWorkflowParameter,
   wouldCreateRunAfterCycle,
 } from '../compareRevert';
-import { onUndoClick } from '../undoRedo';
+import { onRedoClick, onUndoClick } from '../undoRedo';
 import { selectAllConnectionErrors } from '../../../state/operation/operationSelector';
 import { advanceGraphLoadGeneration, markGraphLoadGenerationReady } from '../../../parsers/graphLoadGeneration';
 import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
-import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
+import compareReducer, { clearCompareState, setCompareBaselineData, setCompareState } from '../../../state/compare/compareSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import workflowReducer, {
@@ -2762,6 +2762,207 @@ describe('compareRevert & Draft-only serialization', () => {
       // Re-merge restored Moved_Step into the merged canvas as a removed baseline ghost
       expect(revertStore.getState().workflow.operations.Moved_Step).toBeDefined();
       expect(revertStore.getState().compare.nodes.Moved_Step?.status).toBe('removed');
+    });
+
+    it('cancels pending re-merge metadata hydration on Undo/Redo so late writes cannot overwrite restored draft state', async () => {
+      const composeManifest = {
+        properties: {
+          iconUri: '',
+          brandColor: '#8c6cff',
+          description: 'Compose',
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: {
+                type: 'any',
+                title: 'Inputs',
+              },
+            },
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          settings: {
+            trackedProperties: {},
+          },
+        },
+      };
+      const scopeManifest = {
+        properties: {
+          allowChildOperations: true,
+          childOperationsLocation: ['actions'],
+          inputs: {},
+          outputs: {},
+          connector: {},
+        },
+      };
+
+      let resolveDelayedComposeManifest: ((value: any) => void) | undefined;
+      let delayComposeManifest = false;
+
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'compose' || type.toLowerCase() === 'scope',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn().mockImplementation(async (def: any) => ({
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: def?.type?.toLowerCase() === 'scope' ? 'scopeDelayedUndoTest' : 'composeDelayedUndoTest',
+        })),
+        getOperationManifest: vi.fn().mockImplementation((_connectorId: string, operationId: string) => {
+          if (operationId === 'scopeDelayedUndoTest') {
+            return Promise.resolve(scopeManifest);
+          }
+          if (delayComposeManifest) {
+            return new Promise((resolve) => {
+              resolveDelayedComposeManifest = resolve;
+            });
+          }
+          return Promise.resolve(composeManifest);
+        }),
+        getOperation: vi.fn(),
+        isAliasingSupported: () => false,
+      } as any);
+
+      const prod: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Moved_Step: { type: 'Compose', inputs: 'baseline', runAfter: {} },
+          },
+        },
+      };
+      const draft: Workflow = {
+        kind: 'Stateful',
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Added_Scope: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Moved_Step: { type: 'Compose', inputs: 'draft-updated', runAfter: {} },
+              },
+            },
+          },
+        },
+      };
+
+      const makeInputParams = (val: string) => ({
+        parameterGroups: {
+          default: {
+            id: 'default',
+            parameters: [
+              {
+                id: 'inputs',
+                parameterKey: 'inputs.$',
+                parameterName: 'inputs',
+                info: { isDynamic: false },
+                label: 'Inputs',
+                required: true,
+                type: 'any',
+                value: [{ id: 'seg-1', type: ValueSegmentType.LITERAL, value: val }],
+              },
+            ],
+          },
+        },
+      });
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'request',
+          type: 'Request',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Added_Scope',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'scopeDelayedUndoTest',
+          type: 'Scope',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Moved_Step',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeDelayedUndoTest',
+          type: 'Compose',
+        })
+      );
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Added_Scope',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Moved_Step',
+              nodeInputs: makeInputParams('draft-updated'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+      store.dispatch(
+        setCompareBaselineData({
+          beforeInputParameters: { Moved_Step: makeInputParams('baseline') },
+          beforeSettings: {},
+        })
+      );
+
+      // Pause compose manifest resolution during revert's re-merge hydration
+      delayComposeManifest = true;
+      await store.dispatch(revertCompareNode({ nodeId: 'Added_Scope' }) as any);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(resolveDelayedComposeManifest).toBeDefined();
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+      // Same-baseline re-merge preserves previously hydrated beforeInputParameters while re-hydrating
+      expect(store.getState().compare.beforeInputParameters.Moved_Step).toBeDefined();
+
+      // Undo while re-merge's asyncInitialize() is still pending
+      await store.dispatch(onUndoClick() as any);
+
+      expect(store.getState().workflow.operations.Added_Scope).toBeDefined();
+      expect(store.getState().operations.inputParameters.Added_Scope).toBeDefined();
+      expect(store.getState().operations.inputParameters.Moved_Step?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        'draft-updated'
+      );
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+
+      // Now let the stale background hydration finish
+      resolveDelayedComposeManifest?.(composeManifest);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      // Stale hydration must not overwrite restored draft inputs or wipe Added_Scope metadata
+      expect(store.getState().operations.inputParameters.Added_Scope).toBeDefined();
+      expect(store.getState().operations.inputParameters.Moved_Step?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        'draft-updated'
+      );
+      expect(store.getState().compare.beforeInputParameters.Moved_Step).toBeDefined();
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+
+      // Redo also advances activeGraphLoadGeneration so any pending hydration is cancelled
+      const generationBeforeRedo = getActiveGraphLoadGeneration();
+      await store.dispatch(onRedoClick() as any);
+      expect(getActiveGraphLoadGeneration()).not.toBe(generationBeforeRedo);
     });
   });
 });
