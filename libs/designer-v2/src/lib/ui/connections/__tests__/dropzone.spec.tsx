@@ -24,6 +24,9 @@ vi.mock('react-hotkeys-hook', () => ({
     return { current: null };
   },
 }));
+vi.mock('../../../core/state/compare', () => ({
+  useIsNodeOrAncestorRemovedInCompare: () => false,
+}));
 vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useSharedNodeUi: () => state.shared,
   useReadOnly: () => state.readOnly,
