@@ -6,7 +6,6 @@ import { lspServerDirectoryName, lspServerRevisionMarkerName } from './languageS
 import AdmZip from 'adm-zip';
 import { ensureRuntimeDependenciesDir } from './binaries';
 import { readLspAssetsManifest } from './languageServerAssets';
-import { logicAppsLanguageClients } from '../languageServer/languageClientRegistry';
 
 export { lspServerDirectoryName, lspServerRevisionMarkerName };
 const lockedFileErrorCodes = new Set(['EBUSY', 'EPERM']);
@@ -27,7 +26,7 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
 
   if (shouldExtract) {
     try {
-      await logicAppsLanguageClients.stopAll();
+      await ext.languageClientRegistry.stopAll();
     } catch (error) {
       throw new Error(`Error stopping language clients before update: ${error}`);
     }
@@ -53,7 +52,7 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
       throw new Error(`Error extracting LSP server: ${formatLockedFileError(error)}`);
     }
 
-    await logicAppsLanguageClients.restartDesiredClients();
+    await ext.languageClientRegistry.restartDesiredClients();
   }
 }
 

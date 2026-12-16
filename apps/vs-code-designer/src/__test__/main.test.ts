@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   registerFuncHostTaskEvents: vi.fn(),
   setDebugActivationReady: vi.fn(),
   startDesignTimeApi: vi.fn(),
+  createLogicAppsLanguageClientRegistry: vi.fn(),
   reconcileLogicAppsLanguageClients: vi.fn(),
   disposeLogicAppsLanguageClients: vi.fn(),
 }));
@@ -123,9 +124,13 @@ vi.mock('../app/commands/runProjectConsistencyCheck', () => ({
 }));
 
 vi.mock('../app/languageServer/languageClientRegistry', () => ({
-  logicAppsLanguageClients: {
-    dispose: mocks.disposeLogicAppsLanguageClients,
-    reconcile: mocks.reconcileLogicAppsLanguageClients,
+  LogicAppsLanguageClientRegistry: class LogicAppsLanguageClientRegistry {
+    public dispose = mocks.disposeLogicAppsLanguageClients;
+    public reconcile = mocks.reconcileLogicAppsLanguageClients;
+
+    constructor() {
+      mocks.createLogicAppsLanguageClientRegistry();
+    }
   },
 }));
 
@@ -343,6 +348,13 @@ describe('activate design-time startup', () => {
     await flushPromises();
     await Promise.all(backgroundOperations);
 
+    expect(mocks.createLogicAppsLanguageClientRegistry).toHaveBeenCalledOnce();
+    expect(ext.languageClientRegistry).toEqual(
+      expect.objectContaining({
+        dispose: mocks.disposeLogicAppsLanguageClients,
+        reconcile: mocks.reconcileLogicAppsLanguageClients,
+      })
+    );
     expect(registerDataMapperV3).toHaveBeenCalledExactlyOnceWith(context);
     expect(registerCommands).toHaveBeenCalledOnce();
     expect(vscode.debug.registerDebugConfigurationProvider).toHaveBeenCalledWith('logicapp', expect.anything());
@@ -500,6 +512,31 @@ describe('activate design-time startup', () => {
     expect(mocks.startDesignTimeApi).not.toHaveBeenCalled();
     expect(mocks.reconcileLogicAppsLanguageClients).not.toHaveBeenCalled();
     expect(mocks.disposeLogicAppsLanguageClients).toHaveBeenCalledOnce();
+  });
+
+  it('awaits language client registry disposal before disposing telemetry', async () => {
+    let finishDisposal!: () => void;
+    mocks.disposeLogicAppsLanguageClients.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishDisposal = resolve;
+      })
+    );
+    await activate(createExtensionContext());
+    await flushPromises();
+    let deactivationCompleted = false;
+
+    const deactivation = deactivate().then(() => {
+      deactivationCompleted = true;
+    });
+    await flushPromises();
+
+    expect(deactivationCompleted).toBe(false);
+    expect(ext.telemetryReporter.dispose).not.toHaveBeenCalled();
+
+    finishDisposal();
+    await deactivation;
+
+    expect(ext.telemetryReporter.dispose).toHaveBeenCalledOnce();
   });
 
   it('does not reconcile language clients after deactivation during codeful discovery', async () => {

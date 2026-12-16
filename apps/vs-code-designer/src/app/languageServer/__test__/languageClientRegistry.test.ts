@@ -2,7 +2,7 @@ import path from 'path';
 import type { WorkspaceFolder } from 'vscode';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LogicAppsLanguageClient } from '../languageClient';
-import { logicAppsLanguageClients } from '../languageClientRegistry';
+import { LogicAppsLanguageClientRegistry } from '../languageClientRegistry';
 
 const mocks = vi.hoisted(() => ({
   appendLog: vi.fn(),
@@ -47,6 +47,7 @@ vi.mock('../../../localize', () => ({
 }));
 
 describe('Logic Apps language client registry', () => {
+  let logicAppsLanguageClients: LogicAppsLanguageClientRegistry;
   const projectPath = 'D:\\workspace-a\\logic-app';
   const workspaceFolder: WorkspaceFolder = {
     index: 0,
@@ -82,6 +83,7 @@ describe('Logic Apps language client registry', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    logicAppsLanguageClients = new LogicAppsLanguageClientRegistry();
     setWorkspaceFolders([workspaceFolder]);
     mocks.createLogicAppsLanguageClient.mockImplementation(async (_context, projectRoot: string) => createHandle(projectRoot));
   });

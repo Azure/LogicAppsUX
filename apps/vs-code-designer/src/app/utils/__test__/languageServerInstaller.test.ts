@@ -44,15 +44,12 @@ vi.mock('../binaries', () => ({
   ensureRuntimeDependenciesDir: vi.fn(async () => 'D:\\runtime-dependencies'),
 }));
 
-vi.mock('../../languageServer/languageClientRegistry', () => ({
-  logicAppsLanguageClients: {
-    restartDesiredClients: mocks.restartLogicAppsLanguageClients,
-    stopAll: mocks.stopAllLogicAppsLanguageClients,
-  },
-}));
-
 vi.mock('../../../extensionVariables', () => ({
   ext: {
+    languageClientRegistry: {
+      restartDesiredClients: mocks.restartLogicAppsLanguageClients,
+      stopAll: mocks.stopAllLogicAppsLanguageClients,
+    },
     outputChannel: {
       appendLog: vi.fn(),
     },

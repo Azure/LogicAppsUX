@@ -23,7 +23,7 @@ interface PendingLanguageClientNotification {
   resolve: () => void;
 }
 
-class LogicAppsLanguageClientRegistry {
+export class LogicAppsLanguageClientRegistry {
   private readonly clients = new Map<string, LogicAppsLanguageClient>();
   private readonly flushingNotificationQueues = new Set<string>();
   private readonly pendingNotifications = new Map<string, PendingLanguageClientNotification[]>();
@@ -305,5 +305,3 @@ class LogicAppsLanguageClientRegistry {
     }
   }
 }
-
-export const logicAppsLanguageClients = new LogicAppsLanguageClientRegistry();

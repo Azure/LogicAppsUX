@@ -38,7 +38,7 @@ import { createAzureSubscriptionProvider } from './app/utils/services/VSCodeAzur
 import { logExtensionSettings, logSubscriptions } from './app/utils/telemetry';
 import { registerAzureUtilsExtensionVariables } from '@microsoft/vscode-azext-azureutils';
 import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
-import { logicAppsLanguageClients } from './app/languageServer/languageClientRegistry';
+import { LogicAppsLanguageClientRegistry } from './app/languageServer/languageClientRegistry';
 import { runPostExtractStepsFromCache } from './app/utils/cloudToLocalUtils';
 import { hasCodefulSdkReference } from './app/utils/codeful';
 import { logicAppDebugConfigProvider, setDebugActivationReady } from './app/utils/debug';
@@ -84,6 +84,7 @@ interface RuntimeInitializationState {
 let runtimeInitialization: RuntimeInitializationState | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
+  ext.languageClientRegistry = new LogicAppsLanguageClientRegistry();
   await updateLogicAppsContext();
 
   ext.context = context;
@@ -349,7 +350,7 @@ async function refreshWorkspaceLanguageClients(initialization: RuntimeInitializa
     return;
   }
   const codefulProjectPaths = projectPaths.filter((_projectPath, index) => codefulProjectChecks[index]);
-  await logicAppsLanguageClients.reconcile(projectPaths, codefulProjectPaths);
+  await ext.languageClientRegistry.reconcile(projectPaths, codefulProjectPaths);
 }
 
 async function startWorkspaceDesignTimeApis(
@@ -550,7 +551,7 @@ export async function deactivate(): Promise<void> {
   runtimeInitialization = undefined;
   await stopAllDesignTimeApis();
   try {
-    await logicAppsLanguageClients.dispose();
+    await ext.languageClientRegistry.dispose();
   } finally {
     ext.telemetryReporter.dispose();
   }

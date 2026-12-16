@@ -46,15 +46,12 @@ vi.mock('../../../../extensionVariables', () => ({
         update: vi.fn().mockResolvedValue(undefined),
       },
     },
+    languageClientRegistry: {
+      sendNotification: mocks.sendLogicAppsLanguageClientNotification,
+    },
     outputChannel: {
       appendLog: mocks.appendLog,
     },
-  },
-}));
-
-vi.mock('../../../languageServer/languageClientRegistry', () => ({
-  logicAppsLanguageClients: {
-    sendNotification: mocks.sendLogicAppsLanguageClientNotification,
   },
 }));
 
