@@ -15,6 +15,7 @@ interface SerializationOptions {
 
 export interface DropdownEditorProps {
   className?: string;
+  id?: string;
   initialValue: ValueSegment[];
   options: DropdownItem[];
   // Appearance
@@ -25,6 +26,7 @@ export interface DropdownEditorProps {
   // Behavior
   multiSelect?: boolean;
   readonly?: boolean;
+  required?: boolean;
   isCaseSensitive?: boolean;
   flexibleWidth?: boolean; // Allow parent container to control width instead of forcing 100%
   // Event Handlers
@@ -46,6 +48,7 @@ export interface DropdownItem {
 
 export const DropdownEditor = ({
   className,
+  id,
   initialValue,
   options,
   placeholder,
@@ -54,6 +57,7 @@ export const DropdownEditor = ({
   fontSize,
   multiSelect,
   readonly,
+  required,
   isCaseSensitive,
   flexibleWidth = false,
   onChange,
@@ -154,8 +158,10 @@ export const DropdownEditor = ({
   };
 
   const comboboxProps = {
+    id,
     'aria-label': label,
     'aria-disabled': readonly ? true : undefined,
+    'aria-required': required ? true : undefined,
     disabled: readonly,
     placeholder:
       placeholder ??
