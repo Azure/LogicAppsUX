@@ -1,10 +1,10 @@
-import { SettingSectionName } from '..';
+import { SettingSectionName } from '../../../core/state/setting/settingInterface';
 import constants from '../../../common/constants';
 import type { AppDispatch, RootState } from '../../../core';
 import type { Settings } from '../../../core/actions/bjsworkflow/settings';
 import { setValidationError } from '../../../core/state/setting/settingSlice';
 import { isISO8601 } from '../../../core/utils/validation';
-import { getIntl, isTemplateExpression } from '@microsoft/logic-apps-shared';
+import { getIntl, getRecordEntry, isTemplateExpression } from '@microsoft/logic-apps-shared';
 
 export const ValidationErrorKeys = {
   CHUNK_SIZE_INVALID: 'ChunkSizeInvalid',
@@ -102,7 +102,7 @@ export const validateNodeSettings = (
     description: 'error message for running after both trigger and action',
   });
 
-  let validationErrors: ValidationError[] = state.settings.validationErrors[selectedNode] ?? [];
+  let validationErrors: ValidationError[] = state.settings?.validationErrors?.[selectedNode] ?? [];
 
   switch (settingSection) {
     case SettingSectionName.GENERAL: {
@@ -234,4 +234,19 @@ export const validateNodeSettings = (
     }
   }
   dispatch(setValidationError({ nodeId: selectedNode, errors: validationErrors }));
+};
+
+export const revalidateNodeSettings = (nodeId: string, getState: () => RootState, dispatch: AppDispatch): void => {
+  if (!getState().settings) {
+    return;
+  }
+  dispatch(setValidationError({ nodeId, errors: [] }));
+  const settings = getRecordEntry(getState().operations.settings, nodeId);
+  if (!settings) {
+    validateNodeSettings(nodeId, {}, SettingSectionName.RUNAFTER, getState(), dispatch);
+    return;
+  }
+  for (const section of [SettingSectionName.GENERAL, SettingSectionName.RUNAFTER, SettingSectionName.NETWORKING]) {
+    validateNodeSettings(nodeId, settings, section, getState(), dispatch);
+  }
 };

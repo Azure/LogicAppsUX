@@ -12,12 +12,15 @@ import { DesignerCommandBar } from '../DesignerCommandBarV2';
 const mocks = vi.hoisted(() => ({
   serialize: vi.fn(),
   flush: vi.fn(),
+  graphMetadataReady: true,
   designerState: { operations: { inputParameters: {} }, customCode: {}, compare: { isCompareView: false, nodes: {} } } as any,
 }));
 vi.mock('@microsoft/logic-apps-designer-v2', () => ({
   store: { getState: () => mocks.designerState },
   serializeBJSWorkflow: mocks.serialize,
   flushPendingFoundryUpdates: mocks.flush,
+  isActiveGraphMetadataReady: () => mocks.graphMetadataReady,
+  useIsActiveGraphMetadataReady: () => mocks.graphMetadataReady,
   isNodeRemovedInCompare: (compare: any, nodeId: string) =>
     Boolean(compare?.isCompareView && compare?.nodes?.[nodeId]?.status === 'removed'),
   useIsDesignerDirty: () => true,
@@ -87,6 +90,7 @@ const advance = async (ms: number) => {
 describe('Draft discard and autosave ordering', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    mocks.graphMetadataReady = true;
     mocks.designerState = { operations: { inputParameters: {} }, customCode: {}, compare: { isCompareView: false, nodes: {} } };
     mocks.serialize.mockReset().mockResolvedValue({ definition: { triggers: {} } });
     mocks.flush.mockReset().mockResolvedValue(undefined);
@@ -181,6 +185,24 @@ describe('Draft discard and autosave ordering', () => {
       },
     };
 
+    mountCommandBar({ isCompareView: true, isDesignerView: false });
+    expect(screen.getByText('Publish')).toBeEnabled();
+  });
+
+  it('disables Publish and skips autosave while active graph metadata hydration is not ready', async () => {
+    mocks.graphMetadataReady = false;
+    const compareMounted = mountCommandBar({ isCompareView: true, isDesignerView: false });
+    expect(screen.getByText('Publish')).toBeDisabled();
+    compareMounted.unmount();
+
+    const designerMounted = mountCommandBar({ isCompareView: false, isDesignerView: true });
+    expect(screen.getByText('Publish')).toBeDisabled();
+    await advance(10000);
+    expect(designerMounted.save).not.toHaveBeenCalled();
+    expect(mocks.serialize).not.toHaveBeenCalled();
+    designerMounted.unmount();
+
+    mocks.graphMetadataReady = true;
     mountCommandBar({ isCompareView: true, isDesignerView: false });
     expect(screen.getByText('Publish')).toBeEnabled();
   });

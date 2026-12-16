@@ -74,9 +74,9 @@ const reconcileHydrationAfterUndoRedo = (
   requiresMetadataRehydration: boolean
 ): void => {
   const restoredState = getState() as RootState;
-  const hasUninitializedLiveOps = !areLiveOperationsInitialized(restoredState);
+  const hasUninitializedOps = !areLiveOperationsInitialized(restoredState, { includeRemovedCompareNodes: true });
 
-  if (!requiresMetadataRehydration && !hasUninitializedLiveOps) {
+  if (!requiresMetadataRehydration && !hasUninitializedOps) {
     const nextGeneration = advanceGraphLoadGeneration('full');
     markGraphLoadGenerationReady(nextGeneration);
     return;

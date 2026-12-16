@@ -15,10 +15,12 @@ import {
   setCompareState,
   type CompareLabels,
 } from '../state/compare/compareSlice';
-import { initializeConnectionReferences } from '../state/connection/connectionSlice';
+import { initializeConnectionReferences, removeNodeConnectionData } from '../state/connection/connectionSlice';
 import { openCombineVariableModal } from '../state/modal/modalSlice';
 import { initializeNotes } from '../state/notes/notesSlice';
+import { deinitializeNodes, deinitializeOperationInfos } from '../state/operation/operationMetadataSlice';
 import { initializeStaticResultProperties } from '../state/staticresultschema/staticresultsSlice';
+import { deinitializeTokensAndVariables } from '../state/tokens/tokensSlice';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
 import { cloneCompareValue, diffNonWorkflowData, mergeCompareNotes, mergeDeserializedWorkflows } from '../utils/compare';
@@ -31,8 +33,10 @@ import {
   getActiveGraphLoadGeneration,
   hasActivePasteOperations,
   invalidateGraphLoadGeneration,
+  isGraphHydrationIdle,
   isGraphLoadGenerationReady,
   markGraphLoadGenerationReady,
+  subscribeGraphLoadGeneration,
 } from './graphLoadGeneration';
 import type { DeserializedWorkflow } from './BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
@@ -47,7 +51,8 @@ import {
   WORKFLOW_NODE_TYPES,
 } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
-import { batch } from 'react-redux';
+import { useSyncExternalStore } from 'react';
+import { batch, useSelector } from 'react-redux';
 
 interface InitWorkflowPayload {
   deserializedWorkflow: DeserializedWorkflow;
@@ -72,6 +77,12 @@ export const isActiveGraphMetadataReady = (rootState: RootState): boolean => {
   return areLiveOperationsInitialized(rootState);
 };
 
+export const useIsActiveGraphMetadataReady = (): boolean => {
+  const isHydrationIdle = useSyncExternalStore(subscribeGraphLoadGeneration, isGraphHydrationIdle, isGraphHydrationIdle);
+  const liveInitialized = useSelector(areLiveOperationsInitialized);
+  return isHydrationIdle && liveInitialized;
+};
+
 export const initializeGraphState = createAsyncThunk<
   InitWorkflowPayload,
   {
@@ -80,6 +91,9 @@ export const initializeGraphState = createAsyncThunk<
     isMultiVariableEnabled?: boolean;
     compareWorkflow?: Workflow;
     compareLabels?: CompareLabels;
+    preserveExistingNodeIds?: string[];
+    onMetadataReady?: () => void;
+    onHydrationSettled?: () => void;
   },
   { state: RootState }
 >(
@@ -91,13 +105,26 @@ export const initializeGraphState = createAsyncThunk<
       isMultiVariableEnabled?: boolean;
       compareWorkflow?: Workflow;
       compareLabels?: CompareLabels;
+      preserveExistingNodeIds?: string[];
+      onMetadataReady?: () => void;
+      onHydrationSettled?: () => void;
     },
     { getState, dispatch }
   ): Promise<InitWorkflowPayload> => {
-    const { workflowDefinition, runInstance, isMultiVariableEnabled, compareWorkflow, compareLabels } = graphState;
+    const {
+      workflowDefinition,
+      runInstance,
+      isMultiVariableEnabled,
+      compareWorkflow,
+      compareLabels,
+      preserveExistingNodeIds,
+      onMetadataReady,
+      onHydrationSettled,
+    } = graphState;
     const { workflow, designerOptions } = getState() as RootState;
     const spec = workflow.workflowSpec;
-    const loadGeneration = advanceGraphLoadGeneration();
+    const preserveSet = preserveExistingNodeIds && preserveExistingNodeIds.length > 0 ? new Set(preserveExistingNodeIds) : undefined;
+    const loadGeneration = advanceGraphLoadGeneration(preserveSet ? 'partial' : 'full');
     const isStaleLoad = () => loadGeneration !== getActiveGraphLoadGeneration();
 
     if (spec === undefined) {
@@ -233,8 +260,43 @@ export const initializeGraphState = createAsyncThunk<
         dispatch(setCollapsedGraphIds(allGraphIds));
       }
 
+      if (preserveSet) {
+        const currentState = getState();
+        const staleOpInfoIds = Object.keys(currentState.operations.operationInfo).filter((id) => !preserveSet.has(id));
+        const staleNodeIds = Array.from(
+          new Set([
+            ...Object.keys(currentState.operations.inputParameters),
+            ...Object.keys(currentState.operations.outputParameters),
+            ...Object.keys(currentState.operations.dependencies),
+            ...Object.keys(currentState.operations.settings),
+            ...Object.keys(currentState.operations.operationMetadata),
+            ...Object.keys(currentState.operations.actionMetadata),
+            ...Object.keys(currentState.operations.errors),
+          ])
+        ).filter((id) => !preserveSet.has(id));
+        if (staleOpInfoIds.length > 0) {
+          dispatch(deinitializeOperationInfos({ ids: staleOpInfoIds }));
+        }
+        if (staleNodeIds.length > 0) {
+          dispatch(deinitializeNodes(staleNodeIds));
+        }
+        for (const id of Object.keys(currentState.tokens.variables)) {
+          if (!preserveSet.has(id)) {
+            dispatch(deinitializeTokensAndVariables({ id }));
+          }
+        }
+        for (const id of Object.keys(currentState.connections.connectionsMapping)) {
+          if (!preserveSet.has(id)) {
+            dispatch(removeNodeConnectionData({ nodeId: id }));
+          }
+        }
+      }
+
       const { connections, customCode } = getState();
       const customCodeWithData = getCustomCodeFilesWithData(customCode);
+      const dynamicDataNodeIds = preserveSet
+        ? Object.keys(deserializedWorkflow.actionData).filter((id) => !preserveSet.has(id))
+        : undefined;
 
       const asyncInitialize = async () => {
         const guardedDispatch: typeof dispatch = ((action: any) => {
@@ -257,15 +319,18 @@ export const initializeGraphState = createAsyncThunk<
                 mergedParameters,
                 customCodeWithData,
                 workflow.workflowKind,
-                guardedDispatch
+                guardedDispatch,
+                undefined,
+                preserveSet
               ),
-              getConnectionsApiAndMapping(deserializedWorkflow, guardedDispatch),
+              getConnectionsApiAndMapping(deserializedWorkflow, guardedDispatch, preserveSet),
             ]);
             if (isStaleLoad()) {
               LoggerService().endTrace(traceId, { status: Status.Success });
               return;
             }
             markGraphLoadGenerationReady(loadGeneration);
+            onMetadataReady?.();
             if (isCompareMode && prodDeserializedForCompare && baselineCompareNodeIds.size > 0) {
               const baselineConnectionReferences =
                 compareWorkflow?.connectionReferences !== undefined || Object.keys(prodConnectionReferences).length > 0
@@ -285,7 +350,7 @@ export const initializeGraphState = createAsyncThunk<
               }
               guardedDispatch(setCompareBaselineData(baselineData));
             }
-            await initializeDynamicDataInNodes(getState, guardedDispatch);
+            await initializeDynamicDataInNodes(getState, guardedDispatch, dynamicDataNodeIds);
             if (isStaleLoad()) {
               LoggerService().endTrace(traceId, { status: Status.Success });
               return;
@@ -322,6 +387,8 @@ export const initializeGraphState = createAsyncThunk<
             LoggerService().endTrace(traceId, { status: Status.Success });
           } catch (error) {
             LoggerService().endTrace(traceId, { status: Status.Failure, data: error instanceof Error ? error : undefined });
+          } finally {
+            onHydrationSettled?.();
           }
         });
       };

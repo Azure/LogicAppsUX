@@ -48,6 +48,7 @@ export {
 export {
   getActiveGraphLoadGeneration,
   isActiveGraphMetadataReady,
+  useIsActiveGraphMetadataReady,
   invalidateGraphLoadGeneration,
 } from './parsers/ParseReduxAction';
 export {

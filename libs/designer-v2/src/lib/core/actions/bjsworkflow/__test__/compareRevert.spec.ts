@@ -33,7 +33,12 @@ import {
 import { onRedoClick, onUndoClick, storeStateToUndoRedoHistory } from '../undoRedo';
 import { getReactQueryClient } from '../../../ReactQueryProvider';
 import { selectAllConnectionErrors } from '../../../state/operation/operationSelector';
-import { advanceGraphLoadGeneration, markGraphLoadGenerationReady } from '../../../parsers/graphLoadGeneration';
+import {
+  advanceGraphLoadGeneration,
+  beginActivePasteOperation,
+  endActivePasteOperation,
+  markGraphLoadGenerationReady,
+} from '../../../parsers/graphLoadGeneration';
 import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
 import compareReducer, { clearCompareState, setCompareBaselineData, setCompareState } from '../../../state/compare/compareSlice';
 import modalReducer from '../../../state/modal/modalSlice';
@@ -73,12 +78,13 @@ import connectionReducer, {
 } from '../../../state/connection/connectionSlice';
 import notesReducer, { deleteNote, initializeNotes, updateNote } from '../../../state/notes/notesSlice';
 import designerOptionsReducer from '../../../state/designerOptions/designerOptionsSlice';
-import panelReducer from '../../../state/panel/panelSlice';
+import panelReducer, { setSelectedNodeId } from '../../../state/panel/panelSlice';
 import tokensReducer from '../../../state/tokens/tokensSlice';
 import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
 import customCodeReducer from '../../../state/customcode/customcodeSlice';
 import undoRedoReducer, { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
-import settingsReducer from '../../../state/setting/settingSlice';
+import settingsReducer, { setValidationError } from '../../../state/setting/settingSlice';
+import { ValidationErrorKeys, ValidationErrorType } from '../../../../ui/settings/validation/validation';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
 import type { Workflow } from '../../../../common/models/workflow';
@@ -3834,6 +3840,631 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(store.getState().operations.operationInfo.Step_New).toBeDefined();
       expect(store.getState().operations.inputParameters.Step_New).toBeDefined();
       expect(store.getState().connections.connectionsMapping.Step_New).toBe('conn_new');
+    });
+
+    it('preserves already-initialized live node edits during compare re-merge and recomputes diff when edited mid-hydration (Round 10)', async () => {
+      getReactQueryClient().clear();
+      const composeManifest = {
+        properties: {
+          connector: { id: 'connectionProviders/dataOperationNew', properties: { displayName: 'Data Operations' } },
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: { title: 'Inputs', type: 'any' },
+            },
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+
+      const delayedGhostResolvers: Array<(val: any) => void> = [];
+      let delayGhostManifest = false;
+
+      InitOperationManifestService({
+        isSupported: () => true,
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: async (definition: any) => {
+          const type = String(definition?.type ?? '').toLowerCase();
+          if (type === 'request') {
+            return { connectorId: 'connectionProviders/request', operationId: 'requestPreserveMergeTest' };
+          }
+          if (definition?.inputs === 'deleted-ghost-val') {
+            return { connectorId: 'connectionProviders/dataOperationNew', operationId: 'composePreserveMergeGhostTest' };
+          }
+          return { connectorId: 'connectionProviders/dataOperationNew', operationId: 'composePreserveMergeLiveTest' };
+        },
+        getOperationManifest: async (_connectorId: string, operationId: string) => {
+          const normalized = operationId.toLowerCase();
+          if (normalized === 'requestpreservemergetest') {
+            return {
+              properties: {
+                connector: { id: 'connectionProviders/request', properties: { displayName: 'Request' } },
+                inputs: { type: 'object', properties: {} },
+                outputs: { type: 'object', properties: {} },
+              },
+            } as any;
+          }
+          if (normalized === 'composepreservemergeghosttest' && delayGhostManifest) {
+            return new Promise((resolve) => {
+              delayedGhostResolvers.push(resolve);
+            }) as any;
+          }
+          return composeManifest as any;
+        },
+        getOperation: async () => ({ properties: {} }) as any,
+      } as any);
+
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Deleted_Step: { type: 'Compose', inputs: 'deleted-ghost-val', runAfter: {} },
+            Live_Step: { type: 'Compose', inputs: 'initial-live-val', runAfter: { Deleted_Step: ['Succeeded'] } },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const makeInputParams = (val: string) => ({
+        parameterGroups: {
+          default: {
+            id: 'default',
+            parameters: [
+              {
+                id: 'inputs',
+                parameterKey: 'inputs.$',
+                parameterName: 'inputs',
+                info: { isDynamic: false },
+                label: 'Inputs',
+                required: false,
+                type: 'any',
+                value: [{ id: 'seg-live', type: ValueSegmentType.LITERAL, value: val }],
+              },
+            ],
+          },
+        },
+      });
+
+      const store = buildTestStore(prod, prod, { withHistoryGuard: true });
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestPreserveMergeTest',
+          type: 'Request',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Deleted_Step',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composePreserveMergeGhostTest',
+          type: 'Compose',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Live_Step',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composePreserveMergeLiveTest',
+          type: 'Compose',
+        })
+      );
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Deleted_Step',
+              nodeInputs: makeInputParams('deleted-ghost-val'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Live_Step',
+              nodeInputs: makeInputParams('initial-live-val'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+
+      // Delete baseline node to trigger compare re-merge with delayed ghost hydration
+      await store.dispatch(deleteOperation({ nodeId: 'Deleted_Step', isTrigger: false }) as any);
+      delayGhostManifest = true;
+      await store.dispatch(recomputeCompareDiff() as any);
+
+      await vi.waitFor(() => {
+        expect(delayedGhostResolvers.length).toBeGreaterThanOrEqual(1);
+      });
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+
+      // Edit already-initialized Live_Step while re-merge hydration of Deleted_Step is still in flight
+      store.dispatch(
+        updateNodeParameters({
+          nodeId: 'Live_Step',
+          parameters: [
+            {
+              groupId: 'default',
+              parameterId: 'inputs',
+              propertiesToUpdate: {
+                value: [{ id: 'seg-live', type: ValueSegmentType.LITERAL, value: 'mid-hydration-edit' }],
+              },
+            },
+          ],
+        })
+      );
+
+      // Finish ghost hydration
+      delayGhostManifest = false;
+      delayedGhostResolvers.splice(0).forEach((resolve) => resolve(composeManifest));
+
+      await vi.waitFor(() => {
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+      });
+      await vi.waitFor(() => {
+        expect(store.getState().compare.nodes.Live_Step?.status).toBe('modified');
+      });
+
+      // Mid-hydration edit on Live_Step must survive re-merge intact and Deleted_Step must be a removed ghost
+      expect(store.getState().operations.inputParameters.Live_Step?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        'mid-hydration-edit'
+      );
+      expect(store.getState().compare.nodes.Deleted_Step?.status).toBe('removed');
+    });
+
+    it('rebuilds graph structure when reverting a modified node whose baseline differs structurally (Scope <-> Compose) and supports Undo (Round 10)', async () => {
+      getReactQueryClient().clear();
+      const composeManifest = {
+        properties: {
+          connector: { id: 'connectionProviders/dataOperationNew', properties: { displayName: 'Data Operations' } },
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: { title: 'Inputs', type: 'any' },
+            },
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+      const scopeManifest = {
+        properties: {
+          connector: { id: 'connectionProviders/control', properties: { displayName: 'Control' } },
+          allowChildOperations: true,
+          childOperationsLocation: ['actions'],
+          inputs: { type: 'object', properties: {} },
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+
+      InitOperationManifestService({
+        isSupported: () => true,
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: async (definition: any) => {
+          const type = String(definition?.type ?? '').toLowerCase();
+          if (type === 'request') {
+            return { connectorId: 'connectionProviders/request', operationId: 'requestStructuralRevertTest' };
+          }
+          if (type === 'scope') {
+            return { connectorId: 'connectionProviders/control', operationId: 'scopeStructuralRevertTest' };
+          }
+          return { connectorId: 'connectionProviders/dataOperationNew', operationId: 'composeStructuralRevertTest' };
+        },
+        getOperationManifest: async (_connectorId: string, operationId: string) => {
+          const normalized = operationId.toLowerCase();
+          if (normalized === 'requeststructuralreverttest') {
+            return {
+              properties: {
+                connector: { id: 'connectionProviders/request', properties: { displayName: 'Request' } },
+                inputs: { type: 'object', properties: {} },
+                outputs: { type: 'object', properties: {} },
+              },
+            } as any;
+          }
+          if (normalized === 'scopestructuralreverttest') {
+            return scopeManifest as any;
+          }
+          return composeManifest as any;
+        },
+        getOperation: async () => ({ properties: {} }) as any,
+      } as any);
+
+      // 1. Draft replaced baseline Compose with Scope containing draft child Inner_Draft
+      const prodLeaf: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_X: { type: 'Compose', inputs: 'baseline-leaf', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draftScope: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_X: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Inner_Draft: { type: 'Compose', inputs: 'child-val', runAfter: {} },
+              },
+            },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const makeComposeParams = (val: string) => ({
+        parameterGroups: {
+          default: {
+            id: 'default',
+            parameters: [
+              {
+                id: 'inputs',
+                parameterKey: 'inputs.$',
+                parameterName: 'inputs',
+                info: { isDynamic: false },
+                label: 'Inputs',
+                required: false,
+                type: 'any',
+                value: [{ id: `seg-${val}`, type: ValueSegmentType.LITERAL, value: val }],
+              },
+            ],
+          },
+        },
+      });
+      const emptyNodeParams = { parameterGroups: { default: { id: 'default', parameters: [] } } };
+
+      const store1 = buildTestStore(draftScope, prodLeaf, { withHistoryGuard: true });
+      store1.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestStructuralRevertTest',
+          type: 'Request',
+        })
+      );
+      store1.dispatch(
+        initializeOperationInfo({
+          id: 'Step_X',
+          connectorId: 'connectionProviders/control',
+          operationId: 'scopeStructuralRevertTest',
+          type: 'Scope',
+        })
+      );
+      store1.dispatch(
+        initializeOperationInfo({
+          id: 'Inner_Draft',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeStructuralRevertTest',
+          type: 'Compose',
+        })
+      );
+      store1.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: emptyNodeParams,
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_X',
+              nodeInputs: emptyNodeParams,
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Inner_Draft',
+              nodeInputs: makeComposeParams('child-val'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+      store1.dispatch(setSelectedNodeId('Inner_Draft'));
+      store1.dispatch(
+        setValidationError({
+          nodeId: 'Inner_Draft',
+          errors: [{ key: ValidationErrorKeys.RETRY_COUNT_INVALID, errorType: ValidationErrorType.ERROR, message: 'bad retry' }],
+        })
+      );
+
+      const revertResult1 = await store1.dispatch(revertCompareNode({ nodeId: 'Step_X' }) as any);
+      expect(revertResult1.error).toBeUndefined();
+
+      expect(store1.getState().undoRedo.activeHistoryTransactions).toBe(0);
+      expect(store1.getState().workflow.operations.Step_X?.type).toBe('Compose');
+      expect(store1.getState().workflow.operations.Inner_Draft).toBeUndefined();
+      expect(store1.getState().workflow.graph?.children?.find((c) => c.id === 'Step_X')?.type).toBe('OPERATION_NODE');
+      expect(store1.getState().settings.validationErrors.Inner_Draft).toBeUndefined();
+      expect(store1.getState().panel.operationContent.selectedNodeId).toBeUndefined();
+      expect(store1.getState().compare.nodes.Step_X?.status).toBe('unchanged');
+
+      // Undo restores the Scope and its draft child
+      await store1.dispatch(onUndoClick() as any);
+      expect(store1.getState().workflow.operations.Step_X?.type).toBe('Scope');
+      expect(store1.getState().workflow.operations.Inner_Draft).toBeDefined();
+      expect(store1.getState().workflow.graph?.children?.find((c) => c.id === 'Step_X')?.type).toBe('GRAPH_NODE');
+
+      // 2. Draft replaced baseline Scope (with child Inner_Prod) with Compose
+      const prodScope: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_X: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Inner_Prod: { type: 'Compose', inputs: 'prod-child', runAfter: {} },
+              },
+            },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draftLeaf: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_X: { type: 'Compose', inputs: 'draft-leaf', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const store2 = buildTestStore(draftLeaf, prodScope, { withHistoryGuard: true });
+      store2.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestStructuralRevertTest',
+          type: 'Request',
+        })
+      );
+      store2.dispatch(
+        initializeOperationInfo({
+          id: 'Step_X',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeStructuralRevertTest',
+          type: 'Compose',
+        })
+      );
+      store2.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: emptyNodeParams,
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_X',
+              nodeInputs: makeComposeParams('draft-leaf'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+      const revertResult2 = await store2.dispatch(revertCompareNode({ nodeId: 'Step_X' }) as any);
+      expect(revertResult2.error).toBeUndefined();
+
+      expect(store2.getState().undoRedo.activeHistoryTransactions).toBe(0);
+      expect(store2.getState().workflow.operations.Step_X?.type).toBe('Scope');
+      expect(store2.getState().workflow.graph?.children?.find((c) => c.id === 'Step_X')?.type).toBe('GRAPH_NODE');
+      expect(store2.getState().compare.nodes.Step_X?.status).toBe('unchanged');
+      // Baseline child remains a Removed ghost inside the rebuilt Scope rather than being silently resurrected into the draft
+      expect(store2.getState().compare.nodes.Inner_Prod?.status).toBe('removed');
+    });
+
+    it('blocks compare revert thunks while an async paste operation is in flight (Round 10)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'baseline', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: ['Succeeded'] } },
+          },
+        },
+        parameters: { Param1: { type: 'String', value: 'v1' } },
+        notes: { note1: { content: 'baseline note', color: '#fff', metadata: { position: { x: 0, y: 0 }, width: 100, height: 100 } } },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'edited', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: {} },
+          },
+        },
+        parameters: { Param1: { type: 'String', value: 'v2' } },
+        notes: { note1: { content: 'edited note', color: '#fff', metadata: { position: { x: 0, y: 0 }, width: 100, height: 100 } } },
+      };
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      beginActivePasteOperation();
+      try {
+        await store.dispatch(revertCompareNode({ nodeId: 'Step_A' }) as any);
+        await store.dispatch(revertCompareRunAfter({ nodeId: 'Step_B' }) as any);
+        await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'Param1' }) as any);
+        await store.dispatch(revertCompareNote({ noteId: 'note1' }) as any);
+
+        expect((store.getState().workflow.operations.Step_A as any)?.inputs).toBe('edited');
+        expect((store.getState().workflow.operations.Step_B as any)?.runAfter).toEqual({});
+        expect(store.getState().workflowParameters.definitions.Param1?.value).toBe('v2');
+        expect(store.getState().notes.notes.note1?.content).toBe('edited note');
+        expect(store.getState().undoRedo.past).toHaveLength(0);
+      } finally {
+        endActivePasteOperation();
+      }
+    });
+
+    it('syncs actionMetadata and revalidates settings validation errors on node and runAfter revert (Round 10)', async () => {
+      getReactQueryClient().clear();
+      const composeManifest = {
+        properties: {
+          connector: { id: 'connectionProviders/dataOperationNew', properties: { displayName: 'Data Operations' } },
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: { title: 'Inputs', type: 'any' },
+            },
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+
+      InitOperationManifestService({
+        isSupported: () => true,
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: async () => ({
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeMetadataValidationTest',
+        }),
+        getOperationManifest: async () => composeManifest as any,
+        getOperation: async () => ({ properties: {} }) as any,
+      } as any);
+
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: ['Succeeded'] } },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v2', metadata: { apiDefinitionUrl: 'https://stale.example' }, runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { manual: ['Succeeded'], Step_A: ['Succeeded'] } },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'Step_A',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+              actionMetadata: { apiDefinitionUrl: 'https://stale.example' },
+            },
+          ],
+          clearExisting: false,
+        })
+      );
+      store.dispatch(
+        setValidationError({
+          nodeId: 'Step_A',
+          errors: [{ key: ValidationErrorKeys.RETRY_COUNT_INVALID, errorType: ValidationErrorType.ERROR, message: 'Invalid retry' }],
+        })
+      );
+      store.dispatch(
+        setValidationError({
+          nodeId: 'Step_B',
+          errors: [
+            {
+              key: ValidationErrorKeys.CANNOT_RUN_AFTER_TRIGGER_AND_ACTION,
+              errorType: ValidationErrorType.ERROR,
+              message: 'Cannot run after both trigger and action',
+            },
+          ],
+        })
+      );
+
+      // Revert Step_A -> clears stale actionMetadata in both slices and clears stale validation errors
+      await store.dispatch(revertCompareNode({ nodeId: 'Step_A' }) as any);
+      expect(store.getState().operations.actionMetadata.Step_A).toBeUndefined();
+      expect(store.getState().workflow.nodesMetadata.Step_A?.actionMetadata).toBeUndefined();
+      expect(store.getState().settings.validationErrors.Step_A).toBeUndefined();
+
+      // Revert Step_B runAfter -> clears stale run-after validation error
+      await store.dispatch(revertCompareRunAfter({ nodeId: 'Step_B' }) as any);
+      expect((store.getState().workflow.operations.Step_B as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Step_A: ['Succeeded'],
+      });
+      expect(store.getState().settings.validationErrors.Step_B).toBeUndefined();
+    });
+
+    it('treats uninitialized UNTIL_DO and MCP_CLIENT live operations as not ready in areLiveOperationsInitialized (Round 10)', () => {
+      const makeState = (subgraphType: string, initialized: boolean) =>
+        ({
+          workflow: {
+            operations: { Target_Op: { type: 'Compose' } },
+            nodesMetadata: { Target_Op: { graphId: 'root', subgraphType } },
+          },
+          operations: {
+            operationInfo: initialized ? { Target_Op: { connectorId: 'c', operationId: 'o', type: 'Compose' } } : {},
+            inputParameters: initialized ? { Target_Op: { parameterGroups: {} } } : {},
+            errors: {},
+          },
+          compare: { isCompareView: false, nodes: {} },
+        }) as any;
+
+      expect(areLiveOperationsInitialized(makeState(SUBGRAPH_TYPES.UNTIL_DO, false))).toBe(false);
+      expect(areLiveOperationsInitialized(makeState(SUBGRAPH_TYPES.UNTIL_DO, true))).toBe(true);
+      expect(areLiveOperationsInitialized(makeState(SUBGRAPH_TYPES.MCP_CLIENT, false))).toBe(false);
+      expect(areLiveOperationsInitialized(makeState(SUBGRAPH_TYPES.MCP_CLIENT, true))).toBe(true);
+      // Pure structural subgraphs (e.g. CONDITIONAL_FALSE) are still skipped
+      expect(areLiveOperationsInitialized(makeState(SUBGRAPH_TYPES.CONDITIONAL_FALSE, false))).toBe(true);
     });
   });
 });

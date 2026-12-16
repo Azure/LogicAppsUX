@@ -1,6 +1,9 @@
+import constants from '../../../../common/constants';
 import type { Workflow, WorkflowParameter } from '../../../../common/models/workflow';
+import { revalidateNodeSettings } from '../../../../ui/settings/validation/validation';
+import { hasActivePasteOperations } from '../../../parsers/graphLoadGeneration';
 import type { WorkflowNode } from '../../../parsers/models/workflowNode';
-import { getActiveGraphLoadGeneration } from '../../../parsers/ParseReduxAction';
+import { getActiveGraphLoadGeneration, initializeGraphState } from '../../../parsers/ParseReduxAction';
 import {
   bumpCompareRevertVersion,
   restoreCompareRemovedConnectionReference,
@@ -10,6 +13,8 @@ import {
 } from '../../../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../../../state/connection/connectionSlice';
 import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
+import { clearPanel } from '../../../state/panel/panelSlice';
+import { setValidationError } from '../../../state/setting/settingSlice';
 import { updateStaticResultProperties } from '../../../state/staticresultschema/staticresultsSlice';
 import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import { isA2AWorkflow } from '../../../state/workflow/helper';
@@ -21,16 +26,16 @@ import {
   setIsWorkflowDirty,
 } from '../../../state/workflow/workflowSlice';
 import { replaceParameter, type WorkflowParameterDefinition } from '../../../state/workflowparameters/workflowparametersSlice';
-import type { RootState } from '../../../store';
+import type { AppDispatch, RootState } from '../../../store';
 import { getRemovedCompareNodeIds, isNodeRemovedInCompare, isRevertibleCompareNode, SCOPE_CHILD_KEYS } from '../../../utils/compare';
 import { getAllParentsForNode, isTriggerNode } from '../../../utils/graph';
 import { withHistoryTransaction } from '../../../utils/middleware';
 import { deleteGraphNode, deleteOperation, deleteWorkflowParameter, replaceTriggerOperation } from '../delete';
 import { updateAllUpstreamNodes } from '../initialize';
-import { serializeOperation } from '../serializer';
+import { serializeOperation, serializeWorkflow as serializeBJSWorkflow } from '../serializer';
 import { storeStateToUndoRedoHistory } from '../undoRedo';
 import { updateNodeFromCodeView } from '../updateNodeFromCodeView';
-import { getBaselineConnectionReferences, recomputeCompareDiff } from './recomputeDiff';
+import { extractLiveDraftNonWorkflowData, getBaselineConnectionReferences, recomputeCompareDiff } from './recomputeDiff';
 import {
   filterAcyclicRunAfter,
   findOperationInDefinition,
@@ -41,6 +46,7 @@ import {
 import { applyTriggerKindTransition, checkTriggerKindCompatibility } from './triggerKindTransition';
 import {
   clone,
+  equals,
   getRecordEntry,
   guid,
   removeIdTag,
@@ -50,16 +56,47 @@ import {
 } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
+const STRUCTURAL_SCOPE_TYPES = new Set(['scope', 'foreach', 'until', 'if', 'switch', 'agent']);
+
+const isStructuralContainerOperation = (operation: LogicAppsV2.ActionDefinition | LogicAppsV2.TriggerDefinition | undefined): boolean =>
+  Boolean(operation?.type && STRUCTURAL_SCOPE_TYPES.has(operation.type.toLowerCase()));
+
+const clearScopeChildrenForStructuralRevert = (operation: Record<string, any>): void => {
+  if (operation.actions && typeof operation.actions === 'object') {
+    operation.actions = {};
+  }
+  if (operation.else && typeof operation.else === 'object' && 'actions' in operation.else) {
+    operation.else = { ...operation.else, actions: {} };
+  }
+  if (operation.cases && typeof operation.cases === 'object') {
+    const emptyCases: Record<string, any> = {};
+    for (const [caseKey, caseDef] of Object.entries(operation.cases)) {
+      emptyCases[caseKey] = caseDef && typeof caseDef === 'object' ? { ...caseDef, actions: {} } : caseDef;
+    }
+    operation.cases = emptyCases;
+  }
+  if (operation.default && typeof operation.default === 'object' && 'actions' in operation.default) {
+    operation.default = { ...operation.default, actions: {} };
+  }
+  if (operation.tools && typeof operation.tools === 'object') {
+    operation.tools = {};
+  }
+};
+
 const createRevertStalenessCheck = (getState: () => unknown, baselineWorkflow: Workflow | undefined) => {
-  const loadGeneration = getActiveGraphLoadGeneration();
-  return () => {
+  let expectedLoadGeneration = getActiveGraphLoadGeneration();
+  const isStale = () => {
     const current = getState() as RootState;
     return (
-      getActiveGraphLoadGeneration() !== loadGeneration ||
+      getActiveGraphLoadGeneration() !== expectedLoadGeneration ||
       !current.compare?.isCompareView ||
       (baselineWorkflow !== undefined && current.compare.baselineWorkflow !== baselineWorkflow)
     );
   };
+  isStale.setExpectedLoadGeneration = (nextGeneration: number) => {
+    expectedLoadGeneration = nextGeneration;
+  };
+  return isStale;
 };
 
 const rewireBaselineSuccessors = (
@@ -245,6 +282,7 @@ export const revertCompareNode = createAsyncThunk(
       !compare.baselineWorkflow ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
+      hasActivePasteOperations() ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;
@@ -262,7 +300,7 @@ export const revertCompareNode = createAsyncThunk(
 
     const baselineWorkflow = compare.baselineWorkflow;
     const isStale = createRevertStalenessCheck(getState, baselineWorkflow);
-    const txDispatch = ((action: unknown) => dispatch(withHistoryTransaction(action, requestId) as any)) as typeof dispatch;
+    const txDispatch = ((action: unknown) => dispatch(withHistoryTransaction(action, requestId) as any)) as AppDispatch;
 
     if (nodeCompare.status === 'added') {
       let mutated = false;
@@ -310,6 +348,14 @@ export const revertCompareNode = createAsyncThunk(
         return;
       }
       const wasA2A = isA2AWorkflow(rootState.workflow);
+      const currentOp = getRecordEntry(rootState.workflow.operations, nodeId);
+      const currentIsContainer = isStructuralContainerOperation(currentOp);
+      const baselineIsContainer = isStructuralContainerOperation(found.operation);
+      const isStructuralChange =
+        !isTriggerRevert &&
+        (currentIsContainer !== baselineIsContainer ||
+          (currentIsContainer && baselineIsContainer && !equals(currentOp?.type, found.operation?.type)));
+      let didStructuralReload = false;
 
       txDispatch(beginHistoryTransaction());
       try {
@@ -320,9 +366,10 @@ export const revertCompareNode = createAsyncThunk(
 
         const baselineOp = clone(found.operation) as any;
 
-        // For scopes/composite actions, preserve live draft child operations while reverting
-        // the scope's own properties (expression, foreach, limit, settings, description, runAfter).
-        const hasScopeChildren = SCOPE_CHILD_KEYS.some((key) => key in baselineOp);
+        // For non-structural scope reverts (same container type), preserve live draft child
+        // operations while reverting the scope's own properties (expression, foreach, limit,
+        // settings, description, runAfter).
+        const hasScopeChildren = !isStructuralChange && SCOPE_CHILD_KEYS.some((key) => key in baselineOp);
         if (hasScopeChildren) {
           const currentSerialized = (await serializeOperation(rootState, nodeId, {
             skipValidation: true,
@@ -385,39 +432,146 @@ export const revertCompareNode = createAsyncThunk(
         ensureBaselineConnectionRef(latestState, baselineWorkflow, baselineOp, txDispatch);
         ensureBaselineStaticResult(latestState, baselineWorkflow, baselineOp, txDispatch);
 
-        await txDispatch(updateNodeFromCodeView({ nodeId, serializedOperation: baselineOp }));
-        if (isStale()) {
-          return;
-        }
+        if (isStructuralChange) {
+          clearScopeChildrenForStructuralRevert(baselineOp);
+          if (didReparent && !found.isTrigger) {
+            const postMoveState = getState() as RootState;
+            const stillRemovedNodeIds = getRemovedCompareNodeIds(postMoveState.compare);
+            const liveSiblingIds = getLiveSiblingIdsInContainer(postMoveState, nodeId, stillRemovedNodeIds);
+            rewireBaselineSuccessors(
+              cleanId,
+              resolvedRunAfter ?? {},
+              found.siblingActions,
+              liveSiblingIds,
+              stillRemovedNodeIds,
+              getState,
+              txDispatch
+            );
+          }
 
-        if (didReparent && !found.isTrigger) {
-          const postMoveState = getState() as RootState;
-          const stillRemovedNodeIds = getRemovedCompareNodeIds(postMoveState.compare);
-          const liveSiblingIds = getLiveSiblingIdsInContainer(postMoveState, nodeId, stillRemovedNodeIds);
-          rewireBaselineSuccessors(
-            cleanId,
-            resolvedRunAfter ?? {},
-            found.siblingActions,
-            liveSiblingIds,
-            stillRemovedNodeIds,
-            getState,
-            txDispatch
-          );
-          updateAllUpstreamNodes(getState() as RootState, txDispatch);
-        }
-
-        if (isTriggerRevert) {
-          await applyTriggerKindTransition(wasA2A, nodeId, found.operation, () => getState() as RootState, txDispatch);
+          const preRebuildState = getState() as RootState;
+          const serializedDraft = await serializeBJSWorkflow(preRebuildState, {
+            skipValidation: true,
+            ignoreNonCriticalErrors: true,
+          });
           if (isStale()) {
             return;
           }
+
+          const serializedNodeName = getRecordEntry(preRebuildState.workflow.idReplacements, nodeId) ?? cleanId;
+          const draftTarget = findOperationInDefinition(serializedDraft.definition, serializedNodeName);
+          if (!draftTarget || draftTarget.isTrigger || !draftTarget.siblingActions) {
+            return;
+          }
+          if (serializedNodeName !== cleanId) {
+            delete draftTarget.siblingActions[serializedNodeName];
+            for (const sibling of Object.values(draftTarget.siblingActions)) {
+              if (sibling?.runAfter && serializedNodeName in sibling.runAfter) {
+                sibling.runAfter[cleanId] = sibling.runAfter[serializedNodeName];
+                delete sibling.runAfter[serializedNodeName];
+              }
+            }
+          }
+          draftTarget.siblingActions[cleanId] = baselineOp;
+
+          const currentWorkflowNode = getWorkflowNodeFromGraphState(preRebuildState.workflow, nodeId);
+          const removedSubtreeIds = currentWorkflowNode ? collectSubtreeNodeIds(currentWorkflowNode) : [nodeId];
+          const removedSubtreeSet = new Set(removedSubtreeIds);
+          for (const removedId of removedSubtreeIds) {
+            txDispatch(setValidationError({ nodeId: removedId, errors: [] }));
+          }
+          const selectedNodeId = preRebuildState.panel.operationContent.selectedNodeId;
+          if (selectedNodeId && selectedNodeId !== cleanId && removedSubtreeSet.has(selectedNodeId)) {
+            txDispatch(clearPanel());
+          }
+
+          const { draftNotes, draftParameters, draftConnectionReferences } = extractLiveDraftNonWorkflowData(preRebuildState);
+          const rebuiltDraftWorkflow: Workflow = {
+            ...serializedDraft,
+            notes: draftNotes,
+            parameters: draftParameters,
+            connectionReferences: draftConnectionReferences,
+          };
+
+          const renamedIds = new Set<string>();
+          for (const [storeId, newName] of Object.entries(preRebuildState.workflow.idReplacements ?? {})) {
+            if (newName && storeId !== newName) {
+              renamedIds.add(storeId);
+              renamedIds.add(newName);
+            }
+          }
+          const preserveExistingNodeIds = Object.keys(preRebuildState.workflow.operations).filter(
+            (id) =>
+              id !== constants.NODE.TYPE.PLACEHOLDER_TRIGGER &&
+              !removedSubtreeSet.has(id) &&
+              !renamedIds.has(id) &&
+              !isNodeRemovedInCompare(preRebuildState.compare, id) &&
+              Boolean(getRecordEntry(preRebuildState.operations.operationInfo, id)) &&
+              Boolean(getRecordEntry(preRebuildState.operations.inputParameters, id))
+          );
+
+          let resolveHydrationSettled: (() => void) | undefined;
+          const hydrationSettledPromise = new Promise<void>((resolve) => {
+            resolveHydrationSettled = resolve;
+          });
+          const beforeReloadGen = getActiveGraphLoadGeneration();
+          isStale.setExpectedLoadGeneration(beforeReloadGen + 1);
+          const reloadResult = await txDispatch(
+            initializeGraphState({
+              workflowDefinition: rebuiltDraftWorkflow,
+              runInstance: null,
+              compareWorkflow: baselineWorkflow,
+              compareLabels: preRebuildState.compare.labels,
+              preserveExistingNodeIds,
+              onHydrationSettled: () => resolveHydrationSettled?.(),
+            })
+          );
+          if (initializeGraphState.fulfilled.match(reloadResult)) {
+            await hydrationSettledPromise;
+          }
+          if (isStale()) {
+            return;
+          }
+          revalidateNodeSettings(cleanId, getState as () => RootState, txDispatch as AppDispatch);
+          txDispatch(setIsWorkflowDirty(true));
+          didStructuralReload = true;
+        } else {
+          await txDispatch(updateNodeFromCodeView({ nodeId, serializedOperation: baselineOp }));
+          if (isStale()) {
+            return;
+          }
+
+          if (didReparent && !found.isTrigger) {
+            const postMoveState = getState() as RootState;
+            const stillRemovedNodeIds = getRemovedCompareNodeIds(postMoveState.compare);
+            const liveSiblingIds = getLiveSiblingIdsInContainer(postMoveState, nodeId, stillRemovedNodeIds);
+            rewireBaselineSuccessors(
+              cleanId,
+              resolvedRunAfter ?? {},
+              found.siblingActions,
+              liveSiblingIds,
+              stillRemovedNodeIds,
+              getState,
+              txDispatch
+            );
+            updateAllUpstreamNodes(getState() as RootState, txDispatch);
+          }
+
+          if (isTriggerRevert) {
+            await applyTriggerKindTransition(wasA2A, nodeId, found.operation, () => getState() as RootState, txDispatch);
+            if (isStale()) {
+              return;
+            }
+          }
+          txDispatch(setIsWorkflowDirty(true));
         }
-        txDispatch(setIsWorkflowDirty(true));
       } finally {
         txDispatch(endHistoryTransaction());
       }
       if (!isStale()) {
-        await dispatch(recomputeCompareDiff());
+        if (!didStructuralReload) {
+          await dispatch(recomputeCompareDiff());
+        }
         const postRecomputeState = getState() as RootState;
         if (postRecomputeState.compare?.isCompareView && postRecomputeState.compare.baselineWorkflow === baselineWorkflow) {
           dispatch(bumpCompareRevertVersion());
@@ -518,6 +672,7 @@ export const revertCompareRunAfter = createAsyncThunk(
       !compare.baselineWorkflow ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
+      hasActivePasteOperations() ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;
@@ -561,6 +716,7 @@ export const revertCompareRunAfter = createAsyncThunk(
           },
         })
       );
+      revalidateNodeSettings(nodeId, getState as () => RootState, txDispatch as AppDispatch);
       updateAllUpstreamNodes(getState() as RootState, txDispatch);
       txDispatch(setIsWorkflowDirty(true));
     } finally {
@@ -601,6 +757,7 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
       !compare?.isCompareView ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
+      hasActivePasteOperations() ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;
@@ -703,6 +860,7 @@ export const revertCompareNote = createAsyncThunk(
       !compare.baselineWorkflow ||
       designerOptions.readOnly ||
       designerOptions.isMonitoringView ||
+      hasActivePasteOperations() ||
       (undoRedo.activeHistoryTransactions ?? 0) > 0
     ) {
       return;

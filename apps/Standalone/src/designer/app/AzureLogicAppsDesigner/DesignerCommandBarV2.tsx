@@ -21,9 +21,11 @@ import { isNullOrEmpty, ChatbotService, useThrottledEffect } from '@microsoft/lo
 import type { AppDispatch, CustomCodeFileNameMapping, RootState, Workflow } from '@microsoft/logic-apps-designer-v2';
 import {
   store as DesignerStore,
+  isActiveGraphMetadataReady,
   isNodeRemovedInCompare,
   serializeBJSWorkflow,
   updateCallbackUrl,
+  useIsActiveGraphMetadataReady,
   useIsDesignerDirty,
   useAllSettingsValidationErrors,
   useWorkflowParameterValidationErrors,
@@ -166,6 +168,7 @@ export const DesignerCommandBar = ({
   const designerIsDirty = useIsDesignerDirty();
   const isWorkflowEmpty = useIsWorkflowEmpty();
   const isInitialized = useNodesAndDynamicDataInitialized();
+  const isGraphMetadataReady = useIsActiveGraphMetadataReady();
 
   const dispatch = useDispatch<AppDispatch>();
   const isCopilotReady = useNodesInitialized();
@@ -174,9 +177,12 @@ export const DesignerCommandBar = ({
     if (discardingRef.current) {
       return;
     }
+    const designerState = DesignerStore.getState();
+    if (!isActiveGraphMetadataReady(designerState)) {
+      return;
+    }
     try {
       setAutoSaving(autoSave ?? false);
-      const designerState = DesignerStore.getState();
       const serializedWorkflow = await serializeBJSWorkflow(designerState, {
         skipValidation: false,
         ignoreNonCriticalErrors: true,
@@ -258,13 +264,23 @@ export const DesignerCommandBar = ({
   // Auto-save every 5 seconds if needed
   useThrottledEffect(
     () => {
-      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView || isCompareView) {
+      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView || isCompareView || !isGraphMetadataReady) {
         return;
       }
       setNeedsSaved(false);
       saveWorkflowMutate(true);
     },
-    [isDraftMode, isSaving, isMonitoringView, isCompareView, needsSaved, saveWorkflowMutate, isCodeView, isDiscarding],
+    [
+      isDraftMode,
+      isSaving,
+      isMonitoringView,
+      isCompareView,
+      isGraphMetadataReady,
+      needsSaved,
+      saveWorkflowMutate,
+      isCodeView,
+      isDiscarding,
+    ],
     5000
   );
 
@@ -322,7 +338,8 @@ export const DesignerCommandBar = ({
     haveSettingsErrors ||
     !designerIsDirty ||
     isMonitoringView ||
-    isWorkflowEmpty;
+    isWorkflowEmpty ||
+    ((isDesignerView || isCompareView) && !isGraphMetadataReady);
 
   const isUndoDisabled = !useCanUndo();
   const isRedoDisabled = !useCanRedo();

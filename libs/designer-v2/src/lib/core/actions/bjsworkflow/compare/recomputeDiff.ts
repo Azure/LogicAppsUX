@@ -1,3 +1,4 @@
+import constants from '../../../../common/constants';
 import type { Workflow } from '../../../../common/models/workflow';
 import type { DeserializedWorkflow } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
@@ -51,7 +52,7 @@ const getCachedDeserializedBaseline = (definition: LogicAppsV2.WorkflowDefinitio
 
 let latestRecomputeSeq = 0;
 
-const extractLiveDraftNonWorkflowData = (rootState: RootState) => {
+export const extractLiveDraftNonWorkflowData = (rootState: RootState) => {
   const compare = rootState.compare;
   const liveMappedConnKeys = new Set<string>();
   for (const [nodeId, mapping] of Object.entries(rootState.connections.connectionsMapping ?? {})) {
@@ -99,6 +100,26 @@ const hasDraftSliceChanged = (before: RootState, after: RootState): boolean =>
   before.notes !== after.notes ||
   before.staticResults !== after.staticResults ||
   before.customCode !== after.customCode;
+
+const hasPreservedOrNonOpDraftChanged = (before: RootState, after: RootState, preservedIds: string[]): boolean => {
+  if (
+    before.workflow !== after.workflow ||
+    before.workflowParameters !== after.workflowParameters ||
+    before.notes !== after.notes ||
+    before.staticResults.properties !== after.staticResults.properties ||
+    before.customCode !== after.customCode ||
+    before.connections.connectionReferences !== after.connections.connectionReferences
+  ) {
+    return true;
+  }
+  return preservedIds.some(
+    (id) =>
+      getRecordEntry(before.operations.inputParameters, id) !== getRecordEntry(after.operations.inputParameters, id) ||
+      getRecordEntry(before.operations.settings, id) !== getRecordEntry(after.operations.settings, id) ||
+      getRecordEntry(before.operations.actionMetadata, id) !== getRecordEntry(after.operations.actionMetadata, id) ||
+      getRecordEntry(before.connections.connectionsMapping, id) !== getRecordEntry(after.connections.connectionsMapping, id)
+  );
+};
 
 const collectMergedDisplayEdgesByContainer = (
   mergedGraph: WorkflowNode,
@@ -224,17 +245,50 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
       parameters: draftParameters,
       connectionReferences: draftConnectionReferences,
     };
+    const renamedStoreIds = new Set<string>();
+    const renamedTargetIds = new Set<string>();
+    for (const [storeId, newName] of Object.entries(idReplacements)) {
+      if (newName && storeId !== newName) {
+        renamedStoreIds.add(storeId);
+        renamedTargetIds.add(newName);
+      }
+    }
+    const preserveExistingNodeIds = Object.keys(mergedWorkflow.actionData).filter(
+      (nodeId) =>
+        nodeId !== constants.NODE.TYPE.PLACEHOLDER_TRIGGER &&
+        !isNodeRemovedInCompare(postSerializeState.compare, nodeId) &&
+        diff.nodes[nodeId]?.status !== 'removed' &&
+        !renamedStoreIds.has(nodeId) &&
+        !renamedTargetIds.has(nodeId) &&
+        Boolean(getRecordEntry(postSerializeState.workflow.operations, nodeId)) &&
+        Boolean(getRecordEntry(postSerializeState.operations.operationInfo, nodeId)) &&
+        Boolean(getRecordEntry(postSerializeState.operations.inputParameters, nodeId))
+    );
     const beforeReloadGen = getActiveGraphLoadGeneration();
+    const expectedReloadGen = beforeReloadGen + 1;
+    let hydratedSnapshot: RootState | undefined;
     await (dispatch as AppDispatch)(
       initializeGraphState({
         workflowDefinition: mergedDraftForReload,
         runInstance: null,
         compareWorkflow: baselineWorkflow,
         compareLabels: postSerializeState.compare.labels,
+        preserveExistingNodeIds,
+        onMetadataReady: () => {
+          const latestState = getState() as RootState;
+          if (
+            hydratedSnapshot &&
+            !isStale(latestState, expectedReloadGen) &&
+            hasPreservedOrNonOpDraftChanged(hydratedSnapshot, latestState, preserveExistingNodeIds)
+          ) {
+            (dispatch as AppDispatch)(recomputeCompareDiff());
+          }
+        },
       })
     );
-    if (!isStale(getState() as RootState, beforeReloadGen + 1)) {
+    if (!isStale(getState() as RootState, expectedReloadGen)) {
       dispatch(setIsWorkflowDirty(true));
+      hydratedSnapshot = getState() as RootState;
     }
     return;
   }

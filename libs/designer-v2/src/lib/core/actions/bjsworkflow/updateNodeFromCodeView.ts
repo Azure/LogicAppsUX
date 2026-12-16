@@ -1,10 +1,11 @@
-import { getTriggerNodeId, type RootState } from '../..';
+import { getTriggerNodeId, type AppDispatch, type RootState } from '../..';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import { OperationManifestService, equals, getRecordEntry } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 import { getActiveGraphLoadGeneration } from '../../parsers/ParseReduxAction';
 import { setIsPanelLoading } from '../../state/panel/panelSlice';
-import { initializeNodes, updateErrorDetails } from '../../state/operation/operationMetadataSlice';
+import { initializeNodes, replaceActionMetadata, updateErrorDetails } from '../../state/operation/operationMetadataSlice';
+import { revalidateNodeSettings } from '../../../ui/settings/validation/validation';
 import { deinitializeTokensAndVariables, initializeTokensAndVariables } from '../../state/tokens/tokensSlice';
 import { replaceOperationDefinition } from '../../state/workflow/workflowSlice';
 import { isManagedMcpOperation } from '../../state/workflow/helper';
@@ -65,8 +66,9 @@ export const updateNodeFromCodeView = createAsyncThunk(
 
     dispatch(setIsPanelLoading(true));
     try {
-      // Persist the new definition so serialization/runAfter fallbacks stay in sync.
-      dispatch(replaceOperationDefinition({ nodeId, operationDefinition: serializedOperation }));
+      // Persist the new definition (and sync its metadata) so serialization/runAfter fallbacks stay in sync.
+      dispatch(replaceOperationDefinition({ nodeId, operationDefinition: serializedOperation, syncActionMetadata: true }));
+      dispatch(replaceActionMetadata({ id: nodeId, actionMetadata: serializedOperation.metadata }));
 
       const updatedState = getState() as RootState;
       const { operations, nodesMetadata, workflowKind, graph } = updatedState.workflow;
@@ -149,6 +151,7 @@ export const updateNodeFromCodeView = createAsyncThunk(
           clearExisting: false,
         })
       );
+      revalidateNodeSettings(nodeId, getState as () => RootState, dispatch as AppDispatch);
 
       const singleOperation = { [nodeId]: serializedOperation };
       const outputTokens = graph ? initializeOutputTokensForOperations(nodeData, singleOperation, graph, nodesMetadata) : {};

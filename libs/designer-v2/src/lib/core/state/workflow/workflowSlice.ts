@@ -55,6 +55,7 @@ import { getParentsUncollapseFromGraphState, getSelectedAgentRepetitionIdentity,
 import {
   LogEntryLevel,
   LoggerService,
+  clone,
   equals,
   getRecordEntry,
   isBuiltInAgentTool,
@@ -297,15 +298,29 @@ export const workflowSlice = createSlice({
     },
     replaceOperationDefinition: (
       state: WorkflowState,
-      action: PayloadAction<{ nodeId: string; operationDefinition: LogicAppsV2.OperationDefinition }>
+      action: PayloadAction<{
+        nodeId: string;
+        operationDefinition: LogicAppsV2.OperationDefinition;
+        syncActionMetadata?: boolean;
+      }>
     ) => {
-      const { nodeId, operationDefinition } = action.payload;
+      const { nodeId, operationDefinition, syncActionMetadata } = action.payload;
       const existingOperation = getRecordEntry(state.operations, nodeId);
       if (!existingOperation) {
         return;
       }
       const oldRunAfter = (existingOperation as LogicAppsV2.ActionDefinition).runAfter ?? undefined;
       state.operations[nodeId] = operationDefinition;
+      if (syncActionMetadata) {
+        const nodeMetadata = getRecordEntry(state.nodesMetadata, nodeId);
+        if (nodeMetadata) {
+          if (operationDefinition.metadata !== undefined) {
+            nodeMetadata.actionMetadata = clone(operationDefinition.metadata);
+          } else {
+            delete nodeMetadata.actionMetadata;
+          }
+        }
+      }
       const newRunAfter = (operationDefinition as LogicAppsV2.ActionDefinition).runAfter ?? undefined;
       reconcileRunAfterEdges(state, nodeId, oldRunAfter, newRunAfter);
     },
