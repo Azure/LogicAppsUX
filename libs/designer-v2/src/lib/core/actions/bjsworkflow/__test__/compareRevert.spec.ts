@@ -38,6 +38,7 @@ import modalReducer from '../../../state/modal/modalSlice';
 import { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import workflowReducer, {
   initWorkflowSpec,
+  pasteNode,
   reparentCompareNode,
   replaceId,
   replaceOperationDefinition,
@@ -66,6 +67,7 @@ import workflowParametersReducer, {
 import connectionReducer, {
   initializeConnectionReferences,
   initializeConnectionsMappings,
+  setNodeConnectionMapping,
 } from '../../../state/connection/connectionSlice';
 import notesReducer, { deleteNote, initializeNotes, updateNote } from '../../../state/notes/notesSlice';
 import designerOptionsReducer from '../../../state/designerOptions/designerOptionsSlice';
@@ -3214,6 +3216,222 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(store.getState().operations.inputParameters.Step_B?.parameterGroups.default.parameters[0].value[0].value).toBe(
         'renamed-value'
       );
+    });
+
+    it('preserves edited connectionsMapping on already-initialized nodes during partial Undo/Redo rehydration (Round 8)', async () => {
+      getReactQueryClient().clear();
+
+      const spManifest = {
+        properties: {
+          connector: { id: '/serviceProviders/serviceBus', properties: { displayName: 'Service Bus' } },
+          inputs: {
+            type: 'object',
+            properties: {
+              queueName: { type: 'string', title: 'Queue Name' },
+            },
+          },
+          inputsLocation: ['inputs', 'parameters'],
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+
+      InitOperationManifestService({
+        isSupported: () => true,
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: async (definition: any) => {
+          const type = String(definition?.type ?? '').toLowerCase();
+          if (type === 'request') {
+            return { connectorId: 'connectionProviders/request', operationId: 'requestPartialConnTest' };
+          }
+          return { connectorId: '/serviceProviders/serviceBus', operationId: 'sendMessagePartialConnTest' };
+        },
+        getOperationManifest: async (_connectorId: string, operationId: string) => {
+          if (operationId.toLowerCase() === 'requestpartialconntest') {
+            return {
+              properties: {
+                connector: { id: 'connectionProviders/request', properties: { displayName: 'Request' } },
+                inputs: { type: 'object', properties: {} },
+                outputs: { type: 'object', properties: {} },
+              },
+            } as any;
+          }
+          return spManifest as any;
+        },
+        getOperation: async () => ({ properties: {} }) as any,
+      } as any);
+
+      const baseWorkflow: Workflow = {
+        definition: {
+          $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+          contentVersion: '1.0.0.0',
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_Existing: {
+              type: 'ServiceProvider',
+              inputs: {
+                parameters: { queueName: 'original-queue' },
+                serviceProviderConfiguration: {
+                  connectionName: 'conn_original',
+                  operationId: 'sendMessagePartialConnTest',
+                  serviceProviderId: '/serviceProviders/serviceBus',
+                },
+              },
+              runAfter: {},
+            },
+          },
+        },
+        connectionReferences: {
+          conn_original: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_original' },
+          },
+          conn_edited: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_edited' },
+          },
+          conn_new: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_new' },
+          },
+          conn_pasted_override: {
+            api: { id: '/serviceProviders/serviceBus' },
+            connection: { id: '/serviceProviders/serviceBus/connections/conn_pasted_override' },
+          },
+        },
+        parameters: {},
+      };
+
+      const store = buildTestStore(baseWorkflow, baseWorkflow, { withHistoryGuard: true });
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestPartialConnTest',
+          type: 'Request',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Step_Existing',
+          connectorId: '/serviceProviders/serviceBus',
+          operationId: 'sendMessagePartialConnTest',
+          type: 'ServiceProvider',
+        })
+      );
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [] } } },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_Existing',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'queueName',
+                        parameterKey: 'inputs.$.parameters.queueName',
+                        parameterName: 'queueName',
+                        info: { isDynamic: false },
+                        label: 'Queue Name',
+                        required: false,
+                        type: 'string',
+                        value: [{ id: 'seg-edited', type: ValueSegmentType.LITERAL, value: 'edited-queue' }],
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+      // User edited Step_Existing's connection in memory away from workflow.operations ('conn_original' -> 'conn_edited')
+      store.dispatch(setNodeConnectionMapping({ nodeId: 'Step_Existing', mapping: 'conn_edited' }));
+
+      // Save clean snapshot before an interrupted paste of Step_New and Step_Pasted
+      const stepNewDef = {
+        type: 'ServiceProvider',
+        inputs: {
+          parameters: { queueName: 'new-queue' },
+          serviceProviderConfiguration: {
+            connectionName: 'conn_new',
+            operationId: 'sendMessagePartialConnTest',
+            serviceProviderId: '/serviceProviders/serviceBus',
+          },
+        },
+        runAfter: { Step_Existing: ['Succeeded'] },
+      } as any;
+      const stepPastedDef = {
+        type: 'ServiceProvider',
+        inputs: {
+          parameters: { queueName: 'pasted-queue' },
+          serviceProviderConfiguration: {
+            connectionName: 'conn_original',
+            operationId: 'sendMessagePartialConnTest',
+            serviceProviderId: '/serviceProviders/serviceBus',
+          },
+        },
+        runAfter: { Step_New: ['Succeeded'] },
+      } as any;
+      const pasteNewAction = pasteNode({
+        nodeId: 'Step_New',
+        relationshipIds: { graphId: 'root', parentId: 'Step_Existing' },
+        operation: stepNewDef,
+      });
+      await store.dispatch(storeStateToUndoRedoHistory(pasteNewAction) as any);
+
+      // Simulate an in-flight paste where Step_New and Step_Pasted exist in workflow.operations
+      // without completed operationInfo/inputParameters while the graph load generation is still ready.
+      store.dispatch(pasteNewAction);
+      store.dispatch(replaceOperationDefinition({ nodeId: 'Step_New', operationDefinition: stepNewDef }));
+      store.dispatch(
+        pasteNode({
+          nodeId: 'Step_Pasted',
+          relationshipIds: { graphId: 'root', parentId: 'Step_New' },
+          operation: stepPastedDef,
+        })
+      );
+      store.dispatch(replaceOperationDefinition({ nodeId: 'Step_Pasted', operationDefinition: stepPastedDef }));
+      store.dispatch(setNodeConnectionMapping({ nodeId: 'Step_Pasted', mapping: 'conn_pasted_override' }));
+
+      // Undo saves the partially-initialized state to `future` without requiresMetadataRehydration
+      await store.dispatch(onUndoClick() as any);
+      expect(store.getState().workflow.operations.Step_New).toBeUndefined();
+      expect(store.getState().connections.connectionsMapping.Step_Existing).toBe('conn_edited');
+
+      // Redo triggers partial rehydration (preserveExistingNodeIds includes Step_Existing)
+      await store.dispatch(onRedoClick() as any);
+      await vi.waitFor(() => {
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+      });
+
+      // Step_Existing must keep its edited connection mapping and edited input parameters
+      expect(store.getState().connections.connectionsMapping.Step_Existing).toBe('conn_edited');
+      expect(store.getState().operations.inputParameters.Step_Existing?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        'edited-queue'
+      );
+
+      // Step_New must have its metadata and connection mapping hydrated from workflow.operations
+      expect(store.getState().operations.operationInfo.Step_New).toBeDefined();
+      expect(store.getState().connections.connectionsMapping.Step_New).toBe('conn_new');
+
+      // Step_Pasted must have its metadata hydrated while preserving its copied connection mapping override
+      expect(store.getState().operations.operationInfo.Step_Pasted).toBeDefined();
+      expect(store.getState().connections.connectionsMapping.Step_Pasted).toBe('conn_pasted_override');
     });
   });
 });

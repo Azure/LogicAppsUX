@@ -164,15 +164,21 @@ export const initializeOperationMetadata = async (
       triggerNodeId = operationId;
     }
 
+    const nodeDispatch = preserveExistingNodeIds?.has(operationId) ? (((action) => action) as Dispatch) : dispatch;
     let operationPromise: Promise<NodeDataWithOperationMetadata[] | undefined>;
     if (isManagedMcpOperation(operation)) {
-      operationPromise = initializeOperationDetailsForManagedMcpServer(operationId, operation, references, workflowKind, dispatch);
+      operationPromise = initializeOperationDetailsForManagedMcpServer(operationId, operation, references, workflowKind, nodeDispatch);
     } else if (operation.type === Constants.NODE.TYPE.CONNECTOR) {
-      operationPromise = initializeConnectorOperationDetails(operationId, operation as LogicAppsV2.ConnectorAction, workflowKind, dispatch);
+      operationPromise = initializeConnectorOperationDetails(
+        operationId,
+        operation as LogicAppsV2.ConnectorAction,
+        workflowKind,
+        nodeDispatch
+      );
     } else if (operationManifestService.isSupported(operation.type, operation.kind)) {
-      operationPromise = initializeOperationDetailsForManifest(operationId, operation, customCode, !!isTrigger, workflowKind, dispatch);
+      operationPromise = initializeOperationDetailsForManifest(operationId, operation, customCode, !!isTrigger, workflowKind, nodeDispatch);
     } else {
-      operationPromise = initializeOperationDetailsForSwagger(operationId, operation, references, !!isTrigger, workflowKind, dispatch);
+      operationPromise = initializeOperationDetailsForSwagger(operationId, operation, references, !!isTrigger, workflowKind, nodeDispatch);
     }
 
     promiseNodeIds.push(operationId);
@@ -188,6 +194,9 @@ export const initializeOperationMetadata = async (
     }
 
     const failedNodeId = promiseNodeIds[index];
+    if (preserveExistingNodeIds?.has(failedNodeId)) {
+      return undefined;
+    }
     const error = result.reason;
     const message = `Unable to initialize operation details for '${failedNodeId}'. Error details - ${parseErrorMessage(
       error,

@@ -667,7 +667,10 @@ export const autoCreateConnectionIfPossible = async (payload: {
   }
 };
 
-export async function getConnectionsMappingForNodes(deserializedWorkflow: DeserializedWorkflow): Promise<ConnectionMapping> {
+export async function getConnectionsMappingForNodes(
+  deserializedWorkflow: DeserializedWorkflow,
+  preserveExistingNodeIds?: ReadonlySet<string>
+): Promise<ConnectionMapping> {
   const { actionData, nodesMetadata } = deserializedWorkflow;
   let connectionsMapping: ConnectionMapping = {};
   const operationManifestService = OperationManifestService();
@@ -675,6 +678,9 @@ export async function getConnectionsMappingForNodes(deserializedWorkflow: Deseri
   const tasks: Promise<ConnectionMapping | undefined>[] = [];
 
   for (const [nodeId, operation] of Object.entries(actionData)) {
+    if (preserveExistingNodeIds?.has(nodeId)) {
+      continue;
+    }
     const isTrigger = getRecordEntry(nodesMetadata, nodeId)?.isTrigger ?? false;
     tasks.push(getConnectionMappingForNode(operation, nodeId, isTrigger, operationManifestService));
   }
@@ -746,16 +752,28 @@ export const isOpenApiConnectionType = (type: string): boolean => {
   );
 };
 
-export async function getConnectionsApiAndMapping(deserializedWorkflow: DeserializedWorkflow, dispatch: Dispatch) {
-  const connectionsMappings = await getConnectionsMappingForNodes(deserializedWorkflow);
-  dispatch(initializeConnectionsMappings(connectionsMappings));
+export async function getConnectionsApiAndMapping(
+  deserializedWorkflow: DeserializedWorkflow,
+  dispatch: Dispatch,
+  preserveExistingNodeIds?: ReadonlySet<string>
+) {
+  const connectionsMappings = await getConnectionsMappingForNodes(deserializedWorkflow, preserveExistingNodeIds);
+  if (preserveExistingNodeIds) {
+    for (const [nodeId, mapping] of Object.entries(connectionsMappings)) {
+      if (!preserveExistingNodeIds.has(nodeId)) {
+        dispatch(setNodeConnectionMapping({ nodeId, mapping }));
+      }
+    }
+  } else {
+    dispatch(initializeConnectionsMappings(connectionsMappings));
+  }
 
   // Reconstruct built-in MCP connections from inline Connection data in the workflow definition.
   // Built-in MCP connections are serialized inline (inputs.Connection.McpServerUrl) rather than
   // in $connections/connectionReferences, so we need to recreate them during deserialization.
   const { actionData } = deserializedWorkflow;
   for (const [nodeId, operation] of Object.entries(actionData)) {
-    if (!isBuiltInMcpOperation(operation) || connectionsMappings[nodeId]) {
+    if (preserveExistingNodeIds?.has(nodeId) || !isBuiltInMcpOperation(operation) || connectionsMappings[nodeId]) {
       continue;
     }
     const connectionInput = (operation as any)?.inputs?.Connection;

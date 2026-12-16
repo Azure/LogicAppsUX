@@ -117,18 +117,29 @@ const reconcileHydrationAfterUndoRedo = (
   const workflowKind = restoredState.workflow.workflowKind;
 
   // When the snapshot was NOT captured during a full graph reload/re-merge (e.g. an in-flight
-  // addOperation), preserve already-initialized nodes so any unsaved in-memory parameter edits
-  // on other nodes are not overwritten from `workflow.operations`.
+  // addOperation), preserve already-initialized nodes so any unsaved in-memory parameter or
+  // connection edits on other nodes are not overwritten from `workflow.operations`.
   let preserveExistingNodeIds: Set<string> | undefined;
+  let preserveConnectionNodeIds: Set<string> | undefined;
+  let operationsToInitialize: string[] | undefined;
   if (!requiresMetadataRehydration) {
     preserveExistingNodeIds = new Set<string>();
+    preserveConnectionNodeIds = new Set<string>();
     const operationInfo = restoredState.operations?.operationInfo ?? {};
     const inputParameters = restoredState.operations?.inputParameters ?? {};
+    const existingConnectionsMapping = restoredState.connections?.connectionsMapping ?? {};
     for (const nodeId of Object.keys(restoredState.workflow.operations)) {
       if (getRecordEntry(operationInfo, nodeId) && getRecordEntry(inputParameters, nodeId)) {
         preserveExistingNodeIds.add(nodeId);
+        preserveConnectionNodeIds.add(nodeId);
+      } else {
+        const existingMapping = getRecordEntry(existingConnectionsMapping, nodeId);
+        if (existingMapping !== undefined && existingMapping !== null) {
+          preserveConnectionNodeIds.add(nodeId);
+        }
       }
     }
+    operationsToInitialize = Object.keys(restoredState.workflow.operations).filter((nodeId) => !preserveExistingNodeIds?.has(nodeId));
   }
 
   const asyncRehydrate = async () => {
@@ -147,13 +158,13 @@ const reconcileHydrationAfterUndoRedo = (
           undefined,
           preserveExistingNodeIds
         ),
-        getConnectionsApiAndMapping(deserializedWorkflow, guardedDispatch),
+        getConnectionsApiAndMapping(deserializedWorkflow, guardedDispatch, preserveConnectionNodeIds),
       ]);
       if (isStaleLoad()) {
         return;
       }
       markGraphLoadGenerationReady(nextGeneration);
-      await initializeDynamicDataInNodes(() => getState() as RootState, guardedDispatch);
+      await initializeDynamicDataInNodes(() => getState() as RootState, guardedDispatch, operationsToInitialize);
     } catch (error) {
       LoggerService().log({
         level: LogEntryLevel.Error,
