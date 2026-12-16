@@ -52,7 +52,7 @@ vi.mock('../../../../extensionVariables', () => ({
   },
 }));
 
-vi.mock('../../../languageServer/languageClient', () => ({
+vi.mock('../../../languageServer/languageClientRegistry', () => ({
   logicAppsLanguageClients: {
     sendNotification: mocks.sendLogicAppsLanguageClientNotification,
   },

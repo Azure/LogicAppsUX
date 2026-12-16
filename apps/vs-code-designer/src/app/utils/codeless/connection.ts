@@ -31,6 +31,7 @@ import type {
   Parameter,
   CustomCodeFileNameMapping,
   AllCustomCodeFiles,
+  ConnectionsData,
 } from '@microsoft/vscode-extension-logic-apps';
 import { JwtTokenHelper, JwtTokenConstants } from '@microsoft/vscode-extension-logic-apps';
 import axios from 'axios';
@@ -77,6 +78,25 @@ export async function getConnectionsJson(projectRoot: string): Promise<string> {
   }
 
   return '';
+}
+
+export type ConnectionsFileReadResult =
+  | { status: 'loaded'; connections: ConnectionsData }
+  | { status: 'missing' }
+  | { status: 'invalid'; error: unknown };
+
+export async function readConnectionsFile(projectRoot: string): Promise<ConnectionsFileReadResult> {
+  const connectionFilePath = path.join(projectRoot, connectionsFileName);
+  try {
+    if (!(await fse.pathExists(connectionFilePath))) {
+      return { status: 'missing' };
+    }
+
+    const fileContent = await fse.readFile(connectionFilePath, 'utf-8');
+    return { status: 'loaded', connections: JSON.parse(fileContent) };
+  } catch (error) {
+    return { status: 'invalid', error };
+  }
 }
 
 export async function addConnection(

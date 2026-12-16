@@ -43,6 +43,60 @@ vi.mock('../../vsCodeConfig/settings', () => ({
 // Import the module after mocks are set up
 const mockModule = await import('../connection');
 
+describe('readConnectionsFile', () => {
+  const projectRoot = 'C:\\test\\project';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns loaded connections for a valid file', async () => {
+    const connections = {
+      managedApiConnections: {
+        office365: {
+          api: { id: '/subscriptions/test/providers/Microsoft.Web/locations/westus/managedApis/office365' },
+        },
+      },
+    };
+    mockPathExists.mockResolvedValue(true);
+    mockReadFile.mockResolvedValue(JSON.stringify(connections));
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual({
+      status: 'loaded',
+      connections,
+    });
+  });
+
+  it('returns missing when the file does not exist', async () => {
+    mockPathExists.mockResolvedValue(false);
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual({ status: 'missing' });
+    expect(mockReadFile).not.toHaveBeenCalled();
+  });
+
+  it('returns the parsing error for invalid content', async () => {
+    mockPathExists.mockResolvedValue(true);
+    mockReadFile.mockResolvedValue('{ invalid json');
+
+    const result = await mockModule.readConnectionsFile(projectRoot);
+
+    expect(result.status).toBe('invalid');
+    if (result.status === 'invalid') {
+      expect(result.error).toBeInstanceOf(SyntaxError);
+    }
+  });
+
+  it('returns the file access error when existence cannot be checked', async () => {
+    const accessError = new Error('access denied');
+    mockPathExists.mockRejectedValue(accessError);
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual({
+      status: 'invalid',
+      error: accessError,
+    });
+  });
+});
+
 describe('addConnectionDataInJson', () => {
   const context = {} as any;
   const projectPath = 'C:\\test\\project';

@@ -18,7 +18,7 @@ import {
 } from '../../../constants';
 import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
-import { logicAppsLanguageClients } from '../../languageServer/languageClient';
+import { logicAppsLanguageClients } from '../../languageServer/languageClientRegistry';
 import { addOrUpdateLocalAppSettings } from '../../utils/appSettings/localSettings';
 import { setConnectorSetupSkipped } from '../../state/connectors';
 

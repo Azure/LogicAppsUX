@@ -38,7 +38,7 @@ import { createAzureSubscriptionProvider } from './app/utils/services/VSCodeAzur
 import { logExtensionSettings, logSubscriptions } from './app/utils/telemetry';
 import { registerAzureUtilsExtensionVariables } from '@microsoft/vscode-azext-azureutils';
 import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
-import { logicAppsLanguageClients } from './app/languageServer/languageClient';
+import { logicAppsLanguageClients } from './app/languageServer/languageClientRegistry';
 import { runPostExtractStepsFromCache } from './app/utils/cloudToLocalUtils';
 import { hasCodefulSdkReference } from './app/utils/codeful';
 import { logicAppDebugConfigProvider, setDebugActivationReady } from './app/utils/debug';

@@ -6,7 +6,7 @@ import { lspServerDirectoryName, lspServerRevisionMarkerName } from './languageS
 import AdmZip from 'adm-zip';
 import { ensureRuntimeDependenciesDir } from './binaries';
 import { readLspAssetsManifest } from './languageServerAssets';
-import { logicAppsLanguageClients } from '../languageServer/languageClient';
+import { logicAppsLanguageClients } from '../languageServer/languageClientRegistry';
 
 export { lspServerDirectoryName, lspServerRevisionMarkerName };
 const lockedFileErrorCodes = new Set(['EBUSY', 'EPERM']);

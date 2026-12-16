@@ -122,7 +122,7 @@ vi.mock('../app/commands/runProjectConsistencyCheck', () => ({
   runProjectConsistencyCheck: vi.fn(),
 }));
 
-vi.mock('../app/languageServer/languageClient', () => ({
+vi.mock('../app/languageServer/languageClientRegistry', () => ({
   logicAppsLanguageClients: {
     dispose: mocks.disposeLogicAppsLanguageClients,
     reconcile: mocks.reconcileLogicAppsLanguageClients,
