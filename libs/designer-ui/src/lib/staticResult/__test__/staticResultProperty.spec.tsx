@@ -93,6 +93,17 @@ describe('StaticResultProperty string enum dropdown', () => {
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('ALPHA');
   });
 
+  it('allows clearing and searching from an existing selection', async () => {
+    renderProperty({ type: 'string', title: 'Status', enum: ['AuthenticationFailed', 'BadRequest'], default: 'BadRequest' });
+    const { combobox, user } = await openDropdown('Status');
+
+    await user.clear(combobox);
+    await user.type(combobox, 'auth');
+
+    expect(combobox).toHaveValue('auth');
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['AuthenticationFailed']);
+  });
+
   it.each([
     { value: 20, displayValue: '20' },
     { value: true, displayValue: 'true' },
@@ -125,16 +136,22 @@ describe('StaticResultProperty string enum dropdown', () => {
   });
 
   it('does not accept unmatched text', async () => {
-    const updateParentProperties = renderProperty({ type: 'string', title: 'Status', enum: ['Alpha', 'Bravo'] }, vi.fn());
-    await waitFor(() => expect(updateParentProperties).toHaveBeenCalledWith(''));
+    const updateParentProperties = renderProperty({ type: 'string', title: 'Status', enum: ['Alpha', 'Bravo'], default: 'Alpha' }, vi.fn());
+    await waitFor(() => expect(updateParentProperties).toHaveBeenCalledWith('Alpha'));
     updateParentProperties.mockClear();
     const { combobox, user } = await openDropdown('Status');
 
+    await user.clear(combobox);
     await user.type(combobox, 'not-an-option');
     fireEvent.click(combobox);
 
     expect(await screen.findByText('No results found')).toBeInTheDocument();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
+    expect(updateParentProperties).not.toHaveBeenCalled();
+
+    await user.tab();
+
+    expect(combobox).toHaveValue('Alpha');
     expect(updateParentProperties).not.toHaveBeenCalled();
   });
 });
