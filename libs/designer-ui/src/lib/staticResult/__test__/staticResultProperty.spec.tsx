@@ -1,5 +1,5 @@
 import { StaticResultProperty } from '../staticResultProperty';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -143,7 +143,6 @@ describe('StaticResultProperty string enum dropdown', () => {
 
     await user.clear(combobox);
     await user.type(combobox, 'not-an-option');
-    fireEvent.click(combobox);
 
     expect(await screen.findByText('No results found')).toBeInTheDocument();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
