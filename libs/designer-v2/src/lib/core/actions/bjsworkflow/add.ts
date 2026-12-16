@@ -71,7 +71,7 @@ import constants from '../../../common/constants';
 import { addOperationRunAfter, removeOperationRunAfter } from './runafter';
 import { AgentUtils } from '../../../common/utilities/Utils';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
-import { isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
+import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
 
 type AddOperationPayload = {
   operation: DiscoveryOperation<DiscoveryResultTypes> | undefined;
@@ -153,9 +153,13 @@ export const addOperation = createAsyncThunk('addOperation', async (payload: Add
       }
     }
 
-    const isAddingAgentTool = (getState() as RootState).panel.discoveryContent.isAddingAgentTool;
+    const currentRootState = getState() as RootState;
+    const isAddingAgentTool = currentRootState.panel.discoveryContent.isAddingAgentTool;
     const nodeId = getNonDuplicateNodeId(workflowState.nodesMetadata, actionId, workflowState.idReplacements);
-    const newPayload = { ...payload, nodeId };
+    const compareRemovedNodeIds = currentRootState.compare?.isCompareView
+      ? Array.from(getRemovedCompareNodeIds(currentRootState.compare))
+      : undefined;
+    const newPayload = { ...payload, nodeId, compareRemovedNodeIds };
     const newToolGraphId = (getState() as RootState).panel.discoveryContent.relationshipIds.graphId;
     const agentToolMetadata = (getState() as RootState).panel.discoveryContent.agentToolMetadata;
     const newToolId = (getState() as RootState).panel.discoveryContent.relationshipIds.subgraphId;

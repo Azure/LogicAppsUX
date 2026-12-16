@@ -2,7 +2,7 @@ import type { MoveNodePayload } from '../../parsers/moveNodeInWorkflow';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
 import { moveNode } from '../../state/workflow/workflowSlice';
 import type { RootState } from '../../store';
-import { isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
+import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
 import { updateAllUpstreamNodes } from './initialize';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
@@ -21,7 +21,8 @@ export const moveOperation = createAsyncThunk('moveOperation', async (movePayloa
     return;
   }
 
-  dispatch(moveNode(movePayload));
+  const compareRemovedNodeIds = state.compare?.isCompareView ? Array.from(getRemovedCompareNodeIds(state.compare)) : undefined;
+  dispatch(moveNode({ ...movePayload, compareRemovedNodeIds }));
   updateAllUpstreamNodes(getState() as RootState, dispatch);
 
   // Update settings for children + parents

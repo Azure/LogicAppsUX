@@ -103,18 +103,23 @@ const isAllowedDuringHistoryTransaction = (type: unknown): boolean =>
     type === 'customCode/initCustomCode' ||
     type === setHasUnsupportedMultipleTriggers.type ||
     type.startsWith('initializeGraphState/') ||
+    type.startsWith('parser/deserialize/') ||
     type.startsWith('designerOptions/') ||
     type.startsWith('designerView/') ||
     ALLOWED_HISTORY_TRANSACTION_COMPARE_ACTIONS.has(type) ||
     type.startsWith('dev/') ||
     type.startsWith('onUndoClick/') ||
     type.startsWith('onRedoClick/') ||
-    type.startsWith('duplicateOperations/'));
+    type.startsWith('duplicateOperations/') ||
+    type.startsWith('compare/revert'));
 
 // Host lifecycle boundaries that replace the loaded workflow and invalidate any in-flight history
 // transaction so its late async callbacks cannot write into the newly loaded graph.
 const isHistoryTransactionCancelBoundary = (action: any): boolean =>
-  resetWorkflowState.match(action) || initWorkflowSpec.match(action) || action?.type === 'initializeGraphState/pending';
+  resetWorkflowState.match(action) ||
+  initWorkflowSpec.match(action) ||
+  action?.type === 'initializeGraphState/pending' ||
+  action?.type === 'parser/deserialize/pending';
 
 // Keeps multi-step async mutations (e.g. Shared Duplicate awaiting scope metadata) atomic on the
 // undo stack: only actions belonging to the active transaction (plus non-mutating host/lifecycle

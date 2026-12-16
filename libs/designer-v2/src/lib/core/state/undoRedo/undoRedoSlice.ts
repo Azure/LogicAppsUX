@@ -101,6 +101,14 @@ export const undoRedoSlice = createSlice({
       state.isCompareHistory = false;
       state.compareBaseline = undefined;
     });
+    // Also reset activeHistoryTransactions on initializeGraphState.pending ('parser/deserialize/pending')
+    // to match historyTransactionGuardMiddleware's reset when a workflow reload starts mid-transaction.
+    builder.addMatcher(
+      (action) => action.type === 'initializeGraphState/pending' || action.type === 'parser/deserialize/pending',
+      (state) => {
+        state.activeHistoryTransactions = 0;
+      }
+    );
   },
 });
 

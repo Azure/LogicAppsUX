@@ -36,11 +36,13 @@ import compareReducer, { clearCompareState, setCompareState } from '../../../sta
 import modalReducer from '../../../state/modal/modalSlice';
 import { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import workflowReducer, {
+  reparentCompareNode,
   replaceId,
   replaceOperationDefinition,
   setWorkflowKind,
   wrapNodesInScope,
 } from '../../../state/workflow/workflowSlice';
+import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
 import {
   getActiveGraphLoadGeneration,
   initializeGraphState,
@@ -72,7 +74,7 @@ import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSD
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
 import type { Workflow } from '../../../../common/models/workflow';
 
-const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow) => {
+const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow, options?: { withHistoryGuard?: boolean }) => {
   markGraphLoadGenerationReady(advanceGraphLoadGeneration());
   const draftDeserialized = BJSDeserialize(draftWorkflow.definition, null, false, draftWorkflow.kind);
   const prodDeserialized = BJSDeserialize(prodWorkflow.definition, null, false, prodWorkflow.kind);
@@ -103,7 +105,10 @@ const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow) => {
       settings: settingsReducer,
       modal: modalReducer,
     },
-    middleware: (getDefaultMiddleware) => getDefaultMiddleware({ serializableCheck: false }),
+    middleware: (getDefaultMiddleware) => {
+      const defaults = getDefaultMiddleware({ serializableCheck: false });
+      return options?.withHistoryGuard ? defaults.prepend(historyTransactionGuardMiddleware) : defaults;
+    },
   });
 
   store.dispatch({
@@ -2275,6 +2280,261 @@ describe('compareRevert & Draft-only serialization', () => {
       await removedMcpStore.dispatch(revertCompareNode({ nodeId: 'My_Mcp_Tool' }) as any);
       expect(removedMcpStore.getState().compare.nodes.My_Mcp_Tool?.status).toBe('unchanged');
       expect('runAfter' in (removedMcpStore.getState().workflow.operations.My_Mcp_Tool as Record<string, unknown>)).toBe(false);
+    });
+  });
+
+  describe('Round 4 compare fixes', () => {
+    const schemaHeader = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+    };
+
+    it('tags compare revert dispatches with historyTransaction metadata so concurrent edits are blocked and reload resets activeHistoryTransactions (#1)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'baseline', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'keep', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'edited', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'keep', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      const revertPromise = store.dispatch(revertCompareNode({ nodeId: 'Step_A' }) as any);
+
+      // Concurrent unrelated edit dispatched while revertCompareNode is awaiting async work must be blocked
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(1);
+      await store.dispatch(deleteOperation({ nodeId: 'Step_B', isTrigger: false }) as any);
+
+      await revertPromise;
+
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(0);
+      expect((store.getState().workflow.operations.Step_A as any)?.inputs).toBe('baseline');
+      expect(store.getState().workflow.operations.Step_B).toBeDefined();
+      expect(store.getState().compare.nodes.Step_A?.status).toBe('unchanged');
+
+      // initializeGraphState/pending must also clear activeHistoryTransactions if a workflow reloads mid-transaction
+      store.dispatch(beginHistoryTransaction());
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(1);
+      store.dispatch({ type: initializeGraphState.pending.type });
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(0);
+    });
+
+    it('duplicating a live action or scope in Compare mode rewires draft children across removed ghosts and avoids cycles on reordered graphs (#2)', async () => {
+      // Case A: Baseline Start -> Removed_Mid -> Next; Draft Start -> Next (hidden bypass edge)
+      const bypassProd: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Start: { type: 'Compose', inputs: 'start', runAfter: {} },
+            Removed_Mid: { type: 'Compose', inputs: 'gone', runAfter: { Start: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Next: { type: 'Compose', inputs: 'next', runAfter: { Removed_Mid: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+      const bypassDraft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Start: { type: 'Compose', inputs: 'start', runAfter: {} },
+            Next: { type: 'Compose', inputs: 'next', runAfter: { Start: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+
+      const bypassStore = buildTestStore(bypassDraft, bypassProd);
+      await bypassStore.dispatch(duplicateOperations({ nodeIds: ['Start'] }) as any);
+
+      const bypassOps = bypassStore.getState().workflow.operations as Record<string, LogicAppsV2.ActionDefinition>;
+      const copyId = Object.keys(bypassOps).find((id) => id.startsWith('Start') && id !== 'Start');
+      expect(copyId).toBeDefined();
+      expect(bypassOps[copyId!]?.runAfter).toEqual({ Start: [RUN_AFTER_STATUS.SUCCEEDED] });
+      expect(bypassOps.Next?.runAfter).toEqual({ [copyId!]: [RUN_AFTER_STATUS.SUCCEEDED] });
+      expect(bypassOps.Removed_Mid?.runAfter).toEqual({ Start: [RUN_AFTER_STATUS.SUCCEEDED] });
+
+      // Case B: Baseline Scope_A -> Removed_Mid -> Next; Draft Scope_A -> Next (scope duplicate via pasteScopeInWorkflow)
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'scope',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn(),
+        getOperationManifest: vi.fn().mockResolvedValue({
+          properties: {
+            allowChildOperations: true,
+            childOperationsLocation: ['actions'],
+            inputs: {},
+            outputs: {},
+            connector: {},
+          },
+        }),
+        getOperation: vi.fn(),
+      } as any);
+      const scopeProd: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Scope_A: { type: 'Scope', runAfter: {}, actions: { Inner: { type: 'Compose', inputs: 'i', runAfter: {} } } },
+            Removed_Mid: { type: 'Compose', inputs: 'gone', runAfter: { Scope_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Next: { type: 'Compose', inputs: 'next', runAfter: { Removed_Mid: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+      const scopeDraft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Scope_A: { type: 'Scope', runAfter: {}, actions: { Inner: { type: 'Compose', inputs: 'i', runAfter: {} } } },
+            Next: { type: 'Compose', inputs: 'next', runAfter: { Scope_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+
+      const scopeStore = buildTestStore(scopeDraft, scopeProd);
+      await scopeStore.dispatch(duplicateOperations({ nodeIds: ['Scope_A'] }) as any);
+
+      const scopeOps = scopeStore.getState().workflow.operations as Record<string, LogicAppsV2.ActionDefinition>;
+      const scopeCopyId = Object.keys(scopeOps).find((id) => id.startsWith('Scope_A') && id !== 'Scope_A');
+      expect(scopeCopyId).toBeDefined();
+      expect(scopeOps[scopeCopyId!]?.runAfter).toEqual({ Scope_A: [RUN_AFTER_STATUS.SUCCEEDED] });
+      expect(scopeOps.Next?.runAfter).toEqual({ [scopeCopyId!]: [RUN_AFTER_STATUS.SUCCEEDED] });
+
+      // Case C: Baseline A -> B -> C; Draft A -> C -> B (all live, no removed nodes; merged graph still has removed edge B -> C)
+      const reorderedProd: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: { Step_B: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+      const reorderedDraft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_C: [RUN_AFTER_STATUS.SUCCEEDED] } },
+          },
+        },
+      };
+
+      const reorderedStore = buildTestStore(reorderedDraft, reorderedProd);
+      await reorderedStore.dispatch(duplicateOperations({ nodeIds: ['Step_B'] }) as any);
+
+      const reorderedOps = reorderedStore.getState().workflow.operations as Record<string, LogicAppsV2.ActionDefinition>;
+      const stepBCopyId = Object.keys(reorderedOps).find((id) => id.startsWith('Step_B') && id !== 'Step_B');
+      expect(stepBCopyId).toBeDefined();
+      expect(reorderedOps[stepBCopyId!]?.runAfter).toEqual({ Step_B: [RUN_AFTER_STATUS.SUCCEEDED] });
+      expect(reorderedOps.Step_C?.runAfter).toEqual({ Step_A: [RUN_AFTER_STATUS.SUCCEEDED] });
+    });
+
+    it('moves and reparents live nodes using draft runAfter topology without creating self-cycles from baseline-only edges (#3)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: { Step_B: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Target_Scope: { type: 'Scope', runAfter: {}, actions: {} },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: { Step_A: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_C: [RUN_AFTER_STATUS.SUCCEEDED] } },
+            Target_Scope: { type: 'Scope', runAfter: {}, actions: {} },
+          },
+        },
+      };
+
+      // 1. moveOperation moving Step_B into Target_Scope must NOT wire Step_C.runAfter.Step_C
+      const moveStore = buildTestStore(draft, prod);
+      expect(moveStore.getState().workflow.graph?.edges?.some((e) => e.source === 'Step_B' && e.target === 'Step_C')).toBe(true);
+      await moveStore.dispatch(
+        moveOperation({
+          nodeId: 'Step_B',
+          oldGraphId: 'root',
+          newGraphId: 'Target_Scope',
+          relationshipIds: { graphId: 'Target_Scope', parentId: 'Target_Scope-#scope' },
+        }) as any
+      );
+
+      const moveOps = moveStore.getState().workflow.operations as Record<string, LogicAppsV2.ActionDefinition>;
+      expect(moveStore.getState().workflow.nodesMetadata.Step_B?.graphId).toBe('Target_Scope');
+      expect(moveOps.Step_C?.runAfter).toEqual({ Step_A: [RUN_AFTER_STATUS.SUCCEEDED] });
+      expect(moveOps.Step_B?.runAfter).toBeUndefined();
+
+      // 2. reparentCompareNode under the same reordered graph must NOT create a self-cycle on Step_C
+      const reparentStore = buildTestStore(draft, prod);
+      reparentStore.dispatch(reparentCompareNode({ nodeId: 'Step_B', targetGraphId: 'Target_Scope', compareRemovedNodeIds: [] }));
+      const reparentOps = reparentStore.getState().workflow.operations as Record<string, LogicAppsV2.ActionDefinition>;
+      expect(reparentStore.getState().workflow.nodesMetadata.Step_B?.graphId).toBe('Target_Scope');
+      expect(reparentOps.Step_C?.runAfter).toEqual({ Step_A: [RUN_AFTER_STATUS.SUCCEEDED] });
+    });
+
+    it('keeps a cleared baseline note marked modified and editable instead of locking it as removed (#4)', async () => {
+      const baselineNote = {
+        content: 'Baseline content',
+        color: '#FFFBCC',
+        metadata: { position: { x: 10, y: 20 }, width: 200, height: 100 },
+      };
+      const def = {
+        ...schemaHeader,
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: { Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+      };
+      const store = buildTestStore(
+        { definition: def, notes: { note1: baselineNote } },
+        { definition: def, notes: { note1: baselineNote } }
+      );
+
+      // Clearing the text of a baseline note while editing must mark it modified (not removed)
+      store.dispatch(updateNote({ id: 'note1', note: { content: '' } }));
+      await store.dispatch(recomputeCompareDiff() as any);
+
+      expect(store.getState().compare.notes.note1?.status).toBe('modified');
+      expect(store.getState().notes.notes.note1?.content).toBe('');
+
+      // User can continue typing replacement text and later revert to baseline
+      store.dispatch(updateNote({ id: 'note1', note: { content: 'Replacement content' } }));
+      await store.dispatch(recomputeCompareDiff() as any);
+      expect(store.getState().compare.notes.note1?.status).toBe('modified');
+      expect(store.getState().notes.notes.note1?.content).toBe('Replacement content');
+
+      await store.dispatch(revertCompareNote({ noteId: 'note1' }) as any);
+      expect(store.getState().compare.notes.note1?.status).toBe('unchanged');
+      expect(store.getState().notes.notes.note1?.content).toBe('Baseline content');
+
+      // Explicit deletion still marks the baseline note as removed
+      store.dispatch(deleteNote('note1'));
+      await store.dispatch(recomputeCompareDiff() as any);
+      expect(store.getState().compare.notes.note1?.status).toBe('removed');
     });
   });
 });

@@ -1,5 +1,6 @@
 import constants from '../../common/constants';
 import { isWorkflowOperationNode } from '../actions/bjsworkflow/serializer';
+import type { RelationshipIds } from '../state/panel/panelTypes';
 import { isA2AWorkflow } from '../state/workflow/helper';
 import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInterfaces';
 import { createWorkflowEdge, getWorkflowEdgeId } from '../utils/graph';
@@ -130,7 +131,29 @@ export const moveRunAfterSource = (
   }
 };
 
-export const applyIsRootNode = (state: WorkflowState, graph: WorkflowNode, metadata: NodesMetadata) => {
+export const applyIsRootNode = (state: WorkflowState, graph: WorkflowNode, metadata: NodesMetadata, removedIds?: ReadonlySet<string>) => {
+  if (removedIds) {
+    const liveIds = getLiveSiblingIds(graph, removedIds);
+    for (const node of graph.children ?? []) {
+      if (removedIds.has(node.id) || !isWorkflowOperationNode(node)) {
+        continue;
+      }
+      const nodeMetadata = getRecordEntry(metadata, node.id);
+      const isTrigger = node.id === constants.NODE.TYPE.PLACEHOLDER_TRIGGER || Boolean(nodeMetadata?.isTrigger);
+      const isRoot =
+        graph.id === 'root'
+          ? isTrigger
+          : isTrigger || getDraftActionParents(state, graph, node.id, removedIds).filter((pid) => liveIds.has(pid)).length === 0;
+      if (nodeMetadata) {
+        nodeMetadata.isRoot = isRoot;
+      }
+      if (isRoot) {
+        delete (getRecordEntry(state.operations, node.id) as LogicAppsV2.ActionDefinition)?.runAfter;
+      }
+    }
+    return;
+  }
+
   const rootNodeIds: string[] =
     graph.edges?.reduce(
       (acc, edge) => {
@@ -340,4 +363,127 @@ export const rewireDeletedNodeByDraftDependencies = (
   }
 
   workflowGraph.edges = (workflowGraph.edges ?? []).filter((edge) => edge.source !== nodeId && edge.target !== nodeId);
+};
+
+/**
+ * Inserts a live non-trigger node into `workflowGraph` in Compare mode using live draft `runAfter`
+ * dependencies rather than `workflowGraph.edges` (which may contain baseline-only removed edges or
+ * omit bypass edges through removed ghosts).
+ */
+export const insertNodeByDraftDependencies = (
+  state: WorkflowState,
+  workflowGraph: WorkflowNode,
+  nodesMetadata: NodesMetadata,
+  newNodeId: string,
+  relationshipIds: Pick<RelationshipIds, 'parentId' | 'childId'>,
+  shouldAddRunAfters: boolean,
+  removedIds: ReadonlySet<string>,
+  isParallelBranch?: boolean
+): void => {
+  const { parentId, childId } = relationshipIds;
+  const newNodeOp = getRecordEntry(state.operations, newNodeId) as LogicAppsV2.ActionDefinition | undefined;
+
+  if (isParallelBranch && parentId) {
+    const edgeType = containsIdTag(parentId) ? WORKFLOW_EDGE_TYPES.HEADING_EDGE : undefined;
+    ensureWorkflowEdge(workflowGraph, parentId, newNodeId, edgeType);
+    if (newNodeOp && shouldAddRunAfters && !containsIdTag(parentId)) {
+      newNodeOp.runAfter = { ...(newNodeOp.runAfter ?? {}), [parentId]: [RUN_AFTER_STATUS.SUCCEEDED] };
+    }
+    return;
+  }
+
+  // 1 parent, 1 child
+  if (parentId && childId) {
+    const childOp = getRecordEntry(state.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
+    const preservedParentRunAfter = childOp?.runAfter ? getRecordEntry(childOp.runAfter, parentId) : undefined;
+    const parentEdgeType = containsIdTag(parentId) ? WORKFLOW_EDGE_TYPES.HEADING_EDGE : undefined;
+
+    ensureWorkflowEdge(workflowGraph, parentId, newNodeId, parentEdgeType);
+    if (newNodeOp && shouldAddRunAfters && !containsIdTag(parentId)) {
+      newNodeOp.runAfter = {
+        ...(newNodeOp.runAfter ?? {}),
+        [parentId]: preservedParentRunAfter ? [...preservedParentRunAfter] : [RUN_AFTER_STATUS.SUCCEEDED],
+      };
+    }
+
+    workflowGraph.edges = (workflowGraph.edges ?? []).filter((edge) => !(edge.source === parentId && edge.target === childId));
+    if (childOp?.runAfter) {
+      delete childOp.runAfter[parentId];
+    }
+    ensureWorkflowEdge(workflowGraph, newNodeId, childId);
+    if (childOp) {
+      childOp.runAfter = { ...(childOp.runAfter ?? {}), [newNodeId]: [RUN_AFTER_STATUS.SUCCEEDED] };
+    }
+    return;
+  }
+
+  // X parents, 1 child
+  if (childId) {
+    const draftParents = getDraftActionParents(state, workflowGraph, childId, removedIds).filter((pid) => pid !== newNodeId);
+    const childOp = getRecordEntry(state.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
+    const childRunAfter = childOp?.runAfter ?? {};
+
+    if (draftParents.length > 0) {
+      const nextNewNodeRunAfter: LogicAppsV2.RunAfter = { ...(newNodeOp?.runAfter ?? {}) };
+      for (const pid of draftParents) {
+        if (newNodeOp && shouldAddRunAfters) {
+          nextNewNodeRunAfter[pid] = childRunAfter[pid] ? [...childRunAfter[pid]] : [RUN_AFTER_STATUS.SUCCEEDED];
+        }
+        workflowGraph.edges = (workflowGraph.edges ?? []).filter((edge) => !(edge.source === pid && edge.target === childId));
+        ensureWorkflowEdge(workflowGraph, pid, newNodeId);
+      }
+      if (newNodeOp && shouldAddRunAfters) {
+        newNodeOp.runAfter = nextNewNodeRunAfter;
+      }
+    } else {
+      const structuralParentId = getStructuralParentId(state, workflowGraph, newNodeId, removedIds);
+      if (structuralParentId) {
+        const edgeType = containsIdTag(structuralParentId) ? WORKFLOW_EDGE_TYPES.HEADING_EDGE : undefined;
+        workflowGraph.edges = (workflowGraph.edges ?? []).filter(
+          (edge) => !(edge.source === structuralParentId && edge.target === childId)
+        );
+        ensureWorkflowEdge(workflowGraph, structuralParentId, newNodeId, edgeType);
+      }
+    }
+
+    if (childOp) {
+      childOp.runAfter = { [newNodeId]: [RUN_AFTER_STATUS.SUCCEEDED] };
+    }
+    ensureWorkflowEdge(workflowGraph, newNodeId, childId);
+    return;
+  }
+
+  // 1 parent, X children
+  if (parentId) {
+    const parentMetadata = getRecordEntry(nodesMetadata, parentId);
+    const isParentTrigger = Boolean(parentMetadata?.isTrigger) || parentId === constants.NODE.TYPE.PLACEHOLDER_TRIGGER;
+    const isParentHeader = containsIdTag(parentId);
+
+    let draftChildren: string[];
+    if (isParentTrigger) {
+      draftChildren = getDraftRootChildrenOfTrigger(state, workflowGraph, parentId, removedIds).filter((cid) => cid !== newNodeId);
+    } else if (isParentHeader) {
+      const liveIds = getLiveSiblingIds(workflowGraph, removedIds);
+      draftChildren = Array.from(liveIds).filter(
+        (cid) =>
+          cid !== newNodeId &&
+          !getRecordEntry(nodesMetadata, cid)?.isTrigger &&
+          getDraftActionParents(state, workflowGraph, cid, removedIds).filter((pid) => pid !== newNodeId).length === 0
+      );
+    } else {
+      draftChildren = getDraftActionChildren(state, workflowGraph, parentId, removedIds).filter((cid) => cid !== newNodeId);
+    }
+
+    for (const draftChildId of draftChildren) {
+      workflowGraph.edges = (workflowGraph.edges ?? []).filter((edge) => !(edge.source === parentId && edge.target === draftChildId));
+      moveRunAfterSource(state, draftChildId, parentId, newNodeId, true);
+      ensureWorkflowEdge(workflowGraph, newNodeId, draftChildId);
+    }
+
+    const parentEdgeType = isParentHeader ? WORKFLOW_EDGE_TYPES.HEADING_EDGE : undefined;
+    ensureWorkflowEdge(workflowGraph, parentId, newNodeId, parentEdgeType);
+    if (newNodeOp && shouldAddRunAfters && !isParentHeader) {
+      newNodeOp.runAfter = { ...(newNodeOp.runAfter ?? {}), [parentId]: [RUN_AFTER_STATUS.SUCCEEDED] };
+    }
+  }
 };

@@ -4,7 +4,14 @@ import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInt
 import { isA2AWorkflow } from '../state/workflow/helper';
 import { createWorkflowNode, createWorkflowEdge } from '../utils/graph';
 import type { WorkflowEdge, WorkflowNode } from './models/workflowNode';
-import { reassignEdgeSources, reassignEdgeTargets, addNewEdge, applyIsRootNode, removeEdge } from './restructuringHelpers';
+import {
+  reassignEdgeSources,
+  reassignEdgeTargets,
+  addNewEdge,
+  applyIsRootNode,
+  removeEdge,
+  insertNodeByDraftDependencies,
+} from './restructuringHelpers';
 import type { DiscoveryOperation, DiscoveryResultTypes, LogicAppsV2, SubgraphType } from '@microsoft/logic-apps-shared';
 import {
   removeIdTag,
@@ -21,6 +28,7 @@ export interface AddNodePayload {
   relationshipIds: RelationshipIds;
   isParallelBranch?: boolean;
   isTrigger?: boolean;
+  compareRemovedNodeIds?: string[];
 }
 
 export const addNodeToWorkflow = (
@@ -58,8 +66,22 @@ export const addNodeToWorkflow = (
   state.operations[newNodeId] = { ...state.operations[newNodeId], type: operation.type, kind: operation.kind };
   state.newlyAddedOperations[newNodeId] = newNodeId;
 
+  const removedSet = payload.compareRemovedNodeIds !== undefined ? new Set(payload.compareRemovedNodeIds) : undefined;
+
+  if (removedSet) {
+    insertNodeByDraftDependencies(
+      state,
+      workflowGraph,
+      nodesMetadata,
+      newNodeId,
+      relationshipIds,
+      shouldAddRunAfters,
+      removedSet,
+      isParallelBranch
+    );
+  }
   // Parallel Branch creation, just add the singular node
-  if (isParallelBranch && parentId) {
+  else if (isParallelBranch && parentId) {
     addNewEdge(state, parentId, newNodeId, workflowGraph, shouldAddRunAfters);
   }
   // 1 parent, 1 child
@@ -83,7 +105,7 @@ export const addNodeToWorkflow = (
     addNewEdge(state, parentId, newNodeId, workflowGraph, shouldAddRunAfters);
   }
 
-  applyIsRootNode(state, workflowGraph, nodesMetadata);
+  applyIsRootNode(state, workflowGraph, nodesMetadata, removedSet);
 
   // Increase action count of graph
   if (nodesMetadata[workflowGraph.id]) {

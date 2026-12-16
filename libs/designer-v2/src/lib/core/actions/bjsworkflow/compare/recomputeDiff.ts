@@ -60,9 +60,10 @@ const extractLiveDraftNonWorkflowData = (rootState: RootState) => {
     }
   }
 
+  const baselineNotes = compare.baselineWorkflow?.notes ?? {};
   const draftNotes = filterRecord(
     rootState.notes.notes,
-    (id, note) => !isNoteRemovedInCompare(compare, id) && !isNullOrEmpty(note?.content)
+    (id, note) => !isNoteRemovedInCompare(compare, id) && (!isNullOrEmpty(note?.content) || Boolean(baselineNotes[id]))
   );
 
   const draftParameters =
