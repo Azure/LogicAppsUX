@@ -105,6 +105,8 @@ vi.mock('@microsoft/logic-apps-designer-v2', async () => {
     Constants: { SKU: { STANDARD: 'standard' } },
     store: { dispatch: vi.fn(), getState: () => mocks.designerStoreState },
     serializeBJSWorkflow: (...args: any[]) => (mocks.serializeBJSWorkflow as any)(...args),
+    isConnectionReferenceRemovedInCompare: (compare: any, referenceKey: string) =>
+      Boolean(compare?.isCompareView && compare?.connections?.[referenceKey]?.status === 'removed'),
     isActiveGraphMetadataReady: () => true,
     getActiveGraphLoadGeneration: () => 1,
     setIsWorkflowDirty: vi.fn(),
@@ -616,5 +618,41 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     mocks.codeEditorValue = undefined;
     mocks.codeEditorHasChanges = false;
     alertSpy.mockRestore();
+  });
+
+  it('omits removed compare connectionReferences when syncing Compare edits back to Designer', async () => {
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+    await enterCompare();
+
+    mocks.designerStoreState = {
+      workflow: { isDirty: true },
+      connections: {
+        connectionReferences: {
+          sql: connRef('sql', 'sql'),
+          unusedDraftConn: connRef('AzureQueues', 'Unused Draft Conn'),
+          removedProdConn: connRef('AzureBlob', 'Removed Prod Conn'),
+        },
+      },
+      compare: {
+        isCompareView: true,
+        connections: {
+          sql: { status: 'unchanged' },
+          unusedDraftConn: { status: 'added' },
+          removedProdConn: { status: 'removed' },
+        },
+      },
+      operations: { operationMetadata: {} },
+    };
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce(
+      makeSerialized({
+        sql: connRef('sql', 'sql'),
+      })
+    );
+
+    await exitCompare();
+    expect(mocks.workflow?.connectionReferences?.sql).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.unusedDraftConn).toBeDefined();
+    expect(mocks.workflow?.connectionReferences?.removedProdConn).toBeUndefined();
   });
 });

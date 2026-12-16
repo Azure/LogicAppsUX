@@ -18,10 +18,14 @@ import {
   recomputeCompareDiff,
   resolveLiveRunAfter,
   revertCompareNode,
+  revertCompareNote,
   revertCompareRunAfter,
   revertCompareWorkflowParameter,
   wouldCreateRunAfterCycle,
 } from '../compareRevert';
+import { onUndoClick } from '../undoRedo';
+import { selectAllConnectionErrors } from '../../../state/operation/operationSelector';
+import { advanceGraphLoadGeneration, markGraphLoadGenerationReady } from '../../../parsers/graphLoadGeneration';
 import { collectReferencedStaticResultNames, serializeWorkflow } from '../serializer';
 import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
 import modalReducer from '../../../state/modal/modalSlice';
@@ -34,6 +38,7 @@ import {
   isActiveGraphMetadataReady,
 } from '../../../parsers/ParseReduxAction';
 import operationsReducer, {
+  ErrorLevel,
   initializeNodes,
   initializeOperationInfo,
   updateNodeParameters,
@@ -58,6 +63,7 @@ import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/
 import type { Workflow } from '../../../../common/models/workflow';
 
 const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow) => {
+  markGraphLoadGenerationReady(advanceGraphLoadGeneration());
   const draftDeserialized = BJSDeserialize(draftWorkflow.definition, null, false, draftWorkflow.kind);
   const prodDeserialized = BJSDeserialize(prodWorkflow.definition, null, false, prodWorkflow.kind);
   const { mergedWorkflow, diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
@@ -374,13 +380,21 @@ describe('compareRevert & Draft-only serialization', () => {
       expect(store.getState().compare.workflowParameters.newParam).toBeUndefined();
     });
 
-    it('reverts a removed parameter by restoring it into the draft', async () => {
+    it('reverts a removed parameter by restoring it into the draft and saves an undo snapshot', async () => {
       const store = buildTestStore(draftWorkflow, prodWorkflow);
       expect(store.getState().compare.workflowParameters.legacyParam.status).toBe('removed');
+      expect(store.getState().undoRedo.past).toHaveLength(0);
 
       await store.dispatch(revertCompareWorkflowParameter({ parameterId: '__compare_removed__:legacyParam' }) as any);
       expect(store.getState().workflowParameters.definitions.legacyParam.value).toBe('v1');
       expect(store.getState().compare.workflowParameters.legacyParam.status).toBe('unchanged');
+      expect(store.getState().undoRedo.past).toHaveLength(1);
+      expect(store.getState().undoRedo.past[0].compareRemovedMembership?.workflowParameterNames).toContain('legacyParam');
+
+      await store.dispatch(onUndoClick() as any);
+      expect(store.getState().compare.workflowParameters.legacyParam.status).toBe('removed');
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect(serialized.parameters?.legacyParam).toBeUndefined();
     });
 
     it('revalidates when reverting a single field leaves an invalid type/value combination', async () => {
@@ -433,7 +447,7 @@ describe('compareRevert & Draft-only serialization', () => {
       },
     };
 
-    it('restores a removed node into the draft and rewires downstream runAfter', async () => {
+    it('restores a removed node into the draft, rewires downstream runAfter, and saves a reversible undo snapshot', async () => {
       const store = buildTestStore(draftWorkflow, prodWorkflow);
       expect(store.getState().compare.nodes.Step_Legacy.status).toBe('removed');
 
@@ -444,8 +458,14 @@ describe('compareRevert & Draft-only serialization', () => {
         Step_Legacy: ['Succeeded'],
       });
       expect(store.getState().compare.revertVersion).toBeGreaterThan(0);
-      // Restoring a removed ghost node should not push a misleading undo snapshot
-      expect(store.getState().undoRedo.past).toHaveLength(0);
+      expect(store.getState().undoRedo.past).toHaveLength(1);
+      expect(store.getState().undoRedo.past[0].compareRemovedMembership?.nodeIds).toContain('Step_Legacy');
+
+      await store.dispatch(onUndoClick() as any);
+      expect(store.getState().compare.nodes.Step_Legacy.status).toBe('removed');
+      expect((store.getState().workflow.operations.Step_End as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Step_A: ['Succeeded', 'Failed'],
+      });
     });
 
     it('reverts a modified node runAfter back to live baseline predecessors and saves an undo snapshot', async () => {
@@ -1562,6 +1582,93 @@ describe('compareRevert & Draft-only serialization', () => {
       // Only the thunk pending/fulfilled lifecycle actions should fire; addRunAfter must never be dispatched
       const dispatchedTypes = dispatch.mock.calls.map(([action]) => action?.type);
       expect(dispatchedTypes).not.toContain('workflow/addRunAfter');
+    });
+  });
+
+  describe('revertCompareNote and compare error selectors', () => {
+    const baseDef = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+      triggers: { manual: { type: 'Request', kind: 'Http' } },
+      actions: { Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+    };
+
+    const prodNote = {
+      content: 'Baseline note',
+      color: '#FFFBCC',
+      metadata: { position: { x: 10, y: 20 }, width: 200, height: 100 },
+    };
+    const modifiedNote = {
+      content: 'Edited note',
+      color: '#CCE5FF',
+      metadata: { position: { x: 40, y: 50 }, width: 220, height: 120 },
+    };
+    const removedNote = {
+      content: 'Removed baseline note',
+      color: '#FFE0E0',
+      metadata: { position: { x: 80, y: 90 }, width: 180, height: 110 },
+    };
+    const addedNote = {
+      content: 'Brand new draft note',
+      color: '#E0FFE0',
+      metadata: { position: { x: 120, y: 130 }, width: 190, height: 115 },
+    };
+
+    it('reverts added, modified, and removed notes with undo snapshots and accurate serialization', async () => {
+      const store = buildTestStore(
+        { definition: baseDef, notes: { noteMod: modifiedNote, noteAdded: addedNote } },
+        { definition: baseDef, notes: { noteMod: prodNote, noteRemoved: removedNote } }
+      );
+
+      expect(store.getState().compare.notes.noteAdded?.status).toBe('added');
+      expect(store.getState().compare.notes.noteMod?.status).toBe('modified');
+      expect(store.getState().compare.notes.noteRemoved?.status).toBe('removed');
+
+      // 1. Revert added note -> deleted from draft and undo snapshot saved
+      await store.dispatch(revertCompareNote({ noteId: 'noteAdded' }) as any);
+      expect(store.getState().notes.notes.noteAdded).toBeUndefined();
+      expect(store.getState().compare.notes.noteAdded).toBeUndefined();
+      expect(store.getState().undoRedo.past).toHaveLength(1);
+
+      // 2. Revert modified note -> restored to baseline content/color/metadata
+      await store.dispatch(revertCompareNote({ noteId: 'noteMod' }) as any);
+      expect(store.getState().notes.notes.noteMod).toEqual(prodNote);
+      expect(store.getState().compare.notes.noteMod?.status).toBe('unchanged');
+      expect(store.getState().undoRedo.past).toHaveLength(2);
+
+      // 3. Revert removed note -> restored into draft and included in serialized output
+      await store.dispatch(revertCompareNote({ noteId: 'noteRemoved' }) as any);
+      expect(store.getState().notes.notes.noteRemoved).toEqual(removedNote);
+      expect(store.getState().compare.notes.noteRemoved?.status).toBe('unchanged');
+      expect(store.getState().undoRedo.past).toHaveLength(3);
+      expect(store.getState().undoRedo.past[2].compareRemovedMembership?.noteIds).toContain('noteRemoved');
+
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect(serialized.notes).toEqual({ noteMod: prodNote, noteRemoved: removedNote });
+
+      // Undo rolls back the removed-note restore
+      await store.dispatch(onUndoClick() as any);
+      expect(store.getState().compare.notes.noteRemoved?.status).toBe('removed');
+    });
+
+    it('excludes removed compare ghost nodes from selectAllConnectionErrors', () => {
+      const state = {
+        operations: {
+          errors: {
+            LiveNode: { [ErrorLevel.Connection]: { message: 'Missing connection' } },
+            RemovedGhost: { [ErrorLevel.Connection]: { message: 'Stale prod connection error' } },
+          },
+        },
+        compare: {
+          isCompareView: true,
+          nodes: {
+            LiveNode: { status: 'modified' },
+            RemovedGhost: { status: 'removed' },
+          },
+        },
+      } as any;
+
+      expect(selectAllConnectionErrors(state)).toEqual({ LiveNode: 'Missing connection' });
     });
   });
 });

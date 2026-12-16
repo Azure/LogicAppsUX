@@ -12,11 +12,14 @@ import { DesignerCommandBar } from '../DesignerCommandBarV2';
 const mocks = vi.hoisted(() => ({
   serialize: vi.fn(),
   flush: vi.fn(),
+  designerState: { operations: { inputParameters: {} }, customCode: {}, compare: { isCompareView: false, nodes: {} } } as any,
 }));
 vi.mock('@microsoft/logic-apps-designer-v2', () => ({
-  store: { getState: () => ({ operations: { inputParameters: {} }, customCode: {} }) },
+  store: { getState: () => mocks.designerState },
   serializeBJSWorkflow: mocks.serialize,
   flushPendingFoundryUpdates: mocks.flush,
+  isNodeRemovedInCompare: (compare: any, nodeId: string) =>
+    Boolean(compare?.isCompareView && compare?.nodes?.[nodeId]?.status === 'removed'),
   useIsDesignerDirty: () => true,
   useIsWorkflowEmpty: () => false,
   useNodesAndDynamicDataInitialized: () => true,
@@ -48,7 +51,7 @@ const deferred = () => {
 };
 const mountCommandBar = (overrides: Partial<ComponentProps<typeof DesignerCommandBar>> = {}) => {
   const queryClient = new QueryClient();
-  const store = configureStore({ reducer: () => ({ operations: { inputParameters: {} } }) });
+  const store = configureStore({ reducer: () => mocks.designerState });
   const save = vi.fn().mockResolvedValue(undefined);
   const discard = vi.fn().mockResolvedValue(undefined);
   const rendered = render(
@@ -84,6 +87,7 @@ const advance = async (ms: number) => {
 describe('Draft discard and autosave ordering', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    mocks.designerState = { operations: { inputParameters: {} }, customCode: {}, compare: { isCompareView: false, nodes: {} } };
     mocks.serialize.mockReset().mockResolvedValue({ definition: { triggers: {} } });
     mocks.flush.mockReset().mockResolvedValue(undefined);
     vi.spyOn(window, 'alert').mockImplementation(() => undefined);
@@ -153,5 +157,31 @@ describe('Draft discard and autosave ordering', () => {
     expect(mounted.save.mock.calls[0][3]).toBe(true);
     await advance(5000);
     expect(mounted.save).toHaveBeenCalledOnce();
+  });
+
+  it('ignores input validation errors on removed compare ghost nodes so Publish stays enabled', () => {
+    mocks.designerState = {
+      operations: {
+        inputParameters: {
+          RemovedGhost: {
+            parameterGroups: {
+              default: {
+                parameters: [{ validationErrors: ['Stale prod validation error'] }],
+              },
+            },
+          },
+        },
+      },
+      customCode: {},
+      compare: {
+        isCompareView: true,
+        nodes: {
+          RemovedGhost: { status: 'removed' },
+        },
+      },
+    };
+
+    mountCommandBar({ isCompareView: true, isDesignerView: false });
+    expect(screen.getByText('Publish')).toBeEnabled();
   });
 });

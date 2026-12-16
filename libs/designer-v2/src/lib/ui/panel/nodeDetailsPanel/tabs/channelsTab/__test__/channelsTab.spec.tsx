@@ -33,17 +33,30 @@ vi.mock('../../../../../../core/state/designerOptions/designerOptionsSelectors',
 const createMockStore = (initialState: {
   readOnly?: boolean;
   isCompareView?: boolean;
+  removedNodeId?: string;
 }) => {
   const dispatched: Array<{ type: string }> = [];
   const stateRef = {
     designerOptions: { readOnly: initialState.readOnly ?? false },
-    compare: { isCompareView: initialState.isCompareView ?? false },
+    compare: {
+      isCompareView: initialState.isCompareView ?? false,
+      nodes: initialState.removedNodeId ? { [initialState.removedNodeId]: { status: 'removed' } } : {},
+    },
     operations: { inputParameters: {} },
   };
   const store = configureStore({
     reducer: (state = stateRef, action: { type: string }) => {
-      if (action.type === 'test/setCompareView') {
-        return { ...state, compare: { isCompareView: true } };
+      if (action.type === 'test/setReadOnly') {
+        return { ...state, designerOptions: { ...state.designerOptions, readOnly: true } };
+      }
+      if (action.type === 'test/setCompareRemoved') {
+        return {
+          ...state,
+          compare: {
+            isCompareView: true,
+            nodes: { Agent_1: { status: 'removed' } },
+          },
+        };
       }
       if (!action.type.startsWith('@@')) {
         dispatched.push(action);
@@ -64,7 +77,39 @@ describe('ChannelsTab', () => {
     vi.clearAllMocks();
   });
 
-  it('aborts channel dispatches when Compare mode activates during async metadata load', async () => {
+  it('aborts channel dispatches when the agent node becomes removed in Compare mode during async metadata load', async () => {
+    let resolveLoad!: (value: unknown) => void;
+    getAllNodeDataMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        })
+    );
+
+    const { store, dispatched } = createMockStore({ isCompareView: true });
+    const { getByDisplayValue } = render(
+      <Provider store={store}>
+        <IntlProvider locale="en">
+          <ChannelsTab nodeId="Agent_1" />
+        </IntlProvider>
+      </Provider>
+    );
+
+    fireEvent.click(getByDisplayValue('input-ouput'));
+    expect(getAllNodeDataMock).toHaveBeenCalledTimes(1);
+
+    store.dispatch({ type: 'test/setCompareRemoved' });
+    resolveLoad(makeResolvedOps());
+
+    await waitFor(() => {
+      expect((getByDisplayValue('input-ouput') as HTMLInputElement).disabled).toBe(true);
+    });
+
+    expect(dispatched.some((a) => a.type === initializeNodeOperationInputsData.type)).toBe(false);
+    expect(dispatched.some((a) => a.type === setIsWorkflowParametersDirty.type)).toBe(false);
+  });
+
+  it('aborts channel dispatches when readOnly activates during async metadata load', async () => {
     let resolveLoad!: (value: unknown) => void;
     getAllNodeDataMock.mockImplementation(
       () =>
@@ -85,7 +130,7 @@ describe('ChannelsTab', () => {
     fireEvent.click(getByDisplayValue('input-ouput'));
     expect(getAllNodeDataMock).toHaveBeenCalledTimes(1);
 
-    store.dispatch({ type: 'test/setCompareView' });
+    store.dispatch({ type: 'test/setReadOnly' });
     resolveLoad(makeResolvedOps());
 
     await waitFor(() => {

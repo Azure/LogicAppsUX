@@ -30,4 +30,35 @@ describe('wrapSelectedNodesInScope', () => {
       wrapSelectedNodesInScope.fulfilled.type,
     ]);
   });
+
+  it('rejects grouping when any selected node is a removed compare ghost', async () => {
+    const initial = getMockedInitialRootState();
+    const nodeIds = ['Compose', 'Response'];
+    const workflow = {
+      ...initial.workflow,
+      graph: {
+        id: 'root',
+        type: WORKFLOW_NODE_TYPES.GRAPH_NODE,
+        children: nodeIds.map((id) => createWorkflowNode(id)),
+        edges: [createWorkflowEdge('Compose', 'Response')],
+      },
+      nodesMetadata: { Compose: { graphId: 'root' }, Response: { graphId: 'root' } },
+    };
+    const compare = {
+      ...initial.compare,
+      isCompareView: true,
+      nodes: {
+        Compose: { status: 'unchanged' as const, changes: [] },
+        Response: { status: 'removed' as const, changes: [] },
+      },
+    };
+    const dispatch = vi.fn();
+
+    await wrapSelectedNodesInScope({ nodeIds, scopeType: 'Scope' })(dispatch, () => ({ ...initial, workflow, compare }), undefined);
+
+    expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
+      wrapSelectedNodesInScope.pending.type,
+      wrapSelectedNodesInScope.fulfilled.type,
+    ]);
+  });
 });

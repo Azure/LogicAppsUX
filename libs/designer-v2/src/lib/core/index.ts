@@ -154,6 +154,8 @@ export {
 export {
   diffNonWorkflowData,
   getEdgeCompareKey,
+  isConnectionReferenceRemovedInCompare,
+  isNodeRemovedInCompare,
   mergeDeserializedWorkflows,
   type CategoryCompareCounts,
   type CompareDiffResult,

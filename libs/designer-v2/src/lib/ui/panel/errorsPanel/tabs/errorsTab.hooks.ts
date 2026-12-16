@@ -4,6 +4,7 @@ import { MessageLevel } from '@microsoft/designer-ui';
 import { createSelector } from '@reduxjs/toolkit';
 
 import type { RootState } from '../../../../core';
+import { isNodeRemovedInCompare } from '../../../../core/utils/compare';
 import { useAllConnectionErrors } from '../../../../core/state/operation/operationSelector';
 import { useAllSettingsValidationErrors } from '../../../../core/state/setting/settingSelector';
 import type { ErrorMessage } from '../../../../core/state/workflow/workflowInterfaces';
@@ -13,10 +14,13 @@ import { useFlowErrors } from '../../../../core/state/workflow/workflowSelectors
 /// Input Parameters
 
 const getAllInputErrors = createSelector(
-  [(state: RootState) => state.operations.inputParameters],
-  (inputParameters): Record<string, string[]> => {
+  [(state: RootState) => state.operations.inputParameters, (state: RootState) => state.compare],
+  (inputParameters, compare): Record<string, string[]> => {
     const validationErrorToShow: Record<string, string[]> = {};
     for (const [nodeId, nodeParams] of Object.entries(inputParameters ?? {})) {
+      if (isNodeRemovedInCompare(compare, nodeId)) {
+        continue;
+      }
       const errors = Object.values(nodeParams.parameterGroups).flatMap((parameterGroup) =>
         Object.values(parameterGroup.parameters).flatMap((parameter) => parameter.validationErrors ?? [])
       );

@@ -1,6 +1,7 @@
 import constants from '../../../common/constants';
 import type { RootState, AppDispatch } from '../../store';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 import { getNewNodeId } from '../../utils/graph';
 import { getOrderedSelectedChain, getCommonGraphId, getTopLevelSelectedNodes } from '../../utils/multiselect';
 import { initializeOperationInfo } from '../../state/operation/operationMetadataSlice';
@@ -58,12 +59,15 @@ export const wrapSelectedNodesInScope = createAsyncThunk(
   async (payload: WrapSelectedNodesPayload, { dispatch, getState }): Promise<string | undefined> => {
     const { nodeIds: rawNodeIds, scopeType } = payload;
     const state = getState() as RootState;
-    if (isWorkflowEditLocked(state.designerOptions)) {
-      return;
+    if (isWorkflowEditLocked(state.designerOptions) || rawNodeIds.some((id) => isNodeRemovedInCompare(state.compare, id))) {
+      return undefined;
     }
 
     // Filter to top-level nodes only — children nested inside a selected scope stay put.
     const nodeIds = getTopLevelSelectedNodes(state.workflow, rawNodeIds);
+    if (nodeIds.some((id) => isNodeRemovedInCompare(state.compare, id))) {
+      return undefined;
+    }
 
     const orderedChain = getOrderedSelectedChain(state.workflow, nodeIds);
     const graphId = getCommonGraphId(state.workflow, nodeIds);

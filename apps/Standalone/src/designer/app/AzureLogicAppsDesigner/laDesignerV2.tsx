@@ -75,6 +75,7 @@ import {
   BJSWorkflowProvider,
   Designer,
   getReactQueryClient,
+  isConnectionReferenceRemovedInCompare,
   serializeBJSWorkflow,
   getActiveGraphLoadGeneration,
   isActiveGraphMetadataReady,
@@ -855,13 +856,21 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       };
       const nextParameters = updatedDraft.parameters as unknown as ParametersData | undefined;
       const nextNotes = updatedDraft.notes as unknown as NotesData | undefined;
-      const reduxConnectionReferences = DesignerStore.getState().connections?.connectionReferences;
+      const designerState = DesignerStore.getState();
+      const reduxConnectionReferences = designerState.connections?.connectionReferences;
+      const liveReduxConnectionReferences = reduxConnectionReferences
+        ? Object.fromEntries(
+            Object.entries(reduxConnectionReferences).filter(
+              ([referenceKey]) => !isConnectionReferenceRemovedInCompare(designerState.compare, referenceKey)
+            )
+          )
+        : undefined;
       const nextConnectionReferencesOverride =
-        updatedDraft.connectionReferences || (reduxConnectionReferences && Object.keys(reduxConnectionReferences).length > 0)
+        updatedDraft.connectionReferences || (liveReduxConnectionReferences && Object.keys(liveReduxConnectionReferences).length > 0)
           ? {
               baseline: connectionReferencesOverride?.baseline ?? clone(connectionReferences),
               draft: clone({
-                ...reduxConnectionReferences,
+                ...liveReduxConnectionReferences,
                 ...updatedDraft.connectionReferences,
               }),
             }

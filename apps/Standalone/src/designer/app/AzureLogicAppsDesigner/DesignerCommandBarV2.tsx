@@ -21,6 +21,7 @@ import { isNullOrEmpty, ChatbotService, useThrottledEffect } from '@microsoft/lo
 import type { AppDispatch, CustomCodeFileNameMapping, RootState, Workflow } from '@microsoft/logic-apps-designer-v2';
 import {
   store as DesignerStore,
+  isNodeRemovedInCompare,
   serializeBJSWorkflow,
   updateCallbackUrl,
   useIsDesignerDirty,
@@ -182,6 +183,9 @@ export const DesignerCommandBar = ({
       });
 
       const validationErrorsList = Object.entries(designerState.operations.inputParameters).reduce((acc: any, [id, nodeInputs]) => {
+        if (isNodeRemovedInCompare(designerState.compare, id)) {
+          return acc;
+        }
         const hasValidationErrors = Object.values(nodeInputs.parameterGroups).some((parameterGroup) => {
           return parameterGroup.parameters.some((parameter) => {
             const validationErrors = validateParameter(parameter, parameter.value);
@@ -290,10 +294,12 @@ export const DesignerCommandBar = ({
   });
 
   const allInputErrors = useSelector((state: RootState) => {
-    return (Object.entries(state.operations.inputParameters) ?? []).filter(([_id, nodeInputs]) =>
-      Object.values(nodeInputs.parameterGroups).some((parameterGroup) =>
-        parameterGroup.parameters.some((parameter) => (parameter?.validationErrors?.length ?? 0) > 0)
-      )
+    return (Object.entries(state.operations.inputParameters) ?? []).filter(
+      ([id, nodeInputs]) =>
+        !isNodeRemovedInCompare(state.compare, id) &&
+        Object.values(nodeInputs.parameterGroups).some((parameterGroup) =>
+          parameterGroup.parameters.some((parameter) => (parameter?.validationErrors?.length ?? 0) > 0)
+        )
     );
   });
   const allWorkflowParameterErrors = useWorkflowParameterValidationErrors();

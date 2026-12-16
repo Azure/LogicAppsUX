@@ -1,5 +1,6 @@
 import type { NodeStaticResults } from '../../actions/bjsworkflow/staticresults';
 import type { RootState } from '../../store';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName, shouldUseParameterInGroup } from '../../utils/parameters/helper';
 import type { ErrorInfo, NodeDependencies, NodeInputs, OperationMetadataState } from './operationMetadataSlice';
 import { ErrorLevel } from './operationMetadataSlice';
@@ -126,9 +127,12 @@ export const useOperationDynamicInputsError = (nodeId: string | undefined): stri
     )
   );
 
-const selectAllConnectionErrors = createSelector(getOperationState, (state) => {
+export const selectAllConnectionErrors = createSelector([getOperationState, (state: RootState) => state.compare], (state, compare) => {
   const result: Record<string, string> = {};
   for (const [nodeId, errors] of Object.entries(state.errors ?? {})) {
+    if (isNodeRemovedInCompare(compare, nodeId)) {
+      continue;
+    }
     const connectionError = errors?.[ErrorLevel.Connection];
     if (connectionError) {
       result[nodeId] = connectionError.message;

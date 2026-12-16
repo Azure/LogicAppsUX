@@ -137,6 +137,32 @@ describe('useAllInputErrors', () => {
       node1: ['Error A', 'Error B'],
     });
   });
+
+  it('should exclude removed compare ghost nodes from input errors', () => {
+    (mockState.current as any).compare = {
+      isCompareView: true,
+      nodes: {
+        node1: { status: 'modified' },
+        removedGhost: { status: 'removed' },
+      },
+    };
+    mockState.current.operations.inputParameters = {
+      node1: {
+        parameterGroups: {
+          group1: { parameters: { param1: { validationErrors: ['Live error'] } } },
+        },
+      },
+      removedGhost: {
+        parameterGroups: {
+          group1: { parameters: { param1: { validationErrors: ['Stale removed error'] } } },
+        },
+      },
+    };
+    const { result } = renderHook(() => useAllInputErrors());
+    expect(result.current).toEqual({
+      node1: ['Live error'],
+    });
+  });
 });
 
 describe('useAllSettingErrors', () => {

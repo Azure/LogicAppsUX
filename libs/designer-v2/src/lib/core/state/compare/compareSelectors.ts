@@ -20,6 +20,7 @@ import {
   type WorkflowParameterCompareData,
 } from '../../utils/compare';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
+import { useReadOnly } from '../designerOptions/designerOptionsSelectors';
 import type { CompareLabels, ResolvedCompareLabels } from './compareSlice';
 
 const emptySummary: CompareSummary = {
@@ -52,13 +53,13 @@ export const useIsNodeCompareRemoved = (nodeId: string | undefined): boolean => 
 };
 
 export const useIsNodeReadOnly = (nodeId?: string, parentNodeId?: string): boolean => {
-  return useSelector((state: RootState) =>
+  const isReadOnly = useReadOnly();
+  const isCompareRemoved = useSelector((state: RootState) =>
     Boolean(
-      state.designerOptions?.readOnly ||
-        (nodeId && isNodeRemovedInCompare(state.compare, nodeId)) ||
-        (parentNodeId && isNodeRemovedInCompare(state.compare, parentNodeId))
+      (nodeId && isNodeRemovedInCompare(state.compare, nodeId)) || (parentNodeId && isNodeRemovedInCompare(state.compare, parentNodeId))
     )
   );
+  return isReadOnly || isCompareRemoved;
 };
 
 export const useCompareRevertVersion = (): number => {

@@ -1617,22 +1617,8 @@ export const ParameterSection = ({
                 editorViewModel: undefined,
               };
 
-      dispatch(
-        updateNodeParameters({
-          nodeId,
-          parameters: [
-            {
-              groupId: group.id,
-              parameterId: param.id,
-              propertiesToUpdate,
-            },
-          ],
-          isUserAction: true,
-        })
-      );
-
       if (isInitializeVariableOperation(operationInfo)) {
-        const variablesList = beforeParam?.editorViewModel?.variables;
+        const variablesList = clonedBeforeViewModel?.variables;
         if (Array.isArray(variablesList)) {
           dispatch(
             updateVariableInfo({
@@ -1646,9 +1632,76 @@ export const ParameterSection = ({
         }
       }
 
+      const nodeMetadataInfo = getRecordEntry(nodesMetadata, nodeId);
+      if (nodeMetadataInfo?.subgraphType === SUBGRAPH_TYPES.AGENT_CONDITION && nodeMetadataInfo?.parentNodeId) {
+        const agentParameters = (clonedBeforeViewModel?.variables ?? []) as InitializeVariableProps[];
+        const agentParameterMap: Record<string, AgentParameterDeclaration> = Object.fromEntries(
+          agentParameters.map(({ name, type, description }) => [
+            name?.[0]?.value,
+            {
+              name: name?.[0]?.value,
+              type: type?.[0]?.value,
+              description: convertSegmentsToString(description ?? []),
+            },
+          ])
+        );
+        dispatch(
+          updateAgentParameter({
+            id: nodeId,
+            agent: nodeMetadataInfo.parentNodeId,
+            agentParameter: agentParameterMap,
+          })
+        );
+        const agentParameterUpdates = agentParameters
+          .map(({ name, type, description }) => {
+            const paramName = name?.[0]?.value;
+            if (!paramName) {
+              return null;
+            }
+            return {
+              name: paramName,
+              type: type?.[0]?.value ?? '',
+              description: convertSegmentsToString(description ?? []),
+            };
+          })
+          .filter((entry): entry is { name: string; type: string; description: string } => entry !== null);
+        if (agentParameterUpdates.length > 0) {
+          dispatch(updateAgentParametersInNode(agentParameterUpdates));
+        }
+      }
+
+      dispatch(
+        updateParameterAndDependencies({
+          nodeId,
+          groupId: group.id,
+          parameterId: param.id,
+          properties: propertiesToUpdate,
+          isTrigger,
+          operationInfo,
+          connectionReference,
+          nodeInputs,
+          dependencies: clone(dependencies),
+          operationDefinition,
+          skipStateSave: true,
+        })
+      );
+
       dispatch(bumpCompareRevertVersion());
     },
-    [dispatch, group.id, isCompareEditable, nodeId, operationInfo, readOnly]
+    [
+      connectionReference,
+      dependencies,
+      dispatch,
+      group.id,
+      isCompareEditable,
+      isTrigger,
+      nodeId,
+      nodeInputs,
+      nodesMetadata,
+      operationDefinition,
+      operationInfo,
+      readOnly,
+    ]
   );
 
   const matchedBeforeKeys = new Set<string>();

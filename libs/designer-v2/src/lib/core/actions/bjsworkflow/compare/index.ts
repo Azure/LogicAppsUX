@@ -2,6 +2,7 @@ export { areLiveOperationsInitialized, getBaselineConnectionReferences, recomput
 export {
   REMOVED_WORKFLOW_PARAM_ID_PREFIX,
   revertCompareNode,
+  revertCompareNote,
   revertCompareRunAfter,
   revertCompareWorkflowParameter,
 } from './revertThunks';

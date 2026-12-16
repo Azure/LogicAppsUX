@@ -4,9 +4,11 @@ import {
   bumpCompareRevertVersion,
   restoreCompareRemovedConnectionReference,
   restoreCompareRemovedNodes,
+  restoreCompareRemovedNote,
   restoreCompareRemovedWorkflowParameter,
 } from '../../../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../../../state/connection/connectionSlice';
+import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
 import { updateStaticResultProperties } from '../../../state/staticresultschema/staticresultsSlice';
 import { isA2AWorkflow } from '../../../state/workflow/helper';
 import { getWorkflowNodeFromGraphState } from '../../../state/workflow/workflowGraphTraversal';
@@ -203,9 +205,9 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
     }
     const wasA2A = isA2AWorkflow(rootState.workflow);
 
-    // Removed-node ghost status lives in the compare slice outside undo history, so skip
-    // pushing a snapshot that Ctrl+Z would not be able to roll back cleanly.
-    // Also revive any removed ancestor containers so restoring a nested child doesn't get
+    await dispatch(storeStateToUndoRedoHistory({ type: revertCompareNode.pending.type }));
+
+    // Revive any removed ancestor containers so restoring a nested child doesn't get
     // dropped on the next serialization when its enclosing scope is still marked removed.
     const removedAncestorIds = Array.from(
       new Set([
@@ -434,11 +436,10 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
       return;
     }
 
+    await dispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
+
     if (compareData.status === 'removed') {
-      // Removed-parameter ghost status lives in the compare slice outside undo history.
       dispatch(restoreCompareRemovedWorkflowParameter(paramName));
-    } else {
-      await dispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
     }
 
     // If a renamed live parameter still occupies `paramName` as its Redux key, allocate a fresh
@@ -473,3 +474,47 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
     await dispatch(recomputeCompareDiff());
   }
 );
+
+/**
+ * Reverts a single note in editable compare view back to its baseline state:
+ * - `added`: deletes the note from draft.
+ * - `modified`: restores the baseline note content, color, and layout metadata.
+ * - `removed`: restores the removed baseline note back into draft and clears its removed ghost status.
+ */
+export const revertCompareNote = createAsyncThunk('compare/revertNote', async ({ noteId }: { noteId: string }, { getState, dispatch }) => {
+  const rootState = getState() as RootState;
+  const { compare, designerOptions, undoRedo } = rootState;
+  if (
+    !compare?.isCompareView ||
+    !compare.baselineWorkflow ||
+    designerOptions.readOnly ||
+    designerOptions.isMonitoringView ||
+    (undoRedo.activeHistoryTransactions ?? 0) > 0
+  ) {
+    return;
+  }
+
+  const noteCompare = compare.notes[noteId];
+  if (!noteCompare || noteCompare.status === 'unchanged') {
+    return;
+  }
+
+  await dispatch(storeStateToUndoRedoHistory({ type: revertCompareNote.pending.type }));
+
+  if (noteCompare.status === 'added') {
+    dispatch(deleteNote(noteId));
+    await dispatch(recomputeCompareDiff());
+    return;
+  }
+
+  const baselineNote = noteCompare.before;
+  if (!baselineNote) {
+    return;
+  }
+
+  if (noteCompare.status === 'removed') {
+    dispatch(restoreCompareRemovedNote(noteId));
+  }
+  dispatch(restoreNote({ id: noteId, note: clone(baselineNote) }));
+  await dispatch(recomputeCompareDiff());
+});

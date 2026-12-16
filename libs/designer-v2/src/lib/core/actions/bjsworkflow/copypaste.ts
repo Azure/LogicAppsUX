@@ -44,6 +44,7 @@ import { initScopeCopiedStaticResultProperties } from '../../state/staticresults
 import { storeStateToUndoRedoHistory } from './undoRedo';
 import { beginHistoryTransaction, endHistoryTransaction } from '../../state/undoRedo/undoRedoSlice';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 import { withHistoryTransaction } from '../../utils/middleware';
 
 type CopyOperationPayload = {
@@ -55,7 +56,11 @@ export const copyOperation = createAsyncThunk('copyOperation', async (payload: C
   if (!nodeId) {
     throw new Error('Node does not exist');
   }
-  const entry = buildActionClipboardEntry(getState() as RootState, nodeId);
+  const state = getState() as RootState;
+  if (isNodeRemovedInCompare(state.compare, nodeId)) {
+    return;
+  }
+  const entry = buildActionClipboardEntry(state, nodeId);
   writeClipboardItem(JSON.stringify({ ...entry, mslaNode: true }));
 });
 
@@ -64,7 +69,11 @@ export const copyScopeOperation = createAsyncThunk('copyScopeOperation', async (
   if (!nodeId) {
     throw new Error('Scope Node does not exist');
   }
-  const entry = await buildScopeClipboardEntry(getState() as RootState, nodeId);
+  const state = getState() as RootState;
+  if (isNodeRemovedInCompare(state.compare, nodeId)) {
+    return;
+  }
+  const entry = await buildScopeClipboardEntry(state, nodeId);
   writeClipboardItem(JSON.stringify({ ...entry, mslaNode: true }));
 });
 
@@ -157,11 +166,11 @@ const writeClipboardItem = (clipboardItem: string) => {
 // Copies multiple selected nodes to the clipboard as a single multi-node payload so they can be
 // pasted together. Scope nodes are serialized in full; plain actions copy their operation data.
 export const copyOperations = createAsyncThunk('copyOperations', async (payload: CopyOperationsPayload, { getState }) => {
-  const { nodeIds } = payload;
-  if (!nodeIds || nodeIds.length === 0) {
+  const state = getState() as RootState;
+  const nodeIds = (payload.nodeIds ?? []).filter((id) => !isNodeRemovedInCompare(state.compare, id));
+  if (nodeIds.length === 0) {
     return;
   }
-  const state = getState() as RootState;
 
   // First pass: identify scope nodes and collect all action names nested inside them.
   // Children already embedded in a scope's serialized definition should not be copied again.
@@ -213,9 +222,9 @@ export const copyOperations = createAsyncThunk('copyOperations', async (payload:
 
 // Cut = copy to clipboard then delete. Re-uses copyOperations logic, then dispatches deleteOperations.
 export const cutOperations = createAsyncThunk('cutOperations', async (payload: CopyOperationsPayload, { dispatch, getState }) => {
-  const { nodeIds } = payload;
   const initialState = getState() as RootState;
-  if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions)) {
+  const nodeIds = (payload.nodeIds ?? []).filter((id) => !isNodeRemovedInCompare(initialState.compare, id));
+  if (nodeIds.length === 0 || isWorkflowEditLocked(initialState.designerOptions)) {
     return;
   }
 
@@ -226,11 +235,12 @@ export const cutOperations = createAsyncThunk('cutOperations', async (payload: C
   const { deleteOperations } = await import('./delete');
   // The host can enter monitoring while the selection is being serialized for Copy.
   const currentState = getState() as RootState;
-  if (isWorkflowEditLocked(currentState.designerOptions)) {
+  const liveNodeIds = nodeIds.filter((id) => !isNodeRemovedInCompare(currentState.compare, id));
+  if (liveNodeIds.length === 0 || isWorkflowEditLocked(currentState.designerOptions)) {
     return;
   }
   dispatch(storeStateToUndoRedoHistory({ type: cutOperations.pending } as any));
-  await dispatch(deleteOperations({ nodeIds }));
+  await dispatch(deleteOperations({ nodeIds: liveNodeIds }));
 });
 
 interface PasteOperationPayload {
@@ -255,7 +265,12 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
     throw new Error('Operation does not exist');
   }
   const initialState = getState() as RootState;
-  if (isWorkflowEditLocked(initialState.designerOptions)) {
+  if (
+    isWorkflowEditLocked(initialState.designerOptions) ||
+    (relationshipIds.graphId && isNodeRemovedInCompare(initialState.compare, relationshipIds.graphId)) ||
+    (relationshipIds.parentId && isNodeRemovedInCompare(initialState.compare, relationshipIds.parentId)) ||
+    (relationshipIds.childId && isNodeRemovedInCompare(initialState.compare, relationshipIds.childId))
+  ) {
     return;
   }
 
@@ -373,7 +388,12 @@ export const pasteScopeOperation = createAsyncThunk(
       throw new Error('Operation does not exist');
     }
     const state = getState() as RootState;
-    if (isWorkflowEditLocked(state.designerOptions)) {
+    if (
+      isWorkflowEditLocked(state.designerOptions) ||
+      (relationshipIds.graphId && isNodeRemovedInCompare(state.compare, relationshipIds.graphId)) ||
+      (relationshipIds.parentId && isNodeRemovedInCompare(state.compare, relationshipIds.parentId)) ||
+      (relationshipIds.childId && isNodeRemovedInCompare(state.compare, relationshipIds.childId))
+    ) {
       return;
     }
 

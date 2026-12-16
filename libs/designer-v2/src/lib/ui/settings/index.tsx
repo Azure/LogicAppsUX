@@ -283,6 +283,36 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
     }
     dispatch(storeStateToUndoRedoHistory({ type: updateNodeSettings.type }));
     handleUpdateSettings(revertedPatch, sectionName, true);
+
+    if (
+      sectionName === SettingSectionName.GENERAL &&
+      'splitOn' in revertedPatch &&
+      (Boolean(revertedPatch.splitOn?.value?.enabled) !== Boolean(nodeSettings.splitOn?.value?.enabled) ||
+        revertedPatch.splitOn?.value?.value !== nodeSettings.splitOn?.value?.value)
+    ) {
+      const isTrigger = isTriggerNode(selectedNode, rootState.workflow.nodesMetadata);
+      const nodeInputs = getRecordEntry(rootState.operations.inputParameters, selectedNode);
+      if (operationInfo && nodeInputs) {
+        updateOutputsAndTokens(selectedNode, operationInfo, dispatch, isTrigger, nodeInputs, {
+          ...nodeSettings,
+          ...revertedPatch,
+        });
+      }
+    }
+
+    if (sectionName === SettingSectionName.SECURITY) {
+      if (isSecureOutputsLinkedToInputs(operationInfo?.type)) {
+        if ('secureInputs' in revertedPatch && Boolean(revertedPatch.secureInputs?.value) !== Boolean(nodeSettings.secureInputs?.value)) {
+          dispatch(updateTokenSecureStatus({ id: selectedNode, isSecure: Boolean(revertedPatch.secureInputs?.value) }));
+        }
+      } else if (
+        'secureOutputs' in revertedPatch &&
+        Boolean(revertedPatch.secureOutputs?.value) !== Boolean(nodeSettings.secureOutputs?.value)
+      ) {
+        dispatch(updateTokenSecureStatus({ id: selectedNode, isSecure: Boolean(revertedPatch.secureOutputs?.value) }));
+      }
+    }
+
     dispatch(bumpCompareRevertVersion());
   };
 
