@@ -161,20 +161,19 @@ export class LogicAppsLanguageClientRegistry {
         this.clients.set(workspaceFolderKey, handle);
         await this.flushPendingNotifications(workspaceFolderKey, handle);
       }
-    }).finally(() => {
+    })
+    .finally(() => {
       this.startingClients.delete(workspaceFolderKey);
-    });
-    this.startingClients.set(workspaceFolderKey, startPromise);
-    try {
-      await startPromise;
-    } finally {
       if (!this.clients.has(workspaceFolderKey)) {
         this.rejectPendingNotifications(
           workspaceFolderKey,
           new Error(`Logic Apps language client failed to start for workspace folder "${desiredClient.workspaceFolder.uri.fsPath}".`)
         );
       }
-    }
+    });
+
+    this.startingClients.set(workspaceFolderKey, startPromise);
+    await startPromise;
   }
 
   private async stop(workspaceFolderKey: string): Promise<void> {
