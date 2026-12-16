@@ -5,7 +5,7 @@ import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const renderProperty = (
-  schema: { type: string; title?: string; enum: string[]; default?: string },
+  schema: { type: string; title?: string; enum: unknown[]; default?: unknown },
   updateParentProperties = vi.fn(),
   props: { title?: string; required?: boolean; isRoot?: boolean } = {}
 ) => {
@@ -74,10 +74,32 @@ describe('StaticResultProperty string enum dropdown', () => {
     expect(updateParentProperties).toHaveBeenCalledWith('alpha');
   });
 
+  it('preserves non-string enum values when selected', async () => {
+    const updateParentProperties = renderProperty({ type: 'string', title: 'Status', enum: [20, 3, 1] }, vi.fn());
+    await waitFor(() => expect(updateParentProperties).toHaveBeenCalledWith(''));
+    updateParentProperties.mockClear();
+    const { user } = await openDropdown('Status');
+
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['1', '20', '3']);
+    await user.click(screen.getByRole('option', { name: '20' }));
+
+    expect(updateParentProperties).toHaveBeenCalledTimes(1);
+    expect(updateParentProperties).toHaveBeenCalledWith(20);
+  });
+
   it('preserves an existing case-sensitive enum selection', () => {
     renderProperty({ type: 'string', title: 'Status', enum: ['alpha', 'ALPHA', 'Alpha'], default: 'ALPHA' });
 
     expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('ALPHA');
+  });
+
+  it.each([
+    { value: 20, displayValue: '20' },
+    { value: true, displayValue: 'true' },
+  ])('preserves an existing $displayValue enum selection', ({ value, displayValue }) => {
+    renderProperty({ type: 'string', title: 'Status', enum: [value], default: value });
+
+    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue(displayValue);
   });
 
   it('renders the enum label and required marker', () => {

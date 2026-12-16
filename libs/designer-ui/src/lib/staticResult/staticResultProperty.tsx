@@ -3,6 +3,7 @@ import { RequiredMarkerSide, Label } from '..';
 import constants from '../constants';
 import { DropdownEditor, type DropdownItem } from '../dropdown';
 import { createLiteralValueSegment } from '../editor/base/utils/helper';
+import { useId } from '../useId';
 import { StaticResult } from './StaticResult';
 import { PropertyEditor } from './propertyEditor';
 import { initializePropertyValueInput } from './util';
@@ -10,7 +11,7 @@ import type { ITextFieldStyles } from '@fluentui/react';
 import { TextField } from '@fluentui/react';
 import { ExtensionProperties, type OpenAPIV2 } from '@microsoft/logic-apps-shared';
 import { useMountEffect, useUpdateEffect } from '@react-hookz/web';
-import React, { useId, useState } from 'react';
+import React, { useState } from 'react';
 import { useIntl } from 'react-intl';
 
 export const textFieldStyles: Partial<ITextFieldStyles> = {
@@ -48,10 +49,10 @@ function WrappedStaticResultProperty({
   updateParentProperties,
 }: StaticResultPropertyProps): JSX.Element {
   const intl = useIntl();
-  const [inputValue, setInputValue] = useState<string>(() => initializePropertyValueInput(properties ?? {}, schema));
+  const [inputValue, setInputValue] = useState(() => initializePropertyValueInput(properties ?? {}, schema));
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [currProperties, setCurrProperties] = useState<OpenAPIV2.SchemaObject>(properties ?? {});
-  const enumDropdownId = useId();
+  const enumDropdownId = useId('msla-static-result-enum');
 
   // only done on initialization - when a dropdown is selected and a component is rendered, to update
   // the parent with required/default value
@@ -72,10 +73,10 @@ function WrappedStaticResultProperty({
       return [];
     }
     return [...schema.enum]
-      .map((value) => ({
-        key: value,
+      .map((value, index) => ({
+        key: `${index}`,
         value,
-        displayName: value,
+        displayName: String(value),
       }))
       .sort((a, b) => a.displayName.localeCompare(b.displayName));
   };
@@ -134,11 +135,11 @@ function WrappedStaticResultProperty({
                 className="msla-static-result-property-dropdown"
                 id={enumDropdownId}
                 options={getEnumValues()}
-                initialValue={[createLiteralValueSegment(inputValue)]}
+                initialValue={[createLiteralValueSegment(String(inputValue))]}
                 onChange={({ value }) => {
                   const selectedValue = value[0]?.value;
                   if (selectedValue !== undefined) {
-                    setInputValue(selectedValue);
+                    setInputValue(String(selectedValue));
                     updateParentProperties(selectedValue);
                   }
                 }}
