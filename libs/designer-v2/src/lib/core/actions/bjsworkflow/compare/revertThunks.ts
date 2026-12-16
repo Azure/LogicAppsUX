@@ -265,6 +265,7 @@ export const revertCompareNode = createAsyncThunk(
     const txDispatch = ((action: unknown) => dispatch(withHistoryTransaction(action, requestId) as any)) as typeof dispatch;
 
     if (nodeCompare.status === 'added') {
+      let mutated = false;
       txDispatch(beginHistoryTransaction());
       try {
         await txDispatch(storeStateToUndoRedoHistory({ type: revertCompareNode.pending.type }));
@@ -288,9 +289,12 @@ export const revertCompareNode = createAsyncThunk(
           return;
         }
         txDispatch(setIsWorkflowDirty(true));
-        await txDispatch(recomputeCompareDiff());
+        mutated = true;
       } finally {
         txDispatch(endHistoryTransaction());
+      }
+      if (mutated && !isStale()) {
+        await dispatch(recomputeCompareDiff());
       }
       return;
     }
@@ -409,13 +413,15 @@ export const revertCompareNode = createAsyncThunk(
           }
         }
         txDispatch(setIsWorkflowDirty(true));
-        await txDispatch(recomputeCompareDiff());
-        if (isStale()) {
-          return;
-        }
-        txDispatch(bumpCompareRevertVersion());
       } finally {
         txDispatch(endHistoryTransaction());
+      }
+      if (!isStale()) {
+        await dispatch(recomputeCompareDiff());
+        const postRecomputeState = getState() as RootState;
+        if (postRecomputeState.compare?.isCompareView && postRecomputeState.compare.baselineWorkflow === baselineWorkflow) {
+          dispatch(bumpCompareRevertVersion());
+        }
       }
       return;
     }
@@ -485,13 +491,15 @@ export const revertCompareNode = createAsyncThunk(
 
         updateAllUpstreamNodes(getState() as RootState, txDispatch);
         txDispatch(setIsWorkflowDirty(true));
-        await txDispatch(recomputeCompareDiff());
-        if (isStale()) {
-          return;
-        }
-        txDispatch(bumpCompareRevertVersion());
       } finally {
         txDispatch(endHistoryTransaction());
+      }
+      if (!isStale()) {
+        await dispatch(recomputeCompareDiff());
+        const postRecomputeState = getState() as RootState;
+        if (postRecomputeState.compare?.isCompareView && postRecomputeState.compare.baselineWorkflow === baselineWorkflow) {
+          dispatch(bumpCompareRevertVersion());
+        }
       }
     }
   }
@@ -555,13 +563,15 @@ export const revertCompareRunAfter = createAsyncThunk(
       );
       updateAllUpstreamNodes(getState() as RootState, txDispatch);
       txDispatch(setIsWorkflowDirty(true));
-      await txDispatch(recomputeCompareDiff());
-      if (isStale()) {
-        return;
-      }
-      txDispatch(bumpCompareRevertVersion());
     } finally {
       txDispatch(endHistoryTransaction());
+    }
+    if (!isStale()) {
+      await dispatch(recomputeCompareDiff());
+      const postRecomputeState = getState() as RootState;
+      if (postRecomputeState.compare?.isCompareView && postRecomputeState.compare.baselineWorkflow === compare.baselineWorkflow) {
+        dispatch(bumpCompareRevertVersion());
+      }
     }
   }
 );

@@ -36,13 +36,14 @@ import compareReducer, { clearCompareState, setCompareState } from '../../../sta
 import modalReducer from '../../../state/modal/modalSlice';
 import { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import workflowReducer, {
+  initWorkflowSpec,
   reparentCompareNode,
   replaceId,
   replaceOperationDefinition,
   setWorkflowKind,
   wrapNodesInScope,
 } from '../../../state/workflow/workflowSlice';
-import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
+import { historyTransactionGuardMiddleware, withHistoryTransaction } from '../../../utils/middleware';
 import {
   getActiveGraphLoadGeneration,
   initializeGraphState,
@@ -57,7 +58,10 @@ import operationsReducer, {
   updateNodeSettings,
 } from '../../../state/operation/operationMetadataSlice';
 import { TokenType, ValueSegmentType } from '@microsoft/designer-ui';
-import workflowParametersReducer, { initializeParameters } from '../../../state/workflowparameters/workflowparametersSlice';
+import workflowParametersReducer, {
+  initializeParameters,
+  updateParameter,
+} from '../../../state/workflowparameters/workflowparametersSlice';
 import connectionReducer, {
   initializeConnectionReferences,
   initializeConnectionsMappings,
@@ -2535,6 +2539,229 @@ describe('compareRevert & Draft-only serialization', () => {
       store.dispatch(deleteNote('note1'));
       await store.dispatch(recomputeCompareDiff() as any);
       expect(store.getState().compare.notes.note1?.status).toBe('removed');
+    });
+  });
+
+  describe('Round 5 compare fixes', () => {
+    const schemaHeader = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+    };
+
+    it('restores a live workflow parameter when renamed away from a baseline name and then renamed back (#1)', async () => {
+      const def = {
+        ...schemaHeader,
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: { Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+      };
+      const store = buildTestStore(
+        { definition: def, parameters: { Env: { type: 'String', value: 'prod' } } },
+        { definition: def, parameters: { Env: { type: 'String', value: 'prod' } } }
+      );
+
+      // Rename Env -> Region; diff marks Env removed and Region added
+      store.dispatch(
+        updateParameter({
+          id: 'Env',
+          newDefinition: { id: 'Env', name: 'Region', type: 'String', value: 'prod', isEditable: true },
+        })
+      );
+      await store.dispatch(recomputeCompareDiff() as any);
+      expect(store.getState().compare.workflowParameters.Env?.status).toBe('removed');
+      expect(store.getState().compare.workflowParameters.Region?.status).toBe('added');
+
+      // Rename Region back to Env; Env must immediately be treated as live for serialization and diffing
+      store.dispatch(
+        updateParameter({
+          id: 'Env',
+          newDefinition: { id: 'Env', name: 'Env', type: 'String', value: 'prod', isEditable: true },
+        })
+      );
+      const serializedBeforeDiff = await serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect(serializedBeforeDiff.parameters?.Env).toEqual({ type: 'String', value: 'prod' });
+
+      await store.dispatch(recomputeCompareDiff() as any);
+      expect(store.getState().compare.workflowParameters.Env?.status).toBe('unchanged');
+      expect(store.getState().compare.workflowParameters.Region).toBeUndefined();
+    });
+
+    it('reverts a trigger to A2A without wiring trigger runAfter onto a non-root Agent that only had a removed baseline edge (#2)', async () => {
+      const prod: Workflow = {
+        kind: WorkflowKind.AGENT,
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Agent' } },
+          actions: {
+            Compose: { type: 'Compose', inputs: 'prep', runAfter: {} },
+            MyAgent: { type: 'Agent', inputs: {}, tools: {}, runAfter: { manual: [RUN_AFTER_STATUS.SUCCEEDED] } } as any,
+            RootAgent: { type: 'Agent', inputs: {}, tools: {}, runAfter: { manual: [RUN_AFTER_STATUS.SUCCEEDED] } } as any,
+          },
+        },
+      };
+      const draft: Workflow = {
+        kind: WorkflowKind.STATEFUL,
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Compose: { type: 'Compose', inputs: 'prep', runAfter: {} },
+            MyAgent: { type: 'Agent', inputs: {}, tools: {}, runAfter: { Compose: [RUN_AFTER_STATUS.SUCCEEDED] } } as any,
+            RootAgent: { type: 'Agent', inputs: {}, tools: {}, runAfter: {} } as any,
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      // Merged display graph includes the removed baseline edge manual -> MyAgent
+      expect(store.getState().workflow.graph?.edges?.some((e) => e.source === 'manual' && e.target === 'MyAgent')).toBe(true);
+
+      await store.dispatch(revertCompareNode({ nodeId: 'manual' }) as any);
+
+      const ops = store.getState().workflow.operations as Record<string, LogicAppsV2.ActionDefinition>;
+      expect(store.getState().workflow.workflowKind).toBe(WorkflowKind.AGENT);
+      // MyAgent still runs after Compose only (never invalidly after both manual and Compose)
+      expect(ops.MyAgent?.runAfter).toEqual({ Compose: [RUN_AFTER_STATUS.SUCCEEDED] });
+      // RootAgent has no live action predecessors so it receives trigger runAfter
+      expect(ops.RootAgent?.runAfter).toEqual({ manual: [RUN_AFTER_STATUS.SUCCEEDED] });
+    });
+
+    it('preserves remaining live runAfter predecessors and avoids setting isRoot when deleting one root parallel branch in Compare mode (#3)', async () => {
+      // 1. Top-level parallel branches A and C joining at B: deleting A must keep B.runAfter.C and B.isRoot = false
+      const topLevel: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Branch_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Branch_C: { type: 'Compose', inputs: 'c', runAfter: {} },
+            Join_B: {
+              type: 'Compose',
+              inputs: 'b',
+              runAfter: { Branch_A: [RUN_AFTER_STATUS.SUCCEEDED], Branch_C: [RUN_AFTER_STATUS.SUCCEEDED] },
+            },
+          },
+        },
+      };
+
+      const topStore = buildTestStore(topLevel, topLevel);
+      await topStore.dispatch(deleteOperation({ nodeId: 'Branch_A', isTrigger: false }) as any);
+
+      expect(topStore.getState().workflow.nodesMetadata.Join_B?.isRoot).toBe(false);
+      expect((topStore.getState().workflow.operations.Join_B as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
+        Branch_C: [RUN_AFTER_STATUS.SUCCEEDED],
+      });
+      const serializedTop = await serializeWorkflow(topStore.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect((serializedTop.definition.actions?.Join_B as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
+        Branch_C: [RUN_AFTER_STATUS.SUCCEEDED],
+      });
+
+      // 2. Nested Scope parallel branches Inner_A and Inner_C joining at Inner_B: deleting Inner_A keeps Inner_B.isRoot = false and Inner_B.runAfter.Inner_C
+      const nested: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            My_Scope: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Inner_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+                Inner_C: { type: 'Compose', inputs: 'c', runAfter: {} },
+                Inner_B: {
+                  type: 'Compose',
+                  inputs: 'b',
+                  runAfter: { Inner_A: [RUN_AFTER_STATUS.SUCCEEDED], Inner_C: [RUN_AFTER_STATUS.SUCCEEDED] },
+                },
+              },
+            },
+          },
+        },
+      };
+
+      const nestedStore = buildTestStore(nested, nested);
+      await nestedStore.dispatch(deleteOperation({ nodeId: 'Inner_A', isTrigger: false }) as any);
+
+      expect(nestedStore.getState().workflow.nodesMetadata.Inner_B?.isRoot).toBe(false);
+      expect((nestedStore.getState().workflow.operations.Inner_B as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
+        Inner_C: [RUN_AFTER_STATUS.SUCCEEDED],
+      });
+    });
+
+    it('preserves active history transaction on transaction-owned Compare re-merge reloads while canceling on external reloads (#4)', async () => {
+      // 1. Direct middleware + slice invariant: tagged reload stays inside active tx; untagged external reload cancels it
+      const baseDef = {
+        ...schemaHeader,
+        triggers: { manual: { type: 'Request', kind: 'Http' } },
+        actions: { Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+      };
+      const guardStore = buildTestStore({ definition: baseDef }, { definition: baseDef }, { withHistoryGuard: true });
+      guardStore.dispatch(withHistoryTransaction(beginHistoryTransaction(), 'tx-internal') as any);
+      expect(guardStore.getState().undoRedo.activeHistoryTransactions).toBe(1);
+
+      // Transaction-owned reload boundaries do NOT cancel the active transaction or reset activeHistoryTransactions
+      guardStore.dispatch(withHistoryTransaction({ type: initializeGraphState.pending.type }, 'tx-internal') as any);
+      guardStore.dispatch(withHistoryTransaction(initWorkflowSpec('BJS'), 'tx-internal') as any);
+      expect(guardStore.getState().undoRedo.activeHistoryTransactions).toBe(1);
+      // Subsequent tagged writes in the same transaction are NOT dropped
+      guardStore.dispatch(
+        withHistoryTransaction(
+          replaceOperationDefinition({ nodeId: 'Step_A', operationDefinition: { type: 'Compose', inputs: 'tx-write', runAfter: {} } }),
+          'tx-internal'
+        ) as any
+      );
+      expect((guardStore.getState().workflow.operations.Step_A as any)?.inputs).toBe('tx-write');
+      guardStore.dispatch(withHistoryTransaction(endHistoryTransaction(), 'tx-internal') as any);
+      expect(guardStore.getState().undoRedo.activeHistoryTransactions).toBe(0);
+
+      // Untagged external reload DOES cancel the active transaction and drop late writes
+      guardStore.dispatch(withHistoryTransaction(beginHistoryTransaction(), 'tx-stale') as any);
+      expect(guardStore.getState().undoRedo.activeHistoryTransactions).toBe(1);
+      guardStore.dispatch({ type: initializeGraphState.pending.type });
+      expect(guardStore.getState().undoRedo.activeHistoryTransactions).toBe(0);
+      guardStore.dispatch(
+        withHistoryTransaction(
+          replaceOperationDefinition({ nodeId: 'Step_A', operationDefinition: { type: 'Compose', inputs: 'late-write', runAfter: {} } }),
+          'tx-stale'
+        ) as any
+      );
+      expect((guardStore.getState().workflow.operations.Step_A as any)?.inputs).toBe('tx-write');
+
+      // 2. End-to-end: reverting an added scope containing a moved baseline action triggers Compare re-merge cleanly under historyTransactionGuardMiddleware
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Moved_Step: { type: 'Compose', inputs: 'baseline', runAfter: {} },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Added_Scope: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Moved_Step: { type: 'Compose', inputs: 'baseline', runAfter: {} },
+              },
+            },
+          },
+        },
+      };
+
+      const revertStore = buildTestStore(draft, prod, { withHistoryGuard: true });
+      expect(revertStore.getState().compare.nodes.Added_Scope?.status).toBe('added');
+
+      await revertStore.dispatch(revertCompareNode({ nodeId: 'Added_Scope' }) as any);
+
+      expect(revertStore.getState().undoRedo.activeHistoryTransactions).toBe(0);
+      expect(revertStore.getState().workflow.operations.Added_Scope).toBeUndefined();
+      // Re-merge restored Moved_Step into the merged canvas as a removed baseline ghost
+      expect(revertStore.getState().workflow.operations.Moved_Step).toBeDefined();
+      expect(revertStore.getState().compare.nodes.Moved_Step?.status).toBe('removed');
     });
   });
 });

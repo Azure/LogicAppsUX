@@ -310,15 +310,8 @@ export const rewireDeletedNodeByDraftDependencies = (
   const draftChildren = getDraftActionChildren(state, workflowGraph, nodeId, removedIds);
   const multipleParents = draftActionParents.length > 1;
   const isRoot = getRecordEntry(nodesMetadata, nodeId)?.isRoot || draftActionParents.length === 0;
-
-  if (isRoot) {
-    for (const childId of draftChildren) {
-      const childMetadata = getRecordEntry(nodesMetadata, childId);
-      if (childMetadata) {
-        childMetadata.isRoot = true;
-      }
-    }
-  }
+  const remainingRemovedIds = new Set(removedIds);
+  remainingRemovedIds.add(nodeId);
 
   if (multipleParents) {
     const primaryChildId = draftChildren[0];
@@ -356,10 +349,25 @@ export const rewireDeletedNodeByDraftDependencies = (
     for (const childId of draftChildren) {
       const canWireParent = Boolean(parentId) && parentId !== childId;
       moveRunAfterSource(state, childId, nodeId, canWireParent ? parentId : '', shouldAddRunAfters && canWireParent);
-      if (canWireParent) {
+      const hasRemainingLiveParents = getDraftActionParents(state, workflowGraph, childId, remainingRemovedIds).length > 0;
+      if (canWireParent && (shouldAddRunAfters || !hasRemainingLiveParents)) {
         ensureWorkflowEdge(workflowGraph, parentId, childId, edgeType);
       }
     }
+  }
+
+  // Recompute `isRoot` for each rewired successor from its actual remaining live draft predecessors
+  // (and never mark top-level non-trigger actions as `isRoot`), matching `applyIsRootNode`.
+  for (const childId of draftChildren) {
+    const childMetadata = getRecordEntry(nodesMetadata, childId);
+    if (!childMetadata) {
+      continue;
+    }
+    const childIsTrigger = childId === constants.NODE.TYPE.PLACEHOLDER_TRIGGER || Boolean(childMetadata.isTrigger);
+    childMetadata.isRoot =
+      workflowGraph.id === 'root'
+        ? childIsTrigger
+        : childIsTrigger || getDraftActionParents(state, workflowGraph, childId, remainingRemovedIds).length === 0;
   }
 
   workflowGraph.edges = (workflowGraph.edges ?? []).filter((edge) => edge.source !== nodeId && edge.target !== nodeId);

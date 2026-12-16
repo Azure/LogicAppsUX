@@ -2,7 +2,7 @@ import { default as CONSTANTS } from '../../common/constants';
 import { isExpressionConnectionMapping } from '../../common/models/workflow';
 import { resetWorkflowState } from '../state/global';
 import { beginHistoryTransaction, endHistoryTransaction, saveStateToHistory } from '../state/undoRedo/undoRedoSlice';
-import { undoableActionTypes } from '../state/undoRedo/undoRedoTypes';
+import { HISTORY_TRANSACTION_META, undoableActionTypes } from '../state/undoRedo/undoRedoTypes';
 import { renameConnectionExpressionParameter } from '../state/connection/connectionSlice';
 import { clearAllErrors } from '../state/operation/operationMetadataSlice';
 import {
@@ -34,7 +34,7 @@ type ThunkGuardMeta = {
 };
 
 const workflowGenerationMeta = 'workflowGeneration';
-const historyTransactionMeta = 'historyTransaction';
+const historyTransactionMeta = HISTORY_TRANSACTION_META;
 const historyTransactionBlockedMeta = 'blockedByHistoryTransaction';
 const thunkMeta = new WeakMap<Function, ThunkGuardMeta>();
 
@@ -115,11 +115,8 @@ const isAllowedDuringHistoryTransaction = (type: unknown): boolean =>
 
 // Host lifecycle boundaries that replace the loaded workflow and invalidate any in-flight history
 // transaction so its late async callbacks cannot write into the newly loaded graph.
-const isHistoryTransactionCancelBoundary = (action: any): boolean =>
-  resetWorkflowState.match(action) ||
-  initWorkflowSpec.match(action) ||
-  action?.type === 'initializeGraphState/pending' ||
-  action?.type === 'parser/deserialize/pending';
+const isWorkflowReloadBoundary = (action: any): boolean =>
+  initWorkflowSpec.match(action) || action?.type === 'initializeGraphState/pending' || action?.type === 'parser/deserialize/pending';
 
 // Keeps multi-step async mutations (e.g. Shared Duplicate awaiting scope metadata) atomic on the
 // undo stack: only actions belonging to the active transaction (plus non-mutating host/lifecycle
@@ -153,7 +150,16 @@ export const historyTransactionGuardMiddleware: Middleware = () => {
       return next(action);
     }
 
-    if (isHistoryTransactionCancelBoundary(action)) {
+    if (resetWorkflowState.match(action)) {
+      activeTransactionId = undefined;
+      return next(action);
+    }
+
+    const actionTxId: string | undefined = action?.meta?.[historyTransactionMeta];
+
+    // Untagged host workflow reloads cancel any in-flight history transaction, whereas a reload
+    // tagged with the active transaction ID (e.g. an internal Compare re-merge) runs inside it.
+    if (actionTxId === undefined && isWorkflowReloadBoundary(action)) {
       activeTransactionId = undefined;
       return next(action);
     }
@@ -162,7 +168,6 @@ export const historyTransactionGuardMiddleware: Middleware = () => {
       return action;
     }
 
-    const actionTxId: string | undefined = action?.meta?.[historyTransactionMeta];
     if (beginHistoryTransaction.match(action)) {
       if (activeTransactionId !== undefined && actionTxId !== activeTransactionId) {
         return action;

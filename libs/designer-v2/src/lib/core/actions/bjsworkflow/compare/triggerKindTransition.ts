@@ -67,18 +67,22 @@ export const applyTriggerKindTransition = async (
   const isA2ATrigger = isA2ATriggerOperation(baselineTrigger);
   const currentState = getState();
   const { workflow: workflowState, compare } = currentState;
-  const edges = workflowState.graph?.edges ?? [];
-  const liveRootAgentChildren = edges
-    .filter((edge) => edge.source === triggerId && !isNodeRemovedInCompare(compare, edge.target))
-    .map((edge) => edge.target)
-    .filter((targetId) => {
-      const childOp = getRecordEntry(workflowState.operations, targetId);
+  // Derive live top-level Agent nodes from the root graph children and live Draft `runAfter`
+  // dependencies instead of merged `workflowState.graph.edges`, which may include removed
+  // baseline edges (e.g. Prod `AgentTrigger -> MyAgent` vs Draft `HttpTrigger -> Compose -> MyAgent`).
+  const liveRootAgentIds = (workflowState.graph?.children ?? [])
+    .map((child) => child.id)
+    .filter((childId) => {
+      if (equals(childId, triggerId) || isNodeRemovedInCompare(compare, childId)) {
+        return false;
+      }
+      const childOp = getRecordEntry(workflowState.operations, childId);
       return Boolean(childOp && equals(childOp.type, constants.NODE.TYPE.AGENT));
     });
 
   if (wasA2A && !isA2ATrigger) {
     dispatch(setWorkflowKind(WorkflowKind.STATEFUL));
-    for (const childId of liveRootAgentChildren) {
+    for (const childId of liveRootAgentIds) {
       const childOp = getRecordEntry(getState().workflow.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
       if (!childOp?.runAfter) {
         continue;
@@ -106,10 +110,14 @@ export const applyTriggerKindTransition = async (
     }
   } else if (!wasA2A && isA2ATrigger) {
     dispatch(setWorkflowKind(WorkflowKind.AGENT));
-    for (const childId of liveRootAgentChildren) {
+    for (const childId of liveRootAgentIds) {
       const childOp = getRecordEntry(getState().workflow.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
-      const alreadyRunsAfterTrigger = Object.keys(childOp?.runAfter ?? {}).some((parentId) => equals(parentId, triggerId));
-      if (!alreadyRunsAfterTrigger) {
+      const runAfterKeys = Object.keys(childOp?.runAfter ?? {});
+      const hasLiveActionPredecessor = runAfterKeys.some(
+        (parentId) => !equals(parentId, triggerId) && !isNodeRemovedInCompare(compare, parentId)
+      );
+      const alreadyRunsAfterTrigger = runAfterKeys.some((parentId) => equals(parentId, triggerId));
+      if (!hasLiveActionPredecessor && !alreadyRunsAfterTrigger) {
         await dispatch(
           addOperationRunAfter({
             parentOperationId: triggerId,

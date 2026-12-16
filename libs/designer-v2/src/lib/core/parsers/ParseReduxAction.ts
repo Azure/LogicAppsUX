@@ -227,7 +227,10 @@ export const initializeGraphState = createAsyncThunk<
 
       dispatch(initializeConnectionReferences(resolvedConnectionReferences));
       dispatch(initializeStaticResultProperties(deserializedWorkflow.staticResults ?? {}));
-      updateWorkflowParameters(mergedParameters, dispatch);
+      // Keep only live draft parameters in workflowParameters.definitions (removed baseline
+      // parameters are rendered from compare.workflowParameters with REMOVED_WORKFLOW_PARAM_ID_PREFIX),
+      // while mergedParameters is still passed to initializeOperationMetadata for removed ghost nodes.
+      updateWorkflowParameters(parameters ?? {}, dispatch);
 
       dispatch(initializeNotes(isCompareMode ? mergeCompareNotes(notes, compareWorkflow?.notes) : (notes ?? {})));
 

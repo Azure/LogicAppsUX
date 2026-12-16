@@ -15,6 +15,8 @@ import {
   updateRunAfter,
 } from '../workflow/workflowSlice';
 
+export const HISTORY_TRANSACTION_META = 'historyTransaction';
+
 export interface StateHistory {
   past: StateHistoryItem[];
   future: StateHistoryItem[];

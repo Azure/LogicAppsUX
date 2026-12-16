@@ -2,6 +2,7 @@ import type { Workflow } from '../../../common/models/workflow';
 import type { Settings } from '../../actions/bjsworkflow/settings';
 import { resetWorkflowState, setStateAfterUndoRedo } from '../global';
 import type { UndoRedoPartialRootState } from '../undoRedo/undoRedoTypes';
+import { replaceParameter, updateParameter } from '../workflowparameters/workflowparametersSlice';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
 import {
   emptyNonWorkflowCounts,
@@ -206,6 +207,33 @@ export const compareSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder.addCase(resetWorkflowState, () => initialCompareState);
+    // Clear removed status immediately when a live parameter is renamed or replaced to match a
+    // previously removed baseline parameter name so serializeWorkflow / recomputeCompareDiff
+    // do not keep excluding the live entry before the next diff pass completes.
+    builder.addCase(updateParameter, (state, action) => {
+      if (!state.isCompareView || action.payload.id.startsWith('__compare_removed__:')) {
+        return;
+      }
+      const nextName = action.payload.newDefinition?.name;
+      if (nextName && state.workflowParameters[nextName]?.status === 'removed') {
+        state.workflowParameters[nextName] = {
+          ...state.workflowParameters[nextName],
+          status: 'modified',
+        };
+      }
+    });
+    builder.addCase(replaceParameter, (state, action) => {
+      if (!state.isCompareView || action.payload.id.startsWith('__compare_removed__:')) {
+        return;
+      }
+      const nextName = action.payload.definition?.name;
+      if (nextName && state.workflowParameters[nextName]?.status === 'removed') {
+        state.workflowParameters[nextName] = {
+          ...state.workflowParameters[nextName],
+          status: 'modified',
+        };
+      }
+    });
     builder.addCase(setStateAfterUndoRedo, (state, action: PayloadAction<UndoRedoPartialRootState>) => {
       if (!state.isCompareView) {
         return;

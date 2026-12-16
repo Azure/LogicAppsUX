@@ -2,7 +2,7 @@ import { createSlice, original, type PayloadAction } from '@reduxjs/toolkit';
 import { clearCompareState, setCompareState } from '../compare/compareSlice';
 import { resetWorkflowState } from '../global';
 import { initWorkflowSpec } from '../workflow/workflowSlice';
-import type { StateHistory, StateHistoryItem } from './undoRedoTypes';
+import { HISTORY_TRANSACTION_META, type StateHistory, type StateHistoryItem } from './undoRedoTypes';
 
 export const initialState: StateHistory = {
   past: [],
@@ -70,9 +70,12 @@ export const undoRedoSlice = createSlice({
   extraReducers: (builder) => {
     builder.addCase(resetWorkflowState, () => initialState);
     // Host workflow reloads replace the graph without always dispatching resetWorkflowState;
-    // clear any in-flight history transaction counter so Undo/Redo/Duplicate cannot stay locked.
-    builder.addCase(initWorkflowSpec, (state) => {
-      state.activeHistoryTransactions = 0;
+    // clear any in-flight history transaction counter so Undo/Redo/Duplicate cannot stay locked,
+    // while leaving internal transaction-owned reloads (e.g. Compare re-merge) intact.
+    builder.addCase(initWorkflowSpec, (state, action) => {
+      if (!(action as { meta?: Record<string, unknown> }).meta?.[HISTORY_TRANSACTION_META]) {
+        state.activeHistoryTransactions = 0;
+      }
     });
     // Clear undo/redo history when entering Compare view or switching to a different baseline,
     // while preserving history across in-place Compare reloads against the same baseline.
@@ -101,10 +104,13 @@ export const undoRedoSlice = createSlice({
       state.isCompareHistory = false;
       state.compareBaseline = undefined;
     });
-    // Also reset activeHistoryTransactions on initializeGraphState.pending ('parser/deserialize/pending')
-    // to match historyTransactionGuardMiddleware's reset when a workflow reload starts mid-transaction.
+    // Also reset activeHistoryTransactions on external initializeGraphState.pending
+    // ('parser/deserialize/pending') to match historyTransactionGuardMiddleware's reset when a
+    // host workflow reload starts mid-transaction.
     builder.addMatcher(
-      (action) => action.type === 'initializeGraphState/pending' || action.type === 'parser/deserialize/pending',
+      (action) =>
+        (action.type === 'initializeGraphState/pending' || action.type === 'parser/deserialize/pending') &&
+        !(action as { meta?: Record<string, unknown> }).meta?.[HISTORY_TRANSACTION_META],
       (state) => {
         state.activeHistoryTransactions = 0;
       }
