@@ -731,6 +731,9 @@ export const findOperationInDefinition = (
       }
 
       if (action.tools && typeof action.tools === 'object') {
+        if (Object.prototype.hasOwnProperty.call(action.tools, cleanId) && !action.tools[cleanId]?.actions) {
+          return { operation: action.tools[cleanId], isTrigger: false };
+        }
         for (const toolDef of Object.values(action.tools as Record<string, any>)) {
           if (toolDef?.actions) {
             const found = searchActions(toolDef.actions);

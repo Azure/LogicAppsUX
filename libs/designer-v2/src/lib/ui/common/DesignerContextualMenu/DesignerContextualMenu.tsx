@@ -58,7 +58,8 @@ import {
 } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { copyOperation, copyScopeOperation, copyOperations, cutOperations } from '../../../core/actions/bjsworkflow/copypaste';
 import { revertCompareNode } from '../../../core/actions/bjsworkflow/compareRevert';
-import { useIsCompareEditable, useNodeCompareStatus } from '../../../core/state/compare';
+import { useIsCompareEditable, useIsNodeOrAncestorRemovedInCompare, useNodeCompareStatus } from '../../../core/state/compare';
+import { isRevertibleCompareNode } from '../../../core/utils/compare';
 import { CopyTooltip } from './CopyTooltip';
 import { CustomMenu } from '../EdgeContextualMenu/customMenu';
 import { NodeMenuPriorities } from './Priorities';
@@ -102,12 +103,13 @@ export const DesignerContextualMenu = () => {
   const metadata = useNodeMetadata(nodeId);
   const isCompareEditable = useIsCompareEditable();
   const compareStatus = useNodeCompareStatus(nodeId);
+  const isNodeOrAncestorRemoved = useIsNodeOrAncestorRemovedInCompare(nodeId);
   const canRevertNode =
     isCompareEditable &&
     !editLocked &&
-    !metadata?.subgraphType &&
+    isRevertibleCompareNode(metadata?.subgraphType) &&
     (compareStatus === 'added' || compareStatus === 'modified' || compareStatus === 'removed');
-  const isRemovedGhost = compareStatus === 'removed';
+  const isRemovedGhost = compareStatus === 'removed' || isNodeOrAncestorRemoved;
   const alternateSelectedNodeId = useOperationAlternateSelectedNodeId();
 
   const selectedNodeIds = useOperationPanelSelectedNodeIds();
@@ -314,7 +316,6 @@ export const DesignerContextualMenu = () => {
     revertClick,
     revertText,
     isRemovedGhost,
-    metadata?.graphId,
     nodeId,
     runData?.canResubmit,
     isStatelessWorkflow,
@@ -342,6 +343,13 @@ export const DesignerContextualMenu = () => {
 
   const subgraphMenuItems: JSX.Element[] = useMemo(
     () => [
+      ...(canRevertNode
+        ? [
+            <MenuItem key={'revert'} icon={<RevertIcon />} onClick={revertClick} data-automation-id={'msla-revert-menu-option'}>
+              {revertText}
+            </MenuItem>,
+          ]
+        : []),
       ...(isSharedLaneMoreEntryPoint ? hostNodeContextMenuOptions : [])
         .slice()
         .sort((a, b) => (a?.priority ?? NodeMenuPriorities.Default) - (b?.priority ?? NodeMenuPriorities.Default))
@@ -353,7 +361,16 @@ export const DesignerContextualMenu = () => {
         ? [<DeleteMenuItem key={'delete'} onClick={deleteClick} showKey />]
         : []),
     ],
-    [deleteClick, isRemovedGhost, metadata?.subgraphType, hostNodeContextMenuOptions, isSharedLaneMoreEntryPoint]
+    [
+      canRevertNode,
+      revertClick,
+      revertText,
+      deleteClick,
+      isRemovedGhost,
+      metadata?.subgraphType,
+      hostNodeContextMenuOptions,
+      isSharedLaneMoreEntryPoint,
+    ]
   );
 
   const graphMenuItems: JSX.Element[] = useMemo(

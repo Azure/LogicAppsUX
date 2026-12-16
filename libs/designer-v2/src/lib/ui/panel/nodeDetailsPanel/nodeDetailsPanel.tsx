@@ -4,6 +4,7 @@ import type { AppDispatch, RootState } from '../../../core';
 import { clearPanel, collapsePanel, updateParameterValidation, validateParameter } from '../../../core';
 import { revertCompareNode } from '../../../core/actions/bjsworkflow/compareRevert';
 import { useCompareRevertVersion, useIsCompareEditable } from '../../../core/state/compare/compareSelectors';
+import { isNodeOrAncestorRemovedInCompare, isRevertibleCompareNode } from '../../../core/utils/compare';
 import { useReadOnly, useSuppressDefaultNodeSelectFunctionality } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { setShowDeleteModalNodeId } from '../../../core/state/designerView/designerViewSlice';
 import { useIsA2AWorkflow, useIsStatelessWorkflow } from '../../../core/state/designerView/designerViewSelectors';
@@ -59,7 +60,8 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const selectedNode = useOperationPanelSelectedNodeId();
   const compareRevertVersion = useCompareRevertVersion();
-  const compareNodes = useSelector((state: RootState) => state.compare?.nodes ?? {});
+  const compareState = useSelector((state: RootState) => state.compare);
+  const workflowNodesMetadata = useSelector((state: RootState) => state.workflow?.nodesMetadata);
 
   const runMode = useRunMode();
   const runData = useRunData(selectedNode);
@@ -97,12 +99,12 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const handleDeleteClick = useCallback(
     (nodeId: string) => {
-      if (readOnly || compareNodes[nodeId]?.status === 'removed') {
+      if (readOnly || isNodeOrAncestorRemovedInCompare(compareState, workflowNodesMetadata, nodeId)) {
         return;
       }
       dispatch(setShowDeleteModalNodeId(nodeId));
     },
-    [compareNodes, dispatch, readOnly]
+    [compareState, workflowNodesMetadata, dispatch, readOnly]
   );
 
   const handlePinClick = useCallback(
@@ -114,7 +116,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const handleCommentMenuClick = useCallback(
     (nodeId: string): void => {
-      if (readOnly || compareNodes[nodeId]?.status === 'removed') {
+      if (readOnly || isNodeOrAncestorRemovedInCompare(compareState, workflowNodesMetadata, nodeId)) {
         return;
       }
       const nodeData = nodeId === alternateSelectedNodeId ? alternateSelectedNodeData : selectedNodeData;
@@ -127,7 +129,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
         })
       );
     },
-    [compareNodes, dispatch, alternateSelectedNodeId, alternateSelectedNodeData, readOnly, selectedNodeData]
+    [compareState, workflowNodesMetadata, dispatch, alternateSelectedNodeId, alternateSelectedNodeData, readOnly, selectedNodeData]
   );
 
   const revertMenuText = intl.formatMessage({
@@ -147,14 +149,13 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
     (nodeId: string): JSX.Element[] => {
       const nodeData = nodeId === alternateSelectedNodeId ? alternateSelectedNodeData : selectedNodeData;
       const comment = nodeData?.comment;
-      const nodeCompareStatus = compareNodes[nodeId]?.status;
-      const isNodeRemoved = nodeCompareStatus === 'removed';
+      const nodeCompareStatus = compareState?.nodes?.[nodeId]?.status;
+      const isNodeRemoved = isNodeOrAncestorRemovedInCompare(compareState, workflowNodesMetadata, nodeId);
 
       // Removing the 'add a description' button for subgraph nodes
       const isSubgraphContainer = nodeData?.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE;
-      const isSubgraphNode = Boolean(nodeData?.subgraphType);
       const headerMenuItems: JSX.Element[] = [];
-      if (isCompareEditable && !isSubgraphNode && nodeCompareStatus && nodeCompareStatus !== 'unchanged') {
+      if (isCompareEditable && isRevertibleCompareNode(nodeData?.subgraphType) && nodeCompareStatus && nodeCompareStatus !== 'unchanged') {
         headerMenuItems.push(
           <MenuItem
             key={'revert'}
@@ -187,7 +188,8 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
       return headerMenuItems;
     },
     [
-      compareNodes,
+      compareState,
+      workflowNodesMetadata,
       handleCommentMenuClick,
       handleDeleteClick,
       handlePinClick,
@@ -209,14 +211,14 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   };
 
   const handleTitleUpdate = (originalId: string, newId: string) => {
-    if (readOnly || compareNodes[originalId]?.status === 'removed') {
+    if (readOnly || isNodeOrAncestorRemovedInCompare(compareState, workflowNodesMetadata, originalId)) {
       return;
     }
     dispatch(replaceId({ originalId, newId }));
   };
 
   const onCommentChange = (nodeId: string, newDescription?: string) => {
-    if (readOnly || compareNodes[nodeId]?.status === 'removed') {
+    if (readOnly || isNodeOrAncestorRemovedInCompare(compareState, workflowNodesMetadata, nodeId)) {
       return;
     }
     dispatch(setNodeDescription({ nodeId, description: newDescription }));

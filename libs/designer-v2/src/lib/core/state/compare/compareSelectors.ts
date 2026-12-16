@@ -9,6 +9,7 @@ import {
   emptyNonWorkflowCounts,
   getEdgeCompareKey,
   getOrderedChangedNodeIds,
+  isNodeOrAncestorRemovedInCompare,
   isNodeRemovedInCompare,
   type CompareStatus,
   type CompareSummary,
@@ -52,11 +53,18 @@ export const useIsNodeCompareRemoved = (nodeId: string | undefined): boolean => 
   return useSelector((state: RootState) => Boolean(nodeId && isNodeRemovedInCompare(state.compare, nodeId)));
 };
 
+export const useIsNodeOrAncestorRemovedInCompare = (nodeId: string | undefined): boolean => {
+  return useSelector((state: RootState) =>
+    Boolean(nodeId && isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, nodeId))
+  );
+};
+
 export const useIsNodeReadOnly = (nodeId?: string, parentNodeId?: string): boolean => {
   const isReadOnly = useReadOnly();
   const isCompareRemoved = useSelector((state: RootState) =>
     Boolean(
-      (nodeId && isNodeRemovedInCompare(state.compare, nodeId)) || (parentNodeId && isNodeRemovedInCompare(state.compare, parentNodeId))
+      isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, nodeId) ||
+        isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, parentNodeId)
     )
   );
   return isReadOnly || isCompareRemoved;

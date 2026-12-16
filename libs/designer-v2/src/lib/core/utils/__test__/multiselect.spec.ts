@@ -141,5 +141,31 @@ describe('multiselect utils', () => {
       const state = buildLinearState();
       expect(canWrapSelectedNodes(state, ['A', 'C'])).toBe(false);
     });
+
+    test('uses draft runAfter dependencies in compare mode when a removed ghost sits between selected live actions', () => {
+      // Merged graph: Trigger -> A -> B(removed ghost) -> C -> D
+      // Draft runAfter: C runs after A (bypassing removed ghost B)
+      const state = buildLinearState();
+      state.operations = {
+        Trigger: { type: 'Request', kind: 'Http' },
+        A: { type: 'Compose', inputs: 'a', runAfter: {} },
+        B: { type: 'Compose', inputs: 'b-removed', runAfter: { A: ['Succeeded'] } },
+        C: { type: 'Compose', inputs: 'c', runAfter: { A: ['Succeeded'] } },
+        D: { type: 'Compose', inputs: 'd', runAfter: { C: ['Succeeded'] } },
+      } as any;
+      const compare = {
+        isCompareView: true,
+        nodes: {
+          A: { status: 'unchanged' },
+          B: { status: 'removed' },
+          C: { status: 'unchanged' },
+          D: { status: 'unchanged' },
+        },
+      } as any;
+
+      expect(getOrderedSelectedChain(state, ['C', 'A'], compare)).toEqual(['A', 'C']);
+      expect(canWrapSelectedNodes(state, ['A', 'C'], compare)).toBe(true);
+      expect(canWrapSelectedNodes(state, ['A', 'B'], compare)).toBe(false);
+    });
   });
 });

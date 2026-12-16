@@ -7,8 +7,13 @@ import {
   InitWorkflowService,
   InitLoggerService,
   RUN_AFTER_STATUS,
+  SUBGRAPH_TYPES,
   type LogicAppsV2,
 } from '@microsoft/logic-apps-shared';
+import { deleteOperation, deleteWorkflowParameter } from '../delete';
+import { moveOperation } from '../move';
+import { copyOperation, duplicateOperations, pasteOperation } from '../copypaste';
+import { isNodeOrAncestorRemovedInCompare, isRevertibleCompareNode } from '../../../utils/compare/compareFilters';
 import { configureStore } from '@reduxjs/toolkit';
 import {
   areLiveOperationsInitialized,
@@ -30,7 +35,12 @@ import { collectReferencedStaticResultNames, serializeWorkflow } from '../serial
 import compareReducer, { clearCompareState, setCompareState } from '../../../state/compare/compareSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
-import workflowReducer, { replaceId, replaceOperationDefinition, setWorkflowKind } from '../../../state/workflow/workflowSlice';
+import workflowReducer, {
+  replaceId,
+  replaceOperationDefinition,
+  setWorkflowKind,
+  wrapNodesInScope,
+} from '../../../state/workflow/workflowSlice';
 import {
   getActiveGraphLoadGeneration,
   initializeGraphState,
@@ -1944,6 +1954,327 @@ describe('compareRevert & Draft-only serialization', () => {
 
       expect(observedTxCounts.some((count) => count > 0)).toBe(true);
       expect(store.getState().undoRedo.activeHistoryTransactions ?? 0).toBe(0);
+    });
+  });
+
+  describe('Round 3 compare fixes', () => {
+    const schemaHeader = {
+      $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+      contentVersion: '1.0.0.0',
+    };
+
+    it('rewires deleted live actions using draft dependencies instead of removed compare ghosts (#1)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Start: { type: 'Compose', inputs: 'start', runAfter: {} },
+            Removed_Mid: { type: 'Compose', inputs: 'gone', runAfter: { Start: ['Succeeded'] } },
+            Middle: { type: 'Compose', inputs: 'mid', runAfter: { Removed_Mid: ['Succeeded'] } },
+            End: { type: 'Compose', inputs: 'end', runAfter: { Middle: ['Succeeded'] } },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Start: { type: 'Compose', inputs: 'start', runAfter: {} },
+            Middle: { type: 'Compose', inputs: 'mid', runAfter: { Start: ['Succeeded'] } },
+            End: { type: 'Compose', inputs: 'end', runAfter: { Middle: ['Succeeded'] } },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      // Merged graph suppresses Start -> Middle bypass, so Middle's graph parent is Removed_Mid
+      expect(store.getState().workflow.graph?.edges?.some((e) => e.source === 'Removed_Mid' && e.target === 'Middle')).toBe(true);
+
+      await store.dispatch(deleteOperation({ nodeId: 'Middle', isTrigger: false }) as any);
+
+      expect((store.getState().workflow.operations.End as LogicAppsV2.ActionDefinition).runAfter).toEqual({
+        Start: ['Succeeded'],
+      });
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect((serialized.definition.actions?.End as LogicAppsV2.ActionDefinition)?.runAfter).toEqual({
+        Start: ['Succeeded'],
+      });
+    });
+
+    it('blocks deleting removed compare ghost operations, descendants, and removed workflow parameters (#2)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Removed_Scope: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Removed_Child: { type: 'Compose', inputs: 'child', runAfter: {} },
+              },
+            },
+            Live_Step: { type: 'Compose', inputs: 'live', runAfter: {} },
+          },
+        },
+        parameters: {
+          removedParam: { type: 'String', value: 'v1' },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Live_Step: { type: 'Compose', inputs: 'live', runAfter: {} },
+          },
+        },
+        parameters: {},
+      };
+
+      const store = buildTestStore(draft, prod);
+      await store.dispatch(deleteOperation({ nodeId: 'Removed_Scope', isTrigger: false }) as any);
+      await store.dispatch(deleteOperation({ nodeId: 'Removed_Child', isTrigger: false }) as any);
+      expect(store.getState().workflow.operations.Removed_Scope).toBeDefined();
+      expect(store.getState().workflow.operations.Removed_Child).toBeDefined();
+
+      const removedParamId = Object.entries(store.getState().workflowParameters.definitions).find(
+        ([, def]) => def.name === 'removedParam'
+      )?.[0];
+      expect(removedParamId).toBeDefined();
+      store.dispatch(deleteWorkflowParameter({ id: removedParamId! }) as any);
+      expect(store.getState().workflowParameters.definitions[removedParamId!]).toBeDefined();
+    });
+
+    it('detects removed ancestors including structural subgraphs and blocks move/copy/paste/duplicate into them (#3)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Removed_If: {
+              type: 'If',
+              expression: { equals: [1, 1] },
+              runAfter: {},
+              actions: {
+                True_Child: { type: 'Compose', inputs: 't', runAfter: {} },
+              },
+              else: {
+                actions: {
+                  False_Child: { type: 'Compose', inputs: 'f', runAfter: {} },
+                },
+              },
+            },
+            Live_Step: { type: 'Compose', inputs: 'live', runAfter: {} },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Live_Step: { type: 'Compose', inputs: 'live', runAfter: {} },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      const { compare, workflow } = store.getState();
+      const elseSubgraphId = `${'Removed_If'}-#false`;
+      expect(isNodeOrAncestorRemovedInCompare(compare, workflow.nodesMetadata, 'Removed_If')).toBe(true);
+      expect(isNodeOrAncestorRemovedInCompare(compare, workflow.nodesMetadata, elseSubgraphId)).toBe(true);
+      expect(isNodeOrAncestorRemovedInCompare(compare, workflow.nodesMetadata, 'False_Child')).toBe(true);
+      expect(isNodeOrAncestorRemovedInCompare(compare, workflow.nodesMetadata, 'Live_Step')).toBe(false);
+
+      // Moving a live step into the removed If's else subgraph is a no-op
+      store.dispatch(
+        moveOperation({
+          nodeId: 'Live_Step',
+          oldGraphId: 'root',
+          newGraphId: elseSubgraphId,
+          relationshipIds: { graphId: elseSubgraphId, parentId: elseSubgraphId },
+        }) as any
+      );
+      expect(store.getState().workflow.nodesMetadata.Live_Step?.graphId).toBe('root');
+
+      // Copying a removed node and pasting into a removed container are no-ops
+      await store.dispatch(copyOperation({ nodeId: 'False_Child' }) as any);
+      await store.dispatch(
+        pasteOperation({
+          relationshipIds: { graphId: elseSubgraphId, parentId: elseSubgraphId },
+          nodeId: 'Live_Step',
+          isParallelBranch: false,
+        }) as any
+      );
+      await store.dispatch(duplicateOperations({ nodeIds: ['False_Child'] }) as any);
+      expect(Object.keys(store.getState().workflow.operations).sort()).toEqual(Object.keys(workflow.operations).sort());
+    });
+
+    it('wraps selected live actions in a Scope using draft dependencies without leaking removed ghosts into runAfter (#4)', () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Removed_Mid: { type: 'Compose', inputs: 'gone', runAfter: { Step_A: ['Succeeded'] } },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Removed_Mid: ['Succeeded'] } },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: { Step_B: ['Succeeded'] } },
+          },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'a', runAfter: {} },
+            Step_B: { type: 'Compose', inputs: 'b', runAfter: { Step_A: ['Succeeded'] } },
+            Step_C: { type: 'Compose', inputs: 'c', runAfter: { Step_B: ['Succeeded'] } },
+          },
+        },
+      };
+
+      const store = buildTestStore(draft, prod);
+      store.dispatch(
+        wrapNodesInScope({
+          nodeIds: ['Step_A', 'Step_B'],
+          scopeId: 'New_Scope',
+          graphId: 'root',
+          operation: { type: 'Scope', actions: {} },
+          compareRemovedNodeIds: ['Removed_Mid'],
+        })
+      );
+
+      const ops = store.getState().workflow.operations as Record<string, LogicAppsV2.ActionDefinition>;
+      expect(ops.New_Scope.runAfter ?? {}).toEqual({});
+      expect(ops.Step_A.runAfter ?? {}).toEqual({});
+      expect(ops.Step_B.runAfter).toEqual({ Step_A: ['Succeeded'] });
+      expect(ops.Step_C.runAfter).toEqual({ New_Scope: ['Succeeded'] });
+      expect(store.getState().workflow.nodesMetadata.Step_A?.graphId).toBe('New_Scope');
+      expect(store.getState().workflow.nodesMetadata.Step_B?.graphId).toBe('New_Scope');
+    });
+
+    it('reverts UNTIL_DO actions and direct MCP_CLIENT agent tools (#5)', async () => {
+      expect(isRevertibleCompareNode(SUBGRAPH_TYPES.UNTIL_DO)).toBe(true);
+      expect(isRevertibleCompareNode(SUBGRAPH_TYPES.MCP_CLIENT)).toBe(true);
+      expect(isRevertibleCompareNode(SUBGRAPH_TYPES.SWITCH_CASE)).toBe(false);
+
+      // 1. UNTIL_DO revert
+      const untilProd: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Until: {
+              type: 'Until',
+              expression: '@equals(1, 1)',
+              limit: { count: 10, timeout: 'PT1H' },
+              actions: { Inside: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+              runAfter: {},
+            },
+          },
+        },
+      };
+      const untilDraft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Until: {
+              type: 'Until',
+              expression: '@equals(1, 2)',
+              limit: { count: 20, timeout: 'PT1H' },
+              actions: { Inside: { type: 'Compose', inputs: 'v1', runAfter: {} } },
+              runAfter: {},
+            },
+          },
+        },
+      };
+
+      const untilStore = buildTestStore(untilDraft, untilProd);
+      expect(untilStore.getState().workflow.nodesMetadata.Until?.subgraphType).toBe(SUBGRAPH_TYPES.UNTIL_DO);
+      expect(untilStore.getState().compare.nodes.Until?.status).toBe('modified');
+      await untilStore.dispatch(revertCompareNode({ nodeId: 'Until' }) as any);
+      expect((untilStore.getState().workflow.operations.Until as any).expression).toBe('@equals(1, 1)');
+      expect((untilStore.getState().workflow.operations.Until as any).limit?.count).toBe(10);
+
+      // 2. MCP_CLIENT direct tool lookup, added revert, and removed revival
+      const mcpToolDef = {
+        type: 'McpClientTool',
+        description: 'MCP tool',
+        inputs: { host: { connection: { referenceName: 'mcp' } }, parameters: {} },
+      };
+      const agentWithMcp: Workflow = {
+        kind: WorkflowKind.STATEFUL,
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            My_Agent: {
+              type: 'Agent',
+              inputs: { parameters: { messages: [] } },
+              tools: {
+                My_Mcp_Tool: mcpToolDef,
+              },
+              runAfter: {},
+            } as any,
+          },
+        },
+      };
+      const agentWithoutMcp: Workflow = {
+        kind: WorkflowKind.STATEFUL,
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            My_Agent: {
+              type: 'Agent',
+              inputs: { parameters: { messages: [] } },
+              tools: {},
+              runAfter: {},
+            } as any,
+          },
+        },
+      };
+
+      expect(findOperationInDefinition(agentWithMcp.definition, 'My_Mcp_Tool')?.operation).toEqual(mcpToolDef);
+
+      // Enable Agent manifest serialization so serializeNestedOperations serializes subGraphLocation='tools' children
+      const agentManifest = {
+        properties: {
+          allowChildOperations: true,
+          subGraphDetails: {
+            tools: { allowOperations: true, location: ['actions'] },
+          },
+          inputs: { type: 'object', properties: {} },
+          inputsLocation: ['inputs'],
+        },
+      };
+      InitOperationManifestService({
+        isSupported: (type: string) => type === 'Agent',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn(),
+        getOperationManifest: vi.fn().mockResolvedValue(agentManifest),
+        getOperation: vi.fn(),
+      } as any);
+
+      // Reverting an added MCP_CLIENT tool removes it cleanly
+      const addedMcpStore = buildTestStore(agentWithMcp, agentWithoutMcp);
+      expect(addedMcpStore.getState().workflow.nodesMetadata.My_Mcp_Tool?.subgraphType).toBe(SUBGRAPH_TYPES.MCP_CLIENT);
+      expect(addedMcpStore.getState().compare.nodes.My_Mcp_Tool?.status).toBe('added');
+      await addedMcpStore.dispatch(revertCompareNode({ nodeId: 'My_Mcp_Tool' }) as any);
+      expect(addedMcpStore.getState().workflow.operations.My_Mcp_Tool).toBeUndefined();
+
+      // Reverting a removed MCP_CLIENT tool revives it without attaching runAfter
+      const removedMcpStore = buildTestStore(agentWithoutMcp, agentWithMcp);
+      expect(removedMcpStore.getState().compare.nodes.My_Mcp_Tool?.status).toBe('removed');
+      await removedMcpStore.dispatch(revertCompareNode({ nodeId: 'My_Mcp_Tool' }) as any);
+      expect(removedMcpStore.getState().compare.nodes.My_Mcp_Tool?.status).toBe('unchanged');
+      expect('runAfter' in (removedMcpStore.getState().workflow.operations.My_Mcp_Tool as Record<string, unknown>)).toBe(false);
     });
   });
 });

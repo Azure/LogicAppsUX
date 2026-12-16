@@ -1,5 +1,5 @@
 import type { RootState } from '../../store';
-import { isNodeRemovedInCompare } from '../../utils/compare';
+import { isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
 import { canWrapSelectedNodes } from '../../utils/multiselect';
 import { createSelector } from '@reduxjs/toolkit';
 import { useSelector } from 'react-redux';
@@ -92,10 +92,10 @@ export const useOperationPanelSelectedNodeIds = () =>
 export const useCanWrapSelectedNodes = () =>
   useSelector((state: RootState) => {
     const selectedNodeIds = state.panel.operationContent?.selectedNodeIds ?? [];
-    if (selectedNodeIds.some((id) => isNodeRemovedInCompare(state.compare, id))) {
+    if (selectedNodeIds.some((id) => isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, id))) {
       return false;
     }
-    return canWrapSelectedNodes(state.workflow, selectedNodeIds);
+    return canWrapSelectedNodes(state.workflow, selectedNodeIds, state.compare);
   });
 
 export const useIsNodeInMultiSelection = (nodeId: string) =>

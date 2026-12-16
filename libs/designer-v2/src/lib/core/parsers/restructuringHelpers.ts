@@ -1,10 +1,11 @@
 import constants from '../../common/constants';
 import { isWorkflowOperationNode } from '../actions/bjsworkflow/serializer';
+import { isA2AWorkflow } from '../state/workflow/helper';
 import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInterfaces';
 import { createWorkflowEdge, getWorkflowEdgeId } from '../utils/graph';
 import type { WorkflowEdge, WorkflowNode } from './models/workflowNode';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
-import { containsIdTag, getRecordEntry, RUN_AFTER_STATUS } from '@microsoft/logic-apps-shared';
+import { containsIdTag, getRecordEntry, RUN_AFTER_STATUS, WORKFLOW_EDGE_TYPES, WORKFLOW_NODE_TYPES } from '@microsoft/logic-apps-shared';
 
 ///////////////////////////////////////////////////////////
 // EDGES
@@ -148,4 +149,195 @@ export const applyIsRootNode = (state: WorkflowState, graph: WorkflowNode, metad
       delete (getRecordEntry(state.operations, node.id) as LogicAppsV2.ActionDefinition)?.runAfter;
     }
   });
+};
+
+///////////////////////////////////////////////////////////
+// DRAFT TOPOLOGY HELPERS (COMPARE MODE)
+
+/**
+ * Returns live (non-tagged, non-removed) operation child IDs inside `workflowGraph`.
+ */
+export const getLiveSiblingIds = (workflowGraph: WorkflowNode, removedIds: ReadonlySet<string>): Set<string> => {
+  const liveIds = new Set<string>();
+  for (const child of workflowGraph.children ?? []) {
+    if (!containsIdTag(child.id) && !removedIds.has(child.id)) {
+      liveIds.add(child.id);
+    }
+  }
+  return liveIds;
+};
+
+/**
+ * Returns live sibling action IDs that `nodeId` depends on via its draft `runAfter`.
+ */
+export const getDraftActionParents = (
+  state: WorkflowState,
+  workflowGraph: WorkflowNode,
+  nodeId: string,
+  removedIds: ReadonlySet<string>
+): string[] => {
+  const liveIds = getLiveSiblingIds(workflowGraph, removedIds);
+  const op = getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition | undefined;
+  return Object.keys(op?.runAfter ?? {}).filter((depId) => depId !== nodeId && liveIds.has(depId));
+};
+
+/**
+ * Returns live sibling action IDs whose draft `runAfter` depends on `nodeId`.
+ */
+export const getDraftActionChildren = (
+  state: WorkflowState,
+  workflowGraph: WorkflowNode,
+  nodeId: string,
+  removedIds: ReadonlySet<string>
+): string[] => {
+  const liveIds = getLiveSiblingIds(workflowGraph, removedIds);
+  const children: string[] = [];
+  for (const candidateId of liveIds) {
+    if (candidateId === nodeId) {
+      continue;
+    }
+    const candidateOp = getRecordEntry(state.operations, candidateId) as LogicAppsV2.ActionDefinition | undefined;
+    if (candidateOp?.runAfter && Object.prototype.hasOwnProperty.call(candidateOp.runAfter, nodeId)) {
+      children.push(candidateId);
+    }
+  }
+  return children;
+};
+
+/**
+ * Returns the live root-level actions in `workflowGraph` that run directly after `triggerId`
+ * according to draft `runAfter` state (including explicit trigger `runAfter` in A2A workflows).
+ */
+export const getDraftRootChildrenOfTrigger = (
+  state: WorkflowState,
+  workflowGraph: WorkflowNode,
+  triggerId: string,
+  removedIds: ReadonlySet<string>
+): string[] => {
+  const liveIds = getLiveSiblingIds(workflowGraph, removedIds);
+  const rootChildren: string[] = [];
+  for (const candidateId of liveIds) {
+    if (candidateId === triggerId || getRecordEntry(state.nodesMetadata, candidateId)?.isTrigger) {
+      continue;
+    }
+    const candidateOp = getRecordEntry(state.operations, candidateId) as LogicAppsV2.ActionDefinition | undefined;
+    const liveParents = Object.keys(candidateOp?.runAfter ?? {}).filter((depId) => depId !== candidateId && liveIds.has(depId));
+    if (liveParents.length === 0 || liveParents.includes(triggerId)) {
+      rootChildren.push(candidateId);
+    }
+  }
+  return rootChildren;
+};
+
+/**
+ * Returns the structural parent ID for a root action in `workflowGraph` (the live trigger
+ * for `'root'`, or the scope/subgraph header node for nested containers).
+ */
+export const getStructuralParentId = (
+  state: WorkflowState,
+  workflowGraph: WorkflowNode,
+  nodeId: string,
+  removedIds: ReadonlySet<string>
+): string => {
+  if (workflowGraph.id === 'root') {
+    for (const child of workflowGraph.children ?? []) {
+      if (child.id !== nodeId && !removedIds.has(child.id) && getRecordEntry(state.nodesMetadata, child.id)?.isTrigger) {
+        return child.id;
+      }
+    }
+    return '';
+  }
+  const headerNode = (workflowGraph.children ?? []).find(
+    (child) => child.type === WORKFLOW_NODE_TYPES.SCOPE_CARD_NODE || child.type === WORKFLOW_NODE_TYPES.SUBGRAPH_CARD_NODE
+  );
+  return headerNode?.id ?? '';
+};
+
+const ensureWorkflowEdge = (
+  workflowGraph: WorkflowNode,
+  source: string,
+  target: string,
+  edgeType?: (typeof WORKFLOW_EDGE_TYPES)[keyof typeof WORKFLOW_EDGE_TYPES]
+) => {
+  if (!source || !target || source === target) {
+    return;
+  }
+  if (!workflowGraph.edges) {
+    workflowGraph.edges = [];
+  }
+  if (!workflowGraph.edges.some((edge) => edge.source === source && edge.target === target)) {
+    workflowGraph.edges.push(createWorkflowEdge(source, target, edgeType));
+  }
+};
+
+/**
+ * Rewires draft `runAfter` dependencies and display edges around a live non-trigger node being
+ * removed from `workflowGraph` in Compare mode. Uses draft `state.operations[id].runAfter` across
+ * live siblings instead of `workflowGraph.edges` so removed baseline edges cannot create cycles
+ * and hidden bypass edges are still rewired accurately.
+ */
+export const rewireDeletedNodeByDraftDependencies = (
+  state: WorkflowState,
+  workflowGraph: WorkflowNode,
+  nodesMetadata: NodesMetadata,
+  nodeId: string,
+  removedIds: ReadonlySet<string>
+): void => {
+  const draftActionParents = getDraftActionParents(state, workflowGraph, nodeId, removedIds);
+  const draftChildren = getDraftActionChildren(state, workflowGraph, nodeId, removedIds);
+  const multipleParents = draftActionParents.length > 1;
+  const isRoot = getRecordEntry(nodesMetadata, nodeId)?.isRoot || draftActionParents.length === 0;
+
+  if (isRoot) {
+    for (const childId of draftChildren) {
+      const childMetadata = getRecordEntry(nodesMetadata, childId);
+      if (childMetadata) {
+        childMetadata.isRoot = true;
+      }
+    }
+  }
+
+  if (multipleParents) {
+    const primaryChildId = draftChildren[0];
+    if (primaryChildId) {
+      const nodeRunAfter = (getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition)?.runAfter ?? {};
+      const childOp = getRecordEntry(state.operations, primaryChildId) as LogicAppsV2.ActionDefinition | undefined;
+      if (childOp) {
+        const nextRunAfter: LogicAppsV2.RunAfter = { ...(childOp.runAfter ?? {}) };
+        delete nextRunAfter[nodeId];
+        for (const parentId of draftActionParents) {
+          if (parentId !== primaryChildId && !nextRunAfter[parentId]) {
+            nextRunAfter[parentId] = nodeRunAfter[parentId] ?? [RUN_AFTER_STATUS.SUCCEEDED];
+          }
+          ensureWorkflowEdge(workflowGraph, parentId, primaryChildId);
+        }
+        if (Object.keys(nextRunAfter).length > 0) {
+          childOp.runAfter = nextRunAfter;
+        } else {
+          delete childOp.runAfter;
+        }
+      }
+    }
+    // Remove any remaining dangling references to `nodeId` from other live children.
+    for (let i = 1; i < draftChildren.length; i++) {
+      moveRunAfterSource(state, draftChildren[i], nodeId, '', false);
+    }
+  } else {
+    const parentId = draftActionParents[0] ?? getStructuralParentId(state, workflowGraph, nodeId, removedIds);
+    const parentMetadata = getRecordEntry(nodesMetadata, parentId);
+    const isAfterTrigger = parentMetadata?.isTrigger;
+    const allowRunAfterTrigger = isA2AWorkflow(state);
+    const shouldAddRunAfters = Boolean(parentId) && !containsIdTag(parentId) && (allowRunAfterTrigger || (!isRoot && !isAfterTrigger));
+    const edgeType = containsIdTag(parentId) ? WORKFLOW_EDGE_TYPES.HEADING_EDGE : undefined;
+
+    for (const childId of draftChildren) {
+      const canWireParent = Boolean(parentId) && parentId !== childId;
+      moveRunAfterSource(state, childId, nodeId, canWireParent ? parentId : '', shouldAddRunAfters && canWireParent);
+      if (canWireParent) {
+        ensureWorkflowEdge(workflowGraph, parentId, childId, edgeType);
+      }
+    }
+  }
+
+  workflowGraph.edges = (workflowGraph.edges ?? []).filter((edge) => edge.source !== nodeId && edge.target !== nodeId);
 };

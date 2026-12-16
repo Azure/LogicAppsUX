@@ -70,6 +70,8 @@ import { openKindChangeDialog } from '../../state/modal/modalSlice';
 import constants from '../../../common/constants';
 import { addOperationRunAfter, removeOperationRunAfter } from './runafter';
 import { AgentUtils } from '../../../common/utilities/Utils';
+import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
+import { isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
 
 type AddOperationPayload = {
   operation: DiscoveryOperation<DiscoveryResultTypes> | undefined;
@@ -98,6 +100,17 @@ export const addOperation = createAsyncThunk('addOperation', async (payload: Add
   } = payload;
   if (!operation) {
     throw new Error('Operation does not exist'); // Just an optional catch, should never happen
+  }
+
+  const initialState = getState() as RootState;
+  const { relationshipIds } = payload;
+  if (
+    (initialState.designerOptions && isWorkflowEditLocked(initialState.designerOptions)) ||
+    isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, relationshipIds?.graphId) ||
+    isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, relationshipIds?.parentId) ||
+    isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, relationshipIds?.childId)
+  ) {
+    return;
   }
 
   batch(() => {

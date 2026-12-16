@@ -257,6 +257,7 @@ describe('DesignerContextualMenu', () => {
     vi.spyOn(designerOptionsSelectors, 'useNodeSelectAdditionalCallback').mockReturnValue(undefined);
     vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(false);
     vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue(undefined);
+    vi.spyOn(compareSelectors, 'useIsNodeOrAncestorRemovedInCompare').mockReturnValue(false);
     vi.spyOn(operationInfoHook, 'useOperationInfo').mockReturnValue({ type: 'action' } as any);
   });
 
@@ -527,6 +528,29 @@ describe('DesignerContextualMenu', () => {
     vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('unchanged');
     const unchangedTree = renderMenu();
     expect(findRevertMenuItems(unchangedTree)).toHaveLength(0);
+  });
+
+  it('exposes Revert for UNTIL_DO and MCP_CLIENT subgraphs, omits it for SWITCH_CASE, and hides Delete/Copy inside removed scopes', () => {
+    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('modified');
+
+    const findRevertMenuItems = (tree: ReturnType<typeof renderMenu>) =>
+      tree.root.findAll((node) => typeof node.type === 'string' && node.props['data-automation-id'] === 'msla-revert-menu-option');
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({ subgraphType: SUBGRAPH_TYPES.UNTIL_DO } as any);
+    expect(findRevertMenuItems(renderMenu())).toHaveLength(1);
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({ subgraphType: SUBGRAPH_TYPES.MCP_CLIENT } as any);
+    expect(findRevertMenuItems(renderMenu())).toHaveLength(1);
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({ subgraphType: SUBGRAPH_TYPES.SWITCH_CASE } as any);
+    expect(findRevertMenuItems(renderMenu())).toHaveLength(0);
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({} as any);
+    vi.spyOn(compareSelectors, 'useIsNodeOrAncestorRemovedInCompare').mockReturnValue(true);
+    const descendantTree = renderMenu();
+    expect(descendantTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(0);
+    expect(descendantTree.root.findAllByProps({ 'data-testid': 'copy-menu-item' })).toHaveLength(0);
   });
 
   it('disables resubmit menu item with stateless tooltip for stateless workflows', () => {

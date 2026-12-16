@@ -31,9 +31,13 @@ const mocks = vi.hoisted(() => ({
   validate: vi.fn<(...args: unknown[]) => string[]>(() => ['validation error']),
   encode: vi.fn<(...args: unknown[]) => boolean>(() => true),
   state: {
+    compare: {
+      isCompareView: false,
+      nodes: {} as Record<string, { status: string }>,
+    },
     workflow: {
       operations: { Action: { type: 'Http' } },
-      nodesMetadata: {},
+      nodesMetadata: {} as Record<string, any>,
       idReplacements: {},
     },
     operations: {
@@ -41,6 +45,7 @@ const mocks = vi.hoisted(() => ({
       inputParameters: {} as Record<string, { parameterGroups: Record<string, { parameters: { id: string; value: string }[] }> }>,
     },
   },
+  isCompareEditable: false,
 }));
 
 vi.mock('react-redux', () => ({
@@ -73,9 +78,9 @@ vi.mock('../../../../core/actions/bjsworkflow/compareRevert', () => ({
 vi.mock('../../../../core/state/compare/compareSelectors', () => ({
   useCompareLabels: () => ({ beforeLabel: 'Production', afterLabel: 'Draft' }),
   useCompareRevertVersion: () => 0,
-  useIsCompareEditable: () => false,
-  useIsCompareView: () => false,
-  useNodeCompareStatus: () => undefined,
+  useIsCompareEditable: () => mocks.isCompareEditable,
+  useIsCompareView: () => mocks.state.compare.isCompareView,
+  useNodeCompareStatus: (nodeId?: string) => (nodeId ? mocks.state.compare.nodes[nodeId]?.status : undefined),
 }));
 vi.mock('../../../../core/state/panel/panelSelectors', () => ({
   useIsPanelCollapsed: () => mocks.collapsed,
@@ -188,6 +193,9 @@ describe('NodeDetailsPanel', () => {
     mocks.undoRedo = false;
     mocks.hostAvailable = true;
     mocks.monitorAvailable = true;
+    mocks.isCompareEditable = false;
+    mocks.state.compare = { isCompareView: false, nodes: {} };
+    mocks.state.workflow.nodesMetadata = {};
     mocks.state.workflow.operations.Action.type = 'Http';
     mocks.state.operations.operationInfo = { Action: { type: 'Http' } };
     mocks.state.operations.inputParameters = {};
@@ -419,5 +427,37 @@ describe('NodeDetailsPanel', () => {
     } else {
       expect(mocks.monitor).not.toHaveBeenCalled();
     }
+  });
+
+  it('exposes Revert in panel header for UNTIL_DO and MCP_CLIENT and blocks mutations for descendants of removed compare scopes', () => {
+    mocks.isCompareEditable = true;
+    mocks.state.compare = {
+      isCompareView: true,
+      nodes: {
+        Action: { status: 'modified' },
+        RemovedScope: { status: 'removed' },
+      },
+    };
+
+    for (const subgraphType of [SUBGRAPH_TYPES.UNTIL_DO, SUBGRAPH_TYPES.MCP_CLIENT]) {
+      vi.mocked(usePanelNodeData).mockImplementation((nodeId) => (nodeId ? { ...nodeData(nodeId), subgraphType } : undefined));
+      mountPanel();
+      expect(panelProps().nodeHeaderItems?.some((item) => item.key === 'revert')).toBe(true);
+      cleanup();
+    }
+
+    vi.mocked(usePanelNodeData).mockImplementation((nodeId) => (nodeId ? nodeData(nodeId) : undefined));
+    mocks.state.workflow.nodesMetadata = {
+      RemovedScope: { graphId: 'root' },
+      Action: { graphId: 'RemovedScope', parentNodeId: 'RemovedScope' },
+    };
+    mocks.state.compare.nodes.Action = { status: 'unchanged' };
+    mountPanel();
+    expect(panelProps().nodeHeaderItems?.some((item) => item.key === 'delete')).toBe(false);
+    expect(panelProps().nodeHeaderItems?.some((item) => item.key === 'comment')).toBe(false);
+    mocks.dispatch.mockClear();
+    panelProps().onTitleUpdate?.('Action', 'Renamed');
+    panelProps().onCommentChange?.('Action', 'hello');
+    expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 });

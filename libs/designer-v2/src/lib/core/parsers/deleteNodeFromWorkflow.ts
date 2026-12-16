@@ -1,13 +1,14 @@
-/* eslint-disable no-param-reassign */
 import type { NodesMetadata, WorkflowState } from '../state/workflow/workflowInterfaces';
 import { isA2AWorkflow } from '../state/workflow/helper';
 import type { WorkflowNode } from './models/workflowNode';
-import { removeEdge, reassignEdgeSources, reassignEdgeTargets } from './restructuringHelpers';
+import { removeEdge, reassignEdgeSources, reassignEdgeTargets, rewireDeletedNodeByDraftDependencies } from './restructuringHelpers';
 import { equals, getRecordEntry, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
 
 export interface DeleteNodePayload {
   nodeId: string;
   isTrigger: boolean;
+  /** Removed compare node IDs when deleting inside editable Compare mode. */
+  compareRemovedNodeIds?: string[];
 }
 
 export const deleteNodeFromWorkflow = (
@@ -19,7 +20,7 @@ export const deleteNodeFromWorkflow = (
   if (!workflowGraph.id) {
     throw new Error('Workflow graph is missing an id');
   }
-  const { nodeId, isTrigger } = payload;
+  const { nodeId, isTrigger, compareRemovedNodeIds } = payload;
 
   const node = workflowGraph.children?.find((child: WorkflowNode) => child.id === nodeId);
   if (!node) {
@@ -28,21 +29,7 @@ export const deleteNodeFromWorkflow = (
   // Delete all children first
   if (node?.children) {
     node.children.forEach((child: WorkflowNode) => {
-      deleteNodeFromWorkflow({ nodeId: child.id, isTrigger: false }, node, nodesMetadata, state);
-    });
-  }
-
-  const currentRunAfter = (getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition)?.runAfter;
-  const multipleParents = Object.keys(currentRunAfter ?? {}).length > 1;
-
-  const isRoot = getRecordEntry(nodesMetadata, nodeId)?.isRoot;
-  if (isRoot && !isTrigger) {
-    const childIds = (workflowGraph.edges ?? []).filter((edge) => edge.source === nodeId).map((edge) => edge.target);
-    childIds.forEach((childId) => {
-      const childMetadata = getRecordEntry(nodesMetadata, childId);
-      if (childMetadata) {
-        childMetadata.isRoot = true;
-      }
+      deleteNodeFromWorkflow({ nodeId: child.id, isTrigger: false, compareRemovedNodeIds }, node, nodesMetadata, state);
     });
   }
 
@@ -57,7 +44,7 @@ export const deleteNodeFromWorkflow = (
       for (const sourceToolId of sourceToolIds) {
         const sourceNode = workflowGraph.children?.find((child: WorkflowNode) => child.id === sourceId);
         if (sourceNode) {
-          deleteNodeFromWorkflow({ nodeId: sourceToolId, isTrigger: false }, sourceNode, nodesMetadata, state);
+          deleteNodeFromWorkflow({ nodeId: sourceToolId, isTrigger: false, compareRemovedNodeIds }, sourceNode, nodesMetadata, state);
         }
         delete (state.nodesMetadata[sourceId] as any)?.handoffs[sourceToolId];
       }
@@ -67,24 +54,42 @@ export const deleteNodeFromWorkflow = (
   // Adjust edges
   if (isTrigger) {
     workflowGraph.edges = (workflowGraph.edges ?? []).filter((edge) => edge.source !== nodeId);
-  } else if (multipleParents) {
-    const childId = (workflowGraph.edges ?? []).find((edge) => edge.source === nodeId)?.target ?? '';
-    if (childId) {
-      reassignEdgeTargets(state, nodeId, childId, workflowGraph);
-      removeEdge(state, nodeId, childId, workflowGraph);
-    } else {
-      Object.keys(currentRunAfter ?? {}).forEach((_parentId: string) => {
-        removeEdge(state, _parentId, nodeId, workflowGraph);
+  } else if (compareRemovedNodeIds !== undefined) {
+    rewireDeletedNodeByDraftDependencies(state, workflowGraph, nodesMetadata, nodeId, new Set(compareRemovedNodeIds));
+  } else {
+    const currentRunAfter = (getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition)?.runAfter;
+    const multipleParents = Object.keys(currentRunAfter ?? {}).length > 1;
+
+    const isRoot = getRecordEntry(nodesMetadata, nodeId)?.isRoot;
+    if (isRoot) {
+      const childIds = (workflowGraph.edges ?? []).filter((edge) => edge.source === nodeId).map((edge) => edge.target);
+      childIds.forEach((childId) => {
+        const childMetadata = getRecordEntry(nodesMetadata, childId);
+        if (childMetadata) {
+          childMetadata.isRoot = true;
+        }
       });
     }
-  } else {
-    const parentId = (workflowGraph.edges ?? []).find((edge) => edge.target === nodeId)?.source ?? '';
-    const parentMetadata = getRecordEntry(nodesMetadata, parentId);
-    const isAfterTrigger = parentMetadata?.isTrigger;
-    const allowRunAfterTrigger = isA2AWorkflow(state);
-    const shouldAddRunAfters = allowRunAfterTrigger || (!isRoot && !isAfterTrigger);
-    reassignEdgeSources(state, nodeId, parentId, workflowGraph, shouldAddRunAfters);
-    removeEdge(state, parentId, nodeId, workflowGraph);
+
+    if (multipleParents) {
+      const childId = (workflowGraph.edges ?? []).find((edge) => edge.source === nodeId)?.target ?? '';
+      if (childId) {
+        reassignEdgeTargets(state, nodeId, childId, workflowGraph);
+        removeEdge(state, nodeId, childId, workflowGraph);
+      } else {
+        Object.keys(currentRunAfter ?? {}).forEach((_parentId: string) => {
+          removeEdge(state, _parentId, nodeId, workflowGraph);
+        });
+      }
+    } else {
+      const parentId = (workflowGraph.edges ?? []).find((edge) => edge.target === nodeId)?.source ?? '';
+      const parentMetadata = getRecordEntry(nodesMetadata, parentId);
+      const isAfterTrigger = parentMetadata?.isTrigger;
+      const allowRunAfterTrigger = isA2AWorkflow(state);
+      const shouldAddRunAfters = allowRunAfterTrigger || (!isRoot && !isAfterTrigger);
+      reassignEdgeSources(state, nodeId, parentId, workflowGraph, shouldAddRunAfters);
+      removeEdge(state, parentId, nodeId, workflowGraph);
+    }
   }
 
   // Delete Node Data

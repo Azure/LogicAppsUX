@@ -14,10 +14,15 @@ import { updateStaticResultProperties } from '../../../state/staticresultschema/
 import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import { isA2AWorkflow } from '../../../state/workflow/helper';
 import { getWorkflowNodeFromGraphState } from '../../../state/workflow/workflowGraphTraversal';
-import { reparentCompareNode, replaceOperationDefinition, setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
+import {
+  deleteAgentTool,
+  reparentCompareNode,
+  replaceOperationDefinition,
+  setIsWorkflowDirty,
+} from '../../../state/workflow/workflowSlice';
 import { replaceParameter, type WorkflowParameterDefinition } from '../../../state/workflowparameters/workflowparametersSlice';
 import type { RootState } from '../../../store';
-import { getRemovedCompareNodeIds, isNodeRemovedInCompare, SCOPE_CHILD_KEYS } from '../../../utils/compare';
+import { getRemovedCompareNodeIds, isNodeRemovedInCompare, isRevertibleCompareNode, SCOPE_CHILD_KEYS } from '../../../utils/compare';
 import { getAllParentsForNode, isTriggerNode } from '../../../utils/graph';
 import { deleteGraphNode, deleteOperation, deleteWorkflowParameter, replaceTriggerOperation } from '../delete';
 import { updateAllUpstreamNodes } from '../initialize';
@@ -33,7 +38,15 @@ import {
   wouldCreateRunAfterCycle,
 } from './runAfterResolution';
 import { applyTriggerKindTransition, checkTriggerKindCompatibility } from './triggerKindTransition';
-import { clone, getRecordEntry, guid, removeIdTag, WORKFLOW_NODE_TYPES, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
+import {
+  clone,
+  getRecordEntry,
+  guid,
+  removeIdTag,
+  SUBGRAPH_TYPES,
+  WORKFLOW_NODE_TYPES,
+  type LogicAppsV2,
+} from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
 const createRevertStalenessCheck = (getState: () => unknown, baselineWorkflow: Workflow | undefined) => {
@@ -117,7 +130,7 @@ const reviveRemovedCompareNodes = (restoredIds: string[], baselineWorkflow: Work
       continue;
     }
     const restoredFound = findOperationInDefinition(baselineWorkflow.definition, restoredCleanId);
-    if (!restoredFound || restoredFound.isTrigger) {
+    if (!restoredFound || restoredFound.isTrigger || (!restoredFound.siblingActions && !('runAfter' in restoredFound.operation))) {
       continue;
     }
     const stillRemovedNodeIds = getRemovedCompareNodeIds(currentState.compare);
@@ -235,6 +248,10 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
   }
 
   const cleanId = removeIdTag(nodeId);
+  const nodeMetadata = getRecordEntry(rootState.workflow.nodesMetadata, nodeId);
+  if (!isRevertibleCompareNode(nodeMetadata?.subgraphType)) {
+    return;
+  }
   const nodeCompare = compare.nodes[nodeId] ?? compare.nodes[cleanId];
   if (!nodeCompare || nodeCompare.status === 'unchanged') {
     return;
@@ -251,7 +268,7 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
         return;
       }
       const workflowNode = getWorkflowNodeFromGraphState(rootState.workflow, nodeId);
-      const isTrigger = getRecordEntry(rootState.workflow.nodesMetadata, nodeId)?.isTrigger ?? false;
+      const isTrigger = nodeMetadata?.isTrigger ?? false;
       if (
         workflowNode &&
         (workflowNode.type === WORKFLOW_NODE_TYPES.GRAPH_NODE || workflowNode.type === WORKFLOW_NODE_TYPES.SUBGRAPH_NODE)
@@ -259,6 +276,9 @@ export const revertCompareNode = createAsyncThunk('compare/revertNode', async ({
         await dispatch(deleteGraphNode({ graphId: nodeId, graphNode: workflowNode, clearFocus: true }));
       } else {
         await dispatch(deleteOperation({ nodeId, isTrigger, clearFocus: true }));
+      }
+      if (nodeMetadata?.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT && nodeMetadata.graphId) {
+        dispatch(deleteAgentTool({ toolId: nodeId, agentId: nodeMetadata.graphId }));
       }
       if (isStale()) {
         return;
