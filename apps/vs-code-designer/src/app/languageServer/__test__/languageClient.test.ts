@@ -135,7 +135,7 @@ describe('createLogicAppsLanguageClient', () => {
     mocks.isTelemetryEnabled.mockReturnValue(true);
     mocks.languageClient.mockImplementation(createClient);
     mocks.pathExists.mockImplementation(async (filePath: string) => filePath === lspServerPath);
-    mocks.readConnectionsFile.mockResolvedValue({ status: 'missing' });
+    mocks.readConnectionsFile.mockResolvedValue(null);
     mocks.resolveSdkFromProject.mockResolvedValue({ sdkNupkgPath: sdkPackagePath, version: '1.0.0-preview.3' });
     mocks.restoreSdkForProject.mockResolvedValue(undefined);
     mocks.getDotNetCommand.mockReturnValue('D:\\dependencies\\DotNetSDK\\dotnet.exe');
@@ -245,9 +245,7 @@ describe('createLogicAppsLanguageClient', () => {
     const onDelete = connectionsWatcher.onDidDelete.mock.calls[0][0];
     const onCreate = connectionsWatcher.onDidCreate.mock.calls[0][0];
     const onChange = connectionsWatcher.onDidChange.mock.calls[0][0];
-    mocks.readConnectionsFile
-      .mockResolvedValueOnce({ status: 'missing' })
-      .mockResolvedValueOnce({ status: 'loaded', connections: { managedApiConnections: { one: {} } } });
+    mocks.readConnectionsFile.mockResolvedValueOnce(null).mockResolvedValueOnce({ managedApiConnections: { one: {} } });
 
     onDelete();
     onCreate();
@@ -259,7 +257,7 @@ describe('createLogicAppsLanguageClient', () => {
     ]);
 
     const parsingError = new SyntaxError('invalid JSON');
-    mocks.readConnectionsFile.mockResolvedValueOnce({ status: 'invalid', error: parsingError });
+    mocks.readConnectionsFile.mockRejectedValueOnce(parsingError);
     onChange();
     await flushPromises();
 

@@ -80,23 +80,19 @@ export async function getConnectionsJson(projectRoot: string): Promise<string> {
   return '';
 }
 
-export type ConnectionsFileReadResult =
-  | { status: 'loaded'; connections: ConnectionsData }
-  | { status: 'missing' }
-  | { status: 'invalid'; error: unknown };
-
-export async function readConnectionsFile(projectRoot: string): Promise<ConnectionsFileReadResult> {
+export async function readConnectionsFile(projectRoot: string): Promise<ConnectionsData | null> {
   const connectionFilePath = path.join(projectRoot, connectionsFileName);
-  try {
-    if (!(await fse.pathExists(connectionFilePath))) {
-      return { status: 'missing' };
-    }
-
-    const fileContent = await fse.readFile(connectionFilePath, 'utf-8');
-    return { status: 'loaded', connections: JSON.parse(fileContent) };
-  } catch (error) {
-    return { status: 'invalid', error };
+  if (!(await fse.pathExists(connectionFilePath))) {
+    return null;
   }
+
+  const fileContent = await fse.readFile(connectionFilePath, 'utf-8');
+  const connections: unknown = JSON.parse(fileContent);
+  if (connections === null || typeof connections !== 'object' || Array.isArray(connections)) {
+    throw new Error('connections.json must contain a JSON object.');
+  }
+
+  return connections as ConnectionsData;
 }
 
 export async function addConnection(

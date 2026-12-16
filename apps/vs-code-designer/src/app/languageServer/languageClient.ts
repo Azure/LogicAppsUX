@@ -1,4 +1,4 @@
-import type { AzureConnectorDetails } from '@microsoft/vscode-extension-logic-apps';
+import type { AzureConnectorDetails, ConnectionsData } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as fse from 'fs-extra';
 import path from 'path';
@@ -82,11 +82,12 @@ export async function createLogicAppsLanguageClient(
 
   const azureDetails: AzureConnectorDetails = await getAzureConnectorDetailsForLocalProject(context, normalizedProjectRoot);
   const serverArgs = [lspServerPath, '--sdk', sdkNupkgPath];
-  const initialConnections = await readConnectionsFile(normalizedProjectRoot);
-  if (initialConnections.status === 'invalid') {
-    showConnectionsFileError(initialConnections.error);
+  let connections: ConnectionsData | null = null;
+  try {
+    connections = await readConnectionsFile(normalizedProjectRoot);
+  } catch (error) {
+    showConnectionsFileError(error);
   }
-  const connections = initialConnections.status === 'loaded' ? initialConnections.connections : null;
   const dynamicInvokeOptions = {
     baseUrl: 'https://management.azure.com',
     subscriptionId: azureDetails.subscriptionId,
@@ -106,13 +107,18 @@ export async function createLogicAppsLanguageClient(
   const queueConnectionsUpdate = (allowMissing: boolean) => {
     connectionsUpdateQueue = connectionsUpdateQueue
       .then(async () => {
-        const updatedConnections = await readConnectionsFile(normalizedProjectRoot);
-        if (updatedConnections.status === 'loaded') {
-          await languageClient.sendNotification('custom/updateConnections', updatedConnections.connections);
-        } else if (allowMissing && updatedConnections.status === 'missing') {
+        let updatedConnections: ConnectionsData | null;
+        try {
+          updatedConnections = await readConnectionsFile(normalizedProjectRoot);
+        } catch (error) {
+          showConnectionsFileError(error);
+          return;
+        }
+
+        if (updatedConnections !== null) {
+          await languageClient.sendNotification('custom/updateConnections', updatedConnections);
+        } else if (allowMissing) {
           await languageClient.sendNotification('custom/updateConnections', null);
-        } else if (updatedConnections.status === 'invalid') {
-          showConnectionsFileError(updatedConnections.error);
         }
       })
       .catch((error) => {

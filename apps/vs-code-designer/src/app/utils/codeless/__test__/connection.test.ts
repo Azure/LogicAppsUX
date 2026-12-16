@@ -61,16 +61,13 @@ describe('readConnectionsFile', () => {
     mockPathExists.mockResolvedValue(true);
     mockReadFile.mockResolvedValue(JSON.stringify(connections));
 
-    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual({
-      status: 'loaded',
-      connections,
-    });
+    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual(connections);
   });
 
   it('returns missing when the file does not exist', async () => {
     mockPathExists.mockResolvedValue(false);
 
-    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual({ status: 'missing' });
+    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toBeNull();
     expect(mockReadFile).not.toHaveBeenCalled();
   });
 
@@ -78,22 +75,21 @@ describe('readConnectionsFile', () => {
     mockPathExists.mockResolvedValue(true);
     mockReadFile.mockResolvedValue('{ invalid json');
 
-    const result = await mockModule.readConnectionsFile(projectRoot);
-
-    expect(result.status).toBe('invalid');
-    if (result.status === 'invalid') {
-      expect(result.error).toBeInstanceOf(SyntaxError);
-    }
+    await expect(mockModule.readConnectionsFile(projectRoot)).rejects.toBeInstanceOf(SyntaxError);
   });
 
   it('returns the file access error when existence cannot be checked', async () => {
     const accessError = new Error('access denied');
     mockPathExists.mockRejectedValue(accessError);
 
-    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual({
-      status: 'invalid',
-      error: accessError,
-    });
+    await expect(mockModule.readConnectionsFile(projectRoot)).rejects.toBe(accessError);
+  });
+
+  it.each(['null', '[]'])('rejects non-object JSON content: %s', async (fileContent) => {
+    mockPathExists.mockResolvedValue(true);
+    mockReadFile.mockResolvedValue(fileContent);
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).rejects.toThrow('connections.json must contain a JSON object.');
   });
 });
 
