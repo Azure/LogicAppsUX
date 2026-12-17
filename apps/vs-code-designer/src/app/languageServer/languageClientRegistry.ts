@@ -30,9 +30,19 @@ export class LogicAppsLanguageClientRegistry {
   private desiredClients = new Map<string, DesiredLanguageClient>();
   private reconciliationQueue = Promise.resolve();
   private desiredProjectRoots: string[] = [];
+  private startsSuspended = false;
+  private isDisposed = false;
 
   public reconcile(projectRoots: string[]): Promise<void> {
+    if (this.isDisposed) {
+      return Promise.resolve();
+    }
+
     this.desiredProjectRoots = [...projectRoots];
+    if (this.startsSuspended) {
+      return Promise.resolve();
+    }
+
     const desiredClients = this.getDesiredClients(projectRoots);
     this.desiredClients = desiredClients;
     this.clearUndesiredNotificationQueues(desiredClients);
@@ -41,11 +51,19 @@ export class LogicAppsLanguageClientRegistry {
     return reconciliation;
   }
 
-  public restartDesiredClients(): Promise<void> {
-    return this.reconcile(this.desiredProjectRoots);
+  public async startAll(): Promise<void> {
+    if (this.isDisposed) {
+      return;
+    }
+
+    this.startsSuspended = false;
+    await this.reconcile(this.desiredProjectRoots);
   }
 
   public async stopAll(): Promise<void> {
+    this.startsSuspended = true;
+    this.desiredClients.clear();
+    this.rejectAllPendingNotifications(new Error('Logic Apps language client notifications were cancelled because clients were stopped.'));
     await this.reconciliationQueue.catch(() => undefined);
     const workspaceFolderKeys = new Set([...this.clients.keys(), ...this.startingClients.keys(), ...this.stoppingClients.keys()]);
     const results = await Promise.allSettled([...workspaceFolderKeys].map((workspaceFolderKey) => this.stop(workspaceFolderKey)));
@@ -56,6 +74,8 @@ export class LogicAppsLanguageClientRegistry {
   }
 
   public async dispose(): Promise<void> {
+    this.isDisposed = true;
+    this.startsSuspended = true;
     this.desiredProjectRoots = [];
     this.desiredClients.clear();
     this.rejectAllPendingNotifications(new Error('Logic Apps language clients were disposed.'));
@@ -63,6 +83,10 @@ export class LogicAppsLanguageClientRegistry {
   }
 
   public sendNotification(fsPath: string, method: string, params: unknown): Promise<void> {
+    if (this.startsSuspended || this.isDisposed) {
+      return Promise.resolve();
+    }
+
     const workspaceFolder = getContainingWorkspaceFolder(fsPath);
     if (!workspaceFolder) {
       return Promise.resolve();
@@ -110,6 +134,9 @@ export class LogicAppsLanguageClientRegistry {
 
     const startFailures: unknown[] = [];
     for (const [workspaceFolderKey, desiredClient] of desiredClients) {
+      if (this.startsSuspended || this.isDisposed) {
+        break;
+      }
       if (!this.clients.has(workspaceFolderKey)) {
         try {
           await this.start(workspaceFolderKey, desiredClient);
@@ -145,6 +172,9 @@ export class LogicAppsLanguageClientRegistry {
   }
 
   private async start(workspaceFolderKey: string, desiredClient: DesiredLanguageClient): Promise<void> {
+    if (this.startsSuspended || this.isDisposed) {
+      return;
+    }
     if (this.clients.has(workspaceFolderKey)) {
       return;
     }

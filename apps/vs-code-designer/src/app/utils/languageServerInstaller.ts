@@ -28,11 +28,10 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
     try {
       await ext.languageClientRegistry.stopAll();
     } catch (error) {
+      await ext.languageClientRegistry.startAll();
       throw new Error(`Error stopping language clients before update: ${error}`);
     }
-  }
 
-  if (shouldExtract) {
     try {
       if (await fse.pathExists(lspServerPath)) {
         await removeWithRetry(lspServerPath);
@@ -52,7 +51,7 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
       throw new Error(`Error extracting LSP server: ${formatLockedFileError(error)}`);
     }
 
-    await ext.languageClientRegistry.restartDesiredClients();
+    await ext.languageClientRegistry.startAll();
   }
 }
 

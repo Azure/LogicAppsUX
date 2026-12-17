@@ -190,33 +190,81 @@ describe('Logic Apps language client registry', () => {
     ]);
   });
 
-  it('queues notifications during an installer-style stop and delivers them after restart', async () => {
-    let resolveDispose!: () => void;
+  it('waits for an in-flight start and stops that client before server replacement begins', async () => {
+    let resolveStart!: (client: LogicAppsLanguageClient) => void;
     const initialClient = createHandle();
-    vi.mocked(initialClient.dispose).mockReturnValue(
-      new Promise<void>((resolve) => {
-        resolveDispose = resolve;
-      })
-    );
+    const restartedClient = createHandle();
+    mocks.createLogicAppsLanguageClient
+      .mockReturnValueOnce(
+        new Promise<LogicAppsLanguageClient>((resolve) => {
+          resolveStart = resolve;
+        })
+      )
+      .mockResolvedValueOnce(restartedClient);
+
+    const reconciliation = logicAppsLanguageClients.reconcile([projectPath]);
+    await flushPromises();
+    const stop = logicAppsLanguageClients.stopAll();
+    await flushPromises();
+    expect(initialClient.dispose).not.toHaveBeenCalled();
+
+    resolveStart(initialClient);
+    await reconciliation;
+    await stop;
+
+    expect(initialClient.dispose).toHaveBeenCalledOnce();
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
+
+    await logicAppsLanguageClients.startAll();
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledTimes(2);
+  });
+
+  it('defers reconciliation and ignores notifications until clients are started again', async () => {
+    const initialClient = createHandle();
     const restartedClient = createHandle();
     mocks.createLogicAppsLanguageClient.mockResolvedValueOnce(initialClient).mockResolvedValueOnce(restartedClient);
     await logicAppsLanguageClients.reconcile([projectPath]);
+    await logicAppsLanguageClients.stopAll();
 
-    const stopPromise = logicAppsLanguageClients.stopAll();
-    await flushPromises();
-    const notification = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'after-restart',
+    await logicAppsLanguageClients.reconcile([projectPath]);
+    await logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
+      subscriptionId: 'after-replacement',
     });
+
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
+    expect(restartedClient.sendNotification).not.toHaveBeenCalled();
+
+    await logicAppsLanguageClients.startAll();
+
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledTimes(2);
+    expect(restartedClient.sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('uses the latest desired projects when clients are started again', async () => {
+    const initialClient = createHandle();
+    mocks.createLogicAppsLanguageClient.mockResolvedValue(initialClient);
+    await logicAppsLanguageClients.reconcile([projectPath]);
+    await logicAppsLanguageClients.stopAll();
+
+    await logicAppsLanguageClients.reconcile([]);
+    await logicAppsLanguageClients.startAll();
+
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
+    expect(initialClient.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps starts blocked until startAll is called', async () => {
+    const initialClient = createHandle();
+    mocks.createLogicAppsLanguageClient.mockResolvedValue(initialClient);
+    await logicAppsLanguageClients.reconcile([projectPath]);
+    await logicAppsLanguageClients.stopAll();
+    await logicAppsLanguageClients.reconcile([projectPath]);
+    await logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
+      subscriptionId: 'ignored',
+    });
+
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
     expect(initialClient.sendNotification).not.toHaveBeenCalled();
-
-    resolveDispose();
-    await stopPromise;
-    await logicAppsLanguageClients.restartDesiredClients();
-    await notification;
-
-    expect(restartedClient.sendNotification).toHaveBeenCalledWith('custom/updateApiConfig', {
-      subscriptionId: 'after-restart',
-    });
   });
 
   it('stops and removes a client after a fatal client error', async () => {
