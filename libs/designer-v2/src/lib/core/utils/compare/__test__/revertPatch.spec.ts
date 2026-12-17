@@ -50,6 +50,14 @@ describe('revertPatch (pure JSON compare revert)', () => {
       },
       Consumer: consumer,
     });
+    const outputs = {
+      childCount: { type: 'Integer', value: "@outputs('Child')" },
+      summary: { type: 'Object', value: { count: ["@variables('removed')"] } },
+      retained: { type: 'String', value: "kept @{outputs('Scope')}", description: 'Unchanged' },
+      literal: { type: 'String', value: "@@outputs('Child')" },
+      constant: { type: 'Object', value: { flags: [true, false] } },
+    };
+    draft.definition.outputs = outputs;
 
     const result = patchWorkflowRevertNode(draft, baseline, 'Scope');
     expect(result.workflow.definition.actions.Consumer.inputs).toEqual({
@@ -59,6 +67,12 @@ describe('revertPatch (pure JSON compare revert)', () => {
       literal: "@@outputs('Child')",
     });
     expect(draft.definition.actions.Consumer.inputs).toEqual(consumer.inputs);
+    expect(result.workflow.definition.outputs).toEqual({
+      retained: outputs.retained,
+      literal: outputs.literal,
+      constant: outputs.constant,
+    });
+    expect(Object.keys(draft.definition.outputs)).toEqual(['childCount', 'summary', 'retained', 'literal', 'constant']);
   });
   it('reverts an added action by deleting it and rewiring downstream dependents without cycles', () => {
     const baseline = makeWorkflow({

@@ -144,22 +144,26 @@ export interface ReconcileFoundryMessagesRevertResult {
 
 export const reconcilePendingFoundryUpdateOnMessagesRevert = ({
   currentPending,
+  selectedAgent,
   revertedInstructions,
   baselineAgentModel,
   baselineAgentInstructions,
   latestVersionNumber,
 }: {
   currentPending: PendingFoundryUpdate | undefined;
+  selectedAgent?: Pick<PendingFoundryUpdate, 'projectEndpoint' | 'agentId' | 'selectedVersion'>;
   revertedInstructions: string | undefined;
   baselineAgentModel: string | undefined;
   baselineAgentInstructions: string | undefined;
   latestVersionNumber: string | undefined;
 }): ReconcileFoundryMessagesRevertResult => {
   const reconciledInstructions = revertedInstructions ?? baselineAgentInstructions;
+  const hasRevertedInstructionsDiff = revertedInstructions !== undefined && revertedInstructions !== (baselineAgentInstructions ?? '');
 
   if (!currentPending) {
     return {
-      nextPendingUpdate: undefined,
+      nextPendingUpdate:
+        selectedAgent && hasRevertedInstructionsDiff ? { ...selectedAgent, updates: { instructions: revertedInstructions } } : undefined,
       nextPendingInstructions: reconciledInstructions,
     };
   }
@@ -168,9 +172,6 @@ export const reconcilePendingFoundryUpdateOnMessagesRevert = ({
   const hasPendingVersionChange = Boolean(
     currentPending.selectedVersion && latestVersionNumber && currentPending.selectedVersion !== latestVersionNumber
   );
-  const hasRevertedInstructionsDiff =
-    revertedInstructions !== undefined && (revertedInstructions || '') !== (baselineAgentInstructions || '');
-
   if (!hasPendingModelEdit && !hasPendingVersionChange && !hasRevertedInstructionsDiff) {
     return {
       nextPendingUpdate: undefined,

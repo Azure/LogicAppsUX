@@ -382,6 +382,29 @@ describe('Foundry messages compare revert reconciliation', () => {
     selectedVersion: '1',
   };
 
+  it('stages restored instructions on a saved Draft with no pending update when they differ from the selected version', () => {
+    const selectedAgent = { projectEndpoint: basePending.projectEndpoint, agentId: basePending.agentId, selectedVersion: '1' };
+    const savedDraft = {
+      currentPending: undefined,
+      selectedAgent,
+      baselineAgentModel: 'gpt-4o',
+      baselineAgentInstructions: 'agent instructions',
+      latestVersionNumber: '2',
+    };
+
+    expect(reconcilePendingFoundryUpdateOnMessagesRevert({ ...savedDraft, revertedInstructions: 'restored instructions' })).toEqual({
+      nextPendingUpdate: { ...selectedAgent, updates: { instructions: 'restored instructions' } },
+      nextPendingInstructions: 'restored instructions',
+    });
+    expect(
+      reconcilePendingFoundryUpdateOnMessagesRevert({ ...savedDraft, revertedInstructions: 'agent instructions' }).nextPendingUpdate
+    ).toBeUndefined();
+    expect(
+      reconcilePendingFoundryUpdateOnMessagesRevert({ ...savedDraft, selectedAgent: undefined, revertedInstructions: 'restored' })
+        .nextPendingUpdate
+    ).toBeUndefined();
+  });
+
   it('extracts system instructions from JSON literal segments and preservedValue fallback', () => {
     const jsonValue = JSON.stringify([
       { role: 'system', content: 'baseline instructions' },

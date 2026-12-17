@@ -517,11 +517,17 @@ const clearRemovedOperationReferences = (before: LogicAppsV2.WorkflowDefinition,
       }
       return referencesRemoved(expression) ? '' : value;
     }
-    if (Array.isArray(value)) {
-      return value.map(cleanValue);
-    }
     if (value && typeof value === 'object') {
-      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cleanValue(entry)]));
+      let changed = false;
+      const cleanChild = (child: unknown) => {
+        const cleaned = cleanValue(child);
+        changed ||= !Object.is(child, cleaned);
+        return cleaned;
+      };
+      const cleaned = Array.isArray(value)
+        ? value.map(cleanChild)
+        : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cleanChild(entry)]));
+      return changed ? cleaned : value;
     }
     return value;
   };
@@ -536,6 +542,14 @@ const clearRemovedOperationReferences = (before: LogicAppsV2.WorkflowDefinition,
     }
   };
   walkOperationChildren({ actions: after.actions }, new Set(), undefined, cleanOperation);
+  if (after.outputs) {
+    for (const [name, output] of Object.entries(after.outputs)) {
+      if (!Object.is(output?.value, cleanValue(output?.value))) {
+        // An empty string or a partially cleaned value may violate the declared output type.
+        delete after.outputs[name];
+      }
+    }
+  }
 };
 
 export const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {

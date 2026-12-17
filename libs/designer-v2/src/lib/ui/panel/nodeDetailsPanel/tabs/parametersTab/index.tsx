@@ -1628,6 +1628,10 @@ export const ParameterSection = ({
         const revertedInstructions = extractSystemInstructionsFromMessages(propertiesToUpdate.value, propertiesToUpdate.preservedValue);
         const { nextPendingUpdate, nextPendingInstructions } = reconcilePendingFoundryUpdateOnMessagesRevert({
           currentPending,
+          selectedAgent:
+            foundryProjectEndpoint && selectedFoundryAgent
+              ? { projectEndpoint: foundryProjectEndpoint, agentId: selectedFoundryAgent.id, selectedVersion: effectiveFoundryVersion }
+              : undefined,
           revertedInstructions,
           baselineAgentModel,
           baselineAgentInstructions,
@@ -1718,6 +1722,7 @@ export const ParameterSection = ({
       dependencies,
       dispatch,
       effectiveFoundryVersion,
+      foundryProjectEndpoint,
       foundryVersions,
       group.id,
       isAgentServiceConnection,
