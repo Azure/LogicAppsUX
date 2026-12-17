@@ -17,6 +17,7 @@ import { createCsprojFile } from '../functionProjectFiles';
 
 const assetsFolderPath = path.join(__dirname, '..', '..', '..', assetsFolderName);
 const net10CsprojTemplatePath = path.join(assetsFolderPath, 'FunctionProjectTemplate', 'FunctionsProjNet10');
+const workflowsWebJobsSdkVersion = '1.*';
 
 async function expectNet10LibraryContract(content: string, logicAppName: string): Promise<void> {
   const { Project: project } = await parseStringPromise(content);
@@ -41,7 +42,7 @@ async function expectNet10LibraryContract(content: string, logicAppName: string)
         { $: { Include: 'Microsoft.Azure.Functions.Worker.Extensions.Abstractions', Version: '1.3.0' } },
         { $: { Include: 'Microsoft.Azure.Functions.Worker', Version: '2.51.0' } },
         { $: { Include: 'Microsoft.Azure.Functions.Worker.Sdk', Version: '2.0.7' } },
-        { $: { Include: 'Microsoft.Azure.Workflows.Webjobs.Sdk', Version: '1.*' } },
+        { $: { Include: 'Microsoft.Azure.Workflows.Webjobs.Sdk', Version: workflowsWebJobsSdkVersion } },
         { $: { Include: 'Microsoft.Extensions.Logging.Abstractions', Version: '10.0.15' } },
         { $: { Include: 'Microsoft.Extensions.Logging', Version: '10.0.15' } },
       ],
@@ -98,6 +99,21 @@ describe('functionProjectFiles - FunctionsProjNet10 template', () => {
         )
       );
       expect(await fse.readFile(net10CsprojTemplatePath, 'utf-8')).toBe(templateBefore);
+    });
+  });
+
+  describe('function project template SDK versions', () => {
+    it.each([
+      ['.NET Framework custom code', 'FunctionProjectTemplate', 'FunctionsProjNetFx'],
+      ['.NET 8 custom code', 'FunctionProjectTemplate', 'FunctionsProjNet8'],
+      ['.NET 10 custom code', 'FunctionProjectTemplate', 'FunctionsProjNet10'],
+      ['rules engine', 'RuleSetProjectTemplate', 'RulesFunctionsProj'],
+    ])('%s uses the latest 1.x workflows WebJobs SDK', async (_scenario, templateFolder, templateFile) => {
+      const templateContent = await fse.readFile(path.join(assetsFolderPath, templateFolder, templateFile), 'utf-8');
+
+      expect(templateContent.toLowerCase()).toContain(
+        `<packagereference include="microsoft.azure.workflows.webjobs.sdk" version="${workflowsWebJobsSdkVersion}" />`
+      );
     });
   });
 });
