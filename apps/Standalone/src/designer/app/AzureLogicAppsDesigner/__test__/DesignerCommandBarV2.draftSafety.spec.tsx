@@ -226,4 +226,71 @@ describe('Draft discard and autosave ordering', () => {
     expect(designerMounted.save).not.toHaveBeenCalled();
     expect(mocks.serialize).not.toHaveBeenCalled();
   });
+
+  it('flushes staged Foundry updates on Code View Publish and preserves dirty state when flush fails', async () => {
+    const dispatchedActions: unknown[] = [];
+    const trackingStore = configureStore({
+      reducer: (state = mocks.designerState, action) => {
+        dispatchedActions.push(action);
+        return state;
+      },
+    });
+    const queryClient = new QueryClient();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const saveFromCode = vi.fn(async (clearDirtyState: () => void) => {
+      clearDirtyState();
+    });
+
+    mocks.flush.mockImplementationOnce(async (onSuccess?: () => void) => {
+      onSuccess?.();
+    });
+
+    const rendered = render(
+      <Provider store={trackingStore}>
+        <QueryClientProvider client={queryClient}>
+          <DesignerCommandBar
+            id="workflow"
+            location="westus"
+            isReadOnly={false}
+            isDarkMode={true}
+            isDraftMode={true}
+            isDesignerView={false}
+            isCodeView={true}
+            discard={vi.fn().mockResolvedValue(undefined)}
+            saveWorkflow={vi.fn().mockResolvedValue(undefined)}
+            saveWorkflowFromCode={saveFromCode}
+            showMonitoringView={vi.fn()}
+            showDesignerView={vi.fn()}
+            showCodeView={vi.fn()}
+            switchWorkflowMode={vi.fn()}
+          />
+        </QueryClientProvider>
+      </Provider>
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Publish'));
+      await Promise.resolve();
+    });
+
+    expect(mocks.flush).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['foundryAgentVersions'] });
+    expect(saveFromCode).toHaveBeenCalledTimes(1);
+    expect(dispatchedActions).toContainEqual({ type: 'reset' });
+    await advance(1);
+
+    // Now simulate a failed Foundry flush — dirty state must NOT be cleared
+    dispatchedActions.length = 0;
+    mocks.flush.mockRejectedValueOnce(new Error('Foundry flush failed'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('Publish'));
+      await Promise.resolve();
+    });
+    await advance(1);
+
+    expect(mocks.flush).toHaveBeenCalledTimes(2);
+    expect(saveFromCode).toHaveBeenCalledTimes(2);
+    expect(dispatchedActions).not.toContainEqual({ type: 'reset' });
+    rendered.unmount();
+  });
 });

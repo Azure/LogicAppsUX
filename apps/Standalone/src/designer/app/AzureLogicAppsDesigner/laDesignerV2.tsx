@@ -683,10 +683,34 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         }
       }
 
-      const replaceStaleDraftArtifacts = isDraftSave && isProductionNewerThanDraft;
+      const isPublishing = !isDraftSave;
+      const baselineConnectionsData = isPublishing ? prodConnectionsData : originalConnectionsData;
+      const baselineParametersData = isPublishing ? prodParameters : originalParametersData;
+      const baselineNotesData = isPublishing ? prodNotes : originalNotesData;
+      const resolvedBaselineConnections = resolveConnectionsReferences(
+        JSON.stringify(clone(baselineConnectionsData ?? {})),
+        baselineParametersData,
+        settingsData?.properties ?? {}
+      );
+      const rawDraftConnectionsForPublish = isPublishing && useSavedDraft ? draftConnectionsData : undefined;
+      const resolvedDraftConnectionsForPublish = rawDraftConnectionsForPublish
+        ? resolveConnectionsReferences(
+            JSON.stringify(clone(rawDraftConnectionsForPublish)),
+            parameters ?? currentParameters,
+            settingsData?.properties ?? {}
+          )
+        : undefined;
+
+      const replaceStaleDraftArtifacts = Boolean(isDraftSave && isProductionNewerThanDraft);
       const connectionsToUpdate = replaceStaleDraftArtifacts
         ? getReconciledDraftConnections()
-        : getConnectionsToUpdate(originalConnectionsData, connectionsData ?? {});
+        : getConnectionsToUpdate(
+            baselineConnectionsData,
+            connectionsData ?? {},
+            resolvedBaselineConnections,
+            rawDraftConnectionsForPublish,
+            resolvedDraftConnectionsForPublish
+          );
       const customCodeToUpdate = await getCustomCodeToUpdate(originalCustomCodeData, customCode ?? {}, appId);
       const parametersToUpdate = replaceStaleDraftArtifacts
         ? {
@@ -695,13 +719,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             ),
             ...((parameters ?? currentParameters) as ParametersData),
           }
-        : isEqual(originalParametersData, parameters)
+        : isEqual(baselineParametersData, parameters)
           ? undefined
           : (parameters as ParametersData);
       const settingsToUpdate = isEqual(settingsData?.properties, originalSettings) ? undefined : settingsData?.properties;
       const notesToUpdate = replaceStaleDraftArtifacts
         ? (notes ?? currentNotes)
-        : isEqual(originalNotesData, notes)
+        : isEqual(baselineNotesData, notes)
           ? undefined
           : (notes as NotesData);
 
@@ -716,7 +740,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         notesToUpdate,
         /*mcpServer*/ undefined,
         clearDirtyState,
-        { standardManagement },
+        { standardManagement, throwError: true },
         isDraftSave
       );
       setConnectionReferencesOverride(undefined);
@@ -726,7 +750,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     [
       appId,
       isProductionNewerThanDraft,
+      useSavedDraft,
       getReconciledDraftConnections,
+      draftConnectionsData,
       draftParameters,
       connectionsData,
       currentNotes,
@@ -735,6 +761,8 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       originalCustomCodeData,
       originalNotesData,
       originalParametersData,
+      prodConnectionsData,
+      prodNotes,
       prodParameters,
       originalSettings,
       settingsData?.properties,
@@ -1759,101 +1787,72 @@ const hasNewConnectionRuntimeUrl = (
   });
 };
 
+const CONNECTION_SECTION_KEYS = [
+  'functionConnections',
+  'apiManagementConnections',
+  'managedApiConnections',
+  'serviceProviderConnections',
+  'agentConnections',
+  'agentMcpConnections',
+  'knowledgeHubConnections',
+] as const;
+
 const getConnectionsToUpdate = (
   originalConnectionsJson: ConnectionsData,
-  connectionsJson: ConnectionsData
+  connectionsJson: ConnectionsData,
+  resolvedOriginalConnectionsJson?: ConnectionsData,
+  rawDraftConnectionsJson?: ConnectionsData,
+  resolvedDraftConnectionsJson?: ConnectionsData
 ): ConnectionsData | undefined => {
-  const hasNewFunctionKeys = hasNewKeys(originalConnectionsJson.functionConnections ?? {}, connectionsJson.functionConnections ?? {});
-  const hasNewApimKeys = hasNewKeys(originalConnectionsJson.apiManagementConnections ?? {}, connectionsJson.apiManagementConnections ?? {});
-  const hasNewManagedApiKeys = hasNewKeys(originalConnectionsJson.managedApiConnections ?? {}, connectionsJson.managedApiConnections ?? {});
-  const hasNewServiceProviderKeys = hasNewKeys(
-    originalConnectionsJson.serviceProviderConnections ?? {},
-    connectionsJson.serviceProviderConnections ?? {}
-  );
-
   const hasNewManagedApiConnectionRuntimeUrl = hasNewConnectionRuntimeUrl(
     originalConnectionsJson.managedApiConnections ?? {},
     connectionsJson.managedApiConnections ?? {}
   );
+  const resolvedBaseline = resolvedOriginalConnectionsJson ?? originalConnectionsJson;
 
-  const hasNewMcpConnectionKeys = hasNewKeys(originalConnectionsJson.agentMcpConnections ?? {}, connectionsJson.agentMcpConnections ?? {});
+  let hasChanges = hasNewManagedApiConnectionRuntimeUrl;
+  const connectionsToUpdate: ConnectionsData = { ...connectionsJson };
 
-  const hasNewAgentKeys = hasNewKeys(originalConnectionsJson.agentConnections ?? {}, connectionsJson.agentConnections ?? {});
+  for (const section of CONNECTION_SECTION_KEYS) {
+    const updatedSection = (connectionsJson[section] ?? {}) as Record<string, any>;
+    const originalSection = (originalConnectionsJson[section] ?? {}) as Record<string, any>;
+    const resolvedBaselineSection = (resolvedBaseline[section] ?? {}) as Record<string, any>;
+    const rawDraftSection = (rawDraftConnectionsJson?.[section] ?? {}) as Record<string, any>;
+    const resolvedDraftSection = (resolvedDraftConnectionsJson?.[section] ?? {}) as Record<string, any>;
 
-  if (
-    !hasNewFunctionKeys &&
-    !hasNewApimKeys &&
-    !hasNewManagedApiKeys &&
-    !hasNewServiceProviderKeys &&
-    !hasNewAgentKeys &&
-    !hasNewMcpConnectionKeys
-  ) {
-    return undefined;
-  }
+    const sectionHasNewKeys = hasNewKeys(originalSection, updatedSection);
+    const sectionHasModifiedKeys = Object.keys(updatedSection).some(
+      (key) => Object.prototype.hasOwnProperty.call(originalSection, key) && !isEqual(resolvedBaselineSection[key], updatedSection[key])
+    );
 
-  const connectionsToUpdate = { ...connectionsJson };
-
-  if (hasNewFunctionKeys) {
-    for (const functionConnectionName of Object.keys(connectionsJson.functionConnections ?? {})) {
-      if (originalConnectionsJson.functionConnections?.[functionConnectionName]) {
-        (connectionsToUpdate.functionConnections as any)[functionConnectionName] =
-          originalConnectionsJson.functionConnections[functionConnectionName];
-      }
+    if (sectionHasNewKeys || sectionHasModifiedKeys || (section === 'managedApiConnections' && hasNewManagedApiConnectionRuntimeUrl)) {
+      hasChanges = true;
     }
-  }
 
-  if (hasNewApimKeys) {
-    for (const apimConnectionName of Object.keys(connectionsJson.apiManagementConnections ?? {})) {
-      if (originalConnectionsJson.apiManagementConnections?.[apimConnectionName]) {
-        (connectionsToUpdate.apiManagementConnections as any)[apimConnectionName] =
-          originalConnectionsJson.apiManagementConnections[apimConnectionName];
-      }
-    }
-  }
-
-  if (hasNewManagedApiKeys) {
-    for (const managedApiConnectionName of Object.keys(connectionsJson.managedApiConnections ?? {})) {
-      if (originalConnectionsJson.managedApiConnections?.[managedApiConnectionName]) {
-        (connectionsToUpdate.managedApiConnections as any)[managedApiConnectionName] =
-          originalConnectionsJson.managedApiConnections[managedApiConnectionName];
-
-        if (hasNewManagedApiConnectionRuntimeUrl) {
-          const newRuntimeUrl = connectionsJson?.managedApiConnections?.[managedApiConnectionName]?.connectionRuntimeUrl;
-          if (newRuntimeUrl !== undefined) {
-            (connectionsToUpdate.managedApiConnections as any)[managedApiConnectionName].connectionRuntimeUrl = newRuntimeUrl;
+    if (connectionsJson[section] || Object.keys(originalSection).length > 0) {
+      const nextSection: Record<string, any> = { ...clone(originalSection), ...updatedSection };
+      for (const key of Object.keys(updatedSection)) {
+        const hasOriginal = Object.prototype.hasOwnProperty.call(originalSection, key);
+        if (hasOriginal && isEqual(resolvedBaselineSection[key], updatedSection[key])) {
+          // Preserve unresolved @appsetting(...) / @parameters(...) tokens from the baseline file.
+          const preserved = clone(originalSection[key]);
+          if (section === 'managedApiConnections' && hasNewManagedApiConnectionRuntimeUrl) {
+            const newRuntimeUrl = updatedSection[key]?.connectionRuntimeUrl;
+            if (newRuntimeUrl !== undefined) {
+              preserved.connectionRuntimeUrl = newRuntimeUrl;
+            }
           }
+          nextSection[key] = preserved;
+        } else if (Object.prototype.hasOwnProperty.call(rawDraftSection, key) && isEqual(resolvedDraftSection[key], updatedSection[key])) {
+          // Preserve unresolved tokens from connections-draft.json when publishing an unedited draft connection.
+          nextSection[key] = clone(rawDraftSection[key]);
         }
       }
+      (connectionsToUpdate as any)[section] = nextSection;
     }
   }
 
-  if (hasNewServiceProviderKeys) {
-    for (const serviceProviderConnectionName of Object.keys(connectionsJson.serviceProviderConnections ?? {})) {
-      if (originalConnectionsJson.serviceProviderConnections?.[serviceProviderConnectionName]) {
-        (connectionsJson.serviceProviderConnections as any)[serviceProviderConnectionName] =
-          originalConnectionsJson.serviceProviderConnections[serviceProviderConnectionName];
-      }
-    }
-  }
-
-  if (hasNewAgentKeys) {
-    for (const agentConnectionName of Object.keys(connectionsJson.agentConnections ?? {})) {
-      if (originalConnectionsJson.agentConnections?.[agentConnectionName]) {
-        (connectionsJson.agentConnections as any)[agentConnectionName] = originalConnectionsJson.agentConnections[agentConnectionName];
-      }
-    }
-  }
-
-  if (hasNewMcpConnectionKeys) {
-    for (const agentMcpConnectionName of Object.keys(connectionsJson.agentMcpConnections ?? {})) {
-      if (originalConnectionsJson.agentMcpConnections?.[agentMcpConnectionName]) {
-        (connectionsToUpdate.agentMcpConnections as any)[agentMcpConnectionName] =
-          originalConnectionsJson.agentMcpConnections[agentMcpConnectionName];
-      }
-    }
-  }
-
-  return connectionsToUpdate;
+  return hasChanges ? connectionsToUpdate : undefined;
 };
 
 const getCustomCodeToUpdate = async (

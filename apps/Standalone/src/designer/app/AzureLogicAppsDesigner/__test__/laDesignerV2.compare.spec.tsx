@@ -707,4 +707,83 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     mocks.codeEditorValue = undefined;
     mocks.codeEditorHasChanges = false;
   });
+
+  it('diffs published artifacts against production instead of saved draft so draft-only parameters, connections, and notes publish to production', async () => {
+    const prodConnections: ConnectionsData = {
+      serviceProviderConnections: {
+        sql: { displayName: 'SQL', parameterValues: { conn: "@appsetting('SQL_CONN')" }, serviceProvider: { id: '/serviceProviders/sql' } },
+        prodOnlyConn: {
+          displayName: 'Prod Only',
+          parameterValues: {},
+          serviceProvider: { id: '/serviceProviders/serviceBus' },
+        },
+      },
+    };
+    const draftOnlyConnections: ConnectionsData = {
+      serviceProviderConnections: {
+        sql: { displayName: 'SQL', parameterValues: { conn: "@appsetting('SQL_CONN')" }, serviceProvider: { id: '/serviceProviders/sql' } },
+        draftOnlyConn: {
+          displayName: 'Draft Only',
+          parameterValues: { conn: "@appsetting('DRAFT_CONN')" },
+          serviceProvider: { id: '/serviceProviders/AzureBlob' },
+        },
+      },
+    };
+    const draftNotes = {
+      draftNote: { content: 'Saved in draft', color: '#FFFFCC', metadata: { position: { x: 10, y: 20 }, width: 120, height: 90 } },
+    };
+    const draftParams = {
+      env: { type: 'String', value: 'draft' },
+      draftOnlyParam: { type: 'String', value: 'from-draft' },
+    };
+
+    mocks.loadArtifacts.mockResolvedValue({
+      properties: {
+        files: {
+          [Artifact.WorkflowFile]: prodWorkflow,
+          [Artifact.ConnectionsFile]: prodConnections,
+          [Artifact.DraftConnectionsFile]: draftOnlyConnections,
+          [Artifact.ParametersFile]: { env: { type: 'String', value: 'prod' } },
+          [Artifact.DraftParametersFile]: draftParams,
+        },
+      },
+    } as unknown as ArtifactResource);
+    mocks.loadCustomCode.mockResolvedValue({
+      files: {
+        [Artifact.DraftFile]: draftWorkflow,
+        [VfsArtifact.NotesFile]: {},
+        [VfsArtifact.DraftNotesFile]: draftNotes,
+      },
+      metadata: {
+        [Artifact.WorkflowFile]: vfsFile(Artifact.WorkflowFile, '2026-10-20T12:00:00Z'),
+        [Artifact.DraftFile]: vfsFile(Artifact.DraftFile, '2026-10-26T15:00:00Z'),
+      },
+    });
+
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.saveWorkflowFromCode).toBeDefined());
+
+    // Enter Code View without modifying parameters, connections, or notes in this session (they still match saved draft)
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+
+    mocks.codeEditorValue = JSON.stringify({ definition: draftWorkflow.definition, kind: 'stateful' });
+    const clearDirtyState = vi.fn();
+    await act(async () => {
+      await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+    });
+
+    expect(mocks.saveWorkflowStandard).toHaveBeenCalledTimes(1);
+    const [, , connectionsArg, parametersArg, , , , notesArg, , , , isDraftSaveArg] = mocks.saveWorkflowStandard.mock.calls[0];
+    expect(isDraftSaveArg).toBe(false);
+    expect(parametersArg).toEqual(draftParams);
+    expect(notesArg).toEqual(draftNotes);
+    expect(connectionsArg?.serviceProviderConnections?.draftOnlyConn?.parameterValues?.conn).toBe("@appsetting('DRAFT_CONN')");
+    expect(connectionsArg?.serviceProviderConnections?.sql?.parameterValues?.conn).toBe("@appsetting('SQL_CONN')");
+    expect(connectionsArg?.serviceProviderConnections?.prodOnlyConn).toBeDefined();
+
+    mocks.codeEditorValue = undefined;
+  });
 });

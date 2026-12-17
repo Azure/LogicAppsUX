@@ -503,4 +503,29 @@ describe('revertPatch (pure JSON compare revert)', () => {
       B: ['Succeeded'],
     });
   });
+
+  it('prunes restored scope descendants whose IDs collide with a live draft trigger ID', () => {
+    const baseline = makeWorkflow(
+      {
+        MyScope: {
+          type: 'Scope',
+          runAfter: {},
+          actions: {
+            SharedId: { type: 'Compose', inputs: 'baseline-child', runAfter: {} },
+            AfterChild: { type: 'Compose', inputs: 'after', runAfter: { SharedId: ['Succeeded'] } },
+          },
+        },
+      },
+      { triggers: { manual: { type: 'Request', kind: 'Http' } } }
+    );
+    const draft = makeWorkflow({}, { triggers: { SharedId: { type: 'Request', kind: 'Http', inputs: { schema: {} } } } });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'MyScope');
+    expect(result.changed).toBe(true);
+    expect(result.workflow.definition.triggers?.SharedId).toEqual(draft.definition.triggers?.SharedId);
+    const restoredScope = result.workflow.definition.actions?.MyScope as any;
+    expect(restoredScope.actions.SharedId).toBeUndefined();
+    expect(restoredScope.actions.AfterChild).toBeDefined();
+    expect(restoredScope.actions.AfterChild.runAfter).toEqual({});
+  });
 });

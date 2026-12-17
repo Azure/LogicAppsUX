@@ -27,6 +27,10 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   legacyGet: vi.fn(),
   legacyPost: vi.fn(),
+  uploadCustomCode: vi.fn(),
+  deleteCustomCode: vi.fn(),
+  uploadCustomCodeAppFile: vi.fn(),
+  log: vi.fn(),
 }));
 
 vi.mock('axios', () => ({
@@ -41,6 +45,13 @@ vi.mock('../../../../environments/environment', () => ({ environment: {} }));
 vi.mock('@microsoft/logic-apps-shared', async () => ({
   ...(await import('../../../../../../../libs/logic-apps-shared/src/designer-client-services/lib/standard/management')),
   equals: (a: unknown, b: unknown) => a === b,
+  LogEntryLevel: { Error: 0, Warning: 1, Trace: 2, Verbose: 3 },
+  LoggerService: () => ({ log: mocks.log }),
+  CustomCodeService: () => ({
+    uploadCustomCode: mocks.uploadCustomCode,
+    deleteCustomCode: mocks.deleteCustomCode,
+    uploadCustomCodeAppFile: mocks.uploadCustomCodeAppFile,
+  }),
 }));
 vi.mock('@microsoft/logic-apps-designer', async () => {
   const { QueryClient } = await import('@tanstack/react-query');
@@ -103,6 +114,10 @@ describe('Azure-connected Standard management helper entrypoints', () => {
     mocks.post.mockReset().mockResolvedValue({ status: 200, data: {}, headers: {} });
     mocks.legacyGet.mockReset().mockResolvedValue({ status: 200, data: { name: 'run' }, headers: {} });
     mocks.legacyPost.mockReset().mockResolvedValue({ status: 200, data: {}, headers: {} });
+    mocks.uploadCustomCode.mockReset().mockResolvedValue(undefined);
+    mocks.deleteCustomCode.mockReset().mockResolvedValue(undefined);
+    mocks.uploadCustomCodeAppFile.mockReset().mockResolvedValue(undefined);
+    mocks.log.mockReset();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
   afterEach(cleanup);
@@ -600,5 +615,63 @@ describe('Azure-connected Standard management helper entrypoints', () => {
     });
     expect(mocks.legacyGet).toHaveBeenCalledOnce();
     expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it('awaits VFS notes and custom code writes before clearing dirty state and propagates VFS failures', async () => {
+    let resolveNotes!: () => void;
+    mocks.uploadCustomCode.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveNotes = resolve;
+        })
+    );
+    const clearDirtyState = vi.fn();
+    const notes = {
+      n1: { content: 'Hello', color: '#FFFFCC', metadata: { position: { x: 0, y: 0 }, width: 100, height: 80 } },
+    };
+
+    const pendingSave = saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      notes,
+      undefined,
+      clearDirtyState,
+      { skipValidation: true }
+    );
+
+    // Wait for deployWorkflowArtifacts POST to resolve while notes VFS upload is still pending
+    await vi.waitFor(() => expect(mocks.legacyPost).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(clearDirtyState).not.toHaveBeenCalled();
+
+    resolveNotes();
+    await expect(pendingSave).resolves.toHaveProperty(['files', 'Order/workflow.json']);
+    expect(clearDirtyState).toHaveBeenCalledOnce();
+
+    // Now simulate a failing VFS write — must reject and never clear dirty state
+    const vfsError = new Error('VFS upload failed');
+    mocks.uploadCustomCode.mockRejectedValueOnce(vfsError);
+    const clearDirtyOnFailure = vi.fn();
+    await expect(
+      saveWorkflowStandard(
+        resourceId,
+        [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        notes,
+        undefined,
+        clearDirtyOnFailure,
+        { skipValidation: true }
+      )
+    ).rejects.toBe(vfsError);
+    expect(clearDirtyOnFailure).not.toHaveBeenCalled();
   });
 });

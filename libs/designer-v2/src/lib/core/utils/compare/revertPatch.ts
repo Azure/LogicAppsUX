@@ -403,8 +403,16 @@ const collectReferencedAssets = (operation: any, connectionKeys: Set<string>, st
   }
 };
 
-const collectDefinitionActionIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {
+const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {
   const ids = new Set<string>();
+  const triggers = definition?.triggers as Record<string, any> | undefined;
+  if (triggers && typeof triggers === 'object') {
+    for (const triggerId of Object.keys(triggers)) {
+      if (triggerId !== excludeSubtreeId) {
+        ids.add(triggerId);
+      }
+    }
+  }
   const walkActions = (actionsMap: Record<string, any> | undefined) => {
     if (!actionsMap || typeof actionsMap !== 'object') {
       return;
@@ -727,7 +735,7 @@ export const patchWorkflowRevertNode = (
 
     const restoredOp = clone(baselineLoc.operation);
     if (isStructuralContainerOperation(restoredOp)) {
-      pruneLiveDraftDescendants(restoredOp, collectDefinitionActionIds(nextDraft.definition));
+      pruneLiveDraftDescendants(restoredOp, collectDefinitionNodeIds(nextDraft.definition));
     }
     if (!baselineLoc.isMcpTool) {
       restoredOp.runAfter = resolveAcyclicRunAfter(baselineId, baselineLoc.operation?.runAfter, baselineLoc.container, targetContainer);
@@ -768,7 +776,7 @@ export const patchWorkflowRevertNode = (
         }
       }
     } else if (baselineIsContainer) {
-      pruneLiveDraftDescendants(nextOp, collectDefinitionActionIds(nextDraft.definition, draftId));
+      pruneLiveDraftDescendants(nextOp, collectDefinitionNodeIds(nextDraft.definition, draftId));
     }
 
     const isMoved = draftLoc.pathKey !== baselineLoc.pathKey || draftId !== baselineId;

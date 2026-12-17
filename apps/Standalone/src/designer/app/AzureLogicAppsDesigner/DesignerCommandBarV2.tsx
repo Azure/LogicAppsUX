@@ -51,7 +51,7 @@ import {
   useChangeCount,
   flushPendingFoundryUpdates,
 } from '@microsoft/logic-apps-designer-v2';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDispatch, useSelector } from 'react-redux';
 import { environment } from '../../../environments/environment';
@@ -143,7 +143,7 @@ export const DesignerCommandBar = ({
     clearDirtyState: () => void,
     autoSave?: boolean
   ) => Promise<void>;
-  saveWorkflowFromCode: (clearDirtyState: () => void) => void;
+  saveWorkflowFromCode: (clearDirtyState: () => void) => void | Promise<void>;
   isDesignerView?: boolean;
   isMonitoringView?: boolean;
   isCodeView?: boolean;
@@ -175,7 +175,20 @@ export const DesignerCommandBar = ({
   const dispatch = useDispatch<AppDispatch>();
   const isCopilotReady = useNodesInitialized();
   const queryClient = useQueryClient();
-  const { isLoading: isSaving, mutate: saveWorkflowMutate } = useMutation(async (autoSave?: boolean) => {
+
+  const flushStagedFoundryUpdates = useCallback(async (): Promise<boolean> => {
+    try {
+      await flushPendingFoundryUpdates(() => {
+        queryClient.invalidateQueries({ queryKey: ['foundryAgentVersions'] });
+      });
+      return true;
+    } catch (error) {
+      console.error(error);
+      return false;
+    }
+  }, [queryClient]);
+
+  const { isLoading: isSavingWorkflow, mutate: saveWorkflowMutate } = useMutation(async (autoSave?: boolean) => {
     if (discardingRef.current) {
       return;
     }
@@ -221,13 +234,20 @@ export const DesignerCommandBar = ({
       const customCodeFilesWithData = getCustomCodeFilesWithData(designerState.customCode);
 
       if (!hasParametersErrors || autoSave) {
-        await flushPendingFoundryUpdates(() => {
-          queryClient.invalidateQueries({ queryKey: ['foundryAgentVersions'] });
-        }).catch(console.error);
+        const foundryFlushed = await flushStagedFoundryUpdates();
         if (discardingRef.current) {
           return;
         }
-        await saveWorkflow(serializedWorkflow, customCodeFilesWithData, () => dispatch(resetDesignerDirtyState(undefined)), autoSave);
+        await saveWorkflow(
+          serializedWorkflow,
+          customCodeFilesWithData,
+          () => {
+            if (foundryFlushed) {
+              dispatch(resetDesignerDirtyState(undefined));
+            }
+          },
+          autoSave
+        );
         // Only refresh callback URL on explicit saves, not auto-saves.
         // The callback URL doesn't change on draft saves, so calling it on every
         // auto-save cycle just generates unnecessary network requests.
@@ -252,6 +272,28 @@ export const DesignerCommandBar = ({
       setAutoSaving(false);
     }
   });
+
+  const { isLoading: isSavingCode, mutate: saveWorkflowFromCodeMutate } = useMutation(async () => {
+    if (discardingRef.current) {
+      return;
+    }
+    try {
+      setAutoSaving(false);
+      const foundryFlushed = await flushStagedFoundryUpdates();
+      if (discardingRef.current) {
+        return;
+      }
+      await saveWorkflowFromCode(() => {
+        if (foundryFlushed) {
+          dispatch(resetDesignerDirtyState(undefined));
+        }
+      });
+    } catch (error) {
+      console.error('Error saving workflow from code:', error);
+    }
+  });
+
+  const isSaving = isSavingWorkflow || isSavingCode;
 
   // When any change is made, set needsSaved to true
   const changeCount = useChangeCount();
@@ -401,7 +443,7 @@ export const DesignerCommandBar = ({
           if (isDesignerView || isCompareView) {
             saveWorkflowMutate(false);
           } else {
-            saveWorkflowFromCode(() => dispatch(resetDesignerDirtyState(undefined)));
+            saveWorkflowFromCodeMutate();
           }
         }}
         icon={publishLoading ? <Spinner size={'extra-tiny'} /> : undefined}

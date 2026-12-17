@@ -861,26 +861,33 @@ export const getConnectionConsumption = async (connectionId: string) => {
 
 export const saveCustomCodeStandard = async (allCustomCodeFiles?: AllCustomCodeFiles): Promise<void> => {
   const { customCodeFiles: customCode, appFiles } = allCustomCodeFiles ?? {};
-  if (!customCode || Object.keys(customCode).length === 0) {
+  const hasCustomCode = Boolean(customCode && Object.keys(customCode).length > 0);
+  const hasAppFiles = Boolean(appFiles && Object.keys(appFiles).length > 0);
+  if (!hasCustomCode && !hasAppFiles) {
     return;
   }
   try {
+    const operations: Promise<void>[] = [];
     // to prevent 404's we first check which custom code files are already present before deleting
-    Object.entries(customCode).forEach(([fileName, customCodeData]) => {
+    Object.entries(customCode ?? {}).forEach(([fileName, customCodeData]) => {
       const { fileExtension, isModified, isDeleted, fileData } = customCodeData;
       if (isDeleted) {
-        CustomCodeService().deleteCustomCode(fileName);
+        operations.push(Promise.resolve(CustomCodeService().deleteCustomCode(fileName)));
         LoggerService().log({
           level: LogEntryLevel.Verbose,
           area: 'serializeCustomcode',
           message: `Deleting custom code file: ${fileName}`,
         });
       } else if (isModified && fileData) {
-        CustomCodeService().uploadCustomCode({
-          fileData,
-          fileName,
-          fileExtension,
-        });
+        operations.push(
+          Promise.resolve(
+            CustomCodeService().uploadCustomCode({
+              fileData,
+              fileName,
+              fileExtension,
+            })
+          )
+        );
         LoggerService().log({
           level: LogEntryLevel.Verbose,
           area: 'serializeCustomcode',
@@ -888,7 +895,10 @@ export const saveCustomCodeStandard = async (allCustomCodeFiles?: AllCustomCodeF
         });
       }
     });
-    Object.entries(appFiles ?? {}).forEach(([fileName, fileData]) => CustomCodeService().uploadCustomCodeAppFile({ fileName, fileData }));
+    Object.entries(appFiles ?? {}).forEach(([fileName, fileData]) => {
+      operations.push(Promise.resolve(CustomCodeService().uploadCustomCodeAppFile({ fileName, fileData })));
+    });
+    await Promise.all(operations);
   } catch (error) {
     const errorMessage = `Failed to save custom code: ${error}`;
     LoggerService().log({
@@ -897,7 +907,7 @@ export const saveCustomCodeStandard = async (allCustomCodeFiles?: AllCustomCodeF
       message: errorMessage,
       error: error instanceof Error ? error : undefined,
     });
-    return;
+    throw error;
   }
 };
 
@@ -906,7 +916,7 @@ export const saveNotesStandard = async (notesData?: Record<string, Note>): Promi
     return;
   }
   try {
-    CustomCodeService().uploadCustomCode({
+    await CustomCodeService().uploadCustomCode({
       fileName: 'notes.json',
       fileData: JSON.stringify(notesData),
       fileExtension: '.json',
@@ -919,7 +929,7 @@ export const saveNotesStandard = async (notesData?: Record<string, Note>): Promi
       message: errorMessage,
       error: error instanceof Error ? error : undefined,
     });
-    return;
+    throw error;
   }
 };
 
@@ -1131,6 +1141,7 @@ export const saveWorkflowStandard = async (
     data.appSettings = settings;
   }
 
+  let artifactWriteError: unknown;
   try {
     if (!options?.skipValidation) {
       for (const { name, workflow } of workflows) {
@@ -1164,9 +1175,7 @@ export const saveWorkflowStandard = async (
     // saving custom code must happen synchronously with deploying the workflow artifacts as they both cause
     // the host to go soft restart. We may need to look into if there's a race case where this may still happen
     // eventually we want to move this logic to the backend to happen with deployWorkflowArtifacts
-    saveCustomCodeStandard(customCodeData);
-
-    saveNotesStandard(notesData);
+    const artifactWritesPromise = Promise.all([saveCustomCodeStandard(customCodeData), saveNotesStandard(notesData)]);
 
     let url = null;
     if (HybridAppUtility.isHybridLogicApp(siteResourceId)) {
@@ -1176,13 +1185,19 @@ export const saveWorkflowStandard = async (
     } else {
       url = `${baseUrl}${siteResourceId}/deployWorkflowArtifacts?api-version=${standardApiVersion}`;
     }
-    const response = await axios.post(url, data, {
+    const deployPromise = axios.post(url, data, {
       headers: {
         'If-Match': '*',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${environment.armToken}`,
       },
     });
+
+    const [artifactWritesResult, deployResult] = await Promise.allSettled([artifactWritesPromise, deployPromise]);
+    if (deployResult.status === 'rejected') {
+      throw deployResult.reason;
+    }
+    const response = deployResult.value;
 
     if (!isSuccessResponse(response.status)) {
       alert('Failed to save workflow');
@@ -1191,11 +1206,15 @@ export const saveWorkflowStandard = async (
       }
       return;
     }
+    if (artifactWritesResult.status === 'rejected') {
+      artifactWriteError = artifactWritesResult.reason;
+      throw artifactWritesResult.reason;
+    }
     clearDirtyState?.();
 
     return data;
   } catch (error) {
-    if (isStandardManagementError(error)) {
+    if (isStandardManagementError(error) || (artifactWriteError !== undefined && error === artifactWriteError)) {
       throw error;
     }
     console.log(error);
