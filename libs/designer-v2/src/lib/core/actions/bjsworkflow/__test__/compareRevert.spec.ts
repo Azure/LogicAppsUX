@@ -39,7 +39,10 @@ import {
   selectEffectiveWorkflowGraph,
 } from '../../../state/workflow/workflowSelectors';
 import workflowReducer, { replaceId, setWorkflowKind } from '../../../state/workflow/workflowSlice';
-import workflowParametersReducer, { initializeParameters } from '../../../state/workflowparameters/workflowparametersSlice';
+import workflowParametersReducer, {
+  initializeParameters,
+  updateParameter,
+} from '../../../state/workflowparameters/workflowparametersSlice';
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
 import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
 import {
@@ -675,5 +678,57 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     await store.dispatch(revertCompareNode({ nodeId: 'Added_Invalid' }));
     expect(store.getState().settings.validationErrors.Added_Invalid).toBeUndefined();
     expect(store.getState().settings.validationErrors.Step_A).toBeUndefined();
+  });
+
+  it('preserves duplicate and blank workflow-parameter editor rows across compare revert and rename-collision reloads', async () => {
+    const prod = makeWorkflow({
+      Step_A: { type: 'Compose', inputs: 'before', runAfter: {} },
+    });
+    const draft = makeWorkflow({
+      Step_A: { type: 'Compose', inputs: 'after', runAfter: {} },
+    });
+
+    const store = buildTestStore(draft, prod);
+    store.dispatch(
+      initializeParameters({
+        param_1: { name: 'dupName', type: 'String', value: 'v1', isEditable: true },
+        param_2: { name: 'other', type: 'String', value: 'v2', isEditable: true },
+        param_3: { name: 'blankCandidate', type: 'String', value: 'v3', isEditable: true },
+      })
+    );
+    // Create a duplicate name on param_2 and a blank name on param_3 (produces validationErrors)
+    store.dispatch(
+      updateParameter({
+        id: 'param_2',
+        newDefinition: { id: 'param_2', name: 'dupName', type: 'String', value: 'v2', isEditable: true },
+      })
+    );
+    store.dispatch(
+      updateParameter({
+        id: 'param_3',
+        newDefinition: { id: 'param_3', name: '', type: 'String', value: 'v3', isEditable: true },
+      })
+    );
+
+    expect(Object.keys(store.getState().workflowParameters.definitions)).toEqual(['param_1', 'param_2', 'param_3']);
+    expect(store.getState().workflowParameters.validationErrors.param_2?.name).toBeDefined();
+    expect(store.getState().workflowParameters.validationErrors.param_3?.name).toBeDefined();
+
+    // 1. Node revert reload must preserve all 3 editor rows and their validationErrors
+    await store.dispatch(revertCompareNode({ nodeId: 'Step_A' }));
+    expect(Object.keys(store.getState().workflowParameters.definitions)).toEqual(['param_1', 'param_2', 'param_3']);
+    expect(store.getState().workflowParameters.definitions.param_2.value).toBe('v2');
+    expect(store.getState().workflowParameters.definitions.param_3.name).toBe('');
+    expect(store.getState().workflowParameters.validationErrors.param_2?.name).toBeDefined();
+    expect(store.getState().workflowParameters.validationErrors.param_3?.name).toBeDefined();
+
+    // 2. Rename-collision recomputeCompareDiff reload must also preserve all 3 editor rows
+    store.dispatch(replaceId({ originalId: 'Step_A', newId: 'Step_Renamed' }));
+    await store.dispatch(recomputeCompareDiff());
+    expect(Object.keys(store.getState().workflowParameters.definitions)).toEqual(['param_1', 'param_2', 'param_3']);
+    expect(store.getState().workflowParameters.definitions.param_2.value).toBe('v2');
+    expect(store.getState().workflowParameters.definitions.param_3.name).toBe('');
+    expect(store.getState().workflowParameters.validationErrors.param_2?.name).toBeDefined();
+    expect(store.getState().workflowParameters.validationErrors.param_3?.name).toBeDefined();
   });
 });

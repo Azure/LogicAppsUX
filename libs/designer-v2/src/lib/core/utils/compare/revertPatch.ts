@@ -550,13 +550,54 @@ const restoreReferencedAssets = (draftWorkflow: Workflow, baselineWorkflow: Work
     const baselineStaticResults = (baselineWorkflow.definition as any)?.staticResults as Record<string, any> | undefined;
     if (baselineStaticResults) {
       for (const key of staticResultKeys) {
-        if (baselineStaticResults[key] && !(draftWorkflow.definition as any)?.staticResults?.[key]) {
+        if (baselineStaticResults[key]) {
           (draftWorkflow.definition as any).staticResults = {
             ...((draftWorkflow.definition as any).staticResults ?? {}),
             [key]: clone(baselineStaticResults[key]),
           };
         }
       }
+    }
+  }
+};
+
+const stripScopeChildren = (operation: any): any => {
+  if (!operation || typeof operation !== 'object') {
+    return operation;
+  }
+  const stripped = { ...operation };
+  for (const key of SCOPE_CHILD_KEYS) {
+    delete stripped[key];
+  }
+  return stripped;
+};
+
+const collectDefinitionStaticResultKeys = (definition: any): Set<string> => {
+  const connectionKeys = new Set<string>();
+  const staticResultKeys = new Set<string>();
+  for (const trigger of Object.values(definition?.triggers ?? {})) {
+    collectReferencedAssets(trigger, connectionKeys, staticResultKeys);
+  }
+  for (const action of Object.values(definition?.actions ?? {})) {
+    collectReferencedAssets(action, connectionKeys, staticResultKeys);
+  }
+  return staticResultKeys;
+};
+
+const pruneUnreferencedStaticResults = (draftWorkflow: Workflow, removedOperation: any): void => {
+  const staticResults = (draftWorkflow.definition as any)?.staticResults as Record<string, any> | undefined;
+  if (!staticResults) {
+    return;
+  }
+  const candidateKeys = new Set<string>();
+  collectReferencedAssets(removedOperation, new Set<string>(), candidateKeys);
+  if (candidateKeys.size === 0) {
+    return;
+  }
+  const stillReferenced = collectDefinitionStaticResultKeys(draftWorkflow.definition);
+  for (const key of candidateKeys) {
+    if (!stillReferenced.has(key)) {
+      delete staticResults[key];
     }
   }
 };
@@ -742,6 +783,7 @@ export const patchWorkflowRevertNode = (
     } else {
       rewireDependentsOnDelete(draftLoc.container, draftId);
     }
+    pruneUnreferencedStaticResults(nextDraft, draftLoc.operation);
     return { workflow: nextDraft, changed: true, deletedAddedNode: true, revertedDraftIds };
   }
 
@@ -785,6 +827,7 @@ export const patchWorkflowRevertNode = (
       }
       nextDraft.definition.triggers = { [baselineId]: restoredTrigger };
       restoreReferencedAssets(nextDraft, baselineWorkflow, restoredTrigger);
+      pruneUnreferencedStaticResults(nextDraft, draftLoc.operation);
       syncWorkflowKindForTrigger(nextDraft, baselineWorkflow, restoredTrigger);
       return { workflow: nextDraft, changed: true, revertedDraftIds };
     }
@@ -836,7 +879,8 @@ export const patchWorkflowRevertNode = (
       draftLoc.container[baselineId] = nextOp;
     }
 
-    restoreReferencedAssets(nextDraft, baselineWorkflow, nextOp);
+    restoreReferencedAssets(nextDraft, baselineWorkflow, isSameContainerType ? stripScopeChildren(nextOp) : nextOp);
+    pruneUnreferencedStaticResults(nextDraft, isSameContainerType ? stripScopeChildren(draftLoc.operation) : draftLoc.operation);
     return { workflow: nextDraft, changed: true, revertedDraftIds };
   }
 

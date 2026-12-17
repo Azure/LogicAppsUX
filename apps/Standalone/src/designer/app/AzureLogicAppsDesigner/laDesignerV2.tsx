@@ -2,14 +2,7 @@ import { environment } from '../../../environments/environment';
 import type { AppDispatch, RootState } from '../../state/store';
 import { changeRunId, setIsChatBotEnabled, setMonitoringView, setReadOnly, setRunHistoryEnabled } from '../../state/workflowLoadingSlice';
 import { DesignerCommandBar } from './DesignerCommandBarV2';
-import type {
-  ConnectionAndAppSetting,
-  ConnectionReferenceModel,
-  ConnectionsData,
-  NotesData,
-  ParametersData,
-  WorkflowJson,
-} from './Models/Workflow';
+import type { ConnectionAndAppSetting, ConnectionsData, NotesData, ParametersData, WorkflowJson } from './Models/Workflow';
 import { Artifact, VfsArtifact } from './Models/Workflow';
 import type { WorkflowApp } from './Models/WorkflowApp';
 import { ArtifactService } from './Services/Artifact';
@@ -687,16 +680,29 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       const baselineConnectionsData = isPublishing ? prodConnectionsData : originalConnectionsData;
       const baselineParametersData = isPublishing ? prodParameters : originalParametersData;
       const baselineNotesData = isPublishing ? prodNotes : originalNotesData;
+      const effectiveParameters = parameters ?? currentParameters;
       const resolvedBaselineConnections = resolveConnectionsReferences(
         JSON.stringify(clone(baselineConnectionsData ?? {})),
         baselineParametersData,
         settingsData?.properties ?? {}
       );
+      const resolvedBaselineWithCurrentParameters = resolveConnectionsReferences(
+        JSON.stringify(clone(baselineConnectionsData ?? {})),
+        effectiveParameters,
+        settingsData?.properties ?? {}
+      );
       const rawDraftConnectionsForPublish = isPublishing && useSavedDraft ? draftConnectionsData : undefined;
+      const resolvedDraftWithLoadedParameters = rawDraftConnectionsForPublish
+        ? resolveConnectionsReferences(
+            JSON.stringify(clone(rawDraftConnectionsForPublish)),
+            originalParametersData,
+            settingsData?.properties ?? {}
+          )
+        : undefined;
       const resolvedDraftConnectionsForPublish = rawDraftConnectionsForPublish
         ? resolveConnectionsReferences(
             JSON.stringify(clone(rawDraftConnectionsForPublish)),
-            parameters ?? currentParameters,
+            effectiveParameters,
             settingsData?.properties ?? {}
           )
         : undefined;
@@ -709,7 +715,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             connectionsData ?? {},
             resolvedBaselineConnections,
             rawDraftConnectionsForPublish,
-            resolvedDraftConnectionsForPublish
+            resolvedDraftConnectionsForPublish,
+            resolvedBaselineWithCurrentParameters,
+            resolvedDraftWithLoadedParameters
           );
       const customCodeToUpdate = await getCustomCodeToUpdate(originalCustomCodeData, customCode ?? {}, appId);
       const parametersToUpdate = replaceStaleDraftArtifacts
@@ -1774,19 +1782,6 @@ const hasNewKeys = (original: Record<string, any>, updated: Record<string, any>)
   return Object.keys(updated).some((key) => !Object.keys(original).includes(key));
 };
 
-const hasNewConnectionRuntimeUrl = (
-  original: Record<string, ConnectionReferenceModel>,
-  updated: Record<string, ConnectionReferenceModel>
-) => {
-  return Object.keys(updated).some((key) => {
-    const originalConnection = original[key];
-    const updatedConnection = updated[key];
-    const haveDifferentRuntimeUrl = originalConnection?.connectionRuntimeUrl !== updatedConnection?.connectionRuntimeUrl;
-    const haveSameConnectionId = originalConnection?.connection.id === updatedConnection?.connection.id;
-    return haveDifferentRuntimeUrl && haveSameConnectionId;
-  });
-};
-
 const CONNECTION_SECTION_KEYS = [
   'functionConnections',
   'apiManagementConnections',
@@ -1797,58 +1792,123 @@ const CONNECTION_SECTION_KEYS = [
   'knowledgeHubConnections',
 ] as const;
 
-const getConnectionsToUpdate = (
+const isPlainObject = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Recursively preserves raw `@appsetting(...)` / `@parameters(...)` expressions from baseline or
+ * draft connection entries whenever the corresponding field in `updatedValue` still matches one
+ * of the known resolved snapshots (resolved with baseline or current parameters).
+ */
+const preserveUnchangedRawFields = (updatedValue: any, candidates: Array<{ raw: any; resolvedValues: any[] }>): any => {
+  for (const { raw, resolvedValues } of candidates) {
+    if (raw === undefined) {
+      continue;
+    }
+    if (resolvedValues.some((resolved) => isEqual(resolved, updatedValue))) {
+      return typeof raw === 'object' && raw !== null ? clone(raw) : raw;
+    }
+  }
+
+  if (Array.isArray(updatedValue)) {
+    return updatedValue.map((item, idx) =>
+      preserveUnchangedRawFields(
+        item,
+        candidates
+          .filter((c) => Array.isArray(c.raw) && idx < c.raw.length)
+          .map((c) => ({
+            raw: c.raw[idx],
+            resolvedValues: c.resolvedValues.filter((rv) => Array.isArray(rv) && idx < rv.length).map((rv) => rv[idx]),
+          }))
+      )
+    );
+  }
+
+  if (isPlainObject(updatedValue)) {
+    const result: Record<string, any> = {};
+    for (const field of Object.keys(updatedValue)) {
+      result[field] = preserveUnchangedRawFields(
+        updatedValue[field],
+        candidates
+          .filter((c) => isPlainObject(c.raw) && Object.prototype.hasOwnProperty.call(c.raw, field))
+          .map((c) => ({
+            raw: c.raw[field],
+            resolvedValues: c.resolvedValues
+              .filter((rv) => isPlainObject(rv) && Object.prototype.hasOwnProperty.call(rv, field))
+              .map((rv) => rv[field]),
+          }))
+      );
+    }
+    return result;
+  }
+
+  return updatedValue;
+};
+
+export const getConnectionsToUpdate = (
   originalConnectionsJson: ConnectionsData,
   connectionsJson: ConnectionsData,
   resolvedOriginalConnectionsJson?: ConnectionsData,
   rawDraftConnectionsJson?: ConnectionsData,
-  resolvedDraftConnectionsJson?: ConnectionsData
+  resolvedDraftConnectionsJson?: ConnectionsData,
+  resolvedOriginalWithCurrentParamsJson?: ConnectionsData,
+  resolvedDraftWithLoadedParamsJson?: ConnectionsData
 ): ConnectionsData | undefined => {
-  const hasNewManagedApiConnectionRuntimeUrl = hasNewConnectionRuntimeUrl(
-    originalConnectionsJson.managedApiConnections ?? {},
-    connectionsJson.managedApiConnections ?? {}
-  );
   const resolvedBaseline = resolvedOriginalConnectionsJson ?? originalConnectionsJson;
 
-  let hasChanges = hasNewManagedApiConnectionRuntimeUrl;
+  let hasChanges = false;
   const connectionsToUpdate: ConnectionsData = { ...connectionsJson };
 
   for (const section of CONNECTION_SECTION_KEYS) {
     const updatedSection = (connectionsJson[section] ?? {}) as Record<string, any>;
     const originalSection = (originalConnectionsJson[section] ?? {}) as Record<string, any>;
     const resolvedBaselineSection = (resolvedBaseline[section] ?? {}) as Record<string, any>;
+    const resolvedBaselineCurrentSection = (resolvedOriginalWithCurrentParamsJson?.[section] ?? {}) as Record<string, any>;
     const rawDraftSection = (rawDraftConnectionsJson?.[section] ?? {}) as Record<string, any>;
     const resolvedDraftSection = (resolvedDraftConnectionsJson?.[section] ?? {}) as Record<string, any>;
+    const resolvedDraftLoadedSection = (resolvedDraftWithLoadedParamsJson?.[section] ?? {}) as Record<string, any>;
 
     const sectionHasNewKeys = hasNewKeys(originalSection, updatedSection);
-    const sectionHasModifiedKeys = Object.keys(updatedSection).some(
-      (key) => Object.prototype.hasOwnProperty.call(originalSection, key) && !isEqual(resolvedBaselineSection[key], updatedSection[key])
-    );
-
-    if (sectionHasNewKeys || sectionHasModifiedKeys || (section === 'managedApiConnections' && hasNewManagedApiConnectionRuntimeUrl)) {
-      hasChanges = true;
-    }
+    let sectionHasModifiedKeys = false;
 
     if (connectionsJson[section] || Object.keys(originalSection).length > 0) {
-      const nextSection: Record<string, any> = { ...clone(originalSection), ...updatedSection };
+      const nextSection: Record<string, any> = { ...clone(originalSection) };
       for (const key of Object.keys(updatedSection)) {
         const hasOriginal = Object.prototype.hasOwnProperty.call(originalSection, key);
-        if (hasOriginal && isEqual(resolvedBaselineSection[key], updatedSection[key])) {
-          // Preserve unresolved @appsetting(...) / @parameters(...) tokens from the baseline file.
-          const preserved = clone(originalSection[key]);
-          if (section === 'managedApiConnections' && hasNewManagedApiConnectionRuntimeUrl) {
-            const newRuntimeUrl = updatedSection[key]?.connectionRuntimeUrl;
-            if (newRuntimeUrl !== undefined) {
-              preserved.connectionRuntimeUrl = newRuntimeUrl;
-            }
+        const hasRawDraft = Object.prototype.hasOwnProperty.call(rawDraftSection, key);
+        const candidates: Array<{ raw: any; resolvedValues: any[] }> = [];
+        if (hasRawDraft) {
+          const resolvedValues: any[] = [];
+          if (Object.prototype.hasOwnProperty.call(resolvedDraftLoadedSection, key)) {
+            resolvedValues.push(resolvedDraftLoadedSection[key]);
           }
-          nextSection[key] = preserved;
-        } else if (Object.prototype.hasOwnProperty.call(rawDraftSection, key) && isEqual(resolvedDraftSection[key], updatedSection[key])) {
-          // Preserve unresolved tokens from connections-draft.json when publishing an unedited draft connection.
-          nextSection[key] = clone(rawDraftSection[key]);
+          if (Object.prototype.hasOwnProperty.call(resolvedDraftSection, key)) {
+            resolvedValues.push(resolvedDraftSection[key]);
+          }
+          candidates.push({ raw: rawDraftSection[key], resolvedValues });
+        }
+        if (hasOriginal) {
+          const resolvedValues: any[] = [];
+          if (Object.prototype.hasOwnProperty.call(resolvedBaselineSection, key)) {
+            resolvedValues.push(resolvedBaselineSection[key]);
+          }
+          if (Object.prototype.hasOwnProperty.call(resolvedBaselineCurrentSection, key)) {
+            resolvedValues.push(resolvedBaselineCurrentSection[key]);
+          }
+          candidates.push({ raw: originalSection[key], resolvedValues });
+        }
+
+        const preserved = candidates.length > 0 ? preserveUnchangedRawFields(updatedSection[key], candidates) : updatedSection[key];
+        nextSection[key] = preserved;
+        if (hasOriginal && !isEqual(originalSection[key], preserved)) {
+          sectionHasModifiedKeys = true;
         }
       }
       (connectionsToUpdate as any)[section] = nextSection;
+    }
+
+    if (sectionHasNewKeys || sectionHasModifiedKeys) {
+      hasChanges = true;
     }
   }
 

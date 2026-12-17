@@ -35,18 +35,12 @@ export class StandardCustomCodeService implements ICustomCodeService {
       'If-Match': '*',
     };
     const blobifiedData = new Blob([fileData]);
-    try {
-      await httpClient.put<any, Blob>({
-        uri,
-        queryParameters,
-        headers,
-        content: blobifiedData,
-      });
-    } catch (error: any) {
-      if (error?.httpStatusCode !== 404) {
-        throw error;
-      }
-    }
+    await httpClient.put<any, Blob>({
+      uri,
+      queryParameters,
+      headers,
+      content: blobifiedData,
+    });
   }
 
   async uploadCustomCode({ fileData, fileName, fileExtension }: UploadCustomCodePayload): Promise<void> {
@@ -66,18 +60,12 @@ export class StandardCustomCodeService implements ICustomCodeService {
       'If-Match': '*',
     };
     const blobifiedData = new Blob([fileData], { type: contentType });
-    try {
-      await httpClient.put<any, Blob>({
-        uri,
-        queryParameters,
-        headers,
-        content: blobifiedData,
-      });
-    } catch (error: any) {
-      if (error?.httpStatusCode !== 404) {
-        throw error;
-      }
-    }
+    await httpClient.put<any, Blob>({
+      uri,
+      queryParameters,
+      headers,
+      content: blobifiedData,
+    });
   }
 
   async deleteCustomCode(fileName: string): Promise<void> {

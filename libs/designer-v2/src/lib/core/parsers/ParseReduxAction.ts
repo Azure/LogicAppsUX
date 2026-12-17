@@ -113,6 +113,7 @@ export const initializeGraphState = createAsyncThunk<
     compareWorkflow?: Workflow;
     compareLabels?: CompareLabels;
     deferHydration?: boolean;
+    preserveWorkflowParameters?: boolean;
     onMetadataReady?: () => void;
     onHydrationSettled?: () => void;
   },
@@ -127,6 +128,7 @@ export const initializeGraphState = createAsyncThunk<
       compareWorkflow?: Workflow;
       compareLabels?: CompareLabels;
       deferHydration?: boolean;
+      preserveWorkflowParameters?: boolean;
       onMetadataReady?: () => void;
       onHydrationSettled?: () => void;
     },
@@ -275,7 +277,9 @@ export const initializeGraphState = createAsyncThunk<
 
       dispatch(initializeConnectionReferences(draftConnectionReferences));
       dispatch(initializeStaticResultProperties(deserializedWorkflow.staticResults ?? {}));
-      updateWorkflowParameters(parameters ?? {}, dispatch);
+      if (!graphState.preserveWorkflowParameters) {
+        updateWorkflowParameters(parameters ?? {}, dispatch);
+      }
       dispatch(initializeNotes(notes ?? {}));
 
       // If host option has 'collapseGraphsByDefault' set to true, collapse all graphs

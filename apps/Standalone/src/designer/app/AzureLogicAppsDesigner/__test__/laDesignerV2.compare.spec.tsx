@@ -12,7 +12,7 @@ import type { DesignerCommandBar } from '../DesignerCommandBarV2';
 import type { ConnectionsData, NotesData, Workflow as ArtifactResource, WorkflowJson } from '../Models/Workflow';
 import { Artifact, VfsArtifact } from '../Models/Workflow';
 import { changeRunId, setMonitoringView, setReadOnly, setRunHistoryEnabled } from '../../../state/workflowLoadingSlice';
-import DesignerEditor from '../laDesignerV2';
+import DesignerEditor, { getConnectionsToUpdate } from '../laDesignerV2';
 
 type CustomCodeData = { files: Record<string, WorkflowJson | NotesData>; metadata: Record<string, VFSObject> };
 type CommandBarProps = Pick<
@@ -785,5 +785,112 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     expect(connectionsArg?.serviceProviderConnections?.prodOnlyConn).toBeDefined();
 
     mocks.codeEditorValue = undefined;
+  });
+
+  it('preserves unchanged expression fields per-property and avoids clobbering sibling managedApiConnection runtime URLs', () => {
+    const rawOriginal: ConnectionsData = {
+      serviceProviderConnections: {
+        sql: {
+          displayName: 'SQL',
+          parameterValues: {
+            connectionString: "@parameters('connStr')",
+            timeout: 30,
+          },
+          serviceProvider: { id: '/serviceProviders/sql' },
+        },
+      },
+      managedApiConnections: {
+        unchangedApi: {
+          api: { id: '/apis/office365' },
+          connection: { id: '/connections/office365' },
+          connectionRuntimeUrl: "@appsetting('OFFICE_RUNTIME_URL')",
+          authentication: { type: 'Raw' },
+        },
+        updatedApi: {
+          api: { id: '/apis/teams' },
+          connection: { id: '/connections/teams' },
+          connectionRuntimeUrl: 'https://old.runtime.url/',
+          authentication: { type: 'Raw' },
+        },
+      },
+    };
+    const resolvedBaseline: ConnectionsData = {
+      serviceProviderConnections: {
+        sql: {
+          displayName: 'SQL',
+          parameterValues: {
+            connectionString: 'Server=old;Secret=123;',
+            timeout: 30,
+          },
+          serviceProvider: { id: '/serviceProviders/sql' },
+        },
+      },
+      managedApiConnections: {
+        unchangedApi: {
+          api: { id: '/apis/office365' },
+          connection: { id: '/connections/office365' },
+          connectionRuntimeUrl: 'https://office.runtime.url/',
+          authentication: { type: 'Raw' },
+        },
+        updatedApi: {
+          api: { id: '/apis/teams' },
+          connection: { id: '/connections/teams' },
+          connectionRuntimeUrl: 'https://old.runtime.url/',
+          authentication: { type: 'Raw' },
+        },
+      },
+    };
+    const resolvedWithUpdatedParam: ConnectionsData = {
+      ...resolvedBaseline,
+      serviceProviderConnections: {
+        sql: {
+          ...resolvedBaseline.serviceProviderConnections!.sql,
+          parameterValues: {
+            connectionString: 'Server=new;Secret=456;',
+            timeout: 30,
+          },
+        },
+      },
+    };
+
+    // Unchanged connections with @appsetting runtime URL must not trigger a false-positive update
+    expect(getConnectionsToUpdate(rawOriginal, resolvedBaseline, resolvedBaseline, undefined, undefined, resolvedBaseline)).toBeUndefined();
+
+    // Changing workflow parameter value alone must preserve @parameters('connStr') and return undefined
+    expect(
+      getConnectionsToUpdate(rawOriginal, resolvedWithUpdatedParam, resolvedBaseline, undefined, undefined, resolvedWithUpdatedParam)
+    ).toBeUndefined();
+
+    // Editing a sibling field (timeout) and a sibling connection's runtime URL must preserve unchanged expressions
+    const editedConnections: ConnectionsData = {
+      serviceProviderConnections: {
+        sql: {
+          displayName: 'SQL',
+          parameterValues: {
+            connectionString: 'Server=new;Secret=456;',
+            timeout: 60,
+          },
+          serviceProvider: { id: '/serviceProviders/sql' },
+        },
+      },
+      managedApiConnections: {
+        unchangedApi: {
+          ...resolvedBaseline.managedApiConnections!.unchangedApi,
+        },
+        updatedApi: {
+          ...resolvedBaseline.managedApiConnections!.updatedApi,
+          connectionRuntimeUrl: 'https://new.runtime.url/',
+        },
+      },
+    };
+
+    const result = getConnectionsToUpdate(rawOriginal, editedConnections, resolvedBaseline, undefined, undefined, resolvedWithUpdatedParam);
+    expect(result).toBeDefined();
+    expect(result?.serviceProviderConnections?.sql?.parameterValues).toEqual({
+      connectionString: "@parameters('connStr')",
+      timeout: 60,
+    });
+    expect(result?.managedApiConnections?.unchangedApi?.connectionRuntimeUrl).toBe("@appsetting('OFFICE_RUNTIME_URL')");
+    expect(result?.managedApiConnections?.updatedApi?.connectionRuntimeUrl).toBe('https://new.runtime.url/');
   });
 });

@@ -7,6 +7,7 @@ import {
   StandardManagementError,
   StandardManagementHttpClient,
 } from '../../../../../../../libs/logic-apps-shared/src/designer-client-services/lib/standard/management';
+import { StandardCustomCodeService } from '../../../../../../../libs/logic-apps-shared/src/designer-client-services/lib/standard/customcode';
 import {
   AzureManagementArmClient,
   armOnlyStandardManagement,
@@ -653,9 +654,18 @@ describe('Azure-connected Standard management helper entrypoints', () => {
     await expect(pendingSave).resolves.toHaveProperty(['files', 'Order/workflow.json']);
     expect(clearDirtyState).toHaveBeenCalledOnce();
 
-    // Now simulate a failing VFS write — must reject and never clear dirty state
-    const vfsError = new Error('VFS upload failed');
-    mocks.uploadCustomCode.mockRejectedValueOnce(vfsError);
+    // Now simulate a concrete StandardCustomCodeService HTTP 404 VFS upload failure — must reject and never clear dirty state
+    const notFoundError = Object.assign(new Error('VFS endpoint not found'), { httpStatusCode: 404 });
+    const concreteCustomCodeService = new StandardCustomCodeService({
+      apiVersion: '2022-03-01',
+      baseUrl: 'https://management.azure.com',
+      subscriptionId: 'test',
+      resourceGroup: 'test',
+      appName: 'test',
+      workflowName: 'Order',
+      httpClient: { put: vi.fn().mockRejectedValue(notFoundError) } as unknown as IHttpClient,
+    });
+    mocks.uploadCustomCode.mockImplementationOnce((payload) => concreteCustomCodeService.uploadCustomCode(payload));
     const clearDirtyOnFailure = vi.fn();
     await expect(
       saveWorkflowStandard(
@@ -671,7 +681,7 @@ describe('Azure-connected Standard management helper entrypoints', () => {
         clearDirtyOnFailure,
         { skipValidation: true }
       )
-    ).rejects.toBe(vfsError);
+    ).rejects.toBe(notFoundError);
     expect(clearDirtyOnFailure).not.toHaveBeenCalled();
   });
 });

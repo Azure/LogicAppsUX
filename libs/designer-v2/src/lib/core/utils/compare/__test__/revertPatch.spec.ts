@@ -618,4 +618,83 @@ describe('revertPatch (pure JSON compare revert)', () => {
     expect(revertedAgent.channels).toEqual((baseline.definition.actions?.My_Agent as any).channels);
     expect(revertedAgent.tools).toEqual((draft.definition.actions?.My_Agent as any).tools);
   });
+
+  it('overwrites modified staticResults payloads from baseline on node revert while preserving live scope child staticResults', () => {
+    const baseline = makeWorkflow(
+      {
+        HTTP_1: {
+          type: 'Http',
+          inputs: { uri: 'https://baseline.example' },
+          runtimeConfiguration: { staticResult: { name: 'HTTP_10', staticResultOptions: 'Enabled' } },
+          runAfter: {},
+        },
+        My_Scope: {
+          type: 'Scope',
+          runAfter: { HTTP_1: ['Succeeded'] },
+          actions: {
+            Child_Http: {
+              type: 'Http',
+              inputs: { uri: 'https://child-base.example' },
+              runtimeConfiguration: { staticResult: { name: 'Child_Http0', staticResultOptions: 'Enabled' } },
+              runAfter: {},
+            },
+          },
+        },
+      },
+      {
+        staticResults: {
+          HTTP_10: { status: 'Succeeded', outputs: { body: 'baseline-mock' } },
+          Child_Http0: { status: 'Succeeded', outputs: { body: 'child-baseline-mock' } },
+        },
+      }
+    );
+    const draft = makeWorkflow(
+      {
+        HTTP_1: {
+          type: 'Http',
+          inputs: { uri: 'https://draft.example' },
+          runtimeConfiguration: { staticResult: { name: 'HTTP_10', staticResultOptions: 'Enabled' } },
+          runAfter: {},
+        },
+        My_Scope: {
+          type: 'Scope',
+          description: 'edited-scope',
+          runAfter: { HTTP_1: ['Succeeded'] },
+          actions: {
+            Child_Http: {
+              type: 'Http',
+              inputs: { uri: 'https://child-draft.example' },
+              runtimeConfiguration: { staticResult: { name: 'Child_Http0', staticResultOptions: 'Enabled' } },
+              runAfter: {},
+            },
+          },
+        },
+      },
+      {
+        staticResults: {
+          HTTP_10: { status: 'Failed', outputs: { body: 'draft-mock' } },
+          Child_Http0: { status: 'Failed', outputs: { body: 'child-draft-mock' } },
+        },
+      }
+    );
+
+    const revertedHttp = patchWorkflowRevertNode(draft, baseline, 'HTTP_1');
+    expect(revertedHttp.changed).toBe(true);
+    expect((revertedHttp.workflow.definition as any).staticResults?.HTTP_10).toEqual({
+      status: 'Succeeded',
+      outputs: { body: 'baseline-mock' },
+    });
+    expect((revertedHttp.workflow.definition as any).staticResults?.Child_Http0).toEqual({
+      status: 'Failed',
+      outputs: { body: 'child-draft-mock' },
+    });
+
+    // Reverting same-type Scope preserves live child Child_Http and its edited staticResults
+    const revertedScope = patchWorkflowRevertNode(draft, baseline, 'My_Scope');
+    expect(revertedScope.changed).toBe(true);
+    expect((revertedScope.workflow.definition as any).staticResults?.Child_Http0).toEqual({
+      status: 'Failed',
+      outputs: { body: 'child-draft-mock' },
+    });
+  });
 });

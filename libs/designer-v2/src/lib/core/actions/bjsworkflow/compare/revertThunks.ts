@@ -131,6 +131,7 @@ const applyWorkflowRevertPatch = async ({
         compareWorkflow: baselineWorkflow,
         compareLabels: latestState.compare.labels,
         deferHydration: true,
+        preserveWorkflowParameters: true,
       })
     );
     deferredLoadGeneration = (initAction as any)?.payload?.loadGeneration ?? getActiveGraphLoadGeneration();

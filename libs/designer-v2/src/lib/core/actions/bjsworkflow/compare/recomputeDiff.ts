@@ -154,6 +154,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
         runInstance: null,
         compareWorkflow: baselineWorkflow,
         compareLabels: postSerializeState.compare.labels,
+        preserveWorkflowParameters: true,
       })
     );
     if (!isStale(getState() as RootState, expectedReloadGen)) {
