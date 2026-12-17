@@ -234,7 +234,8 @@ describe('graph initialization orchestration', () => {
       prodConnections,
       expect.anything(),
       expect.anything(),
-      undefined
+      'stateful',
+      expect.any(Set)
     );
   });
 });

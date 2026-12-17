@@ -23,6 +23,7 @@ import type { WorkflowKind } from '../state/workflow/workflowInterfaces';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
 import { cloneCompareValue, diffNonWorkflowData, mergeDeserializedWorkflows } from '../utils/compare';
+import { buildConnectionReferencesFromConnectionsParameter } from '../utils/connectors/connectionsParameter';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
 import { parseWorkflowKind } from '../utils/workflow';
 import {
@@ -41,7 +42,7 @@ import {
 import type { DeserializedWorkflow } from './BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
 import type { WorkflowNode } from './models/workflowNode';
-import type { ConnectionReference, LogicAppsV2 } from '@microsoft/logic-apps-shared';
+import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import {
   getRecordEntry,
   LOCAL_STORAGE_KEYS,
@@ -438,27 +439,7 @@ export function flattenWorkflowNodes(nodes: WorkflowNode[]): WorkflowNode[] {
   return result;
 }
 
-// Consumption workflows store connections in parameters.$connections.value rather than
-// connectionReferences. Reconstruct a Record<string, ConnectionReference> so downstream
-// deserialization can resolve connector metadata. connectionProperties is preserved so
-// managed-identity workflows surface their auth on load.
-export function buildConnectionReferencesFromConnectionsParameter(
-  connectionsParam: Record<string, any> | undefined
-): Record<string, ConnectionReference> {
-  const references: Record<string, ConnectionReference> = {};
-  for (const [key, conn] of Object.entries(connectionsParam ?? {})) {
-    if (!conn?.id) {
-      continue;
-    }
-    references[key] = {
-      api: { id: conn.id },
-      connection: { id: conn.connectionId ?? '' },
-      connectionName: conn.connectionName ?? key,
-      ...(conn.connectionProperties ? { connectionProperties: conn.connectionProperties } : {}),
-    };
-  }
-  return references;
-}
+export { buildConnectionReferencesFromConnectionsParameter };
 
 export const detectSequentialInitializeVariables = (definition: LogicAppsV2.WorkflowDefinition): boolean => {
   const actions = definition.actions || {};

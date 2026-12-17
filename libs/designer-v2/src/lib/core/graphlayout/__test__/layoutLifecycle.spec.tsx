@@ -15,6 +15,8 @@ const controls = vi.hoisted(() => ({
   domain: { workflow: { operations: {}, nodesMetadata: {} } },
 }));
 vi.mock('../../state/workflow/workflowSelectors', () => ({
+  useNodesMetadata: () => controls.domain.workflow.nodesMetadata,
+  useOperationsForLayout: () => controls.domain.workflow.operations,
   useRootWorkflowGraphForLayout: () => controls.graph,
 }));
 vi.mock('react-redux', () => ({

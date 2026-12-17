@@ -4,7 +4,7 @@ import { ErrorLevel } from '../state/operation/operationMetadataSlice';
 import type { RootState } from '../store';
 
 let activeGraphLoadGeneration = 0;
-let readyGraphLoadGeneration = 0;
+let inFlightGraphLoadGeneration: number | undefined;
 const activePasteOperationsByGeneration = new Map<number, number>();
 const graphLoadGenerationListeners = new Set<() => void>();
 
@@ -25,12 +25,14 @@ export const getActiveGraphLoadGeneration = (): number => activeGraphLoadGenerat
 
 export const advanceGraphLoadGeneration = (): number => {
   activeGraphLoadGeneration += 1;
+  inFlightGraphLoadGeneration = activeGraphLoadGeneration;
   notifyGraphLoadGenerationListeners();
   return activeGraphLoadGeneration;
 };
 
 export const invalidateGraphLoadGeneration = (): void => {
   activeGraphLoadGeneration += 1;
+  inFlightGraphLoadGeneration = undefined;
   notifyGraphLoadGenerationListeners();
 };
 
@@ -38,12 +40,11 @@ export const markGraphLoadGenerationReady = (generation: number): void => {
   if (generation !== activeGraphLoadGeneration) {
     return;
   }
-  readyGraphLoadGeneration = generation;
+  inFlightGraphLoadGeneration = undefined;
   notifyGraphLoadGenerationListeners();
 };
 
-export const isGraphLoadGenerationReady = (): boolean =>
-  activeGraphLoadGeneration === 0 || readyGraphLoadGeneration === activeGraphLoadGeneration;
+export const isGraphLoadGenerationReady = (): boolean => inFlightGraphLoadGeneration === undefined;
 
 export const isGraphHydrationIdle = (): boolean => !hasActivePasteOperations() && isGraphLoadGenerationReady();
 

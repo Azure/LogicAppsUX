@@ -1,5 +1,5 @@
 import type { Workflow } from '../../../common/models/workflow';
-import { buildConnectionReferencesFromConnectionsParameter } from '../../parsers/ParseReduxAction';
+import { buildConnectionReferencesFromConnectionsParameter } from '../connectors/connectionsParameter';
 import { cloneCompareValue as clone } from './parameterDiff';
 import { equals, removeIdTag, type ConnectionReference, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
 

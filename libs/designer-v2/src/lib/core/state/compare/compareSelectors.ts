@@ -5,12 +5,10 @@ import { IntlContext } from 'react-intl';
 import { ReactReduxContext, useSelector } from 'react-redux';
 import type { Settings } from '../../actions/bjsworkflow/settings';
 import type { RootState } from '../../store';
+import { isNodeOrAncestorRemovedInCompare, isNodeRemovedInCompare } from '../../utils/compare/compareFilters';
+import { emptyNonWorkflowCounts } from '../../utils/compare/nonWorkflowDiff';
 import {
-  emptyNonWorkflowCounts,
   getEdgeCompareKey,
-  getOrderedChangedNodeIds,
-  isNodeOrAncestorRemovedInCompare,
-  isNodeRemovedInCompare,
   type CompareStatus,
   type CompareSummary,
   type ConnectionReferenceCompareData,
@@ -19,10 +17,11 @@ import {
   type NonWorkflowCompareDiff,
   type NoteCompareData,
   type WorkflowParameterCompareData,
-} from '../../utils/compare';
+} from '../../utils/compare/types';
+import { getOrderedChangedNodeIds } from '../../utils/compare/workflowDiff';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
 import { useReadOnly } from '../designerOptions/designerOptionsSelectors';
-import { selectEffectiveWorkflowGraph } from '../workflow/workflowSelectors';
+import { selectEffectiveWorkflowGraph } from './compareOverlaySelectors';
 import type { CompareLabels, ResolvedCompareLabels } from './compareSlice';
 
 const emptySummary: CompareSummary = {
