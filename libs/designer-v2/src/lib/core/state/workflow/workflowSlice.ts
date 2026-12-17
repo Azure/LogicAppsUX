@@ -393,7 +393,12 @@ export const workflowSlice = createSlice({
       const oldGraph = getWorkflowNodeFromGraphState(state, oldGraphId);
       const newGraph = getWorkflowNodeFromGraphState(state, targetGraphId);
       const currentNode = oldGraph?.children?.find((child) => child.id === nodeId);
-      if (!oldGraph || !newGraph || !currentNode) {
+      if (
+        !oldGraph ||
+        !newGraph ||
+        !currentNode ||
+        (newGraph.type !== WORKFLOW_NODE_TYPES.GRAPH_NODE && newGraph.type !== WORKFLOW_NODE_TYPES.SUBGRAPH_NODE)
+      ) {
         return;
       }
 

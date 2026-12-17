@@ -67,8 +67,10 @@ export {
   invalidateGraphLoadGeneration,
 };
 
+const hasActiveHistoryTransactions = (rootState: RootState): boolean => (rootState.undoRedo?.activeHistoryTransactions ?? 0) > 0;
+
 export const isActiveGraphMetadataReady = (rootState: RootState): boolean => {
-  if (hasActivePasteOperations()) {
+  if (hasActivePasteOperations() || hasActiveHistoryTransactions(rootState)) {
     return false;
   }
   if (!isGraphLoadGenerationReady()) {
@@ -80,7 +82,8 @@ export const isActiveGraphMetadataReady = (rootState: RootState): boolean => {
 export const useIsActiveGraphMetadataReady = (): boolean => {
   const isHydrationIdle = useSyncExternalStore(subscribeGraphLoadGeneration, isGraphHydrationIdle, isGraphHydrationIdle);
   const liveInitialized = useSelector(areLiveOperationsInitialized);
-  return isHydrationIdle && liveInitialized;
+  const inHistoryTransaction = useSelector(hasActiveHistoryTransactions);
+  return isHydrationIdle && liveInitialized && !inHistoryTransaction;
 };
 
 export const initializeGraphState = createAsyncThunk<

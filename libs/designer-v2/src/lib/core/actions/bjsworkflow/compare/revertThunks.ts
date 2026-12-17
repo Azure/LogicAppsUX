@@ -61,9 +61,73 @@ import {
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
 const STRUCTURAL_SCOPE_TYPES = new Set(['scope', 'foreach', 'until', 'if', 'switch', 'agent']);
+const SUBGRAPH_ONLY_CONTAINER_TYPES = new Set(['switch', 'agent']);
 
 const isStructuralContainerOperation = (operation: LogicAppsV2.ActionDefinition | LogicAppsV2.TriggerDefinition | undefined): boolean =>
   Boolean(operation?.type && STRUCTURAL_SCOPE_TYPES.has(operation.type.toLowerCase()));
+
+const canReparentToBaselineContainer = (
+  rootState: RootState,
+  baselineWorkflow: Workflow,
+  nodeId: string,
+  targetGraphId: string
+): boolean => {
+  if (targetGraphId === 'root') {
+    return true;
+  }
+  const targetGraphNode = getWorkflowNodeFromGraphState(rootState.workflow, targetGraphId);
+  if (
+    !targetGraphNode ||
+    (targetGraphNode.type !== WORKFLOW_NODE_TYPES.GRAPH_NODE && targetGraphNode.type !== WORKFLOW_NODE_TYPES.SUBGRAPH_NODE)
+  ) {
+    return false;
+  }
+  const movingNodeMeta = getRecordEntry(rootState.workflow.nodesMetadata, nodeId);
+  if (targetGraphNode.type === WORKFLOW_NODE_TYPES.GRAPH_NODE && !movingNodeMeta?.subgraphType) {
+    const targetOp = getRecordEntry(rootState.workflow.operations, targetGraphId);
+    if (targetOp?.type && SUBGRAPH_ONLY_CONTAINER_TYPES.has(targetOp.type.toLowerCase())) {
+      return false;
+    }
+  }
+
+  const ancestorChain = Array.from(
+    new Set([
+      targetGraphId,
+      ...getAllParentsForNode(targetGraphId, rootState.workflow.nodesMetadata),
+      ...getAllParentsForNode(targetGraphId, rootState.workflow.nodesMetadata, true),
+    ])
+  ).filter((id) => id !== 'root');
+
+  for (const ancestorId of ancestorChain) {
+    if (ancestorId === nodeId) {
+      return false;
+    }
+    const ancestorNode = getWorkflowNodeFromGraphState(rootState.workflow, ancestorId);
+    if (
+      !ancestorNode ||
+      (ancestorNode.type !== WORKFLOW_NODE_TYPES.GRAPH_NODE && ancestorNode.type !== WORKFLOW_NODE_TYPES.SUBGRAPH_NODE)
+    ) {
+      return false;
+    }
+    const ancestorMeta = getRecordEntry(rootState.workflow.nodesMetadata, ancestorId);
+    if (ancestorNode.type === WORKFLOW_NODE_TYPES.SUBGRAPH_NODE) {
+      if (ancestorMeta?.subgraphType === SUBGRAPH_TYPES.MCP_CLIENT) {
+        return false;
+      }
+      continue;
+    }
+    const ancestorOp = getRecordEntry(rootState.workflow.operations, ancestorId);
+    if (!isStructuralContainerOperation(ancestorOp)) {
+      return false;
+    }
+    const baselineAncestor = findOperationInDefinition(baselineWorkflow.definition, removeIdTag(ancestorId));
+    if (baselineAncestor && !equals(ancestorOp?.type, baselineAncestor.operation?.type)) {
+      return false;
+    }
+  }
+
+  return true;
+};
 
 const clearScopeChildrenForStructuralRevert = (operation: Record<string, any>): void => {
   if (operation.actions && typeof operation.actions === 'object') {
@@ -355,6 +419,17 @@ export const revertCompareNode = createAsyncThunk(
       if (isTriggerRevert && !checkTriggerKindCompatibility(rootState, found.operation, dispatch)) {
         return;
       }
+      const initialGraphId = getRecordEntry(rootState.workflow.nodesMetadata, nodeId)?.graphId;
+      const targetBaselineGraphId = nodeCompare.movedFromParent;
+      if (
+        !isTriggerRevert &&
+        targetBaselineGraphId &&
+        initialGraphId &&
+        targetBaselineGraphId !== initialGraphId &&
+        !canReparentToBaselineContainer(rootState, baselineWorkflow, nodeId, targetBaselineGraphId)
+      ) {
+        return;
+      }
       const wasA2A = isA2AWorkflow(rootState.workflow);
       const currentOp = getRecordEntry(rootState.workflow.operations, nodeId);
       const currentIsContainer = isStructuralContainerOperation(currentOp);
@@ -593,6 +668,14 @@ export const revertCompareNode = createAsyncThunk(
       if (found.isTrigger && !checkTriggerKindCompatibility(rootState, found.operation, dispatch)) {
         return;
       }
+      const removedParentGraphId = nodeMetadata?.graphId;
+      if (
+        !found.isTrigger &&
+        removedParentGraphId &&
+        !canReparentToBaselineContainer(rootState, baselineWorkflow, nodeId, removedParentGraphId)
+      ) {
+        return;
+      }
       const wasA2A = isA2AWorkflow(rootState.workflow);
 
       txDispatch(beginHistoryTransaction());
@@ -777,6 +860,7 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
 
     const isStale = createRevertStalenessCheck(getState, compare.baselineWorkflow);
     const txDispatch = ((action: unknown) => dispatch(withHistoryTransaction(action, requestId) as any)) as typeof dispatch;
+    let mutated = false;
     txDispatch(beginHistoryTransaction());
     try {
       if (compareData.status === 'added') {
@@ -788,62 +872,64 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
         if (isStale()) {
           return;
         }
-        await txDispatch(recomputeCompareDiff());
-        return;
+        mutated = true;
+      } else {
+        const beforeParam = compareData.before;
+        if (!beforeParam) {
+          return;
+        }
+
+        await txDispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
+        if (isStale()) {
+          return;
+        }
+
+        if (compareData.status === 'removed') {
+          txDispatch(restoreCompareRemovedWorkflowParameter(paramName));
+        }
+
+        // If a renamed live parameter still occupies `paramName` as its Redux key, allocate a fresh
+        // ID for the restored baseline parameter so we do not overwrite the renamed live parameter.
+        const targetId = isRemovedGhost ? (rootState.workflowParameters.definitions[paramName] ? guid() : paramName) : parameterId;
+
+        const restBefore = clone(beforeParam);
+        delete restBefore.value;
+        delete restBefore.defaultValue;
+        const formattedValue = formatParameterValueForStore(beforeParam, 'value');
+        const formattedDefaultValue = formatParameterValueForStore(beforeParam, 'defaultValue');
+
+        const nextDefinition: WorkflowParameterDefinition =
+          field && currentDef
+            ? {
+                ...currentDef,
+                ...(field === 'type' ? { type: beforeParam.type } : {}),
+                ...(field === 'value' ? { value: formattedValue } : {}),
+                ...(field === 'defaultValue' ? { defaultValue: formattedDefaultValue } : {}),
+                ...(field === 'description' ? { description: beforeParam.description } : {}),
+              }
+            : {
+                ...restBefore,
+                name: paramName,
+                isEditable: currentDef?.isEditable ?? true,
+                type: beforeParam.type,
+                ...(formattedValue !== undefined ? { value: formattedValue } : {}),
+                ...(formattedDefaultValue !== undefined ? { defaultValue: formattedDefaultValue } : {}),
+              };
+
+        txDispatch(
+          replaceParameter({
+            id: targetId,
+            definition: nextDefinition,
+            useLegacy: Boolean(designerOptions.useLegacyWorkflowParameters),
+          })
+        );
+        mutated = true;
       }
-
-      const beforeParam = compareData.before;
-      if (!beforeParam) {
-        return;
-      }
-
-      await txDispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
-      if (isStale()) {
-        return;
-      }
-
-      if (compareData.status === 'removed') {
-        txDispatch(restoreCompareRemovedWorkflowParameter(paramName));
-      }
-
-      // If a renamed live parameter still occupies `paramName` as its Redux key, allocate a fresh
-      // ID for the restored baseline parameter so we do not overwrite the renamed live parameter.
-      const targetId = isRemovedGhost ? (rootState.workflowParameters.definitions[paramName] ? guid() : paramName) : parameterId;
-
-      const restBefore = clone(beforeParam);
-      delete restBefore.value;
-      delete restBefore.defaultValue;
-      const formattedValue = formatParameterValueForStore(beforeParam, 'value');
-      const formattedDefaultValue = formatParameterValueForStore(beforeParam, 'defaultValue');
-
-      const nextDefinition: WorkflowParameterDefinition =
-        field && currentDef
-          ? {
-              ...currentDef,
-              ...(field === 'type' ? { type: beforeParam.type } : {}),
-              ...(field === 'value' ? { value: formattedValue } : {}),
-              ...(field === 'defaultValue' ? { defaultValue: formattedDefaultValue } : {}),
-              ...(field === 'description' ? { description: beforeParam.description } : {}),
-            }
-          : {
-              ...restBefore,
-              name: paramName,
-              isEditable: currentDef?.isEditable ?? true,
-              type: beforeParam.type,
-              ...(formattedValue !== undefined ? { value: formattedValue } : {}),
-              ...(formattedDefaultValue !== undefined ? { defaultValue: formattedDefaultValue } : {}),
-            };
-
-      txDispatch(
-        replaceParameter({
-          id: targetId,
-          definition: nextDefinition,
-          useLegacy: Boolean(designerOptions.useLegacyWorkflowParameters),
-        })
-      );
-      await txDispatch(recomputeCompareDiff());
     } finally {
       txDispatch(endHistoryTransaction());
+    }
+    if (mutated && !isStale()) {
+      await dispatch(recomputeCompareDiff());
     }
   }
 );
@@ -877,6 +963,7 @@ export const revertCompareNote = createAsyncThunk(
 
     const isStale = createRevertStalenessCheck(getState, compare.baselineWorkflow);
     const txDispatch = ((action: unknown) => dispatch(withHistoryTransaction(action, requestId) as any)) as typeof dispatch;
+    let mutated = false;
     txDispatch(beginHistoryTransaction());
     try {
       await txDispatch(storeStateToUndoRedoHistory({ type: revertCompareNote.pending.type }));
@@ -886,22 +973,24 @@ export const revertCompareNote = createAsyncThunk(
 
       if (noteCompare.status === 'added') {
         txDispatch(deleteNote(noteId));
-        await txDispatch(recomputeCompareDiff());
-        return;
-      }
+        mutated = true;
+      } else {
+        const baselineNote = noteCompare.before;
+        if (!baselineNote) {
+          return;
+        }
 
-      const baselineNote = noteCompare.before;
-      if (!baselineNote) {
-        return;
+        if (noteCompare.status === 'removed') {
+          txDispatch(restoreCompareRemovedNote(noteId));
+        }
+        txDispatch(restoreNote({ id: noteId, note: clone(baselineNote) }));
+        mutated = true;
       }
-
-      if (noteCompare.status === 'removed') {
-        txDispatch(restoreCompareRemovedNote(noteId));
-      }
-      txDispatch(restoreNote({ id: noteId, note: clone(baselineNote) }));
-      await txDispatch(recomputeCompareDiff());
     } finally {
       txDispatch(endHistoryTransaction());
+    }
+    if (mutated && !isStale()) {
+      await dispatch(recomputeCompareDiff());
     }
   }
 );

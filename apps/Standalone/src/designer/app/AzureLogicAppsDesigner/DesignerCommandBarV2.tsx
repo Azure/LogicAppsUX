@@ -169,6 +169,8 @@ export const DesignerCommandBar = ({
   const isWorkflowEmpty = useIsWorkflowEmpty();
   const isInitialized = useNodesAndDynamicDataInitialized();
   const isGraphMetadataReady = useIsActiveGraphMetadataReady();
+  const hasActiveHistoryTransaction = useSelector((state: RootState) => (state.undoRedo?.activeHistoryTransactions ?? 0) > 0);
+  const canPersistGraph = isGraphMetadataReady && !hasActiveHistoryTransaction;
 
   const dispatch = useDispatch<AppDispatch>();
   const isCopilotReady = useNodesInitialized();
@@ -178,7 +180,7 @@ export const DesignerCommandBar = ({
       return;
     }
     const designerState = DesignerStore.getState();
-    if (!isActiveGraphMetadataReady(designerState)) {
+    if (!isActiveGraphMetadataReady(designerState) || (designerState.undoRedo?.activeHistoryTransactions ?? 0) > 0) {
       return;
     }
     try {
@@ -264,23 +266,13 @@ export const DesignerCommandBar = ({
   // Auto-save every 5 seconds if needed
   useThrottledEffect(
     () => {
-      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView || isCompareView || !isGraphMetadataReady) {
+      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView || isCompareView || !canPersistGraph) {
         return;
       }
       setNeedsSaved(false);
       saveWorkflowMutate(true);
     },
-    [
-      isDraftMode,
-      isSaving,
-      isMonitoringView,
-      isCompareView,
-      isGraphMetadataReady,
-      needsSaved,
-      saveWorkflowMutate,
-      isCodeView,
-      isDiscarding,
-    ],
+    [isDraftMode, isSaving, isMonitoringView, isCompareView, canPersistGraph, needsSaved, saveWorkflowMutate, isCodeView, isDiscarding],
     5000
   );
 
@@ -339,7 +331,7 @@ export const DesignerCommandBar = ({
     !designerIsDirty ||
     isMonitoringView ||
     isWorkflowEmpty ||
-    ((isDesignerView || isCompareView) && !isGraphMetadataReady);
+    ((isDesignerView || isCompareView) && !canPersistGraph);
 
   const isUndoDisabled = !useCanUndo();
   const isRedoDisabled = !useCanRedo();

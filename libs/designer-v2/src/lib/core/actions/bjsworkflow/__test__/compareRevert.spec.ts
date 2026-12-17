@@ -4735,5 +4735,185 @@ describe('compareRevert & Draft-only serialization', () => {
         restorePendingFoundryUpdates({});
       }
     });
+
+    it('reports active graph metadata as not ready while a non-structural revert history transaction is in flight (Round 12)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v1', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_A: { type: 'Compose', inputs: 'v2', runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+
+      let releaseManifest!: () => void;
+      const manifestDeferred = new Promise<void>((resolve) => {
+        releaseManifest = resolve;
+      });
+      const composeManifest = {
+        properties: {
+          iconUri: '',
+          brandColor: '#000000',
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: { type: 'any', title: 'Inputs' },
+            },
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          settings: { trackedProperties: {} },
+        },
+      };
+      getReactQueryClient().clear();
+      InitOperationManifestService({
+        isSupported: (type: string) => type.toLowerCase() === 'compose',
+        isBuiltInConnector: () => true,
+        getOperationInfo: vi.fn().mockResolvedValue({
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'compose-round12-deferred',
+        }),
+        getOperationManifest: vi.fn().mockImplementation(async () => {
+          await manifestDeferred;
+          return composeManifest;
+        }),
+        getOperation: vi.fn(),
+      } as any);
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Step_A',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'compose-round12-deferred',
+          type: 'Compose',
+        })
+      );
+
+      const revertPromise = store.dispatch(revertCompareNode({ nodeId: 'Step_A' }) as any);
+
+      try {
+        // Yield microtasks so beginHistoryTransaction + updateNodeFromCodeView start and pause on manifest fetch
+        await new Promise((r) => setTimeout(r, 10));
+        expect(store.getState().undoRedo.activeHistoryTransactions).toBeGreaterThan(0);
+        expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(false);
+      } finally {
+        releaseManifest();
+      }
+      await revertPromise;
+
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(0);
+      expect(isActiveGraphMetadataReady(store.getState() as any)).toBe(true);
+      expect((store.getState().workflow.operations.Step_A as any)?.inputs).toBe('v1');
+    });
+
+    it('refuses to reparent a moved action into a baseline container replaced with a non-container or incompatible container (Round 12)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Scope_A: {
+              type: 'Scope',
+              actions: {
+                Target: { type: 'Compose', inputs: 'prod-val', runAfter: {} },
+              },
+              runAfter: {},
+            },
+            Scope_B: {
+              type: 'Scope',
+              actions: {},
+              runAfter: { Scope_A: ['Succeeded'] },
+            },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draftWithComposeReplacement: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Scope_A: {
+              type: 'Compose',
+              inputs: 'replaced-with-leaf',
+              runAfter: {},
+            },
+            Scope_B: {
+              type: 'Scope',
+              actions: {
+                Target: { type: 'Compose', inputs: 'draft-val', runAfter: {} },
+              },
+              runAfter: { Scope_A: ['Succeeded'] },
+            },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const store = buildTestStore(draftWithComposeReplacement, prod, { withHistoryGuard: true });
+      expect(store.getState().compare.nodes.Target?.movedFromParent).toBe('Scope_A');
+      expect(store.getState().workflow.nodesMetadata.Target?.graphId).toBe('Scope_B');
+
+      // Reverting Target while Scope_A is a non-container Compose must be a safe no-op
+      await store.dispatch(revertCompareNode({ nodeId: 'Target' }) as any);
+
+      expect(store.getState().workflow.nodesMetadata.Target?.graphId).toBe('Scope_B');
+      expect(store.getState().undoRedo.past).toHaveLength(0);
+      const serialized = await serializeWorkflow(store.getState() as any, { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect((serialized.definition.actions as any)?.Scope_B?.actions?.Target).toBeDefined();
+      expect((serialized.definition.actions as any)?.Scope_A?.actions).toBeUndefined();
+
+      // Also verify reparentCompareNode defensively rejects targeting an OPERATION_NODE directly
+      store.dispatch(reparentCompareNode({ nodeId: 'Target', targetGraphId: 'Scope_A' }));
+      expect(store.getState().workflow.nodesMetadata.Target?.graphId).toBe('Scope_B');
+
+      // Also verify incompatible container type replacement (Scope -> Switch) is rejected
+      const draftWithSwitchReplacement: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Scope_A: {
+              type: 'Switch',
+              expression: '@triggerBody()',
+              cases: { Case_1: { case: '1', actions: {} } },
+              default: { actions: {} },
+              runAfter: {},
+            },
+            Scope_B: {
+              type: 'Scope',
+              actions: {
+                Target: { type: 'Compose', inputs: 'draft-val', runAfter: {} },
+              },
+              runAfter: { Scope_A: ['Succeeded'] },
+            },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const switchStore = buildTestStore(draftWithSwitchReplacement, prod, { withHistoryGuard: true });
+      await switchStore.dispatch(revertCompareNode({ nodeId: 'Target' }) as any);
+      expect(switchStore.getState().workflow.nodesMetadata.Target?.graphId).toBe('Scope_B');
+      expect(switchStore.getState().undoRedo.past).toHaveLength(0);
+    });
   });
 });

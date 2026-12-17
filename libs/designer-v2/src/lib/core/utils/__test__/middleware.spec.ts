@@ -4,6 +4,7 @@ import { undoableActionTypes } from '../../state/undoRedo/undoRedoTypes';
 import { saveStateToHistory } from '../../state/undoRedo/undoRedoSlice';
 import { setIsWorkflowDirty } from '../../state/workflow/workflowSlice';
 import { setIsWorkflowParametersDirty } from '../../state/workflowparameters/workflowparametersSlice';
+import { restorePendingFoundryUpdates, setPendingFoundryUpdate } from '../../actions/bjsworkflow/foundryUpdates';
 import * as undoRedoUtils from '../undoredo';
 import { default as CONSTANTS } from '../../../common/constants';
 
@@ -241,6 +242,50 @@ describe('middleware utils', () => {
         limit: CONSTANTS.DEFAULT_MAX_STATE_HISTORY_SIZE,
       })
     );
+  });
+
+  it('captures pre-mutation pendingFoundryUpdates in automatic history snapshots', () => {
+    try {
+      restorePendingFoundryUpdates({});
+      setPendingFoundryUpdate('Agent_1', {
+        projectEndpoint: 'https://foundry.example/proj',
+        agentId: 'agent-1',
+        updates: { model: 'gpt-4o' },
+      });
+
+      const compressedSlices = { workflow: new Uint8Array([9]) };
+      vi.spyOn(undoRedoUtils, 'shouldSkipSavingStateToHistory').mockReturnValue(false);
+      vi.spyOn(undoRedoUtils, 'getCompressedSlicesFromRootState').mockReturnValue(compressedSlices);
+      vi.spyOn(undoRedoUtils, 'getEditedPanelTab').mockReturnValue(undefined);
+      vi.spyOn(undoRedoUtils, 'getEditedPanelNode').mockReturnValue(undefined);
+
+      // Even if next(action) clears or mutates pending Foundry updates, the snapshot keeps the pre-action queue
+      next.mockImplementation(() => {
+        restorePendingFoundryUpdates({});
+      });
+
+      invoke({ type: undoableActionTypes[0] });
+
+      expect(store.dispatch).toHaveBeenCalledExactlyOnceWith(
+        saveStateToHistory({
+          stateHistoryItem: {
+            compressedSlices,
+            pendingFoundryUpdates: {
+              Agent_1: {
+                projectEndpoint: 'https://foundry.example/proj',
+                agentId: 'agent-1',
+                updates: { model: 'gpt-4o' },
+              },
+            },
+            editedPanelTab: undefined,
+            editedPanelNode: undefined,
+          },
+          limit: CONSTANTS.DEFAULT_MAX_STATE_HISTORY_SIZE,
+        })
+      );
+    } finally {
+      restorePendingFoundryUpdates({});
+    }
   });
 });
 

@@ -206,4 +206,24 @@ describe('Draft discard and autosave ordering', () => {
     mountCommandBar({ isCompareView: true, isDesignerView: false });
     expect(screen.getByText('Publish')).toBeEnabled();
   });
+
+  it('disables Publish and skips autosave while an undo/redo history transaction is active', async () => {
+    mocks.graphMetadataReady = true;
+    mocks.designerState = {
+      operations: { inputParameters: {} },
+      customCode: {},
+      compare: { isCompareView: true, nodes: {} },
+      undoRedo: { activeHistoryTransactions: 1 },
+    };
+
+    const compareMounted = mountCommandBar({ isCompareView: true, isDesignerView: false });
+    expect(screen.getByText('Publish')).toBeDisabled();
+    compareMounted.unmount();
+
+    const designerMounted = mountCommandBar({ isCompareView: false, isDesignerView: true });
+    expect(screen.getByText('Publish')).toBeDisabled();
+    await advance(10000);
+    expect(designerMounted.save).not.toHaveBeenCalled();
+    expect(mocks.serialize).not.toHaveBeenCalled();
+  });
 });

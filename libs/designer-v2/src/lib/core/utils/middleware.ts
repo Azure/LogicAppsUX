@@ -1,5 +1,6 @@
 import { default as CONSTANTS } from '../../common/constants';
 import { isExpressionConnectionMapping } from '../../common/models/workflow';
+import { getAllPendingFoundryUpdates } from '../actions/bjsworkflow/foundryUpdates';
 import { resetWorkflowState } from '../state/global';
 import { beginHistoryTransaction, endHistoryTransaction, saveStateToHistory } from '../state/undoRedo/undoRedoSlice';
 import { HISTORY_TRANSACTION_META, undoableActionTypes } from '../state/undoRedo/undoRedoTypes';
@@ -287,6 +288,8 @@ export const storeStateHistoryMiddleware: Middleware =
       return next(action);
     }
 
+    const pendingFoundryUpdates = getAllPendingFoundryUpdates();
+
     // Process the action first so UI updates immediately
     const result = next(action);
 
@@ -307,6 +310,7 @@ export const storeStateHistoryMiddleware: Middleware =
           stateHistoryItem: {
             compressedSlices,
             ...(compareRemovedMembership ? { compareRemovedMembership } : {}),
+            ...(Object.keys(pendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates } : {}),
             editedPanelTab,
             editedPanelNode,
           },
