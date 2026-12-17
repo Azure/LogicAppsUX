@@ -62,7 +62,7 @@ import type { FC } from 'react';
 import { useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch, useSelector } from 'react-redux';
-import { useActionMetadata } from '../../core/state/workflow/workflowSelectors';
+import { selectEffectiveNodesMetadata, useActionMetadata } from '../../core/state/workflow/workflowSelectors';
 import constants from '../../common/constants';
 import { AdvancedSettingsMessage } from './advancedSettingsMessage';
 import { updateParameterConditionalVisibilityAndRefreshOutputs } from '../../core/actions/bjsworkflow/initialize';
@@ -317,7 +317,7 @@ const Setting = ({
   const isAgent = normalizedType === constants.NODE.TYPE.AGENT;
 
   const operationInfo = useOperationInfo(nodeId);
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
 
   const updateHideErrorMessage = (index: number, b: boolean) => {
     setHideErrorMessage([...hideErrorMessage.slice(0, index), b, ...hideErrorMessage.slice(index + 1)]);

@@ -12,7 +12,6 @@ import reducer, {
 } from '../undoRedo/undoRedoSlice';
 import { useCanRedo, useCanUndo, useUndoRedoClickToggle } from '../undoRedo/undoRedoSelectors';
 import { initWorkflowSpec } from '../workflow/workflowSlice';
-import { clearCompareState, setCompareState } from '../compare/compareSlice';
 import { StateHistory, StateHistoryItem } from '../undoRedo/undoRedoTypes';
 import constants from '../../../common/constants';
 
@@ -156,47 +155,5 @@ describe('undo redo slice reducers', () => {
     canRedo.rerender();
     expect(canUndo.result.current).toBe(true);
     expect(canRedo.result.current).toBe(true);
-  });
-
-  it('clears history on Designer <-> Compare mode transitions and baseline changes, but preserves it on same-baseline Compare reloads', () => {
-    const baselineA = { definition: { triggers: {}, actions: {} } } as any;
-    const baselineB = { definition: { triggers: {}, actions: { Step: {} } } } as any;
-    const emptyComparePayload = {
-      isCompareView: true,
-      diff: {
-        nodes: {},
-        edges: {},
-        summary: { added: 0, modified: 0, removed: 0, unchanged: 0, edgeChanges: 0 },
-      },
-    };
-
-    // Designer -> Compare clears Designer history
-    let state: StateHistory = {
-      past: [mockCompressedState1],
-      future: [mockCompressedState2],
-      undoRedoClickToggle: 0,
-      isCompareHistory: false,
-    };
-    state = reducer(state, setCompareState({ ...emptyComparePayload, baselineWorkflow: baselineA }));
-    expect(state.past).toEqual([]);
-    expect(state.future).toEqual([]);
-    expect(state.isCompareHistory).toBe(true);
-
-    // Same-baseline reload inside Compare preserves Compare undo history
-    state = reducer(state, saveStateToHistory({ stateHistoryItem: mockCompressedState3, limit: 10 }));
-    state = reducer(state, setCompareState({ ...emptyComparePayload, baselineWorkflow: baselineA }));
-    expect(state.past).toEqual([mockCompressedState3]);
-
-    // Switching to a different baseline clears history
-    state = reducer(state, setCompareState({ ...emptyComparePayload, baselineWorkflow: baselineB }));
-    expect(state.past).toEqual([]);
-    expect(state.future).toEqual([]);
-
-    // Compare -> Designer clears Compare history
-    state = reducer(state, saveStateToHistory({ stateHistoryItem: mockCompressedState4, limit: 10 }));
-    state = reducer(state, clearCompareState());
-    expect(state.past).toEqual([]);
-    expect(state.future).toEqual([]);
-    expect(state.isCompareHistory).toBe(false);
   });
 });

@@ -1,0 +1,365 @@
+import { describe, expect, it } from 'vitest';
+import type { Workflow } from '../../../../common/models/workflow';
+import {
+  findNodeLocationInDefinition,
+  hasRunAfterPath,
+  isA2ATriggerOperation,
+  patchWorkflowRevertNode,
+  patchWorkflowRevertRunAfter,
+  resolveAcyclicRunAfter,
+} from '../revertPatch';
+
+const makeWorkflow = (
+  actions: Record<string, any>,
+  extra?: Partial<Workflow> & { triggers?: Record<string, any>; staticResults?: Record<string, any> }
+): Workflow => ({
+  definition: {
+    $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
+    contentVersion: '1.0.0.0',
+    triggers: extra?.triggers ?? { manual: { type: 'Request', kind: 'Http' } },
+    actions,
+    ...(extra?.staticResults ? { staticResults: extra.staticResults } : {}),
+  } as any,
+  connectionReferences: extra?.connectionReferences ?? {},
+  parameters: extra?.parameters ?? {},
+  notes: extra?.notes ?? {},
+  kind: extra?.kind ?? 'Stateful',
+});
+
+describe('revertPatch (pure JSON compare revert)', () => {
+  it('reverts an added action by deleting it and rewiring downstream dependents without cycles', () => {
+    const baseline = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      C: { type: 'Compose', inputs: 'c', runAfter: { A: ['Succeeded'] } },
+    });
+    const draft = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      Added_B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { Added_B: ['Succeeded'] } },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Added_B');
+    expect(result.changed).toBe(true);
+    expect(result.deletedAddedNode).toBe(true);
+    expect(result.workflow.definition.actions?.Added_B).toBeUndefined();
+    expect(result.workflow.definition.actions?.C.runAfter).toEqual({ A: ['Succeeded'] });
+    // Original draft input is not mutated
+    expect(draft.definition.actions?.Added_B).toBeDefined();
+  });
+
+  it('supports draftNodeIdOverride when reverting a renamed added action', () => {
+    const baseline = makeWorkflow({ A: { type: 'Compose', inputs: 'a', runAfter: {} } });
+    const draft = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      Renamed_Added: { type: 'Compose', inputs: 'x', runAfter: { A: ['Succeeded'] } },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Added_Orig', 'Renamed_Added');
+    expect(result.changed).toBe(true);
+    expect(result.deletedAddedNode).toBe(true);
+    expect(result.workflow.definition.actions?.Renamed_Added).toBeUndefined();
+  });
+
+  it('reverts an added MCP client tool under an Agent', () => {
+    const baseline = makeWorkflow({
+      Agent_1: {
+        type: 'Agent',
+        tools: {
+          Tool_Base: { type: 'McpClientTool', description: 'base' },
+        },
+        runAfter: {},
+      },
+    });
+    const draft = makeWorkflow({
+      Agent_1: {
+        type: 'Agent',
+        tools: {
+          Tool_Base: { type: 'McpClientTool', description: 'base' },
+          Tool_Added: { type: 'McpClientTool', description: 'added' },
+        },
+        runAfter: {},
+      },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Tool_Added');
+    expect(result.changed).toBe(true);
+    expect(result.deletedAddedNode).toBe(true);
+    expect((result.workflow.definition.actions?.Agent_1 as any).tools.Tool_Added).toBeUndefined();
+    expect((result.workflow.definition.actions?.Agent_1 as any).tools.Tool_Base).toBeDefined();
+  });
+
+  it('reverts a modified action and restores its baseline connection reference and static result', () => {
+    const baseline = makeWorkflow(
+      {
+        Conn_Action: {
+          type: 'ApiConnection',
+          inputs: { host: { connection: { referenceName: 'sql_ref' } }, body: 'before' },
+          runtimeConfiguration: { staticResult: { name: 'Conn_Action0', staticResultOptions: 'Enabled' } },
+          runAfter: {},
+        },
+      },
+      {
+        connectionReferences: {
+          sql_ref: { api: { id: '/apis/sql' }, connection: { id: '/conns/sql' } } as any,
+        },
+        staticResults: {
+          Conn_Action0: { status: 'Succeeded', outputs: { ok: true } },
+        },
+      }
+    );
+    const draft = makeWorkflow({
+      Conn_Action: {
+        type: 'Compose',
+        inputs: 'after',
+        runAfter: {},
+      },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Conn_Action');
+    expect(result.changed).toBe(true);
+    expect(result.workflow.definition.actions?.Conn_Action).toEqual(baseline.definition.actions?.Conn_Action);
+    expect(result.workflow.connectionReferences?.sql_ref).toEqual(baseline.connectionReferences?.sql_ref);
+    expect((result.workflow.definition as any).staticResults?.Conn_Action0).toEqual({
+      status: 'Succeeded',
+      outputs: { ok: true },
+    });
+  });
+
+  it('preserves live draft child actions when reverting a modified same-type scope', () => {
+    const baseline = makeWorkflow({
+      Check_Flag: {
+        type: 'If',
+        expression: { equals: [1, 1] },
+        actions: { Base_True: { type: 'Compose', inputs: 'base', runAfter: {} } },
+        else: { actions: { Base_False: { type: 'Compose', inputs: 'f', runAfter: {} } } },
+        runAfter: {},
+      },
+    });
+    const draft = makeWorkflow({
+      Check_Flag: {
+        type: 'If',
+        expression: { equals: [1, 2] },
+        actions: { Draft_True: { type: 'Compose', inputs: 'live-edit', runAfter: {} } },
+        else: { actions: {} },
+        runAfter: {},
+      },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Check_Flag');
+    expect(result.changed).toBe(true);
+    const revertedIf = result.workflow.definition.actions?.Check_Flag as any;
+    expect(revertedIf.expression).toEqual({ equals: [1, 1] });
+    // Live draft children preserved!
+    expect(revertedIf.actions).toEqual({ Draft_True: { type: 'Compose', inputs: 'live-edit', runAfter: {} } });
+    expect(revertedIf.else).toEqual({ actions: {} });
+  });
+
+  it('replaces the entire operation when a modified node changed structural type (Scope <-> Compose)', () => {
+    const baseline = makeWorkflow({
+      Node_1: {
+        type: 'Scope',
+        actions: { Child_1: { type: 'Compose', inputs: 'child', runAfter: {} } },
+        runAfter: {},
+      },
+    });
+    const draft = makeWorkflow({
+      Node_1: { type: 'Compose', inputs: 'flattened', runAfter: {} },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Node_1');
+    expect(result.changed).toBe(true);
+    expect(result.workflow.definition.actions?.Node_1).toEqual(baseline.definition.actions?.Node_1);
+  });
+
+  it('reverts a moved action back to its baseline container and rewires both containers', () => {
+    const baseline = makeWorkflow({
+      Scope_A: {
+        type: 'Scope',
+        actions: {
+          Moved_Step: { type: 'Compose', inputs: 'orig', runAfter: {} },
+          After_Moved: { type: 'Compose', inputs: 'after', runAfter: { Moved_Step: ['Succeeded'] } },
+        },
+        runAfter: {},
+      },
+      Root_Tail: { type: 'Compose', inputs: 'tail', runAfter: { Scope_A: ['Succeeded'] } },
+    });
+    const draft = makeWorkflow({
+      Scope_A: {
+        type: 'Scope',
+        actions: {
+          After_Moved: { type: 'Compose', inputs: 'after', runAfter: {} },
+        },
+        runAfter: {},
+      },
+      Moved_Step: { type: 'Compose', inputs: 'moved', runAfter: { Scope_A: ['Succeeded'] } },
+      Root_Tail: { type: 'Compose', inputs: 'tail', runAfter: { Moved_Step: ['Succeeded'] } },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Moved_Step');
+    expect(result.changed).toBe(true);
+    expect(result.workflow.definition.actions?.Moved_Step).toBeUndefined();
+    expect(result.workflow.definition.actions?.Root_Tail.runAfter).toEqual({ Scope_A: ['Succeeded'] });
+    const scopeActions = (result.workflow.definition.actions?.Scope_A as any).actions;
+    expect(scopeActions.Moved_Step).toEqual({ type: 'Compose', inputs: 'orig', runAfter: {} });
+    expect(scopeActions.After_Moved.runAfter).toEqual({ Moved_Step: ['Succeeded'] });
+  });
+
+  it('restores a removed middle action, walks up missing predecessors, and rewires baseline successors', () => {
+    const baseline = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Succeeded'] } },
+      D: { type: 'Compose', inputs: 'd', runAfter: { C: ['Succeeded'] } },
+    });
+    // Both B and C were removed in draft, so D now runs directly after A.
+    const draft = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      D: { type: 'Compose', inputs: 'd', runAfter: { A: ['Succeeded'] } },
+    });
+
+    // Restoring C should inherit nearest surviving ancestor A and rewire D -> C (dropping transitive A -> D)
+    const result = patchWorkflowRevertNode(draft, baseline, 'C');
+    expect(result.changed).toBe(true);
+    expect(result.restoredNode).toBe(true);
+    expect(result.workflow.definition.actions?.C.runAfter).toEqual({ A: ['Succeeded'] });
+    expect(result.workflow.definition.actions?.D.runAfter).toEqual({ C: ['Succeeded'] });
+  });
+
+  it('revives missing ancestor container shells when restoring a removed nested child action', () => {
+    const baseline = makeWorkflow({
+      Removed_Switch: {
+        type: 'Switch',
+        expression: '@triggerBody()',
+        cases: {
+          Case_1: {
+            case: 'one',
+            actions: {
+              Nested_Child: { type: 'Compose', inputs: 'nested', runAfter: {} },
+              Sibling_Child: { type: 'Compose', inputs: 'other', runAfter: { Nested_Child: ['Succeeded'] } },
+            },
+          },
+        },
+        runAfter: {},
+      },
+    });
+    const draft = makeWorkflow({});
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Nested_Child');
+    expect(result.changed).toBe(true);
+    expect(result.restoredNode).toBe(true);
+    const revivedSwitch = result.workflow.definition.actions?.Removed_Switch as any;
+    expect(revivedSwitch).toBeDefined();
+    expect(revivedSwitch.cases.Case_1.case).toBe('one');
+    expect(revivedSwitch.cases.Case_1.actions.Nested_Child).toEqual({ type: 'Compose', inputs: 'nested', runAfter: {} });
+    // Sibling child inside the revived shell was NOT automatically restored
+    expect(revivedSwitch.cases.Case_1.actions.Sibling_Child).toBeUndefined();
+  });
+
+  it('returns changed: false when restoring a removed child whose ancestor container changed structural type', () => {
+    const baseline = makeWorkflow({
+      Parent_1: {
+        type: 'Scope',
+        actions: { Child_1: { type: 'Compose', inputs: 'c', runAfter: {} } },
+        runAfter: {},
+      },
+    });
+    const draft = makeWorkflow({
+      Parent_1: { type: 'Compose', inputs: 'not-a-scope', runAfter: {} },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Child_1');
+    expect(result.changed).toBe(false);
+  });
+
+  it('reverts a removed or modified trigger and synchronizes A2A workflow kind', () => {
+    const baseline = makeWorkflow(
+      {},
+      {
+        kind: 'Agent',
+        triggers: { A2A_Trigger: { type: 'Request', kind: 'Agent' } },
+      }
+    );
+    const draft = makeWorkflow(
+      {},
+      {
+        kind: 'Stateful',
+        triggers: { Http_Trigger: { type: 'Request', kind: 'Http' } },
+      }
+    );
+
+    expect(isA2ATriggerOperation(baseline.definition.triggers?.A2A_Trigger)).toBe(true);
+    const restored = patchWorkflowRevertNode(draft, baseline, 'A2A_Trigger');
+    expect(restored.changed).toBe(true);
+    expect(restored.restoredNode).toBe(true);
+    expect(Object.keys(restored.workflow.definition.triggers ?? {})).toEqual(['A2A_Trigger']);
+    expect(restored.workflow.kind).toBe('Agent');
+
+    // Reverting back from Agent to Stateful trigger
+    const revertedBack = patchWorkflowRevertNode(restored.workflow, draft, 'Http_Trigger');
+    expect(revertedBack.changed).toBe(true);
+    expect(Object.keys(revertedBack.workflow.definition.triggers ?? {})).toEqual(['Http_Trigger']);
+    expect(revertedBack.workflow.kind).toBe('Stateful');
+  });
+
+  it('reverts only runAfter via patchWorkflowRevertRunAfter while preventing cycles', () => {
+    const baseline = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+    });
+    // In draft, A was inverted to run after B, and B's inputs were modified.
+    const draft = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: { B: ['Succeeded'] } },
+      B: { type: 'Compose', inputs: 'b-edited', runAfter: {} },
+    });
+
+    // Reverting B's runAfter cannot add B -> A because A already depends on B (would cycle!)
+    const cyclicGuard = patchWorkflowRevertRunAfter(draft, baseline, 'B');
+    expect(cyclicGuard.changed).toBe(true);
+    expect(cyclicGuard.workflow.definition.actions?.B.runAfter).toEqual({});
+    expect(cyclicGuard.workflow.definition.actions?.B.inputs).toBe('b-edited');
+    expect(hasRunAfterPath(draft.definition.actions as any, 'A', 'B')).toBe(true);
+
+    // Non-cyclic case: A has no runAfter, B changed status from Succeeded to Failed -> restores Succeeded
+    const nonCyclicDraft = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b-edited', runAfter: { A: ['Failed'] } },
+    });
+    const restored = patchWorkflowRevertRunAfter(nonCyclicDraft, baseline, 'B');
+    expect(restored.changed).toBe(true);
+    expect(restored.workflow.definition.actions?.B.runAfter).toEqual({ A: ['Succeeded'] });
+    expect(restored.workflow.definition.actions?.B.inputs).toBe('b-edited');
+  });
+
+  it('locates actions across else, default, and agent tool containers via findNodeLocationInDefinition', () => {
+    const wf = makeWorkflow({
+      If_1: {
+        type: 'If',
+        actions: {},
+        else: { actions: { In_Else: { type: 'Compose', inputs: 1, runAfter: {} } } },
+        runAfter: {},
+      },
+      Switch_1: {
+        type: 'Switch',
+        cases: {},
+        default: { actions: { In_Default: { type: 'Compose', inputs: 2, runAfter: {} } } },
+        runAfter: {},
+      },
+      Agent_1: {
+        type: 'Agent',
+        tools: {
+          Custom_Tool: {
+            actions: { In_Tool: { type: 'Compose', inputs: 3, runAfter: {} } },
+          },
+        },
+        runAfter: {},
+      },
+    });
+
+    expect(findNodeLocationInDefinition(wf.definition, 'In_Else')?.segments).toEqual([{ kind: 'else', parentId: 'If_1' }]);
+    expect(findNodeLocationInDefinition(wf.definition, 'In_Default')?.segments).toEqual([{ kind: 'default', parentId: 'Switch_1' }]);
+    expect(findNodeLocationInDefinition(wf.definition, 'In_Tool')?.segments).toEqual([
+      { kind: 'toolActions', parentId: 'Agent_1', toolKey: 'Custom_Tool' },
+    ]);
+    expect(resolveAcyclicRunAfter('X', undefined, undefined, {})).toEqual({});
+  });
+});

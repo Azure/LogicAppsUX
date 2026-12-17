@@ -2,14 +2,7 @@ import type { RelationshipIds } from '../state/panel/panelTypes';
 import type { NodesMetadata, Operations, WorkflowState } from '../state/workflow/workflowInterfaces';
 import { isA2AWorkflow } from '../state/workflow/helper';
 import type { WorkflowNode } from './models/workflowNode';
-import {
-  addNewEdge,
-  reassignEdgeSources,
-  reassignEdgeTargets,
-  removeEdge,
-  applyIsRootNode,
-  insertNodeByDraftDependencies,
-} from './restructuringHelpers';
+import { addNewEdge, reassignEdgeSources, reassignEdgeTargets, removeEdge, applyIsRootNode } from './restructuringHelpers';
 import { containsIdTag, getRecordEntry } from '@microsoft/logic-apps-shared';
 
 export interface PasteScopeNodePayload {
@@ -19,7 +12,6 @@ export interface PasteScopeNodePayload {
   nodesMetadata: NodesMetadata;
   allActions: string[];
   isParallelBranch?: boolean;
-  compareRemovedNodeIds?: string[];
 }
 
 export const pasteScopeInWorkflow = (
@@ -30,8 +22,7 @@ export const pasteScopeInWorkflow = (
   nodesMetadata: NodesMetadata,
   allActions: string[],
   state: WorkflowState,
-  isParallelBranch?: boolean,
-  compareRemovedNodeIds?: string[]
+  isParallelBranch?: boolean
 ) => {
   const nodeId = scopeNode.id;
 
@@ -78,19 +69,7 @@ export const pasteScopeInWorkflow = (
 
   // clear the existing runAfter
   (getRecordEntry(state.operations, nodeId) as any).runAfter = {};
-  const removedSet = compareRemovedNodeIds !== undefined ? new Set(compareRemovedNodeIds) : undefined;
-  if (removedSet) {
-    insertNodeByDraftDependencies(
-      state,
-      workflowGraph,
-      state.nodesMetadata,
-      nodeId,
-      relationshipIds,
-      shouldAddRunAfters,
-      removedSet,
-      isParallelBranch
-    );
-  } else if (isParallelBranch && parentId) {
+  if (isParallelBranch && parentId) {
     addNewEdge(state, parentId, nodeId, workflowGraph, shouldAddRunAfters);
   }
   // 1 parent, 1 child
@@ -117,5 +96,5 @@ export const pasteScopeInWorkflow = (
   if (isNewRoot && (getRecordEntry(state.operations, nodeId) as any)) {
     delete (getRecordEntry(state.operations, nodeId) as any)?.runAfter;
   }
-  applyIsRootNode(state, workflowGraph, removedSet ? state.nodesMetadata : nodesMetadata, removedSet);
+  applyIsRootNode(state, workflowGraph, nodesMetadata);
 };

@@ -70,8 +70,6 @@ import { openKindChangeDialog } from '../../state/modal/modalSlice';
 import constants from '../../../common/constants';
 import { addOperationRunAfter, removeOperationRunAfter } from './runafter';
 import { AgentUtils } from '../../../common/utilities/Utils';
-import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
-import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
 
 type AddOperationPayload = {
   operation: DiscoveryOperation<DiscoveryResultTypes> | undefined;
@@ -100,17 +98,6 @@ export const addOperation = createAsyncThunk('addOperation', async (payload: Add
   } = payload;
   if (!operation) {
     throw new Error('Operation does not exist'); // Just an optional catch, should never happen
-  }
-
-  const initialState = getState() as RootState;
-  const { relationshipIds } = payload;
-  if (
-    (initialState.designerOptions && isWorkflowEditLocked(initialState.designerOptions)) ||
-    isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, relationshipIds?.graphId) ||
-    isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, relationshipIds?.parentId) ||
-    isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, relationshipIds?.childId)
-  ) {
-    return;
   }
 
   batch(() => {
@@ -153,13 +140,9 @@ export const addOperation = createAsyncThunk('addOperation', async (payload: Add
       }
     }
 
-    const currentRootState = getState() as RootState;
-    const isAddingAgentTool = currentRootState.panel.discoveryContent.isAddingAgentTool;
+    const isAddingAgentTool = (getState() as RootState).panel.discoveryContent.isAddingAgentTool;
     const nodeId = getNonDuplicateNodeId(workflowState.nodesMetadata, actionId, workflowState.idReplacements);
-    const compareRemovedNodeIds = currentRootState.compare?.isCompareView
-      ? Array.from(getRemovedCompareNodeIds(currentRootState.compare))
-      : undefined;
-    const newPayload = { ...payload, nodeId, compareRemovedNodeIds };
+    const newPayload = { ...payload, nodeId };
     const newToolGraphId = (getState() as RootState).panel.discoveryContent.relationshipIds.graphId;
     const agentToolMetadata = (getState() as RootState).panel.discoveryContent.agentToolMetadata;
     const newToolId = (getState() as RootState).panel.discoveryContent.relationshipIds.subgraphId;

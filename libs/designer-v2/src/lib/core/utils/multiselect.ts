@@ -1,8 +1,7 @@
 import type { WorkflowNode } from '../parsers/models/workflowNode';
-import { getDraftActionChildren, getDraftActionParents } from '../parsers/restructuringHelpers';
 import type { WorkflowState } from '../state/workflow/workflowInterfaces';
 import { getWorkflowNodeFromGraphState } from '../state/workflow/workflowGraphTraversal';
-import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare, type CompareFilterState } from './compare/compareFilters';
+import { isNodeOrAncestorRemovedInCompare, type CompareFilterState } from './compare/compareFilters';
 import { getImmediateSourceNodeIds } from './graph';
 import { getRecordEntry } from '@microsoft/logic-apps-shared';
 
@@ -74,11 +73,8 @@ export const getOrderedSelectedChain = (state: WorkflowState, nodeIds: string[],
     return undefined;
   }
 
-  const removedIds = isCompare ? getRemovedCompareNodeIds(compare) : undefined;
-  const getChildren = (id: string): string[] =>
-    removedIds ? getDraftActionChildren(state, graph, id, removedIds) : getChildEdgeTargets(graph, id);
-  const getParents = (id: string): string[] =>
-    removedIds ? getDraftActionParents(state, graph, id, removedIds) : getImmediateSourceNodeIds(graph, id);
+  const getChildren = (id: string): string[] => getChildEdgeTargets(graph, id);
+  const getParents = (id: string): string[] => getImmediateSourceNodeIds(graph, id);
 
   const selected = new Set(nodeIds);
 

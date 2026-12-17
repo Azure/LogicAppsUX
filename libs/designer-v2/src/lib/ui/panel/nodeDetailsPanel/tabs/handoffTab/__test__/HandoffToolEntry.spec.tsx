@@ -28,6 +28,7 @@ vi.mock('react-redux', () => ({
 }));
 
 vi.mock('../../../../../../core/state/workflow/workflowSelectors', () => ({
+  selectEffectiveWorkflowGraph: (state: any) => state.workflow?.graph,
   useHandoffActionsForAgent: () => [
     { id: 'action_1', toolId: 'tool_1', targetId: 'agent_2', toolDescription: 'Initial handoff description' },
   ],

@@ -20,7 +20,7 @@ import { SettingSectionName } from '../../core/state/setting/settingInterface';
 import { useExpandedSections } from '../../core/state/setting/settingSelector';
 import { setExpandedSections } from '../../core/state/setting/settingSlice';
 import { updateTokenSecureStatus } from '../../core/state/tokens/tokensSlice';
-import { useRootTriggerId } from '../../core/state/workflow/workflowSelectors';
+import { selectEffectiveNodesMetadata, useRootTriggerId } from '../../core/state/workflow/workflowSelectors';
 import type { AppDispatch, RootState } from '../../core/store';
 import { cloneCompareValue, getChangedSettingSections, SETTING_SECTION_KEYS } from '../../core/utils/compare';
 import { isTriggerNode } from '../../core/utils/graph';
@@ -186,7 +186,10 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
 
   const { nodeSettings, nodeSettingValidationErrors } = useSelector((state: RootState) => {
     return {
-      nodeSettings: getRecordEntry(state.operations.settings, selectedNode) ?? {},
+      nodeSettings:
+        getRecordEntry(state.operations.settings, selectedNode) ??
+        (state.compare?.isCompareView ? getRecordEntry(state.compare.beforeSettings, selectedNode) : undefined) ??
+        {},
       nodeSettingValidationErrors: getRecordEntry(state.settings.validationErrors, selectedNode) ?? [],
     };
   });
@@ -508,7 +511,7 @@ export function GeneralSettings({
   dispatch,
   updateSettings,
 }: SettingSectionProps): JSX.Element | null {
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
   const maximumWaitingRunsMetadata = useHostOptions().maxWaitingRuns;
   const operationInfo = useOperationInfo(nodeId) ?? ({} as any);
   const nodeInputs = useRawInputParameters(nodeId) ?? ({} as any);

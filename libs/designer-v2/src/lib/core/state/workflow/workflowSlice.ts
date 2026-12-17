@@ -9,22 +9,13 @@ import {
 } from '../../parsers/addNodeToWorkflow';
 import type { DeleteNodePayload } from '../../parsers/deleteNodeFromWorkflow';
 import { deleteWorkflowNode, deleteNodeFromWorkflow, deleteMcpServerNodeFromWorkflow } from '../../parsers/deleteNodeFromWorkflow';
-import type { WorkflowEdge, WorkflowNode } from '../../parsers/models/workflowNode';
+import type { WorkflowNode } from '../../parsers/models/workflowNode';
 import { isWorkflowNode } from '../../parsers/models/workflowNode';
 import type { MoveNodePayload } from '../../parsers/moveNodeInWorkflow';
 import { moveNodeInWorkflow } from '../../parsers/moveNodeInWorkflow';
 import { pasteScopeInWorkflow } from '../../parsers/pasteScopeInWorkflow';
 import type { PasteScopeNodePayload } from '../../parsers/pasteScopeInWorkflow';
-import {
-  addNewEdge,
-  removeEdge,
-  reassignEdgeSources,
-  reassignEdgeTargets,
-  applyIsRootNode,
-  getDraftActionParents,
-  getDraftRootChildrenOfTrigger,
-  rewireDeletedNodeByDraftDependencies,
-} from '../../parsers/restructuringHelpers';
+import { addNewEdge, removeEdge, reassignEdgeSources, reassignEdgeTargets, applyIsRootNode } from '../../parsers/restructuringHelpers';
 import {
   createWorkflowEdge,
   createWorkflowNode,
@@ -55,7 +46,6 @@ import { getParentsUncollapseFromGraphState, getSelectedAgentRepetitionIdentity,
 import {
   LogEntryLevel,
   LoggerService,
-  clone,
   equals,
   getRecordEntry,
   isBuiltInAgentTool,
@@ -149,7 +139,6 @@ export interface AddImplicitForeachPayload {
   nodeId: string;
   foreachNodeId: string;
   operation: any;
-  compareRemovedNodeIds?: string[];
 }
 
 export interface WrapNodesInScopePayload {
@@ -157,8 +146,6 @@ export interface WrapNodesInScopePayload {
   nodeIds: string[];
   graphId: string;
   operation: any;
-  /** Removed compare node IDs when wrapping inside editable Compare mode. */
-  compareRemovedNodeIds?: string[];
 }
 
 /**
@@ -298,190 +285,17 @@ export const workflowSlice = createSlice({
     },
     replaceOperationDefinition: (
       state: WorkflowState,
-      action: PayloadAction<{
-        nodeId: string;
-        operationDefinition: LogicAppsV2.OperationDefinition;
-        syncActionMetadata?: boolean;
-      }>
+      action: PayloadAction<{ nodeId: string; operationDefinition: LogicAppsV2.OperationDefinition }>
     ) => {
-      const { nodeId, operationDefinition, syncActionMetadata } = action.payload;
+      const { nodeId, operationDefinition } = action.payload;
       const existingOperation = getRecordEntry(state.operations, nodeId);
       if (!existingOperation) {
         return;
       }
       const oldRunAfter = (existingOperation as LogicAppsV2.ActionDefinition).runAfter ?? undefined;
       state.operations[nodeId] = operationDefinition;
-      if (syncActionMetadata) {
-        const nodeMetadata = getRecordEntry(state.nodesMetadata, nodeId);
-        if (nodeMetadata) {
-          if (operationDefinition.metadata !== undefined) {
-            nodeMetadata.actionMetadata = clone(operationDefinition.metadata);
-          } else {
-            delete nodeMetadata.actionMetadata;
-          }
-        }
-      }
       const newRunAfter = (operationDefinition as LogicAppsV2.ActionDefinition).runAfter ?? undefined;
       reconcileRunAfterEdges(state, nodeId, oldRunAfter, newRunAfter);
-    },
-    /**
-     * Reconciles each container's display edges against the merged Compare graph without replacing
-     * node objects, dimensions, collapse state, or incrementing `changeCount`/`isDirty`.
-     */
-    syncCompareDisplayEdges: (state: WorkflowState, action: PayloadAction<Record<string, WorkflowEdge[]>>) => {
-      if (!state.graph) {
-        return;
-      }
-      const edgesByContainer = action.payload;
-      const stack: WorkflowNode[] = [state.graph];
-      while (stack.length > 0) {
-        const container = stack.pop() as WorkflowNode;
-        const incoming = edgesByContainer[container.id];
-        if (incoming) {
-          const children = container.children ?? [];
-          const childIds = new Set(children.map((child) => child.id));
-          const placeholderIds = new Set(
-            children.filter((child) => child.type === WORKFLOW_NODE_TYPES.PLACEHOLDER_NODE).map((child) => child.id)
-          );
-          const filtered = incoming.filter((edge) => childIds.has(edge.source) && childIds.has(edge.target));
-          const existing = container.edges ?? [];
-          for (const edge of existing) {
-            if (
-              (placeholderIds.has(edge.source) || placeholderIds.has(edge.target)) &&
-              childIds.has(edge.source) &&
-              childIds.has(edge.target) &&
-              !filtered.some((candidate) => candidate.source === edge.source && candidate.target === edge.target)
-            ) {
-              filtered.push(edge);
-            }
-          }
-          const isSame =
-            existing.length === filtered.length &&
-            existing.every(
-              (edge, index) =>
-                edge.source === filtered[index].source && edge.target === filtered[index].target && edge.type === filtered[index].type
-            );
-          if (!isSame) {
-            container.edges = filtered;
-          }
-        }
-        for (const child of container.children ?? []) {
-          if (child.children && child.children.length > 0) {
-            stack.push(child);
-          }
-        }
-      }
-    },
-    /**
-     * Reparents a node from its current container back to `targetGraphId` during Compare revert,
-     * cleanly detaching and rewiring outgoing edges/runAfters in the old container (including
-     * multi-parent/multi-child nodes) and attaching an initial header/trigger edge in the target.
-     */
-    reparentCompareNode: (
-      state: WorkflowState,
-      action: PayloadAction<{ nodeId: string; targetGraphId: string; compareRemovedNodeIds?: string[] }>
-    ) => {
-      if (!state.graph) {
-        return;
-      }
-      const { nodeId, targetGraphId, compareRemovedNodeIds } = action.payload;
-      const nodeMeta = getRecordEntry(state.nodesMetadata, nodeId);
-      const oldGraphId = nodeMeta?.graphId;
-      if (!oldGraphId || oldGraphId === targetGraphId) {
-        return;
-      }
-      const oldGraph = getWorkflowNodeFromGraphState(state, oldGraphId);
-      const newGraph = getWorkflowNodeFromGraphState(state, targetGraphId);
-      const currentNode = oldGraph?.children?.find((child) => child.id === nodeId);
-      if (
-        !oldGraph ||
-        !newGraph ||
-        !currentNode ||
-        (newGraph.type !== WORKFLOW_NODE_TYPES.GRAPH_NODE && newGraph.type !== WORKFLOW_NODE_TYPES.SUBGRAPH_NODE)
-      ) {
-        return;
-      }
-
-      const removedSet = compareRemovedNodeIds !== undefined ? new Set(compareRemovedNodeIds) : undefined;
-      if (removedSet) {
-        rewireDeletedNodeByDraftDependencies(state, oldGraph, state.nodesMetadata, nodeId, removedSet);
-      } else {
-        const isFlowEdge = (edge: WorkflowEdge) =>
-          edge.type === WORKFLOW_EDGE_TYPES.BUTTON_EDGE || edge.type === WORKFLOW_EDGE_TYPES.HEADING_EDGE;
-        const incomingEdges = (oldGraph.edges ?? []).filter((edge) => edge.target === nodeId && isFlowEdge(edge));
-        const outgoingEdges = (oldGraph.edges ?? []).filter((edge) => edge.source === nodeId && isFlowEdge(edge));
-        oldGraph.edges = (oldGraph.edges ?? []).filter((edge) => edge.source !== nodeId && edge.target !== nodeId);
-
-        const allowRunAfterTrigger = isA2AWorkflow(state);
-        for (const outEdge of outgoingEdges) {
-          const childId = outEdge.target;
-          const childOp = getRecordEntry(state.operations, childId) as LogicAppsV2.ActionDefinition | undefined;
-          const previousStatuses = childOp?.runAfter?.[nodeId];
-          if (childOp?.runAfter) {
-            delete childOp.runAfter[nodeId];
-          }
-          for (const inEdge of incomingEdges) {
-            const parentId = inEdge.source;
-            if (!oldGraph.edges.some((edge) => edge.source === parentId && edge.target === childId)) {
-              oldGraph.edges.push(createWorkflowEdge(parentId, childId, inEdge.type));
-            }
-            const isHeaderParent = containsIdTag(parentId);
-            const isTriggerParent = Boolean(getRecordEntry(state.nodesMetadata, parentId)?.isTrigger);
-            if (childOp && !isHeaderParent && (allowRunAfterTrigger || !isTriggerParent)) {
-              if (!childOp.runAfter) {
-                childOp.runAfter = {};
-              }
-              if (!childOp.runAfter[parentId]) {
-                childOp.runAfter[parentId] = previousStatuses ? [...previousStatuses] : [RUN_AFTER_STATUS.SUCCEEDED];
-              }
-            }
-          }
-        }
-      }
-
-      oldGraph.children = (oldGraph.children ?? []).filter((child) => child.id !== nodeId);
-      if (state.nodesMetadata[oldGraph.id]) {
-        state.nodesMetadata[oldGraph.id].actionCount = Math.max(0, (state.nodesMetadata[oldGraph.id].actionCount ?? 1) - 1);
-      }
-      applyIsRootNode(state, oldGraph, state.nodesMetadata, removedSet);
-
-      newGraph.children = [...(newGraph.children ?? []), currentNode];
-      const newParentNodeId = targetGraphId !== 'root' ? targetGraphId : undefined;
-      state.nodesMetadata[nodeId] = {
-        ...nodeMeta,
-        graphId: targetGraphId,
-        parentNodeId: newParentNodeId,
-      };
-      delete state.nodesMetadata[nodeId].isRoot;
-
-      const movedOp = getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition | undefined;
-      if (movedOp && !nodeMeta?.isTrigger) {
-        movedOp.runAfter = {};
-      }
-
-      if (!newGraph.edges) {
-        newGraph.edges = [];
-      }
-      if (equals(targetGraphId, 'root')) {
-        const triggerNodeId = Object.entries(state.nodesMetadata).find(
-          ([id, meta]) => (meta?.isTrigger ?? false) && !(removedSet?.has(id) ?? false)
-        )?.[0];
-        if (triggerNodeId && triggerNodeId !== nodeId) {
-          newGraph.edges.push(createWorkflowEdge(triggerNodeId, nodeId));
-        }
-      } else {
-        const headerNode = newGraph.children.find(
-          (child) => child.type === WORKFLOW_NODE_TYPES.SCOPE_CARD_NODE || child.type === WORKFLOW_NODE_TYPES.SUBGRAPH_CARD_NODE
-        );
-        if (headerNode) {
-          newGraph.edges.push(createWorkflowEdge(headerNode.id, nodeId, WORKFLOW_EDGE_TYPES.HEADING_EDGE));
-        }
-      }
-
-      if (state.nodesMetadata[newGraph.id]) {
-        state.nodesMetadata[newGraph.id].actionCount = (state.nodesMetadata[newGraph.id].actionCount ?? 0) + 1;
-      }
-      applyIsRootNode(state, newGraph, state.nodesMetadata, removedSet);
     },
     addNode: (state: WorkflowState, action: PayloadAction<AddNodePayload>) => {
       if (!state.graph) {
@@ -519,17 +333,14 @@ export const workflowSlice = createSlice({
       });
     },
     addImplicitForeachNode: (state: WorkflowState, action: PayloadAction<AddImplicitForeachPayload>) => {
-      const { nodeId, foreachNodeId, operation, compareRemovedNodeIds } = action.payload;
+      const { nodeId, foreachNodeId, operation } = action.payload;
       const currentNodeToBeReplaced = getWorkflowNodeFromGraphState(state, nodeId) as WorkflowNode;
       const graphId = getRecordEntry(state.nodesMetadata, nodeId)?.graphId ?? '';
       const currentGraph = (graphId === 'root' ? state.graph : getWorkflowNodeFromGraphState(state, graphId)) as WorkflowNode;
-      const removedSet = compareRemovedNodeIds !== undefined ? new Set(compareRemovedNodeIds) : undefined;
-      const parentIds = removedSet
-        ? getDraftActionParents(state, currentGraph, nodeId, removedSet)
-        : getImmediateSourceNodeIds(currentGraph, nodeId);
-      const parentId = parentIds.length === 1 ? parentIds[0] : undefined;
+      const parentIds = getImmediateSourceNodeIds(currentGraph, nodeId);
+      const parentId = parentIds.length > 1 ? undefined : parentIds[0];
       addNodeToWorkflow(
-        { nodeId: foreachNodeId, relationshipIds: { graphId, parentId, childId: nodeId }, operation, compareRemovedNodeIds },
+        { nodeId: foreachNodeId, relationshipIds: { graphId, parentId, childId: nodeId }, operation },
         currentGraph,
         state.nodesMetadata,
         state
@@ -542,52 +353,26 @@ export const workflowSlice = createSlice({
         foreachNode,
         { graphId: foreachNode?.id, parentId: foreachNode.children?.[0].id },
         state.nodesMetadata,
-        state,
-        compareRemovedNodeIds
+        state
       );
     },
     wrapNodesInScope: (state: WorkflowState, action: PayloadAction<WrapNodesInScopePayload>) => {
       if (!state.graph) {
         return;
       }
-      const { scopeId, nodeIds, graphId, operation, compareRemovedNodeIds } = action.payload;
+      const { scopeId, nodeIds, graphId, operation } = action.payload;
       const currentGraph = getWorkflowNodeFromGraphState(state, graphId) as WorkflowNode;
       if (!currentGraph || nodeIds.length === 0) {
         return;
       }
 
-      const removedSet = compareRemovedNodeIds !== undefined ? new Set(compareRemovedNodeIds) : undefined;
-      const getParents = (nid: string): string[] =>
-        removedSet ? getDraftActionParents(state, currentGraph, nid, removedSet) : getImmediateSourceNodeIds(currentGraph, nid);
-
       const firstNodeId = nodeIds[0];
-      const parentIds = getParents(firstNodeId);
+      const parentIds = getImmediateSourceNodeIds(currentGraph, firstNodeId);
       const parentId = parentIds.length === 1 ? parentIds[0] : undefined;
-
-      // Pre-compute each selected node's selected parents (and preserved runAfter statuses)
-      // from the original graph BEFORE inserting the scope or moving any nodes.
-      const selected = new Set(nodeIds);
-      const selectedParentsMap = new Map<string, string[]>();
-      const preservedRunAfterMap = new Map<string, LogicAppsV2.RunAfter>();
-      for (const nid of nodeIds) {
-        selectedParentsMap.set(
-          nid,
-          getParents(nid).filter((p) => selected.has(p))
-        );
-        const existingRunAfter = (getRecordEntry(state.operations, nid) as LogicAppsV2.ActionDefinition)?.runAfter;
-        if (existingRunAfter) {
-          preservedRunAfterMap.set(nid, { ...existingRunAfter });
-        }
-      }
 
       // Insert the new scope node where the first selected node currently sits.
       addNodeToWorkflow(
-        {
-          nodeId: scopeId,
-          operation,
-          relationshipIds: { graphId, parentId, childId: firstNodeId },
-          compareRemovedNodeIds,
-        } as AddNodePayload,
+        { nodeId: scopeId, operation, relationshipIds: { graphId, parentId, childId: firstNodeId } } as AddNodePayload,
         currentGraph,
         state.nodesMetadata,
         state
@@ -616,6 +401,17 @@ export const workflowSlice = createSlice({
         return;
       }
 
+      // Pre-compute each selected node's selected parents from the original graph
+      // BEFORE any moves, so we can preserve parallel branch structure.
+      const selected = new Set(nodeIds);
+      const selectedParentsMap = new Map<string, string[]>();
+      for (const nid of nodeIds) {
+        selectedParentsMap.set(
+          nid,
+          getImmediateSourceNodeIds(currentGraph, nid).filter((p) => selected.has(p))
+        );
+      }
+
       const scopeHeaderId = previousNodeId;
 
       // Move each selected node (in topological order) into the scope container.
@@ -626,54 +422,6 @@ export const workflowSlice = createSlice({
         }
 
         const selParents = selectedParentsMap.get(nodeId) ?? [];
-
-        if (removedSet) {
-          // Compare mode: detach using draft runAfter topology so hidden bypass edges and
-          // removed baseline edges cannot corrupt downstream runAfter links.
-          rewireDeletedNodeByDraftDependencies(state, currentGraph, state.nodesMetadata, nodeId, removedSet);
-          currentGraph.children = (currentGraph.children ?? []).filter((c) => c.id !== nodeId);
-          if (state.nodesMetadata[currentGraph.id]) {
-            state.nodesMetadata[currentGraph.id].actionCount = (state.nodesMetadata[currentGraph.id].actionCount ?? 1) - 1;
-          }
-
-          targetGraph.children = [...(targetGraph.children ?? []), currentNode];
-          if (state.nodesMetadata[targetGraph.id]) {
-            state.nodesMetadata[targetGraph.id].actionCount = (state.nodesMetadata[targetGraph.id].actionCount ?? 0) + 1;
-          }
-
-          const newGraphId = targetGraph.id;
-          const parentNodeId = newGraphId !== 'root' ? newGraphId : undefined;
-          const isEntryNode = selParents.length === 0;
-          state.nodesMetadata[nodeId] = {
-            ...getRecordEntry(state.nodesMetadata, nodeId),
-            graphId: newGraphId,
-            parentNodeId,
-            isRoot: isEntryNode,
-          };
-
-          const movedOp = getRecordEntry(state.operations, nodeId) as LogicAppsV2.ActionDefinition | undefined;
-          if (movedOp) {
-            delete movedOp.runAfter;
-          }
-
-          if (isEntryNode) {
-            if (scopeHeaderId) {
-              if (!targetGraph.edges) {
-                targetGraph.edges = [];
-              }
-              targetGraph.edges.push(createWorkflowEdge(scopeHeaderId, nodeId, WORKFLOW_EDGE_TYPES.HEADING_EDGE));
-            }
-          } else {
-            const preserved = preservedRunAfterMap.get(nodeId);
-            for (const selParent of selParents) {
-              addNewEdge(state, selParent, nodeId, targetGraph, true);
-              if (movedOp?.runAfter && preserved?.[selParent]) {
-                movedOp.runAfter[selParent] = [...preserved[selParent]];
-              }
-            }
-          }
-          continue;
-        }
 
         if (selParents.length === 0) {
           // Entry node (no selected parent) — use moveNodeInWorkflow normally.
@@ -756,7 +504,6 @@ export const workflowSlice = createSlice({
         operation: NodeOperation;
         isParallelBranch?: boolean;
         skipUndoSnapshot?: boolean;
-        compareRemovedNodeIds?: string[];
       }>
     ) => {
       const graph = getWorkflowNodeFromGraphState(state, action.payload.relationshipIds.graphId);
@@ -770,7 +517,6 @@ export const workflowSlice = createSlice({
           nodeId: action.payload.nodeId,
           relationshipIds: action.payload.relationshipIds,
           isParallelBranch: action.payload.isParallelBranch,
-          compareRemovedNodeIds: action.payload.compareRemovedNodeIds,
         },
         graph,
         state.nodesMetadata,
@@ -778,22 +524,12 @@ export const workflowSlice = createSlice({
       );
     },
     pasteScopeNode: (state: WorkflowState, action: PayloadAction<PasteScopeNodePayload>) => {
-      const { relationshipIds, scopeNode, operations, nodesMetadata, allActions, isParallelBranch, compareRemovedNodeIds } = action.payload;
+      const { relationshipIds, scopeNode, operations, nodesMetadata, allActions, isParallelBranch } = action.payload;
       const graph = getWorkflowNodeFromGraphState(state, relationshipIds.graphId);
       if (!graph) {
         throw new Error('graph not set');
       }
-      pasteScopeInWorkflow(
-        scopeNode,
-        graph,
-        relationshipIds,
-        operations,
-        nodesMetadata,
-        allActions,
-        state,
-        isParallelBranch,
-        compareRemovedNodeIds
-      );
+      pasteScopeInWorkflow(scopeNode, graph, relationshipIds, operations, nodesMetadata, allActions, state, isParallelBranch);
     },
     moveNode: (state: WorkflowState, action: PayloadAction<MoveNodePayload>) => {
       if (!state.graph) {
@@ -813,15 +549,7 @@ export const workflowSlice = createSlice({
         throw new Error('node not set');
       }
 
-      moveNodeInWorkflow(
-        currentNode,
-        oldGraph,
-        newGraph,
-        action.payload.relationshipIds,
-        state.nodesMetadata,
-        state,
-        action.payload.compareRemovedNodeIds
-      );
+      moveNodeInWorkflow(currentNode, oldGraph, newGraph, action.payload.relationshipIds, state.nodesMetadata, state);
 
       LoggerService().log({
         level: LogEntryLevel.Verbose,
@@ -843,10 +571,7 @@ export const workflowSlice = createSlice({
 
       if (isTrigger) {
         const placeholderNode = createWorkflowNode(constants.NODE.TYPE.PLACEHOLDER_TRIGGER, WORKFLOW_NODE_TYPES.PLACEHOLDER_NODE);
-        const existingChildren =
-          action.payload.compareRemovedNodeIds !== undefined
-            ? getDraftRootChildrenOfTrigger(state, graph, nodeId, new Set(action.payload.compareRemovedNodeIds))
-            : (graph.edges?.filter((edge) => equals(edge.source, nodeId)).map((edge) => edge.target) ?? []);
+        const existingChildren = graph.edges?.filter((edge) => equals(edge.source, nodeId)).map((edge) => edge.target) ?? [];
 
         deleteNodeFromWorkflow(action.payload, graph, state.nodesMetadata, state);
 
@@ -869,58 +594,6 @@ export const workflowSlice = createSlice({
         message: 'Action Node Deleted',
         args: [action.payload],
       });
-    },
-    replaceTriggerNode: (
-      state: WorkflowState,
-      action: PayloadAction<{ oldTriggerId: string; newTriggerId: string; compareRemovedNodeIds?: string[] }>
-    ) => {
-      if (!state.graph) {
-        return;
-      }
-      const { oldTriggerId, newTriggerId, compareRemovedNodeIds } = action.payload;
-      const graphId = getRecordEntry(state.nodesMetadata, oldTriggerId)?.graphId ?? 'root';
-      const graph = getWorkflowNodeFromGraphState(state, graphId);
-      if (!graph) {
-        return;
-      }
-
-      const existingChildren =
-        compareRemovedNodeIds !== undefined
-          ? getDraftRootChildrenOfTrigger(state, graph, oldTriggerId, new Set(compareRemovedNodeIds))
-          : (graph.edges ?? []).filter((edge) => equals(edge.source, oldTriggerId)).map((edge) => edge.target);
-
-      deleteNodeFromWorkflow({ nodeId: oldTriggerId, isTrigger: true, compareRemovedNodeIds }, graph, state.nodesMetadata, state);
-
-      // Remap explicit runAfter references to oldTriggerId (e.g. A2A / agent actions) onto newTriggerId
-      for (const operation of Object.values(state.operations)) {
-        const actionOp = operation as LogicAppsV2.ActionDefinition | undefined;
-        if (!actionOp?.runAfter) {
-          continue;
-        }
-        const matchingKeys = Object.keys(actionOp.runAfter).filter((key) => equals(key, oldTriggerId));
-        if (matchingKeys.length === 0) {
-          continue;
-        }
-        const existingStatuses = actionOp.runAfter[newTriggerId] ?? [];
-        const mergedStatuses = new Set<string>(existingStatuses);
-        for (const key of matchingKeys) {
-          for (const status of actionOp.runAfter[key] ?? []) {
-            mergedStatuses.add(status);
-          }
-          delete actionOp.runAfter[key];
-        }
-        actionOp.runAfter[newTriggerId] = Array.from(mergedStatuses);
-      }
-
-      for (const childId of existingChildren) {
-        if (
-          equals(childId, newTriggerId) ||
-          (graph.edges ?? []).some((edge) => equals(edge.source, newTriggerId) && equals(edge.target, childId))
-        ) {
-          continue;
-        }
-        addNewEdge(state, newTriggerId, childId, graph, false);
-      }
     },
     updateAgenticGraph: (state: WorkflowState, action: PayloadAction<UpdateAgenticGraphPayload>) => {
       if (!state.graph) {
@@ -1793,7 +1466,6 @@ export const workflowSlice = createSlice({
         pasteScopeNode,
         setNodeDescription,
         replaceOperationDefinition,
-        reparentCompareNode,
         updateRunAfter,
         removeRunAfter,
         addRunAfter,
@@ -1822,15 +1494,12 @@ export const {
   pasteScopeNode,
   moveNode,
   deleteNode,
-  replaceTriggerNode,
   deleteSwitchCase,
   deleteAgentTool,
   deleteMcpServer,
   updateNodeSizes,
   setNodeDescription,
   replaceOperationDefinition,
-  syncCompareDisplayEdges,
-  reparentCompareNode,
   toggleCollapsedGraphId,
   addSwitchCase,
   addAgentTool,

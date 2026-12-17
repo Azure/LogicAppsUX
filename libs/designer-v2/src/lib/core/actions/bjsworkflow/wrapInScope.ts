@@ -1,7 +1,6 @@
 import constants from '../../../common/constants';
 import type { RootState, AppDispatch } from '../../store';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
-import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
 import { getNewNodeId } from '../../utils/graph';
 import { getOrderedSelectedChain, getCommonGraphId, getTopLevelSelectedNodes } from '../../utils/multiselect';
 import { initializeOperationInfo } from '../../state/operation/operationMetadataSlice';
@@ -59,20 +58,14 @@ export const wrapSelectedNodesInScope = createAsyncThunk(
   async (payload: WrapSelectedNodesPayload, { dispatch, getState }): Promise<string | undefined> => {
     const { nodeIds: rawNodeIds, scopeType } = payload;
     const state = getState() as RootState;
-    if (
-      (state.designerOptions && isWorkflowEditLocked(state.designerOptions)) ||
-      rawNodeIds.some((id) => isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, id))
-    ) {
-      return undefined;
+    if (isWorkflowEditLocked(state.designerOptions)) {
+      return;
     }
 
     // Filter to top-level nodes only — children nested inside a selected scope stay put.
     const nodeIds = getTopLevelSelectedNodes(state.workflow, rawNodeIds);
-    if (nodeIds.some((id) => isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, id))) {
-      return undefined;
-    }
 
-    const orderedChain = getOrderedSelectedChain(state.workflow, nodeIds, state.compare);
+    const orderedChain = getOrderedSelectedChain(state.workflow, nodeIds);
     const graphId = getCommonGraphId(state.workflow, nodeIds);
     if (!orderedChain || graphId === undefined) {
       return undefined;
@@ -80,7 +73,6 @@ export const wrapSelectedNodesInScope = createAsyncThunk(
 
     const definition = scopeDefinitions[scopeType];
     const scopeId = getNewNodeId(state.workflow, definition.idPrefix);
-    const compareRemovedNodeIds = state.compare?.isCompareView ? Array.from(getRemovedCompareNodeIds(state.compare)) : undefined;
 
     dispatch(storeStateToUndoRedoHistory({ type: wrapSelectedNodesInScope.pending } as any));
 
@@ -90,7 +82,6 @@ export const wrapSelectedNodesInScope = createAsyncThunk(
         nodeIds: orderedChain,
         graphId,
         operation: { type: definition.nodeType },
-        ...(compareRemovedNodeIds !== undefined ? { compareRemovedNodeIds } : {}),
       })
     );
 

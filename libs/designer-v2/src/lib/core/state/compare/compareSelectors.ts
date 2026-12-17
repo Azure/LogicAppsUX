@@ -22,6 +22,7 @@ import {
 } from '../../utils/compare';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
 import { useReadOnly } from '../designerOptions/designerOptionsSelectors';
+import { selectEffectiveWorkflowGraph } from '../workflow/workflowSelectors';
 import type { CompareLabels, ResolvedCompareLabels } from './compareSlice';
 
 const emptySummary: CompareSummary = {
@@ -217,7 +218,7 @@ const emptyChangedNodeIds: string[] = [];
 
 const selectOrderedChangedNodeIds = createSelector(
   (state: RootState) => state.compare?.isCompareView,
-  (state: RootState) => state.workflow?.graph,
+  selectEffectiveWorkflowGraph,
   (state: RootState) => state.compare?.nodes,
   (isCompareView, graph, nodes) => {
     if (!isCompareView || !nodes) {

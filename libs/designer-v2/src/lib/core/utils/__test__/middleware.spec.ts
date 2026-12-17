@@ -186,58 +186,6 @@ describe('middleware utils', () => {
           compressedSlices,
           editedPanelTab: undefined,
           editedPanelNode: undefined,
-          compareRemovedMembership: undefined,
-        },
-        limit: CONSTANTS.DEFAULT_MAX_STATE_HISTORY_SIZE,
-      })
-    );
-  });
-
-  it('snapshots compareRemovedMembership when compare view is active', () => {
-    const compressedSlices = { connections: new Uint8Array([1, 2, 3]) };
-    vi.spyOn(undoRedoUtils, 'shouldSkipSavingStateToHistory').mockReturnValue(false);
-    const compressSpy = vi.spyOn(undoRedoUtils, 'getCompressedSlicesFromRootState').mockReturnValue(compressedSlices);
-    vi.spyOn(undoRedoUtils, 'getEditedPanelTab').mockReturnValue(undefined);
-    vi.spyOn(undoRedoUtils, 'getEditedPanelNode').mockReturnValue(undefined);
-    const beforeState = {
-      ...createMockState(),
-      connections: { connectionsMapping: { node1: { kind: 'expression', expression: '@triggerBody()' } } },
-      compare: {
-        isCompareView: true,
-        nodes: {
-          Removed_Action: { status: 'removed' },
-          Live_Action: { status: 'modified' },
-        },
-        workflowParameters: {
-          Removed_Param: { status: 'removed' },
-        },
-        notes: {
-          Removed_Note: { status: 'removed' },
-        },
-        connectionReferences: {
-          Removed_Conn: { status: 'removed' },
-        },
-      },
-    };
-    store.getState.mockReturnValue(beforeState);
-    const action = { type: 'updateNodeConnection/pending', meta: { arg: { nodeId: 'node1' } } };
-
-    invoke(action);
-
-    expect(next).toHaveBeenCalledExactlyOnceWith(action);
-    expect(compressSpy).toHaveBeenCalledExactlyOnceWith(beforeState);
-    expect(store.dispatch).toHaveBeenCalledExactlyOnceWith(
-      saveStateToHistory({
-        stateHistoryItem: {
-          compressedSlices,
-          editedPanelTab: undefined,
-          editedPanelNode: undefined,
-          compareRemovedMembership: {
-            nodeIds: ['Removed_Action'],
-            workflowParameterNames: ['Removed_Param'],
-            noteIds: ['Removed_Note'],
-            connectionReferenceKeys: ['Removed_Conn'],
-          },
         },
         limit: CONSTANTS.DEFAULT_MAX_STATE_HISTORY_SIZE,
       })

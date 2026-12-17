@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import reducer, { initialState, initializeNotes, updateNote, deleteNote, restoreNote } from '../notesSlice';
+import reducer, { initialState, initializeNotes, updateNote, deleteNote } from '../notesSlice';
 import type { NotesState } from '../notesSlice';
 import type { Note } from '../../../../common/models/workflow';
 
@@ -79,16 +79,6 @@ describe('notesSlice', () => {
     it('removes the note', () => {
       const state = reducer({ ...initialState, notes: { note1: buildNote() } }, deleteNote('note1'));
       expect(state.notes).toEqual({});
-    });
-  });
-
-  describe('restoreNote', () => {
-    it('restores a note by its exact ID and marks notes dirty', () => {
-      const note = buildNote({ content: 'Restored note' });
-      const state = reducer(initialState, restoreNote({ id: 'note-baseline', note }));
-      expect(state.notes['note-baseline']).toEqual(note);
-      expect(state.isDirty).toBe(true);
-      expect(state.changeCount).toBe(1);
     });
   });
 });

@@ -11,6 +11,9 @@ export interface CompareFilterState {
   notes?: Record<string, { status: CompareStatus }>;
   workflowParameters?: Record<string, { status: CompareStatus }>;
   connectionReferences?: Record<string, { status: CompareStatus }>;
+  baselineDeserialized?: {
+    nodesMetadata?: Record<string, CompareAncestorMetadata | undefined>;
+  };
 }
 
 export interface CompareAncestorMetadata {
@@ -47,7 +50,8 @@ export const isNodeOrAncestorRemovedInCompare = (
     if (isNodeRemovedInCompare(compare, currentId)) {
       return true;
     }
-    const meta: CompareAncestorMetadata | undefined = nodesMetadata?.[currentId];
+    const meta: CompareAncestorMetadata | undefined =
+      nodesMetadata?.[currentId] ?? compare.baselineDeserialized?.nodesMetadata?.[currentId];
     if (!meta) {
       break;
     }

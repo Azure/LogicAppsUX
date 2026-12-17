@@ -62,12 +62,21 @@ export const useNodeConnectionName = (nodeId: string): QueryResult => {
 
 export const useAllOperations = () => useSelector((state: RootState) => state.operations.operationInfo);
 export const useOperationInfo = (nodeId: string) => {
-  return useSelector((state: RootState) => getRecordEntry(state.operations.operationInfo, nodeId) ?? ({ type: '' } as NodeOperation));
+  return useSelector(
+    (state: RootState) =>
+      getRecordEntry(state.operations.operationInfo, nodeId) ??
+      (state.compare?.isCompareView ? getRecordEntry(state.compare.baselineMetadata?.operationInfo, nodeId) : undefined) ??
+      ({ type: '' } as NodeOperation)
+  );
 };
 
 export const useAllOutputParameters = () => useSelector((state: RootState) => state.operations.outputParameters);
 export const useOutputParameters = (nodeId: string) => {
-  return useSelector((state: RootState) => getRecordEntry(state.operations.outputParameters, nodeId));
+  return useSelector(
+    (state: RootState) =>
+      getRecordEntry(state.operations.outputParameters, nodeId) ??
+      (state.compare?.isCompareView ? getRecordEntry(state.compare.baselineMetadata?.outputParameters, nodeId) : undefined)
+  );
 };
 
 export const useOperationManifest = (

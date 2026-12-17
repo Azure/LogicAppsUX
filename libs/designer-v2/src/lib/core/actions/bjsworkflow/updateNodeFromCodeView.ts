@@ -67,7 +67,7 @@ export const updateNodeFromCodeView = createAsyncThunk(
     dispatch(setIsPanelLoading(true));
     try {
       // Persist the new definition (and sync its metadata) so serialization/runAfter fallbacks stay in sync.
-      dispatch(replaceOperationDefinition({ nodeId, operationDefinition: serializedOperation, syncActionMetadata: true }));
+      dispatch(replaceOperationDefinition({ nodeId, operationDefinition: serializedOperation }));
       dispatch(replaceActionMetadata({ id: nodeId, actionMetadata: serializedOperation.metadata }));
 
       const updatedState = getState() as RootState;

@@ -9,7 +9,6 @@ import { initializeNodes } from '../state/operation/operationMetadataSlice';
 import type { NodesMetadata, Operations } from '../state/workflow/workflowInterfaces';
 import { addImplicitForeachNode } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
-import { getRemovedCompareNodeIds } from './compare';
 import { getAllParentsForNode, getNewNodeId, getTriggerNodeId } from './graph';
 import type { RepetitionContext, RepetitionReference } from './parameters/helper';
 import {
@@ -138,19 +137,14 @@ export const addForeachToNode = createAsyncThunk(
       const { parentArrayValue: arrayName } = arrayDetail;
 
       // Adding foreach node.
-      const currentLoopState = getState() as RootState;
-      const foreachNodeId = getNewNodeId(currentLoopState.workflow, 'For_each');
+      const foreachNodeId = getNewNodeId((getState() as RootState).workflow, 'For_each');
       foreachNodeIds.push(foreachNodeId);
-      const compareRemovedNodeIds = currentLoopState.compare?.isCompareView
-        ? Array.from(getRemovedCompareNodeIds(currentLoopState.compare))
-        : undefined;
 
       dispatch(
         addImplicitForeachNode({
           nodeId: currentNodeId,
           foreachNodeId,
           operation: { type: Constants.NODE.TYPE.FOREACH, foreach: arrayName },
-          compareRemovedNodeIds,
         })
       );
       currentNodeId = foreachNodeId;

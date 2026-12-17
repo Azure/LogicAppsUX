@@ -1,16 +1,13 @@
-import { createSlice, original, type PayloadAction } from '@reduxjs/toolkit';
-import { clearCompareState, setCompareState } from '../compare/compareSlice';
+import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { resetWorkflowState } from '../global';
 import { initWorkflowSpec } from '../workflow/workflowSlice';
-import { HISTORY_TRANSACTION_META, type StateHistory, type StateHistoryItem } from './undoRedoTypes';
+import type { StateHistory, StateHistoryItem } from './undoRedoTypes';
 
 export const initialState: StateHistory = {
   past: [],
   future: [],
   undoRedoClickToggle: 0,
   activeHistoryTransactions: 0,
-  isCompareHistory: false,
-  compareBaseline: undefined,
 };
 
 export const undoRedoSlice = createSlice({
@@ -36,9 +33,7 @@ export const undoRedoSlice = createSlice({
       // Add current edited panel details to state being added to history
       const newStateItem: StateHistoryItem = {
         compressedSlices: action.payload.compressedSlices,
-        ...(action.payload.compareRemovedMembership ? { compareRemovedMembership: action.payload.compareRemovedMembership } : {}),
         ...(action.payload.pendingFoundryUpdates ? { pendingFoundryUpdates: action.payload.pendingFoundryUpdates } : {}),
-        ...(action.payload.requiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
         editedPanelTab: state.currentEditedPanelTab,
         editedPanelNode: state.currentEditedPanelNode,
       };
@@ -55,9 +50,7 @@ export const undoRedoSlice = createSlice({
       // Add current edited panel details to state being added to history
       const newStateItem: StateHistoryItem = {
         compressedSlices: action.payload.compressedSlices,
-        ...(action.payload.compareRemovedMembership ? { compareRemovedMembership: action.payload.compareRemovedMembership } : {}),
         ...(action.payload.pendingFoundryUpdates ? { pendingFoundryUpdates: action.payload.pendingFoundryUpdates } : {}),
-        ...(action.payload.requiresMetadataRehydration ? { requiresMetadataRehydration: true } : {}),
         editedPanelTab: state.currentEditedPanelTab,
         editedPanelNode: state.currentEditedPanelNode,
       };
@@ -74,51 +67,10 @@ export const undoRedoSlice = createSlice({
   extraReducers: (builder) => {
     builder.addCase(resetWorkflowState, () => initialState);
     // Host workflow reloads replace the graph without always dispatching resetWorkflowState;
-    // clear any in-flight history transaction counter so Undo/Redo/Duplicate cannot stay locked,
-    // while leaving internal transaction-owned reloads (e.g. Compare re-merge) intact.
-    builder.addCase(initWorkflowSpec, (state, action) => {
-      if (!(action as { meta?: Record<string, unknown> }).meta?.[HISTORY_TRANSACTION_META]) {
-        state.activeHistoryTransactions = 0;
-      }
+    // clear any in-flight history transaction counter so Undo/Redo/Duplicate cannot stay locked.
+    builder.addCase(initWorkflowSpec, (state) => {
+      state.activeHistoryTransactions = 0;
     });
-    // Clear undo/redo history when entering Compare view or switching to a different baseline,
-    // while preserving history across in-place Compare reloads against the same baseline.
-    builder.addCase(setCompareState, (state, action) => {
-      const nextIsCompare = Boolean(action.payload.isCompareView);
-      const nextBaseline = action.payload.baselineWorkflow;
-      const prevBaseline = state.compareBaseline ? original(state.compareBaseline) : undefined;
-      if (Boolean(state.isCompareHistory) !== nextIsCompare || prevBaseline !== nextBaseline) {
-        state.past = [];
-        state.future = [];
-        state.currentEditedPanelTab = undefined;
-        state.currentEditedPanelNode = undefined;
-      }
-      state.isCompareHistory = nextIsCompare;
-      state.compareBaseline = nextBaseline;
-    });
-    // Clear undo/redo history when leaving Compare view so ghost-containing Compare snapshots
-    // cannot be restored into regular Designer mode.
-    builder.addCase(clearCompareState, (state) => {
-      if (state.isCompareHistory) {
-        state.past = [];
-        state.future = [];
-        state.currentEditedPanelTab = undefined;
-        state.currentEditedPanelNode = undefined;
-      }
-      state.isCompareHistory = false;
-      state.compareBaseline = undefined;
-    });
-    // Also reset activeHistoryTransactions on external initializeGraphState.pending
-    // ('parser/deserialize/pending') to match historyTransactionGuardMiddleware's reset when a
-    // host workflow reload starts mid-transaction.
-    builder.addMatcher(
-      (action) =>
-        (action.type === 'initializeGraphState/pending' || action.type === 'parser/deserialize/pending') &&
-        !(action as { meta?: Record<string, unknown> }).meta?.[HISTORY_TRANSACTION_META],
-      (state) => {
-        state.activeHistoryTransactions = 0;
-      }
-    );
   },
 });
 

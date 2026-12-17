@@ -25,11 +25,44 @@ import { collapseFlowTree, isSingleHandoffAction } from './helper';
 import { useEdges } from '@xyflow/react';
 import { ErrorLevel } from '../operation/errorLevel';
 import type { OperationMetadataState } from '../operation/operationMetadataSlice';
-import { getOperationsState } from '../selectors/actionMetadataSelector';
 import { getAgentRepetitionIdentity, getLoopRepetition, getScopeRepetitionName, isSameLoopRepetition } from '../../utils/loopRepetitions';
-import { isNodeRemovedInCompare } from '../../utils/compare';
+import { isNodeRemovedInCompare, mergeDeserializedWorkflows } from '../../utils/compare';
 
 export const getWorkflowState = (state: RootState): WorkflowState => state.workflow;
+const getOperationsState = (state: RootState): OperationMetadataState => state.operations;
+
+export const selectEffectiveCompareOverlay = createSelector(
+  [
+    (state: RootState) => state.workflow?.graph,
+    (state: RootState) => state.workflow?.operations,
+    (state: RootState) => state.workflow?.nodesMetadata,
+    (state: RootState) => state.compare?.isCompareView,
+    (state: RootState) => state.compare?.baselineDeserialized,
+  ],
+  (graph, operations, nodesMetadata, isCompareView, baselineDeserialized) => {
+    if (!isCompareView || !graph || !baselineDeserialized) {
+      return undefined;
+    }
+    return mergeDeserializedWorkflows({ graph, actionData: operations, nodesMetadata }, baselineDeserialized).mergedWorkflow;
+  }
+);
+
+export const selectEffectiveWorkflowGraph = createSelector(
+  [selectEffectiveCompareOverlay, (state: RootState) => state.workflow?.graph],
+  (overlay, graph) => overlay?.graph ?? graph
+);
+
+export const selectEffectiveOperations = createSelector(
+  [selectEffectiveCompareOverlay, (state: RootState) => state.workflow?.operations],
+  (overlay, operations) => overlay?.actionData ?? operations
+);
+
+export const selectEffectiveNodesMetadata = createSelector(
+  [selectEffectiveCompareOverlay, (state: RootState) => state.workflow?.nodesMetadata],
+  (overlay, nodesMetadata) => overlay?.nodesMetadata ?? nodesMetadata
+);
+
+export const useOperationsForLayout = () => useSelector(selectEffectiveOperations);
 
 export const getWorkflowAndOperationState = (state: RootState): { workflow: WorkflowState; operations: OperationMetadataState } => {
   return {
@@ -54,15 +87,13 @@ const selectReplacedIds = createSelector(getWorkflowState, (state: WorkflowState
 export const useReplacedIds = () => useSelector(selectReplacedIds);
 
 export const useNodeMetadata = (id?: string) =>
-  useSelector(useMemo(() => createSelector(getWorkflowState, (state: WorkflowState) => getRecordEntry(state.nodesMetadata, id)), [id]));
+  useSelector(useMemo(() => createSelector(selectEffectiveNodesMetadata, (nodesMetadata) => getRecordEntry(nodesMetadata, id)), [id]));
 
 export const useActionMetadata = (id?: string) =>
-  useSelector(useMemo(() => createSelector(getWorkflowState, (state: WorkflowState) => getRecordEntry(state.operations, id)), [id]));
+  useSelector(useMemo(() => createSelector(selectEffectiveOperations, (operations) => getRecordEntry(operations, id)), [id]));
 
 export const useNodeDescription = (id: string) =>
-  useSelector(
-    useMemo(() => createSelector(getWorkflowState, (state: WorkflowState) => getRecordEntry(state.operations, id)?.description), [id])
-  );
+  useSelector(useMemo(() => createSelector(selectEffectiveOperations, (operations) => getRecordEntry(operations, id)?.description), [id]));
 
 export const useShouldNodeFocus = (id: string, canvasNodeId = id) =>
   useSelector(
@@ -149,13 +180,15 @@ const selectWorkflowGraph = createSelector(getWorkflowState, (state: WorkflowSta
 
 export const useWorkflowGraph = () => useSelector(selectWorkflowGraph);
 
-const getHandoffAdjustedGraph = createSelector([getWorkflowAndOperationState], (rootState) => {
-  const graph = rootState.workflow.graph;
-  if (!graph) {
-    return undefined;
+const getHandoffAdjustedGraph = createSelector(
+  [selectEffectiveWorkflowGraph, selectEffectiveOperations, getOperationsState, (state: RootState) => state.compare],
+  (graph, workflowOperations, operationsState, compareState) => {
+    if (!graph) {
+      return undefined;
+    }
+    return handoffToolAdjustment(graph, workflowOperations, operationsState, compareState?.beforeInputParameters);
   }
-  return handoffToolAdjustment(graph, rootState);
-});
+);
 
 const getCollapsedGraphBase = createSelector(
   [
@@ -200,7 +233,7 @@ const getCollapsedGraphBase = createSelector(
 export const useRootWorkflowGraphForLayout = () => useSelector(getCollapsedGraphBase);
 
 const getCollapsedMappingBase = createSelector(
-  [(state: RootState) => state.workflow.graph, (state: RootState) => state.workflow.collapsedActionIds],
+  [selectEffectiveWorkflowGraph, (state: RootState) => state.workflow.collapsedActionIds],
   (graph, collapsedActionIds) => {
     if (!graph) {
       return {};
@@ -244,9 +277,10 @@ const reduceCollapsed =
 
 const handoffToolAdjustment = (
   graph: WorkflowNode,
-  rootState: { workflow: WorkflowState; operations: OperationMetadataState }
+  operations: WorkflowState['operations'],
+  operationsState: OperationMetadataState,
+  beforeInputParameters?: OperationMetadataState['inputParameters']
 ): WorkflowNode => {
-  const operations = rootState.workflow.operations;
   const edges = [...(graph.edges ?? [])];
   let edgeIds: Set<string> | undefined;
   const handoffPairs = new Set(
@@ -268,7 +302,9 @@ const handoffToolAdjustment = (
         // If the tool has a handoff action at all, add a handoff edge to the graph
         const firstHandoffAction = toolActions.find((action) => equals(operations[action.id]?.type, commonConstants.NODE.TYPE.HANDOFF));
         if (firstHandoffAction) {
-          const inputParameters = rootState.operations?.inputParameters?.[firstHandoffAction.id]?.parameterGroups?.default?.parameters;
+          const inputParameters = (
+            operationsState?.inputParameters?.[firstHandoffAction.id] ?? beforeInputParameters?.[firstHandoffAction.id]
+          )?.parameterGroups?.default?.parameters;
           const handoffTarget = inputParameters?.find((param) => equals(param.parameterName, 'name'))?.value?.[0]?.value ?? '';
           const pair = JSON.stringify([child.id, handoffTarget]);
           if (!handoffPairs.has(pair)) {
@@ -343,8 +379,8 @@ export const useGetSwitchOrAgentParentId = (nodeId: string): { parentId?: string
   return useSelector(
     useMemo(
       () =>
-        createSelector(getWorkflowState, (state: WorkflowState) => {
-          const nodeMetadata = state.nodesMetadata[nodeId];
+        createSelector(selectEffectiveNodesMetadata, (nodesMetadata) => {
+          const nodeMetadata = nodesMetadata[nodeId];
           const subgraphType = nodeMetadata?.subgraphType;
 
           if (subgraphType === SUBGRAPH_TYPES.SWITCH_CASE || subgraphType === SUBGRAPH_TYPES.AGENT_CONDITION) {
@@ -362,8 +398,8 @@ export const useEdgesBySource = (parentId?: string): WorkflowEdge[] =>
   useSelector(
     useMemo(
       () =>
-        createSelector(getWorkflowState, (state: WorkflowState) => {
-          if (!parentId || !state.graph) {
+        createSelector(selectEffectiveWorkflowGraph, (rootGraph) => {
+          if (!parentId || !rootGraph) {
             return [];
           }
 
@@ -375,7 +411,7 @@ export const useEdgesBySource = (parentId?: string): WorkflowEdge[] =>
             const childEdges = graph.children?.reduce((acc, child) => reduceGraph(child, acc), edges) ?? [];
             return [...arr, ...childEdges];
           };
-          return reduceGraph(state.graph);
+          return reduceGraph(rootGraph);
         }),
       [parentId]
     )
@@ -390,8 +426,8 @@ export const useNodeEdgeTargets = (nodeId?: string): string[] => {
   return edges.map((edge) => edge.target);
 };
 
-// Memoized index of all workflow nodes by ID — only rebuilds when graph reference changes
-const selectNodeIndex = createSelector([(state: RootState) => state.workflow.graph], buildNodeIndex);
+// Memoized index of all workflow nodes by ID — only rebuilds when effective graph reference changes
+const selectNodeIndex = createSelector([selectEffectiveWorkflowGraph], buildNodeIndex);
 
 export const useBranchValidationCount = (branchId: string | undefined) => {
   const selectCount = useMemo(
@@ -446,14 +482,14 @@ export const useWorkflowNode = (actionId?: string) => {
 };
 
 export const useIsGraphEmpty = () => {
-  return useSelector((state: RootState) => state.workflow.graph?.children?.length === 0);
+  return useSelector((state: RootState) => selectEffectiveWorkflowGraph(state)?.children?.length === 0);
 };
 
 // A brand-new/empty workflow still contains a placeholder trigger node in `operations`
 // (see BJSDeserializer). It is considered "empty" when there are no real triggers and no
 // actions, i.e. every operation id is the placeholder trigger (or there are none at all).
-const selectIsWorkflowEmpty = createSelector(getWorkflowState, (state: WorkflowState) =>
-  Object.keys(state.operations).every((id) => id === commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER)
+const selectIsWorkflowEmpty = createSelector(selectEffectiveOperations, (operations) =>
+  Object.keys(operations).every((id) => id === commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER)
 );
 
 export const useIsWorkflowEmpty = (): boolean => useSelector(selectIsWorkflowEmpty);
@@ -549,9 +585,9 @@ export const useAllGraphParents = (graphId: string): string[] => {
   return useSelector(
     useMemo(
       () =>
-        createSelector(getWorkflowState, (state: WorkflowState) => {
-          if (state.graph) {
-            return getWorkflowGraphPath(state.graph, graphId);
+        createSelector(selectEffectiveWorkflowGraph, (graph) => {
+          if (graph) {
+            return getWorkflowGraphPath(graph, graphId);
           }
           return [];
         }),
@@ -576,7 +612,7 @@ export const getParentsUncollapseFromGraphState = (state: WorkflowState, actionI
 export const useNodeGraphId = (nodeId: string): string =>
   useSelector(
     useMemo(
-      () => createSelector(getWorkflowState, (state: WorkflowState) => getRecordEntry(state.nodesMetadata, nodeId)?.graphId ?? ''),
+      () => createSelector(selectEffectiveNodesMetadata, (nodesMetadata) => getRecordEntry(nodesMetadata, nodeId)?.graphId ?? ''),
       [nodeId]
     )
   );
@@ -619,7 +655,7 @@ const getAllChildren = (currNode: WorkflowNode, childrenNodes: string[]) => {
 
 // given a nodeId, return all operation nodes within if a scope
 export const useGetAllOperationNodesWithin = (nodeId: string) => {
-  const graphNodes = useSelector(selectWorkflowGraph);
+  const graphNodes = useSelector(selectEffectiveWorkflowGraph);
   return useMemo(() => {
     const childrenNodes: string[] = [];
     getChildrenOfNodeId(childrenNodes, nodeId, graphNodes ?? undefined);
@@ -690,9 +726,7 @@ export const useSubgraphRunData = (id: string): Record<string, { actionResults: 
     )
   );
 
-const selectNodesMetadata = createSelector(getWorkflowState, (state: WorkflowState) => state.nodesMetadata);
-
-export const useNodesMetadata = (): NodesMetadata => useSelector(selectNodesMetadata);
+export const useNodesMetadata = (): NodesMetadata => useSelector(selectEffectiveNodesMetadata);
 
 export const getNodesWithGraphId = (graphId: string, nodesMetadata: NodesMetadata): NodesMetadata => {
   return Object.entries(nodesMetadata).reduce((acc, [nodeId, metadata]) => {
@@ -802,7 +836,7 @@ export const getSelectedAgentRepetitionIdentity = (state: WorkflowState, agentNo
 
 export const useParentNodeId = (id: string | undefined): string | undefined => {
   return useSelector(
-    useMemo(() => createSelector(getWorkflowState, (state: WorkflowState) => getParentNodeId(state.nodesMetadata, id)), [id])
+    useMemo(() => createSelector(selectEffectiveNodesMetadata, (nodesMetadata) => getParentNodeId(nodesMetadata, id)), [id])
   );
 };
 
@@ -810,13 +844,21 @@ const selectRootTriggerId = createSelector(
   [getWorkflowState, (state: RootState) => state.compare],
   (state: WorkflowState, compareState) => {
     let fallbackTriggerId = '';
-    for (const [id, node] of Object.entries(state.nodesMetadata)) {
+    for (const [id, node] of Object.entries(state?.nodesMetadata ?? {})) {
       if (node?.isTrigger ?? false) {
-        if (!isNodeRemovedInCompare(compareState, id)) {
-          return id;
+        if (compareState?.isCompareView && isNodeRemovedInCompare(compareState, id)) {
+          if (!fallbackTriggerId) {
+            fallbackTriggerId = id;
+          }
+          continue;
         }
-        if (!fallbackTriggerId) {
-          fallbackTriggerId = id;
+        return id;
+      }
+    }
+    if (compareState?.isCompareView && compareState.baselineDeserialized?.nodesMetadata) {
+      for (const [id, node] of Object.entries(compareState.baselineDeserialized.nodesMetadata)) {
+        if (node?.isTrigger ?? false) {
+          return id;
         }
       }
     }
@@ -830,11 +872,11 @@ export const useIsAgentLoop = (id?: string): boolean => {
   return useSelector(
     useMemo(
       () =>
-        createSelector(getWorkflowState, (state: WorkflowState) => {
+        createSelector(selectEffectiveOperations, (operations) => {
           if (!id) {
             return false;
           }
-          const type = getRecordEntry(state.operations, id)?.type;
+          const type = getRecordEntry(operations, id)?.type;
           return equals(type, commonConstants.NODE.TYPE.AGENT);
         }),
       [id]
@@ -846,15 +888,15 @@ export const useIsWithinAgenticLoop = (id?: string): boolean => {
   return useSelector(
     useMemo(
       () =>
-        createSelector(getWorkflowState, (state: WorkflowState) => {
+        createSelector([selectEffectiveOperations, selectEffectiveNodesMetadata], (operations, nodesMetadata) => {
           let currentId = id;
 
           while (currentId) {
-            const type = getRecordEntry(state.operations, currentId)?.type;
+            const type = getRecordEntry(operations, currentId)?.type;
             if (equals(type, commonConstants.NODE.TYPE.AGENT)) {
               return true;
             }
-            const parentId = getRecordEntry(state.nodesMetadata, currentId)?.parentNodeId;
+            const parentId = getRecordEntry(nodesMetadata, currentId)?.parentNodeId;
 
             if (!parentId) {
               return false;

@@ -95,6 +95,8 @@ vi.mock('../../../../core/state/undoRedo/undoRedoSelectors', () => ({
   useUndoRedoClickToggle: () => mocks.undoRedo,
 }));
 vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
+  selectEffectiveNodesMetadata: (state: typeof mocks.state) => state.workflow.nodesMetadata,
+  selectEffectiveOperations: (state: typeof mocks.state) => state.workflow.operations,
   useActionMetadata: () => ({ type: mocks.nodeType }),
   useRunData: () => mocks.runData,
   useRunInstance: () => mocks.runInstance,

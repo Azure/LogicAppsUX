@@ -82,6 +82,7 @@ const notesSlice = createSlice({
     },
     restoreNote: (state, action: PayloadAction<{ id: string; note: Note }>) => {
       state.notes[action.payload.id] = action.payload.note;
+      markDirty(state);
     },
     resetNoteDirty: (state, action: PayloadAction<boolean>) => {
       state.isDirty = action.payload;
@@ -90,7 +91,7 @@ const notesSlice = createSlice({
   extraReducers: (builder) => {
     builder.addCase(resetWorkflowState, () => initialState);
     builder.addCase(setStateAfterUndoRedo, (_, action: PayloadAction<UndoRedoPartialRootState>) => action.payload.notes);
-    builder.addMatcher(isAnyOf(addNote, deleteNote, restoreNote), markDirty);
+    builder.addMatcher(isAnyOf(addNote, deleteNote), markDirty);
   },
 });
 

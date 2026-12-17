@@ -199,31 +199,6 @@ describe('undo redo actions', () => {
     expect(setSelectedPanelActiveTab).toHaveBeenCalledWith('PARAMETERS');
   });
 
-  it.each([onUndoClick, onRedoClick])(
-    'no-ops when undoRedo.isCompareHistory disagrees with compare.isCompareView: $typePrefix',
-    async (historyAction) => {
-      const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
-      const state: RootState = {
-        ...mockedInitialRootState,
-        designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: false, isMonitoringView: false },
-        compare: { ...mockedInitialRootState.compare, isCompareView: false },
-        undoRedo: {
-          ...mockedInitialRootState.undoRedo,
-          isCompareHistory: true,
-          past: [{ compressedSlices }],
-          future: [{ compressedSlices }],
-        },
-      };
-
-      await historyAction()(dispatch, () => state, undefined);
-
-      expect(vi.mocked(dispatch).mock.calls.map(([action]) => action.type)).toEqual([
-        historyAction.pending.type,
-        historyAction.fulfilled.type,
-      ]);
-    }
-  );
-
   it('should update state history and state on redo click if future states are present', async () => {
     // Future array is empty, it should not redo
     let getState = vi.fn().mockReturnValue(mockedInitialRootState);

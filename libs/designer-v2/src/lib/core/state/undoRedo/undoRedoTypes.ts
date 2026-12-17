@@ -1,4 +1,3 @@
-import type { Workflow } from '../../../common/models/workflow';
 import { addForeachToNode } from '../../../core/utils/loops';
 import type { PendingFoundryUpdate } from '../../actions/bjsworkflow/foundryUpdates';
 import type { RootState } from '../../store';
@@ -16,8 +15,6 @@ import {
   updateRunAfter,
 } from '../workflow/workflowSlice';
 
-export const HISTORY_TRANSACTION_META = 'historyTransaction';
-
 export interface StateHistory {
   past: StateHistoryItem[];
   future: StateHistoryItem[];
@@ -29,10 +26,6 @@ export interface StateHistory {
   // On undo/redo, we don't want to lose track of what the edited panel was for past/future state when we change the current state
   currentEditedPanelTab?: string;
   currentEditedPanelNode?: string;
-  // Tracks whether the stored history belongs to Compare view and which baseline it targets,
-  // so toggling between Designer and Compare (or switching baselines) resets incompatible snapshots.
-  isCompareHistory?: boolean;
-  compareBaseline?: Workflow;
 }
 
 export const UNDO_REDO_SLICE_NAMES = [
@@ -53,30 +46,18 @@ export type UndoRedoSliceName = (typeof UNDO_REDO_SLICE_NAMES)[number];
 // Per-slice compressed data. Absent entries mean the slice was unchanged from the previous snapshot.
 export type CompressedSliceMap = Partial<Record<UndoRedoSliceName, Uint8Array>>;
 
-export interface CompareRemovedMembership {
-  nodeIds: string[];
-  workflowParameterNames: string[];
-  noteIds: string[];
-  connectionReferenceKeys: string[];
-}
+export const HISTORY_TRANSACTION_META = 'historyTransaction';
 
 export interface StateHistoryItem {
   compressedSlices: CompressedSliceMap;
-  compareRemovedMembership?: CompareRemovedMembership;
-  // Snapshot of queued Foundry agent model/instruction updates so Undo/Redo restores or discards them cleanly.
   pendingFoundryUpdates?: Record<string, PendingFoundryUpdate>;
-  // Set when captured while a graph reload/re-merge hydration was still in flight,
-  // so restoring this snapshot rehydrates operation metadata from `workflow.operations`.
-  requiresMetadataRehydration?: boolean;
   // Track which panel triggered the state save to set it back on undo/redo to show users where the change was.
   editedPanelTab?: string;
   editedPanelNode?: string;
 }
 
 // Omitted slices: designerView, designerOptions, dev, undoRedo
-export type UndoRedoPartialRootState = Pick<RootState, UndoRedoSliceName> & {
-  compareRemovedMembership?: CompareRemovedMembership;
-};
+export type UndoRedoPartialRootState = Pick<RootState, UndoRedoSliceName>;
 
 export const undoableWorkflowActionTypes = [
   addNode,

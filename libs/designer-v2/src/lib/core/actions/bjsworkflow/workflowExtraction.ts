@@ -22,7 +22,6 @@ import { getCompressedSlicesFromRootState } from '../../utils/undoredo';
 import { getTopLevelSelectedNodes } from '../../utils/multiselect';
 import { parseWorkflowKind } from '../../utils/workflow';
 import { getConnectionsApiAndMapping } from './connections';
-import { getAllPendingFoundryUpdates } from './foundryUpdates';
 import { updateWorkflowParameters } from './initialize';
 import { initializeDynamicDataInNodes, initializeOperationMetadata } from './operationdeserializer';
 import { serializeWorkflow } from './serializer';
@@ -150,7 +149,6 @@ export async function commitWorkflowExtraction(
       historyLimit > 0
         ? getCompressedSlicesFromRootState({ ...snapshot, workflow: { ...snapshot.workflow, isDirty: true } }, true)
         : undefined;
-    const pendingFoundryUpdates = historyLimit > 0 ? getAllPendingFoundryUpdates() : {};
     onProgress?.({ step: 'preparing', status: 'completed' });
     onStage('saving');
     let acceptingHostProgress = true;
@@ -182,13 +180,7 @@ export async function commitWorkflowExtraction(
         liveStore.dispatch({ ...setStateAfterUndoRedo(prepared), meta: { workflowExtraction: true } });
         if (history) {
           liveStore.dispatch({
-            ...saveStateToHistory({
-              stateHistoryItem: {
-                compressedSlices: history,
-                ...(Object.keys(pendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates } : {}),
-              },
-              limit: historyLimit,
-            }),
+            ...saveStateToHistory({ stateHistoryItem: { compressedSlices: history }, limit: historyLimit }),
             meta: { workflowExtraction: true },
           });
         }

@@ -1,9 +1,11 @@
-import type { Workflow } from '../../../common/models/workflow';
+import type { ConnectionMapping, Workflow } from '../../../common/models/workflow';
 import type { Settings } from '../../actions/bjsworkflow/settings';
-import { resetWorkflowState, setStateAfterUndoRedo } from '../global';
-import type { UndoRedoPartialRootState } from '../undoRedo/undoRedoTypes';
-import { replaceParameter, updateParameter } from '../workflowparameters/workflowparametersSlice';
-import type { NodeInputs } from '../operation/operationMetadataSlice';
+import type { NodeStaticResults } from '../../actions/bjsworkflow/staticresults';
+import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
+import type { WorkflowNode } from '../../parsers/models/workflowNode';
+import { resetWorkflowState } from '../global';
+import type { NodeDependencies, NodeInputs, NodeOperation } from '../operation/operationMetadataSlice';
+import { updateNodeSizes } from '../workflow/workflowSlice';
 import {
   emptyNonWorkflowCounts,
   type CompareDiffResult,
@@ -15,6 +17,7 @@ import {
   type NoteCompareData,
   type WorkflowParameterCompareData,
 } from '../../utils/compare';
+import type { NodeOutputs } from '@microsoft/logic-apps-shared';
 import { createSlice, isDraft, original, type PayloadAction } from '@reduxjs/toolkit';
 
 export interface CompareLabels {
@@ -27,10 +30,32 @@ export interface ResolvedCompareLabels {
   afterLabel: string;
 }
 
+export interface CompareBaselineOverlayMetadata {
+  operationInfo: Record<string, NodeOperation>;
+  operationMetadata: Record<string, { brandColor: string; iconUri: string }>;
+  outputParameters: Record<string, NodeOutputs>;
+  staticResults: Record<string, NodeStaticResults>;
+  dependencies: Record<string, NodeDependencies>;
+  connectionsMapping: ConnectionMapping;
+}
+
+export const emptyBaselineOverlayMetadata = (): CompareBaselineOverlayMetadata => ({
+  operationInfo: {},
+  operationMetadata: {},
+  outputParameters: {},
+  staticResults: {},
+  dependencies: {},
+  connectionsMapping: {},
+});
+
 export interface CompareState {
   isCompareView: boolean;
   labels: CompareLabels;
   baselineWorkflow?: Workflow;
+  /** Deserialized baseline workflow kept outside `state.workflow` and projected as a read-only overlay. */
+  baselineDeserialized?: DeserializedWorkflow;
+  /** Read-only metadata for baseline operations so removed ghost cards/panels render without polluting live Redux slices. */
+  baselineMetadata: CompareBaselineOverlayMetadata;
   nodes: Record<string, NodeCompareData>;
   edges: Record<string, EdgeCompareData>;
   summary: CompareSummary;
@@ -54,10 +79,29 @@ const emptySummary: CompareSummary = {
   edgeChanges: 0,
 };
 
+const updateBaselineGraphNodeDimensions = (nodes: WorkflowNode[] | undefined, sizeById: Map<string, { width: number; height: number }>) => {
+  if (!nodes || sizeById.size === 0) {
+    return;
+  }
+  for (const node of nodes) {
+    const dims = sizeById.get(node.id);
+    if (dims) {
+      node.width = dims.width;
+      node.height = dims.height;
+      node.dimensionsObserved = true;
+    }
+    if (node.children) {
+      updateBaselineGraphNodeDimensions(node.children, sizeById);
+    }
+  }
+};
+
 export const initialCompareState: CompareState = {
   isCompareView: false,
   labels: {},
   baselineWorkflow: undefined,
+  baselineDeserialized: undefined,
+  baselineMetadata: emptyBaselineOverlayMetadata(),
   nodes: {},
   edges: {},
   summary: emptySummary,
@@ -83,6 +127,7 @@ export const compareSlice = createSlice({
         nonWorkflowDiff?: NonWorkflowCompareDiff;
         labels?: CompareLabels;
         baselineWorkflow?: Workflow;
+        baselineDeserialized?: DeserializedWorkflow;
       }>
     ) => {
       const prevBaseline =
@@ -100,6 +145,11 @@ export const compareSlice = createSlice({
         ...(afterLabel ? { afterLabel } : {}),
       };
       state.baselineWorkflow = action.payload.baselineWorkflow;
+      if (action.payload.baselineDeserialized !== undefined) {
+        state.baselineDeserialized = action.payload.baselineDeserialized;
+      } else if (!isSameBaseline) {
+        state.baselineDeserialized = undefined;
+      }
       state.nodes = action.payload.diff.nodes;
       state.edges = action.payload.diff.edges;
       state.summary = action.payload.diff.summary;
@@ -108,6 +158,7 @@ export const compareSlice = createSlice({
       state.connectionReferences = action.payload.nonWorkflowDiff?.connectionReferences ?? {};
       state.nonWorkflowCounts = action.payload.nonWorkflowDiff?.counts ?? emptyNonWorkflowCounts();
       if (!isSameBaseline) {
+        state.baselineMetadata = emptyBaselineOverlayMetadata();
         state.beforeInputParameters = {};
         state.beforeSettings = {};
       }
@@ -134,63 +185,26 @@ export const compareSlice = createSlice({
       }
       state.diffRevision += 1;
     },
-    restoreCompareRemovedNodes: (state, action: PayloadAction<string[]>) => {
-      for (const nodeId of action.payload) {
-        const existing = state.nodes[nodeId];
-        if (existing?.status === 'removed') {
-          state.nodes[nodeId] = {
-            ...existing,
-            status: 'unchanged',
-            after: existing.before,
-          };
-        }
-      }
-    },
-    restoreCompareRemovedWorkflowParameter: (state, action: PayloadAction<string>) => {
-      const existing = state.workflowParameters[action.payload];
-      if (existing?.status === 'removed') {
-        state.workflowParameters[action.payload] = {
-          ...existing,
-          status: 'unchanged',
-          after: existing.before,
-        };
-      }
-    },
-    restoreCompareRemovedNote: (state, action: PayloadAction<string>) => {
-      const existing = state.notes[action.payload];
-      if (existing?.status === 'removed') {
-        state.notes[action.payload] = {
-          ...existing,
-          status: 'unchanged',
-          after: existing.before,
-        };
-      }
-    },
-    restoreCompareRemovedConnectionReference: (state, action: PayloadAction<string>) => {
-      const existing = state.connectionReferences[action.payload];
-      if (existing?.status === 'removed') {
-        state.connectionReferences[action.payload] = {
-          ...existing,
-          status: 'unchanged',
-          after: existing.before,
-        };
-      }
-    },
     setCompareBaselineData: (
       state,
       action: PayloadAction<{
         beforeInputParameters: Record<string, NodeInputs>;
         beforeSettings: Record<string, Settings>;
+        baselineMetadata?: CompareBaselineOverlayMetadata;
       }>
     ) => {
       state.beforeInputParameters = action.payload.beforeInputParameters;
       state.beforeSettings = action.payload.beforeSettings;
+      if (action.payload.baselineMetadata) {
+        state.baselineMetadata = action.payload.baselineMetadata;
+      }
     },
     mergeCompareBaselineData: (
       state,
       action: PayloadAction<{
         beforeInputParameters?: Record<string, NodeInputs>;
         beforeSettings?: Record<string, Settings>;
+        baselineMetadata?: Partial<CompareBaselineOverlayMetadata>;
       }>
     ) => {
       if (!state.isCompareView) {
@@ -208,6 +222,27 @@ export const compareSlice = createSlice({
           ...action.payload.beforeSettings,
         };
       }
+      if (action.payload.baselineMetadata) {
+        const incoming = action.payload.baselineMetadata;
+        if (incoming.operationInfo) {
+          state.baselineMetadata.operationInfo = { ...state.baselineMetadata.operationInfo, ...incoming.operationInfo };
+        }
+        if (incoming.operationMetadata) {
+          state.baselineMetadata.operationMetadata = { ...state.baselineMetadata.operationMetadata, ...incoming.operationMetadata };
+        }
+        if (incoming.outputParameters) {
+          state.baselineMetadata.outputParameters = { ...state.baselineMetadata.outputParameters, ...incoming.outputParameters };
+        }
+        if (incoming.staticResults) {
+          state.baselineMetadata.staticResults = { ...state.baselineMetadata.staticResults, ...incoming.staticResults };
+        }
+        if (incoming.dependencies) {
+          state.baselineMetadata.dependencies = { ...state.baselineMetadata.dependencies, ...incoming.dependencies };
+        }
+        if (incoming.connectionsMapping) {
+          state.baselineMetadata.connectionsMapping = { ...state.baselineMetadata.connectionsMapping, ...incoming.connectionsMapping };
+        }
+      }
     },
     bumpCompareRevertVersion: (state) => {
       state.revertVersion += 1;
@@ -216,83 +251,18 @@ export const compareSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder.addCase(resetWorkflowState, () => initialCompareState);
-    // Clear removed status immediately when a live parameter is renamed or replaced to match a
-    // previously removed baseline parameter name so serializeWorkflow / recomputeCompareDiff
-    // do not keep excluding the live entry before the next diff pass completes.
-    builder.addCase(updateParameter, (state, action) => {
-      if (!state.isCompareView || action.payload.id.startsWith('__compare_removed__:')) {
+    builder.addCase(updateNodeSizes, (state, action) => {
+      if (!state.isCompareView || !state.baselineDeserialized?.graph?.children) {
         return;
       }
-      const nextName = action.payload.newDefinition?.name;
-      if (nextName && state.workflowParameters[nextName]?.status === 'removed') {
-        state.workflowParameters[nextName] = {
-          ...state.workflowParameters[nextName],
-          status: 'modified',
-        };
-      }
-    });
-    builder.addCase(replaceParameter, (state, action) => {
-      if (!state.isCompareView || action.payload.id.startsWith('__compare_removed__:')) {
-        return;
-      }
-      const nextName = action.payload.definition?.name;
-      if (nextName && state.workflowParameters[nextName]?.status === 'removed') {
-        state.workflowParameters[nextName] = {
-          ...state.workflowParameters[nextName],
-          status: 'modified',
-        };
-      }
-    });
-    builder.addCase(setStateAfterUndoRedo, (state, action: PayloadAction<UndoRedoPartialRootState>) => {
-      if (!state.isCompareView) {
-        return;
-      }
-      const snapshotRemoved = action.payload.compareRemovedMembership;
-      if (!snapshotRemoved) {
-        return;
-      }
-      // Restore exact compare removed-membership from the undo/redo snapshot so undoing an
-      // unrelated edit keeps baseline-only removed ghosts excluded from the draft, while
-      // undoing a restore/delete accurately flips items between removed and live.
-      const removedNodeIds = new Set(snapshotRemoved.nodeIds);
-      for (const [nodeId, entry] of Object.entries(state.nodes)) {
-        if (removedNodeIds.has(nodeId)) {
-          if (entry.status !== 'removed') {
-            state.nodes[nodeId] = { ...entry, status: 'removed' };
-          }
-        } else if (entry.status === 'removed') {
-          state.nodes[nodeId] = { ...entry, status: 'unchanged' };
+      const sizeById = new Map<string, { width: number; height: number }>();
+      for (const change of action.payload) {
+        if (change.type === 'dimensions' && change.dimensions?.width && change.dimensions?.height) {
+          sizeById.set(change.id, { width: change.dimensions.width, height: change.dimensions.height });
         }
       }
-      const removedParamNames = new Set(snapshotRemoved.workflowParameterNames);
-      for (const [paramName, entry] of Object.entries(state.workflowParameters)) {
-        if (removedParamNames.has(paramName)) {
-          if (entry.status !== 'removed') {
-            state.workflowParameters[paramName] = { ...entry, status: 'removed' };
-          }
-        } else if (entry.status === 'removed') {
-          state.workflowParameters[paramName] = { ...entry, status: 'unchanged' };
-        }
-      }
-      const removedNoteIds = new Set(snapshotRemoved.noteIds);
-      for (const [noteId, entry] of Object.entries(state.notes)) {
-        if (removedNoteIds.has(noteId)) {
-          if (entry.status !== 'removed') {
-            state.notes[noteId] = { ...entry, status: 'removed' };
-          }
-        } else if (entry.status === 'removed') {
-          state.notes[noteId] = { ...entry, status: 'unchanged' };
-        }
-      }
-      const removedConnRefKeys = new Set(snapshotRemoved.connectionReferenceKeys);
-      for (const [refKey, entry] of Object.entries(state.connectionReferences)) {
-        if (removedConnRefKeys.has(refKey)) {
-          if (entry.status !== 'removed') {
-            state.connectionReferences[refKey] = { ...entry, status: 'removed' };
-          }
-        } else if (entry.status === 'removed') {
-          state.connectionReferences[refKey] = { ...entry, status: 'unchanged' };
-        }
+      if (sizeById.size > 0) {
+        updateBaselineGraphNodeDimensions(state.baselineDeserialized.graph.children, sizeById);
       }
     });
   },
@@ -301,10 +271,6 @@ export const compareSlice = createSlice({
 export const {
   setCompareState,
   updateCompareDiff,
-  restoreCompareRemovedNodes,
-  restoreCompareRemovedWorkflowParameter,
-  restoreCompareRemovedNote,
-  restoreCompareRemovedConnectionReference,
   setCompareBaselineData,
   mergeCompareBaselineData,
   bumpCompareRevertVersion,

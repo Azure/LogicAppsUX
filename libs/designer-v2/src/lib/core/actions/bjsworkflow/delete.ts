@@ -10,9 +10,9 @@ import { clearPanel, setAlternateSelectedNode } from '../../state/panel/panelSli
 import { setValidationError } from '../../state/setting/settingSlice';
 import { deinitializeStaticResultProperty } from '../../state/staticresultschema/staticresultsSlice';
 import { deinitializeTokensAndVariables } from '../../state/tokens/tokensSlice';
-import { clearFocusNode, deleteMcpServer, deleteNode, replaceTriggerNode } from '../../state/workflow/workflowSlice';
+import { clearFocusNode, deleteMcpServer, deleteNode } from '../../state/workflow/workflowSlice';
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
-import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare, isWorkflowParameterRemovedInCompare } from '../../utils/compare';
+import { isNodeOrAncestorRemovedInCompare, isWorkflowParameterRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName } from '../../utils/parameters/helper';
 import { clearPendingFoundryUpdate } from './foundryUpdates';
 import { updateAllUpstreamNodes } from './initialize';
@@ -59,54 +59,17 @@ export const deleteOperation = createAsyncThunk(
       return;
     }
 
-    const compareRemovedNodeIds = initialState.compare?.isCompareView
-      ? Array.from(getRemovedCompareNodeIds(initialState.compare))
-      : undefined;
-
     batch(() => {
       if (clearFocus) {
         dispatch(clearFocusNode());
         dispatch(clearPanel());
       }
 
-      dispatch(deleteNode({ ...deletePayload, ...(compareRemovedNodeIds !== undefined ? { compareRemovedNodeIds } : {}) }));
+      dispatch(deleteNode(deletePayload));
       deleteCustomCodeInfo(nodeId, dispatch, getState() as RootState);
       deleteOperationDetails(nodeId, dispatch, getState() as RootState, isTrigger);
       updateAllUpstreamNodes(getState() as RootState, dispatch);
       deletePinnedOperation(nodeId, dispatch, getState() as RootState);
-    });
-  }
-);
-
-export const replaceTriggerOperation = createAsyncThunk(
-  'replaceTriggerOperation',
-  async ({ oldTriggerId, newTriggerId }: { oldTriggerId: string; newTriggerId: string }, { getState, dispatch }) => {
-    const initialState = getState() as RootState;
-    if (
-      (initialState.designerOptions && isWorkflowEditLocked(initialState.designerOptions)) ||
-      isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, oldTriggerId)
-    ) {
-      return;
-    }
-
-    const compareRemovedNodeIds = initialState.compare?.isCompareView
-      ? Array.from(getRemovedCompareNodeIds(initialState.compare))
-      : undefined;
-
-    batch(() => {
-      dispatch(
-        replaceTriggerNode({
-          oldTriggerId,
-          newTriggerId,
-          ...(compareRemovedNodeIds !== undefined ? { compareRemovedNodeIds } : {}),
-        })
-      );
-      deleteCustomCodeInfo(oldTriggerId, dispatch, getState() as RootState);
-      // Pass isTrigger=false so unnamed trigger-relative tokens (@triggerBody(), @triggerOutputs())
-      // survive trigger replacement while tokens explicitly referencing oldTriggerId are removed.
-      deleteOperationDetails(oldTriggerId, dispatch, getState() as RootState, false);
-      updateAllUpstreamNodes(getState() as RootState, dispatch);
-      deletePinnedOperation(oldTriggerId, dispatch, getState() as RootState);
     });
   }
 );
@@ -133,9 +96,6 @@ export const removeAllTokensFromNode = (
   const variables = nodeId ? state.tokens.variables[nodeId] : [];
   const nodeInputs = state.operations.inputParameters;
   for (const [nid, inputParam] of Object.entries(nodeInputs)) {
-    if (isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, nid)) {
-      continue;
-    }
     for (const [, group] of Object.entries(inputParam.parameterGroups)) {
       const parametersToUpdate: {
         groupId: string;

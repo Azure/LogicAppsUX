@@ -44,7 +44,7 @@ import { initScopeCopiedStaticResultProperties } from '../../state/staticresults
 import { storeStateToUndoRedoHistory } from './undoRedo';
 import { beginHistoryTransaction, endHistoryTransaction } from '../../state/undoRedo/undoRedoSlice';
 import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLock';
-import { getRemovedCompareNodeIds, isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
+import { isNodeOrAncestorRemovedInCompare } from '../../utils/compare';
 import { withHistoryTransaction } from '../../utils/middleware';
 
 type CopyOperationPayload = {
@@ -302,9 +302,6 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
   try {
     const currentState = getState() as RootState;
     const nodeId = getNonDuplicateNodeId(currentState.workflow.nodesMetadata, actionId);
-    const compareRemovedNodeIds = currentState.compare?.isCompareView
-      ? Array.from(getRemovedCompareNodeIds(currentState.compare))
-      : undefined;
 
     panelLoadingStarted = true;
     scopedDispatch(setIsPanelLoading(true));
@@ -316,7 +313,6 @@ export const pasteOperation = createAsyncThunk('pasteOperation', async (payload:
         relationshipIds: relationshipIds,
         operation: operationInfo,
         isParallelBranch,
-        compareRemovedNodeIds,
         ...(payload.skipUndoSnapshot && { skipUndoSnapshot: true }),
       })
     );
@@ -493,7 +489,6 @@ export const pasteScopeOperation = createAsyncThunk(
       if (Object.keys(staticResults).length > 0) {
         scopedDispatch(initScopeCopiedStaticResultProperties(replaceIdsOfExistingNodes(staticResults, pasteParams.renamedNodes)));
       }
-      const compareRemovedNodeIds = state.compare?.isCompareView ? Array.from(getRemovedCompareNodeIds(state.compare)) : undefined;
       scopedDispatch(
         pasteScopeNode({
           relationshipIds,
@@ -502,7 +497,6 @@ export const pasteScopeOperation = createAsyncThunk(
           nodesMetadata: actionNodesMetadata,
           allActions: allActionNames,
           isParallelBranch,
-          compareRemovedNodeIds,
         })
       );
 

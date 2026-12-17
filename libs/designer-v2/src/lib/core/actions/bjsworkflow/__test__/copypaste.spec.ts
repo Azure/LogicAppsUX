@@ -1,15 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
-import {
-  copyOperation,
-  copyOperations,
-  copyScopeOperation,
-  cutOperations,
-  extendUpstreamNodeIdsForScopePaste,
-  pasteOperation,
-  pasteScopeOperation,
-} from '../copypaste';
+import { copyOperations, cutOperations, extendUpstreamNodeIdsForScopePaste, pasteOperation, pasteScopeOperation } from '../copypaste';
 import * as serializer from '../serializer';
 import * as addActions from '../add';
 import * as operationDeserializer from '../operationdeserializer';
@@ -269,33 +261,6 @@ describe('copyOperations clipboard payload', () => {
     expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: cutOperations.fulfilled.type }));
   });
 
-  it('ignores removed compare ghost nodes in single-node and multi-node copy/cut', async () => {
-    vi.stubGlobal('navigator', { clipboard: undefined });
-    const state = createState();
-    state.compare = {
-      ...state.compare,
-      isCompareView: true,
-      nodes: {
-        Query: { status: 'removed', changes: [] },
-        Follow: { status: 'modified', changes: [] },
-      },
-    };
-    const store = createStore(state);
-    localStorage.setItem(LOCAL_STORAGE_KEYS.CLIPBOARD, 'unchanged');
-
-    await store.dispatch(copyOperation({ nodeId: 'Query' })).unwrap();
-    await store.dispatch(copyScopeOperation({ nodeId: 'Query' })).unwrap();
-    expect(localStorage.getItem(LOCAL_STORAGE_KEYS.CLIPBOARD)).toBe('unchanged');
-
-    await store.dispatch(copyOperations({ nodeIds: ['Query', 'Follow'] })).unwrap();
-    const copied = readClipboard();
-    expect(copied.nodes.map((node: { nodeId: string }) => node.nodeId)).toEqual(['Follow-copy']);
-
-    localStorage.setItem(LOCAL_STORAGE_KEYS.CLIPBOARD, 'before-cut');
-    await store.dispatch(cutOperations({ nodeIds: ['Query'] })).unwrap();
-    expect(localStorage.getItem(LOCAL_STORAGE_KEYS.CLIPBOARD)).toBe('before-cut');
-  });
-
   it('writes the same multi-node envelope to the native clipboard when that API is available', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { readText: vi.fn(), writeText } });
@@ -316,18 +281,14 @@ describe('copyOperations clipboard payload', () => {
   });
 });
 
-describe('pasteOperation / pasteScopeOperation edit lock and compare ghost target guard', () => {
+describe('pasteOperation / pasteScopeOperation compare edit lock', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  const makeEditLockState = (locked: boolean, removedNodeIds: string[] = []): RootState => {
+  const makeCompareState = (isReadOnlyCompare: boolean): RootState => {
     const state = clone(getMockedInitialRootState());
-    state.designerOptions.readOnly = locked;
+    state.designerOptions.readOnly = isReadOnlyCompare;
     state.designerOptions.isMonitoringView = false;
-    state.compare = {
-      ...(state.compare ?? {}),
-      isCompareView: removedNodeIds.length > 0,
-      nodes: Object.fromEntries(removedNodeIds.map((id) => [id, { status: 'removed' as const, changes: [] }])),
-    } as any;
+    state.compare = { ...(state.compare ?? {}), isCompareView: isReadOnlyCompare } as any;
     state.workflow.operations = {};
     state.workflow.nodesMetadata = { manual: { graphId: 'root', isRoot: true, isTrigger: true } } as any;
     return state;
@@ -357,23 +318,20 @@ describe('pasteOperation / pasteScopeOperation edit lock and compare ghost targe
     upstreamNodeIds: ['manual'],
   };
 
-  it('is a no-op for pasteOperation and pasteScopeOperation when readOnly is true or target is a removed compare node', async () => {
-    const readOnlyState = makeEditLockState(true);
+  it('is a no-op for pasteOperation and pasteScopeOperation when compare.isCompareView is true', async () => {
+    const state = makeCompareState(true);
     const dispatch = vi.fn();
-    await pasteOperation(singlePastePayload)(dispatch, () => readOnlyState, undefined);
-    await pasteScopeOperation(scopePastePayload)(dispatch, () => readOnlyState, undefined);
-    const removedTargetState = makeEditLockState(false, ['manual']);
-    await pasteOperation(singlePastePayload)(dispatch, () => removedTargetState, undefined);
-    await pasteScopeOperation(scopePastePayload)(dispatch, () => removedTargetState, undefined);
+    await pasteOperation(singlePastePayload)(dispatch, () => state, undefined);
+    await pasteScopeOperation(scopePastePayload)(dispatch, () => state, undefined);
     const types = dispatch.mock.calls.map(([a]) => a?.type);
     expect(types).not.toContain('workflow/pasteNode');
     expect(types).not.toContain('workflow/pasteScopeNode');
     expect(types).not.toContain('panel/setIsPanelLoading');
   });
 
-  it('blocks scopedDispatch writes and continuations on edit lock or generation advance, and tracks per-generation readiness', async () => {
-    // 1. pasteOperation: blocks helper writes on readOnly edit lock + clears panel loading, then blocks on generation advance without clearing new panel loading
-    let currentState = makeEditLockState(false);
+  it('blocks scopedDispatch writes and continuations on Compare entry or generation advance, and tracks per-generation readiness', async () => {
+    // 1. pasteOperation: blocks helper writes on Compare entry + clears panel loading, then blocks on generation advance without clearing new panel loading
+    let currentState = makeCompareState(false);
     let helperDispatch!: any;
     let d = defer();
     vi.spyOn(addActions, 'initializeOperationDetails').mockImplementation((_id, _info, _getState, passedDispatch) => {
@@ -389,16 +347,16 @@ describe('pasteOperation / pasteScopeOperation edit lock and compare ghost targe
     expect(isActiveGraphMetadataReady(currentState)).toBe(false);
 
     dispatch1.mockClear();
-    currentState = makeEditLockState(true);
+    currentState = makeCompareState(true);
     helperDispatch({ type: 'operations/lateHelperWrite' });
     expect(dispatch1).not.toHaveBeenCalled();
     d.resolve();
     await pending1;
     expect(dispatch1.mock.calls.map(([a]) => a?.type)).toEqual(['panel/setIsPanelLoading', 'pasteOperation/fulfilled']);
-    expect(isActiveGraphMetadataReady(makeEditLockState(false))).toBe(true);
+    expect(isActiveGraphMetadataReady(makeCompareState(false))).toBe(true);
 
     // Superseded generation does not block replacement graph readiness or clear its panel loading
-    currentState = makeEditLockState(false);
+    currentState = makeCompareState(false);
     helperDispatch = undefined;
     d = defer();
     const dispatchSuperseded = vi.fn();
@@ -415,7 +373,7 @@ describe('pasteOperation / pasteScopeOperation edit lock and compare ghost targe
     await pendingSuperseded;
     expect(dispatchSuperseded.mock.calls.map(([a]) => a?.type)).toEqual(['pasteOperation/fulfilled']);
 
-    // 2. pasteScopeOperation: blocks helper writes on edit lock and generation advance during dynamic hydration
+    // 2. pasteScopeOperation: blocks helper writes on Compare entry and generation advance during dynamic hydration
     let metaDispatch!: any;
     const dMeta = defer();
     vi.spyOn(operationDeserializer, 'initializeOperationMetadata').mockImplementation((_w, _c, _p, _cc, _k, passedDispatch) => {
@@ -429,7 +387,7 @@ describe('pasteOperation / pasteScopeOperation edit lock and compare ghost targe
     expect(isActiveGraphMetadataReady(currentState)).toBe(false);
 
     dispatchScope1.mockClear();
-    currentState = makeEditLockState(true);
+    currentState = makeCompareState(true);
     metaDispatch({ type: 'operations/lateScopeMetaWrite' });
     expect(dispatchScope1).not.toHaveBeenCalled();
     dMeta.resolve();
@@ -437,7 +395,7 @@ describe('pasteOperation / pasteScopeOperation edit lock and compare ghost targe
     expect(initDynamicSpy).not.toHaveBeenCalled();
     expect(dispatchScope1.mock.calls.map(([a]) => a?.type)).toEqual(['panel/setIsPanelLoading', 'pasteScopeOperation/fulfilled']);
 
-    currentState = makeEditLockState(false);
+    currentState = makeCompareState(false);
     let dynDispatch!: any;
     const dDyn = defer();
     vi.spyOn(operationDeserializer, 'initializeOperationMetadata').mockResolvedValue(undefined as any);

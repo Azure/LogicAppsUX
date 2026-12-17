@@ -15,7 +15,15 @@ import {
 } from '../../../core/state/panel/panelSelectors';
 import { setAlternateSelectedNode, updatePanelLocation } from '../../../core/state/panel/panelSlice';
 import { useUndoRedoClickToggle } from '../../../core/state/undoRedo/undoRedoSelectors';
-import { useActionMetadata, useRunData, useRunInstance, useRunMode } from '../../../core/state/workflow/workflowSelectors';
+import { useRawInputParameters } from '../../../core/state/operation/operationSelector';
+import {
+  selectEffectiveNodesMetadata,
+  selectEffectiveOperations,
+  useActionMetadata,
+  useRunData,
+  useRunInstance,
+  useRunMode,
+} from '../../../core/state/workflow/workflowSelectors';
 import { replaceId, setNodeDescription } from '../../../core/state/workflow/workflowSlice';
 import { isOperationNameValid, isTriggerNode } from '../../../core/utils/graph';
 import { CommentMenuItem } from '../../menuItems/commentMenuItem';
@@ -66,12 +74,16 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   const runMode = useRunMode();
   const runData = useRunData(selectedNode);
   const { isTrigger, nodesMetadata, idReplacements, operationInfo, showTriggerInfo } = useSelector((state: RootState) => {
-    const isAgent = equals(getRecordEntry(state.workflow.operations, selectedNode)?.type, 'agent');
-    const isTrigger = isTriggerNode(selectedNode, state.workflow.nodesMetadata) && !isAgent;
-    const operationInfo = state.operations.operationInfo[selectedNode];
+    const effectiveOperations = selectEffectiveOperations(state);
+    const effectiveNodesMetadata = selectEffectiveNodesMetadata(state);
+    const isAgent = equals(getRecordEntry(effectiveOperations, selectedNode)?.type, 'agent');
+    const isTrigger = isTriggerNode(selectedNode, effectiveNodesMetadata) && !isAgent;
+    const operationInfo =
+      getRecordEntry(state.operations.operationInfo, selectedNode) ??
+      (state.compare?.isCompareView ? getRecordEntry(state.compare.baselineMetadata?.operationInfo, selectedNode) : undefined);
     return {
       isTrigger,
-      nodesMetadata: state.workflow.nodesMetadata,
+      nodesMetadata: effectiveNodesMetadata,
       idReplacements: state.workflow.idReplacements,
       operationInfo,
       showTriggerInfo: isTrigger && operationInfo?.type === constants.SERIALIZED_TYPE.REQUEST && !isA2AWorkflow,
@@ -80,7 +92,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
 
   const [overrideWidth, setOverrideWidth] = useState<string | undefined>(undefined);
 
-  const inputs = useSelector((state: RootState) => state.operations.inputParameters[selectedNode]);
+  const inputs = useRawInputParameters(selectedNode);
 
   const alternateSelectedNodeData = usePanelNodeData(alternateSelectedNodeId);
   const selectedNodeData = usePanelNodeData(selectedNode);
@@ -299,12 +311,12 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
       onUnpinAction={unpinAction}
       onClose={() => {
         Object.keys(inputs?.parameterGroups ?? {}).forEach((parameterGroup) => {
-          inputs.parameterGroups[parameterGroup].parameters.forEach((parameter: any) => {
+          inputs?.parameterGroups[parameterGroup].parameters.forEach((parameter: any) => {
             const validationErrors = validateParameter(
               parameter,
               parameter.value,
               /* shouldValidateUnknownParameterAsError */ undefined,
-              shouldEncodeParameterValueForOperationBasedOnMetadata(operationInfo)
+              operationInfo ? shouldEncodeParameterValueForOperationBasedOnMetadata(operationInfo) : false
             );
             dispatch(
               updateParameterValidation({

@@ -21,7 +21,6 @@ import {
   cloneCompareValue,
   findMatchingBeforeParameter,
   getParameterCompareStatus,
-  isNodeRemovedInCompare,
   isParameterEffectivelyEmpty,
 } from '../../../../../core/utils/compare';
 import { useDependencies, useNodesInitialized, useOperationErrorInfo } from '../../../../../core/state/operation/operationSelector';
@@ -35,6 +34,8 @@ import {
 import type { AgentParameterDeclaration, VariableDeclaration } from '../../../../../core/state/tokens/tokensSlice';
 import { addAgentParameterToNode, updateAgentParameter, updateVariableInfo } from '../../../../../core/state/tokens/tokensSlice';
 import {
+  selectEffectiveNodesMetadata,
+  selectEffectiveOperations,
   useGetSwitchOrAgentParentId,
   useIsWithinAgenticLoop,
   useNodeMetadata,
@@ -185,13 +186,11 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
   const styles = useParametersTabStyles();
   const nodeMetadata = useNodeMetadata(selectedNodeId);
   const inputs = useSelector((state: RootState) => state.operations.inputParameters[selectedNodeId]);
-  const { tokenState, workflowParametersState, workflowState, compareState } = useSelector((state: RootState) => ({
+  const { tokenState, workflowParametersState, workflowState } = useSelector((state: RootState) => ({
     tokenState: state.tokens,
     workflowParametersState: state.workflowParameters,
     workflowState: state.workflow,
-    compareState: state.compare,
   }));
-  const nodeType = useSelector((state: RootState) => state.operations.operationInfo[selectedNodeId]?.type);
   const isNodeReadOnly = useIsNodeReadOnly(selectedNodeId);
   const nodesInitialized = useNodesInitialized();
   const nodeCompareData = useNodeCompareData(selectedNodeId);
@@ -204,6 +203,7 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
 
   const connectionName = useNodeConnectionName(selectedNodeId);
   const operationInfo = useOperationInfo(selectedNodeId);
+  const nodeType = operationInfo?.type;
   const showConnectionDisplay = useAllowUserToChangeConnection(operationInfo);
   const showIdentitySelector = useShowIdentitySelectorQuery(selectedNodeId);
   const errorInfo = useOperationErrorInfo(selectedNodeId);
@@ -265,8 +265,7 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     workflowParametersState,
     workflowState,
     replacedIds,
-    false,
-    compareState
+    false
   );
   const expressionGroup = getExpressionTokenSections();
 
@@ -504,7 +503,7 @@ export const ParameterSection = ({
   const dispatch = useDispatch<AppDispatch>();
   const intl = useIntl();
   const [sectionExpanded, setSectionExpanded] = useState<boolean>(false);
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
   const operationInfo = useOperationInfo(nodeId);
   const dependencies = useDependencies(nodeId);
 
@@ -599,29 +598,20 @@ export const ParameterSection = ({
     existingPendingUpdate?.updates?.instructions
   );
 
-  const {
-    variables,
-    upstreamNodeIds,
-    operationDefinition,
-    connectionReference,
-    idReplacements,
-    workflowParameters,
-    nodesMetadata,
-    compareState,
-  } = useSelector((state: RootState) => {
-    return {
-      upstreamNodeIds: getRecordEntry(state.tokens.outputTokens, nodeId)?.upstreamNodeIds,
-      variables: state.tokens.variables,
-      operationDefinition: getRecordEntry(state.workflow.newlyAddedOperations, nodeId)
-        ? undefined
-        : getRecordEntry(state.workflow.operations, nodeId),
-      connectionReference: getConnectionReference(state.connections, nodeId),
-      idReplacements: state.workflow.idReplacements,
-      workflowParameters: state.workflowParameters.definitions,
-      nodesMetadata: state.workflow.nodesMetadata,
-      compareState: state.compare,
-    };
-  });
+  const { variables, upstreamNodeIds, operationDefinition, connectionReference, idReplacements, workflowParameters, nodesMetadata } =
+    useSelector((state: RootState) => {
+      return {
+        upstreamNodeIds: getRecordEntry(state.tokens.outputTokens, nodeId)?.upstreamNodeIds,
+        variables: state.tokens.variables,
+        operationDefinition: getRecordEntry(state.workflow.newlyAddedOperations, nodeId)
+          ? undefined
+          : getRecordEntry(selectEffectiveOperations(state), nodeId),
+        connectionReference: getConnectionReference(state.connections, nodeId),
+        idReplacements: state.workflow.idReplacements,
+        workflowParameters: state.workflowParameters.definitions,
+        nodesMetadata: selectEffectiveNodesMetadata(state),
+      };
+    });
   const nodeGraphId = getRecordEntry(nodesMetadata, nodeId)?.graphId;
   const isWithinAgenticLoop = useIsWithinAgenticLoop(nodeGraphId);
   const isA2AWorkflow = useIsA2AWorkflow();
@@ -1493,15 +1483,10 @@ export const ParameterSection = ({
       agentUrlMetadata,
     };
 
-    const effectiveUpstreamNodeIds =
-      compareState?.isCompareView && !isNodeRemovedInCompare(compareState, nodeId)
-        ? (upstreamNodeIds ?? []).filter((upstreamId) => !isNodeRemovedInCompare(compareState, upstreamId))
-        : (upstreamNodeIds ?? []);
-
     const { editor, editorOptions } = getEditorAndOptions(
       operationInfo,
       param,
-      effectiveUpstreamNodeIds,
+      upstreamNodeIds ?? [],
       variables,
       deploymentsForCognitiveServiceAccount ?? [],
       isA2AWorkflow,
