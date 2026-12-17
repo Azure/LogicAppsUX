@@ -130,7 +130,7 @@ describe('Consumption draft save safety', () => {
     vi.restoreAllMocks();
   });
 
-  it('does not report a saved workflow when the forced draft save fails', async () => {
+  it('reports draft persistence failures to both autosave and Run without clearing dirty state', async () => {
     const failure = new Error('Draft PUT failed');
     mocks.save.mockImplementation(async (_resource, _workflow, _clearDirtyState, options) => {
       // The service only propagates an HTTP failure when its caller requests it.
@@ -143,21 +143,20 @@ describe('Consumption draft save safety', () => {
       expect(mocks.workflow?.definition).toEqual(production.properties.definition);
       expect(mocks.runButton?.forceSave).toBe(true);
     });
+    const commandBar = mocks.commandBar;
     const button = mocks.runButton;
     const workflow = mocks.workflow;
-    if (!button || !workflow) {
+    if (!commandBar || !button || !workflow) {
       throw new Error('Consumption designer has not initialized.');
     }
     const clearDirtyState = vi.fn();
-    let response: unknown;
     await act(async () => {
-      response = await button.saveDraftWorkflow(workflow, undefined, clearDirtyState, true);
+      await expect(commandBar.saveWorkflow(workflow, undefined, clearDirtyState, true)).rejects.toBe(failure);
+      await expect(button.saveDraftWorkflow(workflow, undefined, clearDirtyState, true)).rejects.toBe(failure);
     });
-    expect(mocks.save.mock.calls[0][3]).toEqual({ throwError: true });
-    expect(response).toBeUndefined();
+    expect(mocks.save.mock.calls.map((call) => call[3])).toEqual([{ throwError: true }, { throwError: true }]);
     expect(clearDirtyState).not.toHaveBeenCalled();
-    expect(console.error).toHaveBeenCalledWith(failure);
-    expect(window.alert).toHaveBeenCalledWith('Error saving workflow, check console for error object');
+    expect(window.alert).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -163,6 +163,31 @@ describe('Draft discard and autosave ordering', () => {
     expect(mounted.save).toHaveBeenCalledOnce();
   });
 
+  it.each(['serialization', 'Foundry flush', 'persistence'])('retries autosave after a %s failure without another edit', async (step) => {
+    const failure = new Error(`${step} failed`);
+    const save = vi.fn().mockResolvedValue(undefined);
+    if (step === 'serialization') {
+      mocks.serialize.mockRejectedValueOnce(failure);
+    } else if (step === 'Foundry flush') {
+      mocks.flush.mockRejectedValueOnce(failure);
+    } else {
+      save.mockRejectedValueOnce(failure);
+    }
+
+    mountCommandBar({ saveWorkflow: save });
+    await advance(5000);
+    await advance(1);
+    expect(screen.getByText('Error autosaving draft')).toBeInTheDocument();
+    expect(mocks.serialize).toHaveBeenCalledOnce();
+    await advance(4999);
+    await advance(1);
+    expect(mocks.serialize).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledTimes(step === 'serialization' ? 1 : 2);
+    expect(screen.queryByText('Error autosaving draft')).not.toBeInTheDocument();
+    await advance(5000);
+    expect(mocks.serialize).toHaveBeenCalledTimes(2);
+  });
+
   it('ignores input validation errors on removed compare ghost nodes so Publish stays enabled', () => {
     mocks.designerState = {
       operations: {

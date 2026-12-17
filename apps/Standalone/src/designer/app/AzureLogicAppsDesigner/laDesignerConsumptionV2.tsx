@@ -262,6 +262,9 @@ const DesignerEditorConsumption = () => {
     isDraftSave = false
   ): Promise<void> => {
     if (!workflowAndArtifactsData) {
+      if (isDraftSave) {
+        throw new Error('Workflow artifacts are not available for draft save');
+      }
       return;
     }
     const { definition, connectionReferences, parameters, notes } = workflowFromDesigner;
@@ -297,7 +300,10 @@ const DesignerEditorConsumption = () => {
       await saveWorkflowConsumption(workflowAndArtifactsData, workflowToSave, clearDirtyState, { throwError: isDraftSave }, isDraftSave);
 
       return workflowToSave;
-    } catch (e: any) {
+    } catch (e) {
+      if (isDraftSave) {
+        throw e;
+      }
       console.error(e);
       alert('Error saving workflow, check console for error object');
       return;
