@@ -27,6 +27,39 @@ const makeWorkflow = (
 });
 
 describe('revertPatch (pure JSON compare revert)', () => {
+  it('clears references to removed descendants without changing surviving tokens or Draft input', () => {
+    const consumer = {
+      type: 'Compose',
+      inputs: {
+        mixed: "keep @{outputs('Scope')} then @{outputs('Child')}!",
+        variable: "@variables('removed')",
+        nested: "@concat(body('Child'), 'suffix')",
+        literal: "@@outputs('Child')",
+      },
+      runAfter: {},
+    };
+    const baseline = makeWorkflow({ Scope: { type: 'Compose', inputs: 'baseline', runAfter: {} }, Consumer: consumer });
+    const draft = makeWorkflow({
+      Scope: {
+        type: 'Scope',
+        runAfter: {},
+        actions: {
+          Child: { type: 'Compose', inputs: 'draft', runAfter: {} },
+          Init: { type: 'InitializeVariable', inputs: { variables: [{ name: 'removed', type: 'string' }] }, runAfter: {} },
+        },
+      },
+      Consumer: consumer,
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Scope');
+    expect(result.workflow.definition.actions.Consumer.inputs).toEqual({
+      mixed: "keep @{outputs('Scope')} then !",
+      variable: '',
+      nested: '',
+      literal: "@@outputs('Child')",
+    });
+    expect(draft.definition.actions.Consumer.inputs).toEqual(consumer.inputs);
+  });
   it('reverts an added action by deleting it and rewiring downstream dependents without cycles', () => {
     const baseline = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },

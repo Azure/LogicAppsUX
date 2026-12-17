@@ -26,7 +26,7 @@ import {
 } from '../../../utils/compare';
 import { withHistoryTransaction } from '../../../utils/middleware';
 import { deleteWorkflowParameter } from '../delete';
-import { getAllPendingFoundryUpdates, restorePendingFoundryUpdates, type PendingFoundryUpdate } from '../foundryUpdates';
+import { reconcilePendingFoundryUpdates } from '../foundryUpdates';
 import { serializeWorkflow } from '../serializer';
 import { storeStateToUndoRedoHistory } from '../undoRedo';
 import { recomputeCompareDiff } from './recomputeDiff';
@@ -156,30 +156,11 @@ const applyWorkflowRevertPatch = async ({
       return;
     }
 
-    const existingFoundryUpdates = getAllPendingFoundryUpdates();
-    if (Object.keys(existingFoundryUpdates).length > 0) {
-      const patchedNodeIds = collectDefinitionNodeIds(patchResult.workflow.definition);
-      const clearedIds = new Set<string>();
-      if (clearFoundryUpdates) {
-        clearedIds.add(nodeId);
-        clearedIds.add(draftNodeId);
-        for (const id of patchResult.revertedDraftIds ?? []) {
-          clearedIds.add(id);
-        }
-      }
-      const nextFoundryUpdates: Record<string, PendingFoundryUpdate> = {};
-      for (const [pendingId, pendingUpdate] of Object.entries(existingFoundryUpdates)) {
-        const resolvedId = getRecordEntry(latestState.workflow.idReplacements, pendingId) ?? pendingId;
-        if (clearedIds.has(pendingId) || clearedIds.has(resolvedId)) {
-          continue;
-        }
-        if (!patchedNodeIds.has(resolvedId)) {
-          continue;
-        }
-        nextFoundryUpdates[resolvedId] = pendingUpdate;
-      }
-      restorePendingFoundryUpdates(nextFoundryUpdates);
-    }
+    reconcilePendingFoundryUpdates(
+      latestState.workflow.idReplacements,
+      collectDefinitionNodeIds(patchResult.workflow.definition),
+      clearFoundryUpdates ? new Set([nodeId, draftNodeId, ...(patchResult.revertedDraftIds ?? [])]) : undefined
+    );
 
     const postHydrationState = getState() as RootState;
     const liveOperationIds = new Set(Object.keys(postHydrationState.workflow.operations ?? {}));

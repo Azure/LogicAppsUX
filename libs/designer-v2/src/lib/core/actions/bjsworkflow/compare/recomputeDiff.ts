@@ -16,9 +16,10 @@ import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/u
 import type { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import { setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
 import type { AppDispatch, RootState } from '../../../store';
-import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
+import { collectDefinitionNodeIds, diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
 import { getCustomCodeFilesWithData } from '../../../utils/parameters/helper';
 import { withHistoryTransaction } from '../../../utils/middleware';
+import { reconcilePendingFoundryUpdates } from '../foundryUpdates';
 import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
 import { getWorkflowParameters, serializeWorkflow } from '../serializer';
 import {
@@ -172,6 +173,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
       if (!initializeGraphState.fulfilled.match(result) || isStale(getState() as RootState, expectedReloadGen)) {
         return;
       }
+      reconcilePendingFoundryUpdates(idReplacements, collectDefinitionNodeIds(currentDraft.definition));
       txDispatch(setIsWorkflowDirty(true));
       await runDeferredGraphHydration(expectedReloadGen, txDispatch, getState as () => RootState);
       if (isStale(getState() as RootState, expectedReloadGen)) {

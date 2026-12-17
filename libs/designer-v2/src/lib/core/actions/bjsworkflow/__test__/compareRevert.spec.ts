@@ -436,13 +436,21 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     });
 
     const store = buildTestStore(draft, prod);
-    // Rename live Step_Temp -> Step_A (collides with removed baseline Step_A!)
-    store.dispatch(replaceId({ originalId: 'Step_Temp', newId: 'Step_A' }));
-    await store.dispatch(recomputeCompareDiff());
+    const pendingUpdate = { projectEndpoint: 'https://example.com', agentId: 'agent', updates: { instructions: 'Draft' } };
+    setPendingFoundryUpdate('Step_Temp', pendingUpdate);
+    try {
+      store.dispatch(replaceId({ originalId: 'Step_Temp', newId: 'Step_A' }));
+      await store.dispatch(recomputeCompareDiff());
 
-    expect(store.getState().workflow.operations.Step_A).toBeDefined();
-    expect(store.getState().workflow.operations.Step_Temp).toBeUndefined();
-    expect(store.getState().compare.nodes.Step_A.status).toBe('unchanged');
+      expect(store.getState().workflow.operations.Step_A).toBeDefined();
+      expect(store.getState().workflow.operations.Step_Temp).toBeUndefined();
+      expect(store.getState().compare.nodes.Step_A.status).toBe('unchanged');
+      expect(getPendingFoundryUpdate('Step_A')).toEqual(pendingUpdate);
+      expect(getPendingFoundryUpdate('Step_Temp')).toBeUndefined();
+    } finally {
+      clearPendingFoundryUpdate('Step_A');
+      clearPendingFoundryUpdate('Step_Temp');
+    }
   });
 
   it('keeps the editor locked until a colliding rename finishes hydrating', async () => {

@@ -2,7 +2,19 @@ import type { Workflow } from '../../../common/models/workflow';
 import { buildConnectionReferencesFromConnectionsParameter } from '../connectors/connectionsParameter';
 import { SCOPE_CHILD_KEYS } from './compareFilters';
 import { cloneCompareValue as clone } from './parameterDiff';
-import { equals, removeIdTag, type ConnectionReference, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
+import {
+  equals,
+  ExpressionBuilder,
+  ExpressionParser,
+  isFunction,
+  isStringInterpolation,
+  isStringLiteral,
+  isTemplateExpression,
+  removeIdTag,
+  type ConnectionReference,
+  type Expression,
+  type LogicAppsV2,
+} from '@microsoft/logic-apps-shared';
 
 const CONTAINER_TYPES = new Set(['scope', 'if', 'foreach', 'until', 'switch', 'agent']);
 
@@ -405,7 +417,7 @@ const collectReferencedAssets = (operation: any, connectionKeys: Set<string>, st
   }
 };
 
-const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeId?: string): void => {
+const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeId?: string, visit?: (operation: any) => void): void => {
   if (!operation || typeof operation !== 'object') {
     return;
   }
@@ -418,7 +430,8 @@ const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeI
         continue;
       }
       ids.add(id);
-      walkOperationChildren(op, ids, excludeSubtreeId);
+      visit?.(op);
+      walkOperationChildren(op, ids, excludeSubtreeId, visit);
     }
   };
   walkActions(operation.actions);
@@ -435,9 +448,94 @@ const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeI
         continue;
       }
       ids.add(toolId);
+      visit?.(toolDef);
       walkActions(toolDef?.actions);
     }
   }
+};
+
+const operationReferenceFunctions = new Set(['action', 'actions', 'body', 'outputs', 'items', 'result', 'iterationindexes']);
+const expressionBuilder = new ExpressionBuilder();
+
+const clearRemovedOperationReferences = (before: LogicAppsV2.WorkflowDefinition, after: LogicAppsV2.WorkflowDefinition): void => {
+  const removedIds = collectDefinitionNodeIds(before);
+  for (const id of collectDefinitionNodeIds(after)) {
+    removedIds.delete(id);
+  }
+  const collectVariables = (definition: LogicAppsV2.WorkflowDefinition): Set<string> => {
+    const names = new Set<string>();
+    walkOperationChildren({ actions: definition.actions }, new Set(), undefined, (operation) => {
+      if (equals(operation?.type, 'InitializeVariable') && Array.isArray(operation.inputs?.variables)) {
+        for (const variable of operation.inputs.variables) {
+          if (typeof variable?.name === 'string') {
+            names.add(variable.name.toLowerCase());
+          }
+        }
+      }
+    });
+    return names;
+  };
+  const removedVariables = collectVariables(before);
+  for (const name of collectVariables(after)) {
+    removedVariables.delete(name);
+  }
+  if (!removedIds.size && !removedVariables.size) {
+    return;
+  }
+
+  const referencesRemoved = (expression: Expression): boolean => {
+    if (!isFunction(expression)) {
+      return false;
+    }
+    const name = expression.name.toLowerCase();
+    const target = expression.arguments[0];
+    if (target && isStringLiteral(target)) {
+      if (
+        name === 'variables'
+          ? removedVariables.has(target.value.toLowerCase())
+          : operationReferenceFunctions.has(name) && removedIds.has(target.value)
+      ) {
+        return true;
+      }
+    }
+    return expression.arguments.some(referencesRemoved) || expression.dereferences.some(({ expression }) => referencesRemoved(expression));
+  };
+  const cleanValue = (value: unknown): unknown => {
+    if (typeof value === 'string' && isTemplateExpression(value)) {
+      let expression: Expression;
+      try {
+        expression = ExpressionParser.parseTemplateExpression(value);
+      } catch {
+        // Leave incomplete Draft expressions intact.
+        return value;
+      }
+      if (isStringInterpolation(expression)) {
+        const segments = expression.segments.filter((segment) => !referencesRemoved(segment));
+        return segments.length === expression.segments.length
+          ? value
+          : expressionBuilder.buildTemplateExpression({ ...expression, segments });
+      }
+      return referencesRemoved(expression) ? '' : value;
+    }
+    if (Array.isArray(value)) {
+      return value.map(cleanValue);
+    }
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cleanValue(entry)]));
+    }
+    return value;
+  };
+  const cleanOperation = (operation: Record<string, unknown> | undefined) => {
+    if (!operation) {
+      return;
+    }
+    for (const key of ['inputs', 'expression', 'foreach', 'splitOn', 'trackedProperties']) {
+      if (key in operation) {
+        operation[key] = cleanValue(operation[key]);
+      }
+    }
+  };
+  walkOperationChildren({ actions: after.actions }, new Set(), undefined, cleanOperation);
 };
 
 export const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {
@@ -763,7 +861,7 @@ const syncWorkflowKindForTrigger = (nextDraft: Workflow, baselineWorkflow: Workf
  * Pure JSON patch that reverts a single node (added, modified, or removed trigger/action/scope/MCP tool)
  * in `draftWorkflow` back to its state in `baselineWorkflow`.
  */
-export const patchWorkflowRevertNode = (
+const patchWorkflowRevertNodeDefinition = (
   draftWorkflow: Workflow,
   baselineWorkflow: Workflow,
   nodeId: string,
@@ -893,6 +991,19 @@ export const patchWorkflowRevertNode = (
   }
 
   return { workflow: draftWorkflow, changed: false };
+};
+
+export const patchWorkflowRevertNode = (
+  draftWorkflow: Workflow,
+  baselineWorkflow: Workflow,
+  nodeId: string,
+  draftNodeIdOverride?: string
+): RevertPatchResult => {
+  const result = patchWorkflowRevertNodeDefinition(draftWorkflow, baselineWorkflow, nodeId, draftNodeIdOverride);
+  if (result.changed) {
+    clearRemovedOperationReferences(draftWorkflow.definition, result.workflow.definition);
+  }
+  return result;
 };
 
 /**
