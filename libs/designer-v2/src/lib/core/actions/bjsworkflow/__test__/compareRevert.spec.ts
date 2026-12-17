@@ -5,6 +5,7 @@ import {
   InitLoggerService,
   InitOperationManifestService,
   InitWorkflowService,
+  SerializationErrorCode,
   StaticResultService,
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
@@ -20,13 +21,21 @@ import {
   markGraphLoadGenerationReady,
 } from '../../../parsers/graphLoadGeneration';
 import compareReducer, { setCompareState } from '../../../state/compare/compareSlice';
-import connectionReducer, { initializeConnectionReferences } from '../../../state/connection/connectionSlice';
+import connectionReducer, {
+  initializeConnectionReferences,
+  initializeConnectionsMappings,
+} from '../../../state/connection/connectionSlice';
 import customCodeReducer, { deleteCustomCode, initCustomCode, renameCustomCodeFile } from '../../../state/customcode/customcodeSlice';
 import designerOptionsReducer, { initDesignerOptions } from '../../../state/designerOptions/designerOptionsSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { selectEffectiveNotes } from '../../../state/notes/notesSelectors';
 import notesReducer, { deleteNote, initializeNotes, restoreNote } from '../../../state/notes/notesSlice';
-import operationsReducer, { initializeNodes, initializeOperationInfo } from '../../../state/operation/operationMetadataSlice';
+import { ErrorLevel } from '../../../state/operation/errorLevel';
+import operationsReducer, {
+  initializeNodes,
+  initializeOperationInfo,
+  updateErrorDetails,
+} from '../../../state/operation/operationMetadataSlice';
 import panelReducer, { changePanelNode } from '../../../state/panel/panelSlice';
 import settingsReducer, { setValidationError } from '../../../state/setting/settingSlice';
 import { ValidationErrorKeys, ValidationErrorType } from '../../../../ui/settings/validation/validation';
@@ -87,6 +96,23 @@ const initPowerShellManifest = () => {
           type: 'object',
           properties: { CodeFile: { 'x-ms-editor': 'code', 'x-ms-editor-options': { language: 'powershell', rawValue: true } } },
         },
+        outputs: { type: 'object', properties: {} },
+      },
+    }),
+  } as any);
+};
+
+const initConnectionTestManifest = (type: 'Compose' | 'ServiceProvider') => {
+  getReactQueryClient().clear();
+  InitOperationManifestService({
+    isSupported: (operationType: string) => operationType === type,
+    isBuiltInConnector: () => true,
+    isAliasingSupported: () => false,
+    getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/test', operationId: 'compose' }),
+    getOperationManifest: vi.fn().mockResolvedValue({
+      properties: {
+        connection: { required: type === 'ServiceProvider' },
+        inputs: { type: 'object', properties: {} },
         outputs: { type: 'object', properties: {} },
       },
     }),
@@ -805,6 +831,107 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
       clearPendingFoundryUpdate('Surviving_Agent');
     }
   });
+
+  it.each(['revert', 'rename'])('allows validated serialization after an internal Compare %s removes an errored ID', async (change) => {
+    initConnectionTestManifest('Compose');
+    const sharedActions = {
+      Shared: { type: 'Compose', inputs: 'shared', runAfter: {} },
+      Sibling: { type: 'Compose', inputs: 'keep', runAfter: {} },
+    };
+    const prod = makeWorkflow(sharedActions);
+    const draft = makeWorkflow({
+      ...sharedActions,
+      Added: { type: 'Compose', inputs: 'draft', runAfter: {} },
+    });
+    const store = buildTestStore(draft, prod);
+    const previousId = change === 'revert' ? 'Added' : 'Shared';
+    const errorInfo = {
+      level: ErrorLevel.Connection,
+      message: 'Invalid connection',
+      ...(change === 'rename' ? { error: { source: 'invalidConnectionReferenceValidation' } } : {}),
+    };
+    store.dispatch(updateErrorDetails({ id: previousId, errorInfo }));
+    const invalidConnections = { code: SerializationErrorCode.INVALID_CONNECTIONS };
+    const serialize = () => serializeWorkflow(store.getState(), { skipValidation: false, ignoreNonCriticalErrors: true });
+    await expect(serialize()).rejects.toMatchObject(invalidConnections);
+
+    if (change === 'revert') {
+      await store.dispatch(revertCompareNode({ nodeId: previousId })).unwrap();
+    } else {
+      store.dispatch(replaceId({ originalId: previousId, newId: 'Renamed' }));
+      await store.dispatch(recomputeCompareDiff()).unwrap();
+    }
+
+    expect(store.getState().workflow.operations[previousId]).toBeUndefined();
+    expect(store.getState().operations.errors[previousId]).toBeUndefined();
+    const serialized = await serialize();
+    expect(serialized.definition.actions).not.toHaveProperty(previousId);
+
+    if (change === 'revert') {
+      await store.dispatch(onUndoClick());
+      expect(store.getState().workflow.operations[previousId]).toBeDefined();
+      await store.dispatch(onRedoClick());
+      expect((await serialize()).definition.actions).not.toHaveProperty(previousId);
+    } else {
+      expect(serialized.definition.actions).toHaveProperty('Renamed');
+    }
+  });
+
+  it.each(['revert', 'rename'])('keeps an independently owned connection error on a live action after Compare %s', async (change) => {
+    initConnectionTestManifest('Compose');
+    const sharedActions = { Shared: { type: 'Compose', inputs: 'keep', runAfter: {} } };
+    const store = buildTestStore(
+      makeWorkflow({ ...sharedActions, Added: { type: 'Compose', inputs: 'draft', runAfter: {} } }),
+      makeWorkflow(sharedActions)
+    );
+    const errorInfo = { level: ErrorLevel.Connection, message: 'The managed identity no longer exists.' };
+    store.dispatch(updateErrorDetails({ id: 'Shared', errorInfo }));
+
+    if (change === 'revert') {
+      await store.dispatch(revertCompareNode({ nodeId: 'Added' })).unwrap();
+    } else {
+      store.dispatch(replaceId({ originalId: 'Shared', newId: 'Renamed' }));
+      await store.dispatch(recomputeCompareDiff()).unwrap();
+      expect(store.getState().operations.errors.Shared).toBeUndefined();
+    }
+
+    const liveId = change === 'revert' ? 'Shared' : 'Renamed';
+    expect(store.getState().operations.errors[liveId]?.[ErrorLevel.Connection]).toEqual(errorInfo);
+    await expect(serializeWorkflow(store.getState())).rejects.toMatchObject({ code: SerializationErrorCode.INVALID_CONNECTIONS });
+  });
+
+  it.each([true, false])(
+    'revalidates a reverted action without discarding errors for unchanged bindings (changed: %s)',
+    async (changed) => {
+      initConnectionTestManifest('ServiceProvider');
+      const makeAction = (connectionName: string, value: string) => ({
+        type: 'ServiceProvider',
+        inputs: {
+          serviceProviderConfiguration: { serviceProviderId: '/serviceProviders/test', operationId: 'compose', connectionName },
+          parameters: { value },
+        },
+        runAfter: {},
+      });
+      const draftConnection = changed ? 'Draft' : 'Baseline';
+      const prod = makeWorkflow({ Shared: makeAction('Baseline', 'before') });
+      const draft = makeWorkflow({ Shared: makeAction(draftConnection, 'after') });
+      const store = buildTestStore(draft, prod);
+      store.dispatch(initializeConnectionsMappings({ Shared: draftConnection }));
+      const errorInfo = { level: ErrorLevel.Connection, message: 'Previous connection setup failed.' };
+      store.dispatch(updateErrorDetails({ id: 'Shared', errorInfo }));
+
+      await store.dispatch(revertCompareNode({ nodeId: 'Shared' })).unwrap();
+
+      expect(store.getState().connections.connectionsMapping.Shared).toBe('Baseline');
+      const connectionError = store.getState().operations.errors.Shared?.[ErrorLevel.Connection];
+      if (changed) {
+        expect(connectionError?.error).toMatchObject({ source: 'invalidConnectionReferenceValidation' });
+      } else {
+        expect(connectionError).toEqual(errorInfo);
+      }
+      await expect(serializeWorkflow(store.getState())).rejects.toMatchObject({ code: SerializationErrorCode.INVALID_CONNECTIONS });
+    }
+  );
 
   it('clears stale settings.validationErrors for deleted and reverted nodes after revert', async () => {
     const prod = makeWorkflow({

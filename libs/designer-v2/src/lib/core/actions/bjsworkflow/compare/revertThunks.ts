@@ -186,6 +186,7 @@ const applyWorkflowRevertPatch = async ({
         compareWorkflow: baselineWorkflow,
         compareLabels: latestState.compare.labels,
         deferHydration: true,
+        revertedOperationIds: patchResult.revertedDraftIds,
         preserveWorkflowParameters: true,
       })
     );

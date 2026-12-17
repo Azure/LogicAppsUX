@@ -1,5 +1,5 @@
 import constants from '../../common/constants';
-import type { Workflow } from '../../common/models/workflow';
+import { isExpressionConnectionMapping, type Workflow } from '../../common/models/workflow';
 import { getConnectionsApiAndMapping } from '../actions/bjsworkflow/connections';
 import { updateWorkflowParameters } from '../actions/bjsworkflow/initialize';
 import {
@@ -18,11 +18,14 @@ import {
 import { initializeConnectionReferences } from '../state/connection/connectionSlice';
 import { openCombineVariableModal } from '../state/modal/modalSlice';
 import { initializeNotes } from '../state/notes/notesSlice';
+import { ErrorLevel } from '../state/operation/errorLevel';
+import { updateErrorDetails } from '../state/operation/operationMetadataSlice';
 import { initializeStaticResultProperties } from '../state/staticresultschema/staticresultsSlice';
 import type { WorkflowKind } from '../state/workflow/workflowInterfaces';
 import { setCollapsedGraphIds } from '../state/workflow/workflowSlice';
 import type { RootState } from '../store';
 import { cloneCompareValue, diffNonWorkflowData, mergeDeserializedWorkflows } from '../utils/compare';
+import { getConnectionReference } from '../utils/connectors/connections';
 import { buildConnectionReferencesFromConnectionsParameter } from '../utils/connectors/connectionsParameter';
 import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
 import { parseWorkflowKind } from '../utils/workflow';
@@ -44,6 +47,7 @@ import { Deserialize as BJSDeserialize } from './BJSWorkflow/BJSDeserializer';
 import type { WorkflowNode } from './models/workflowNode';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import {
+  deepCompareObjects,
   getRecordEntry,
   LOCAL_STORAGE_KEYS,
   LoggerService,
@@ -64,6 +68,7 @@ interface InitWorkflowPayload {
 
 type DeferredGraphHydrationRunner = (dispatch: Dispatch, getState: () => RootState) => Promise<void>;
 const pendingGraphHydrations = new Map<number, DeferredGraphHydrationRunner>();
+const nonConnectionErrorLevels = Object.values(ErrorLevel).filter((level) => level !== ErrorLevel.Connection);
 
 export const runDeferredGraphHydration = async (loadGeneration: number, dispatch: Dispatch, getState: () => RootState): Promise<void> => {
   const runner = pendingGraphHydrations.get(loadGeneration);
@@ -113,6 +118,7 @@ export const initializeGraphState = createAsyncThunk<
     compareWorkflow?: Workflow;
     compareLabels?: CompareLabels;
     deferHydration?: boolean;
+    revertedOperationIds?: string[];
     preserveWorkflowParameters?: boolean;
     onMetadataReady?: () => void;
     onHydrationSettled?: () => void;
@@ -128,6 +134,7 @@ export const initializeGraphState = createAsyncThunk<
       compareWorkflow?: Workflow;
       compareLabels?: CompareLabels;
       deferHydration?: boolean;
+      revertedOperationIds?: string[];
       preserveWorkflowParameters?: boolean;
       onMetadataReady?: () => void;
       onHydrationSettled?: () => void;
@@ -141,10 +148,11 @@ export const initializeGraphState = createAsyncThunk<
       compareWorkflow,
       compareLabels,
       deferHydration,
+      revertedOperationIds,
       onMetadataReady,
       onHydrationSettled,
     } = graphState;
-    const { workflow, designerOptions, compare } = getState() as RootState;
+    const { workflow, designerOptions, compare, connections: previousConnections } = getState() as RootState;
     const spec = workflow.workflowSpec;
     pendingGraphHydrations.clear();
     const loadGeneration = advanceGraphLoadGeneration();
@@ -315,6 +323,26 @@ export const initializeGraphState = createAsyncThunk<
             LoggerService().endTrace(traceId, { status: Status.Success });
             return;
           }
+          const previousErrors = isCompareMode && deferHydration ? hydrationGetState().operations.errors : undefined;
+          if (previousErrors) {
+            const liveOperations = deserializedWorkflow.actionData;
+            const revertedIds = new Set(revertedOperationIds);
+            for (const id of Object.keys(previousErrors)) {
+              if (!getRecordEntry(liveOperations, id)) {
+                guardedDispatch(updateErrorDetails({ id, clear: true }));
+              } else if (revertedIds.has(id)) {
+                guardedDispatch(updateErrorDetails({ id, clearLevels: nonConnectionErrorLevels }));
+              }
+            }
+            // Renaming alone doesn't repair connection setup or identity errors. Move these to
+            // the new ID and let hydration refresh validator-owned errors against the live mapping.
+            for (const [id, renamedId] of Object.entries(workflow.idReplacements)) {
+              const connectionError = getRecordEntry(previousErrors, id)?.[ErrorLevel.Connection];
+              if (connectionError && renamedId !== id && getRecordEntry(liveOperations, renamedId) && !revertedIds.has(renamedId)) {
+                guardedDispatch(updateErrorDetails({ id: renamedId, errorInfo: connectionError }));
+              }
+            }
+          }
           const customCodeWithData = getCustomCodeFilesWithData(hydrationGetState().customCode);
           await Promise.all([
             initializeOperationMetadata(
@@ -330,6 +358,33 @@ export const initializeGraphState = createAsyncThunk<
           if (isStaleLoad()) {
             LoggerService().endTrace(traceId, { status: Status.Success });
             return;
+          }
+          if (previousErrors && revertedOperationIds?.length) {
+            // Metadata hydration can rebuild action errors, but only a changed binding makes an
+            // independently reported connection error obsolete.
+            const currentConnections = hydrationGetState().connections;
+            for (const id of revertedOperationIds) {
+              const previousError = getRecordEntry(previousErrors, id)?.[ErrorLevel.Connection];
+              const currentError = getRecordEntry(hydrationGetState().operations.errors, id)?.[ErrorLevel.Connection];
+              const operation = getRecordEntry(deserializedWorkflow.actionData, id);
+              if (!previousError || currentError !== previousError || !operation) {
+                continue;
+              }
+              const previousOperation = getRecordEntry(workflow.operations, id);
+              const previousMapping = getRecordEntry(previousConnections.connectionsMapping, id);
+              const currentMapping = getRecordEntry(currentConnections.connectionsMapping, id);
+              if (
+                previousOperation?.type !== operation.type ||
+                previousOperation?.kind !== operation.kind ||
+                (previousMapping !== currentMapping &&
+                  (!isExpressionConnectionMapping(previousMapping) ||
+                    !isExpressionConnectionMapping(currentMapping) ||
+                    !deepCompareObjects(previousMapping, currentMapping))) ||
+                !deepCompareObjects(getConnectionReference(previousConnections, id), getConnectionReference(currentConnections, id))
+              ) {
+                guardedDispatch(updateErrorDetails({ id, clearLevels: [ErrorLevel.Connection] }));
+              }
+            }
           }
           markGraphLoadGenerationReady(loadGeneration);
           onMetadataReady?.();
