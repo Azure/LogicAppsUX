@@ -19,13 +19,8 @@ export const hasInvalidWorkflowParameterNames = (state: DesignerRootState): bool
   if (!definitions) {
     return false;
   }
-  const compareWorkflowParams = state.compare?.isCompareView ? state.compare.workflowParameters : undefined;
   const seenNames = new Set<string>();
-  for (const [id, param] of Object.entries(definitions)) {
-    const lookupKey = param?.name || id;
-    if (compareWorkflowParams?.[lookupKey]?.status === 'removed') {
-      continue;
-    }
+  for (const param of Object.values(definitions)) {
     const normalized = param?.name?.trim().toLowerCase() ?? '';
     if (!normalized || seenNames.has(normalized)) {
       return true;

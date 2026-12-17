@@ -144,6 +144,7 @@ describe('laDesignerV2 compare view transition serialization guards', () => {
 
     const uniqueParamState = {
       ...mockState(),
+      compare: { isCompareView: true, workflowParameters: { Removed: { status: 'removed' } } },
       workflowParameters: {
         definitions: {
           p1: { name: 'Env', type: 'String', value: 'dev' },
@@ -162,26 +163,26 @@ describe('laDesignerV2 compare view transition serialization guards', () => {
     ).toEqual(fixture);
     expect(serialize).toHaveBeenCalledTimes(1);
 
-    // Removed compare workflow parameters are excluded from validation
-    const removedGhostParamState = {
+    // The Compare diff can still show Env as removed while the Draft already contains it.
+    const staleCompareState = {
       ...mockState(),
       compare: { isCompareView: true, workflowParameters: { Env: { status: 'removed' } } },
       workflowParameters: {
         definitions: {
-          Env: { name: '', type: 'String', value: 'old' },
-          'p-live': { name: 'Region', type: 'String', value: 'westus' },
+          'p-first': { name: 'Env', type: 'String', value: 'dev' },
+          'p-second': { name: 'ENV', type: 'String', value: 'prod' },
         },
       },
     } as unknown as DesignerRootState;
     expect(
       await serializeFreshDraftWorkflow({
-        getState: () => removedGhostParamState,
+        getState: () => staleCompareState,
         isReady: () => true,
         getLoadGeneration: () => 1,
         serialize,
         inFlightRef,
       })
-    ).toEqual(fixture);
-    expect(serialize).toHaveBeenCalledTimes(2);
+    ).toBeNull();
+    expect(serialize).toHaveBeenCalledTimes(1);
   });
 });
