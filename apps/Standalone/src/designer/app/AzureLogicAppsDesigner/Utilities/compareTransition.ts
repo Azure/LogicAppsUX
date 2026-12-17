@@ -35,6 +35,27 @@ export const hasInvalidWorkflowParameterNames = (state: DesignerRootState): bool
   return false;
 };
 
+export const buildCodeViewPublishWorkflow = (
+  codeWorkflow: { definition?: Workflow['definition']; kind?: string },
+  draftArtifacts: {
+    fallbackKind?: string;
+    connectionReferences?: Workflow['connectionReferences'];
+    parameters?: Workflow['parameters'];
+    notes?: Workflow['notes'];
+  }
+): Workflow => {
+  if (!codeWorkflow?.definition) {
+    throw new Error('Code view workflow is missing a definition.');
+  }
+  return {
+    definition: codeWorkflow.definition,
+    kind: codeWorkflow.kind ?? draftArtifacts.fallbackKind,
+    connectionReferences: draftArtifacts.connectionReferences ?? {},
+    parameters: draftArtifacts.parameters,
+    notes: draftArtifacts.notes,
+  };
+};
+
 export const serializeFreshDraftWorkflow = async ({
   getState,
   isReady,

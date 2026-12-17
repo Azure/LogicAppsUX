@@ -4,6 +4,7 @@ import { IntlProvider } from 'react-intl';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { ChannelsTab } from '../index';
+import constants from '../../../../../../common/constants';
 import { advanceGraphLoadGeneration } from '../../../../../../core/parsers/graphLoadGeneration';
 import { initializeNodeOperationInputsData } from '../../../../../../core/state/operation/operationMetadataSlice';
 import { setIsWorkflowParametersDirty } from '../../../../../../core/state/workflowparameters/workflowparametersSlice';
@@ -34,6 +35,7 @@ const createMockStore = (initialState: {
   readOnly?: boolean;
   isCompareView?: boolean;
   removedNodeId?: string;
+  beforeInputParameters?: Record<string, any>;
 }) => {
   const dispatched: Array<{ type: string }> = [];
   const stateRef = {
@@ -41,6 +43,7 @@ const createMockStore = (initialState: {
     compare: {
       isCompareView: initialState.isCompareView ?? false,
       nodes: initialState.removedNodeId ? { [initialState.removedNodeId]: { status: 'removed' } } : {},
+      beforeInputParameters: initialState.beforeInputParameters ?? {},
     },
     operations: { inputParameters: {} },
   };
@@ -189,5 +192,27 @@ describe('ChannelsTab', () => {
       expect(dispatched.some((a) => a.type === initializeNodeOperationInputsData.type)).toBe(true);
       expect(dispatched.some((a) => a.type === setIsWorkflowParametersDirty.type)).toBe(true);
     });
+  });
+
+  it('reads baseline channel parameters from compare.beforeInputParameters for removed agents', () => {
+    const { store } = createMockStore({
+      isCompareView: true,
+      removedNodeId: 'Agent_1',
+      beforeInputParameters: {
+        [`Agent_1${constants.CHANNELS.INPUT}agentInput`]: { default: { id: 'default', parameters: [] } },
+        [`Agent_1${constants.CHANNELS.OUTPUT}agentOutput`]: { default: { id: 'default', parameters: [] } },
+      },
+    });
+    const { getByDisplayValue } = render(
+      <Provider store={store}>
+        <IntlProvider locale="en">
+          <ChannelsTab nodeId="Agent_1" />
+        </IntlProvider>
+      </Provider>
+    );
+
+    const bothRadio = getByDisplayValue('input-ouput') as HTMLInputElement;
+    expect(bothRadio.checked).toBe(true);
+    expect(bothRadio.disabled).toBe(true);
   });
 });

@@ -18,7 +18,13 @@ import {
   useOrderedChangedNodeIds,
 } from '../compareSelectors';
 import { compareSlice, setCompareBaselineData, setCompareState } from '../compareSlice';
-import { useRootTriggerId } from '../../workflow/workflowSelectors';
+import {
+  selectEffectiveCompareOverlay,
+  selectEffectiveWorkflowGraph,
+  useEffectiveNodeIds,
+  useRootTriggerId,
+} from '../../workflow/workflowSelectors';
+import workflowReducer, { collapseGraphsToShowNode } from '../../workflow/workflowSlice';
 import { useNodeConnectionId } from '../../connection/connectionSelector';
 
 const createWrapper = (
@@ -255,5 +261,132 @@ describe('compareSelectors', () => {
     const normalDesigner = createEditableStore(false, false);
     expect(renderHook(() => useIsCompareEditable(), { wrapper: normalDesigner }).result.current).toBe(false);
     expect(renderHook(() => useIsNodeReadOnly('Removed_Action'), { wrapper: normalDesigner }).result.current).toBe(false);
+  });
+
+  it('memoizes selectEffectiveCompareOverlay independently of workflow.operations edits, includes removed ghosts in useEffectiveNodeIds, and expands collapsed ancestors for removed ghosts', () => {
+    const draftGraph = {
+      id: 'root',
+      type: 'GRAPH_NODE',
+      children: [
+        { id: 'manual', type: 'OPERATION_NODE' },
+        {
+          id: 'Scope_1',
+          type: 'GRAPH_NODE',
+          children: [
+            { id: 'Scope_1-#scope', type: 'SCOPE_CARD_NODE' },
+            { id: 'Live_Child', type: 'OPERATION_NODE' },
+          ],
+          edges: [{ id: 'Scope_1-#scope-Live_Child', source: 'Scope_1-#scope', target: 'Live_Child', type: 'ONLY_EDGE' }],
+        },
+      ],
+      edges: [{ id: 'manual-Scope_1', source: 'manual', target: 'Scope_1', type: 'ONLY_EDGE' }],
+    } as any;
+    const baselineGraph = {
+      id: 'root',
+      type: 'GRAPH_NODE',
+      children: [
+        { id: 'manual', type: 'OPERATION_NODE' },
+        {
+          id: 'Scope_1',
+          type: 'GRAPH_NODE',
+          children: [
+            { id: 'Scope_1-#scope', type: 'SCOPE_CARD_NODE' },
+            { id: 'Live_Child', type: 'OPERATION_NODE' },
+            { id: 'Removed_Child', type: 'OPERATION_NODE' },
+          ],
+          edges: [
+            { id: 'Scope_1-#scope-Live_Child', source: 'Scope_1-#scope', target: 'Live_Child', type: 'ONLY_EDGE' },
+            { id: 'Live_Child-Removed_Child', source: 'Live_Child', target: 'Removed_Child', type: 'ONLY_EDGE' },
+          ],
+        },
+      ],
+      edges: [{ id: 'manual-Scope_1', source: 'manual', target: 'Scope_1', type: 'ONLY_EDGE' }],
+    } as any;
+
+    const store = configureStore({
+      reducer: {
+        compare: compareSlice.reducer,
+        workflow: workflowReducer,
+        designerOptions: () => ({ readOnly: false, isMonitoringView: false }),
+      },
+      preloadedState: {
+        workflow: {
+          graph: draftGraph,
+          operations: {
+            manual: { type: 'Request', kind: 'Http' },
+            Scope_1: { type: 'Scope', actions: {} },
+            Live_Child: { type: 'Compose', inputs: 'v1' },
+          },
+          nodesMetadata: {
+            manual: { graphId: 'root', isTrigger: true },
+            Scope_1: { graphId: 'root', actionCount: 1 },
+            Live_Child: { graphId: 'Scope_1' },
+          },
+          collapsedGraphIds: { Scope_1: true },
+          focusedCanvasNodeId: undefined,
+          idReplacements: {},
+          newlyAddedOperations: {},
+          isDirty: false,
+          isDraftMode: false,
+          timelineRepetitionIndex: 0,
+          timelineRepetitionArray: [],
+          agentsGraphLeafComponents: {},
+          edgeCountsByLocation: {},
+        } as any,
+      },
+    });
+    store.dispatch(
+      setCompareState({
+        isCompareView: true,
+        baselineDeserialized: {
+          graph: baselineGraph,
+          actionData: {
+            manual: { type: 'Request', kind: 'Http' },
+            Scope_1: { type: 'Scope', actions: {} },
+            Live_Child: { type: 'Compose', inputs: 'v1' },
+            Removed_Child: { type: 'Compose', inputs: 'gone' },
+          },
+          nodesMetadata: {
+            manual: { graphId: 'root', isTrigger: true },
+            Scope_1: { graphId: 'root', actionCount: 2 },
+            Live_Child: { graphId: 'Scope_1' },
+            Removed_Child: { graphId: 'Scope_1' },
+          },
+        } as any,
+        diff: {
+          nodes: {
+            Removed_Child: { nodeId: 'Removed_Child', status: 'removed', before: { type: 'Compose', inputs: 'gone' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 1, unchanged: 3, edgeChanges: 0 },
+        },
+      })
+    );
+
+    const state1 = store.getState() as any;
+    const overlay1 = selectEffectiveCompareOverlay(state1);
+    const stateWithEditedOperation = {
+      ...state1,
+      workflow: {
+        ...state1.workflow,
+        operations: {
+          ...state1.workflow.operations,
+          Live_Child: { type: 'Compose', inputs: 'v2' },
+        },
+      },
+    };
+    const overlay2 = selectEffectiveCompareOverlay(stateWithEditedOperation);
+    expect(overlay2).toBe(overlay1);
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+    const effectiveIds = renderHook(() => useEffectiveNodeIds(), { wrapper }).result.current;
+    expect(effectiveIds).toContain('Removed_Child');
+    expect(effectiveIds).toContain('Live_Child');
+
+    // Expanding collapsed ancestors for a removed ghost using the effective graph uncollapses Scope_1
+    const effectiveGraph = selectEffectiveWorkflowGraph(state1);
+    expect(store.getState().workflow.collapsedGraphIds.Scope_1).toBe(true);
+    store.dispatch(collapseGraphsToShowNode({ nodeId: 'Removed_Child', graph: effectiveGraph }));
+    expect(store.getState().workflow.collapsedGraphIds.Scope_1).toBe(false);
   });
 });

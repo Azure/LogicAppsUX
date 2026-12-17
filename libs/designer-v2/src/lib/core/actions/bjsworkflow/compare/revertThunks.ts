@@ -1,5 +1,11 @@
 import type { Workflow, WorkflowParameter } from '../../../../common/models/workflow';
-import { getActiveGraphLoadGeneration, initializeGraphState, isActiveGraphMetadataReady } from '../../../parsers/ParseReduxAction';
+import {
+  clearDeferredGraphHydration,
+  getActiveGraphLoadGeneration,
+  initializeGraphState,
+  isActiveGraphMetadataReady,
+  runDeferredGraphHydration,
+} from '../../../parsers/ParseReduxAction';
 import { bumpCompareRevertVersion } from '../../../state/compare/compareSlice';
 import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
 import { changePanelNode, clearPanel } from '../../../state/panel/panelSlice';
@@ -56,6 +62,7 @@ const applyWorkflowRevertPatch = async ({
   nodeId,
   actionType,
   patchFn,
+  clearFoundryUpdates = false,
   getState,
   dispatch,
   requestId,
@@ -63,6 +70,7 @@ const applyWorkflowRevertPatch = async ({
   nodeId: string;
   actionType: string;
   patchFn: (draftWorkflow: Workflow, baselineWorkflow: Workflow, draftNodeId: string) => RevertPatchResult;
+  clearFoundryUpdates?: boolean;
   getState: () => unknown;
   dispatch: AppDispatch;
   requestId: string;
@@ -77,6 +85,7 @@ const applyWorkflowRevertPatch = async ({
   const txDispatch = ((action: unknown) => dispatch(withHistoryTransaction(action, requestId) as any)) as AppDispatch;
   const prevSelectedNodeId = rootState.panel.operationContent.selectedNodeId;
   const wasOperationPanelOpen = rootState.panel.currentPanelMode === 'Operation';
+  let deferredLoadGeneration: number | undefined;
 
   txDispatch(beginHistoryTransaction());
   try {
@@ -110,21 +119,35 @@ const applyWorkflowRevertPatch = async ({
       return;
     }
 
-    clearPendingFoundryUpdate(nodeId);
-    if (draftNodeId !== nodeId) {
-      clearPendingFoundryUpdate(draftNodeId);
+    if (clearFoundryUpdates) {
+      clearPendingFoundryUpdate(nodeId);
+      if (draftNodeId !== nodeId) {
+        clearPendingFoundryUpdate(draftNodeId);
+      }
     }
 
     const beforeReloadGen = getActiveGraphLoadGeneration();
     isStale.setExpectedLoadGeneration(beforeReloadGen + 1);
-    await txDispatch(
+    const initAction = await txDispatch(
       initializeGraphState({
         workflowDefinition: patchResult.workflow,
         runInstance: null,
         compareWorkflow: baselineWorkflow,
         compareLabels: latestState.compare.labels,
+        deferHydration: true,
       })
     );
+    deferredLoadGeneration = (initAction as any)?.payload?.loadGeneration ?? getActiveGraphLoadGeneration();
+    if (initializeGraphState.rejected.match(initAction) || isStale()) {
+      return;
+    }
+
+    // Run metadata & dynamic hydration after initializeGraphState.fulfilled has committed
+    // the patched graph/workflowKind, while the history transaction is still active so writes are kept.
+    if (deferredLoadGeneration !== undefined) {
+      await runDeferredGraphHydration(deferredLoadGeneration, txDispatch, getState as () => RootState);
+      deferredLoadGeneration = undefined;
+    }
     if (isStale()) {
       return;
     }
@@ -153,6 +176,9 @@ const applyWorkflowRevertPatch = async ({
 
     txDispatch(bumpCompareRevertVersion());
   } finally {
+    if (deferredLoadGeneration !== undefined) {
+      clearDeferredGraphHydration(deferredLoadGeneration);
+    }
     txDispatch(endHistoryTransaction());
   }
 };
@@ -189,6 +215,7 @@ export const revertCompareNode = createAsyncThunk(
       actionType: revertCompareNode.pending.type,
       patchFn: (draftWorkflow, baselineWorkflow, draftNodeId) =>
         patchWorkflowRevertNode(draftWorkflow, baselineWorkflow, nodeId, draftNodeId),
+      clearFoundryUpdates: true,
       getState,
       dispatch: dispatch as AppDispatch,
       requestId,

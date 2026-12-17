@@ -421,10 +421,23 @@ export const deserializeCompareBaselineMetadata = async (
     // Fall back to static deserialized inputs when dynamic hydration services are unavailable.
   }
 
+  const getChannelOwnerAgentId = (nodeId: string): string | undefined => {
+    const inputIdx = nodeId.indexOf(Constants.CHANNELS.INPUT);
+    if (inputIdx > 0) {
+      return nodeId.slice(0, inputIdx);
+    }
+    const outputIdx = nodeId.indexOf(Constants.CHANNELS.OUTPUT);
+    if (outputIdx > 0) {
+      return nodeId.slice(0, outputIdx);
+    }
+    return undefined;
+  };
+
   const beforeInputParameters: Record<string, NodeInputs> = {};
   const beforeSettings: Record<string, Settings> = {};
   for (const data of allNodeData) {
-    if (!modifiedNodeIds.has(data.id)) {
+    const channelOwnerAgentId = getChannelOwnerAgentId(data.id);
+    if (!modifiedNodeIds.has(data.id) && (!channelOwnerAgentId || !modifiedNodeIds.has(channelOwnerAgentId))) {
       continue;
     }
     const hydratedInputs = isolatedOperationsState.inputParameters[data.id] ?? data.nodeInputs;

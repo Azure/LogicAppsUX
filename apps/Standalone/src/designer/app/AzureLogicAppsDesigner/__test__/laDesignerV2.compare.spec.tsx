@@ -17,7 +17,13 @@ import DesignerEditor from '../laDesignerV2';
 type CustomCodeData = { files: Record<string, WorkflowJson | NotesData>; metadata: Record<string, VFSObject> };
 type CommandBarProps = Pick<
   ComponentProps<typeof DesignerCommandBar>,
-  'showMonitoringView' | 'showDesignerView' | 'showCodeView' | 'showCompareView' | 'isCompareView' | 'isMonitoringView'
+  | 'showMonitoringView'
+  | 'showDesignerView'
+  | 'showCodeView'
+  | 'showCompareView'
+  | 'saveWorkflowFromCode'
+  | 'isCompareView'
+  | 'isMonitoringView'
 >;
 type CopilotProps = Pick<
   ComponentProps<typeof CoPilotChatbot>,
@@ -29,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   loadCustomCode: vi.fn<() => Promise<CustomCodeData>>(),
   serializeBJSWorkflow: vi.fn<() => Promise<DesignerWorkflow>>(),
   validateWorkflowStandard: vi.fn<() => Promise<void>>(),
+  saveWorkflowStandard: vi.fn<(...args: any[]) => Promise<void>>(),
   queryClient: undefined as QueryClient | undefined,
   commandBar: undefined as CommandBarProps | undefined,
   copilot: undefined as CopilotProps | undefined,
@@ -57,7 +64,7 @@ vi.mock('../Services/WorkflowAndArtifacts', async () => {
     useWorkflowApp: () => workflowAppResult,
     useCurrentTenantId: () => tenantIdResult,
     useCurrentObjectId: () => objectIdResult,
-    saveWorkflowStandard: vi.fn(),
+    saveWorkflowStandard: (...args: any[]) => (mocks.saveWorkflowStandard as any)(...args),
     deployArtifacts: vi.fn(),
     getCustomCodeAppFiles: vi.fn(),
     getConnectionStandard: vi.fn(),
@@ -104,6 +111,7 @@ vi.mock('@microsoft/logic-apps-designer-v2', async () => {
     getSKUDefaultHostOptions: () => ({}),
     Constants: { SKU: { STANDARD: 'standard' } },
     store: { dispatch: vi.fn(), getState: () => mocks.designerStoreState },
+    getCustomCodeFilesWithData: () => ({}),
     serializeBJSWorkflow: (...args: any[]) => (mocks.serializeBJSWorkflow as any)(...args),
     isConnectionReferenceRemovedInCompare: (compare: any, referenceKey: string) =>
       Boolean(compare?.isCompareView && compare?.connections?.[referenceKey]?.status === 'removed'),
@@ -654,5 +662,49 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     expect(mocks.workflow?.connectionReferences?.sql).toBeDefined();
     expect(mocks.workflow?.connectionReferences?.unusedDraftConn).toBeDefined();
     expect(mocks.workflow?.connectionReferences?.removedProdConn).toBeUndefined();
+  });
+
+  it('publishes pending Compare parameters and notes alongside Code View definition when saving from Code View', async () => {
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+    await enterCompare();
+
+    const compareEditedParams = { env: { type: 'String', value: 'edited-in-compare' } };
+    const compareEditedNotes = {
+      note1: { content: 'Compare note', color: '#FFFFCC', metadata: { position: { x: 1, y: 2 }, width: 100, height: 80 } },
+    };
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce({
+      ...makeSerialized({ sql: connRef('sql', 'sql') }),
+      parameters: compareEditedParams,
+      notes: compareEditedNotes,
+    });
+
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+
+    const codeEditedDef = {
+      ...draftWorkflow.definition,
+      actions: { Compose: { type: 'Compose', inputs: 'published-from-code', runAfter: {} } },
+    };
+    mocks.codeEditorValue = JSON.stringify({ definition: codeEditedDef, kind: 'stateful' });
+    mocks.codeEditorHasChanges = true;
+    const clearDirtyState = vi.fn();
+
+    await act(async () => {
+      await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+    });
+
+    expect(mocks.saveWorkflowStandard).toHaveBeenCalledTimes(1);
+    const [, workflowsArg, , parametersArg, , , , notesArg, , clearDirtyArg, , isDraftSaveArg] = mocks.saveWorkflowStandard.mock.calls[0];
+    expect(workflowsArg[0].workflow.definition).toEqual(codeEditedDef);
+    expect(parametersArg).toEqual(compareEditedParams);
+    expect(notesArg).toEqual(compareEditedNotes);
+    expect(clearDirtyArg).toBe(clearDirtyState);
+    expect(isDraftSaveArg).toBe(false);
+
+    mocks.codeEditorValue = undefined;
+    mocks.codeEditorHasChanges = false;
   });
 });

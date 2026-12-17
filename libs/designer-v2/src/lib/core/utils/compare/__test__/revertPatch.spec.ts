@@ -362,4 +362,145 @@ describe('revertPatch (pure JSON compare revert)', () => {
     ]);
     expect(resolveAcyclicRunAfter('X', undefined, undefined, {})).toEqual({});
   });
+
+  it('prunes live draft descendants moved out of a removed scope when restoring that scope (no duplicate IDs)', () => {
+    const baseline = makeWorkflow({
+      Removed_Scope: {
+        type: 'Scope',
+        actions: {
+          Step_1: { type: 'Compose', inputs: 's1', runAfter: {} },
+          Moved_Out: { type: 'Compose', inputs: 'moved-base', runAfter: { Step_1: ['Succeeded'] } },
+          Step_3: { type: 'Compose', inputs: 's3', runAfter: { Moved_Out: ['Succeeded'] } },
+        },
+        runAfter: {},
+      },
+    });
+    const draft = makeWorkflow({
+      Moved_Out: { type: 'Compose', inputs: 'moved-live', runAfter: {} },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Removed_Scope');
+    expect(result.changed).toBe(true);
+    expect(result.restoredNode).toBe(true);
+    const restoredScopeActions = (result.workflow.definition.actions?.Removed_Scope as any).actions;
+    expect(restoredScopeActions.Moved_Out).toBeUndefined();
+    expect(restoredScopeActions.Step_1).toBeDefined();
+    expect(restoredScopeActions.Step_3.runAfter).toEqual({ Step_1: ['Succeeded'] });
+    expect(result.workflow.definition.actions?.Moved_Out).toEqual({ type: 'Compose', inputs: 'moved-live', runAfter: {} });
+  });
+
+  it('restores baseline connection references across all connector formats and $connections parameters, skipping expressions', () => {
+    const baseline = makeWorkflow(
+      {
+        Multi_Format_Scope: {
+          type: 'Scope',
+          runAfter: {},
+          actions: {
+            Host_String: { type: 'ApiConnection', inputs: { host: { connection: 'host_str_ref' } }, runAfter: {} },
+            Consumption_Param: {
+              type: 'ApiConnection',
+              inputs: { host: { connection: { name: "@parameters('$connections')['cons_ref']['connectionId']" } } },
+              runAfter: {},
+            },
+            Service_Provider: {
+              type: 'ServiceProvider',
+              inputs: { serviceProviderConfiguration: { connectionName: 'sp_ref' } },
+              runAfter: {},
+            },
+            Service_Provider_Expr: {
+              type: 'ServiceProvider',
+              inputs: { serviceProviderConfiguration: { connectionName: "@parameters('dynamicConn')" } },
+              runAfter: {},
+            },
+            Function_Op: { type: 'Function', inputs: { function: { connectionName: 'fn_ref' } }, runAfter: {} },
+            Apim_Op: { type: 'ApiManagement', inputs: { apiManagement: { connection: 'apim_ref' } }, runAfter: {} },
+            ConnRef_Op: { type: 'OpenApiConnection', inputs: { connectionReference: { connectionName: 'cr_ref' } }, runAfter: {} },
+            Agent_Op: {
+              type: 'Agent',
+              inputs: {
+                modelConfigurations: [{ referenceName: 'model_ref' }],
+              },
+              channels: {
+                in: {
+                  ch1: {
+                    trigger: { type: 'ApiConnection', inputs: { host: { connection: { referenceName: 'chan_in_ref' } } } },
+                  },
+                },
+                out: {
+                  ch2: {
+                    action: { type: 'ApiConnection', inputs: { host: { connection: { referenceName: 'chan_out_ref' } } } },
+                  },
+                },
+              },
+              runAfter: {},
+            },
+          },
+        },
+      },
+      {
+        connectionReferences: {
+          host_str_ref: { api: { id: '/apis/a' }, connection: { id: '/conns/a' } } as any,
+          cons_ref: { api: { id: '/apis/b' }, connection: { id: '/conns/b' } } as any,
+          sp_ref: { api: { id: '/serviceProviders/sp' }, connection: { id: '/conns/sp' } } as any,
+          fn_ref: { api: { id: '/apis/fn' }, connection: { id: '/conns/fn' } } as any,
+          apim_ref: { api: { id: '/apis/apim' }, connection: { id: '/conns/apim' } } as any,
+          cr_ref: { api: { id: '/apis/cr' }, connection: { id: '/conns/cr' } } as any,
+          model_ref: { api: { id: '/apis/model' }, connection: { id: '/conns/model' } } as any,
+          chan_in_ref: { api: { id: '/apis/in' }, connection: { id: '/conns/in' } } as any,
+          chan_out_ref: { api: { id: '/apis/out' }, connection: { id: '/conns/out' } } as any,
+        },
+        parameters: {
+          $connections: {
+            type: 'Object',
+            value: {
+              cons_ref: { id: '/apis/b', connectionId: '/conns/b', connectionName: 'cons' },
+            },
+          },
+        },
+      }
+    );
+    const draft = makeWorkflow({});
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Multi_Format_Scope');
+    expect(result.changed).toBe(true);
+    expect(Object.keys(result.workflow.connectionReferences ?? {}).sort()).toEqual([
+      'apim_ref',
+      'chan_in_ref',
+      'chan_out_ref',
+      'cons_ref',
+      'cr_ref',
+      'fn_ref',
+      'host_str_ref',
+      'model_ref',
+      'sp_ref',
+    ]);
+    expect((result.workflow.parameters?.['$connections']?.value as any)?.cons_ref).toEqual({
+      id: '/apis/b',
+      connectionId: '/conns/b',
+      connectionName: 'cons',
+    });
+  });
+
+  it('preserves existing draft successor runAfter edges and custom statuses when restoring a removed action', () => {
+    const baseline = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Succeeded'] } },
+    });
+    // In draft, B was removed, and user edited C to run after A on Failed plus an extra dependency X.
+    const draft = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      X: { type: 'Compose', inputs: 'x', runAfter: {} },
+      C: { type: 'Compose', inputs: 'c', runAfter: { A: ['Failed'], X: ['Succeeded'] } },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'B');
+    expect(result.changed).toBe(true);
+    // Custom A:['Failed'] status did not match B's inherited A:['Succeeded'], so both A:['Failed'] and X:['Succeeded'] are preserved alongside restored B:['Succeeded']
+    expect(result.workflow.definition.actions?.C.runAfter).toEqual({
+      A: ['Failed'],
+      X: ['Succeeded'],
+      B: ['Succeeded'],
+    });
+  });
 });

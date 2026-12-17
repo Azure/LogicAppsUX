@@ -869,8 +869,12 @@ export const workflowSlice = createSlice({
       );
       state.collapsedGraphIds = idRecord;
     },
-    collapseGraphsToShowNode: (state: WorkflowState, action: PayloadAction<string>) => {
-      state.collapsedGraphIds = getParentsUncollapseFromGraphState(state, action.payload);
+    collapseGraphsToShowNode: (state: WorkflowState, action: PayloadAction<string | { nodeId: string; graph?: WorkflowNode }>) => {
+      if (typeof action.payload === 'string') {
+        state.collapsedGraphIds = getParentsUncollapseFromGraphState(state, action.payload);
+      } else {
+        state.collapsedGraphIds = getParentsUncollapseFromGraphState(state, action.payload.nodeId, action.payload.graph);
+      }
     },
     toggleCollapsedGraphId: (state: WorkflowState, action: PayloadAction<{ id: string; includeNested?: boolean }>) => {
       const expanding = getRecordEntry(state.collapsedGraphIds, action.payload.id) === true;
@@ -1328,12 +1332,15 @@ export const workflowSlice = createSlice({
       if (state.hasUnsupportedMultipleTriggers) {
         return;
       }
-      const { deserializedWorkflow, originalDefinition } = action.payload;
+      const { deserializedWorkflow, originalDefinition, workflowKind } = action.payload;
       state.originalDefinition = originalDefinition;
       state.graph = deserializedWorkflow.graph;
       state.operations = deserializedWorkflow.actionData;
       state.nodesMetadata = deserializedWorkflow.nodesMetadata;
       state.idReplacements = {};
+      if (workflowKind !== undefined) {
+        state.workflowKind = workflowKind;
+      }
     });
     // Defense-in-depth: BJSWorkflowProvider checks for multiple triggers before dispatching this thunk,
     // so this should be unreachable in the normal designer flow. Kept as a safety net for any other

@@ -2,7 +2,7 @@ import commonConstants from '../../../common/constants';
 import type { WorkflowEdge, WorkflowNode } from '../../parsers/models/workflowNode';
 import type { RootState } from '../../store';
 import { createWorkflowEdge, getAllParentsForNode } from '../../utils/graph';
-import type { LoopRepetition, NodesMetadata, WorkflowState } from './workflowInterfaces';
+import type { LoopRepetition, NodesMetadata, Operations, WorkflowState } from './workflowInterfaces';
 import { getWorkflowNodeFromGraphState, getWorkflowGraphPath, buildNodeIndex } from './workflowGraphTraversal';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import {
@@ -26,7 +26,7 @@ import { useEdges } from '@xyflow/react';
 import { ErrorLevel } from '../operation/errorLevel';
 import type { OperationMetadataState } from '../operation/operationMetadataSlice';
 import { getAgentRepetitionIdentity, getLoopRepetition, getScopeRepetitionName, isSameLoopRepetition } from '../../utils/loopRepetitions';
-import { isNodeRemovedInCompare, mergeDeserializedWorkflows } from '../../utils/compare';
+import { isNodeRemovedInCompare, projectCompareOverlayGraph } from '../../utils/compare';
 
 export const getWorkflowState = (state: RootState): WorkflowState => state.workflow;
 const getOperationsState = (state: RootState): OperationMetadataState => state.operations;
@@ -34,16 +34,21 @@ const getOperationsState = (state: RootState): OperationMetadataState => state.o
 export const selectEffectiveCompareOverlay = createSelector(
   [
     (state: RootState) => state.workflow?.graph,
-    (state: RootState) => state.workflow?.operations,
     (state: RootState) => state.workflow?.nodesMetadata,
     (state: RootState) => state.compare?.isCompareView,
-    (state: RootState) => state.compare?.baselineDeserialized,
+    (state: RootState) => state.compare?.baselineDeserialized?.graph,
+    (state: RootState) => state.compare?.baselineDeserialized?.nodesMetadata,
+    (state: RootState) => Boolean(state.compare?.isCompareView) && !state.designerOptions?.readOnly,
   ],
-  (graph, operations, nodesMetadata, isCompareView, baselineDeserialized) => {
-    if (!isCompareView || !graph || !baselineDeserialized) {
+  (graph, nodesMetadata, isCompareView, baselineGraph, baselineNodesMetadata, preserveDraftPlaceholderTrigger) => {
+    if (!isCompareView || !graph || !baselineGraph || !baselineNodesMetadata) {
       return undefined;
     }
-    return mergeDeserializedWorkflows({ graph, actionData: operations, nodesMetadata }, baselineDeserialized).mergedWorkflow;
+    return projectCompareOverlayGraph(
+      { graph, nodesMetadata },
+      { graph: baselineGraph, nodesMetadata: baselineNodesMetadata },
+      { preserveDraftPlaceholderTrigger }
+    );
   }
 );
 
@@ -53,8 +58,33 @@ export const selectEffectiveWorkflowGraph = createSelector(
 );
 
 export const selectEffectiveOperations = createSelector(
-  [selectEffectiveCompareOverlay, (state: RootState) => state.workflow?.operations],
-  (overlay, operations) => overlay?.actionData ?? operations
+  [
+    (state: RootState) => state.workflow?.operations,
+    (state: RootState) => state.workflow?.nodesMetadata,
+    (state: RootState) => state.compare?.isCompareView,
+    (state: RootState) => state.compare?.baselineDeserialized?.actionData,
+    (state: RootState) => state.compare?.baselineDeserialized?.nodesMetadata,
+    (state: RootState) => Boolean(state.compare?.isCompareView) && !state.designerOptions?.readOnly,
+  ],
+  (operations, nodesMetadata, isCompareView, baselineActionData, baselineNodesMetadata, preserveDraftPlaceholderTrigger) => {
+    if (!isCompareView || !baselineActionData) {
+      return operations;
+    }
+    const merged: Operations = {
+      ...baselineActionData,
+      ...operations,
+    };
+    const draftHasRealTrigger = Object.entries(nodesMetadata ?? {}).some(
+      ([id, meta]) => meta?.isTrigger && id !== commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER
+    );
+    const baselineHasRealTrigger = Object.entries(baselineNodesMetadata ?? {}).some(
+      ([id, meta]) => meta?.isTrigger && id !== commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER
+    );
+    if (draftHasRealTrigger || (baselineHasRealTrigger && !preserveDraftPlaceholderTrigger)) {
+      delete merged[commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER];
+    }
+    return merged;
+  }
 );
 
 export const selectEffectiveNodesMetadata = createSelector(
@@ -511,6 +541,10 @@ const selectNodeIds = createSelector(getWorkflowState, (state: WorkflowState) =>
 
 export const useNodeIds = () => useSelector(selectNodeIds);
 
+const selectEffectiveNodeIds = createSelector(selectEffectiveNodesMetadata, (nodesMetadata) => Object.keys(nodesMetadata));
+
+export const useEffectiveNodeIds = () => useSelector(selectEffectiveNodeIds);
+
 // All selectable node ids (triggers, actions, and scopes). Used for "select all".
 const selectSelectableNodeIds = createSelector(getWorkflowState, (state: WorkflowState) => Object.keys(state.operations));
 
@@ -596,10 +630,15 @@ export const useAllGraphParents = (graphId: string): string[] => {
   );
 };
 
-export const getParentsUncollapseFromGraphState = (state: WorkflowState, actionId: string): Record<string, boolean> => {
+export const getParentsUncollapseFromGraphState = (
+  state: WorkflowState,
+  actionId: string,
+  graphOverride?: WorkflowNode
+): Record<string, boolean> => {
   const collapsedGraphIds = state.collapsedGraphIds;
-  if (state.graph) {
-    const nodeParents = getWorkflowGraphPath(state.graph, actionId);
+  const graph = graphOverride ?? state.graph;
+  if (graph) {
+    const nodeParents = getWorkflowGraphPath(graph, actionId);
     nodeParents.forEach((nodeId) => {
       if (nodeId !== actionId && collapsedGraphIds[nodeId]) {
         collapsedGraphIds[nodeId] = false;

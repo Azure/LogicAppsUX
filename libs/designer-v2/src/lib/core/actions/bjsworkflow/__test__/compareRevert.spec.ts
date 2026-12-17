@@ -5,19 +5,26 @@ import {
   InitLoggerService,
   InitOperationManifestService,
   InitWorkflowService,
+  StaticResultService,
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
 import type { Workflow } from '../../../../common/models/workflow';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
+import { getReactQueryClient } from '../../../ReactQueryProvider';
 import { initializeGraphState } from '../../../parsers/ParseReduxAction';
-import { advanceGraphLoadGeneration, markGraphLoadGenerationReady } from '../../../parsers/graphLoadGeneration';
+import {
+  advanceGraphLoadGeneration,
+  areLiveOperationsInitialized,
+  isGraphLoadGenerationReady,
+  markGraphLoadGenerationReady,
+} from '../../../parsers/graphLoadGeneration';
 import compareReducer, { setCompareState } from '../../../state/compare/compareSlice';
 import connectionReducer, { initializeConnectionReferences } from '../../../state/connection/connectionSlice';
 import customCodeReducer from '../../../state/customcode/customcodeSlice';
 import designerOptionsReducer, { initDesignerOptions } from '../../../state/designerOptions/designerOptionsSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { selectEffectiveNotes } from '../../../state/notes/notesSelectors';
-import notesReducer, { deleteNote, initializeNotes, restoreNote, updateNote } from '../../../state/notes/notesSlice';
+import notesReducer, { deleteNote, initializeNotes, restoreNote } from '../../../state/notes/notesSlice';
 import operationsReducer, { initializeNodes, initializeOperationInfo } from '../../../state/operation/operationMetadataSlice';
 import panelReducer, { changePanelNode } from '../../../state/panel/panelSlice';
 import settingsReducer from '../../../state/setting/settingSlice';
@@ -42,8 +49,11 @@ import {
   revertCompareRunAfter,
   revertCompareWorkflowParameter,
 } from '../compareRevert';
+import { clearPendingFoundryUpdate, getPendingFoundryUpdate, setPendingFoundryUpdate } from '../foundryUpdates';
+import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
 import { serializeWorkflow } from '../serializer';
 import { onRedoClick, onUndoClick } from '../undoRedo';
+import constants from '../../../../common/constants';
 
 const makeWorkflow = (actions: Record<string, any>, extra?: Partial<Workflow> & { triggers?: Record<string, any> }): Workflow => ({
   definition: {
@@ -152,10 +162,12 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     InitOperationManifestService({
       isSupported: () => false,
       isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
       getOperationInfo: vi.fn(),
       getOperationManifest: vi.fn(),
       getOperation: vi.fn(),
     } as any);
+    vi.spyOn(StaticResultService(), 'getOperationResultSchema').mockResolvedValue(undefined);
     InitConnectionService({
       getConnections: vi.fn().mockResolvedValue([]),
       getConnection: vi.fn(),
@@ -444,5 +456,155 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     store.dispatch(initDesignerOptions({ readOnly: true }));
     await store.dispatch(revertCompareNode({ nodeId: 'Step_A' }));
     expect((store.getState().workflow.operations.Step_A as any).inputs).toBe('after');
+  });
+
+  it('awaits deferred graph hydration inside the revert transaction without dropping metadata writes and aborts stale generations', async () => {
+    const composeManifest = {
+      properties: {
+        iconUri: 'https://example.com/compose.svg',
+        brandColor: '#0078d4',
+        inputs: { type: 'object', properties: { inputs: { type: 'string' } } },
+        inputsLocation: [],
+        outputs: { type: 'object', properties: {} },
+      },
+    };
+    const getOperationInfo = vi.fn().mockImplementation(async (node: any) => ({
+      connectorId: 'connectionProviders/dataOperationNew',
+      operationId: node.type === 'Request' ? 'request' : 'compose',
+    }));
+    InitOperationManifestService({
+      isSupported: () => true,
+      isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
+      getOperationInfo,
+      getOperationManifest: vi.fn().mockResolvedValue(composeManifest),
+      getOperation: vi.fn(),
+    } as any);
+
+    const prod = makeWorkflow({
+      Step_A: { type: 'Compose', inputs: 'hydrated-before', runAfter: {} },
+      Step_Removed: { type: 'Compose', inputs: 'hydrated-restored', runAfter: { Step_A: ['Succeeded'] } },
+    });
+    const draft = makeWorkflow({
+      Step_A: { type: 'Compose', inputs: 'after', runAfter: {} },
+    });
+
+    const store = buildTestStore(draft, prod);
+    await store.dispatch(revertCompareNode({ nodeId: 'Step_Removed' }));
+
+    // Hydration writes were accepted inside the active history transaction rather than dropped by middleware
+    expect(store.getState().operations.operationInfo.Step_Removed?.operationId).toBe('compose');
+    expect(store.getState().operations.inputParameters.Step_Removed).toBeDefined();
+    expect(isGraphLoadGenerationReady()).toBe(true);
+    expect(areLiveOperationsInitialized(store.getState() as any)).toBe(true);
+
+    // If a newer graph load generation supersedes an in-flight revert hydration, stale writes must not clobber state
+    getReactQueryClient().clear();
+    let resolveSlowInfo!: (info: { connectorId: string; operationId: string }) => void;
+    getOperationInfo.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSlowInfo = resolve;
+        })
+    );
+    const revertPromise = store.dispatch(revertCompareNode({ nodeId: 'Step_A' }));
+    await vi.waitFor(() => expect(resolveSlowInfo).toBeDefined());
+    advanceGraphLoadGeneration();
+    resolveSlowInfo({ connectorId: 'stale/connector', operationId: 'stale-op' });
+    await revertPromise;
+    expect(store.getState().operations.operationInfo.Step_A?.operationId).not.toBe('stale-op');
+  });
+
+  it('commits and serializes patched A2A workflowKind when reverting a trigger kind transition', async () => {
+    const prod = makeWorkflow(
+      { Step_A: { type: 'Compose', inputs: 'a', runAfter: {} } },
+      { kind: 'Agent', triggers: { When_a_chat_request_is_received: { type: 'Request', kind: 'Agent' } } }
+    );
+    const draft = makeWorkflow(
+      { Step_A: { type: 'Compose', inputs: 'a', runAfter: {} } },
+      { kind: 'Stateful', triggers: { manual: { type: 'Request', kind: 'Http' } } }
+    );
+
+    const store = buildTestStore(draft, prod);
+    expect(store.getState().workflow.workflowKind).toBe('Stateful');
+
+    // Revert removed A2A trigger -> workflowKind transitions to 'agent' and serializes with patched kind
+    await store.dispatch(revertCompareNode({ nodeId: 'When_a_chat_request_is_received' }));
+    expect(store.getState().workflow.workflowKind).toBe('agent');
+    const serialized = await serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+    expect(serialized.kind?.toLowerCase()).toBe('agent');
+  });
+
+  it('preserves queued Foundry updates on revertCompareRunAfter while clearing them on revertCompareNode', async () => {
+    const prod = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b-before', runAfter: { A: ['Succeeded'] } },
+    });
+    const draft = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b-after', runAfter: { A: ['Failed'] } },
+    });
+
+    const store = buildTestStore(draft, prod);
+    setPendingFoundryUpdate('B', {
+      projectEndpoint: 'https://foundry.example',
+      agentId: 'agent-1',
+      updates: { instructions: 'updated instructions' },
+    });
+
+    try {
+      await store.dispatch(revertCompareRunAfter({ nodeId: 'B' }));
+      expect((store.getState().workflow.operations.B as any).runAfter).toEqual({ A: ['Succeeded'] });
+      expect(getPendingFoundryUpdate('B')).toBeDefined();
+
+      await store.dispatch(revertCompareNode({ nodeId: 'B' }));
+      expect(getPendingFoundryUpdate('B')).toBeUndefined();
+    } finally {
+      clearPendingFoundryUpdate('B');
+    }
+  });
+
+  it('retains baseline channel pseudo-nodes in deserializeCompareBaselineMetadata for removed or modified agents', async () => {
+    const channelManifest = {
+      properties: {
+        iconUri: 'https://example.com/channel.svg',
+        brandColor: '#0078d4',
+        inputs: { type: 'object', properties: { prompt: { type: 'string' } } },
+        inputsLocation: [],
+        outputs: { type: 'object', properties: {} },
+      },
+    };
+    InitOperationManifestService({
+      isSupported: () => true,
+      isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
+      getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/agent', operationId: 'channel' }),
+      getOperationManifest: vi.fn().mockResolvedValue(channelManifest),
+      getOperation: vi.fn(),
+    } as any);
+
+    const agentId = 'Removed_Agent';
+    const inChannelId = `${agentId}${constants.CHANNELS.INPUT}in1`;
+    const outChannelId = `${agentId}${constants.CHANNELS.OUTPUT}out1`;
+    const baseline = {
+      graph: { id: 'root', type: 'GRAPH_NODE', children: [] },
+      actionData: {
+        [agentId]: { type: 'Agent', inputs: {} },
+        [inChannelId]: { type: 'InChannel', inputs: { prompt: 'hello' } },
+        [outChannelId]: { type: 'OutChannel', inputs: { prompt: 'bye' } },
+        Unrelated_Step: { type: 'Compose', inputs: 'skip' },
+      },
+      nodesMetadata: {
+        [agentId]: { graphId: 'root' },
+        [inChannelId]: { graphId: agentId },
+        [outChannelId]: { graphId: agentId },
+        Unrelated_Step: { graphId: 'root' },
+      },
+    } as any;
+
+    const result = await deserializeCompareBaselineMetadata(baseline, new Set([agentId]), {}, {}, {}, 'stateful');
+    expect(result.beforeInputParameters[inChannelId]).toBeDefined();
+    expect(result.beforeInputParameters[outChannelId]).toBeDefined();
+    expect(result.beforeInputParameters.Unrelated_Step).toBeUndefined();
   });
 });

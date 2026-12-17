@@ -258,6 +258,15 @@ const rewireDependentsOnDelete = (actionsMap: Record<string, any>, deletedId: st
   }
 };
 
+const areSameRunAfterStatuses = (a: string[] | undefined, b: string[] | undefined): boolean => {
+  const listA = [...(a ?? [])].sort();
+  const listB = [...(b ?? [])].sort();
+  if (listA.length !== listB.length) {
+    return false;
+  }
+  return listA.every((status, index) => equals(status, listB[index], true));
+};
+
 const rewireBaselineSuccessorsOnRestore = (
   draftSiblings: Record<string, any>,
   baselineSiblings: Record<string, any> | undefined,
@@ -266,7 +275,8 @@ const rewireBaselineSuccessorsOnRestore = (
   if (!baselineSiblings) {
     return;
   }
-  const restoredPreds = new Set(Object.keys(draftSiblings[restoredId]?.runAfter ?? {}));
+  const restoredRunAfter = (draftSiblings[restoredId]?.runAfter ?? {}) as Record<string, string[]>;
+  const restoredPreds = Object.keys(restoredRunAfter);
 
   for (const [sibId, sibOp] of Object.entries(draftSiblings)) {
     if (sibId === restoredId || !sibOp || typeof sibOp !== 'object') {
@@ -279,14 +289,70 @@ const rewireBaselineSuccessorsOnRestore = (
     if (hasRunAfterPath(draftSiblings, restoredId, sibId)) {
       continue;
     }
-    sibOp.runAfter = {
-      ...(sibOp.runAfter ?? {}),
+    const currentRunAfter = (sibOp.runAfter ?? {}) as Record<string, string[]>;
+    // Preserve any existing Draft edge to restoredId without overwriting its statuses.
+    if (Object.prototype.hasOwnProperty.call(currentRunAfter, restoredId)) {
+      continue;
+    }
+    const nextRunAfter: Record<string, string[]> = {
+      ...currentRunAfter,
       [restoredId]: clone(baselineSibRunAfter[restoredId]),
     };
+    // Remove only exact bypass edges inherited when restoredId was previously deleted,
+    // preserving custom Draft statuses or explicitly added Draft dependencies.
     for (const inheritedPred of restoredPreds) {
-      if (!Object.prototype.hasOwnProperty.call(baselineSibRunAfter, inheritedPred)) {
-        delete sibOp.runAfter[inheritedPred];
+      if (
+        !Object.prototype.hasOwnProperty.call(baselineSibRunAfter, inheritedPred) &&
+        Object.prototype.hasOwnProperty.call(nextRunAfter, inheritedPred) &&
+        areSameRunAfterStatuses(nextRunAfter[inheritedPred], restoredRunAfter[inheritedPred])
+      ) {
+        delete nextRunAfter[inheritedPred];
       }
+    }
+    sibOp.runAfter = nextRunAfter;
+  }
+};
+
+const CONSUMPTION_CONNECTION_PARAM_REGEX = /^@parameters\('\$connections'\)\['([^']+)'\]/;
+
+const addNonExpressionConnectionKey = (connectionKeys: Set<string>, value: unknown): void => {
+  if (typeof value === 'string' && value.length > 0 && !value.startsWith('@')) {
+    connectionKeys.add(value);
+  }
+};
+
+const extractOperationConnectionKeys = (operation: any, connectionKeys: Set<string>): void => {
+  const inputs = operation?.inputs;
+  if (!inputs || typeof inputs !== 'object') {
+    return;
+  }
+
+  // OpenAPI / Managed API / Consumption / HybridTrigger host connection formats
+  const hostConnection = inputs.host?.connection;
+  if (typeof hostConnection === 'string') {
+    addNonExpressionConnectionKey(connectionKeys, hostConnection);
+  } else if (hostConnection && typeof hostConnection === 'object') {
+    addNonExpressionConnectionKey(connectionKeys, hostConnection.referenceName);
+    if (typeof hostConnection.name === 'string') {
+      const match = CONSUMPTION_CONNECTION_PARAM_REGEX.exec(hostConnection.name);
+      if (match?.[1]) {
+        connectionKeys.add(match[1]);
+      } else {
+        addNonExpressionConnectionKey(connectionKeys, hostConnection.name);
+      }
+    }
+  }
+  addNonExpressionConnectionKey(connectionKeys, inputs.host?.connectionReferenceName);
+
+  // ServiceProvider, Function, ApiManagement, Managed MCP, and Agent modelConfigurations
+  addNonExpressionConnectionKey(connectionKeys, inputs.serviceProviderConfiguration?.connectionName);
+  addNonExpressionConnectionKey(connectionKeys, inputs.function?.connectionName);
+  addNonExpressionConnectionKey(connectionKeys, inputs.apiManagement?.connection);
+  addNonExpressionConnectionKey(connectionKeys, inputs.connectionReference?.connectionName);
+
+  if (inputs.modelConfigurations && typeof inputs.modelConfigurations === 'object') {
+    for (const modelConfig of Object.values(inputs.modelConfigurations as Record<string, any>)) {
+      addNonExpressionConnectionKey(connectionKeys, modelConfig?.referenceName);
     }
   }
 };
@@ -295,10 +361,8 @@ const collectReferencedAssets = (operation: any, connectionKeys: Set<string>, st
   if (!operation || typeof operation !== 'object') {
     return;
   }
-  const refName = operation?.inputs?.host?.connection?.referenceName ?? operation?.inputs?.host?.connectionReferenceName;
-  if (typeof refName === 'string' && refName) {
-    connectionKeys.add(refName);
-  }
+  extractOperationConnectionKeys(operation, connectionKeys);
+
   const staticResultName = operation?.runtimeConfiguration?.staticResult?.name;
   if (typeof staticResultName === 'string' && staticResultName) {
     staticResultKeys.add(staticResultName);
@@ -325,6 +389,98 @@ const collectReferencedAssets = (operation: any, connectionKeys: Set<string>, st
       collectReferencedAssets(toolDef, connectionKeys, staticResultKeys);
     }
   }
+  if (operation.channels && typeof operation.channels === 'object') {
+    if (operation.channels.in && typeof operation.channels.in === 'object') {
+      for (const channelDef of Object.values(operation.channels.in as Record<string, any>)) {
+        collectReferencedAssets(channelDef?.trigger, connectionKeys, staticResultKeys);
+      }
+    }
+    if (operation.channels.out && typeof operation.channels.out === 'object') {
+      for (const channelDef of Object.values(operation.channels.out as Record<string, any>)) {
+        collectReferencedAssets(channelDef?.action, connectionKeys, staticResultKeys);
+      }
+    }
+  }
+};
+
+const collectDefinitionActionIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {
+  const ids = new Set<string>();
+  const walkActions = (actionsMap: Record<string, any> | undefined) => {
+    if (!actionsMap || typeof actionsMap !== 'object') {
+      return;
+    }
+    for (const [id, op] of Object.entries(actionsMap)) {
+      if (id === excludeSubtreeId) {
+        continue;
+      }
+      ids.add(id);
+      if (!op || typeof op !== 'object') {
+        continue;
+      }
+      walkActions(op.actions);
+      walkActions(op.else?.actions);
+      if (op.cases && typeof op.cases === 'object') {
+        for (const caseDef of Object.values(op.cases as Record<string, any>)) {
+          walkActions(caseDef?.actions);
+        }
+      }
+      walkActions(op.default?.actions);
+      if (op.tools && typeof op.tools === 'object') {
+        for (const [toolId, toolDef] of Object.entries(op.tools as Record<string, any>)) {
+          if (toolId === excludeSubtreeId) {
+            continue;
+          }
+          ids.add(toolId);
+          walkActions(toolDef?.actions);
+        }
+      }
+    }
+  };
+  walkActions(definition?.actions as Record<string, any> | undefined);
+  return ids;
+};
+
+/**
+ * Policy when restoring a removed or replaced baseline container:
+ * prune any baseline descendants that still exist elsewhere in Draft (e.g. moved out of
+ * the deleted scope) so restoring the scope never introduces duplicate globally-keyed
+ * action IDs in BJSDeserializer, while rewiring remaining restored siblings around them.
+ */
+const pruneLiveDraftDescendants = (operation: any, liveDraftIds: Set<string>): void => {
+  if (!operation || typeof operation !== 'object' || liveDraftIds.size === 0) {
+    return;
+  }
+
+  const pruneActionsMap = (actionsMap: Record<string, any> | undefined) => {
+    if (!actionsMap || typeof actionsMap !== 'object') {
+      return;
+    }
+    for (const childId of Object.keys(actionsMap)) {
+      if (liveDraftIds.has(childId)) {
+        rewireDependentsOnDelete(actionsMap, childId);
+      } else {
+        pruneLiveDraftDescendants(actionsMap[childId], liveDraftIds);
+      }
+    }
+  };
+
+  pruneActionsMap(operation.actions);
+  pruneActionsMap(operation.else?.actions);
+  if (operation.cases && typeof operation.cases === 'object') {
+    for (const caseDef of Object.values(operation.cases as Record<string, any>)) {
+      pruneActionsMap(caseDef?.actions);
+    }
+  }
+  pruneActionsMap(operation.default?.actions);
+  if (operation.tools && typeof operation.tools === 'object') {
+    for (const toolId of Object.keys(operation.tools)) {
+      if (liveDraftIds.has(toolId)) {
+        delete operation.tools[toolId];
+      } else {
+        pruneActionsMap(operation.tools[toolId]?.actions);
+      }
+    }
+  }
 };
 
 const getBaselineConnectionRefsMap = (baselineWorkflow: Workflow): Record<string, ConnectionReference> => ({
@@ -341,11 +497,31 @@ const restoreReferencedAssets = (draftWorkflow: Workflow, baselineWorkflow: Work
 
   if (connectionKeys.size > 0) {
     const baselineRefs = getBaselineConnectionRefsMap(baselineWorkflow);
+    const baselineConnectionsParam = baselineWorkflow.parameters?.['$connections']?.value as Record<string, any> | undefined;
     for (const key of connectionKeys) {
       if (baselineRefs[key] && !draftWorkflow.connectionReferences?.[key]) {
         draftWorkflow.connectionReferences = {
           ...(draftWorkflow.connectionReferences ?? {}),
           [key]: clone(baselineRefs[key]),
+        };
+      }
+      if (
+        baselineConnectionsParam?.[key] &&
+        !(draftWorkflow.parameters?.['$connections']?.value as Record<string, any> | undefined)?.[key]
+      ) {
+        const existingParam = draftWorkflow.parameters?.['$connections'] ?? {
+          type: baselineWorkflow.parameters?.['$connections']?.type ?? 'Object',
+          value: {},
+        };
+        draftWorkflow.parameters = {
+          ...(draftWorkflow.parameters ?? {}),
+          $connections: {
+            ...existingParam,
+            value: {
+              ...((existingParam.value as Record<string, any>) ?? {}),
+              [key]: clone(baselineConnectionsParam[key]),
+            },
+          },
         };
       }
     }
@@ -550,6 +726,9 @@ export const patchWorkflowRevertNode = (
     }
 
     const restoredOp = clone(baselineLoc.operation);
+    if (isStructuralContainerOperation(restoredOp)) {
+      pruneLiveDraftDescendants(restoredOp, collectDefinitionActionIds(nextDraft.definition));
+    }
     if (!baselineLoc.isMcpTool) {
       restoredOp.runAfter = resolveAcyclicRunAfter(baselineId, baselineLoc.operation?.runAfter, baselineLoc.container, targetContainer);
     }
@@ -588,6 +767,8 @@ export const patchWorkflowRevertNode = (
           delete nextOp[key];
         }
       }
+    } else if (baselineIsContainer) {
+      pruneLiveDraftDescendants(nextOp, collectDefinitionActionIds(nextDraft.definition, draftId));
     }
 
     const isMoved = draftLoc.pathKey !== baselineLoc.pathKey || draftId !== baselineId;

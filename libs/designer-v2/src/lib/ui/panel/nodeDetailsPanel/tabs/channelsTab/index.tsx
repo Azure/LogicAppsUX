@@ -34,10 +34,15 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
     [channel?.output.type, selectedNodeId]
   );
 
-  const inputChannelParameters = useSelector((state: RootState) => state.operations.inputParameters[inputNodeId]);
+  const isRemovedInCompare = useSelector((state: RootState) => isNodeRemovedInCompare(state.compare, selectedNodeId));
+
+  const inputChannelParameters = useSelector((state: RootState) =>
+    isRemovedInCompare ? state.compare?.beforeInputParameters?.[inputNodeId] : state.operations.inputParameters[inputNodeId]
+  );
 
   const agentIdWhereChannelIsEnabled = useSelector((state: RootState) => {
-    const keys = Object.keys(state.operations.inputParameters);
+    const sourceParameters = isRemovedInCompare ? (state.compare?.beforeInputParameters ?? {}) : state.operations.inputParameters;
+    const keys = Object.keys(sourceParameters);
     const inputChannelSuffix = `${constants.CHANNELS.INPUT}${channel?.input?.type}`;
     const channelEnabled = keys.find((key) => key.endsWith(inputChannelSuffix)) ?? '';
 
@@ -49,7 +54,9 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
     [agentIdWhereChannelIsEnabled, selectedNodeId]
   );
 
-  const outputChannelParameters = useSelector((state: RootState) => state.operations.inputParameters[outputNodeId]);
+  const outputChannelParameters = useSelector((state: RootState) =>
+    isRemovedInCompare ? state.compare?.beforeInputParameters?.[outputNodeId] : state.operations.inputParameters[outputNodeId]
+  );
 
   const intl = useIntl();
 

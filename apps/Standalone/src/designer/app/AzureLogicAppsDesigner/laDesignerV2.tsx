@@ -74,6 +74,7 @@ import {
   DesignerProvider,
   BJSWorkflowProvider,
   Designer,
+  getCustomCodeFilesWithData,
   getReactQueryClient,
   isConnectionReferenceRemovedInCompare,
   serializeBJSWorkflow,
@@ -105,9 +106,9 @@ import { CustomEditorService } from './Services/customEditorService';
 import { FloatingRunButton } from '../../../../../../libs/designer-v2/src/lib/ui/FloatingRunButton';
 import { useAzureStandardManagement, type AzureStandardManagementHostConfiguration } from './Services/StandardManagement';
 import { useStandaloneManagementClient } from '../DesignerShell/standaloneManagementContext';
-import { hasDraftStateChanged, serializeFreshDraftWorkflow } from './Utilities/compareTransition';
+import { buildCodeViewPublishWorkflow, hasDraftStateChanged, serializeFreshDraftWorkflow } from './Utilities/compareTransition';
 
-export { hasDraftStateChanged, serializeFreshDraftWorkflow };
+export { buildCodeViewPublishWorkflow, hasDraftStateChanged, serializeFreshDraftWorkflow };
 
 const apiVersion = '2020-06-01';
 const httpClient = new HttpClient();
@@ -747,20 +748,15 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   const saveWorkflowFromCode = async (clearDirtyState: () => void) => {
     try {
       const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
-      // code view editor cannot add/remove connections, parameters, settings, or customcode
-      saveWorkflowStandard(
-        siteResourceId,
-        [{ name: workflowName, workflow: codeToConvert }],
-        /*connections*/ undefined,
-        /*parameters*/ undefined,
-        /*settings*/ undefined,
-        /*hostConfig*/ undefined,
-        /*customcode*/ undefined,
-        /*notes*/ undefined,
-        /*mcpServer*/ undefined,
-        clearDirtyState,
-        { standardManagement }
-      );
+      const designerState = DesignerStore.getState();
+      const customCodeFilesWithData = getCustomCodeFilesWithData(designerState.customCode);
+      const workflowBundle = buildCodeViewPublishWorkflow(codeToConvert, {
+        fallbackKind: workflow?.kind,
+        connectionReferences: effectiveConnectionReferences,
+        parameters: currentParameters as any,
+        notes: currentNotes,
+      });
+      await saveWorkflowFromDesigner(workflowBundle, customCodeFilesWithData, clearDirtyState, false);
     } catch (error: any) {
       if (error.status !== 404) {
         alert(`Error converting code to workflow ${error}`);

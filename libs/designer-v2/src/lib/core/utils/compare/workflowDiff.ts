@@ -124,13 +124,44 @@ export interface MergedCompareWorkflowResult {
   diff: CompareDiffResult;
 }
 
-/**
- * Merges a deserialized draft workflow and a deserialized production workflow into a single
- * combined graph suitable for rendering in designer-v2, along with full node & edge diff metadata.
- */
-export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: DeserializedWorkflow): MergedCompareWorkflowResult => {
+export interface CompareOverlayProjectionInput {
+  graph: WorkflowNode;
+  nodesMetadata: NodesMetadata;
+}
+
+export interface CompareOverlayProjectionOptions {
+  preserveDraftPlaceholderTrigger?: boolean;
+}
+
+export interface CompareOverlayProjectionResult {
+  graph: WorkflowNode;
+  nodesMetadata: NodesMetadata;
+}
+
+interface CompareGraphMergeCoreOptions extends CompareOverlayProjectionOptions {
+  draftActionData?: Operations;
+  prodActionData?: Operations;
+  computeDiff: boolean;
+}
+
+interface CompareGraphMergeCoreResult {
+  graph: WorkflowNode;
+  nodesMetadata: NodesMetadata;
+  draftHasRealTrigger: boolean;
+  prodHasRealTrigger: boolean;
+  nodesDiff: Record<string, NodeCompareData>;
+  edgesDiff: Record<string, EdgeCompareData>;
+}
+
+const mergeCompareGraphCore = (
+  draft: CompareOverlayProjectionInput,
+  prod: CompareOverlayProjectionInput,
+  options: CompareGraphMergeCoreOptions
+): CompareGraphMergeCoreResult => {
+  const { preserveDraftPlaceholderTrigger = false, draftActionData, prodActionData, computeDiff } = options;
   const nodesDiff: Record<string, NodeCompareData> = {};
   const edgesDiff: Record<string, EdgeCompareData> = {};
+  const structuralStatus: Record<string, 'added' | 'removed'> = {};
 
   const draftAllNodes = new Map<string, WorkflowNode>();
   collectContainerChildNodes(draft.graph, draftAllNodes);
@@ -139,20 +170,24 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
 
   const draftHasRealTrigger = Object.entries(draft.nodesMetadata).some(([id, meta]) => meta?.isTrigger && !isPlaceholderTriggerId(id));
   const prodHasRealTrigger = Object.entries(prod.nodesMetadata).some(([id, meta]) => meta?.isTrigger && !isPlaceholderTriggerId(id));
+  const draftHasPlaceholderTrigger = draftAllNodes.has(constants.NODE.TYPE.PLACEHOLDER_TRIGGER);
 
   const shouldSkipPlaceholder = (node: WorkflowNode, isDraft: boolean): boolean => {
     if (!isPlaceholderTriggerId(node.id)) {
       return false;
     }
-    return isDraft ? prodHasRealTrigger : draftHasRealTrigger;
+    if (isDraft) {
+      return preserveDraftPlaceholderTrigger ? false : prodHasRealTrigger;
+    }
+    return draftHasRealTrigger || (preserveDraftPlaceholderTrigger && draftHasPlaceholderTrigger);
   };
 
   const recordMovedNodeDiff = (draftNode: WorkflowNode): void => {
-    if (!isTrackableNode(draftNode, draft.nodesMetadata)) {
+    if (!computeDiff || !isTrackableNode(draftNode, draft.nodesMetadata)) {
       return;
     }
-    const before = getComparableOperation(draftNode.id, prod.nodesMetadata, prod.actionData);
-    const after = getComparableOperation(draftNode.id, draft.nodesMetadata, draft.actionData);
+    const before = getComparableOperation(draftNode.id, prod.nodesMetadata, prodActionData ?? {});
+    const after = getComparableOperation(draftNode.id, draft.nodesMetadata, draftActionData ?? {});
     const movedFromParent = prod.nodesMetadata[draftNode.id]?.graphId;
     const movedToParent = draft.nodesMetadata[draftNode.id]?.graphId;
     const meta = draft.nodesMetadata[draftNode.id];
@@ -170,15 +205,18 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
 
   const processAddedSubtree = (draftNode: WorkflowNode): WorkflowNode => {
     if (isTrackableNode(draftNode, draft.nodesMetadata)) {
-      const op = getComparableOperation(draftNode.id, draft.nodesMetadata, draft.actionData);
-      const meta = draft.nodesMetadata[draftNode.id];
-      nodesDiff[draftNode.id] = {
-        nodeId: draftNode.id,
-        status: 'added',
-        after: op,
-        isTrigger: Boolean(meta?.isTrigger),
-        isSubgraph: Boolean(meta?.subgraphType),
-      };
+      structuralStatus[draftNode.id] = 'added';
+      if (computeDiff) {
+        const op = getComparableOperation(draftNode.id, draft.nodesMetadata, draftActionData ?? {});
+        const meta = draft.nodesMetadata[draftNode.id];
+        nodesDiff[draftNode.id] = {
+          nodeId: draftNode.id,
+          status: 'added',
+          after: op,
+          isTrigger: Boolean(meta?.isTrigger),
+          isSubgraph: Boolean(meta?.subgraphType),
+        };
+      }
     }
 
     const processedChildren = draftNode.children
@@ -203,20 +241,22 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
           .map((edge) => ({ ...edge }))
       : undefined;
 
-    for (const edge of processedEdges ?? []) {
-      if (edge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
-        continue;
+    if (computeDiff) {
+      for (const edge of processedEdges ?? []) {
+        if (edge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
+          continue;
+        }
+        const rawSource = removeIdTag(edge.source);
+        const rawTarget = removeIdTag(edge.target);
+        const targetAction = draftActionData?.[rawTarget] as Record<string, any> | undefined;
+        const runAfter = targetAction?.runAfter?.[rawSource];
+        edgesDiff[getEdgeCompareKey(edge.source, edge.target)] = {
+          source: edge.source,
+          target: edge.target,
+          status: 'unchanged',
+          afterRunAfter: runAfter,
+        };
       }
-      const rawSource = removeIdTag(edge.source);
-      const rawTarget = removeIdTag(edge.target);
-      const targetAction = draft.actionData[rawTarget] as Record<string, any> | undefined;
-      const runAfter = targetAction?.runAfter?.[rawSource];
-      edgesDiff[getEdgeCompareKey(edge.source, edge.target)] = {
-        source: edge.source,
-        target: edge.target,
-        status: 'unchanged',
-        afterRunAfter: runAfter,
-      };
     }
 
     return {
@@ -228,15 +268,18 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
 
   const processRemovedSubtree = (prodNode: WorkflowNode): WorkflowNode => {
     if (isTrackableNode(prodNode, prod.nodesMetadata)) {
-      const op = getComparableOperation(prodNode.id, prod.nodesMetadata, prod.actionData);
-      const meta = prod.nodesMetadata[prodNode.id];
-      nodesDiff[prodNode.id] = {
-        nodeId: prodNode.id,
-        status: 'removed',
-        before: op,
-        isTrigger: Boolean(meta?.isTrigger),
-        isSubgraph: Boolean(meta?.subgraphType),
-      };
+      structuralStatus[prodNode.id] = 'removed';
+      if (computeDiff) {
+        const op = getComparableOperation(prodNode.id, prod.nodesMetadata, prodActionData ?? {});
+        const meta = prod.nodesMetadata[prodNode.id];
+        nodesDiff[prodNode.id] = {
+          nodeId: prodNode.id,
+          status: 'removed',
+          before: op,
+          isTrigger: Boolean(meta?.isTrigger),
+          isSubgraph: Boolean(meta?.subgraphType),
+        };
+      }
     }
 
     // Prune non-structural descendants that still exist in draft (moved out of this removed container)
@@ -255,20 +298,22 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
           .map((edge) => ({ ...edge }))
       : undefined;
 
-    for (const edge of processedEdges ?? []) {
-      if (edge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
-        continue;
+    if (computeDiff) {
+      for (const edge of processedEdges ?? []) {
+        if (edge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
+          continue;
+        }
+        const rawSource = removeIdTag(edge.source);
+        const rawTarget = removeIdTag(edge.target);
+        const targetAction = prodActionData?.[rawTarget] as Record<string, any> | undefined;
+        const runAfter = targetAction?.runAfter?.[rawSource];
+        edgesDiff[getEdgeCompareKey(edge.source, edge.target)] = {
+          source: edge.source,
+          target: edge.target,
+          status: 'unchanged',
+          beforeRunAfter: runAfter,
+        };
       }
-      const rawSource = removeIdTag(edge.source);
-      const rawTarget = removeIdTag(edge.target);
-      const targetAction = prod.actionData[rawTarget] as Record<string, any> | undefined;
-      const runAfter = targetAction?.runAfter?.[rawSource];
-      edgesDiff[getEdgeCompareKey(edge.source, edge.target)] = {
-        source: edge.source,
-        target: edge.target,
-        status: 'unchanged',
-        beforeRunAfter: runAfter,
-      };
     }
 
     return {
@@ -298,9 +343,9 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
         const mergedChild = draftChild.children || prodChild.children ? mergeContainer(draftChild, prodChild) : { ...draftChild };
         mergedChildren.push(mergedChild);
 
-        if (isTrackableNode(draftChild, draft.nodesMetadata)) {
-          const before = getComparableOperation(draftChild.id, prod.nodesMetadata, prod.actionData);
-          const after = getComparableOperation(draftChild.id, draft.nodesMetadata, draft.actionData);
+        if (computeDiff && isTrackableNode(draftChild, draft.nodesMetadata)) {
+          const before = getComparableOperation(draftChild.id, prod.nodesMetadata, prodActionData ?? {});
+          const after = getComparableOperation(draftChild.id, draft.nodesMetadata, draftActionData ?? {});
           const status: CompareStatus = isEqual(before, after) ? 'unchanged' : 'modified';
           const meta = draft.nodesMetadata[draftChild.id];
           nodesDiff[draftChild.id] = {
@@ -337,7 +382,7 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
     const draftEdges = (draftContainer.edges ?? []).filter((e) => mergedChildIdSet.has(e.source) && mergedChildIdSet.has(e.target));
     const prodEdges = (prodContainer.edges ?? []).filter((e) => mergedChildIdSet.has(e.source) && mergedChildIdSet.has(e.target));
 
-    const getNodeStatus = (id: string): CompareStatus | undefined => nodesDiff[id]?.status ?? nodesDiff[removeIdTag(id)]?.status;
+    const getStructuralStatus = (id: string): 'added' | 'removed' | undefined => structuralStatus[id] ?? structuralStatus[removeIdTag(id)];
 
     const buildAdjacency = (edges: WorkflowEdge[]): Map<string, string[]> => {
       const adj = new Map<string, string[]>();
@@ -369,7 +414,7 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
         if (next === target) {
           continue;
         }
-        if (getNodeStatus(next) === intermediateStatus && !visited.has(next)) {
+        if (getStructuralStatus(next) === intermediateStatus && !visited.has(next)) {
           visited.add(next);
           queue.push(next);
         }
@@ -380,7 +425,7 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
           if (next === target) {
             return true;
           }
-          if (getNodeStatus(next) === intermediateStatus && !visited.has(next)) {
+          if (getStructuralStatus(next) === intermediateStatus && !visited.has(next)) {
             visited.add(next);
             queue.push(next);
           }
@@ -409,16 +454,16 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
       seenEdgeKeys.add(key);
       mergedEdges.push({ ...draftEdge });
 
-      if (draftEdge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
+      if (!computeDiff || draftEdge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
         continue;
       }
 
       const rawSource = removeIdTag(draftEdge.source);
       const rawTarget = removeIdTag(draftEdge.target);
-      const afterRunAfter = (draft.actionData[rawTarget] as Record<string, any> | undefined)?.runAfter?.[rawSource];
+      const afterRunAfter = (draftActionData?.[rawTarget] as Record<string, any> | undefined)?.runAfter?.[rawSource];
 
       if (existsInProd) {
-        const beforeRunAfter = (prod.actionData[rawTarget] as Record<string, any> | undefined)?.runAfter?.[rawSource];
+        const beforeRunAfter = (prodActionData?.[rawTarget] as Record<string, any> | undefined)?.runAfter?.[rawSource];
         const runAfterChanged = !isEqual(normalizeRunAfterStatuses(beforeRunAfter), normalizeRunAfterStatuses(afterRunAfter));
         edgesDiff[key] = {
           source: draftEdge.source,
@@ -428,7 +473,7 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
           afterRunAfter,
         };
       } else {
-        const touchesAddedNode = getNodeStatus(draftEdge.source) === 'added' || getNodeStatus(draftEdge.target) === 'added';
+        const touchesAddedNode = getStructuralStatus(draftEdge.source) === 'added' || getStructuralStatus(draftEdge.target) === 'added';
         edgesDiff[key] = {
           source: draftEdge.source,
           target: draftEdge.target,
@@ -452,14 +497,14 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
       seenEdgeKeys.add(key);
       mergedEdges.push({ ...prodEdge });
 
-      if (prodEdge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
+      if (!computeDiff || prodEdge.type === WORKFLOW_EDGE_TYPES.HIDDEN_EDGE) {
         continue;
       }
 
       const rawSource = removeIdTag(prodEdge.source);
       const rawTarget = removeIdTag(prodEdge.target);
-      const beforeRunAfter = (prod.actionData[rawTarget] as Record<string, any> | undefined)?.runAfter?.[rawSource];
-      const touchesRemovedNode = getNodeStatus(prodEdge.source) === 'removed' || getNodeStatus(prodEdge.target) === 'removed';
+      const beforeRunAfter = (prodActionData?.[rawTarget] as Record<string, any> | undefined)?.runAfter?.[rawSource];
+      const touchesRemovedNode = getStructuralStatus(prodEdge.source) === 'removed' || getStructuralStatus(prodEdge.target) === 'removed';
       edgesDiff[key] = {
         source: prodEdge.source,
         target: prodEdge.target,
@@ -477,18 +522,75 @@ export const mergeDeserializedWorkflows = (draft: DeserializedWorkflow, prod: De
 
   const mergedGraph = mergeContainer(draft.graph, prod.graph);
 
-  const mergedActionData: Operations = {
-    ...prod.actionData,
-    ...draft.actionData,
-  };
   const mergedNodesMetadata: NodesMetadata = {
     ...prod.nodesMetadata,
     ...draft.nodesMetadata,
   };
 
-  if (draftHasRealTrigger || prodHasRealTrigger) {
-    delete mergedActionData[constants.NODE.TYPE.PLACEHOLDER_TRIGGER];
+  if (draftHasRealTrigger || (prodHasRealTrigger && !preserveDraftPlaceholderTrigger)) {
     delete mergedNodesMetadata[constants.NODE.TYPE.PLACEHOLDER_TRIGGER];
+  }
+
+  return {
+    graph: mergedGraph,
+    nodesMetadata: mergedNodesMetadata,
+    draftHasRealTrigger,
+    prodHasRealTrigger,
+    nodesDiff,
+    edgesDiff,
+  };
+};
+
+/**
+ * Lightweight structural projection for Compare overlay rendering: merges Draft and Baseline
+ * graph topology and nodesMetadata without reading actionData or running deep diff comparisons.
+ */
+export const projectCompareOverlayGraph = (
+  draft: CompareOverlayProjectionInput,
+  prod: CompareOverlayProjectionInput,
+  options?: CompareOverlayProjectionOptions
+): CompareOverlayProjectionResult => {
+  const { graph, nodesMetadata } = mergeCompareGraphCore(draft, prod, {
+    ...options,
+    computeDiff: false,
+  });
+  return { graph, nodesMetadata };
+};
+
+/**
+ * Merges a deserialized draft workflow and a deserialized production workflow into a single
+ * combined graph suitable for rendering in designer-v2, along with full node & edge diff metadata.
+ */
+export const mergeDeserializedWorkflows = (
+  draft: DeserializedWorkflow,
+  prod: DeserializedWorkflow,
+  options?: CompareOverlayProjectionOptions
+): MergedCompareWorkflowResult => {
+  const {
+    graph: mergedGraph,
+    nodesMetadata: mergedNodesMetadata,
+    draftHasRealTrigger,
+    prodHasRealTrigger,
+    nodesDiff,
+    edgesDiff,
+  } = mergeCompareGraphCore(
+    { graph: draft.graph, nodesMetadata: draft.nodesMetadata },
+    { graph: prod.graph, nodesMetadata: prod.nodesMetadata },
+    {
+      ...options,
+      draftActionData: draft.actionData,
+      prodActionData: prod.actionData,
+      computeDiff: true,
+    }
+  );
+
+  const mergedActionData: Operations = {
+    ...prod.actionData,
+    ...draft.actionData,
+  };
+
+  if (draftHasRealTrigger || (prodHasRealTrigger && !options?.preserveDraftPlaceholderTrigger)) {
+    delete mergedActionData[constants.NODE.TYPE.PLACEHOLDER_TRIGGER];
   }
 
   const mergedStaticResults =
