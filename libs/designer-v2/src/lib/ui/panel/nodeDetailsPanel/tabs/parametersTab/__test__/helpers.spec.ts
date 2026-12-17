@@ -10,14 +10,16 @@ import {
   isAgentConnectorAndFoundryAgentName,
   isAgentConnectorAndAgentModel,
   agentModelTypeParameterKey,
+  extractSystemInstructionsFromMessages,
   getConnectionToAssign,
   categorizeConnections,
   getFirstDeploymentInfo,
   getFirstDeploymentModelName,
+  reconcilePendingFoundryUpdateOnMessagesRevert,
 } from '../helpers';
 import { getCognitiveServiceAccountDeploymentsForConnection } from '../../../../connectionsPanel/createConnection/custom/useCognitiveService';
 import type { ParameterGroup } from '../../../../../../core/state/operation/operationMetadataSlice';
-import type { ParameterInfo } from '@microsoft/designer-ui';
+import { ValueSegmentType, type ParameterInfo } from '@microsoft/designer-ui';
 import type { Connection } from '@microsoft/logic-apps-shared';
 
 const mockGetDeployments = vi.mocked(getCognitiveServiceAccountDeploymentsForConnection);
@@ -366,5 +368,121 @@ describe('Foundry managed settings — regression contract', () => {
 
     const fnBody = functionMatch?.[0] ?? '';
     expect(fnBody).toContain('hideSystemInstructions: true');
+  });
+});
+
+describe('Foundry messages compare revert reconciliation', () => {
+  const basePending = {
+    projectEndpoint: 'https://foundry.example.com/api/projects/p1',
+    agentId: 'agent-1',
+    updates: {
+      model: 'gpt-4o',
+      instructions: 'draft instructions',
+    },
+    selectedVersion: '1',
+  };
+
+  it('extracts system instructions from JSON literal segments and preservedValue fallback', () => {
+    const jsonValue = JSON.stringify([
+      { role: 'system', content: 'baseline instructions' },
+      { role: 'user', content: 'hello' },
+    ]);
+    expect(extractSystemInstructionsFromMessages([{ id: 's1', type: ValueSegmentType.LITERAL, value: jsonValue }])).toBe(
+      'baseline instructions'
+    );
+
+    expect(
+      extractSystemInstructionsFromMessages(
+        [],
+        [
+          { role: 'system', content: 'preserved instructions' },
+          { role: 'user', content: 'hi' },
+        ]
+      )
+    ).toBe('preserved instructions');
+
+    expect(
+      extractSystemInstructionsFromMessages([{ id: 's2', type: ValueSegmentType.LITERAL, value: '[{"role":"user","content":"only"}]' }])
+    ).toBeUndefined();
+  });
+
+  it('clears the pending Foundry update when only instructions were edited and reverted to match the agent baseline', () => {
+    const result = reconcilePendingFoundryUpdateOnMessagesRevert({
+      currentPending: basePending,
+      revertedInstructions: 'baseline instructions',
+      baselineAgentModel: 'gpt-4o',
+      baselineAgentInstructions: 'baseline instructions',
+      latestVersionNumber: '1',
+    });
+
+    expect(result.nextPendingUpdate).toBeUndefined();
+    expect(result.nextPendingInstructions).toBe('baseline instructions');
+  });
+
+  it('preserves pending model edits while reconciling queued instructions to the reverted Messages value', () => {
+    const result = reconcilePendingFoundryUpdateOnMessagesRevert({
+      currentPending: {
+        ...basePending,
+        updates: {
+          model: 'gpt-4.1',
+          instructions: 'draft instructions',
+        },
+      },
+      revertedInstructions: 'baseline instructions',
+      baselineAgentModel: 'gpt-4o',
+      baselineAgentInstructions: 'baseline instructions',
+      latestVersionNumber: '1',
+    });
+
+    expect(result.nextPendingUpdate).toEqual({
+      ...basePending,
+      updates: {
+        model: 'gpt-4.1',
+        instructions: 'baseline instructions',
+      },
+    });
+    expect(result.nextPendingInstructions).toBe('baseline instructions');
+  });
+
+  it('keeps a reconciled pending update when reverted baseline instructions differ from the active Foundry agent instructions', () => {
+    const result = reconcilePendingFoundryUpdateOnMessagesRevert({
+      currentPending: basePending,
+      revertedInstructions: 'older baseline instructions',
+      baselineAgentModel: 'gpt-4o',
+      baselineAgentInstructions: 'current agent instructions',
+      latestVersionNumber: '1',
+    });
+
+    expect(result.nextPendingUpdate).toEqual({
+      ...basePending,
+      updates: {
+        model: 'gpt-4o',
+        instructions: 'older baseline instructions',
+      },
+    });
+    expect(result.nextPendingInstructions).toBe('older baseline instructions');
+  });
+
+  it('preserves explicit older version selection when reverting Messages', () => {
+    const result = reconcilePendingFoundryUpdateOnMessagesRevert({
+      currentPending: {
+        ...basePending,
+        selectedVersion: '1',
+      },
+      revertedInstructions: 'v1 instructions',
+      baselineAgentModel: 'gpt-4o',
+      baselineAgentInstructions: 'v1 instructions',
+      latestVersionNumber: '2',
+    });
+
+    expect(result.nextPendingUpdate).toEqual({
+      ...basePending,
+      updates: {
+        model: 'gpt-4o',
+        instructions: 'v1 instructions',
+      },
+      selectedVersion: '1',
+    });
+    expect(result.nextPendingInstructions).toBe('v1 instructions');
   });
 });

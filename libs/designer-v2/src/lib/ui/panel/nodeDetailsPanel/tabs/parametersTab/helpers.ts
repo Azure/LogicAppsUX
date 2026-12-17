@@ -1,6 +1,8 @@
+import { convertSegmentsToString, type ValueSegment } from '@microsoft/designer-ui';
 import type { Connection, ParameterInfo } from '@microsoft/logic-apps-shared';
-import { foundryServiceConnectionRegex } from '@microsoft/logic-apps-shared';
+import { equals, foundryServiceConnectionRegex } from '@microsoft/logic-apps-shared';
 import { AgentUtils } from '../../../../../common/utilities/Utils';
+import type { PendingFoundryUpdate } from '../../../../../core/actions/bjsworkflow/foundryUpdates';
 import type { ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
 import { getCognitiveServiceAccountDeploymentsForConnection } from '../../../connectionsPanel/createConnection/custom/useCognitiveService';
 import type { RootState } from '../../../../../core';
@@ -102,4 +104,88 @@ export const getConnectionToAssign = (
   }
 
   return connections[0];
+};
+
+export const extractSystemInstructionsFromMessages = (segments?: ValueSegment[], preservedValue?: unknown): string | undefined => {
+  const fromArray = (items: unknown[]): string | undefined => {
+    const systemMsg = items.find(
+      (m): m is { role?: string; content?: unknown } =>
+        Boolean(m) &&
+        typeof m === 'object' &&
+        typeof (m as { role?: unknown }).role === 'string' &&
+        equals((m as { role: string }).role, 'system', true)
+    );
+    return typeof systemMsg?.content === 'string' ? systemMsg.content : undefined;
+  };
+
+  const raw = segments?.length ? convertSegmentsToString(segments) : '';
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return fromArray(parsed);
+      }
+    } catch {
+      // Fall through to preservedValue if segments are not raw JSON
+    }
+  }
+
+  if (Array.isArray(preservedValue)) {
+    return fromArray(preservedValue);
+  }
+
+  return undefined;
+};
+
+export interface ReconcileFoundryMessagesRevertResult {
+  nextPendingUpdate: PendingFoundryUpdate | undefined;
+  nextPendingInstructions: string | undefined;
+}
+
+export const reconcilePendingFoundryUpdateOnMessagesRevert = ({
+  currentPending,
+  revertedInstructions,
+  baselineAgentModel,
+  baselineAgentInstructions,
+  latestVersionNumber,
+}: {
+  currentPending: PendingFoundryUpdate | undefined;
+  revertedInstructions: string | undefined;
+  baselineAgentModel: string | undefined;
+  baselineAgentInstructions: string | undefined;
+  latestVersionNumber: string | undefined;
+}): ReconcileFoundryMessagesRevertResult => {
+  const reconciledInstructions = revertedInstructions ?? baselineAgentInstructions;
+
+  if (!currentPending) {
+    return {
+      nextPendingUpdate: undefined,
+      nextPendingInstructions: reconciledInstructions,
+    };
+  }
+
+  const hasPendingModelEdit = currentPending.updates.model !== undefined && currentPending.updates.model !== baselineAgentModel;
+  const hasPendingVersionChange = Boolean(
+    currentPending.selectedVersion && latestVersionNumber && currentPending.selectedVersion !== latestVersionNumber
+  );
+  const hasRevertedInstructionsDiff =
+    revertedInstructions !== undefined && (revertedInstructions || '') !== (baselineAgentInstructions || '');
+
+  if (!hasPendingModelEdit && !hasPendingVersionChange && !hasRevertedInstructionsDiff) {
+    return {
+      nextPendingUpdate: undefined,
+      nextPendingInstructions: reconciledInstructions,
+    };
+  }
+
+  return {
+    nextPendingUpdate: {
+      ...currentPending,
+      updates: {
+        ...currentPending.updates,
+        instructions: reconciledInstructions,
+      },
+    },
+    nextPendingInstructions: reconciledInstructions,
+  };
 };

@@ -143,6 +143,7 @@ import {
 } from '../../../connectionsPanel/createConnection/custom/useCognitiveService';
 import {
   categorizeConnections,
+  extractSystemInstructionsFromMessages,
   getConnectionToAssign,
   getDeploymentIdParameter,
   agentModelTypeParameterKey,
@@ -151,6 +152,7 @@ import {
   isAgentConnectorAndAgentServiceModel,
   isAgentConnectorAndDeploymentId,
   isAgentConnectorAndFoundryAgentName,
+  reconcilePendingFoundryUpdateOnMessagesRevert,
 } from './helpers';
 import type { AnyAction, ThunkDispatch } from '@reduxjs/toolkit';
 import { createAsyncThunk } from '@reduxjs/toolkit';
@@ -1584,16 +1586,6 @@ export const ParameterSection = ({
       if (readOnly || !isCompareEditable) {
         return;
       }
-      dispatch(storeStateToUndoRedoHistory({ type: updateNodeParameters.type }));
-      if (equals(param.parameterKey, FOUNDRY_AGENT_KEY, true) || equals(param.parameterName, 'foundryAgentName', true)) {
-        clearPendingFoundryUpdate(nodeId);
-        existingPendingUpdateRef.current = undefined;
-        setPendingFoundryModel(undefined);
-        setPendingFoundryInstructions(undefined);
-        setSelectedFoundryVersion(undefined);
-        hasInitializedVersion.current = false;
-        agentSwitchPendingRef.current = true;
-      }
       const clonedBeforeValue = Array.isArray(beforeParam?.value) ? cloneCompareValue(beforeParam.value) : [];
       const clonedBeforeViewModel = beforeParam?.editorViewModel !== undefined ? cloneCompareValue(beforeParam.editorViewModel) : undefined;
       const clonedPreservedValue = beforeParam?.preservedValue !== undefined ? cloneCompareValue(beforeParam.preservedValue) : undefined;
@@ -1625,6 +1617,45 @@ export const ParameterSection = ({
                 preservedValue: undefined,
                 editorViewModel: undefined,
               };
+
+      dispatch(storeStateToUndoRedoHistory({ type: updateNodeParameters.type }));
+      if (
+        equals(param.parameterKey, FOUNDRY_AGENT_KEY, true) ||
+        equals(param.parameterName, 'foundryAgentName', true) ||
+        equals(param.parameterKey, agentModelTypeParameterKey, true)
+      ) {
+        clearPendingFoundryUpdate(nodeId);
+        existingPendingUpdateRef.current = undefined;
+        setPendingFoundryModel(undefined);
+        setPendingFoundryInstructions(undefined);
+        setSelectedFoundryVersion(undefined);
+        hasInitializedVersion.current = false;
+        agentSwitchPendingRef.current = true;
+      } else if (
+        (isAgentServiceConnection || Boolean(getPendingFoundryUpdate(nodeId))) &&
+        (equals(param.parameterKey, FOUNDRY_MESSAGES_KEY, true) || equals(param.parameterName, 'messages', true))
+      ) {
+        const currentPending = getPendingFoundryUpdate(nodeId);
+        const activeVersionData = foundryVersions?.find((v) => String(v.version) === effectiveFoundryVersion);
+        const baselineAgentModel = activeVersionData?.definition?.model ?? selectedFoundryAgent?.model;
+        const baselineAgentInstructions = activeVersionData?.definition?.instructions ?? selectedFoundryAgent?.instructions ?? undefined;
+        const latestVersionNumber = foundryVersions?.[0] ? String(foundryVersions[0].version) : undefined;
+        const revertedInstructions = extractSystemInstructionsFromMessages(propertiesToUpdate.value, propertiesToUpdate.preservedValue);
+        const { nextPendingUpdate, nextPendingInstructions } = reconcilePendingFoundryUpdateOnMessagesRevert({
+          currentPending,
+          revertedInstructions,
+          baselineAgentModel,
+          baselineAgentInstructions,
+          latestVersionNumber,
+        });
+        if (nextPendingUpdate) {
+          setPendingFoundryUpdate(nodeId, nextPendingUpdate);
+        } else {
+          clearPendingFoundryUpdate(nodeId);
+        }
+        existingPendingUpdateRef.current = nextPendingUpdate;
+        setPendingFoundryInstructions(nextPendingInstructions);
+      }
 
       if (isInitializeVariableOperation(operationInfo)) {
         const variablesList = clonedBeforeViewModel?.variables;
@@ -1701,7 +1732,10 @@ export const ParameterSection = ({
       connectionReference,
       dependencies,
       dispatch,
+      effectiveFoundryVersion,
+      foundryVersions,
       group.id,
+      isAgentServiceConnection,
       isCompareEditable,
       isTrigger,
       nodeId,
@@ -1710,6 +1744,7 @@ export const ParameterSection = ({
       operationDefinition,
       operationInfo,
       readOnly,
+      selectedFoundryAgent,
     ]
   );
 
