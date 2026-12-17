@@ -8,6 +8,7 @@ import {
 } from '../../../parsers/ParseReduxAction';
 import { revalidateNodeSettings } from '../../../../ui/settings/validation/validation';
 import { bumpCompareRevertVersion } from '../../../state/compare/compareSlice';
+import { restoreCustomCodeFiles } from '../../../state/customcode/customcodeSlice';
 import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
 import { changePanelNode, clearPanel } from '../../../state/panel/panelSlice';
 import { setValidationError } from '../../../state/setting/settingSlice';
@@ -19,12 +20,14 @@ import type { AppDispatch, RootState } from '../../../store';
 import {
   cloneCompareValue as clone,
   collectDefinitionNodeIds,
+  collectDefinitionScriptFiles,
   isRevertibleCompareNode,
   patchWorkflowRevertNode,
   patchWorkflowRevertRunAfter,
   type RevertPatchResult,
 } from '../../../utils/compare';
 import { withHistoryTransaction } from '../../../utils/middleware';
+import { getCustomCodeFilesWithData } from '../../../utils/parameters/helper';
 import { deleteWorkflowParameter } from '../delete';
 import { reconcilePendingFoundryUpdates } from '../foundryUpdates';
 import { serializeWorkflow } from '../serializer';
@@ -124,7 +127,24 @@ const applyWorkflowRevertPatch = async ({
       return;
     }
 
-    await txDispatch(storeStateToUndoRedoHistory({ type: actionType }));
+    const scriptsToRestore: ReturnType<typeof restoreCustomCodeFiles>['payload'] = [];
+    const draftScriptFiles = collectDefinitionScriptFiles(currentDraftWorkflow.definition);
+    const liveScripts = getCustomCodeFilesWithData(latestState.customCode);
+    for (const [fileName, scriptNodeId] of collectDefinitionScriptFiles(patchResult.workflow.definition)) {
+      const liveScript = getRecordEntry(liveScripts, fileName);
+      if (draftScriptFiles.has(fileName) || (liveScript && !liveScript.isDeleted)) {
+        continue;
+      }
+      const fileData = getRecordEntry(latestState.customCode.loadedFileData, fileName);
+      if (typeof fileData !== 'string') {
+        const error = new Error('Compare cannot restore an action whose saved custom code file is unavailable.');
+        LoggerService().log({ level: LogEntryLevel.Warning, area: actionType, message: error.message, args: [scriptNodeId] });
+        throw error;
+      }
+      scriptsToRestore.push({ nodeId: scriptNodeId, fileName, fileData });
+    }
+
+    await txDispatch(storeStateToUndoRedoHistory({ type: actionType, includeDefinition: true }));
     if (isStale()) {
       return;
     }
@@ -144,6 +164,9 @@ const applyWorkflowRevertPatch = async ({
     deferredLoadGeneration = (initAction as any)?.payload?.loadGeneration ?? getActiveGraphLoadGeneration();
     if (initializeGraphState.rejected.match(initAction) || isStale()) {
       return;
+    }
+    if (scriptsToRestore.length) {
+      txDispatch(restoreCustomCodeFiles(scriptsToRestore));
     }
 
     // Run metadata & dynamic hydration after initializeGraphState.fulfilled has committed

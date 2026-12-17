@@ -2,9 +2,10 @@ import type { CustomCode } from '../../../common/models/customcode';
 
 export interface CustomCodeState {
   // where we store the metadata for the custom code files
-  files: Record<string, CustomCode>;
+  files: Record<string, CustomCode & { restoredFileData?: string }>;
   // where we store the actual file data
   fileData: Record<string, string>;
+  loadedFileData: Record<string, string>;
 }
 
 export interface AddCustomCodePayload {

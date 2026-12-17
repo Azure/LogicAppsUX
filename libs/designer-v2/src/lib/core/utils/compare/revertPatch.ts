@@ -1,3 +1,4 @@
+import constants from '../../../common/constants';
 import type { Workflow } from '../../../common/models/workflow';
 import { buildConnectionReferencesFromConnectionsParameter } from '../connectors/connectionsParameter';
 import { SCOPE_CHILD_KEYS } from './compareFilters';
@@ -417,7 +418,12 @@ const collectReferencedAssets = (operation: any, connectionKeys: Set<string>, st
   }
 };
 
-const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeId?: string, visit?: (operation: any) => void): void => {
+const walkOperationChildren = (
+  operation: any,
+  ids: Set<string>,
+  excludeSubtreeId?: string,
+  visit?: (operation: any, id: string) => void
+): void => {
   if (!operation || typeof operation !== 'object') {
     return;
   }
@@ -430,7 +436,7 @@ const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeI
         continue;
       }
       ids.add(id);
-      visit?.(op);
+      visit?.(op, id);
       walkOperationChildren(op, ids, excludeSubtreeId, visit);
     }
   };
@@ -448,10 +454,23 @@ const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeI
         continue;
       }
       ids.add(toolId);
-      visit?.(toolDef);
+      visit?.(toolDef, toolId);
       walkActions(toolDef?.actions);
     }
   }
+};
+
+export const collectDefinitionScriptFiles = (definition: LogicAppsV2.WorkflowDefinition): Map<string, string> => {
+  const files = new Map<string, string>();
+  walkOperationChildren({ actions: definition.actions }, new Set(), undefined, (operation, id) => {
+    if (equals(operation?.type, 'PowershellCode') || equals(operation?.type, 'CSharpScriptCode')) {
+      const fileName = operation.inputs?.[constants.DEFAULT_CUSTOM_CODE_INPUT];
+      if (typeof fileName === 'string' && fileName) {
+        files.set(fileName, id);
+      }
+    }
+  });
+  return files;
 };
 
 const operationReferenceFunctions = new Set(['action', 'actions', 'body', 'outputs', 'items', 'result', 'iterationindexes']);

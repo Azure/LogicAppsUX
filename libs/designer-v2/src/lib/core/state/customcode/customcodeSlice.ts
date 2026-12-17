@@ -1,6 +1,6 @@
 import { resetWorkflowState, setStateAfterUndoRedo } from '../global';
 import type { AddCustomCodePayload, CustomCodeState, DeleteCustomCodePayload, RenameCustomCodePayload } from './customcodeInterfaces';
-import { splitFileName } from '@microsoft/logic-apps-shared';
+import { getRecordEntry, splitFileName } from '@microsoft/logic-apps-shared';
 import type { PayloadAction } from '@reduxjs/toolkit';
 import { createSlice } from '@reduxjs/toolkit';
 import type { UndoRedoPartialRootState } from '../undoRedo/undoRedoTypes';
@@ -8,6 +8,7 @@ import type { UndoRedoPartialRootState } from '../undoRedo/undoRedoTypes';
 export const initialState: CustomCodeState = {
   files: {},
   fileData: {},
+  loadedFileData: {},
 };
 
 export const customCodeSlice = createSlice({
@@ -19,6 +20,7 @@ export const customCodeSlice = createSlice({
       if (!customCodeData) {
         return;
       }
+      state.loadedFileData = customCodeData;
       Object.entries(customCodeData).forEach(([fileName, fileData]) => {
         const [nodeId, fileExtension] = splitFileName(fileName);
         state.files[fileName] = {
@@ -33,7 +35,7 @@ export const customCodeSlice = createSlice({
     addOrUpdateCustomCode: (state, action: PayloadAction<AddCustomCodePayload>) => {
       const { nodeId, fileData, fileExtension, fileName } = action.payload;
       // only update if the fileData is different
-      if (state.fileData[nodeId] === fileData) {
+      if ((getRecordEntry(state.files, fileName)?.restoredFileData ?? getRecordEntry(state.fileData, nodeId)) === fileData) {
         return;
       }
       state.files[fileName] = { nodeId, fileExtension, isModified: true, isDeleted: false };
@@ -44,6 +46,18 @@ export const customCodeSlice = createSlice({
         }
       });
       state.fileData[nodeId] = fileData;
+    },
+    restoreCustomCodeFiles: (state, action: PayloadAction<Pick<AddCustomCodePayload, 'nodeId' | 'fileName' | 'fileData'>[]>) => {
+      for (const { nodeId, fileName, fileData } of action.payload) {
+        const [, fileExtension] = splitFileName(fileName);
+        state.files[fileName] = {
+          nodeId,
+          fileExtension,
+          restoredFileData: fileData,
+          isModified: true,
+          isDeleted: false,
+        };
+      }
     },
     deleteCustomCode: (state, action: PayloadAction<DeleteCustomCodePayload>) => {
       const { nodeId, fileName } = action.payload;
@@ -86,6 +100,7 @@ export const customCodeSlice = createSlice({
   },
 });
 
-export const { initCustomCode, addOrUpdateCustomCode, deleteCustomCode, renameCustomCodeFile, resetCustomCode } = customCodeSlice.actions;
+export const { initCustomCode, addOrUpdateCustomCode, restoreCustomCodeFiles, deleteCustomCode, renameCustomCodeFile, resetCustomCode } =
+  customCodeSlice.actions;
 
 export default customCodeSlice.reducer;

@@ -18,7 +18,7 @@ import { getAllPendingFoundryUpdates, restorePendingFoundryUpdates } from './fou
 
 export const storeStateToUndoRedoHistory = createAsyncThunk(
   'storeStateToUndoRedoHistory',
-  async (action: AnyAction, { dispatch, getState }): Promise<void> => {
+  async (action: AnyAction & { includeDefinition?: boolean }, { dispatch, getState }): Promise<void> => {
     const rootState = getState() as RootState;
     const stateHistoryLimit = rootState.designerOptions.hostOptions.maxStateHistorySize ?? CONSTANTS.DEFAULT_MAX_STATE_HISTORY_SIZE;
     const idReplacements = rootState.workflow.idReplacements;
@@ -30,7 +30,7 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
     try {
       const editedPanelTab = getEditedPanelTab(action.type);
       const editedPanelNode = getEditedPanelNode(action.type, rootState);
-      const compressedSlices = getCompressedSlicesFromRootState(rootState);
+      const compressedSlices = getCompressedSlicesFromRootState(rootState, action.includeDefinition === true);
       const pendingFoundryUpdates = getAllPendingFoundryUpdates();
       dispatch(
         saveStateToHistory({

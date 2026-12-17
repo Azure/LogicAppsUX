@@ -20,7 +20,7 @@ import {
 } from '../../../parsers/graphLoadGeneration';
 import compareReducer, { setCompareState } from '../../../state/compare/compareSlice';
 import connectionReducer, { initializeConnectionReferences } from '../../../state/connection/connectionSlice';
-import customCodeReducer from '../../../state/customcode/customcodeSlice';
+import customCodeReducer, { deleteCustomCode, initCustomCode } from '../../../state/customcode/customcodeSlice';
 import designerOptionsReducer, { initDesignerOptions } from '../../../state/designerOptions/designerOptionsSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { selectEffectiveNotes } from '../../../state/notes/notesSelectors';
@@ -45,6 +45,7 @@ import workflowParametersReducer, {
 } from '../../../state/workflowparameters/workflowparametersSlice';
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
 import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
+import { getCustomCodeFilesWithData, getParameterFromName } from '../../../utils/parameters/helper';
 import {
   REMOVED_WORKFLOW_PARAM_ID_PREFIX,
   recomputeCompareDiff,
@@ -294,8 +295,10 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
       Step_A: { type: 'Compose', inputs: 'after', runAfter: {} },
       Step_Added: { type: 'Compose', inputs: 'extra', runAfter: { Step_A: ['Succeeded'] } },
     });
-
+    const outputs = { result: { type: 'String', value: "@outputs('Step_Added')" } };
+    draft.definition.outputs = outputs;
     const store = buildTestStore(draft, prod);
+    const serialize = () => serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
     // Open Step_Added in operation panel so we verify panel closes on deleting the selected added node
     store.dispatch(changePanelNode('Step_Added'));
     expect(store.getState().panel.currentPanelMode).toBe('Operation');
@@ -308,14 +311,17 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(store.getState().panel.operationContent.selectedNodeId).toBeUndefined();
     expect(store.getState().undoRedo.past).toHaveLength(1);
     expect(store.getState().compare.nodes.Step_Added).toBeUndefined();
+    expect((await serialize()).definition.outputs).toEqual({});
 
     // 2. Undo brings Step_Added back into Draft; Redo removes it again
     await store.dispatch(onUndoClick());
     expect(store.getState().workflow.operations.Step_Added).toBeDefined();
     expect(store.getState().undoRedo.future).toHaveLength(1);
+    expect((await serialize()).definition.outputs).toEqual(outputs);
 
     await store.dispatch(onRedoClick());
     expect(store.getState().workflow.operations.Step_Added).toBeUndefined();
+    expect((await serialize()).definition.outputs).toEqual({});
 
     // 3. Revert modified action Step_A -> inputs restored to 'before', status becomes unchanged
     store.dispatch(changePanelNode('Step_A'));
@@ -330,6 +336,65 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect((store.getState().workflow.operations.Step_Removed as any).runAfter).toEqual({ Step_A: ['Succeeded'] });
     expect(store.getState().compare.nodes.Step_Removed.status).toBe('unchanged');
     expect(store.getState().compare.summary.removed).toBe(0);
+  });
+
+  it('restores the saved script of a removed scope instead of publishing its deletion', async () => {
+    getReactQueryClient().clear();
+    InitOperationManifestService({
+      isSupported: (type: string) => type === 'PowershellCode',
+      isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
+      getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/inlineCode', operationId: 'powershellCode' }),
+      getOperationManifest: vi.fn().mockResolvedValue({
+        properties: {
+          inputs: {
+            type: 'object',
+            properties: { CodeFile: { 'x-ms-editor': 'code', 'x-ms-editor-options': { language: 'powershell', rawValue: true } } },
+          },
+          outputs: { type: 'object', properties: {} },
+        },
+      }),
+    } as any);
+    const script = { type: 'PowershellCode', inputs: { CodeFile: 'Saved.ps1' }, runAfter: {} };
+    const prod = makeWorkflow({ Scope: { type: 'Scope', actions: { Run: script }, runAfter: {} } });
+    const store = buildTestStore(makeWorkflow({}), prod);
+    store.dispatch(initCustomCode({ 'Saved.ps1': 'Write-Output "baseline"', 'Other.ps1': 'Write-Output "other"' }));
+    store.dispatch(deleteCustomCode({ nodeId: 'Saved', fileName: 'Saved.ps1' }));
+    store.dispatch(deleteCustomCode({ nodeId: 'Other', fileName: 'Other.ps1' }));
+
+    await store.dispatch(revertCompareNode({ nodeId: 'Scope' })).unwrap();
+
+    expect(store.getState().workflow.operations.Run).toMatchObject({ inputs: { CodeFile: 'Saved.ps1' } });
+    expect(getCustomCodeFilesWithData(store.getState().customCode)).toMatchObject({
+      'Saved.ps1': { fileData: 'Write-Output "baseline"', isDeleted: false, isModified: true },
+      'Other.ps1': { isDeleted: true },
+    });
+    const parameter = getParameterFromName(store.getState().operations.inputParameters.Run, 'CodeFile');
+    expect(parameter?.editorViewModel?.customCodeData).toMatchObject({ fileName: 'Saved.ps1', fileData: 'Write-Output "baseline"' });
+    await store.dispatch(onUndoClick());
+    expect(getCustomCodeFilesWithData(store.getState().customCode)['Saved.ps1'].isDeleted).toBe(true);
+    await store.dispatch(onRedoClick());
+    expect(getCustomCodeFilesWithData(store.getState().customCode)['Saved.ps1'].fileData).toBe('Write-Output "baseline"');
+  });
+
+  it('rejects a missing saved script without treating an empty saved file as missing', async () => {
+    const prod = makeWorkflow({ Run: { type: 'CSharpScriptCode', inputs: { CodeFile: 'Run.csx' }, runAfter: {} } });
+    const store = buildTestStore(makeWorkflow({}), prod);
+
+    await expect(store.dispatch(revertCompareNode({ nodeId: 'Run' })).unwrap()).rejects.toMatchObject({
+      message: expect.stringContaining('saved custom code file is unavailable'),
+    });
+    expect(store.getState().workflow.operations.Run).toBeUndefined();
+    expect(store.getState().undoRedo.past).toHaveLength(0);
+
+    store.dispatch(initCustomCode({ 'Run.csx': '' }));
+    store.dispatch(deleteCustomCode({ nodeId: 'Run', fileName: 'Run.csx' }));
+    await store.dispatch(revertCompareNode({ nodeId: 'Run' })).unwrap();
+    expect(getCustomCodeFilesWithData(store.getState().customCode)['Run.csx']).toMatchObject({
+      fileData: '',
+      isDeleted: false,
+      isModified: true,
+    });
   });
 
   it('reverts only runAfter via revertCompareRunAfter while preserving other edits', async () => {

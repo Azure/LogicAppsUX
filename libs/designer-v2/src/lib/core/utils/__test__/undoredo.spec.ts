@@ -49,6 +49,18 @@ describe('undo redo utils', () => {
     expect(secondCapture.operations).toBe(firstCapture.operations);
   });
 
+  it('does not pin the original definition in an ordinary checkpoint after a full checkpoint of the same state', () => {
+    const base = getMockedInitialRootState();
+    const originalDefinition = { ...base.workflow.originalDefinition, outputs: {} };
+    const state = { ...base, workflow: { ...base.workflow, originalDefinition } };
+    const full = getCompressedSlicesFromRootState(state, true);
+    const ordinary = getCompressedSlicesFromRootState(state);
+
+    expect(getRootStateFromCompressedSlices(full, base).workflow.originalDefinition).toEqual(originalDefinition);
+    expect(getRootStateFromCompressedSlices(ordinary, base).workflow.originalDefinition).toBe(base.workflow.originalDefinition);
+    expect(ordinary.operations).toBe(full.operations);
+  });
+
   it('should fall back to current state for missing slices during decompression', () => {
     const mockedState = getMockedInitialRootState();
     // Partial snapshot: only workflow slice present

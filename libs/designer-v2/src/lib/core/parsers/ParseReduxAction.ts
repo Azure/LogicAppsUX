@@ -300,8 +300,7 @@ export const initializeGraphState = createAsyncThunk<
         dispatch(setCollapsedGraphIds(allGraphIds));
       }
 
-      const { connections, customCode } = getState();
-      const customCodeWithData = getCustomCodeFilesWithData(customCode);
+      const { connections } = getState();
 
       const runHydration: DeferredGraphHydrationRunner = async (hydrationDispatch, hydrationGetState) => {
         const guardedDispatch: Dispatch = ((action: any) => {
@@ -316,6 +315,7 @@ export const initializeGraphState = createAsyncThunk<
             LoggerService().endTrace(traceId, { status: Status.Success });
             return;
           }
+          const customCodeWithData = getCustomCodeFilesWithData(hydrationGetState().customCode);
           await Promise.all([
             initializeOperationMetadata(
               deserializedWorkflow,

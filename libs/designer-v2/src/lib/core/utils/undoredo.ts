@@ -20,6 +20,7 @@ import { transformOperationTitle } from './graph';
 // Module-level cache for diff-based compression: tracks slice references and compressed bytes from the last capture.
 let previousSliceRefs: Partial<Record<UndoRedoSliceName, unknown>> = {};
 let previousCompressedSlices: CompressedSliceMap = {};
+let previousIncludesDefinition = false;
 
 /**
  * Strips immutable and transient fields from a slice before serialization.
@@ -43,6 +44,11 @@ const stripSliceForSnapshot = (sliceName: UndoRedoSliceName, sliceData: unknown)
 
     case 'operations': {
       const { loadStatus: _ls, errors: _e, repetitionInfos: _rep, supportedChannels: _sc, ...rest } = sliceData as Record<string, unknown>;
+      return rest;
+    }
+
+    case 'customCode': {
+      const { loadedFileData: _loaded, ...rest } = sliceData as RootState['customCode'];
       return rest;
     }
 
@@ -91,6 +97,12 @@ const restoreStrippedFields = (sliceName: UndoRedoSliceName, snapshotSlice: unkn
       };
     }
 
+    case 'customCode':
+      return {
+        ...(snapshotSlice as Omit<RootState['customCode'], 'loadedFileData'>),
+        loadedFileData: (currentSlice as RootState['customCode']).loadedFileData,
+      };
+
     case 'settings': {
       const current = currentSlice as Record<string, unknown>;
       return {
@@ -131,7 +143,7 @@ export const getCompressedSlicesFromRootState = (rootState: RootState, includeDe
     }
 
     if (
-      !(includeDefinition && sliceName === 'workflow') &&
+      (sliceName !== 'workflow' || includeDefinition === previousIncludesDefinition) &&
       currentSlice === previousSliceRefs[sliceName] &&
       previousCompressedSlices[sliceName]
     ) {
@@ -160,6 +172,7 @@ export const getCompressedSlicesFromRootState = (rootState: RootState, includeDe
 
   previousSliceRefs = Object.fromEntries(UNDO_REDO_SLICE_NAMES.map((name) => [name, rootState[name]]));
   previousCompressedSlices = result;
+  previousIncludesDefinition = includeDefinition;
 
   return result;
 };
