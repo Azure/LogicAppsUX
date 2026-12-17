@@ -156,13 +156,14 @@ export class LogicAppsLanguageClientRegistry {
 
     const startPromise = callWithTelemetryAndErrorHandling(onStartLanguageClient, async (context: IActionContext) => {
       context.errorHandling.rethrow = true;
-      const handle = await createLogicAppsLanguageClient(context, desiredClient.projectRoot, desiredClient.workspaceFolder);
+      const handle = await createLogicAppsLanguageClient(context, desiredClient.projectRoot, desiredClient.workspaceFolder, (error) =>
+        this.stopAfterFatalError(workspaceFolderKey, error)
+      );
       if (handle) {
         this.clients.set(workspaceFolderKey, handle);
         await this.flushPendingNotifications(workspaceFolderKey, handle);
       }
-    })
-    .finally(() => {
+    }).finally(() => {
       this.startingClients.delete(workspaceFolderKey);
       if (!this.clients.has(workspaceFolderKey)) {
         this.rejectPendingNotifications(
@@ -174,6 +175,18 @@ export class LogicAppsLanguageClientRegistry {
 
     this.startingClients.set(workspaceFolderKey, startPromise);
     await startPromise;
+  }
+
+  private async stopAfterFatalError(workspaceFolderKey: string, error: Error): Promise<void> {
+    this.desiredClients.delete(workspaceFolderKey);
+    this.rejectPendingNotifications(workspaceFolderKey, error);
+    try {
+      await this.stop(workspaceFolderKey);
+    } catch (stopError) {
+      ext.outputChannel?.appendLog(
+        localize('lspFatalErrorHandlingFailed', 'Failed to stop the Logic Apps language server: {0}', String(stopError))
+      );
+    }
   }
 
   private async stop(workspaceFolderKey: string): Promise<void> {

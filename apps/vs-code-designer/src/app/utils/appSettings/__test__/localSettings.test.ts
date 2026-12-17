@@ -32,11 +32,12 @@ import * as fse from 'fs-extra';
 import * as path from 'path';
 import { DialogResponses } from '@microsoft/vscode-azext-utils';
 import { MismatchBehavior, ProjectType, TargetFramework } from '@microsoft/vscode-extension-logic-apps';
+import { workspace } from 'vscode';
 import {
   addCustomCodeDotNetVersionSetting,
+  EncryptedLocalSettingsNotSupportedError,
   getAzureWebJobsStorage,
   getLocalSettingsJson,
-  getPersistedLocalSettingsJson,
   removeAppKindFromLocalSettings,
   setLocalAppSetting,
 } from '../localSettings';
@@ -58,6 +59,9 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
       errorHandling: {},
       ui: { showWarningMessage: vi.fn() },
     } as any;
+    (workspace as any).getConfiguration = vi.fn(() => ({
+      get: vi.fn(() => false),
+    }));
   });
 
   afterEach(async () => {
@@ -201,14 +205,26 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
   });
 
   describe('shared local settings utilities', () => {
-    it('reads encrypted persisted settings without modifying the watched project file', async () => {
+    it('synthesizes default settings when encryption is disallowed and the file is missing', async () => {
+      const settings = await getLocalSettingsJson(mockContext, projectPath, {
+        allowEncryptedSettings: false,
+      });
+
+      expect(settings.IsEncrypted).toBe(false);
+      expect(settings.Values?.AzureWebJobsStorage).toBe('UseDevelopmentStorage=true');
+    });
+
+    it('rejects encrypted settings without modifying the project file when encryption is not allowed', async () => {
       await writeExistingLocalSettings({ Existing: 'value' }, true);
       const before = await fse.readFile(path.join(projectPath, 'local.settings.json'), 'utf8');
 
-      const settings = await getPersistedLocalSettingsJson(projectPath);
+      await expect(
+        getLocalSettingsJson(mockContext, projectPath, {
+          allowEncryptedSettings: false,
+        })
+      ).rejects.toBeInstanceOf(EncryptedLocalSettingsNotSupportedError);
 
-      expect(settings?.Values).toEqual({ Existing: 'value' });
-      expect(encryptionMockState.decryptCallCount).toBe(1);
+      expect(encryptionMockState.decryptCallCount).toBe(0);
       expect(encryptionMockState.encryptCallCount).toBe(0);
       expect(await fse.readFile(path.join(projectPath, 'local.settings.json'), 'utf8')).toBe(before);
     });

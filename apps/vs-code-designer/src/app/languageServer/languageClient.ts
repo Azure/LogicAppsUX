@@ -14,6 +14,7 @@ import {
 import { autoRuntimeDependenciesPathSettingKey, connectionsFileName, extensionCommand, localSettingsFileName } from '../../constants';
 import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
+import { EncryptedLocalSettingsNotSupportedError } from '../utils/appSettings/localSettings';
 import { readConnectionsFile } from '../utils/codeless/connection';
 import { getDotNetCommand } from '../utils/dotnet/dotnet';
 import { getPathKey } from '../utils/fs';
@@ -35,6 +36,8 @@ export interface LogicAppsLanguageClient {
   dispose(): Promise<void>;
 }
 
+export type FatalLanguageClientErrorHandler = (error: Error) => Promise<void>;
+
 interface DynamicInvokeConfigSnapshot {
   baseUrl: string;
   bearerToken: string;
@@ -45,7 +48,8 @@ interface DynamicInvokeConfigSnapshot {
 export async function createLogicAppsLanguageClient(
   context: IActionContext,
   projectRoot: string,
-  workspaceFolder: WorkspaceFolder
+  workspaceFolder: WorkspaceFolder,
+  onFatalError?: FatalLanguageClientErrorHandler
 ): Promise<LogicAppsLanguageClient | undefined> {
   const normalizedProjectRoot = path.normalize(path.resolve(projectRoot));
   const { lspServerPath, sdkNupkgPath: resolvedSdkNupkgPath } = await resolveLanguageServerPaths(normalizedProjectRoot);
@@ -89,7 +93,9 @@ export async function createLogicAppsLanguageClient(
     }
   }
 
-  const azureDetails: AzureConnectorDetails = await getAzureConnectorDetailsForLocalProject(context, normalizedProjectRoot);
+  const azureDetails = await getAzureConnectorDetailsForLocalProject(context, normalizedProjectRoot, {
+    allowEncryptedSettings: false,
+  });
   const serverArgs = [lspServerPath, '--sdk', sdkNupkgPath];
   let connections: ConnectionsData | null = null;
   try {
@@ -149,6 +155,11 @@ export async function createLogicAppsLanguageClient(
         ext.outputChannel?.appendLog(
           localize('lspApiConfigRefreshFailed', 'Failed to refresh the Logic Apps language server API configuration: {0}', String(error))
         );
+        if (error instanceof EncryptedLocalSettingsNotSupportedError) {
+          await window.showErrorMessage(error.message);
+          // Fatal shutdown can wait for the current client start to finish, so awaiting it here would deadlock startup.
+          onFatalError?.(error);
+        }
       }
     })();
   };

@@ -92,6 +92,15 @@ vi.mock('../../commands/azureConnectors/azureConnectorDetails', () => ({
   getAzureConnectorDetailsForLocalProjectNonInteractive: mocks.getAzureConnectorDetailsForLocalProjectNonInteractive,
 }));
 
+vi.mock('../../utils/appSettings/localSettings', () => ({
+  EncryptedLocalSettingsNotSupportedError: class EncryptedLocalSettingsNotSupportedError extends Error {
+    constructor(localSettingsPath: string) {
+      super(`Encrypted "${localSettingsPath}" is not supported for this operation. Decrypt the file and try again.`);
+      this.name = 'EncryptedLocalSettingsNotSupportedError';
+    }
+  },
+}));
+
 vi.mock('../../../extensionVariables', () => ({
   ext: {
     outputChannel: {
@@ -100,6 +109,8 @@ vi.mock('../../../extensionVariables', () => ({
     telemetryString: 'setInGitHubBuild',
   },
 }));
+
+import { EncryptedLocalSettingsNotSupportedError } from '../../utils/appSettings/localSettings';
 
 describe('createLogicAppsLanguageClient', () => {
   const dependenciesPath = 'D:\\dependencies';
@@ -211,6 +222,9 @@ describe('createLogicAppsLanguageClient', () => {
         }),
       })
     );
+    expect(mocks.getAzureConnectorDetailsForLocalProject).toHaveBeenCalledWith({}, projectPath, {
+      allowEncryptedSettings: false,
+    });
     expect(mocks.readConnectionsFile).toHaveBeenCalledWith(projectPath);
     expect(mocks.createFileSystemWatcher).toHaveBeenCalledWith(expect.objectContaining({ base: workspaceFolder, pattern: '**/*.cs' }));
     expect(mocks.createFileSystemWatcher).toHaveBeenCalledWith(expect.objectContaining({ base: projectPath, pattern: 'connections.json' }));
@@ -219,6 +233,17 @@ describe('createLogicAppsLanguageClient', () => {
     );
     expect(mocks.onDidChangeSessions).toHaveBeenCalledOnce();
     expect(languageClient.start).toHaveBeenCalledOnce();
+  });
+
+  it('propagates encrypted local settings startup failures for registry error handling', async () => {
+    const context = { errorHandling: {} } as any;
+    const encryptedSettingsError = new EncryptedLocalSettingsNotSupportedError(path.join(projectPath, 'local.settings.json'));
+    mocks.getAzureConnectorDetailsForLocalProject.mockRejectedValue(encryptedSettingsError);
+
+    await expect(createLogicAppsLanguageClient(context, projectPath, workspaceFolder)).rejects.toBe(encryptedSettingsError);
+
+    expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+    expect(mocks.languageClient).not.toHaveBeenCalled();
   });
 
   it('uses the public management endpoint when the configured API base URL is whitespace', async () => {
@@ -465,6 +490,24 @@ describe('createLogicAppsLanguageClient', () => {
       resourceGroup: 'resource-group',
       subscriptionId: 'subscription-id',
     });
+  });
+
+  it('shows an actionable error and reports a fatal client error when settings become encrypted', async () => {
+    const languageClient = createClient();
+    const onFatalError = vi.fn().mockResolvedValue(undefined);
+    const encryptedSettingsError = new EncryptedLocalSettingsNotSupportedError(path.join(projectPath, 'local.settings.json'));
+    mocks.languageClient.mockReturnValue(languageClient);
+    mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockRejectedValue(encryptedSettingsError);
+    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder, onFatalError);
+    const localSettingsWatcher = mocks.createFileSystemWatcher.mock.results[2].value;
+    const onSettingsChange = localSettingsWatcher.onDidChange.mock.calls[0][0];
+
+    onSettingsChange();
+    await flushPromises();
+
+    expect(mocks.showErrorMessage).toHaveBeenCalledExactlyOnceWith(encryptedSettingsError.message);
+    expect(onFatalError).toHaveBeenCalledExactlyOnceWith(encryptedSettingsError);
+    expect(languageClient.sendNotification).not.toHaveBeenCalled();
   });
 
   it('routes notifications and metadata through the encapsulated client', async () => {

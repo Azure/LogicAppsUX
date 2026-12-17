@@ -219,6 +219,25 @@ describe('Logic Apps language client registry', () => {
     });
   });
 
+  it('stops and removes a client after a fatal client error', async () => {
+    const languageClient = createHandle();
+    let reportFatalError!: (error: Error) => Promise<void>;
+    mocks.createLogicAppsLanguageClient.mockImplementation(async (_context, _projectRoot, _workspaceFolder, onFatalError) => {
+      reportFatalError = onFatalError;
+      return languageClient;
+    });
+    await logicAppsLanguageClients.reconcile([projectPath]);
+
+    await reportFatalError(new Error('encrypted local settings'));
+    await logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
+      subscriptionId: 'stale',
+    });
+
+    expect(languageClient.dispose).toHaveBeenCalledOnce();
+    expect(languageClient.sendNotification).not.toHaveBeenCalled();
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
+  });
+
   it('rejects queued notifications after a failed start without replaying them on retry', async () => {
     const retryClient = createHandle();
     mocks.createLogicAppsLanguageClient.mockRejectedValueOnce(new Error('startup failed')).mockResolvedValueOnce(retryClient);

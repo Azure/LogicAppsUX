@@ -28,7 +28,6 @@ vi.mock('../../../../localize', () => ({
 vi.mock('../../../utils/appSettings/localSettings', () => ({
   addOrUpdateLocalAppSettings: vi.fn(),
   getLocalSettingsJson: vi.fn(),
-  getPersistedLocalSettingsJson: vi.fn(),
 }));
 
 vi.mock('../azureConnectorWizard', () => ({
@@ -65,7 +64,7 @@ vi.mock('fs-extra', () => ({
   writeFile: vi.fn(),
 }));
 
-import { addOrUpdateLocalAppSettings, getLocalSettingsJson, getPersistedLocalSettingsJson } from '../../../utils/appSettings/localSettings';
+import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../../../utils/appSettings/localSettings';
 import { getAuthData } from '../../../utils/codeless/getAuthorizationToken';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../../utils/services/VSCodeAzureSubscriptionProvider';
 import { createAzureWizard } from '../azureConnectorWizard';
@@ -180,13 +179,13 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
           resolveOldSettings = resolve;
         })
       )
+      .mockResolvedValueOnce({ Values: {} } as any)
       .mockResolvedValueOnce({
         Values: {
           [workflowSubscriptionIdKey]: 'new-subscription',
           [workflowTenantIdKey]: 'new-tenant',
         },
       } as any);
-    vi.mocked(getPersistedLocalSettingsJson).mockResolvedValue(undefined);
     vi.mocked(getAuthData).mockResolvedValue({
       accessToken: 'new-token',
       account: { id: 'new-client.home' },
@@ -215,7 +214,7 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
         tenantId: 'new-tenant',
       })
     );
-    expect(getLocalSettingsJson).toHaveBeenCalledTimes(2);
+    expect(getLocalSettingsJson).toHaveBeenCalledTimes(3);
   });
 
   it('treats empty string subscription as absent and checks globalState', async () => {
@@ -335,6 +334,19 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     );
   });
 
+  it('forwards the encrypted-settings policy to the local settings reader', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: {} } as any);
+    mockGlobalStateGet.mockReturnValue(true);
+
+    await getAzureConnectorDetailsForLocalProject(context, projectPath, {
+      allowEncryptedSettings: false,
+    });
+
+    expect(getLocalSettingsJson).toHaveBeenCalledWith(context, projectPath, {
+      allowEncryptedSettings: false,
+    });
+  });
+
   it('preserves the selected tenant and uses the configured WIF client ID for SDK sessions', async () => {
     vi.mocked(getLocalSettingsJson).mockResolvedValue({
       Values: {
@@ -370,7 +382,7 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
   });
 
   it('loads persisted details noninteractively with tenant-scoped silent authentication', async () => {
-    vi.mocked(getPersistedLocalSettingsJson).mockResolvedValue({
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({
       Values: {
         [workflowLocationKey]: 'westus',
         [workflowManagementBaseURIKey]: 'https://management.azure.com/',
@@ -387,6 +399,9 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     const details = await getAzureConnectorDetailsForLocalProjectNonInteractive(context, projectPath);
 
     expect(createAzureWizard).not.toHaveBeenCalled();
+    expect(getLocalSettingsJson).toHaveBeenCalledWith(context, projectPath, {
+      allowEncryptedSettings: false,
+    });
     expect(getAuthData).toHaveBeenCalledWith('selected-tenant-id', { silent: true });
     expect(details).toEqual(
       expect.objectContaining({
@@ -400,18 +415,19 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
   });
 
   it('bypasses stale cached details when loading noninteractively', async () => {
-    vi.mocked(getLocalSettingsJson).mockResolvedValueOnce({
-      Values: {
-        [workflowSubscriptionIdKey]: 'old-subscription',
-        [workflowTenantIdKey]: 'old-tenant',
-      },
-    } as any);
-    vi.mocked(getPersistedLocalSettingsJson).mockResolvedValueOnce({
-      Values: {
-        [workflowSubscriptionIdKey]: 'new-subscription',
-        [workflowTenantIdKey]: 'new-tenant',
-      },
-    } as any);
+    vi.mocked(getLocalSettingsJson)
+      .mockResolvedValueOnce({
+        Values: {
+          [workflowSubscriptionIdKey]: 'old-subscription',
+          [workflowTenantIdKey]: 'old-tenant',
+        },
+      } as any)
+      .mockResolvedValueOnce({
+        Values: {
+          [workflowSubscriptionIdKey]: 'new-subscription',
+          [workflowTenantIdKey]: 'new-tenant',
+        },
+      } as any);
     vi.mocked(getAuthData)
       .mockResolvedValueOnce({ accessToken: 'old-token', account: { id: 'old-client.home' } } as any)
       .mockResolvedValueOnce({ accessToken: 'new-token', account: { id: 'new-client.home' } } as any);
@@ -419,8 +435,7 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     await getAzureConnectorDetailsForLocalProject(context, projectPath);
     const details = await getAzureConnectorDetailsForLocalProjectNonInteractive(context, projectPath);
 
-    expect(getLocalSettingsJson).toHaveBeenCalledOnce();
-    expect(getPersistedLocalSettingsJson).toHaveBeenCalledOnce();
+    expect(getLocalSettingsJson).toHaveBeenCalledTimes(2);
     expect(details).toEqual(
       expect.objectContaining({
         accessToken: 'Bearer new-token',
@@ -451,13 +466,13 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
           [workflowSubscriptionIdKey]: 'new-subscription',
           [workflowTenantIdKey]: 'new-tenant',
         },
+      } as any)
+      .mockResolvedValueOnce({
+        Values: {
+          [workflowSubscriptionIdKey]: 'new-subscription',
+          [workflowTenantIdKey]: 'new-tenant',
+        },
       } as any);
-    vi.mocked(getPersistedLocalSettingsJson).mockResolvedValueOnce({
-      Values: {
-        [workflowSubscriptionIdKey]: 'new-subscription',
-        [workflowTenantIdKey]: 'new-tenant',
-      },
-    } as any);
     vi.mocked(getAuthData).mockImplementation((tenantId, options) => {
       if (tenantId === 'old-tenant') {
         signalOldAuthStarted();
@@ -507,14 +522,14 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
         tenantId: 'new-tenant',
       })
     );
-    expect(getLocalSettingsJson).toHaveBeenCalledTimes(2);
+    expect(getLocalSettingsJson).toHaveBeenCalledTimes(3);
     expect(getAuthData).toHaveBeenNthCalledWith(1, 'old-tenant');
     expect(getAuthData).toHaveBeenNthCalledWith(2, 'new-tenant', { silent: true });
     expect(getAuthData).toHaveBeenNthCalledWith(3, 'new-tenant');
   });
 
   it('returns disabled details noninteractively without opening setup or requesting auth', async () => {
-    vi.mocked(getPersistedLocalSettingsJson).mockResolvedValue({
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({
       Values: {
         [workflowResourceGroupNameKey]: 'stale-resource-group',
         [workflowTenantIdKey]: 'stale-tenant',
@@ -528,7 +543,7 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
   });
 
   it.each(['', '   '])('uses the public management endpoint when persisted management URI is %j', async (managementUri) => {
-    vi.mocked(getPersistedLocalSettingsJson).mockResolvedValue({
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({
       Values: {
         [workflowManagementBaseURIKey]: managementUri,
         [workflowSubscriptionIdKey]: 'subscription-id',

@@ -12,7 +12,7 @@ import {
 } from '../../../constants';
 import { createAzureWizard, type IAzureConnectorsContext } from './azureConnectorWizard';
 import { isConnectorSetupSkipped } from '../../state/connectors';
-import { getLocalSettingsJson, getPersistedLocalSettingsJson } from '../../utils/appSettings/localSettings';
+import { getLocalSettingsJson } from '../../utils/appSettings/localSettings';
 import { getAuthData } from '../../utils/codeless/getAuthorizationToken';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../utils/services/VSCodeAzureSubscriptionProvider';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
@@ -26,16 +26,23 @@ const azureDetailsCacheEpochs = new Map<string, number>();
 const AZURE_DETAILS_CACHE_TTL = 300000; // 5 minutes
 
 interface AzureConnectorDetailsLoadOptions {
+  allowEncryptedSettings: boolean;
   allowSetupWizard: boolean;
   bypassCache: boolean;
   silentAuth: boolean;
 }
 
+export interface GetAzureConnectorDetailsOptions {
+  allowEncryptedSettings?: boolean;
+}
+
 export async function getAzureConnectorDetailsForLocalProject(
   context: IActionContext,
-  projectPath: string
+  projectPath: string,
+  options: GetAzureConnectorDetailsOptions = {}
 ): Promise<AzureConnectorDetails> {
   return loadAzureConnectorDetails(context, projectPath, {
+    allowEncryptedSettings: options.allowEncryptedSettings ?? true,
     allowSetupWizard: true,
     bypassCache: false,
     silentAuth: false,
@@ -48,6 +55,7 @@ export async function getAzureConnectorDetailsForLocalProjectNonInteractive(
 ): Promise<AzureConnectorDetails> {
   invalidateAzureDetailsCache(projectPath);
   return loadAzureConnectorDetails(context, projectPath, {
+    allowEncryptedSettings: false,
     allowSetupWizard: false,
     bypassCache: true,
     silentAuth: true,
@@ -74,9 +82,9 @@ async function loadAzureConnectorDetails(
   }
 
   const connectorsContext = context as IAzureConnectorsContext;
-  const localSettings = options.allowSetupWizard
-    ? await getLocalSettingsJson(context, projectPath)
-    : ((await getPersistedLocalSettingsJson(projectPath)) ?? { Values: {} });
+  const localSettings = await getLocalSettingsJson(context, projectPath, {
+    allowEncryptedSettings: options.allowEncryptedSettings,
+  });
   let tenantId = localSettings.Values![workflowTenantIdKey];
   let subscriptionId = localSettings.Values![workflowSubscriptionIdKey];
   let resourceGroupName = localSettings.Values![workflowResourceGroupNameKey];
