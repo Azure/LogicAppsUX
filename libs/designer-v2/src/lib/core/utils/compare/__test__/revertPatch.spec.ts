@@ -269,6 +269,43 @@ describe('revertPatch (pure JSON compare revert)', () => {
     expect(result.workflow).toBe(draft);
   });
 
+  it.each(['removed action', 'restored descendant', 'recreated ancestor', 'restored trigger'] as const)(
+    'rejects case-insensitive name collisions for a %s',
+    (scenario) => {
+      const step = { type: 'Compose', inputs: 'baseline', runAfter: {} };
+      const draftStep = { ...step, inputs: 'draft' };
+      const scope = { type: 'Scope', actions: { Step: step }, runAfter: {} };
+      const trigger = { type: 'Request', kind: 'Http' };
+      const scenarios = {
+        'removed action': { baseline: makeWorkflow({ Step: step }), draft: makeWorkflow({ step: draftStep }), id: 'Step' },
+        'restored descendant': {
+          baseline: makeWorkflow({ Group: scope }),
+          draft: makeWorkflow({}, { triggers: { step: trigger } }),
+          id: 'Group',
+        },
+        'recreated ancestor': { baseline: makeWorkflow({ Group: scope }), draft: makeWorkflow({ group: draftStep }), id: 'Step' },
+        'restored trigger': {
+          baseline: makeWorkflow({}, { triggers: { Step: trigger } }),
+          draft: makeWorkflow({ step: draftStep }),
+          id: 'Step',
+        },
+      };
+      const { baseline, draft, id } = scenarios[scenario];
+      const result = patchWorkflowRevertNode(draft, baseline, id);
+
+      expect(result).toMatchObject({ changed: false, blockedByIdCollision: true });
+      expect(result.workflow).toBe(draft);
+    }
+  );
+
+  it('can revert a case-only rename when the original Draft operation is replaced', () => {
+    const step = { type: 'Compose', inputs: 'baseline', runAfter: {} };
+    const result = patchWorkflowRevertNode(makeWorkflow({ step }), makeWorkflow({ Step: step }), 'Step', 'step');
+
+    expect(result.changed).toBe(true);
+    expect(result.workflow.definition.actions).toEqual({ Step: step });
+  });
+
   it('restores a removed middle action, walks up missing predecessors, and rewires baseline successors', () => {
     const baseline = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },

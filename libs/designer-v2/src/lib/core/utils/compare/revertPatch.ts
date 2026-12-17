@@ -593,6 +593,23 @@ export const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinit
   return ids;
 };
 
+const hasDuplicateOperationNames = (definition: LogicAppsV2.WorkflowDefinition): boolean => {
+  const lowercase = new Set<string>();
+  const uppercase = new Set<string>();
+  let duplicate = false;
+  const checkName = (id: string) => {
+    const lower = id.toLowerCase();
+    const upper = id.toUpperCase();
+    // Match the editor's case-insensitive equals, which accepts either normalization.
+    duplicate ||= lowercase.has(lower) || uppercase.has(upper);
+    lowercase.add(lower);
+    uppercase.add(upper);
+  };
+  Object.keys(definition.triggers ?? {}).forEach(checkName);
+  walkOperationChildren({ actions: definition.actions }, new Set(), undefined, (_, id) => checkName(id));
+  return duplicate;
+};
+
 const collectOperationSubtreeIds = (operation: any, rootId: string): string[] => {
   const ids = new Set<string>([rootId]);
   walkOperationChildren(operation, ids);
@@ -1041,9 +1058,13 @@ export const patchWorkflowRevertNode = (
   draftNodeIdOverride?: string
 ): RevertPatchResult => {
   const result = patchWorkflowRevertNodeDefinition(draftWorkflow, baselineWorkflow, nodeId, draftNodeIdOverride);
-  if (result.changed) {
-    clearRemovedOperationReferences(draftWorkflow.definition, result.workflow.definition);
+  if (!result.changed) {
+    return result;
   }
+  if (!result.deletedAddedNode && hasDuplicateOperationNames(result.workflow.definition)) {
+    return { workflow: draftWorkflow, changed: false, blockedByIdCollision: true };
+  }
+  clearRemovedOperationReferences(draftWorkflow.definition, result.workflow.definition);
   return result;
 };
 
