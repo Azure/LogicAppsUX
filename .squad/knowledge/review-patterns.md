@@ -78,3 +78,10 @@ Curated patterns for PR comments, reviewer feedback, and final summaries. Add en
 
 - Applies to: `test`, `senior-swe-reviewer`, `pr-orchestrator`, `chief-engineer`.
 - Status: locally verified; use the PR's current CI for publication readiness, not these historical results.
+
+### Editable Compare graph reload and nested-ID regressions
+
+| Finding and original inputs | Observed gap | Fix, prevention and replay | Status and owner |
+| --- | --- | --- | --- |
+| [Nested-scope revert](https://github.com/Azure/LogicAppsUX/pull/9850#discussion_r4968466207), reviewed `93319310b`: baseline `Outer > Inner`, Draft `Inner > Outer` | Earlier collision checks indexed the Draft before rebuilding the destination ancestor, so they missed an ID newly introduced by that ancestor. | `revertPatch.spec.ts` replays the inverted scopes. The old patch duplicates `Outer`; the new patch rejects the collision before committing any change. | Local replay verified; published-head review and CI pending, owner @rllyy97. |
+| [Rename hydration](https://github.com/Azure/LogicAppsUX/pull/9850#pullrequestreview-6399350516), reviewed `93319310b`: rename a node whose ID overlaps the baseline | Prior delayed-hydration coverage exercised Revert, not the live diff reload triggered by rename. | `compareRevert.spec.ts` holds rename hydration unfinished and verifies unrelated edits cannot enter until it completes. `compareSelectors.spec.tsx` verifies the temporary Compare-only edit lock. | Corrected path verified locally; controlled pre-fix race replay not recorded. Published-head review and CI pending, owner @rllyy97. |

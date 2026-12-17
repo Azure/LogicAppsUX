@@ -445,6 +445,44 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(store.getState().compare.nodes.Step_A.status).toBe('unchanged');
   });
 
+  it('keeps the editor locked until a colliding rename finishes hydrating', async () => {
+    getReactQueryClient().clear();
+    let resolveOperationInfo!: (info: { connectorId: string; operationId: string }) => void;
+    const operationInfo = { connectorId: 'connectionProviders/dataOperationNew', operationId: 'compose' };
+    InitOperationManifestService({
+      isSupported: () => true,
+      isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
+      getOperationInfo: vi
+        .fn()
+        .mockResolvedValue(operationInfo)
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveOperationInfo = resolve))),
+      getOperationManifest: vi.fn().mockResolvedValue({ properties: { inputs: {}, outputs: {} } }),
+      getOperation: vi.fn(),
+    } as any);
+    const baseline = makeWorkflow({ Step_A: { type: 'Compose', inputs: 'before', runAfter: {} } });
+    const draft = makeWorkflow(
+      { Step_Temp: { type: 'Compose', inputs: 'draft', runAfter: {} } },
+      { notes: { note: { content: 'Keep', color: '#FFFFCC', metadata: { position: { x: 10, y: 10 }, width: 100, height: 80 } } } }
+    );
+    const store = buildTestStore(draft, baseline);
+    store.dispatch(replaceId({ originalId: 'Step_Temp', newId: 'Step_A' }));
+    const recompute = store.dispatch(recomputeCompareDiff());
+
+    try {
+      await vi.waitFor(() => expect(resolveOperationInfo).toBeDefined());
+      store.dispatch(deleteNote('note'));
+      expect(store.getState().notes.notes.note?.content).toBe('Keep');
+    } finally {
+      resolveOperationInfo?.(operationInfo);
+      await recompute;
+    }
+
+    expect(store.getState().operations.operationInfo.Step_A?.operationId).toBe('compose');
+    store.dispatch(deleteNote('note'));
+    expect(store.getState().notes.notes.note).toBeUndefined();
+  });
+
   it('blocks revert thunks when readOnly, monitoringView, or inside an active history transaction', async () => {
     const prod = makeWorkflow({ Step_A: { type: 'Compose', inputs: 'before', runAfter: {} } });
     const draft = makeWorkflow({ Step_A: { type: 'Compose', inputs: 'after', runAfter: {} } });

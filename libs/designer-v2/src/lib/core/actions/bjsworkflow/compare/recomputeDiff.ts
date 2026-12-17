@@ -4,17 +4,21 @@ import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSD
 import {
   areLiveOperationsInitialized,
   buildConnectionReferencesFromConnectionsParameter,
+  clearDeferredGraphHydration,
   getActiveGraphLoadGeneration,
   initializeGraphState,
   isActiveGraphMetadataReady,
+  runDeferredGraphHydration,
 } from '../../../parsers/ParseReduxAction';
 import { mergeCompareBaselineData, updateCompareDiff } from '../../../state/compare/compareSlice';
 import { changePanelNode } from '../../../state/panel/panelSlice';
+import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import type { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import { setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
 import type { AppDispatch, RootState } from '../../../store';
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
 import { getCustomCodeFilesWithData } from '../../../utils/parameters/helper';
+import { withHistoryTransaction } from '../../../utils/middleware';
 import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
 import { getWorkflowParameters, serializeWorkflow } from '../serializer';
 import {
@@ -25,7 +29,7 @@ import {
   type ConnectionReference,
   type LogicAppsV2,
 } from '@microsoft/logic-apps-shared';
-import { createAsyncThunk } from '@reduxjs/toolkit';
+import { createAsyncThunk, type Action } from '@reduxjs/toolkit';
 
 const baselineDeserializedCache = new WeakMap<LogicAppsV2.WorkflowDefinition, { kind?: string; deserialized: DeserializedWorkflow }>();
 
@@ -76,7 +80,7 @@ const hasDraftSliceChanged = (before: RootState, after: RootState): boolean =>
  * the diff in place without reloading the graph — reloading only when an action rename collides
  * with a baseline node ID so `idReplacements` can flush cleanly.
  */
-export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', async (_, { getState, dispatch }) => {
+export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', async (_, { getState, dispatch, requestId }) => {
   const rootState = getState() as RootState;
   const compare = rootState.compare;
   if (!compare?.isCompareView || !compare.baselineWorkflow) {
@@ -101,7 +105,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
   });
 
   const postSerializeState = getState() as RootState;
-  if (isStale(postSerializeState)) {
+  if (isStale(postSerializeState) || !isActiveGraphMetadataReady(postSerializeState)) {
     return;
   }
   if (hasDraftSliceChanged(rootState, postSerializeState)) {
@@ -147,21 +151,38 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
       parameters: draftParameters,
       connectionReferences: draftConnectionReferences,
     };
-    const expectedReloadGen = getActiveGraphLoadGeneration() + 1;
-    await (dispatch as AppDispatch)(
-      initializeGraphState({
-        workflowDefinition: draftForReload,
-        runInstance: null,
-        compareWorkflow: baselineWorkflow,
-        compareLabels: postSerializeState.compare.labels,
-        preserveWorkflowParameters: true,
-      })
-    );
-    if (!isStale(getState() as RootState, expectedReloadGen)) {
-      dispatch(setIsWorkflowDirty(true));
-      if (nextSelectedNodeId) {
-        dispatch(changePanelNode(nextSelectedNodeId));
+    const expectedReloadGen = loadGeneration + 1;
+    const txDispatch = <T extends Action>(action: T): T => dispatch(withHistoryTransaction(action, requestId));
+    // The graph commit changes store IDs before operation metadata is rebuilt. Keep edits locked across both steps.
+    txDispatch(beginHistoryTransaction());
+    try {
+      const result = await (dispatch as AppDispatch)(
+        withHistoryTransaction(
+          initializeGraphState({
+            workflowDefinition: draftForReload,
+            runInstance: null,
+            compareWorkflow: baselineWorkflow,
+            compareLabels: postSerializeState.compare.labels,
+            preserveWorkflowParameters: true,
+            deferHydration: true,
+          }),
+          requestId
+        )
+      );
+      if (!initializeGraphState.fulfilled.match(result) || isStale(getState() as RootState, expectedReloadGen)) {
+        return;
       }
+      txDispatch(setIsWorkflowDirty(true));
+      await runDeferredGraphHydration(expectedReloadGen, txDispatch, getState as () => RootState);
+      if (isStale(getState() as RootState, expectedReloadGen)) {
+        return;
+      }
+      if (nextSelectedNodeId) {
+        txDispatch(changePanelNode(nextSelectedNodeId));
+      }
+    } finally {
+      clearDeferredGraphHydration(expectedReloadGen);
+      txDispatch(endHistoryTransaction());
     }
     return;
   }

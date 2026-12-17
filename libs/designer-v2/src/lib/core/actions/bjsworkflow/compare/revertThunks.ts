@@ -30,7 +30,7 @@ import { getAllPendingFoundryUpdates, restorePendingFoundryUpdates, type Pending
 import { serializeWorkflow } from '../serializer';
 import { storeStateToUndoRedoHistory } from '../undoRedo';
 import { recomputeCompareDiff } from './recomputeDiff';
-import { getRecordEntry, guid, removeIdTag } from '@microsoft/logic-apps-shared';
+import { getRecordEntry, guid, LogEntryLevel, LoggerService, removeIdTag } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
 const createRevertStalenessCheck = (getState: () => unknown, baselineWorkflow: Workflow | undefined) => {
@@ -114,6 +114,13 @@ const applyWorkflowRevertPatch = async ({
     const draftNodeId = getRecordEntry(latestState.workflow.idReplacements, nodeId) ?? nodeId;
     const patchResult = patchFn(currentDraftWorkflow, baselineWorkflow, draftNodeId);
     if (!patchResult.changed) {
+      if (patchResult.blockedByIdCollision) {
+        LoggerService().log({
+          level: LogEntryLevel.Warning,
+          area: actionType,
+          message: 'Compare revert was blocked because it would create duplicate operation IDs.',
+        });
+      }
       return;
     }
 

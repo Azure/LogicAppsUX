@@ -29,6 +29,7 @@ export interface RevertPatchResult {
   deletedAddedNode?: boolean;
   restoredNode?: boolean;
   revertedDraftIds?: string[];
+  blockedByIdCollision?: boolean;
 }
 
 const serializePath = (segments: ContainerSegment[]): string =>
@@ -849,11 +850,10 @@ export const patchWorkflowRevertNode = (
           delete nextOp[key];
         }
       }
-    } else if (baselineIsContainer) {
-      pruneLiveDraftDescendants(nextOp, collectDefinitionNodeIds(nextDraft.definition, draftId));
     }
 
     const isMoved = draftLoc.pathKey !== baselineLoc.pathKey || draftId !== baselineId;
+    let targetContainer = draftLoc.container;
     if (isMoved) {
       // Remove from current location first, then restore into baseline location.
       if (draftLoc.isTrigger || draftLoc.isMcpTool) {
@@ -861,22 +861,30 @@ export const patchWorkflowRevertNode = (
       } else {
         rewireDependentsOnDelete(draftLoc.container, draftId);
       }
-      const targetContainer = ensureContainerInDraft(nextDraft, baselineWorkflow, baselineLoc.segments);
-      if (!targetContainer) {
+      const restoredContainer = ensureContainerInDraft(nextDraft, baselineWorkflow, baselineLoc.segments);
+      if (!restoredContainer) {
         return { workflow: draftWorkflow, changed: false };
       }
-      if (!baselineLoc.isMcpTool) {
-        nextOp.runAfter = resolveAcyclicRunAfter(baselineId, baselineLoc.operation?.runAfter, baselineLoc.container, targetContainer);
-      }
-      targetContainer[baselineId] = nextOp;
-      if (!baselineLoc.isMcpTool) {
-        rewireBaselineSuccessorsOnRestore(targetContainer, baselineLoc.container, baselineId);
-      }
-    } else {
-      if (!baselineLoc.isMcpTool) {
-        nextOp.runAfter = resolveAcyclicRunAfter(baselineId, baselineLoc.operation?.runAfter, baselineLoc.container, draftLoc.container);
-      }
-      draftLoc.container[baselineId] = nextOp;
+      targetContainer = restoredContainer;
+    }
+
+    const remainingIds = collectDefinitionNodeIds(nextDraft.definition, isMoved ? undefined : draftId);
+    // Restoring an ancestor shell can reuse an ID from the children we are about to put back.
+    if (
+      remainingIds.has(baselineId) ||
+      (isSameContainerType && collectOperationSubtreeIds(nextOp, baselineId).some((id) => remainingIds.has(id)))
+    ) {
+      return { workflow: draftWorkflow, changed: false, blockedByIdCollision: true };
+    }
+    if (baselineIsContainer && !isSameContainerType) {
+      pruneLiveDraftDescendants(nextOp, remainingIds);
+    }
+    if (!baselineLoc.isMcpTool) {
+      nextOp.runAfter = resolveAcyclicRunAfter(baselineId, baselineLoc.operation?.runAfter, baselineLoc.container, targetContainer);
+    }
+    targetContainer[baselineId] = nextOp;
+    if (isMoved && !baselineLoc.isMcpTool) {
+      rewireBaselineSuccessorsOnRestore(targetContainer, baselineLoc.container, baselineId);
     }
 
     restoreReferencedAssets(nextDraft, baselineWorkflow, isSameContainerType ? stripScopeChildren(nextOp) : nextOp);

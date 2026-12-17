@@ -204,6 +204,24 @@ describe('revertPatch (pure JSON compare revert)', () => {
     expect(scopeActions.After_Moved.runAfter).toEqual({ Moved_Step: ['Succeeded'] });
   });
 
+  it('leaves the Draft intact when reverting a moved scope would recreate one of its children as an ancestor', () => {
+    const baseline = makeWorkflow({
+      Outer: { type: 'Scope', actions: { Inner: { type: 'Scope', actions: {}, runAfter: {} } }, runAfter: {} },
+    });
+    const draft = makeWorkflow({
+      Inner: {
+        type: 'Scope',
+        actions: { Outer: { type: 'Scope', actions: { Keep: { type: 'Compose', inputs: 'draft', runAfter: {} } }, runAfter: {} } },
+        runAfter: {},
+      },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Inner');
+
+    expect(result.changed).toBe(false);
+    expect(result.workflow).toBe(draft);
+  });
+
   it('restores a removed middle action, walks up missing predecessors, and rewires baseline successors', () => {
     const baseline = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },
