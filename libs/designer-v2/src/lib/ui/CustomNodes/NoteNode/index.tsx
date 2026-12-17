@@ -96,11 +96,7 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
   const showCompareBeforeAfter = compareStatus === 'modified' && (contentChanged || colorChanged);
 
   return (
-    <div
-      className={mergeClasses(styles.noteNode, compareStatus === 'unchanged' && styles.compareUnchanged)}
-      data-testid={`note-node-${id}`}
-      data-compare-status={compareStatus}
-    >
+    <div className={styles.noteNode} data-testid={`note-node-${id}`} data-compare-status={compareStatus}>
       <Card
         className={mergeClasses(styles.noteCard, dragging && styles.draggingNote, compareCardClass)}
         style={{
