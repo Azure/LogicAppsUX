@@ -7,8 +7,11 @@ import type { Disposable, WorkspaceFolder } from 'vscode';
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import type { Executable, HoverMiddleware, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
-import { getAzureConnectorDetailsForLocalProject } from '../commands/azureConnectors/azureConnectorDetails';
-import { autoRuntimeDependenciesPathSettingKey, connectionsFileName, extensionCommand } from '../../constants';
+import {
+  getAzureConnectorDetailsForLocalProject,
+  getAzureConnectorDetailsForLocalProjectNonInteractive,
+} from '../commands/azureConnectors/azureConnectorDetails';
+import { autoRuntimeDependenciesPathSettingKey, connectionsFileName, extensionCommand, localSettingsFileName } from '../../constants';
 import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
 import { readConnectionsFile } from '../utils/codeless/connection';
@@ -30,6 +33,13 @@ export interface LogicAppsLanguageClient {
   sendNotification(method: string, params: unknown): Promise<void>;
   getWorkflowMetadata(workflowFilePath: string, workflowName?: string): Promise<WorkflowMetadata | undefined>;
   dispose(): Promise<void>;
+}
+
+interface DynamicInvokeConfigSnapshot {
+  baseUrl: string;
+  bearerToken: string;
+  resourceGroup: string;
+  subscriptionId: string;
 }
 
 export async function createLogicAppsLanguageClient(
@@ -87,12 +97,7 @@ export async function createLogicAppsLanguageClient(
   } catch (error) {
     showConnectionsFileError(error);
   }
-  const dynamicInvokeOptions = {
-    baseUrl: 'https://management.azure.com',
-    subscriptionId: azureDetails.subscriptionId,
-    resourceGroup: azureDetails.resourceGroupName,
-    bearerToken: azureDetails.accessToken,
-  };
+  const dynamicInvokeOptions = getDynamicInvokeConfigSnapshot(azureDetails);
 
   if (process.env.LSP_WAIT_FOR_DEBUGGER === 'true') {
     serverArgs.push('--wait-for-debugger');
@@ -101,7 +106,9 @@ export async function createLogicAppsLanguageClient(
 
   const fileSystemWatcher = workspace.createFileSystemWatcher(new RelativePattern(workspaceFolder, '**/*.cs'));
   const connectionsWatcher = workspace.createFileSystemWatcher(new RelativePattern(normalizedProjectRoot, connectionsFileName));
+  const localSettingsWatcher = workspace.createFileSystemWatcher(new RelativePattern(normalizedProjectRoot, localSettingsFileName));
   let languageClient!: LanguageClient;
+  let disposed = false;
   let connectionsUpdateQueue = Promise.resolve();
   const queueConnectionsUpdate = (allowMissing: boolean) => {
     connectionsUpdateQueue = connectionsUpdateQueue
@@ -123,6 +130,27 @@ export async function createLogicAppsLanguageClient(
       .catch((error) => {
         console.error('[LSP] Failed to send connections update:', error);
       });
+  };
+  let apiConfigUpdateQueue = Promise.resolve();
+  const queueApiConfigUpdate = () => {
+    const previousUpdate = apiConfigUpdateQueue;
+    apiConfigUpdateQueue = (async () => {
+      await previousUpdate;
+      if (disposed) {
+        return;
+      }
+
+      try {
+        const updatedAzureDetails = await getAzureConnectorDetailsForLocalProjectNonInteractive(context, normalizedProjectRoot);
+        if (!disposed) {
+          await languageClient.sendNotification('custom/updateApiConfig', getDynamicInvokeConfigSnapshot(updatedAzureDetails));
+        }
+      } catch (error) {
+        ext.outputChannel?.appendLog(
+          localize('lspApiConfigRefreshFailed', 'Failed to refresh the Logic Apps language server API configuration: {0}', String(error))
+        );
+      }
+    })();
   };
 
   const hoverMiddleware: HoverMiddleware = {
@@ -198,12 +226,18 @@ export async function createLogicAppsLanguageClient(
   let disposables: Disposable[] = [
     fileSystemWatcher,
     connectionsWatcher,
+    localSettingsWatcher,
     connectionsWatcher.onDidChange(() => queueConnectionsUpdate(false)),
     connectionsWatcher.onDidCreate(() => queueConnectionsUpdate(false)),
     connectionsWatcher.onDidDelete(() => queueConnectionsUpdate(true)),
+    localSettingsWatcher.onDidChange(queueApiConfigUpdate),
+    localSettingsWatcher.onDidCreate(queueApiConfigUpdate),
+    localSettingsWatcher.onDidDelete(queueApiConfigUpdate),
+    vscode.authentication.onDidChangeSessions(queueApiConfigUpdate),
   ];
 
   const dispose = async (): Promise<void> => {
+    disposed = true;
     for (const disposable of disposables) {
       disposable.dispose();
     }
@@ -240,6 +274,25 @@ export async function createLogicAppsLanguageClient(
       }
     },
     dispose,
+  };
+}
+
+function getDynamicInvokeConfigSnapshot(azureDetails: AzureConnectorDetails): DynamicInvokeConfigSnapshot {
+  if (!azureDetails.enabled || !azureDetails.subscriptionId) {
+    return {
+      baseUrl: '',
+      bearerToken: '',
+      resourceGroup: '',
+      subscriptionId: '',
+    };
+  }
+
+  const configuredBaseUrl = azureDetails.workflowManagementBaseUrl?.trim();
+  return {
+    baseUrl: (configuredBaseUrl || 'https://management.azure.com').replace(/\/+$/, ''),
+    bearerToken: azureDetails.accessToken ?? '',
+    resourceGroup: azureDetails.resourceGroupName ?? '',
+    subscriptionId: azureDetails.subscriptionId,
   };
 }
 

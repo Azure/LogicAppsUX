@@ -173,10 +173,7 @@ internal static class Program
                             // Handle API Config
                             if (initOptions?.DynamicInvokeOptions != null)
                             {
-                                dynamicInvokeClientOptions.BaseUrl = initOptions.DynamicInvokeOptions.BaseUrl;
-                                dynamicInvokeClientOptions.SubscriptionId = initOptions.DynamicInvokeOptions.SubscriptionId;
-                                dynamicInvokeClientOptions.ResourceGroup = initOptions.DynamicInvokeOptions.ResourceGroup;
-                                dynamicInvokeClientOptions.BearerToken = initOptions.DynamicInvokeOptions.BearerToken;
+                                dynamicInvokeClientOptions.UpdateFrom(initOptions.DynamicInvokeOptions);
                             }
 
                             // Handle Connections Config

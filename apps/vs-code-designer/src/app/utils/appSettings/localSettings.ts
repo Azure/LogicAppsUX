@@ -27,6 +27,7 @@ import { DialogResponses, parseError } from '@microsoft/vscode-azext-utils';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { MismatchBehavior, ProjectType, TargetFramework, type ILocalSettingsJson } from '@microsoft/vscode-extension-logic-apps';
 import * as fse from 'fs-extra';
+import * as os from 'os';
 import * as path from 'path';
 import { Uri } from 'vscode';
 import { useNodeDesignTimeWorker } from '../vsCodeConfig/settings';
@@ -101,6 +102,42 @@ export async function getLocalSettingsJson(
   isDesignTime = false
 ): Promise<ILocalSettingsJson> {
   return (await readLocalSettings(context, projectPath, isDesignTime, true)).settings;
+}
+
+export async function getPersistedLocalSettingsJson(projectPath: string): Promise<ILocalSettingsJson | undefined> {
+  const localSettingsPath = path.join(projectPath, localSettingsFileName);
+  if (!(await fse.pathExists(localSettingsPath))) {
+    return undefined;
+  }
+
+  const data = (await fse.readFile(localSettingsPath)).toString();
+  if (!/[^\s]/.test(data)) {
+    return undefined;
+  }
+
+  let settings: ILocalSettingsJson;
+  try {
+    settings = parseJson(data) as ILocalSettingsJson;
+  } catch (error) {
+    const message = localize('failedToParse', 'Failed to parse "{0}": {1}.', localSettingsFileName, parseError(error).message);
+    throw new Error(message);
+  }
+  settings.Values ??= {};
+  if (!settings.IsEncrypted) {
+    return settings;
+  }
+
+  const tempDirectory = await fse.mkdtemp(path.join(os.tmpdir(), 'logic-apps-local-settings-'));
+  const tempSettingsPath = path.join(tempDirectory, localSettingsFileName);
+  try {
+    await fse.copy(localSettingsPath, tempSettingsPath);
+    await decryptLocalSettings(Uri.file(tempSettingsPath));
+    const decryptedSettings = (await fse.readJson(tempSettingsPath)) as ILocalSettingsJson;
+    decryptedSettings.Values ??= {};
+    return decryptedSettings;
+  } finally {
+    await fse.remove(tempDirectory);
+  }
 }
 
 export async function getLocalSettingsProjectConfig(projectPath: string): Promise<LocalSettingsProjectConfig> {

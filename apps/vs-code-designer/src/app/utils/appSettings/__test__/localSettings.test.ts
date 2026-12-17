@@ -36,6 +36,7 @@ import {
   addCustomCodeDotNetVersionSetting,
   getAzureWebJobsStorage,
   getLocalSettingsJson,
+  getPersistedLocalSettingsJson,
   removeAppKindFromLocalSettings,
   setLocalAppSetting,
 } from '../localSettings';
@@ -200,6 +201,18 @@ describe('localSettings - addCustomCodeDotNetVersionSetting', () => {
   });
 
   describe('shared local settings utilities', () => {
+    it('reads encrypted persisted settings without modifying the watched project file', async () => {
+      await writeExistingLocalSettings({ Existing: 'value' }, true);
+      const before = await fse.readFile(path.join(projectPath, 'local.settings.json'), 'utf8');
+
+      const settings = await getPersistedLocalSettingsJson(projectPath);
+
+      expect(settings?.Values).toEqual({ Existing: 'value' });
+      expect(encryptionMockState.decryptCallCount).toBe(1);
+      expect(encryptionMockState.encryptCallCount).toBe(0);
+      expect(await fse.readFile(path.join(projectPath, 'local.settings.json'), 'utf8')).toBe(before);
+    });
+
     it('reads and restores an encrypted settings file', async () => {
       await writeExistingLocalSettings({ Existing: 'value' }, true);
 

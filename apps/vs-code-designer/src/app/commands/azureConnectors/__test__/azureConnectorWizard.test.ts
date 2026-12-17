@@ -12,11 +12,6 @@ import { ext } from '../../../../extensionVariables';
 import { addOrUpdateLocalAppSettings } from '../../../utils/appSettings/localSettings';
 import { createAzureWizard, type IAzureConnectorsContext } from '../azureConnectorWizard';
 
-const mocks = vi.hoisted(() => ({
-  appendLog: vi.fn(),
-  sendLogicAppsLanguageClientNotification: vi.fn(),
-}));
-
 vi.mock('@microsoft/vscode-azext-azureutils', () => ({
   ResourceGroupListStep: class ResourceGroupListStep {},
 }));
@@ -45,12 +40,6 @@ vi.mock('../../../../extensionVariables', () => ({
         get: vi.fn().mockReturnValue(undefined),
         update: vi.fn().mockResolvedValue(undefined),
       },
-    },
-    languageClientRegistry: {
-      sendNotification: mocks.sendLogicAppsLanguageClientNotification,
-    },
-    outputChannel: {
-      appendLog: mocks.appendLog,
     },
   },
 }));
@@ -127,7 +116,7 @@ describe('createAzureWizard', () => {
     expect(ext.context.globalState.update).toHaveBeenCalledWith(`azureConnectors.skipped.${projectPath}`, true);
   });
 
-  it('persists Azure connector settings and notifies the language client when enabled', async () => {
+  it('completes first-time enabled setup by persisting Azure connector settings without a language client', async () => {
     Object.assign(context, {
       enabled: true,
       tenantId: 'tenant-id',
@@ -147,27 +136,6 @@ describe('createAzureWizard', () => {
       [workflowManagementBaseURIKey]: 'https://management.azure.com/',
       [workflowsDynamicConnectionDefaultAuthAudienceKey]: defaultMsiAudience,
     });
-    expect(mocks.sendLogicAppsLanguageClientNotification).toHaveBeenCalledWith(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'subscription-id',
-      resourceGroup: 'rg',
-    });
-  });
-
-  it('persists Azure connector settings when the live language client update fails', async () => {
-    Object.assign(context, {
-      enabled: true,
-      tenantId: 'tenant-id',
-      subscriptionId: 'subscription-id',
-      resourceGroup: { name: 'rg', location: 'westus' },
-      environment: { resourceManagerEndpointUrl: 'https://management.azure.com/' },
-    });
-    mocks.sendLogicAppsLanguageClientNotification.mockRejectedValue(new Error('client restarting'));
-    const wizard = createAzureWizard(context, projectPath) as any;
-
-    await expect(wizard.options.executeSteps[0].execute(context)).resolves.toBeUndefined();
-
-    expect(addOrUpdateLocalAppSettings).toHaveBeenCalledOnce();
-    expect(mocks.appendLog).toHaveBeenCalledWith(expect.stringContaining('client restarting'));
   });
 
   it('executes only when Azure connectors are disabled or an Azure scope was selected', () => {
