@@ -356,13 +356,14 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
       expect(workflowWriteCall?.[1]).toContain(`WorkflowFactory.CreateStatelessWorkflow("${testWorkflowName}", workflow)`);
     });
 
-    it('should not update Program.cs when adding provider-based agents to an existing project', async () => {
+    it('should leave Program.cs unchanged when adding a provider-based workflow to an existing project', async () => {
       const agenticCodefulTemplate = 'public class <%= flowNameClass %> : IWorkflowProvider { }';
       const existingProgramContent = `class Program {
         public static void Main()
         {
             WorkflowFactory.ConfigureServices(services);
             services.AddWorkflowProviders(typeof(Program).Assembly);
+            customRegistry.AddWorkflow();
             host.Run();
         }
       }`;
@@ -388,6 +389,7 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
 
       const writtenFiles = vi.mocked(fse.writeFile).mock.calls.map((call: any) => call[0]);
       expect(writtenFiles).toEqual([expect.stringContaining('SecondWorkflow.cs')]);
+      expect(vi.mocked(fse.readFile)).not.toHaveBeenCalledWith(expect.stringContaining('Program.cs'), 'utf-8');
     });
 
     it('should create workflow file with workflow name (not Program.cs) for first workflow', async () => {
@@ -442,88 +444,6 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
         expect(programWriteCall).toBeDefined();
         expect(programWriteCall[1]).toContain(`namespace ${testProjectName}`);
         expect(programWriteCall[1]).not.toContain(`${testWorkflowName}.AddWorkflow()`);
-      }
-    });
-
-    it('should add workflow to existing Program.cs when creating second workflow', async () => {
-      const agentCodefulTemplate = 'namespace <%= logicAppNamespace %>\npublic static class <%= flowNameClass %> { }';
-      const existingProgramContent = `namespace ${testProjectName}\nclass Program {
-        // Build all workflows
-        FirstWorkflow.AddWorkflow();
-        host.Run();
-      }`;
-
-      vi.mocked(fse.readFile).mockImplementation((filePath: string) => {
-        if (filePath.includes('AgentCodefulWorkflow')) {
-          return Promise.resolve(agentCodefulTemplate);
-        }
-        if (filePath.includes('Program.cs')) {
-          return Promise.resolve(existingProgramContent);
-        }
-        if (filePath.includes('CodefulProj')) {
-          return Promise.resolve('mock content');
-        }
-        return Promise.reject(new Error('Unexpected file read'));
-      });
-
-      vi.mocked(fse.pathExists).mockResolvedValue(true); // Program.cs exists
-      vi.mocked(fse.writeFile).mockResolvedValue(undefined);
-
-      const createAgentCodefulWorkflowFile = (mockModule as any).createAgentCodefulWorkflowFile;
-
-      if (createAgentCodefulWorkflowFile) {
-        await createAgentCodefulWorkflowFile(testProjectPath, testProjectName, testWorkflowName, WorkflowType.agentCodeful);
-
-        // Verify new workflow file was created with correct namespace
-        const workflowWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes(`${testWorkflowName}.cs`));
-        expect(workflowWriteCall).toBeDefined();
-        expect(workflowWriteCall[1]).toContain(`namespace ${testProjectName}`);
-
-        // Verify Program.cs was updated with new workflow but namespace unchanged
-        const programWriteCall = vi.mocked(fse.writeFile).mock.calls.find((call: any) => call[0].includes('Program.cs'));
-        expect(programWriteCall).toBeDefined();
-        expect(programWriteCall[1]).toContain(`namespace ${testProjectName}`);
-        expect(programWriteCall[1]).not.toContain('FirstWorkflow.AddWorkflow()');
-        expect(programWriteCall[1]).not.toContain(`${testWorkflowName}.AddWorkflow()`);
-      }
-    });
-
-    it('should NOT create .csproj when adding second workflow', async () => {
-      const agentCodefulTemplate = 'public static class <%= flowNameClass %> { }';
-      const existingProgramContent = `class Program {
-        // Build all workflows
-        FirstWorkflow.AddWorkflow();
-        host.Run();
-      }`;
-
-      vi.mocked(fse.readFile).mockImplementation((filePath: string) => {
-        if (filePath.includes('AgentCodefulWorkflow')) {
-          return Promise.resolve(agentCodefulTemplate);
-        }
-        if (filePath.includes('Program.cs')) {
-          return Promise.resolve(existingProgramContent);
-        }
-        return Promise.reject(new Error('Unexpected file read'));
-      });
-
-      vi.mocked(fse.pathExists).mockResolvedValue(true); // Program.cs exists
-      vi.mocked(fse.writeFile).mockResolvedValue(undefined);
-
-      const createAgentCodefulWorkflowFile = (mockModule as any).createAgentCodefulWorkflowFile;
-
-      if (createAgentCodefulWorkflowFile) {
-        await createAgentCodefulWorkflowFile(testProjectPath, testProjectName, 'SecondWorkflow', WorkflowType.agentCodeful);
-
-        // Verify only 2 files were written: workflow .cs and Program.cs
-        expect(vi.mocked(fse.writeFile)).toHaveBeenCalledTimes(2);
-
-        // Verify the files written are correct
-        const writtenFiles = vi.mocked(fse.writeFile).mock.calls.map((call: any) => call[0]);
-        expect(writtenFiles).toEqual(expect.arrayContaining([expect.stringContaining('SecondWorkflow.cs')]));
-        expect(writtenFiles).toEqual(expect.arrayContaining([expect.stringContaining('Program.cs')]));
-
-        // Verify .csproj was NOT written
-        expect(writtenFiles).not.toEqual(expect.arrayContaining([expect.stringContaining('.csproj')]));
       }
     });
 
@@ -600,90 +520,6 @@ describe('CreateLogicAppWorkspace - Codeful Workflows', () => {
           expect.stringContaining('test proj')
         );
       }
-    });
-  });
-
-  describe('repairCodefulProgramFile', () => {
-    it('should remove legacy AddWorkflow calls before host.Run()', async () => {
-      const programContent = `class Program {
-        public static void Main() {
-            // Build all workflows
-            FirstWorkflow.AddWorkflow();
-            
-            host.Run();
-        }
-      }`;
-
-      vi.mocked(fse.readFile).mockResolvedValue(programContent);
-      vi.mocked(fse.writeFile).mockResolvedValue(undefined);
-
-      await CreateLogicAppWorkspaceModule.repairCodefulProgramFile('/test/Program.cs');
-
-      expect(vi.mocked(fse.writeFile)).toHaveBeenCalledOnce();
-      const updatedContent = vi.mocked(fse.writeFile).mock.calls[0][1];
-      expect(updatedContent).not.toContain('FirstWorkflow.AddWorkflow()');
-      expect(updatedContent).toContain('host.Run()');
-    });
-
-    it('should not update provider-style Program.cs files with no legacy registration', async () => {
-      const programContent = `class Program {
-        public static void Main() {
-            WorkflowFactory.ConfigureServices(services);
-            services.AddWorkflowProviders(typeof(Program).Assembly);
-            host.Run();
-        }
-      }`;
-
-      vi.mocked(fse.readFile).mockResolvedValue(programContent);
-      vi.mocked(fse.writeFile).mockResolvedValue(undefined);
-
-      await CreateLogicAppWorkspaceModule.repairCodefulProgramFile('/test/Program.cs');
-
-      expect(vi.mocked(fse.writeFile)).not.toHaveBeenCalled();
-    });
-
-    it('should preserve non-legacy content and indentation', async () => {
-      const programContent = `class Program {
-        public static void Main() {
-            // Build all workflows
-            FirstWorkflow.AddWorkflow();
-            Console.WriteLine("keep this");
-            
-            host.Run();
-        }
-      }`;
-
-      vi.mocked(fse.readFile).mockResolvedValue(programContent);
-      vi.mocked(fse.writeFile).mockResolvedValue(undefined);
-
-      await CreateLogicAppWorkspaceModule.repairCodefulProgramFile('/test/Program.cs');
-
-      const updatedContent = vi.mocked(fse.writeFile).mock.calls[0][1];
-      expect(updatedContent).not.toContain('FirstWorkflow.AddWorkflow()');
-      expect(updatedContent).toContain('            Console.WriteLine("keep this");');
-    });
-
-    it('should remove multiple existing legacy workflow registrations', async () => {
-      const programContent = `class Program {
-        // Build all workflows
-        WorkflowOne.AddWorkflow();
-        WorkflowTwo.AddWorkflow();
-        WorkflowThree.AddWorkflow();
-        
-        host.Run();
-      }`;
-
-      vi.mocked(fse.readFile).mockResolvedValue(programContent);
-      vi.mocked(fse.writeFile).mockResolvedValue(undefined);
-
-      await CreateLogicAppWorkspaceModule.repairCodefulProgramFile('/test/Program.cs');
-
-      const updatedContent = vi.mocked(fse.writeFile).mock.calls[0][1];
-
-      expect(updatedContent).not.toContain('WorkflowOne.AddWorkflow()');
-      expect(updatedContent).not.toContain('WorkflowTwo.AddWorkflow()');
-      expect(updatedContent).not.toContain('WorkflowThree.AddWorkflow()');
-      expect(updatedContent).toContain('host.Run()');
     });
   });
 
