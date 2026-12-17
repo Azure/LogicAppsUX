@@ -21,6 +21,10 @@ export async function createMultiRootAzureSetup(deadline: number) {
           readApprovedAzureSubscriptionName(fixture, Math.min(deadline, phaseDeadline))
         )
       ),
-    assertSaved: (folder: string) => assertApprovedAzureConnectorFixtureSaved(folder, fixture),
+    assertSaved: (folder: string, promptHandled: boolean) => {
+      if (promptHandled) {
+        assertApprovedAzureConnectorFixtureSaved(folder, fixture);
+      }
+    },
   };
 }

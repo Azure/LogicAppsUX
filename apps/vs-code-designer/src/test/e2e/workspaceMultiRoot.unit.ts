@@ -294,12 +294,44 @@ test('multi-root debug setup reuses the approved existing group and exact per-ro
   try {
     const setup = await createMultiRootAzureSetup(deadline);
     assert.equal(await setup.handle(fixture.cdp, fixture.folder, phaseDeadline), true);
-    setup.assertSaved(fixture.folder);
+    setup.assertSaved(fixture.folder, true);
     assert.deepEqual(calls, ['read-existing-group', 'shared-affirmative-ui', 'shared-existing-target', 'verify-product-saved-context']);
     assert.deepEqual(fixture.sent, [], 'Wiring must not synthesize UI input or settings instead of the shared owners');
   } finally {
     mocks.forEach((entry) => entry.mock.restore());
     fixture.dispose();
+  }
+});
+
+test('exact-root debug start without an Azure prompt does not require saved Azure context', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-no-prompt-'));
+  const folder = path.join(root, 'root-one');
+  fs.mkdirSync(folder);
+  const azure = require('./azureConnectorFixture');
+  let savedAssertions = 0;
+  const mocks = [
+    mock.method(azure, 'readApprovedAzureConnectorFixture', () => ({})),
+    mock.method(azure, 'readApprovedExistingResourceGroup', async (value: unknown) => value),
+    mock.method(azure, 'assertApprovedAzureConnectorFixtureSaved', () => savedAssertions++),
+  ];
+  try {
+    const setup = await createMultiRootAzureSetup(Date.now() + 1000);
+    const debugState = await waitForMultiRootDebugStart({
+      folder,
+      deadline: 1000,
+      handlePrompt: async () => false,
+      readEvents: () => [{ kind: 'started', boot: 'current', folder, id: 'debug-one', name: 'Run root one', type: 'coreclr' }],
+      readQuickInput: async () => undefined,
+      now: () => 0,
+    });
+
+    assert.equal(debugState.promptHandled, false);
+    assert.equal(debugState.events.length, 1);
+    setup.assertSaved(folder, debugState.promptHandled);
+    assert.equal(savedAssertions, 0);
+  } finally {
+    mocks.forEach((entry) => entry.mock.restore());
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

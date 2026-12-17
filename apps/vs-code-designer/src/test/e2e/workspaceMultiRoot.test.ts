@@ -247,7 +247,7 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       assert.equal(started[0].boot, activation.boot, 'Debug evidence came from a replaced extension host');
       assert.equal(started[0].name, config.name);
       assert.equal(started[0].type, config.type);
-      azureSetup.assertSaved(folder);
+      azureSetup.assertSaved(folder, debugState.promptHandled);
       await poll(
         () => readWorkbench(workbench),
         (state) => state.debugToolbar,
