@@ -6,7 +6,7 @@ import { useOutputParameters } from '../../../core/state/selectors/actionMetadat
 import { getSplitOnOptions } from '../../../core/utils/outputs';
 import type { SettingsSectionProps } from '../settingsection';
 import { SettingsSection } from '../settingsection';
-import { OperationManifestService } from '@microsoft/logic-apps-shared';
+import { equals, OperationManifestService } from '@microsoft/logic-apps-shared';
 import { Confirm, getSettingLabel, type DropdownSelectionChangeHandler, type ExpressionChangeHandler } from '@microsoft/designer-ui';
 import { useIntl } from 'react-intl';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -60,6 +60,8 @@ export const General = ({
   const operationInfo = useOperationInfo(nodeId);
   const nodeOutputs = useOutputParameters(nodeId);
   const isTrigger = nodesMetadata?.isTrigger ?? false;
+  // The Recurrence trigger doesn't support the maximumWaitingRuns concurrency setting.
+  const isMaximumWaitingRunsSupported = isTrigger && !equals(operationInfo?.type, constants.NODE.TYPE.RECURRENCE);
   const generalTitle = intl.formatMessage({
     defaultMessage: 'General',
     id: 'V+/c21',
@@ -371,7 +373,7 @@ export const General = ({
           min: maximumWaitingRunsMetadata.min,
           type: 'number',
         },
-        visible: isTrigger && concurrency?.isSupported && concurrency?.value?.enabled,
+        visible: isMaximumWaitingRunsSupported && concurrency?.isSupported && concurrency?.value?.enabled,
       },
       {
         settingType: 'MultiAddExpressionEditor',
