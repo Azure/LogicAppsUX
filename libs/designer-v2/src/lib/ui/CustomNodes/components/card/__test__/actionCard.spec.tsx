@@ -291,19 +291,36 @@ describe('ActionCard', () => {
     }
   });
 
-  it('keeps normal card styling for unchanged cards in compare mode and keeps removed cards full opacity', () => {
+  it('keeps normal card styling for unchanged cards in compare mode while preserving data-compare-status and changed status styling', () => {
     const { rerender } = render(<ActionCard {...defaultProps} compareStatus={undefined} />);
     const card = screen.getByTestId('card-Test Action');
     const normalClasses = card.className;
+    const normalStyle = getComputedStyle(card);
+    const normalSnapshot = {
+      backgroundColor: normalStyle.backgroundColor,
+      border: normalStyle.border,
+      boxShadow: normalStyle.boxShadow,
+      width: normalStyle.width,
+    };
     expect(card).not.toHaveAttribute('data-compare-status');
 
     rerender(<ActionCard {...defaultProps} compareStatus="unchanged" />);
     expect(card).toHaveAttribute('data-compare-status', 'unchanged');
     expect(card.className).toBe(normalClasses);
+    const unchangedStyle = getComputedStyle(card);
+    expect({
+      backgroundColor: unchangedStyle.backgroundColor,
+      border: unchangedStyle.border,
+      boxShadow: unchangedStyle.boxShadow,
+      width: unchangedStyle.width,
+    }).toEqual(normalSnapshot);
+    expect(card).toHaveAttribute('aria-label', 'Test Action operation');
+    expect(card.querySelector('[data-compare-badge]')).toBeNull();
 
     rerender(<ActionCard {...defaultProps} compareStatus="removed" />);
     expect(card).toHaveAttribute('data-compare-status', 'removed');
     expect(card.className).not.toBe(normalClasses);
+    expect(card.querySelector('[data-compare-badge="removed"]')).toBeInTheDocument();
     expect(getComputedStyle(card).opacity).not.toBe('0.85');
     expect(getComputedStyle(card).opacity).not.toBe('0.45');
   });
