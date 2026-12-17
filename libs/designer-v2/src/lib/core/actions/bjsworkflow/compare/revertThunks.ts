@@ -21,7 +21,10 @@ import {
   cloneCompareValue as clone,
   collectDefinitionNodeIds,
   collectDefinitionScriptFiles,
+  findNodeLocationInDefinition,
+  getOperationScriptFileName,
   isRevertibleCompareNode,
+  patchWorkflowRevertCodeFile,
   patchWorkflowRevertNode,
   patchWorkflowRevertRunAfter,
   type RevertPatchResult,
@@ -33,7 +36,7 @@ import { reconcilePendingFoundryUpdates } from '../foundryUpdates';
 import { serializeWorkflow } from '../serializer';
 import { storeStateToUndoRedoHistory } from '../undoRedo';
 import { recomputeCompareDiff } from './recomputeDiff';
-import { getRecordEntry, guid, LogEntryLevel, LoggerService, removeIdTag } from '@microsoft/logic-apps-shared';
+import { equals, getRecordEntry, guid, LogEntryLevel, LoggerService, removeIdTag } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
 const createRevertStalenessCheck = (getState: () => unknown, baselineWorkflow: Workflow | undefined) => {
@@ -127,12 +130,37 @@ const applyWorkflowRevertPatch = async ({
       return;
     }
 
-    const scriptsToRestore: ReturnType<typeof restoreCustomCodeFiles>['payload'] = [];
+    const scriptsToRestore: ReturnType<typeof restoreCustomCodeFiles>['payload']['files'] = [];
     const draftScriptFiles = collectDefinitionScriptFiles(currentDraftWorkflow.definition);
+    const patchedScriptFiles = collectDefinitionScriptFiles(patchResult.workflow.definition);
     const liveScripts = getCustomCodeFilesWithData(latestState.customCode);
-    for (const [fileName, scriptNodeId] of collectDefinitionScriptFiles(patchResult.workflow.definition)) {
+    const previousScript = getOperationScriptFileName(
+      findNodeLocationInDefinition(currentDraftWorkflow.definition, draftNodeId)?.operation
+    );
+    const nextScript = getOperationScriptFileName(
+      (
+        findNodeLocationInDefinition(patchResult.workflow.definition, draftNodeId) ??
+        findNodeLocationInDefinition(patchResult.workflow.definition, nodeId)
+      )?.operation
+    );
+    const restoredFileName = previousScript !== nextScript ? nextScript : undefined;
+    const previousFile = previousScript ? getRecordEntry(liveScripts, previousScript) : undefined;
+    const restoredFile = restoredFileName ? getRecordEntry(liveScripts, restoredFileName) : undefined;
+    const supersededFile =
+      previousScript &&
+      restoredFileName &&
+      previousFile?.isModified &&
+      (getRecordEntry(latestState.customCode.loadedFileData, previousScript) === undefined ||
+        (restoredFile?.isDeleted && restoredFile.nodeId === previousFile.nodeId)) &&
+      !patchedScriptFiles.has(previousScript)
+        ? {
+            name: previousScript,
+            discardOnly: [...patchedScriptFiles.keys()].some((fileName) => equals(fileName, previousScript, true)),
+          }
+        : undefined;
+    for (const [fileName, scriptNodeId] of patchedScriptFiles) {
       const liveScript = getRecordEntry(liveScripts, fileName);
-      if (draftScriptFiles.has(fileName) || (liveScript && !liveScript.isDeleted)) {
+      if ((fileName !== restoredFileName && draftScriptFiles.has(fileName)) || (liveScript && !liveScript.isDeleted)) {
         continue;
       }
       const fileData = getRecordEntry(latestState.customCode.loadedFileData, fileName);
@@ -165,8 +193,8 @@ const applyWorkflowRevertPatch = async ({
     if (initializeGraphState.rejected.match(initAction) || isStale()) {
       return;
     }
-    if (scriptsToRestore.length) {
-      txDispatch(restoreCustomCodeFiles(scriptsToRestore));
+    if (scriptsToRestore.length || supersededFile) {
+      txDispatch(restoreCustomCodeFiles({ files: scriptsToRestore, supersededFile }));
     }
 
     // Run metadata & dynamic hydration after initializeGraphState.fulfilled has committed
@@ -289,6 +317,23 @@ export const revertCompareRunAfter = createAsyncThunk(
       actionType: revertCompareRunAfter.pending.type,
       patchFn: (draftWorkflow, baselineWorkflow, draftNodeId) =>
         patchWorkflowRevertRunAfter(draftWorkflow, baselineWorkflow, nodeId, draftNodeId),
+      getState,
+      dispatch: dispatch as AppDispatch,
+      requestId,
+    });
+  }
+);
+
+export const revertCompareCodeFile = createAsyncThunk(
+  'compare/revertCodeFile',
+  async ({ nodeId }: { nodeId: string }, { getState, dispatch, requestId }) => {
+    if (!canExecuteCompareRevert(getState() as RootState)) {
+      return;
+    }
+    await applyWorkflowRevertPatch({
+      nodeId,
+      actionType: revertCompareCodeFile.pending.type,
+      patchFn: (draft, baseline, draftNodeId) => patchWorkflowRevertCodeFile(draft, baseline, nodeId, draftNodeId),
       getState,
       dispatch: dispatch as AppDispatch,
       requestId,

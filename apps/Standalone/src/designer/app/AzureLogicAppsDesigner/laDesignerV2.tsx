@@ -720,6 +720,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             resolvedDraftWithLoadedParameters
           );
       const customCodeToUpdate = await getCustomCodeToUpdate(originalCustomCodeData, customCode ?? {}, appId);
+      const parametersForSave =
+        isPublishing && parameters !== undefined
+          ? preserveConnectionParameters(connectionsToUpdate ?? baselineConnectionsData, prodParameters, parameters as ParametersData)
+          : (parameters as ParametersData | undefined);
       const parametersToUpdate = replaceStaleDraftArtifacts
         ? {
             ...Object.fromEntries(
@@ -727,9 +731,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             ),
             ...((parameters ?? currentParameters) as ParametersData),
           }
-        : isEqual(baselineParametersData, parameters)
+        : isEqual(baselineParametersData, parametersForSave)
           ? undefined
-          : (parameters as ParametersData);
+          : parametersForSave;
       const settingsToUpdate = isEqual(settingsData?.properties, originalSettings) ? undefined : settingsData?.properties;
       const notesToUpdate = replaceStaleDraftArtifacts
         ? (notes ?? currentNotes)
@@ -1913,6 +1917,27 @@ export const getConnectionsToUpdate = (
   }
 
   return hasChanges ? connectionsToUpdate : undefined;
+};
+
+const preserveConnectionParameters = (connections: ConnectionsData, production: ParametersData, draft: ParametersData): ParametersData => {
+  const requiredNames = new Set<string>();
+  const collectReferences = (value: unknown): void => {
+    if (typeof value === 'string') {
+      for (const match of value.matchAll(/^@parameters\('([^']+)'\)$|(?<!@)@\{parameters\('([^']+)'\)\}/gi)) {
+        requiredNames.add((match[1] ?? match[2]).toLowerCase());
+      }
+    } else if (value !== null && typeof value === 'object') {
+      Object.values(value).forEach(collectReferences);
+    }
+  };
+  collectReferences(connections);
+  const draftNames = new Set(Object.keys(draft).map((name) => name.toLowerCase()));
+  return {
+    ...Object.fromEntries(
+      Object.entries(production).filter(([name]) => requiredNames.has(name.toLowerCase()) && !draftNames.has(name.toLowerCase()))
+    ),
+    ...draft,
+  };
 };
 
 const getCustomCodeToUpdate = async (

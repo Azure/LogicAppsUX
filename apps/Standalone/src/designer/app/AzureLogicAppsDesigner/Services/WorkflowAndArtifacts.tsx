@@ -878,7 +878,7 @@ export const saveCustomCodeStandard = async (allCustomCodeFiles?: AllCustomCodeF
           area: 'serializeCustomcode',
           message: `Deleting custom code file: ${fileName}`,
         });
-      } else if (isModified && fileData) {
+      } else if (isModified && typeof fileData === 'string') {
         operations.push(
           Promise.resolve(
             CustomCodeService().uploadCustomCode({

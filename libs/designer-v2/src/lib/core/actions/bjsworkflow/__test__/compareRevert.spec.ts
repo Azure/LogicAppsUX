@@ -8,6 +8,7 @@ import {
   StaticResultService,
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
+import { revertCompareCodeFile } from '../compare/revertThunks';
 import type { Workflow } from '../../../../common/models/workflow';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { getReactQueryClient } from '../../../ReactQueryProvider';
@@ -20,7 +21,7 @@ import {
 } from '../../../parsers/graphLoadGeneration';
 import compareReducer, { setCompareState } from '../../../state/compare/compareSlice';
 import connectionReducer, { initializeConnectionReferences } from '../../../state/connection/connectionSlice';
-import customCodeReducer, { deleteCustomCode, initCustomCode } from '../../../state/customcode/customcodeSlice';
+import customCodeReducer, { deleteCustomCode, initCustomCode, renameCustomCodeFile } from '../../../state/customcode/customcodeSlice';
 import designerOptionsReducer, { initDesignerOptions } from '../../../state/designerOptions/designerOptionsSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { selectEffectiveNotes } from '../../../state/notes/notesSelectors';
@@ -72,6 +73,25 @@ const makeWorkflow = (actions: Record<string, any>, extra?: Partial<Workflow> & 
   notes: extra?.notes ?? {},
   kind: extra?.kind ?? 'Stateful',
 });
+
+const initPowerShellManifest = () => {
+  getReactQueryClient().clear();
+  InitOperationManifestService({
+    isSupported: (type: string) => type === 'PowershellCode',
+    isBuiltInConnector: () => true,
+    isAliasingSupported: () => false,
+    getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/inlineCode', operationId: 'powershellCode' }),
+    getOperationManifest: vi.fn().mockResolvedValue({
+      properties: {
+        inputs: {
+          type: 'object',
+          properties: { CodeFile: { 'x-ms-editor': 'code', 'x-ms-editor-options': { language: 'powershell', rawValue: true } } },
+        },
+        outputs: { type: 'object', properties: {} },
+      },
+    }),
+  } as any);
+};
 
 const buildTestStore = (draftWorkflow: Workflow, prodWorkflow: Workflow) => {
   markGraphLoadGenerationReady(advanceGraphLoadGeneration());
@@ -339,22 +359,7 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
   });
 
   it('restores the saved script of a removed scope instead of publishing its deletion', async () => {
-    getReactQueryClient().clear();
-    InitOperationManifestService({
-      isSupported: (type: string) => type === 'PowershellCode',
-      isBuiltInConnector: () => true,
-      isAliasingSupported: () => false,
-      getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/inlineCode', operationId: 'powershellCode' }),
-      getOperationManifest: vi.fn().mockResolvedValue({
-        properties: {
-          inputs: {
-            type: 'object',
-            properties: { CodeFile: { 'x-ms-editor': 'code', 'x-ms-editor-options': { language: 'powershell', rawValue: true } } },
-          },
-          outputs: { type: 'object', properties: {} },
-        },
-      }),
-    } as any);
+    initPowerShellManifest();
     const script = { type: 'PowershellCode', inputs: { CodeFile: 'Saved.ps1' }, runAfter: {} };
     const prod = makeWorkflow({ Scope: { type: 'Scope', actions: { Run: script }, runAfter: {} } });
     const store = buildTestStore(makeWorkflow({}), prod);
@@ -375,6 +380,45 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(getCustomCodeFilesWithData(store.getState().customCode)['Saved.ps1'].isDeleted).toBe(true);
     await store.dispatch(onRedoClick());
     expect(getCustomCodeFilesWithData(store.getState().customCode)['Saved.ps1'].fileData).toBe('Write-Output "baseline"');
+  });
+
+  it.each([
+    { renamedFile: 'Renamed.ps1', shared: false, deleted: true },
+    { renamedFile: 'Renamed.ps1', shared: true, deleted: false },
+    { renamedFile: 'run.ps1', shared: false, deleted: undefined },
+  ])('reverts a same-content script rename to $renamedFile (shared: $shared)', async ({ renamedFile, shared, deleted }) => {
+    initPowerShellManifest();
+    const script = (CodeFile: string) => ({ type: 'PowershellCode', inputs: { CodeFile }, runAfter: {} });
+    const prod = makeWorkflow({ Run: script('Run.ps1') });
+    const draft = makeWorkflow({
+      Run: { ...script(renamedFile), description: 'Keep this draft edit' },
+      ...(shared ? { Sibling: script(renamedFile) } : {}),
+    });
+    const store = buildTestStore(draft, prod);
+    const scriptContents = 'Write-Output "unchanged"';
+    store.dispatch(initCustomCode({ 'Run.ps1': scriptContents }));
+    store.dispatch(renameCustomCodeFile({ oldFileName: 'Run.ps1', newFileName: renamedFile }));
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => expect(isGraphLoadGenerationReady()).toBe(true));
+    expect(store.getState().compare.isCompareView).toBe(true);
+    expect(getParameterFromName(store.getState().operations.inputParameters.Run, 'CodeFile')?.value[0]?.value).toBe(renamedFile);
+
+    await store.dispatch(revertCompareCodeFile({ nodeId: 'Run' })).unwrap();
+
+    const savedFiles = () => getCustomCodeFilesWithData(store.getState().customCode);
+    const action = () => store.getState().workflow.operations.Run;
+    expect(action()).toMatchObject({ inputs: { CodeFile: 'Run.ps1' }, description: 'Keep this draft edit' });
+    expect(savedFiles()['Run.ps1']).toMatchObject({ fileData: scriptContents, isModified: true, isDeleted: false });
+    expect(savedFiles()[renamedFile]?.isDeleted).toBe(deleted);
+    expect(store.getState().undoRedo.past).toHaveLength(1);
+    await store.dispatch(onUndoClick());
+    expect(action()).toMatchObject({ inputs: { CodeFile: renamedFile } });
+    expect(savedFiles()['Run.ps1'].isDeleted).toBe(true);
+    expect(savedFiles()[renamedFile].isDeleted).toBe(false);
+    await store.dispatch(onRedoClick());
+    expect(action()).toMatchObject({ inputs: { CodeFile: 'Run.ps1' } });
+    expect(savedFiles()['Run.ps1'].isDeleted).toBe(false);
+    expect(savedFiles()[renamedFile]?.isDeleted).toBe(deleted);
   });
 
   it('rejects a missing saved script without treating an empty saved file as missing', async () => {

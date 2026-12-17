@@ -47,8 +47,25 @@ export const customCodeSlice = createSlice({
       });
       state.fileData[nodeId] = fileData;
     },
-    restoreCustomCodeFiles: (state, action: PayloadAction<Pick<AddCustomCodePayload, 'nodeId' | 'fileName' | 'fileData'>[]>) => {
-      for (const { nodeId, fileName, fileData } of action.payload) {
+    restoreCustomCodeFiles: (
+      state,
+      action: PayloadAction<{
+        files: Pick<AddCustomCodePayload, 'nodeId' | 'fileName' | 'fileData'>[];
+        supersededFile?: { name: string; discardOnly: boolean };
+      }>
+    ) => {
+      const { files, supersededFile } = action.payload;
+      if (supersededFile) {
+        const { name, discardOnly } = supersededFile;
+        const stagedFile = getRecordEntry(state.files, name);
+        if (discardOnly) {
+          // A case-only alias can point at the same file on the host. Cancel the staged write, not the file.
+          delete state.files[name];
+        } else if (stagedFile) {
+          state.files[name] = { ...stagedFile, isDeleted: true };
+        }
+      }
+      for (const { nodeId, fileName, fileData } of files) {
         const [, fileExtension] = splitFileName(fileName);
         state.files[fileName] = {
           nodeId,

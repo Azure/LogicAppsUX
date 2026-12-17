@@ -684,4 +684,39 @@ describe('Azure-connected Standard management helper entrypoints', () => {
     ).rejects.toBe(notFoundError);
     expect(clearDirtyOnFailure).not.toHaveBeenCalled();
   });
+
+  it('uploads an empty restored script before clearing dirty state', async () => {
+    let completeUpload!: () => void;
+    mocks.uploadCustomCode.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          completeUpload = resolve;
+        })
+    );
+    const clearDirtyState = vi.fn();
+    const save = saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        customCodeFiles: { 'Run.ps1': { nodeId: 'Run', fileExtension: '.ps1', fileData: '', isModified: true, isDeleted: false } },
+        appFiles: {},
+      },
+      undefined,
+      undefined,
+      clearDirtyState,
+      { skipValidation: true }
+    );
+
+    await vi.waitFor(() =>
+      expect(mocks.uploadCustomCode).toHaveBeenCalledWith({ fileName: 'Run.ps1', fileExtension: '.ps1', fileData: '' })
+    );
+    expect(clearDirtyState).not.toHaveBeenCalled();
+    completeUpload();
+    await save;
+    expect(clearDirtyState).toHaveBeenCalledOnce();
+  });
 });

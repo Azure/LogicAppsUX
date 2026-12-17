@@ -1,4 +1,5 @@
 import constants from '../../../../../common/constants';
+import { revertCompareCodeFile } from '../../../../../core/actions/bjsworkflow/compare/revertThunks';
 import { storeStateToUndoRedoHistory } from '../../../../../core/actions/bjsworkflow/undoRedo';
 import { bumpCompareRevertVersion } from '../../../../../core/state/compare/compareSlice';
 import {
@@ -1569,6 +1570,16 @@ export const ParameterSection = ({
   const handleRevertParameter = useCallback(
     (param: ParameterInfo, beforeParam: ParameterInfo | undefined, diffStatus: 'added' | 'modified' | 'removed') => {
       if (readOnly || !isCompareEditable) {
+        return;
+      }
+      const beforeCodeFile = beforeParam?.value?.[0]?.value;
+      if (
+        beforeCodeFile &&
+        beforeCodeFile !== param.value?.[0]?.value &&
+        isCustomCodeParameter(param) &&
+        equals(param.parameterName, constants.DEFAULT_CUSTOM_CODE_INPUT, true)
+      ) {
+        dispatch(revertCompareCodeFile({ nodeId }));
         return;
       }
       const clonedBeforeValue = Array.isArray(beforeParam?.value) ? cloneCompareValue(beforeParam.value) : [];

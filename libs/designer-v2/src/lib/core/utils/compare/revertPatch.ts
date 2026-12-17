@@ -460,14 +460,22 @@ const walkOperationChildren = (
   }
 };
 
+export const getOperationScriptFileName = (operation?: { type?: string; inputs?: Record<string, unknown> }): string | undefined => {
+  if (equals(operation?.type, 'PowershellCode') || equals(operation?.type, 'CSharpScriptCode')) {
+    const fileName = operation?.inputs?.[constants.DEFAULT_CUSTOM_CODE_INPUT];
+    if (typeof fileName === 'string' && fileName) {
+      return fileName;
+    }
+  }
+  return undefined;
+};
+
 export const collectDefinitionScriptFiles = (definition: LogicAppsV2.WorkflowDefinition): Map<string, string> => {
   const files = new Map<string, string>();
   walkOperationChildren({ actions: definition.actions }, new Set(), undefined, (operation, id) => {
-    if (equals(operation?.type, 'PowershellCode') || equals(operation?.type, 'CSharpScriptCode')) {
-      const fileName = operation.inputs?.[constants.DEFAULT_CUSTOM_CODE_INPUT];
-      if (typeof fileName === 'string' && fileName) {
-        files.set(fileName, id);
-      }
+    const fileName = getOperationScriptFileName(operation);
+    if (fileName !== undefined) {
+      files.set(fileName, id);
     }
   });
   return files;
@@ -1037,6 +1045,24 @@ export const patchWorkflowRevertNode = (
     clearRemovedOperationReferences(draftWorkflow.definition, result.workflow.definition);
   }
   return result;
+};
+
+export const patchWorkflowRevertCodeFile = (
+  draftWorkflow: Workflow,
+  baselineWorkflow: Workflow,
+  nodeId: string,
+  draftNodeId: string
+): RevertPatchResult => {
+  const baseline = findNodeLocationInDefinition(baselineWorkflow.definition, nodeId)?.operation;
+  const fileName = getOperationScriptFileName(baseline);
+  const nextDraft = clone(draftWorkflow);
+  const draft = findNodeLocationInDefinition(nextDraft.definition, draftNodeId)?.operation;
+  if (!fileName || !draft || !equals(draft.type, baseline.type) || getOperationScriptFileName(draft) === fileName) {
+    return { workflow: draftWorkflow, changed: false };
+  }
+  draft.inputs ??= {};
+  draft.inputs[constants.DEFAULT_CUSTOM_CODE_INPUT] = fileName;
+  return { workflow: nextDraft, changed: true };
 };
 
 /**
