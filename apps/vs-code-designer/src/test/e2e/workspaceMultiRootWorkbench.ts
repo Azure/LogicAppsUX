@@ -129,6 +129,8 @@ export interface WorkbenchState {
   activatingExtensions: boolean;
 }
 
+export const multiRootMapperText = ['FUNCTOIDS', 'Validate and Compile', 'Test Map', 'Publish'];
+
 export function readWorkbench(cdp: CdpEvaluator): Promise<WorkbenchState> {
   return cdp.evaluate(
     undefined,
@@ -587,7 +589,7 @@ export function assertSequentialDebug(events: DebugEvent[], expectedRoots: strin
 
 export function assertMapper(text: string, loaded: boolean): void {
   assert.ok(
-    loaded && /\bSource Schema\b/.test(text) && /\bTarget Schema\b/.test(text) && /\bFunctoids\b/.test(text) && /\bTest Map\b/.test(text),
+    loaded && /\bFUNCTOIDS\b/.test(text) && /\bValidate and Compile\b/.test(text) && /\bTest Map\b/.test(text) && /\bPublish\b/.test(text),
     'Actual Data Mapper V3 editor did not load'
   );
   assert.ok(!/failed to|unable to|error loading|ENOENT/i.test(text), 'Data Mapper failed to load required assets/runtime');

@@ -22,11 +22,33 @@ import {
   type FolderMenuCheckpoint,
   type WorkbenchState,
 } from './workspaceMultiRootWorkbench';
+import { normalizeFsPath } from './testUtils';
 
 export const multiRootProjectWizardText = ['Create project', 'Projects to include', 'Logic App', 'Custom Code', 'Data Map'];
 
-export function resolveCreatedProjectPath(selectedRoot: string, projectName: string): string {
-  return path.join(selectedRoot, projectName);
+export function resolveCreatedProjectPath(workspaceFilePath: string, projectName: string): string {
+  return path.join(path.dirname(workspaceFilePath), projectName);
+}
+
+const requiredLogicAppFiles = ['host.json', 'local.settings.json', '.vscode/launch.json', 'main/workflow.json'];
+
+export function isCreatedProjectMaterialized(workspaceFilePath: string, folder: string): boolean {
+  try {
+    const workspace: { folders?: Array<{ path?: unknown }> } = JSON.parse(fs.readFileSync(workspaceFilePath, 'utf8'));
+    const expected = normalizeFsPath(path.resolve(folder));
+    const matches = (workspace.folders ?? []).filter(
+      (entry) => typeof entry.path === 'string' && normalizeFsPath(path.resolve(path.dirname(workspaceFilePath), entry.path)) === expected
+    );
+    return matches.length === 1 && requiredLogicAppFiles.every((file) => fs.existsSync(path.join(folder, file)));
+  } catch {
+    return false;
+  }
+}
+
+export async function waitForCreatedProjectMaterialization(workspaceFilePath: string, folder: string, deadline: number): Promise<void> {
+  await poll(async () => isCreatedProjectMaterialized(workspaceFilePath, folder), Boolean, deadline, {
+    operation: 'multi-root-project-materialization',
+  });
 }
 
 export function shouldRetryProjectWizardOpen(error: unknown, state: WorkbenchState): boolean {
@@ -143,15 +165,8 @@ export async function addWorkspaceMultiRootProjects(
     } finally {
       wizard.dispose();
     }
-    const folder = resolveCreatedProjectPath(createdRoots[0], name);
-    await poll(
-      async () =>
-        ['host.json', 'local.settings.json', '.vscode/launch.json', 'main/workflow.json'].every((file) =>
-          fs.existsSync(path.join(folder, file))
-        ),
-      Boolean,
-      phase
-    );
+    const folder = resolveCreatedProjectPath(workspace.wsFilePath, name);
+    await waitForCreatedProjectMaterialization(workspace.wsFilePath, folder, phase);
     createdRoots.push(fs.realpathSync(folder));
     await checkpoint(name, 'wizard-closed');
   }

@@ -21,6 +21,7 @@ import {
   readWorkbench,
   readQuickInputState,
   selectFolderDebugConfiguration,
+  multiRootMapperText,
   waitForActivatedMultiRootRuntime,
   waitForProjectWizardClosed,
 } from './workspaceMultiRootWorkbench';
@@ -306,12 +307,7 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       } finally {
         mapperWizard.dispose();
       }
-      const { cdp: mapper, contextId } = await activeWebview(
-        workbench,
-        mapName,
-        ['Source Schema', 'Target Schema', 'Functoids'],
-        mapperPhase
-      );
+      const { cdp: mapper, contextId } = await activeWebview(workbench, mapName, multiRootMapperText, mapperPhase);
       try {
         const view = boundedCdp(mapper, mapperPhase);
         const state = await view.evaluate<{ text: string; loaded: boolean }>(

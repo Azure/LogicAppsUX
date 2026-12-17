@@ -53,6 +53,7 @@ import {
   type FolderMenuCheckpoint,
   type DebugEvent,
   readLogicAppRoots,
+  multiRootMapperText,
   waitForActivatedMultiRootRuntime,
   waitForProjectWizardClosed,
   type WorkbenchState,
@@ -65,7 +66,13 @@ import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { workbenchPromptDomScript } from './workbenchPrompts';
 import { setScreenshotFileSystemForTests } from './screenshot';
 import { boundedCdp, type ContextSubmenuState } from './workbenchCdpActions';
-import { multiRootProjectWizardText, resolveCreatedProjectPath, shouldRetryProjectWizardOpen } from './workspaceMultiRootProjectUi';
+import {
+  isCreatedProjectMaterialized,
+  multiRootProjectWizardText,
+  resolveCreatedProjectPath,
+  shouldRetryProjectWizardOpen,
+  waitForCreatedProjectMaterialization,
+} from './workspaceMultiRootProjectUi';
 
 test('E2E design-time diagnostics correlate exact spawn and out-of-order startup events', async () => {
   type Subscribe = Parameters<typeof installDesignTimeDiagnostics>[0];
@@ -358,9 +365,37 @@ test('project wizard open retries only a timed-out absent tab while extension ac
   );
 });
 
-test('created project materialization is resolved under the exact clicked Explorer root', () => {
-  const clickedRoot = path.join('workspace', 'original-app');
-  assert.equal(resolveCreatedProjectPath(clickedRoot, 'multiroot-second'), path.join(clickedRoot, 'multiroot-second'));
+test('created project materialization is resolved beside the multi-root workspace file', () => {
+  const workspaceFile = path.join('workspace', 'multi-root.code-workspace');
+  assert.equal(resolveCreatedProjectPath(workspaceFile, 'multiroot-second'), path.join('workspace', 'multiroot-second'));
+});
+
+test('created project materialization waits for the persisted sibling workspace entry and exact generated files', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-materialization-'));
+  const workspaceFile = path.join(root, 'multi-root.code-workspace');
+  const original = path.join(root, 'original-app');
+  const created = path.join(root, 'multiroot-second');
+  try {
+    fs.mkdirSync(original);
+    fs.mkdirSync(path.join(created, '.vscode'), { recursive: true });
+    fs.mkdirSync(path.join(created, 'main'));
+    for (const file of ['host.json', 'local.settings.json', '.vscode/launch.json', 'main/workflow.json']) {
+      fs.writeFileSync(path.join(created, file), '{}');
+    }
+    fs.writeFileSync(workspaceFile, JSON.stringify({ folders: [{ path: './original-app' }] }));
+    assert.equal(isCreatedProjectMaterialized(workspaceFile, created), false);
+
+    setTimeout(() => {
+      fs.writeFileSync(workspaceFile, JSON.stringify({ folders: [{ path: './original-app' }, { path: './multiroot-second' }] }));
+    }, 20);
+    await waitForCreatedProjectMaterialization(workspaceFile, created, Date.now() + 2000);
+    assert.equal(isCreatedProjectMaterialized(workspaceFile, created), true);
+
+    fs.rmSync(path.join(created, 'main', 'workflow.json'));
+    assert.equal(isCreatedProjectMaterialized(workspaceFile, created), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('multi-root debug setup preserves approved fixture admission failure without starting UI or substituting a fixture', async () => {
@@ -2710,13 +2745,35 @@ test('hidden/wrong Mapper iframe and wrong active tab fail', () => {
     /active editor/
   );
 });
+test('Mapper discovery admits the exact active owner with current Mapper V3 controls', async () => {
+  const form = workbenchDomFixture(`<main>${multiRootMapperText.map((text) => `<span>${text}</span>`).join(' ')}</main>`);
+  const shell = workbenchDomFixture(`
+    <div role="tab" aria-selected="true">MultiRootMap u</div>
+    <iframe src="vscode-webview://mapper/index.html"></iframe>`);
+  const candidate = { ...form.cdp, targetUrl: 'vscode-webview://mapper/index.html' };
+  const connection = mock.method(require('./cdpClient'), 'connectToVsCodeCdpByText', async (options: any) => {
+    assert.deepEqual(options.allTextIncludes, multiRootMapperText);
+    assert.ok(options.allTextIncludes.every((text: string) => form.document.body.textContent.includes(text)));
+    await options.acceptCandidate(candidate, 7);
+    return { cdp: candidate, contextId: 7 };
+  });
+  try {
+    await activeWebview(shell.cdp, 'MultiRootMap', multiRootMapperText, Date.now() + 2000);
+    assertMapper(form.document.body.textContent, true);
+    assert.deepEqual([...form.sent, ...shell.sent], []);
+  } finally {
+    connection.mock.restore();
+    form.dispose();
+    shell.dispose();
+  }
+});
 test('Mapper command discovery/title is not Mapper-open evidence', () => {
   assert.throws(() => assertMapper('Add mapper', true), /Actual Data Mapper V3/);
-  const mapper = 'Source Schema Target Schema Functoids Test Map';
+  const mapper = 'FUNCTOIDS Validate and Compile Test Map Publish';
   assert.throws(() => assertMapper(`${mapper} ENOENT`, true), /failed/);
   assert.throws(() => assertMapper(mapper, false), /did not load/);
-  assert.throws(() => assertMapper('Source Schema Target Schema Functoids', true), /did not load/);
-  assert.throws(() => assertMapper('Source Schema Target Schema Test Map', true), /did not load/);
+  assert.throws(() => assertMapper('FUNCTOIDS Validate and Compile Test Map', true), /did not load/);
+  assert.throws(() => assertMapper('Validate and Compile Test Map Publish', true), /did not load/);
   assertMapper(mapper, true);
 });
 const debugPair = (folder: string, id: string): DebugEvent[] => [
