@@ -26,7 +26,7 @@ export const LogicAppSelector = () => {
         description: 'Label field for logic app selector',
       }),
       LOADING: intl.formatMessage({
-        defaultMessage: 'Loading logic apps ...',
+        defaultMessage: 'Loading logic apps...',
         id: 'BwxTBw',
         description: 'Loading logic apps',
       }),

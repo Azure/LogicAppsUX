@@ -64,7 +64,7 @@ const ResourceFieldDropdown = ({
   const intl = useIntl();
   const texts = {
     LOADING: intl.formatMessage({
-      defaultMessage: 'Loading resources ...',
+      defaultMessage: 'Loading resources...',
       id: 'IMWSjN',
       description: 'Loading text',
     }),
