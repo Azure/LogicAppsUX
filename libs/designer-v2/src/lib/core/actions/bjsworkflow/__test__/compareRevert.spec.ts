@@ -81,7 +81,7 @@ import connectionReducer, {
 import notesReducer, { deleteNote, initializeNotes, updateNote } from '../../../state/notes/notesSlice';
 import designerOptionsReducer from '../../../state/designerOptions/designerOptionsSlice';
 import panelReducer, { setSelectedNodeId } from '../../../state/panel/panelSlice';
-import tokensReducer from '../../../state/tokens/tokensSlice';
+import tokensReducer, { initializeTokensAndVariables } from '../../../state/tokens/tokensSlice';
 import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
 import customCodeReducer from '../../../state/customcode/customcodeSlice';
 import undoRedoReducer, { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
@@ -4914,6 +4914,291 @@ describe('compareRevert & Draft-only serialization', () => {
       await switchStore.dispatch(revertCompareNode({ nodeId: 'Target' }) as any);
       expect(switchStore.getState().workflow.nodesMetadata.Target?.graphId).toBe('Scope_B');
       expect(switchStore.getState().undoRedo.past).toHaveLength(0);
+    });
+
+    it('cleans up deleted descendants output and variable tokens on structural revert while preserving retained parent tokens and undo (Round 13)', async () => {
+      getReactQueryClient().clear();
+      const composeManifest = {
+        properties: {
+          connector: { id: 'connectionProviders/dataOperationNew', properties: { displayName: 'Data Operations' } },
+          inputs: {
+            type: 'object',
+            properties: {
+              inputs: { title: 'Inputs', type: 'any' },
+            },
+          },
+          inputsLocation: ['inputs'],
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+      const emptyManifest = {
+        properties: {
+          connector: { id: 'connectionProviders/control', properties: { displayName: 'Control' } },
+          inputs: { type: 'object', properties: {} },
+          outputs: { type: 'object', properties: {} },
+          isInputsOptional: true,
+          isOutputsOptional: true,
+        },
+      };
+      InitOperationManifestService({
+        isSupported: () => true,
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: async (definition: any) => {
+          const type = String(definition?.type ?? '').toLowerCase();
+          if (type === 'request') {
+            return { connectorId: 'connectionProviders/request', operationId: 'requestRound13TokenCleanup' };
+          }
+          if (type === 'scope') {
+            return { connectorId: 'connectionProviders/control', operationId: 'scopeRound13TokenCleanup' };
+          }
+          if (type === 'initializevariable') {
+            return { connectorId: 'connectionProviders/variable', operationId: 'initVarRound13TokenCleanup' };
+          }
+          return { connectorId: 'connectionProviders/dataOperationNew', operationId: 'composeRound13TokenCleanup' };
+        },
+        getOperationManifest: async (_connectorId: string, operationId: string) => {
+          if (operationId.toLowerCase() === 'composeround13tokencleanup') {
+            return composeManifest as any;
+          }
+          return emptyManifest as any;
+        },
+        getOperation: async () => ({ properties: {} }) as any,
+      } as any);
+
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_X: { type: 'Compose', inputs: 'baseline-compose', runAfter: {} },
+            After: { type: 'Compose', inputs: "@{outputs('Step_X')}", runAfter: { Step_X: ['Succeeded'] } },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Step_X: {
+              type: 'Scope',
+              runAfter: {},
+              actions: {
+                Inner_Draft: { type: 'Compose', inputs: 'inner-val', runAfter: {} },
+                Init_Var: {
+                  type: 'InitializeVariable',
+                  inputs: { variables: [{ name: 'myVar', type: 'string', value: 'hello' }] },
+                  runAfter: {},
+                },
+              },
+            },
+            After: {
+              type: 'Compose',
+              inputs: "@{outputs('Step_X')}-@{outputs('Inner_Draft')}-@{variables('myVar')}",
+              runAfter: { Step_X: ['Succeeded'] },
+            },
+          },
+        },
+        connectionReferences: {},
+        parameters: {},
+      };
+
+      const emptyNodeParams = { parameterGroups: { default: { id: 'default', parameters: [] } } };
+      const afterSegments = [
+        {
+          id: 'seg-parent',
+          type: ValueSegmentType.TOKEN,
+          value: "outputs('Step_X')",
+          token: { key: 'outputs.$.body', name: 'outputs', tokenType: TokenType.OUTPUTS, actionName: 'Step_X' },
+        },
+        { id: 'seg-sep-1', type: ValueSegmentType.LITERAL, value: '-' },
+        {
+          id: 'seg-inner',
+          type: ValueSegmentType.TOKEN,
+          value: "outputs('Inner_Draft')",
+          token: { key: 'outputs.$.body', name: 'outputs', tokenType: TokenType.OUTPUTS, actionName: 'Inner_Draft' },
+        },
+        { id: 'seg-sep-2', type: ValueSegmentType.LITERAL, value: '-' },
+        {
+          id: 'seg-var',
+          type: ValueSegmentType.TOKEN,
+          value: "variables('myVar')",
+          token: { key: 'variables.$.myVar', name: 'myVar', tokenType: TokenType.VARIABLE },
+        },
+      ];
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'manual',
+          connectorId: 'connectionProviders/request',
+          operationId: 'requestRound13TokenCleanup',
+          type: 'Request',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Step_X',
+          connectorId: 'connectionProviders/control',
+          operationId: 'scopeRound13TokenCleanup',
+          type: 'Scope',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Inner_Draft',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeRound13TokenCleanup',
+          type: 'Compose',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'Init_Var',
+          connectorId: 'connectionProviders/variable',
+          operationId: 'initVarRound13TokenCleanup',
+          type: 'InitializeVariable',
+        })
+      );
+      store.dispatch(
+        initializeOperationInfo({
+          id: 'After',
+          connectorId: 'connectionProviders/dataOperationNew',
+          operationId: 'composeRound13TokenCleanup',
+          type: 'Compose',
+        })
+      );
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'manual',
+              nodeInputs: emptyNodeParams,
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Step_X',
+              nodeInputs: emptyNodeParams,
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Inner_Draft',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'inputs',
+                        parameterKey: 'inputs.$',
+                        parameterName: 'inputs',
+                        info: { isDynamic: false },
+                        label: 'Inputs',
+                        required: false,
+                        type: 'any',
+                        value: [{ id: 'seg-inner-val', type: ValueSegmentType.LITERAL, value: 'inner-val' }],
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Init_Var',
+              nodeInputs: emptyNodeParams,
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'After',
+              nodeInputs: {
+                parameterGroups: {
+                  default: {
+                    id: 'default',
+                    parameters: [
+                      {
+                        id: 'inputs',
+                        parameterKey: 'inputs.$',
+                        parameterName: 'inputs',
+                        info: { isDynamic: false },
+                        label: 'Inputs',
+                        required: false,
+                        type: 'any',
+                        value: afterSegments,
+                        preservedValue: "@{outputs('Step_X')}-@{outputs('Inner_Draft')}-@{variables('myVar')}",
+                      },
+                    ],
+                  },
+                },
+              },
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+        })
+      );
+      store.dispatch(
+        initializeTokensAndVariables({
+          outputTokens: {
+            Inner_Draft: { tokens: [], upstreamNodeIds: ['manual'] },
+            Init_Var: { tokens: [], upstreamNodeIds: ['manual'] },
+          },
+          variables: {
+            Init_Var: [{ name: 'myVar', type: 'string' }],
+          },
+        })
+      );
+
+      // Revert draft Scope Step_X back to baseline Compose
+      const revertResult = await store.dispatch(revertCompareNode({ nodeId: 'Step_X' }) as any);
+      expect(revertResult.error).toBeUndefined();
+
+      // Single undo checkpoint kept
+      expect(store.getState().undoRedo.past).toHaveLength(1);
+      expect(store.getState().workflow.operations.Step_X?.type).toBe('Compose');
+      expect(store.getState().workflow.operations.Inner_Draft).toBeUndefined();
+      expect(store.getState().workflow.operations.Init_Var).toBeUndefined();
+      expect(store.getState().tokens.variables.Init_Var).toBeUndefined();
+
+      // Surviving action After had deleted descendants' output and variable tokens removed, while retaining Step_X
+      const afterTokens = (store.getState().operations.inputParameters.After?.parameterGroups.default.parameters[0].value ?? [])
+        .filter((seg) => seg.type === ValueSegmentType.TOKEN)
+        .map((seg) => seg.value);
+      expect(afterTokens).toEqual(["outputs('Step_X')"]);
+
+      const serialized = await serializeWorkflow(store.getState() as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      const serializedAfterInputs = String((serialized.definition.actions?.After as any)?.inputs ?? '');
+      expect(serializedAfterInputs).toContain("outputs('Step_X')");
+      expect(serializedAfterInputs).not.toContain('Inner_Draft');
+      expect(serializedAfterInputs).not.toContain('myVar');
+
+      // Undo restores Scope, descendants, variable declarations, and all surviving action tokens
+      await store.dispatch(onUndoClick() as any);
+      expect(store.getState().workflow.operations.Step_X?.type).toBe('Scope');
+      expect(store.getState().workflow.operations.Inner_Draft).toBeDefined();
+      expect(store.getState().workflow.operations.Init_Var).toBeDefined();
+      expect(store.getState().tokens.variables.Init_Var).toEqual([{ name: 'myVar', type: 'string' }]);
+      const restoredTokens = (store.getState().operations.inputParameters.After?.parameterGroups.default.parameters[0].value ?? [])
+        .filter((seg) => seg.type === ValueSegmentType.TOKEN)
+        .map((seg) => seg.value);
+      expect(restoredTokens).toEqual(["outputs('Step_X')", "outputs('Inner_Draft')", "variables('myVar')"]);
     });
   });
 });

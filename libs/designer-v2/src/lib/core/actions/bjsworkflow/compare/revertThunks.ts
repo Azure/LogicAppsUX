@@ -11,9 +11,10 @@ import {
 } from '../../../state/compare/compareSlice';
 import { initializeConnectionReferences } from '../../../state/connection/connectionSlice';
 import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
-import { clearPanel } from '../../../state/panel/panelSlice';
+import { clearPanel, setAlternateSelectedNode } from '../../../state/panel/panelSlice';
 import { setValidationError } from '../../../state/setting/settingSlice';
 import { updateStaticResultProperties } from '../../../state/staticresultschema/staticresultsSlice';
+import { deinitializeTokensAndVariables } from '../../../state/tokens/tokensSlice';
 import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import { isA2AWorkflow } from '../../../state/workflow/helper';
 import { getWorkflowNodeFromGraphState } from '../../../state/workflow/workflowGraphTraversal';
@@ -28,7 +29,14 @@ import type { AppDispatch, RootState } from '../../../store';
 import { getRemovedCompareNodeIds, isNodeRemovedInCompare, isRevertibleCompareNode, SCOPE_CHILD_KEYS } from '../../../utils/compare';
 import { getAllParentsForNode, isTriggerNode } from '../../../utils/graph';
 import { withHistoryTransaction } from '../../../utils/middleware';
-import { deleteGraphNode, deleteOperation, deleteWorkflowParameter, replaceTriggerOperation } from '../delete';
+import {
+  deleteCustomCodeInfo,
+  deleteGraphNode,
+  deleteOperation,
+  deleteWorkflowParameter,
+  removeAllTokensFromNode,
+  replaceTriggerOperation,
+} from '../delete';
 import { clearPendingFoundryUpdate } from '../foundryUpdates';
 import { updateAllUpstreamNodes } from '../initialize';
 import { serializeOperation, serializeWorkflow as serializeBJSWorkflow } from '../serializer';
@@ -532,7 +540,34 @@ export const revertCompareNode = createAsyncThunk(
             );
           }
 
+          const preCleanState = getState() as RootState;
+          const currentWorkflowNode = getWorkflowNodeFromGraphState(preCleanState.workflow, nodeId);
+          const removedSubtreeIds = currentWorkflowNode ? collectSubtreeNodeIds(currentWorkflowNode) : [nodeId];
+          const removedSubtreeSet = new Set(removedSubtreeIds);
+
+          // Clean up output and variable tokens referencing deleted descendants before serializing
+          // the rebuilt draft, while preserving references to the retained parent (`nodeId`).
+          for (const removedId of removedSubtreeIds) {
+            if (removedId !== nodeId) {
+              const currentState = getState() as RootState;
+              if (!isNodeRemovedInCompare(currentState.compare, removedId)) {
+                deleteCustomCodeInfo(removedId, txDispatch, currentState);
+                removeAllTokensFromNode(currentState, txDispatch, removedId, undefined, false);
+                const replacedId = getRecordEntry(currentState.workflow.idReplacements, removedId);
+                if (replacedId && replacedId !== removedId && replacedId !== nodeId && replacedId !== cleanId) {
+                  removeAllTokensFromNode(getState() as RootState, txDispatch, replacedId, undefined, false);
+                }
+                txDispatch(deinitializeTokensAndVariables({ id: removedId }));
+              }
+            }
+            txDispatch(setValidationError({ nodeId: removedId, errors: [] }));
+            clearPendingFoundryUpdate(removedId);
+          }
+          clearPendingFoundryUpdate(cleanId);
           const preRebuildState = getState() as RootState;
+          const serializedNodeName = getRecordEntry(preRebuildState.workflow.idReplacements, nodeId) ?? cleanId;
+          clearPendingFoundryUpdate(serializedNodeName);
+
           const serializedDraft = await serializeBJSWorkflow(preRebuildState, {
             skipValidation: true,
             ignoreNonCriticalErrors: true,
@@ -541,7 +576,6 @@ export const revertCompareNode = createAsyncThunk(
             return;
           }
 
-          const serializedNodeName = getRecordEntry(preRebuildState.workflow.idReplacements, nodeId) ?? cleanId;
           const draftTarget = findOperationInDefinition(serializedDraft.definition, serializedNodeName);
           if (!draftTarget || draftTarget.isTrigger || !draftTarget.siblingActions) {
             return;
@@ -557,18 +591,19 @@ export const revertCompareNode = createAsyncThunk(
           }
           draftTarget.siblingActions[cleanId] = baselineOp;
 
-          const currentWorkflowNode = getWorkflowNodeFromGraphState(preRebuildState.workflow, nodeId);
-          const removedSubtreeIds = currentWorkflowNode ? collectSubtreeNodeIds(currentWorkflowNode) : [nodeId];
-          const removedSubtreeSet = new Set(removedSubtreeIds);
-          for (const removedId of removedSubtreeIds) {
-            txDispatch(setValidationError({ nodeId: removedId, errors: [] }));
-            clearPendingFoundryUpdate(removedId);
-          }
-          clearPendingFoundryUpdate(cleanId);
-          clearPendingFoundryUpdate(serializedNodeName);
           const selectedNodeId = preRebuildState.panel.operationContent.selectedNodeId;
           if (selectedNodeId && selectedNodeId !== cleanId && removedSubtreeSet.has(selectedNodeId)) {
             txDispatch(clearPanel());
+          }
+          const pinnedNode = preRebuildState.panel.operationContent.alternateSelectedNode;
+          if (
+            pinnedNode &&
+            pinnedNode.persistence === 'pinned' &&
+            pinnedNode.nodeId &&
+            pinnedNode.nodeId !== cleanId &&
+            removedSubtreeSet.has(pinnedNode.nodeId)
+          ) {
+            txDispatch(setAlternateSelectedNode({ nodeId: '' }));
           }
 
           const { draftNotes, draftParameters, draftConnectionReferences } = extractLiveDraftNonWorkflowData(preRebuildState);

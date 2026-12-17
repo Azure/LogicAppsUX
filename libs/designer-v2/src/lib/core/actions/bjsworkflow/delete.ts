@@ -182,7 +182,7 @@ export const removeAllTokensFromNode = (
   }
 };
 
-const deleteCustomCodeInfo = (nodeId: string, dispatch: Dispatch, state: RootState): void => {
+export const deleteCustomCodeInfo = (nodeId: string, dispatch: Dispatch, state: RootState): void => {
   const nodeInputs = getRecordEntry(state.operations.inputParameters, nodeId);
   if (nodeInputs) {
     const parameter = getParameterFromName(nodeInputs, constants.DEFAULT_CUSTOM_CODE_INPUT);
