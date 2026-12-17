@@ -5200,5 +5200,129 @@ describe('compareRevert & Draft-only serialization', () => {
         .map((seg) => seg.value);
       expect(restoredTokens).toEqual(["outputs('Step_X')", "outputs('Inner_Draft')", "variables('myVar')"]);
     });
+
+    it('preserves baseline parameter tokens on removed nodes and descendants when deleting a workflow parameter (Round 14)', async () => {
+      const prod: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Live_A: { type: 'Compose', inputs: "@parameters('Env')", runAfter: {} },
+            Removed_B: { type: 'Compose', inputs: "@parameters('Env')", runAfter: { Live_A: ['Succeeded'] } },
+            Removed_Scope: {
+              type: 'Scope',
+              runAfter: { Live_A: ['Succeeded'] },
+              actions: {
+                Removed_Child: { type: 'Compose', inputs: "@parameters('Env')", runAfter: {} },
+              },
+            },
+          },
+        },
+        connectionReferences: {},
+        parameters: {
+          Env: { type: 'String', value: 'prod' },
+        },
+      };
+      const draft: Workflow = {
+        definition: {
+          ...schemaHeader,
+          triggers: { manual: { type: 'Request', kind: 'Http' } },
+          actions: {
+            Live_A: { type: 'Compose', inputs: "@parameters('Env')", runAfter: {} },
+          },
+        },
+        connectionReferences: {},
+        parameters: {
+          Env: { type: 'String', value: 'prod' },
+        },
+      };
+
+      const makeParamTokenInputs = (segId: string) => ({
+        parameterGroups: {
+          default: {
+            id: 'default',
+            parameters: [
+              {
+                id: 'inputs',
+                parameterKey: 'inputs.$',
+                parameterName: 'inputs',
+                info: { isDynamic: false },
+                label: 'Inputs',
+                required: false,
+                type: 'any',
+                value: [
+                  {
+                    id: segId,
+                    type: ValueSegmentType.TOKEN,
+                    value: "parameters('Env')",
+                    token: {
+                      key: 'parameters.$.Env',
+                      name: 'Env',
+                      tokenType: TokenType.PARAMETER,
+                    },
+                  },
+                ],
+                preservedValue: "@parameters('Env')",
+              },
+            ],
+          },
+        },
+      });
+
+      const store = buildTestStore(draft, prod, { withHistoryGuard: true });
+      store.dispatch(
+        initializeNodes({
+          nodes: [
+            {
+              id: 'Live_A',
+              nodeInputs: makeParamTokenInputs('seg-live'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Removed_B',
+              nodeInputs: makeParamTokenInputs('seg-removed-b'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+            {
+              id: 'Removed_Child',
+              nodeInputs: makeParamTokenInputs('seg-removed-child'),
+              nodeOutputs: { outputs: {} },
+              nodeDependencies: { inputs: {}, outputs: {} },
+              settings: {},
+            },
+          ],
+          clearExisting: false,
+        })
+      );
+
+      // Delete live parameter Env while Removed_B and Removed_Scope/Removed_Child are removed baseline ghosts
+      await store.dispatch(deleteWorkflowParameter('Env') as any);
+
+      // Live_A had its Env token stripped, while removed baseline ghosts retained their baseline tokens
+      expect(store.getState().operations.inputParameters.Live_A?.parameterGroups.default.parameters[0].value).toEqual([]);
+      expect(store.getState().operations.inputParameters.Removed_B?.parameterGroups.default.parameters[0].value).toHaveLength(1);
+      expect(store.getState().operations.inputParameters.Removed_B?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        "parameters('Env')"
+      );
+      expect(store.getState().operations.inputParameters.Removed_Child?.parameterGroups.default.parameters[0].value).toHaveLength(1);
+      expect(store.getState().operations.inputParameters.Removed_Child?.parameterGroups.default.parameters[0].value[0].value).toBe(
+        "parameters('Env')"
+      );
+
+      // Recompute compare diff so Env shows as removed, then revert Env and Removed_B
+      await store.dispatch(recomputeCompareDiff() as any);
+      await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'Env' }) as any);
+      await store.dispatch(revertCompareNode({ nodeId: 'Removed_B' }) as any);
+
+      const serialized = await serializeWorkflow(store.getState() as any, {
+        skipValidation: true,
+        ignoreNonCriticalErrors: true,
+      });
+      expect((serialized.definition.actions?.Removed_B as any)?.inputs).toBe("@parameters('Env')");
+    });
   });
 });

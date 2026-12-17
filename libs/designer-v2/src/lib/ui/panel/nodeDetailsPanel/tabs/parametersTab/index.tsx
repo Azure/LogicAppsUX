@@ -1585,6 +1585,15 @@ export const ParameterSection = ({
         return;
       }
       dispatch(storeStateToUndoRedoHistory({ type: updateNodeParameters.type }));
+      if (equals(param.parameterKey, FOUNDRY_AGENT_KEY, true) || equals(param.parameterName, 'foundryAgentName', true)) {
+        clearPendingFoundryUpdate(nodeId);
+        existingPendingUpdateRef.current = undefined;
+        setPendingFoundryModel(undefined);
+        setPendingFoundryInstructions(undefined);
+        setSelectedFoundryVersion(undefined);
+        hasInitializedVersion.current = false;
+        agentSwitchPendingRef.current = true;
+      }
       const clonedBeforeValue = Array.isArray(beforeParam?.value) ? cloneCompareValue(beforeParam.value) : [];
       const clonedBeforeViewModel = beforeParam?.editorViewModel !== undefined ? cloneCompareValue(beforeParam.editorViewModel) : undefined;
       const clonedPreservedValue = beforeParam?.preservedValue !== undefined ? cloneCompareValue(beforeParam.preservedValue) : undefined;

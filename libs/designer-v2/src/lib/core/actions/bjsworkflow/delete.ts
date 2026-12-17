@@ -133,6 +133,9 @@ export const removeAllTokensFromNode = (
   const variables = nodeId ? state.tokens.variables[nodeId] : [];
   const nodeInputs = state.operations.inputParameters;
   for (const [nid, inputParam] of Object.entries(nodeInputs)) {
+    if (isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, nid)) {
+      continue;
+    }
     for (const [, group] of Object.entries(inputParam.parameterGroups)) {
       const parametersToUpdate: {
         groupId: string;
