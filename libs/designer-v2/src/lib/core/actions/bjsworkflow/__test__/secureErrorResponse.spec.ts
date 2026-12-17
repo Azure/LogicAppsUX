@@ -18,8 +18,8 @@ const operationDefinition = (properties: string[]): LogicAppsV2.OperationDefinit
     },
   }) as LogicAppsV2.OperationDefinition;
 
-const serializeSecureData = (settings: Settings, originalDefinition?: LogicAppsV2.OperationDefinition) =>
-  serializeSettings(settings, {}, false, originalDefinition).runtimeConfiguration?.secureData;
+const serializeSecureData = (settings: Settings, originalDefinition?: LogicAppsV2.OperationDefinition, isTrigger = false) =>
+  serializeSettings(settings, {}, isTrigger, originalDefinition).runtimeConfiguration?.secureData;
 
 const supportedActionTypes = [
   'Http',
@@ -29,6 +29,8 @@ const supportedActionTypes = [
   'OpenApiConnection',
   'OpenApiConnectionWebhook',
 ] as const;
+const supportedTriggerTypes = supportedActionTypes;
+const unsupportedTriggerTypes = ['Recurrence', 'ApiConnectionNotification', 'OpenApiConnectionNotification', 'ServiceProvider'] as const;
 const standardWorkflowKinds = ['stateful', 'stateless', 'agentic', 'agent'] as const;
 
 describe('secure error response setting', () => {
@@ -51,7 +53,13 @@ describe('secure error response setting', () => {
     }
   );
 
-  it.each(supportedActionTypes)('does not support %s triggers', (type) => {
+  it.each(supportedTriggerTypes)('supports %s triggers', (type) => {
+    const settings = getOperationSettings(true, operationInfo(type));
+
+    expect(settings.secureErrorResponse).toEqual({ isSupported: true, value: false });
+  });
+
+  it.each(unsupportedTriggerTypes)('does not support %s triggers', (type) => {
     const settings = getOperationSettings(true, operationInfo(type));
 
     expect(settings.secureErrorResponse?.isSupported).toBe(false);
@@ -84,6 +92,13 @@ describe('secure error response setting', () => {
     expect(serializeSecureData(settings)?.properties).toEqual(['inputs', 'errorResponse']);
   });
 
+  it('serializes errorResponse for a supported trigger', () => {
+    const settings = getOperationSettings(true, operationInfo('ApiConnection'));
+    settings.secureErrorResponse = { isSupported: true, value: true };
+
+    expect(serializeSecureData(settings, undefined, true)?.properties).toEqual(['errorResponse']);
+  });
+
   it.each(standardWorkflowKinds)('serializes errorResponse for Standard %s workflows', (workflowKind) => {
     const originalDefinition = operationDefinition(['ErrorResponse']);
     const settings = getOperationSettings(false, operationInfo('HttpWebhook'), undefined, undefined, originalDefinition, workflowKind);
@@ -94,7 +109,7 @@ describe('secure error response setting', () => {
 
   it('preserves an existing errorResponse value on save when the setting is not supported', () => {
     const originalDefinition = operationDefinition(['errorResponse']);
-    const settings = getOperationSettings(true, operationInfo('HttpWebhook'), undefined, undefined, originalDefinition);
+    const settings = getOperationSettings(true, operationInfo('Recurrence'), undefined, undefined, originalDefinition);
 
     expect(settings.secureErrorResponse).toEqual({ isSupported: false, value: true });
     expect(serializeSecureData(settings, originalDefinition)?.properties).toEqual(['errorResponse']);
