@@ -27,7 +27,8 @@ import { selectEffectiveNotes } from '../../../state/notes/notesSelectors';
 import notesReducer, { deleteNote, initializeNotes, restoreNote } from '../../../state/notes/notesSlice';
 import operationsReducer, { initializeNodes, initializeOperationInfo } from '../../../state/operation/operationMetadataSlice';
 import panelReducer, { changePanelNode } from '../../../state/panel/panelSlice';
-import settingsReducer from '../../../state/setting/settingSlice';
+import settingsReducer, { setValidationError } from '../../../state/setting/settingSlice';
+import { ValidationErrorKeys, ValidationErrorType } from '../../../../ui/settings/validation/validation';
 import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
 import tokensReducer from '../../../state/tokens/tokensSlice';
 import undoRedoReducer, { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
@@ -606,5 +607,73 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(result.beforeInputParameters[inChannelId]).toBeDefined();
     expect(result.beforeInputParameters[outChannelId]).toBeDefined();
     expect(result.beforeInputParameters.Unrelated_Step).toBeUndefined();
+  });
+
+  it('clears nested pending Foundry updates when reverting an added scope while preserving surviving siblings', async () => {
+    const prod = makeWorkflow({
+      Surviving_Agent: { type: 'Compose', inputs: 'keep', runAfter: {} },
+    });
+    const draft = makeWorkflow({
+      Surviving_Agent: { type: 'Compose', inputs: 'keep', runAfter: {} },
+      Added_Scope: {
+        type: 'Scope',
+        runAfter: { Surviving_Agent: ['Succeeded'] },
+        actions: {
+          Nested_Agent: { type: 'Compose', inputs: 'nested', runAfter: {} },
+        },
+      },
+    });
+
+    const store = buildTestStore(draft, prod);
+    setPendingFoundryUpdate('Nested_Agent', {
+      projectEndpoint: 'https://foundry.example',
+      agentId: 'nested-agent',
+      updates: { instructions: 'nested edit' },
+    });
+    setPendingFoundryUpdate('Surviving_Agent', {
+      projectEndpoint: 'https://foundry.example',
+      agentId: 'surviving-agent',
+      updates: { instructions: 'surviving edit' },
+    });
+
+    try {
+      await store.dispatch(revertCompareNode({ nodeId: 'Added_Scope' }));
+      expect(store.getState().workflow.operations.Added_Scope).toBeUndefined();
+      expect(store.getState().workflow.operations.Nested_Agent).toBeUndefined();
+      expect(getPendingFoundryUpdate('Nested_Agent')).toBeUndefined();
+      expect(getPendingFoundryUpdate('Surviving_Agent')).toBeDefined();
+    } finally {
+      clearPendingFoundryUpdate('Nested_Agent');
+      clearPendingFoundryUpdate('Surviving_Agent');
+    }
+  });
+
+  it('clears stale settings.validationErrors for deleted and reverted nodes after revert', async () => {
+    const prod = makeWorkflow({
+      Step_A: { type: 'Compose', inputs: 'before', runAfter: {} },
+    });
+    const draft = makeWorkflow({
+      Step_A: { type: 'Compose', inputs: 'after', runAfter: {} },
+      Added_Invalid: { type: 'Compose', inputs: 'bad', runAfter: { Step_A: ['Succeeded'] } },
+    });
+
+    const store = buildTestStore(draft, prod);
+    store.dispatch(
+      setValidationError({
+        nodeId: 'Added_Invalid',
+        errors: [{ key: ValidationErrorKeys.TIMEOUT_VALUE_INVALID, errorType: ValidationErrorType.ERROR, message: 'Bad timeout' }],
+      })
+    );
+    store.dispatch(
+      setValidationError({
+        nodeId: 'Step_A',
+        errors: [{ key: ValidationErrorKeys.TIMEOUT_VALUE_INVALID, errorType: ValidationErrorType.ERROR, message: 'Stale error' }],
+      })
+    );
+
+    // Reverting Added_Invalid removes its stale validation error and revalidates live Step_A
+    await store.dispatch(revertCompareNode({ nodeId: 'Added_Invalid' }));
+    expect(store.getState().settings.validationErrors.Added_Invalid).toBeUndefined();
+    expect(store.getState().settings.validationErrors.Step_A).toBeUndefined();
   });
 });

@@ -1,9 +1,9 @@
 import type { Workflow } from '../../../common/models/workflow';
 import { buildConnectionReferencesFromConnectionsParameter } from '../connectors/connectionsParameter';
+import { SCOPE_CHILD_KEYS } from './compareFilters';
 import { cloneCompareValue as clone } from './parameterDiff';
 import { equals, removeIdTag, type ConnectionReference, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
 
-const SCOPE_CHILD_KEYS = ['actions', 'else', 'cases', 'default', 'tools', 'channels', 'handoffs'] as const;
 const CONTAINER_TYPES = new Set(['scope', 'if', 'foreach', 'until', 'switch', 'agent']);
 
 export type ContainerSegment =
@@ -28,6 +28,7 @@ export interface RevertPatchResult {
   changed: boolean;
   deletedAddedNode?: boolean;
   restoredNode?: boolean;
+  revertedDraftIds?: string[];
 }
 
 const serializePath = (segments: ContainerSegment[]): string =>
@@ -403,15 +404,9 @@ const collectReferencedAssets = (operation: any, connectionKeys: Set<string>, st
   }
 };
 
-const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {
-  const ids = new Set<string>();
-  const triggers = definition?.triggers as Record<string, any> | undefined;
-  if (triggers && typeof triggers === 'object') {
-    for (const triggerId of Object.keys(triggers)) {
-      if (triggerId !== excludeSubtreeId) {
-        ids.add(triggerId);
-      }
-    }
+const walkOperationChildren = (operation: any, ids: Set<string>, excludeSubtreeId?: string): void => {
+  if (!operation || typeof operation !== 'object') {
+    return;
   }
   const walkActions = (actionsMap: Record<string, any> | undefined) => {
     if (!actionsMap || typeof actionsMap !== 'object') {
@@ -422,30 +417,46 @@ const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinition, ex
         continue;
       }
       ids.add(id);
-      if (!op || typeof op !== 'object') {
-        continue;
-      }
-      walkActions(op.actions);
-      walkActions(op.else?.actions);
-      if (op.cases && typeof op.cases === 'object') {
-        for (const caseDef of Object.values(op.cases as Record<string, any>)) {
-          walkActions(caseDef?.actions);
-        }
-      }
-      walkActions(op.default?.actions);
-      if (op.tools && typeof op.tools === 'object') {
-        for (const [toolId, toolDef] of Object.entries(op.tools as Record<string, any>)) {
-          if (toolId === excludeSubtreeId) {
-            continue;
-          }
-          ids.add(toolId);
-          walkActions(toolDef?.actions);
-        }
-      }
+      walkOperationChildren(op, ids, excludeSubtreeId);
     }
   };
-  walkActions(definition?.actions as Record<string, any> | undefined);
+  walkActions(operation.actions);
+  walkActions(operation.else?.actions);
+  if (operation.cases && typeof operation.cases === 'object') {
+    for (const caseDef of Object.values(operation.cases as Record<string, any>)) {
+      walkActions(caseDef?.actions);
+    }
+  }
+  walkActions(operation.default?.actions);
+  if (operation.tools && typeof operation.tools === 'object') {
+    for (const [toolId, toolDef] of Object.entries(operation.tools as Record<string, any>)) {
+      if (toolId === excludeSubtreeId) {
+        continue;
+      }
+      ids.add(toolId);
+      walkActions(toolDef?.actions);
+    }
+  }
+};
+
+export const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {
+  const ids = new Set<string>();
+  const triggers = definition?.triggers as Record<string, any> | undefined;
+  if (triggers && typeof triggers === 'object') {
+    for (const triggerId of Object.keys(triggers)) {
+      if (triggerId !== excludeSubtreeId) {
+        ids.add(triggerId);
+      }
+    }
+  }
+  walkOperationChildren({ actions: definition?.actions }, ids, excludeSubtreeId);
   return ids;
+};
+
+const collectOperationSubtreeIds = (operation: any, rootId: string): string[] => {
+  const ids = new Set<string>([rootId]);
+  walkOperationChildren(operation, ids);
+  return Array.from(ids);
 };
 
 /**
@@ -587,15 +598,27 @@ const ensureContainerInDraft = (
       return undefined;
     }
 
-    if (!Object.prototype.hasOwnProperty.call(currentDraftMap, seg.parentId)) {
-      const shell = createEmptyContainerShell(baselineParent);
-      shell.runAfter = resolveAcyclicRunAfter(seg.parentId, baselineParent.runAfter, currentBaselineMap, currentDraftMap);
-      currentDraftMap[seg.parentId] = shell;
-      rewireBaselineSuccessorsOnRestore(currentDraftMap, currentBaselineMap, seg.parentId);
-      restoreReferencedAssets(draftWorkflow, baselineWorkflow, shell);
+    let draftParent: any;
+    if (Object.prototype.hasOwnProperty.call(currentDraftMap, seg.parentId)) {
+      draftParent = currentDraftMap[seg.parentId];
+    } else {
+      const existingLoc = findNodeLocationInDefinition(draftWorkflow.definition, seg.parentId);
+      if (existingLoc) {
+        if (existingLoc.isTrigger || existingLoc.isMcpTool || !equals(existingLoc.operation?.type ?? '', baselineParent.type ?? '')) {
+          return undefined;
+        }
+        // Reuse the moved ancestor container in place so restoring a child never introduces duplicate IDs.
+        draftParent = existingLoc.operation;
+      } else {
+        const shell = createEmptyContainerShell(baselineParent);
+        shell.runAfter = resolveAcyclicRunAfter(seg.parentId, baselineParent.runAfter, currentBaselineMap, currentDraftMap);
+        currentDraftMap[seg.parentId] = shell;
+        rewireBaselineSuccessorsOnRestore(currentDraftMap, currentBaselineMap, seg.parentId);
+        restoreReferencedAssets(draftWorkflow, baselineWorkflow, shell);
+        draftParent = shell;
+      }
     }
 
-    const draftParent = currentDraftMap[seg.parentId];
     if (!draftParent || typeof draftParent !== 'object' || !equals(draftParent.type ?? '', baselineParent.type ?? '')) {
       return undefined;
     }
@@ -654,6 +677,9 @@ const ensureContainerInDraft = (
           draftParent.tools = {};
         }
         if (!draftParent.tools[seg.toolKey]) {
+          if (findNodeLocationInDefinition(draftWorkflow.definition, seg.toolKey)) {
+            return undefined;
+          }
           const baselineTool = baselineParent.tools?.[seg.toolKey];
           draftParent.tools[seg.toolKey] = {
             ...(baselineTool ? clone(baselineTool) : {}),
@@ -710,12 +736,13 @@ export const patchWorkflowRevertNode = (
 
   // Case 1: Added node (exists in draft, not in baseline) -> remove & rewire dependents.
   if (draftLoc && !baselineLoc) {
+    const revertedDraftIds = collectOperationSubtreeIds(draftLoc.operation, draftId);
     if (draftLoc.isTrigger || draftLoc.isMcpTool) {
       delete draftLoc.container[draftId];
     } else {
       rewireDependentsOnDelete(draftLoc.container, draftId);
     }
-    return { workflow: nextDraft, changed: true, deletedAddedNode: true };
+    return { workflow: nextDraft, changed: true, deletedAddedNode: true, revertedDraftIds };
   }
 
   // Case 2: Removed node (exists in baseline, not in draft) -> restore into target container.
@@ -725,7 +752,7 @@ export const patchWorkflowRevertNode = (
       nextDraft.definition.triggers = { [baselineId]: restoredTrigger };
       restoreReferencedAssets(nextDraft, baselineWorkflow, restoredTrigger);
       syncWorkflowKindForTrigger(nextDraft, baselineWorkflow, restoredTrigger);
-      return { workflow: nextDraft, changed: true, restoredNode: true };
+      return { workflow: nextDraft, changed: true, restoredNode: true, revertedDraftIds: [baselineId] };
     }
 
     const targetContainer = ensureContainerInDraft(nextDraft, baselineWorkflow, baselineLoc.segments);
@@ -745,12 +772,13 @@ export const patchWorkflowRevertNode = (
       rewireBaselineSuccessorsOnRestore(targetContainer, baselineLoc.container, baselineId);
     }
     restoreReferencedAssets(nextDraft, baselineWorkflow, restoredOp);
-    return { workflow: nextDraft, changed: true, restoredNode: true };
+    return { workflow: nextDraft, changed: true, restoredNode: true, revertedDraftIds: [baselineId] };
   }
 
   // Case 3: Modified node (exists in both draft and baseline).
   if (draftLoc && baselineLoc) {
     if (baselineLoc.isTrigger) {
+      const revertedDraftIds = Array.from(new Set([...collectOperationSubtreeIds(draftLoc.operation, draftId), baselineId]));
       const restoredTrigger = clone(baselineLoc.operation);
       if (!draftLoc.isTrigger) {
         rewireDependentsOnDelete(draftLoc.container, draftId);
@@ -758,13 +786,16 @@ export const patchWorkflowRevertNode = (
       nextDraft.definition.triggers = { [baselineId]: restoredTrigger };
       restoreReferencedAssets(nextDraft, baselineWorkflow, restoredTrigger);
       syncWorkflowKindForTrigger(nextDraft, baselineWorkflow, restoredTrigger);
-      return { workflow: nextDraft, changed: true };
+      return { workflow: nextDraft, changed: true, revertedDraftIds };
     }
 
     const currentIsContainer = isStructuralContainerOperation(draftLoc.operation);
     const baselineIsContainer = isStructuralContainerOperation(baselineLoc.operation);
     const isSameContainerType =
       currentIsContainer && baselineIsContainer && equals(draftLoc.operation?.type ?? '', baselineLoc.operation?.type ?? '');
+    const revertedDraftIds = isSameContainerType
+      ? Array.from(new Set([draftId, baselineId]))
+      : Array.from(new Set([...collectOperationSubtreeIds(draftLoc.operation, draftId), baselineId]));
 
     const nextOp = clone(baselineLoc.operation);
     if (isSameContainerType) {
@@ -806,7 +837,7 @@ export const patchWorkflowRevertNode = (
     }
 
     restoreReferencedAssets(nextDraft, baselineWorkflow, nextOp);
-    return { workflow: nextDraft, changed: true };
+    return { workflow: nextDraft, changed: true, revertedDraftIds };
   }
 
   return { workflow: draftWorkflow, changed: false };

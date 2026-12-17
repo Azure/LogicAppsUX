@@ -1,5 +1,6 @@
 import type { NodeStaticResults } from '../../actions/bjsworkflow/staticresults';
 import type { RootState } from '../../store';
+import { isNodeRemovedInCompare } from '../../utils/compare/compareFilters';
 import { getParameterFromName, shouldUseParameterInGroup } from '../../utils/parameters/helper';
 import type { ErrorInfo, NodeDependencies, NodeInputs, OperationMetadataState } from './operationMetadataSlice';
 import { ErrorLevel } from './operationMetadataSlice';
@@ -181,7 +182,7 @@ export const useParameterStaticResult = (nodeId: string): NodeStaticResults | un
           [getOperationState, getCompareState],
           (state, compare) =>
             getRecordEntry(state.staticResults, nodeId) ??
-            (compare?.isCompareView ? getRecordEntry(compare.baselineMetadata?.staticResults, nodeId) : undefined)
+            (isNodeRemovedInCompare(compare, nodeId) ? getRecordEntry(compare?.baselineMetadata?.staticResults, nodeId) : undefined)
         ),
       [nodeId]
     )

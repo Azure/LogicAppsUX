@@ -528,4 +528,94 @@ describe('revertPatch (pure JSON compare revert)', () => {
     expect(restoredScope.actions.AfterChild).toBeDefined();
     expect(restoredScope.actions.AfterChild.runAfter).toEqual({});
   });
+
+  it('reuses a moved ancestor container in place instead of creating duplicate parent IDs when restoring a child, and rejects incompatible collisions', () => {
+    const baseline = makeWorkflow({
+      P: {
+        type: 'Scope',
+        runAfter: {},
+        actions: {
+          Child: { type: 'Compose', inputs: 'restored-child', runAfter: {} },
+        },
+      },
+    });
+    const draftWithMovedParent = makeWorkflow({
+      Wrapper: {
+        type: 'Scope',
+        runAfter: {},
+        actions: {
+          P: {
+            type: 'Scope',
+            runAfter: {},
+            actions: {
+              Existing: { type: 'Compose', inputs: 'keep', runAfter: {} },
+            },
+          },
+        },
+      },
+    });
+
+    const reusedResult = patchWorkflowRevertNode(draftWithMovedParent, baseline, 'Child');
+    expect(reusedResult.changed).toBe(true);
+    expect(reusedResult.restoredNode).toBe(true);
+    // Must not create a second root-level P shell
+    expect(reusedResult.workflow.definition.actions?.P).toBeUndefined();
+    const movedP = (reusedResult.workflow.definition.actions?.Wrapper as any).actions.P;
+    expect(movedP.actions.Child).toEqual({ type: 'Compose', inputs: 'restored-child', runAfter: {} });
+    expect(movedP.actions.Existing).toEqual({ type: 'Compose', inputs: 'keep', runAfter: {} });
+
+    // If P exists elsewhere with an incompatible type (e.g. Compose or Trigger), reject cleanly without mutating
+    const draftWithIncompatibleParent = makeWorkflow({
+      Wrapper: {
+        type: 'Scope',
+        runAfter: {},
+        actions: {
+          P: { type: 'Compose', inputs: 'not-a-scope', runAfter: {} },
+        },
+      },
+    });
+    const rejectedResult = patchWorkflowRevertNode(draftWithIncompatibleParent, baseline, 'Child');
+    expect(rejectedResult.changed).toBe(false);
+    expect(rejectedResult.workflow).toBe(draftWithIncompatibleParent);
+  });
+
+  it('restores baseline channels when reverting a modified Agent while preserving live draft tools', () => {
+    const baseline = makeWorkflow({
+      My_Agent: {
+        type: 'Agent',
+        inputs: { model: 'gpt-4o' },
+        channels: {
+          in: {
+            ch1: { trigger: { type: 'ApiConnection', inputs: { host: { connection: { referenceName: 'chan_ref' } } } } },
+          },
+        },
+        tools: {
+          Base_Tool: { actions: { Base_Step: { type: 'Compose', inputs: 'base', runAfter: {} } } },
+        },
+        runAfter: {},
+      },
+    });
+    const draft = makeWorkflow({
+      My_Agent: {
+        type: 'Agent',
+        inputs: { model: 'gpt-4o-mini' },
+        channels: {
+          in: {
+            ch2: { trigger: { type: 'Request', kind: 'Http' } },
+          },
+        },
+        tools: {
+          Draft_Tool: { actions: { Draft_Step: { type: 'Compose', inputs: 'draft', runAfter: {} } } },
+        },
+        runAfter: {},
+      },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'My_Agent');
+    expect(result.changed).toBe(true);
+    const revertedAgent = result.workflow.definition.actions?.My_Agent as any;
+    expect(revertedAgent.inputs).toEqual({ model: 'gpt-4o' });
+    expect(revertedAgent.channels).toEqual((baseline.definition.actions?.My_Agent as any).channels);
+    expect(revertedAgent.tools).toEqual((draft.definition.actions?.My_Agent as any).tools);
+  });
 });

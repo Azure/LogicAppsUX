@@ -6,9 +6,11 @@ import {
   isActiveGraphMetadataReady,
   runDeferredGraphHydration,
 } from '../../../parsers/ParseReduxAction';
+import { revalidateNodeSettings } from '../../../../ui/settings/validation/validation';
 import { bumpCompareRevertVersion } from '../../../state/compare/compareSlice';
 import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
 import { changePanelNode, clearPanel } from '../../../state/panel/panelSlice';
+import { setValidationError } from '../../../state/setting/settingSlice';
 import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import type { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import { setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
@@ -16,6 +18,7 @@ import { replaceParameter, type WorkflowParameterDefinition } from '../../../sta
 import type { AppDispatch, RootState } from '../../../store';
 import {
   cloneCompareValue as clone,
+  collectDefinitionNodeIds,
   isRevertibleCompareNode,
   patchWorkflowRevertNode,
   patchWorkflowRevertRunAfter,
@@ -23,7 +26,7 @@ import {
 } from '../../../utils/compare';
 import { withHistoryTransaction } from '../../../utils/middleware';
 import { deleteWorkflowParameter } from '../delete';
-import { clearPendingFoundryUpdate } from '../foundryUpdates';
+import { getAllPendingFoundryUpdates, restorePendingFoundryUpdates, type PendingFoundryUpdate } from '../foundryUpdates';
 import { serializeWorkflow } from '../serializer';
 import { storeStateToUndoRedoHistory } from '../undoRedo';
 import { recomputeCompareDiff } from './recomputeDiff';
@@ -119,13 +122,6 @@ const applyWorkflowRevertPatch = async ({
       return;
     }
 
-    if (clearFoundryUpdates) {
-      clearPendingFoundryUpdate(nodeId);
-      if (draftNodeId !== nodeId) {
-        clearPendingFoundryUpdate(draftNodeId);
-      }
-    }
-
     const beforeReloadGen = getActiveGraphLoadGeneration();
     isStale.setExpectedLoadGeneration(beforeReloadGen + 1);
     const initAction = await txDispatch(
@@ -150,6 +146,42 @@ const applyWorkflowRevertPatch = async ({
     }
     if (isStale()) {
       return;
+    }
+
+    const existingFoundryUpdates = getAllPendingFoundryUpdates();
+    if (Object.keys(existingFoundryUpdates).length > 0) {
+      const patchedNodeIds = collectDefinitionNodeIds(patchResult.workflow.definition);
+      const clearedIds = new Set<string>();
+      if (clearFoundryUpdates) {
+        clearedIds.add(nodeId);
+        clearedIds.add(draftNodeId);
+        for (const id of patchResult.revertedDraftIds ?? []) {
+          clearedIds.add(id);
+        }
+      }
+      const nextFoundryUpdates: Record<string, PendingFoundryUpdate> = {};
+      for (const [pendingId, pendingUpdate] of Object.entries(existingFoundryUpdates)) {
+        const resolvedId = getRecordEntry(latestState.workflow.idReplacements, pendingId) ?? pendingId;
+        if (clearedIds.has(pendingId) || clearedIds.has(resolvedId)) {
+          continue;
+        }
+        if (!patchedNodeIds.has(resolvedId)) {
+          continue;
+        }
+        nextFoundryUpdates[resolvedId] = pendingUpdate;
+      }
+      restorePendingFoundryUpdates(nextFoundryUpdates);
+    }
+
+    const postHydrationState = getState() as RootState;
+    const liveOperationIds = new Set(Object.keys(postHydrationState.workflow.operations ?? {}));
+    for (const errorNodeId of Object.keys(postHydrationState.settings?.validationErrors ?? {})) {
+      if (!liveOperationIds.has(errorNodeId)) {
+        txDispatch(setValidationError({ nodeId: errorNodeId, errors: [] }));
+      }
+    }
+    for (const liveNodeId of liveOperationIds) {
+      revalidateNodeSettings(liveNodeId, getState as () => RootState, txDispatch);
     }
 
     txDispatch(setIsWorkflowDirty(true));

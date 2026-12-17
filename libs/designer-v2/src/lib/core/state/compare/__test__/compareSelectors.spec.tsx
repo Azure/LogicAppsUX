@@ -26,6 +26,8 @@ import {
 } from '../../workflow/workflowSelectors';
 import workflowReducer, { collapseGraphsToShowNode } from '../../workflow/workflowSlice';
 import { useNodeConnectionId } from '../../connection/connectionSelector';
+import { useParameterStaticResult } from '../../operation/operationSelector';
+import { StaticResultOption } from '../../../actions/bjsworkflow/staticresults';
 
 const createWrapper = (
   isCompareView: boolean,
@@ -388,5 +390,51 @@ describe('compareSelectors', () => {
     expect(store.getState().workflow.collapsedGraphIds.Scope_1).toBe(true);
     store.dispatch(collapseGraphsToShowNode({ nodeId: 'Removed_Child', graph: effectiveGraph }));
     expect(store.getState().workflow.collapsedGraphIds.Scope_1).toBe(false);
+  });
+
+  it('useParameterStaticResult falls back to baseline staticResults only for removed ghost nodes, not live draft nodes that removed static results', () => {
+    const store = configureStore({
+      reducer: {
+        compare: compareSlice.reducer,
+        operations: () => ({
+          staticResults: {},
+        }),
+      },
+    });
+    store.dispatch(
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: {
+            Live_Action: { nodeId: 'Live_Action', status: 'modified', before: { type: 'Compose' }, after: { type: 'Compose' } },
+            Removed_Action: { nodeId: 'Removed_Action', status: 'removed', before: { type: 'Compose' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 1, removed: 1, unchanged: 0, edgeChanges: 0 },
+        },
+      })
+    );
+    store.dispatch(
+      setCompareBaselineData({
+        baselineMetadata: {
+          operationInfo: {},
+          operationMetadata: {},
+          actionMetadata: {},
+          outputParameters: {},
+          dependencies: {},
+          staticResults: {
+            Live_Action: { name: 'Live_Action0', staticResultOptions: StaticResultOption.ENABLED },
+            Removed_Action: { name: 'Removed_Action0', staticResultOptions: StaticResultOption.ENABLED },
+          },
+        },
+      })
+    );
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+    expect(renderHook(() => useParameterStaticResult('Live_Action'), { wrapper }).result.current).toBeUndefined();
+    expect(renderHook(() => useParameterStaticResult('Removed_Action'), { wrapper }).result.current).toEqual({
+      name: 'Removed_Action0',
+      staticResultOptions: StaticResultOption.ENABLED,
+    });
   });
 });
