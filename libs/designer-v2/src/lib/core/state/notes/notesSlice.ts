@@ -80,6 +80,10 @@ const notesSlice = createSlice({
     deleteNote: (state, action: PayloadAction<string>) => {
       delete state.notes[action.payload];
     },
+    restoreNote: (state, action: PayloadAction<{ id: string; note: Note }>) => {
+      state.notes[action.payload.id] = action.payload.note;
+      markDirty(state);
+    },
     resetNoteDirty: (state, action: PayloadAction<boolean>) => {
       state.isDirty = action.payload;
     },
@@ -91,5 +95,5 @@ const notesSlice = createSlice({
   },
 });
 
-export const { initializeNotes, addNote, updateNote, deleteNote, resetNoteDirty } = notesSlice.actions;
+export const { initializeNotes, addNote, updateNote, deleteNote, restoreNote, resetNoteDirty } = notesSlice.actions;
 export default notesSlice.reducer;

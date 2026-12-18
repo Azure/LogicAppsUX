@@ -172,6 +172,42 @@ describe('ConsumptionRunService', () => {
     });
   });
 
+  describe('getRun', () => {
+    const armWorkflowId = '/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Logic/workflows/my-workflow';
+    const expectedUri = `https://management.azure.com${armWorkflowId}/runs/08584222487129015244CU91?api-version=2016-06-01&$expand=properties/actions,workflow/properties`;
+    let armRunService: ConsumptionRunService;
+
+    beforeEach(() => {
+      armRunService = new ConsumptionRunService({ ...mockOptions, baseUrl: 'https://management.azure.com', workflowId: armWorkflowId });
+      vi.mocked(mockHttpClient.get).mockResolvedValue({ id: 'run' });
+    });
+
+    test('should resolve a bare run name against the workflow', async () => {
+      await armRunService.getRun('08584222487129015244CU91');
+
+      expect(mockHttpClient.get).toHaveBeenCalledWith({ uri: expectedUri });
+    });
+
+    test('should use a full run resource id as-is', async () => {
+      await armRunService.getRun(`${armWorkflowId}/runs/08584222487129015244CU91`);
+
+      expect(mockHttpClient.get).toHaveBeenCalledWith({ uri: expectedUri });
+    });
+
+    test('should preserve HTTP status and error code when the request fails', async () => {
+      vi.mocked(mockHttpClient.get).mockRejectedValue({
+        httpStatusCode: 404,
+        error: { code: 'WorkflowRunNotFound', message: 'The workflow run could not be found.' },
+      });
+
+      await expect(armRunService.getRun('08584222487129015244CU91')).rejects.toMatchObject({
+        message: 'The workflow run could not be found.',
+        status: 404,
+        code: 'WorkflowRunNotFound',
+      });
+    });
+  });
+
   describe('resubmitRun', () => {
     test('should construct URL with workflowId path segment', async () => {
       vi.mocked(mockHttpClient.post).mockResolvedValue({});

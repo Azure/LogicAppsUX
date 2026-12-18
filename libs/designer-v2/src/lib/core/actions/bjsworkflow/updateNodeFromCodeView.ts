@@ -1,9 +1,11 @@
-import { getTriggerNodeId, type RootState } from '../..';
+import { getTriggerNodeId, type AppDispatch, type RootState } from '../..';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import { OperationManifestService, equals, getRecordEntry } from '@microsoft/logic-apps-shared';
-import { createAsyncThunk } from '@reduxjs/toolkit';
+import { createAsyncThunk, type Dispatch } from '@reduxjs/toolkit';
+import { getActiveGraphLoadGeneration } from '../../parsers/ParseReduxAction';
 import { setIsPanelLoading } from '../../state/panel/panelSlice';
-import { initializeNodes, updateErrorDetails } from '../../state/operation/operationMetadataSlice';
+import { initializeNodes, replaceActionMetadata, updateErrorDetails } from '../../state/operation/operationMetadataSlice';
+import { revalidateNodeSettings } from '../../../ui/settings/validation/validation';
 import { deinitializeTokensAndVariables, initializeTokensAndVariables } from '../../state/tokens/tokensSlice';
 import { replaceOperationDefinition } from '../../state/workflow/workflowSlice';
 import { isManagedMcpOperation } from '../../state/workflow/helper';
@@ -51,10 +53,23 @@ export const updateNodeFromCodeView = createAsyncThunk(
       return;
     }
 
+    const loadGeneration = getActiveGraphLoadGeneration();
+    const initialUndoRedoToggle = state.undoRedo?.undoRedoClickToggle;
+    const isStale = () => {
+      const current = getState() as RootState;
+      return (
+        getActiveGraphLoadGeneration() !== loadGeneration ||
+        current.undoRedo?.undoRedoClickToggle !== initialUndoRedoToggle ||
+        !getRecordEntry(current.workflow.operations, nodeId)
+      );
+    };
+    const guardedDispatch: Dispatch = (action) => (isStale() ? action : dispatch(action));
+
     dispatch(setIsPanelLoading(true));
     try {
-      // Persist the new definition so serialization/runAfter fallbacks stay in sync.
+      // Persist the new definition (and sync its metadata) so serialization/runAfter fallbacks stay in sync.
       dispatch(replaceOperationDefinition({ nodeId, operationDefinition: serializedOperation }));
+      dispatch(replaceActionMetadata({ id: nodeId, actionMetadata: serializedOperation.metadata }));
 
       const updatedState = getState() as RootState;
       const { operations, nodesMetadata, workflowKind, graph } = updatedState.workflow;
@@ -65,6 +80,9 @@ export const updateNodeFromCodeView = createAsyncThunk(
 
       const operationManifestService = OperationManifestService();
       const importedMapping = await getConnectionMappingForNode(serializedOperation, nodeId, isTrigger, operationManifestService);
+      if (isStale()) {
+        return;
+      }
       const previousMapping = state.connections.connectionsMapping[nodeId];
       let mapping = importedMapping?.[nodeId] ?? null;
       if (isExpressionConnectionMapping(mapping) && isExpressionConnectionMapping(previousMapping)) {
@@ -83,13 +101,19 @@ export const updateNodeFromCodeView = createAsyncThunk(
       dispatch(updateErrorDetails({ id: nodeId, clear: true }));
       let nodeData: NodeDataWithOperationMetadata[] | undefined;
       if (isManagedMcpOperation(serializedOperation)) {
-        nodeData = await initializeOperationDetailsForManagedMcpServer(nodeId, serializedOperation, references, workflowKind, dispatch);
+        nodeData = await initializeOperationDetailsForManagedMcpServer(
+          nodeId,
+          serializedOperation,
+          references,
+          workflowKind,
+          guardedDispatch
+        );
       } else if (serializedOperation.type === Constants.NODE.TYPE.CONNECTOR) {
         nodeData = await initializeConnectorOperationDetails(
           nodeId,
           serializedOperation as LogicAppsV2.ConnectorAction,
           workflowKind,
-          dispatch
+          guardedDispatch
         );
       } else if (operationManifestService.isSupported(serializedOperation.type, serializedOperation.kind)) {
         nodeData = await initializeOperationDetailsForManifest(
@@ -98,17 +122,27 @@ export const updateNodeFromCodeView = createAsyncThunk(
           {} /* customCode */,
           isTrigger,
           workflowKind,
-          dispatch
+          guardedDispatch
         );
       } else {
-        nodeData = await initializeOperationDetailsForSwagger(nodeId, serializedOperation, references, isTrigger, workflowKind, dispatch);
+        nodeData = await initializeOperationDetailsForSwagger(
+          nodeId,
+          serializedOperation,
+          references,
+          isTrigger,
+          workflowKind,
+          guardedDispatch
+        );
       }
 
-      if (!nodeData || nodeData.length === 0) {
+      if (isStale() || !nodeData || nodeData.length === 0) {
         return;
       }
 
       const repetitionInfos = await initializeRepetitionInfos(triggerNodeId, operations, nodeData, nodesMetadata);
+      if (isStale()) {
+        return;
+      }
       updateTokenMetadataInParameters(nodeData, operations, workflowParameters, nodesMetadata, triggerNodeId, repetitionInfos);
 
       dispatch(
@@ -124,13 +158,13 @@ export const updateNodeFromCodeView = createAsyncThunk(
               operationMetadata,
               staticResult,
               supportedChannels,
-              actionMetadata: getRecordEntry(nodesMetadata, id)?.actionMetadata,
               repetitionInfo: getRecordEntry(repetitionInfos, id),
             };
           }),
           clearExisting: false,
         })
       );
+      revalidateNodeSettings(nodeId, getState as () => RootState, dispatch as AppDispatch);
 
       const singleOperation = { [nodeId]: serializedOperation };
       const outputTokens = graph ? initializeOutputTokensForOperations(nodeData, singleOperation, graph, nodesMetadata) : {};
@@ -141,7 +175,10 @@ export const updateNodeFromCodeView = createAsyncThunk(
       dispatch(deinitializeTokensAndVariables({ id: nodeId }));
       dispatch(initializeTokensAndVariables({ outputTokens, variables }));
 
-      await initializeDynamicDataInNodes(getState as () => RootState, dispatch, [nodeId]);
+      await initializeDynamicDataInNodes(getState as () => RootState, guardedDispatch, [nodeId]);
+      if (isStale()) {
+        return;
+      }
       updateAllUpstreamNodes(getState() as RootState, dispatch);
     } finally {
       dispatch(setIsPanelLoading(false));

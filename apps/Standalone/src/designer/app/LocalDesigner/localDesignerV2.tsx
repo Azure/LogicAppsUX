@@ -4,6 +4,7 @@ import { CustomConnectionParameterEditorService } from './customConnection/custo
 import { CustomEditorService } from './customEditorService';
 import { HttpClient } from './httpClient';
 import { PseudoCommandBarV2 } from './pseudoCommandBar';
+import { compareDraftWorkflow, compareProdWorkflow } from './compareSampleWorkflows';
 import { localRunDevData, localSearchDevData } from './localServiceDevData';
 import {
   createConsumptionWorkflowConnectorService,
@@ -38,11 +39,17 @@ import {
   Designer,
   CombineInitializeVariableDialog,
   TriggerDescriptionDialog,
+  getActiveGraphLoadGeneration,
+  isActiveGraphMetadataReady,
+  serializeBJSWorkflow,
+  store as DesignerStore,
+  type CompareDisplayAction,
   type Workflow,
 } from '@microsoft/logic-apps-designer-v2';
 import { useDispatch, useSelector } from 'react-redux';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { serializeFreshDraftWorkflow } from '../AzureLogicAppsDesigner/Utilities/compareTransition';
 
 const httpClient = new HttpClient();
 const connectionServiceStandard = new StandardConnectionService({
@@ -302,24 +309,122 @@ export const LocalDesigner = () => {
     hostOptions,
   };
 
-  return (
-    <DesignerProvider locale={language} options={{ ...designerProviderProps }}>
-      {workflowLoadError ? <div role="alert">{workflowLoadError}</div> : null}
-      {workflowDefinition ? (
-        <BJSWorkflowProvider
-          externallyAppliedWorkflow={appliedWorkflow}
-          workflow={{
+  const isCompareDemoParam = useMemo(() => new URLSearchParams(search).get('compareDemo') === 'true', [search]);
+  const [isCompareView, setIsCompareView] = useState(isCompareDemoParam);
+  const [isCompareDemo, setIsCompareDemo] = useState(isCompareDemoParam);
+  const [draftSnapshot, setDraftSnapshot] = useState<Workflow | undefined>(isCompareDemoParam ? compareDraftWorkflow : undefined);
+
+  useEffect(() => {
+    const startInDemo = isCompareDemoParam && !resourcePath;
+    setIsCompareView(startInDemo);
+    setIsCompareDemo(startInDemo);
+    setDraftSnapshot(startInDemo ? compareDraftWorkflow : undefined);
+  }, [isCompareDemoParam, resourcePath]);
+
+  useEffect(() => {
+    if (appliedWorkflow && !isCompareDemo) {
+      setDraftSnapshot(undefined);
+    }
+  }, [appliedWorkflow, isCompareDemo]);
+
+  const baselineWorkflow: Workflow | undefined = useMemo(
+    () =>
+      workflowDefinition
+        ? {
             definition: workflowDefinition,
             connectionReferences: connections,
             parameters: parameters,
             notes: notes,
             kind: workflowKind,
-          }}
+          }
+        : undefined,
+    [workflowDefinition, connections, parameters, notes, workflowKind]
+  );
+
+  const effectiveBaseline = baselineWorkflow ?? (isCompareDemoParam ? compareProdWorkflow : undefined);
+
+  const handleToggleCompare = useCallback((serializedDraft?: Workflow) => {
+    setIsCompareDemo(false);
+    if (serializedDraft) {
+      setDraftSnapshot(serializedDraft);
+    }
+    setIsCompareView((prev) => !prev);
+  }, []);
+
+  const handleToggleCompareDemo = useCallback(
+    (serializedDraft?: Workflow) => {
+      setIsCompareDemo((prev) => {
+        const next = !prev;
+        setIsCompareView(next);
+        if (next) {
+          setDraftSnapshot(compareDraftWorkflow);
+        } else if (serializedDraft) {
+          setDraftSnapshot(serializedDraft);
+        } else {
+          setDraftSnapshot(baselineWorkflow ? undefined : compareDraftWorkflow);
+        }
+        return next;
+      });
+    },
+    [baselineWorkflow]
+  );
+
+  const activeWorkflow = isCompareDemo ? (draftSnapshot ?? compareDraftWorkflow) : (draftSnapshot ?? baselineWorkflow);
+  const activeCompareWorkflow = isCompareView ? (isCompareDemo ? compareProdWorkflow : effectiveBaseline) : undefined;
+
+  const isCompareCloseSerializingRef = useRef(false);
+  const handleCloseCompare = useCallback(async () => {
+    try {
+      const serialized = await serializeFreshDraftWorkflow({
+        getState: () => DesignerStore.getState(),
+        isReady: isActiveGraphMetadataReady,
+        getLoadGeneration: getActiveGraphLoadGeneration,
+        serialize: (snapshot) =>
+          serializeBJSWorkflow(snapshot, {
+            skipValidation: true,
+            ignoreNonCriticalErrors: true,
+          }),
+        inFlightRef: isCompareCloseSerializingRef,
+      });
+      if (!serialized) {
+        return;
+      }
+      handleToggleCompare(serialized);
+    } catch (error) {
+      console.error('Failed to serialize workflow before exiting compare view:', error);
+    }
+  }, [handleToggleCompare]);
+
+  const compareActions = useMemo<CompareDisplayAction[]>(
+    () => [
+      {
+        id: 'close',
+        label: 'Close',
+        onClick: handleCloseCompare,
+      },
+    ],
+    [handleCloseCompare]
+  );
+
+  return (
+    <DesignerProvider locale={language} options={{ ...designerProviderProps }}>
+      {workflowLoadError ? <div role="alert">{workflowLoadError}</div> : null}
+      {activeWorkflow ? (
+        <BJSWorkflowProvider
+          externallyAppliedWorkflow={isCompareDemo ? undefined : appliedWorkflow}
+          workflow={activeWorkflow}
+          compareWorkflow={activeCompareWorkflow}
+          isCompareView={isCompareView}
           runInstance={runInstance}
           isMultiVariableEnabled={hostOptions.enableMultiVariable}
         >
-          <PseudoCommandBarV2 />
-          <Designer />
+          <PseudoCommandBarV2
+            isCompareView={isCompareView}
+            isCompareDemo={isCompareDemo}
+            onToggleCompare={handleToggleCompare}
+            onToggleCompareDemo={handleToggleCompareDemo}
+          />
+          <Designer compareActions={compareActions} />
           <CombineInitializeVariableDialog />
           <TriggerDescriptionDialog workflowId={'local'} />
         </BJSWorkflowProvider>

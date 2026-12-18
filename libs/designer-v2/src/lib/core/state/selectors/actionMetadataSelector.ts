@@ -2,14 +2,15 @@ import { titleCase } from '../../../common/utilities/Utils';
 import { isConnectionRequiredForOperation } from '../../actions/bjsworkflow/connections';
 import { useConnectionResource } from '../../queries/connections';
 import type { RootState } from '../../store';
+import { getEffectiveOperationEntry } from '../compare/compareOverlaySelectors';
 import { useConnector, useNodeConnectionId, useSwagger } from '../connection/connectionSelector';
 import type { NodeOperation, OperationMetadataState } from '../operation/operationMetadataSlice';
+import { selectEffectiveOperationInfo } from '../operation/operationSelector';
 import {
   OperationManifestService,
   SwaggerParser,
   TryGetOperationManifestService,
   getObjectPropertyValue,
-  getRecordEntry,
 } from '@microsoft/logic-apps-shared';
 import type { LAOperation, OperationManifest } from '@microsoft/logic-apps-shared';
 import { useMemo } from 'react';
@@ -62,12 +63,14 @@ export const useNodeConnectionName = (nodeId: string): QueryResult => {
 
 export const useAllOperations = () => useSelector((state: RootState) => state.operations.operationInfo);
 export const useOperationInfo = (nodeId: string) => {
-  return useSelector((state: RootState) => getRecordEntry(state.operations.operationInfo, nodeId) ?? ({ type: '' } as NodeOperation));
+  return useSelector((state: RootState) => selectEffectiveOperationInfo(state, nodeId) ?? ({ type: '' } as NodeOperation));
 };
 
 export const useAllOutputParameters = () => useSelector((state: RootState) => state.operations.outputParameters);
 export const useOutputParameters = (nodeId: string) => {
-  return useSelector((state: RootState) => getRecordEntry(state.operations.outputParameters, nodeId));
+  return useSelector((state: RootState) =>
+    getEffectiveOperationEntry(state.compare, nodeId, state.operations.outputParameters, state.compare?.baselineMetadata?.outputParameters)
+  );
 };
 
 export const useOperationManifest = (

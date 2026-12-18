@@ -2,7 +2,8 @@ import { isCustomCodeParameter } from '@microsoft/designer-ui';
 import type { CustomCodeFileNameMapping } from '../../..';
 import Constants from '../../../common/constants';
 import { getServiceProviderConnectionMapping } from '../../utils/connectors/connectionExpression';
-import type { ConnectionReference, ConnectionReferences, WorkflowParameter } from '../../../common/models/workflow';
+import type { ConnectionMapping, ConnectionReference, ConnectionReferences, WorkflowParameter } from '../../../common/models/workflow';
+import type { CompareBaselineOverlayMetadata } from '../../state/compare/compareSlice';
 import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import type { WorkflowNode } from '../../parsers/models/workflowNode';
 import type { ConnectorWithParsedSwagger } from '../../queries/connections';
@@ -17,13 +18,15 @@ import type {
   NodeOperation,
   NodeOutputs,
 } from '../../state/operation/operationMetadataSlice';
-import {
+import operationMetadataReducer, {
+  clearOperationInfo,
   ErrorLevel,
   updateErrorDetails,
   initializeOperationInfo,
   initializeNodes,
   updateDynamicDataLoadStatus,
 } from '../../state/operation/operationMetadataSlice';
+import { getConnectionsMappingForNodes } from './connections';
 import { addResultSchema } from '../../state/staticresultschema/staticresultsSlice';
 import type { NodeTokens, VariableDeclaration } from '../../state/tokens/tokensSlice';
 import { initializeTokensAndVariables } from '../../state/tokens/tokensSlice';
@@ -134,6 +137,9 @@ export const initializeOperationMetadata = async (
   dispatch: Dispatch,
   pasteParams?: PasteScopeAdditionalParams
 ): Promise<void> => {
+  if (!pasteParams) {
+    dispatch(clearOperationInfo());
+  }
   initializeConnectorsForReferences(references);
 
   const promises: Promise<NodeDataWithOperationMetadata[] | undefined>[] = [];
@@ -256,6 +262,7 @@ export const initializeOperationMetadata = async (
       outputTokens,
       variables,
       agentParameters,
+      clearExisting: !pasteParams,
     })
   );
 
@@ -264,6 +271,199 @@ export const initializeOperationMetadata = async (
     area: 'initializeOperationMetadata',
     message: 'Workflow Operation Metadata initialized',
   });
+};
+
+/**
+ * Deserializes Production (before) inputs and settings for modified nodes in compare mode
+ * without mutating the primary `state.operations` slice.
+ */
+export const deserializeCompareBaselineMetadata = async (
+  prodWorkflow: DeserializedWorkflow,
+  modifiedNodeIds: ReadonlySet<string>,
+  references: ConnectionReferences,
+  workflowParameters: Record<string, WorkflowParameter>,
+  customCode: CustomCodeFileNameMapping,
+  workflowKind: WorkflowKind,
+  dynamicHydrateNodeIds?: ReadonlySet<string>
+): Promise<{
+  beforeInputParameters: Record<string, NodeInputs>;
+  beforeSettings: Record<string, Settings>;
+  baselineMetadata: CompareBaselineOverlayMetadata;
+}> => {
+  const emptyBaselineMetadata: CompareBaselineOverlayMetadata = {
+    operationInfo: {},
+    operationMetadata: {},
+    outputParameters: {},
+    staticResults: {},
+    dependencies: {},
+    connectionsMapping: {},
+  };
+  if (modifiedNodeIds.size === 0) {
+    return { beforeInputParameters: {}, beforeSettings: {}, baselineMetadata: emptyBaselineMetadata };
+  }
+
+  await initializeConnectorsForReferences(references);
+
+  const capturedActions: Parameters<typeof operationMetadataReducer>[1][] = [];
+  const captureDispatch = ((action: Parameters<typeof operationMetadataReducer>[1]) => {
+    if (action && typeof action === 'object' && 'type' in action) {
+      capturedActions.push(action);
+    }
+    return action;
+  }) as unknown as Dispatch;
+  const promises: Promise<NodeDataWithOperationMetadata[] | undefined>[] = [];
+  const { actionData: operations, nodesMetadata } = prodWorkflow;
+  const operationManifestService = OperationManifestService();
+
+  let triggerNodeId = '';
+
+  for (const [operationId, operation] of Object.entries(operations)) {
+    if (operationId === Constants.NODE.TYPE.PLACEHOLDER_TRIGGER || isNullOrUndefined(operation)) {
+      continue;
+    }
+
+    const isTrigger = isTriggerNode(operationId, nodesMetadata);
+    if (isTrigger) {
+      triggerNodeId = operationId;
+    }
+
+    let operationPromise: Promise<NodeDataWithOperationMetadata[] | undefined>;
+    if (isManagedMcpOperation(operation)) {
+      operationPromise = initializeOperationDetailsForManagedMcpServer(operationId, operation, references, workflowKind, captureDispatch);
+    } else if (operation.type === Constants.NODE.TYPE.CONNECTOR) {
+      operationPromise = initializeConnectorOperationDetails(
+        operationId,
+        operation as LogicAppsV2.ConnectorAction,
+        workflowKind,
+        captureDispatch
+      );
+    } else if (operationManifestService.isSupported(operation.type, operation.kind)) {
+      operationPromise = initializeOperationDetailsForManifest(
+        operationId,
+        operation,
+        customCode,
+        !!isTrigger,
+        workflowKind,
+        captureDispatch
+      );
+    } else {
+      operationPromise = initializeOperationDetailsForSwagger(
+        operationId,
+        operation,
+        references,
+        !!isTrigger,
+        workflowKind,
+        captureDispatch
+      );
+    }
+
+    promises.push(operationPromise);
+  }
+
+  const settledResults = await Promise.allSettled(promises);
+  const resolvedNodeData = settledResults
+    .filter((result): result is PromiseFulfilledResult<NodeDataWithOperationMetadata[] | undefined> => result.status === 'fulfilled')
+    .map((result) => result.value)
+    .filter((data): data is NodeDataWithOperationMetadata[] => Boolean(data));
+
+  const allNodeData = aggregate(resolvedNodeData);
+  const repetitionInfos = await initializeRepetitionInfos(triggerNodeId, operations, allNodeData, nodesMetadata);
+  updateTokenMetadataInParameters(allNodeData, operations, workflowParameters, nodesMetadata, triggerNodeId, repetitionInfos);
+
+  const triggerNodeManifest = allNodeData.find((nodeData) => nodeData.id === triggerNodeId)?.manifest;
+  if (triggerNodeManifest) {
+    for (const nodeData of allNodeData) {
+      const { id, settings } = nodeData;
+      if (settings) {
+        updateInvokerSettings(
+          id === triggerNodeId,
+          triggerNodeManifest,
+          settings,
+          (invokerSettings: Settings) => (nodeData.settings = { ...settings, ...invokerSettings }),
+          references
+        );
+      }
+    }
+  }
+
+  // Hydrate dynamic inputs (e.g. Swagger/OpenAPI connector dynamic schemas and values)
+  // in an isolated operations reducer against the Production baseline so Before parameters
+  // match the hydrated After parameters without mutating the live Redux store.
+  let isolatedOperationsState = operationMetadataReducer(undefined, { type: '@@INIT' });
+  for (const action of capturedActions) {
+    isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, action);
+  }
+  isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, initializeNodes({ nodes: allNodeData }));
+  let connectionsMapping: ConnectionMapping = {};
+  try {
+    connectionsMapping = await getConnectionsMappingForNodes(prodWorkflow).catch(() => ({}));
+    const dynamicIds = dynamicHydrateNodeIds ?? modifiedNodeIds;
+    if (dynamicIds.size > 0) {
+      const variables = initializeVariables(operations, allNodeData);
+      const outputTokens = initializeOutputTokensForOperations(allNodeData, operations, prodWorkflow.graph, nodesMetadata);
+      const workflowParameterDefinitions = Object.entries(workflowParameters).reduce<Record<string, WorkflowParameter & { name: string }>>(
+        (acc, [name, param]) => {
+          acc[name] = { ...param, name };
+          return acc;
+        },
+        {}
+      );
+      const getIsolatedState = () =>
+        ({
+          operations: isolatedOperationsState,
+          workflow: { operations, nodesMetadata, workflowKind, idReplacements: {} },
+          connections: { connectionsMapping, connectionReferences: references },
+          tokens: { variables, outputTokens },
+          workflowParameters: { definitions: workflowParameterDefinitions },
+        }) as unknown as RootState;
+      const isolatedDispatch: Dispatch = (action) => {
+        isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, action);
+        return action;
+      };
+      await initializeDynamicDataInNodes(getIsolatedState, isolatedDispatch, Array.from(dynamicIds));
+    }
+  } catch {
+    // Fall back to static deserialized inputs when dynamic hydration services are unavailable.
+  }
+
+  const getChannelOwnerAgentId = (nodeId: string): string | undefined => {
+    const inputIdx = nodeId.indexOf(Constants.CHANNELS.INPUT);
+    if (inputIdx > 0) {
+      return nodeId.slice(0, inputIdx);
+    }
+    const outputIdx = nodeId.indexOf(Constants.CHANNELS.OUTPUT);
+    if (outputIdx > 0) {
+      return nodeId.slice(0, outputIdx);
+    }
+    return undefined;
+  };
+
+  const beforeInputParameters: Record<string, NodeInputs> = {};
+  const beforeSettings: Record<string, Settings> = {};
+  for (const data of allNodeData) {
+    const channelOwnerAgentId = getChannelOwnerAgentId(data.id);
+    if (!modifiedNodeIds.has(data.id) && (!channelOwnerAgentId || !modifiedNodeIds.has(channelOwnerAgentId))) {
+      continue;
+    }
+    const hydratedInputs = isolatedOperationsState.inputParameters[data.id] ?? data.nodeInputs;
+    if (hydratedInputs) {
+      beforeInputParameters[data.id] = hydratedInputs;
+    }
+    if (data.settings) {
+      beforeSettings[data.id] = data.settings;
+    }
+  }
+
+  const baselineMetadata: CompareBaselineOverlayMetadata = {
+    operationInfo: { ...isolatedOperationsState.operationInfo },
+    operationMetadata: { ...isolatedOperationsState.operationMetadata },
+    outputParameters: { ...isolatedOperationsState.outputParameters },
+    staticResults: { ...isolatedOperationsState.staticResults },
+    dependencies: { ...isolatedOperationsState.dependencies },
+    connectionsMapping,
+  };
+
+  return { beforeInputParameters, beforeSettings, baselineMetadata };
 };
 
 const initializeConnectorsForReferences = async (references: ConnectionReferences): Promise<ConnectorWithParsedSwagger[]> => {

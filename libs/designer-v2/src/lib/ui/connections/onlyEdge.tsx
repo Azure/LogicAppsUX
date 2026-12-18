@@ -4,6 +4,7 @@ import { BezierEdge, getBezierPath, useReactFlow, type EdgeProps } from '@xyflow
 import { nodeLineStrokes, useNodeLineStyles } from '@microsoft/designer-ui-v2';
 import { useGuid } from '@microsoft/logic-apps-shared';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
+import { useEdgeCompareStatus } from '../../core/state/compare';
 import { useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { useConnectionStyles } from './connections.styles';
 import { mergeClasses } from '@fluentui/react-components';
@@ -35,9 +36,25 @@ export const OnlyEdge: React.FC<EdgeProps> = (props) => {
   const capGuid = useGuid();
   const styles = useConnectionStyles();
   const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, style = {} } = props;
+  const compareStatus = useEdgeCompareStatus(props.source, props.target);
+  const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
+  const compareStrokeColor =
+    activeCompareStatus === 'added'
+      ? 'var(--colorCompareAdded)'
+      : activeCompareStatus === 'modified'
+        ? 'var(--colorCompareModified)'
+        : activeCompareStatus === 'removed'
+          ? 'var(--colorCompareRemoved)'
+          : undefined;
+  const compareStyle: React.CSSProperties = compareStrokeColor
+    ? {
+        stroke: compareStrokeColor,
+        ...(activeCompareStatus === 'removed' ? { strokeDasharray: '6 4' } : {}),
+      }
+    : {};
 
   if (!shared) {
-    return <BezierEdge {...props} />;
+    return <BezierEdge {...props} style={{ ...style, ...compareStyle }} />;
   }
   // Same tip clearance as ButtonEdge so plain and button edges end identically at the input handle.
   const endpoint = offsetFromPort(targetX, targetY, targetPosition, getSharedTargetInset());

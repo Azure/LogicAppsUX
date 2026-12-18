@@ -28,8 +28,9 @@ import { useOperationParameterByName } from '../../../../../core/state/operation
 import constants from '../../../../../common/constants';
 import { removeAgentHandoff } from '../../../../../core/actions/bjsworkflow/handoff';
 import { ParameterSection } from '../parametersTab';
-import { useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
-import { SUBGRAPH_TYPES, equals } from '@microsoft/logic-apps-shared';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { SUBGRAPH_TYPES, equals, labelCase } from '@microsoft/logic-apps-shared';
+import { isNodeRemovedInCompare } from '../../../../../core/utils/compare/compareFilters';
 
 const ExpandIcon = bundleIcon(ChevronRight24Filled, ChevronRight24Regular);
 const CollapseIcon = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
@@ -41,7 +42,7 @@ interface HandoffToolEntryProps {
 }
 
 export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => {
-  const isReadOnly = useReadOnly();
+  const isReadOnly = useIsNodeReadOnly(toolId, agentId);
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
 
@@ -55,6 +56,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
 
   const defaultToolName = useNodeDisplayName(toolId);
   const targetAgentName = useNodeDisplayName(handoffAction?.targetId ?? '');
+  const isRemovedAgent = useSelector((state: RootState) => isNodeRemovedInCompare(state.compare, agentId));
 
   // Get all workflow operations to check for naming conflicts
   const workflowOperations = useSelector((state: RootState) => state.workflow.operations);
@@ -69,17 +71,17 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
   const toolWorkflowNode = useWorkflowNode(toolId);
 
   const removeHandoff = useCallback(() => {
-    if (!handoffAction || !toolWorkflowNode) {
+    if (isReadOnly || !handoffAction || !toolWorkflowNode) {
       return;
     }
     dispatch(removeAgentHandoff({ agentId, toolId }));
-  }, [agentId, dispatch, handoffAction, toolId, toolWorkflowNode]);
+  }, [agentId, dispatch, handoffAction, isReadOnly, toolId, toolWorkflowNode]);
 
   const descriptionParameter = useOperationParameterByName(toolId, 'description');
 
   const onDescriptionChange = useCallback(
     (newDescription: string) => {
-      if (!handoffAction) {
+      if (isReadOnly || !handoffAction) {
         return;
       }
       // Update the handoff tool "description" parameter value
@@ -100,7 +102,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
         })
       );
     },
-    [handoffAction, dispatch, toolId, descriptionParameter?.id]
+    [handoffAction, dispatch, isReadOnly, toolId, descriptionParameter?.id]
   );
 
   const intlText = useMemo(
@@ -151,6 +153,9 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
 
   const onToolNameChange = useCallback(
     (newToolName: string) => {
+      if (isReadOnly) {
+        return;
+      }
       // Validate tool name
       if (!newToolName.trim()) {
         setToolNameError(intlText.toolNameRequiredError);
@@ -182,12 +187,22 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
         })
       );
     },
-    [toolId, dispatch, workflowOperations, intlText.toolNameRequiredError, intlText.toolNameLengthError, intlText.toolNameConflictError]
+    [
+      isReadOnly,
+      toolId,
+      dispatch,
+      workflowOperations,
+      intlText.toolNameRequiredError,
+      intlText.toolNameLengthError,
+      intlText.toolNameConflictError,
+    ]
   );
 
   const styles = useHandoffTabStyles();
 
-  const handoffInputs = useSelector((state: RootState) => state.operations.inputParameters[handoffAction?.id]);
+  const handoffInputs = useSelector((state: RootState) =>
+    isRemovedAgent ? state.compare.beforeInputParameters[handoffAction?.id] : state.operations.inputParameters[handoffAction?.id]
+  );
   const { tokenState, workflowParametersState, workflowState } = useSelector((state: RootState) => ({
     tokenState: state.tokens,
     workflowParametersState: state.workflowParameters,
@@ -200,7 +215,8 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
     tokenState,
     workflowParametersState,
     workflowState,
-    replacedIds
+    replacedIds,
+    false
   );
   const expressionGroup = getExpressionTokenSections();
 
@@ -214,10 +230,16 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
           aria-expanded={expanded}
           style={{ justifyContent: 'flex-start', flexGrow: 1 }}
         >
-          {targetAgentName}
+          {isRemovedAgent ? labelCase(handoffAction?.targetId ?? '') : targetAgentName}
         </Button>
         <Tooltip relationship="label" content={intlText.deleteLabel}>
-          <Button icon={<DeleteIcon />} appearance="subtle" onClick={removeHandoff} aria-label={intlText.deleteLabel} />
+          <Button
+            icon={<DeleteIcon />}
+            appearance="subtle"
+            onClick={removeHandoff}
+            disabled={!!isReadOnly}
+            aria-label={intlText.deleteLabel}
+          />
         </Tooltip>
       </div>
       {expanded && (
@@ -231,7 +253,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
                 validationState={toolNameError ? 'error' : 'none'}
               >
                 <Input
-                  value={defaultToolName}
+                  value={isRemovedAgent ? labelCase(toolId) : defaultToolName}
                   onChange={(_e, data) => onToolNameChange(data.value)}
                   disabled={!!isReadOnly}
                   placeholder="Tool name"
@@ -245,6 +267,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
                   id={`${toolId}-description`}
                   placeholder={intlText.handoffDescriptionPlaceholder}
                   onBlur={(e) => onDescriptionChange(e.target.value)}
+                  disabled={!!isReadOnly}
                   defaultValue={handoffAction?.toolDescription}
                 />
               </Field>

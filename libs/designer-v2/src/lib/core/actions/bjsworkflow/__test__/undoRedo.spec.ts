@@ -1,9 +1,13 @@
 import { AnyAction } from '@reduxjs/toolkit';
+import { renderHook } from '@testing-library/react';
+import React from 'react';
+import { Provider } from 'react-redux';
 import { ThunkDispatch } from 'redux-thunk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getMockedInitialRootState } from '../../../../__test__/mock-root-state';
 import * as globalReducers from '../../../state/global';
 import * as panelSlice from '../../../state/panel/panelSlice';
+import { useCanRedo, useCanUndo } from '../../../state/undoRedo/undoRedoSelectors';
 import * as undoRedoSlice from '../../../state/undoRedo/undoRedoSlice';
 import { addNode } from '../../../state/workflow/workflowSlice';
 import { RootState } from '../../../store';
@@ -38,6 +42,61 @@ describe('undo redo actions', () => {
       historyAction.pending.type,
       historyAction.fulfilled.type,
     ]);
+  });
+
+  it.each([onUndoClick, onRedoClick])(
+    'leaves workflow and history intact when in read-only compare view: $typePrefix',
+    async (historyAction) => {
+      const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
+      const state = {
+        ...mockedInitialRootState,
+        designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: true, isMonitoringView: false },
+        compare: { ...mockedInitialRootState.compare, isCompareView: true },
+        undoRedo: { ...mockedInitialRootState.undoRedo, past: [{ compressedSlices }], future: [{ compressedSlices }] },
+      };
+
+      await historyAction()(dispatch, () => state, undefined);
+
+      expect(vi.mocked(dispatch).mock.calls.map(([action]) => action.type)).toEqual([
+        historyAction.pending.type,
+        historyAction.fulfilled.type,
+      ]);
+    }
+  );
+
+  it('enables useCanUndo and useCanRedo in editable compare view and disables them when host is read-only', () => {
+    const compressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState);
+    const editableCompareState: RootState = {
+      ...mockedInitialRootState,
+      designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: false, isMonitoringView: false },
+      compare: { ...mockedInitialRootState.compare, isCompareView: true },
+      undoRedo: { ...mockedInitialRootState.undoRedo, past: [{ compressedSlices }], future: [{ compressedSlices }] },
+    };
+    const editableStore = {
+      getState: () => editableCompareState,
+      subscribe: () => () => {},
+      dispatch: vi.fn(),
+    } as any;
+    const editableWrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(Provider, { store: editableStore }, children);
+
+    expect(renderHook(() => useCanUndo(), { wrapper: editableWrapper }).result.current).toBe(true);
+    expect(renderHook(() => useCanRedo(), { wrapper: editableWrapper }).result.current).toBe(true);
+
+    const readOnlyCompareState: RootState = {
+      ...editableCompareState,
+      designerOptions: { ...mockedInitialRootState.designerOptions, readOnly: true, isMonitoringView: false },
+    };
+    const readOnlyStore = {
+      getState: () => readOnlyCompareState,
+      subscribe: () => () => {},
+      dispatch: vi.fn(),
+    } as any;
+    const readOnlyWrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(Provider, { store: readOnlyStore }, children);
+
+    expect(renderHook(() => useCanUndo(), { wrapper: readOnlyWrapper }).result.current).toBe(false);
+    expect(renderHook(() => useCanRedo(), { wrapper: readOnlyWrapper }).result.current).toBe(false);
   });
 
   it('should store current state to undo redo history', async () => {
@@ -172,8 +231,9 @@ describe('undo redo actions', () => {
     getState = vi.fn().mockReturnValue(mockedInitialRootState);
     await action(dispatch, getState, undefined);
 
+    const currentCompressedSlices = getCompressedSlicesFromRootState(mockedInitialRootState, true);
     expect(setStateAfterUndoRedoMock).toHaveBeenCalledWith(decompressedState);
-    expect(updateStateHistoryOnUndoClickMock).toHaveBeenCalledWith({ compressedSlices });
+    expect(updateStateHistoryOnUndoClickMock).toHaveBeenCalledWith({ compressedSlices: currentCompressedSlices });
     expect(changePanelNode).not.toHaveBeenCalled();
     expect(setSelectedPanelActiveTab).not.toHaveBeenCalled();
 
@@ -193,7 +253,7 @@ describe('undo redo actions', () => {
     await action(dispatch, getState, undefined);
 
     expect(setStateAfterUndoRedoMock).toHaveBeenCalledWith(decompressedState);
-    expect(updateStateHistoryOnUndoClickMock).toHaveBeenCalledWith({ compressedSlices });
+    expect(updateStateHistoryOnUndoClickMock).toHaveBeenLastCalledWith({ compressedSlices: currentCompressedSlices });
     expect(changePanelNode).toHaveBeenCalledWith('Initialize_Variable');
     expect(setSelectedPanelActiveTab).toHaveBeenCalledWith('PARAMETERS');
   });

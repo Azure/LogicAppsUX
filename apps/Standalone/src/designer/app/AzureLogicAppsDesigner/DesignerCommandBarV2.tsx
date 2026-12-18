@@ -21,8 +21,11 @@ import { isNullOrEmpty, ChatbotService, useThrottledEffect } from '@microsoft/lo
 import type { AppDispatch, CustomCodeFileNameMapping, RootState, Workflow } from '@microsoft/logic-apps-designer-v2';
 import {
   store as DesignerStore,
+  isActiveGraphMetadataReady,
+  isNodeRemovedInCompare,
   serializeBJSWorkflow,
   updateCallbackUrl,
+  useIsActiveGraphMetadataReady,
   useIsDesignerDirty,
   useAllSettingsValidationErrors,
   useWorkflowParameterValidationErrors,
@@ -48,7 +51,7 @@ import {
   useChangeCount,
   flushPendingFoundryUpdates,
 } from '@microsoft/logic-apps-designer-v2';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDispatch, useSelector } from 'react-redux';
 import { environment } from '../../../environments/environment';
@@ -119,12 +122,15 @@ export const DesignerCommandBar = ({
   isDesignerView,
   isMonitoringView,
   isCodeView,
+  isCompareView,
   isDarkMode,
   isDraftMode,
+  prodWorkflow,
   enableCopilot,
   showMonitoringView,
   showDesignerView,
   showCodeView,
+  showCompareView,
   switchWorkflowMode,
 }: {
   id: string;
@@ -137,10 +143,11 @@ export const DesignerCommandBar = ({
     clearDirtyState: () => void,
     autoSave?: boolean
   ) => Promise<void>;
-  saveWorkflowFromCode: (clearDirtyState: () => void) => void;
+  saveWorkflowFromCode: (clearDirtyState: () => void, beforePublish: () => Promise<boolean>) => Promise<void>;
   isDesignerView?: boolean;
   isMonitoringView?: boolean;
   isCodeView?: boolean;
+  isCompareView?: boolean;
   isDarkMode: boolean;
   isDraftMode?: boolean;
   prodWorkflow?: Workflow;
@@ -148,35 +155,61 @@ export const DesignerCommandBar = ({
   showMonitoringView: () => void;
   showDesignerView: () => void;
   showCodeView: () => void;
+  showCompareView?: () => void;
   switchWorkflowMode: (draftMode: boolean) => void;
 }) => {
   const styles = useStyles();
   const [lastSavedTime, setLastSavedTime] = useState<Date>();
   const [autoSaving, setAutoSaving] = useState<boolean>(false);
   const [autosaveError, setAutosaveError] = useState<string>();
+  const [needsSaved, setNeedsSaved] = useState(false);
+  const [autosaveRetry, setAutosaveRetry] = useState(0);
   const [isDiscarding, setIsDiscarding] = useState(false);
   const discardingRef = useRef(false);
 
   const designerIsDirty = useIsDesignerDirty();
   const isWorkflowEmpty = useIsWorkflowEmpty();
   const isInitialized = useNodesAndDynamicDataInitialized();
+  const isGraphMetadataReady = useIsActiveGraphMetadataReady();
+  const hasActiveHistoryTransaction = useSelector((state: RootState) => (state.undoRedo?.activeHistoryTransactions ?? 0) > 0);
+  const canPersistGraph = isGraphMetadataReady && !hasActiveHistoryTransaction;
 
   const dispatch = useDispatch<AppDispatch>();
   const isCopilotReady = useNodesInitialized();
   const queryClient = useQueryClient();
-  const { isLoading: isSaving, mutate: saveWorkflowMutate } = useMutation(async (autoSave?: boolean) => {
+
+  const flushStagedFoundryUpdates = useCallback(async (): Promise<string | undefined> => {
+    try {
+      await flushPendingFoundryUpdates(() => {
+        queryClient.invalidateQueries({ queryKey: ['foundryAgentVersions'] });
+      });
+      return undefined;
+    } catch (error) {
+      console.error(error);
+      return error instanceof Error ? error.message : String(error);
+    }
+  }, [queryClient]);
+
+  const { isLoading: isSavingWorkflow, mutate: saveWorkflowMutate } = useMutation(async (autoSave?: boolean) => {
     if (discardingRef.current) {
       return;
     }
+    let draftSaved = false;
+    const designerState = DesignerStore.getState();
     try {
+      if (!isActiveGraphMetadataReady(designerState) || (designerState.undoRedo?.activeHistoryTransactions ?? 0) > 0) {
+        return;
+      }
       setAutoSaving(autoSave ?? false);
-      const designerState = DesignerStore.getState();
       const serializedWorkflow = await serializeBJSWorkflow(designerState, {
         skipValidation: false,
         ignoreNonCriticalErrors: true,
       });
 
       const validationErrorsList = Object.entries(designerState.operations.inputParameters).reduce((acc: any, [id, nodeInputs]) => {
+        if (isNodeRemovedInCompare(designerState.compare, id)) {
+          return acc;
+        }
         const hasValidationErrors = Object.values(nodeInputs.parameterGroups).some((parameterGroup) => {
           return parameterGroup.parameters.some((parameter) => {
             const validationErrors = validateParameter(parameter, parameter.value);
@@ -204,13 +237,20 @@ export const DesignerCommandBar = ({
       const customCodeFilesWithData = getCustomCodeFilesWithData(designerState.customCode);
 
       if (!hasParametersErrors || autoSave) {
-        await flushPendingFoundryUpdates(() => {
-          queryClient.invalidateQueries({ queryKey: ['foundryAgentVersions'] });
-        }).catch(console.error);
+        const foundryError = await flushStagedFoundryUpdates();
         if (discardingRef.current) {
           return;
         }
-        await saveWorkflow(serializedWorkflow, customCodeFilesWithData, () => dispatch(resetDesignerDirtyState(undefined)), autoSave);
+        await saveWorkflow(
+          serializedWorkflow,
+          customCodeFilesWithData,
+          () => {
+            if (foundryError === undefined) {
+              dispatch(resetDesignerDirtyState(undefined));
+            }
+          },
+          autoSave
+        );
         // Only refresh callback URL on explicit saves, not auto-saves.
         // The callback URL doesn't change on draft saves, so calling it on every
         // auto-save cycle just generates unnecessary network requests.
@@ -223,22 +263,58 @@ export const DesignerCommandBar = ({
           queryClient.invalidateQueries({ queryKey: ['workflowArtifactsConsumption'] });
         }
         if (autoSave) {
-          setLastSavedTime(new Date());
+          draftSaved = foundryError === undefined;
+          setAutosaveError(foundryError);
+          if (draftSaved) {
+            setLastSavedTime(new Date());
+          }
         }
       }
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error saving workflow:', error);
       if (autoSave) {
-        setAutosaveError(error?.message ?? 'Unknown error during auto-save');
+        setAutosaveError(error instanceof Error ? error.message : String(error));
       }
     } finally {
+      if (autoSave && !draftSaved && !discardingRef.current) {
+        setNeedsSaved(true);
+        // A fast failure can batch both pending-state updates into a single render.
+        setAutosaveRetry((retry) => retry + 1);
+      }
       setAutoSaving(false);
     }
   });
 
+  const { isLoading: isSavingCode, mutate: saveWorkflowFromCodeMutate } = useMutation(async () => {
+    if (discardingRef.current) {
+      return;
+    }
+    try {
+      setAutoSaving(false);
+      let foundryError: string | undefined;
+      await saveWorkflowFromCode(
+        () => {
+          if (foundryError === undefined) {
+            dispatch(resetDesignerDirtyState(undefined));
+          }
+        },
+        async () => {
+          if (discardingRef.current) {
+            return false;
+          }
+          foundryError = await flushStagedFoundryUpdates();
+          return !discardingRef.current;
+        }
+      );
+    } catch (error) {
+      console.error('Error saving workflow from code:', error);
+    }
+  });
+
+  const isSaving = isSavingWorkflow || isSavingCode;
+
   // When any change is made, set needsSaved to true
   const changeCount = useChangeCount();
-  const [needsSaved, setNeedsSaved] = useState(false);
   useEffect(() => {
     if (changeCount === 0) {
       return;
@@ -249,13 +325,24 @@ export const DesignerCommandBar = ({
   // Auto-save every 5 seconds if needed
   useThrottledEffect(
     () => {
-      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView) {
+      if (discardingRef.current || !needsSaved || !isDraftMode || isSaving || isMonitoringView || isCompareView || !canPersistGraph) {
         return;
       }
       setNeedsSaved(false);
       saveWorkflowMutate(true);
     },
-    [isDraftMode, isSaving, isMonitoringView, needsSaved, saveWorkflowMutate, isCodeView, isDiscarding],
+    [
+      isDraftMode,
+      isSaving,
+      isMonitoringView,
+      isCompareView,
+      canPersistGraph,
+      needsSaved,
+      autosaveRetry,
+      saveWorkflowMutate,
+      isCodeView,
+      isDiscarding,
+    ],
     5000
   );
 
@@ -285,10 +372,12 @@ export const DesignerCommandBar = ({
   });
 
   const allInputErrors = useSelector((state: RootState) => {
-    return (Object.entries(state.operations.inputParameters) ?? []).filter(([_id, nodeInputs]) =>
-      Object.values(nodeInputs.parameterGroups).some((parameterGroup) =>
-        parameterGroup.parameters.some((parameter) => (parameter?.validationErrors?.length ?? 0) > 0)
-      )
+    return (Object.entries(state.operations.inputParameters) ?? []).filter(
+      ([id, nodeInputs]) =>
+        !isNodeRemovedInCompare(state.compare, id) &&
+        Object.values(nodeInputs.parameterGroups).some((parameterGroup) =>
+          parameterGroup.parameters.some((parameter) => (parameter?.validationErrors?.length ?? 0) > 0)
+        )
     );
   });
   const allWorkflowParameterErrors = useWorkflowParameterValidationErrors();
@@ -311,7 +400,8 @@ export const DesignerCommandBar = ({
     haveSettingsErrors ||
     !designerIsDirty ||
     isMonitoringView ||
-    isWorkflowEmpty;
+    isWorkflowEmpty ||
+    ((isDesignerView || isCompareView) && !canPersistGraph);
 
   const isUndoDisabled = !useCanUndo();
   const isRedoDisabled = !useCanRedo();
@@ -342,6 +432,20 @@ export const DesignerCommandBar = ({
       >
         Code
       </Button>
+      {isDraftMode && prodWorkflow && showCompareView ? (
+        <Button
+          appearance={isCompareView ? 'primary' : 'subtle'}
+          className={mergeClasses(styles.viewButton, isCompareView ? styles.selectedButton : '')}
+          size="small"
+          onClick={() => {
+            showCompareView();
+            dispatch(collapsePanel());
+            dispatch(resetDesignerView());
+          }}
+        >
+          Compare
+        </Button>
+      ) : null}
       <Button
         appearance={isMonitoringView ? 'primary' : 'subtle'}
         className={mergeClasses(styles.viewButton, isMonitoringView ? styles.selectedButton : '')}
@@ -364,10 +468,10 @@ export const DesignerCommandBar = ({
         appearance="primary"
         disabled={saveIsDisabled}
         onClick={() => {
-          if (isDesignerView) {
+          if (isDesignerView || isCompareView) {
             saveWorkflowMutate(false);
           } else {
-            saveWorkflowFromCode(() => dispatch(resetDesignerDirtyState(undefined)));
+            saveWorkflowFromCodeMutate();
           }
         }}
         icon={publishLoading ? <Spinner size={'extra-tiny'} /> : undefined}
@@ -387,6 +491,7 @@ export const DesignerCommandBar = ({
         setNeedsSaved(false);
         try {
           await discard();
+          setAutosaveError(undefined);
         } catch (error) {
           setNeedsSaved(needsSaved || designerIsDirty);
           console.error('Error discarding workflow:', error);
@@ -396,7 +501,7 @@ export const DesignerCommandBar = ({
           setIsDiscarding(false);
         }
       }}
-      disabled={isDiscarding || isSaving || isMonitoringView || !designerIsDirty}
+      disabled={isDiscarding || isSaving || isMonitoringView || isCompareView || !designerIsDirty}
     />
   );
 
@@ -417,7 +522,7 @@ export const DesignerCommandBar = ({
       const style = { fontStyle: 'italic', fontSize: '12px' };
       const iconStyle = { fontSize: '16px' };
 
-      if (isSaving || needsSaved) {
+      if (isSaving || (needsSaved && autosaveError === undefined)) {
         return (
           <Badge appearance="ghost" color="informative" size="small" style={style} icon={<ArrowSyncFilled style={iconStyle} />}>
             {'Saving...'}
@@ -425,16 +530,20 @@ export const DesignerCommandBar = ({
         );
       }
 
+      if (autosaveError !== undefined) {
+        return (
+          <Tooltip content={autosaveError} relationship="label" withArrow>
+            <Badge appearance="ghost" color="danger" size="small" style={style} icon={<ErrorCircleFilled style={iconStyle} />}>
+              {'Error autosaving draft'}
+            </Badge>
+          </Tooltip>
+        );
+      }
+
       return lastSavedTime ? (
         <Tooltip content={`Draft autosaved at: ${lastSavedTime.toLocaleTimeString()}`} relationship="label" withArrow>
           <Badge appearance="ghost" color="informative" size="small" style={style} icon={<CheckmarkCircleRegular style={iconStyle} />}>
             {getRelativeTimeString(lastSavedTime)}
-          </Badge>
-        </Tooltip>
-      ) : autosaveError ? (
-        <Tooltip content={autosaveError} relationship="label" withArrow>
-          <Badge appearance="ghost" color="danger" size="small" style={style} icon={<ErrorCircleFilled style={iconStyle} />}>
-            {'Error autosaving draft'}
           </Badge>
         </Tooltip>
       ) : null;

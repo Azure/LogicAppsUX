@@ -165,8 +165,11 @@ describe('ui/settings/settingTokenField', () => {
 
     const { children } = render(SettingTokenField, props);
 
-    expect(children).toHaveLength(1);
-    const [tokenFieldContainer] = children as [any];
+    expect(children).toHaveLength(2);
+    const [hiddenLabel, tokenFieldContainer] = children as [any, any];
+    expect(hiddenLabel.type).toBe('span');
+    expect(hiddenLabel.props.id).toEqual(expect.stringContaining(props.label));
+    expect(hiddenLabel.props.children).toBe(props.label);
 
     const tokenField: any[] = React.Children.toArray(tokenFieldContainer.props.children);
     expect(tokenField[0].type).toBe(CustomTokenField);

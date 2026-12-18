@@ -3,6 +3,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { designerUiTokens } from '@microsoft/designer-ui-v2';
+import { tokens } from '@fluentui/react-components';
 
 const mockDispatch = vi.fn();
 let mockCanUndo = false;
@@ -182,6 +183,7 @@ vi.mock('../Designer.styles', () => ({
   useDesignerStyles: () => ({ vars: '', darkVars: '', lightVars: '', layerHost: '' }),
 }));
 vi.mock('../RunDisplay', () => ({ RunDisplay: () => null }));
+vi.mock('../CompareDisplay', () => ({ CompareDisplay: () => null }));
 vi.mock('../common/KindChangeDialog/KindChangeDialog', () => ({ KindChangeDialog: () => null }));
 
 import { Designer } from '../Designer';
@@ -376,7 +378,7 @@ describe('Designer', () => {
     expect(getHotkeyRegistration('ctrl+z')?.options.enabled).toBe(false);
     expect(getHotkeyRegistration('ctrl+y')?.options.enabled).toBe(false);
     expect(getHotkeyRegistration('delete')?.options.enabled).toBe(false);
-    expect(screen.getByTestId('background').getAttribute('data-bg-color')).toBe('#80808010');
+    expect(screen.getByTestId('background').getAttribute('data-bg-color')).toBe(tokens.colorNeutralBackground2);
     expect(screen.getByTestId('workflow-extraction-dialog')).toBeDefined();
   });
 
@@ -409,7 +411,7 @@ describe('Designer', () => {
     mockSharedNodeUi = false;
     render(<Designer />);
     const background = screen.getByTestId('background');
-    expect(background.getAttribute('data-bg-color')).toBeNull();
+    expect(background.getAttribute('data-bg-color')).toBe(tokens.colorNeutralBackground2);
     expect(background.getAttribute('data-color')).toBe('#80808080');
     expect(background.getAttribute('data-size')).toBe('2');
   });

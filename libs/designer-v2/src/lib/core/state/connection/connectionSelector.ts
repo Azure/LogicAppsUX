@@ -25,6 +25,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSelector } from 'react-redux';
 import type { ConnectionsStoreState, CopiedConnectionData } from './connectionSlice';
 import Constants from '../../../common/constants';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 
 export const useConnector = (connectorId?: string, enabled = true, useCachedData = false): UseQueryResult<Connector | undefined, unknown> =>
   useQuery(
@@ -99,9 +100,44 @@ export const useConnectorByNodeId = (nodeId: string): Connector | undefined => {
   return connectorFromService ?? connectorFromManifest;
 };
 
-export const useNodeConnectionId = (nodeId: string): string => {
-  const connectionsMapping = useConnectionMapping();
+const useEffectiveConnectionRefs = (nodeId: string): ConnectionReferences => {
   const connectionReferences = useConnectionRefs();
+  const isRemoved = useSelector((state: RootState) => isNodeRemovedInCompare(state.compare, nodeId));
+  const compareConnectionDiff = useSelector((state: RootState) => state.compare?.connectionReferences);
+  const rawBaselineRefs = useSelector((state: RootState) => state.compare?.baselineWorkflow?.connectionReferences);
+
+  return useMemo(() => {
+    if (!isRemoved) {
+      return connectionReferences;
+    }
+    if (compareConnectionDiff) {
+      const beforeRefs: ConnectionReferences = {};
+      for (const [key, entry] of Object.entries(compareConnectionDiff)) {
+        if (entry?.before) {
+          beforeRefs[key] = entry.before;
+        }
+      }
+      if (Object.keys(beforeRefs).length > 0) {
+        return beforeRefs;
+      }
+    }
+    return rawBaselineRefs ?? connectionReferences;
+  }, [compareConnectionDiff, connectionReferences, isRemoved, rawBaselineRefs]);
+};
+
+const selectEffectiveConnectionMapping = (state: RootState, nodeId: string): ConnectionMapping => {
+  const baselineMapping = state.compare?.baselineMetadata?.connectionsMapping;
+  return isNodeRemovedInCompare(state.compare, nodeId) && baselineMapping && getRecordEntry(baselineMapping, nodeId) !== undefined
+    ? baselineMapping
+    : state.connections.connectionsMapping;
+};
+
+const useEffectiveConnectionMapping = (nodeId: string): ConnectionMapping =>
+  useSelector((state: RootState) => selectEffectiveConnectionMapping(state, nodeId));
+
+export const useNodeConnectionId = (nodeId: string): string => {
+  const connectionsMapping = useEffectiveConnectionMapping(nodeId);
+  const connectionReferences = useEffectiveConnectionRefs(nodeId);
   return useMemo(() => {
     const reference = getConnectionReference({ connectionsMapping, connectionReferences }, nodeId);
     if (reference?.connection?.id.startsWith('__MOCK')) {
@@ -118,7 +154,7 @@ export const useConnectionMapping = (): ConnectionMapping => {
 };
 
 export const useNodeConnectionMapping = (nodeId: string): ConnectionMapping[string] | undefined =>
-  useSelector((state: RootState) => getRecordEntry(state.connections.connectionsMapping, nodeId));
+  useSelector((state: RootState) => getRecordEntry(selectEffectiveConnectionMapping(state, nodeId), nodeId));
 
 export const useConnectionRefs = (): ConnectionReferences => {
   return useSelector((state: RootState) => {
@@ -144,7 +180,12 @@ export const useShowIdentitySelectorQuery = (nodeId: string) => {
   const connectionId = useNodeConnectionId(nodeId);
   const { data: connection, isLoading } = useConnectionResource(connectionId);
   const operationInfo = useOperationInfo(nodeId);
-  const connectionReference = useSelector((state: RootState) => getConnectionReference(state.connections, nodeId));
+  const connectionsMapping = useEffectiveConnectionMapping(nodeId);
+  const connectionReferences = useEffectiveConnectionRefs(nodeId);
+  const connectionReference = useMemo(
+    () => getConnectionReference({ connectionsMapping, connectionReferences }, nodeId),
+    [connectionsMapping, connectionReferences, nodeId]
+  );
 
   return useMemo(() => {
     if (!connectionId || !connector?.id) {

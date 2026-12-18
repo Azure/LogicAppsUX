@@ -172,4 +172,49 @@ describe('CodeMirrorEditor', () => {
       expect(container.querySelectorAll('.cm-editor').length).toBeGreaterThanOrEqual(2);
     });
   });
+
+  describe('showMerge with mergeMode="unified"', () => {
+    it('renders a single unified diff editor with deleted and changed line markers', () => {
+      const { container } = render(
+        <CodeMirrorEditor
+          showMerge
+          mergeMode="unified"
+          readOnly
+          language="json"
+          originalValue={'{\n  "amount": 100\n}'}
+          value={'{\n  "amount": 250\n}'}
+        />
+      );
+
+      expect(container.querySelector('.cm-mergeView')).not.toBeInTheDocument();
+      expect(container.querySelectorAll('.cm-editor')).toHaveLength(1);
+      expect(container.querySelector('.cm-editor')).toHaveClass('cm-merge-b');
+      expect(container.querySelector('.cm-deletedChunk')).toBeInTheDocument();
+      expect(container.querySelector('.cm-changedLine')).toBeInTheDocument();
+      expect(container.querySelector('.cm-changeGutter')).toBeInTheDocument();
+      expect(container.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'false');
+
+      const textContent = container.textContent ?? '';
+      expect(textContent).toContain('"amount": 100');
+      expect(textContent).toContain('"amount": 250');
+    });
+
+    it('renders added-only and removed-only diffs cleanly and updates when switching nodes', () => {
+      const { container, rerender } = render(
+        <CodeMirrorEditor showMerge mergeMode="unified" readOnly language="json" originalValue="" value={'{\n  "added": true\n}'} />
+      );
+
+      expect(container.textContent).toContain('"added": true');
+      expect(container.querySelector('.cm-changedLine')).toBeInTheDocument();
+
+      // Switch to a removed-only node (empty draft, non-empty production)
+      rerender(
+        <CodeMirrorEditor showMerge mergeMode="unified" readOnly language="json" originalValue={'{\n  "removed": true\n}'} value="" />
+      );
+
+      expect(container.textContent).toContain('"removed": true');
+      expect(container.textContent).not.toContain('"added": true');
+      expect(container.querySelector('.cm-deletedChunk')).toBeInTheDocument();
+    });
+  });
 });

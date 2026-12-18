@@ -1,7 +1,8 @@
 import { useOperationVisuals } from '../../../core/state/operation/operationSelector';
 import { changePanelNode } from '../../../core/state/panel/panelSlice';
-import { useNodeDisplayName, useNodeIds } from '../../../core/state/workflow/workflowSelectors';
+import { selectEffectiveWorkflowGraph, useEffectiveNodeIds, useNodeDisplayName } from '../../../core/state/workflow/workflowSelectors';
 import { collapseGraphsToShowNode, setFocusNode } from '../../../core/state/workflow/workflowSlice';
+import type { RootState } from '../../../core/store';
 import type { InputOnChangeData, SearchBoxChangeEvent } from '@fluentui/react-components';
 import { Button, SearchBox } from '@fluentui/react-components';
 import { bundleIcon, Dismiss24Filled, Dismiss24Regular } from '@fluentui/react-icons';
@@ -12,7 +13,7 @@ import Fuse from 'fuse.js';
 import { useMemo, useState, useRef, useEffect } from 'react';
 import { useIntl } from 'react-intl';
 import { createTabster, getModalizer, setTabsterAttribute } from 'tabster';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useStore } from 'react-redux';
 import { useNodeSearchPanelStyles } from './nodeSearchPanelStyles';
 
 const CloseIcon = bundleIcon(Dismiss24Filled, Dismiss24Regular);
@@ -28,6 +29,7 @@ const fuseOptions: Fuse.IFuseOptions<{ id: string; text: string }> = {
 
 const NodeSearchCard = ({ node }: { node: string }) => {
   const dispatch = useDispatch();
+  const store = useStore<RootState>();
   const displayName = useNodeDisplayName(node);
   const { brandColor, iconUri } = useOperationVisuals(node);
   return (
@@ -36,7 +38,8 @@ const NodeSearchCard = ({ node }: { node: string }) => {
         operationActionData={{ id: node, title: displayName, isTrigger: false, brandColor, iconUri }}
         showImage={true}
         onClick={(_: string) => {
-          dispatch(collapseGraphsToShowNode(node));
+          const effectiveGraph = selectEffectiveWorkflowGraph(store.getState());
+          dispatch(collapseGraphsToShowNode({ nodeId: node, graph: effectiveGraph ?? undefined }));
           dispatch(changePanelNode(node));
           // Delay focus to allow graph expansion to complete.
           // 100ms provides enough time for React Flow to re-render expanded nodes
@@ -56,7 +59,7 @@ export type NodeSearchPanelProps = {
 } & CommonPanelProps;
 
 export const NodeSearchPanel = (props: NodeSearchPanelProps) => {
-  const allNodeNames = useNodeIds();
+  const allNodeNames = useEffectiveNodeIds();
   const styles = useNodeSearchPanelStyles();
   const [searchTerm, setSearchTerm] = useState<string | null>(null);
   const intl = useIntl();

@@ -7,9 +7,11 @@ import { useHandlePresentation } from './useHandlePresentation';
 export const EdgeDrawTargetHandle = ({
   contained = false,
   axis = 'vertical',
+  readOnly = false,
 }: {
   contained?: boolean;
   axis?: 'vertical' | 'horizontal';
+  readOnly?: boolean;
 }) => {
   const styles = useHandleStyles();
   const shared = useHandlePresentation();
@@ -20,9 +22,9 @@ export const EdgeDrawTargetHandle = ({
       className={mergeClasses(styles.nodeHandle, shared && contained ? styles.sharedPort : horizontal ? styles.left : styles.top)}
       type="target"
       position={horizontal ? Position.Left : Position.Top}
-      isConnectable={true}
+      isConnectable={!readOnly}
       isConnectableStart={false}
-      isConnectableEnd={true}
+      isConnectableEnd={!readOnly}
       data-port-contained={(shared && contained) || undefined}
       data-port-hit-surface={shared && !contained ? 'card' : undefined}
       style={shared && contained ? containedHandleStyle : undefined}

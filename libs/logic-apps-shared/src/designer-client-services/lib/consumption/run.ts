@@ -12,6 +12,7 @@ import {
   parseErrorMessage,
   isArmResourceId,
 } from '../../../utils/src';
+import { createHttpRequestError } from '../helpers';
 import { LoggerService } from '../logger';
 import { LogEntryLevel } from '../logging/logEntry';
 
@@ -104,13 +105,14 @@ export class ConsumptionRunService implements IRunService {
 
   /**
    * Gets run details.
-   * @param {string} runId - Run id.
+   * @param {string} runId - Run name or full run resource id.
    * @returns {Promise<Run>} Workflow runs.
    */
   async getRun(runId: string): Promise<Run> {
-    const { apiVersion, baseUrl, httpClient } = this.options;
+    const { apiVersion, baseUrl, httpClient, workflowId } = this.options;
 
-    const uri = `${baseUrl}${runId}?api-version=${apiVersion}&$expand=properties/actions,workflow/properties`;
+    const runResourceId = runId.includes('/') ? runId : `${workflowId}/runs/${runId}`;
+    const uri = `${baseUrl}${runResourceId}?api-version=${apiVersion}&$expand=properties/actions,workflow/properties`;
 
     try {
       const response = await httpClient.get<Run>({
@@ -118,7 +120,7 @@ export class ConsumptionRunService implements IRunService {
       });
       return response;
     } catch (e: any) {
-      throw new Error(e.message);
+      throw createHttpRequestError(e);
     }
   }
 

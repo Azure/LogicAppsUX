@@ -12,6 +12,25 @@ export function pathCombine(url: string, path: string): string {
   return `${trimUrl(url)}/${trimUrl(path)}`;
 }
 
+export type HttpRequestError = Error & { status?: number; code?: string };
+
+/**
+ * Wraps a failed HTTP request in an Error while preserving its HTTP status and error code,
+ * so callers can distinguish not-found responses from other failures.
+ */
+export function createHttpRequestError(e: any): HttpRequestError {
+  const error: HttpRequestError = new Error(e?.message ?? e?.error?.message);
+  const status = e?.status ?? e?.httpStatusCode ?? e?.response?.status;
+  const code = e?.error?.code ?? e?.response?.data?.error?.code ?? e?.code;
+  if (typeof status === 'number') {
+    error.status = status;
+  }
+  if (typeof code === 'string') {
+    error.code = code;
+  }
+  return error;
+}
+
 export function getClientRequestIdFromHeaders(headers: Headers | Record<string, string>): string {
   if (headers) {
     return headers instanceof Headers ? (headers.get('x-ms-client-request-id') as string) : (headers['x-ms-client-request-id'] as string);

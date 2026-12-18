@@ -1,8 +1,9 @@
 import constants from '../../common/constants';
-import { useOperationInfo, type AppDispatch } from '../../core';
+import { useOperationInfo, type AppDispatch, type RootState } from '../../core';
 import { initializeSubgraphFromManifest } from '../../core/actions/bjsworkflow/add';
 import { getOperationManifest } from '../../core/queries/operation';
-import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly, useNodeCompareStatus } from '../../core/state/compare';
+import { useMonitoringView, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { setNodeContextMenuData, setShowDeleteModalNodeId } from '../../core/state/designerView/designerViewSlice';
 import { useIconUri, useOperationErrorInfo, useParameterValidationErrors } from '../../core/state/operation/operationSelector';
@@ -58,7 +59,7 @@ import {
 } from '@microsoft/logic-apps-shared';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import type { NodeProps } from '@xyflow/react';
 import { DefaultHandle } from './components/handles/DefaultHandle';
 import { SubgraphCard } from './components/card/subgraphCard';
@@ -76,11 +77,11 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   const node = useActionMetadata(subgraphId);
 
   const intl = useIntl();
-  const readOnly = useReadOnly();
   const dispatch = useDispatch<AppDispatch>();
 
   const selected = useIsNodeSelectedInOperationPanel(subgraphId);
   const isPinned = useIsNodePinnedToOperationPanel(subgraphId);
+  const compareStatus = useNodeCompareStatus(subgraphId);
   const isLeaf = useIsLeafNode(id);
   const metadata = useNodeMetadata(subgraphId);
   const sharedOption = useSharedNodeUi();
@@ -94,9 +95,11 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   const sharedTool = shared && presentation.family === 'tool';
   const descendantErrorCount = useBranchValidationCount(shared && presentation.family === 'branch' ? subgraphId : undefined);
   const graphId = useMemo(() => metadata?.graphId ?? '', [metadata]);
+  const effectiveReadOnly = useIsNodeReadOnly(subgraphId, graphId);
   const graphNode = useWorkflowNode(graphId);
   const operationInfo = useOperationInfo(graphId);
   const nodesMetadata = useNodesMetadata();
+  const draftNodesMetadata = useSelector((state: RootState) => state.workflow.nodesMetadata);
   const idReplacements = useReplacedIds();
   const isMonitoringView = useMonitoringView();
   const normalizedType = node?.type.toLowerCase();
@@ -351,11 +354,11 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   }, []);
 
   const submitRenameCase = useCallback(() => {
-    if (readOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
+    if (effectiveReadOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
       return;
     }
     // Rename only the switch-case node identifier; the runtime match expression and branch children remain untouched.
-    const validation = isOperationNameValid(subgraphId, renameCaseDraft.trim(), false, nodesMetadata, idReplacements, intl);
+    const validation = isOperationNameValid(subgraphId, renameCaseDraft.trim(), false, draftNodesMetadata, idReplacements, intl);
     if (!validation.isValid) {
       setRenameCaseError(validation.message || intlText.renameCaseValidationError);
       return;
@@ -363,12 +366,12 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
     dispatch(replaceId({ originalId: subgraphId, newId: renameCaseDraft.trim() }));
     closeRenameCaseDialog();
   }, [
-    readOnly,
+    effectiveReadOnly,
     isMonitoringView,
     metadata?.subgraphType,
     subgraphId,
     renameCaseDraft,
-    nodesMetadata,
+    draftNodesMetadata,
     idReplacements,
     intl,
     intlText.renameCaseValidationError,
@@ -377,13 +380,13 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   ]);
 
   const renameCase = useCallback(() => {
-    if (readOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
+    if (effectiveReadOnly || isMonitoringView || metadata?.subgraphType !== SUBGRAPH_TYPES.SWITCH_CASE) {
       return;
     }
     setRenameCaseDraft(subgraphId);
     setRenameCaseError(undefined);
     setIsRenameCaseDialogOpen(true);
-  }, [readOnly, isMonitoringView, metadata?.subgraphType, subgraphId]);
+  }, [effectiveReadOnly, isMonitoringView, metadata?.subgraphType, subgraphId]);
 
   const onRenameCaseOpenChange = useCallback(
     (_event: DialogOpenChangeEvent, data: DialogOpenChangeData) => {
@@ -475,7 +478,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
           {metadata?.subgraphType ? (
             <>
               {shared && isAddCase ? (
-                readOnly ? null : (
+                effectiveReadOnly ? null : (
                   <div
                     // Keep the add-button center aligned with the shared 232x44 ELK slot used for add-case ports/anchors.
                     style={{
@@ -536,7 +539,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
                   }
                   onRenameClick={metadata.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE ? renameCase : undefined}
                   onMoreClick={
-                    metadata.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE && !readOnly && !isMonitoringView
+                    metadata.subgraphType === SUBGRAPH_TYPES.SWITCH_CASE && !effectiveReadOnly && !isMonitoringView
                       ? openContextMenuAtElement
                       : undefined
                   }
@@ -550,13 +553,14 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
                   title={title}
                   isSelected={selected}
                   isPinned={isPinned}
-                  readOnly={readOnly}
+                  readOnly={effectiveReadOnly}
                   onClick={subgraphClick}
                   onContextMenu={onContextMenu}
-                  onDeleteClick={deleteClick}
+                  onDeleteClick={effectiveReadOnly ? undefined : deleteClick}
                   collapsed={graphCollapsed}
                   handleCollapse={handleGraphCollapse}
                   errorMessages={errorMessages}
+                  compareStatus={compareStatus}
                   nodeIndex={nodeIndex}
                 />
               )}
@@ -578,7 +582,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
         </p>
       ) : null}
       {showEmptyGraphComponents ? (
-        readOnly ? (
+        effectiveReadOnly ? (
           <p className="no-actions-text">{intlText.noActions}</p>
         ) : (
           <div className={'edge-drop-zone-container'} style={shared && handleAxis === 'horizontal' ? horizontalTerminalStyle : undefined}>

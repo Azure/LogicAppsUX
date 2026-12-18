@@ -2,15 +2,24 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import renderer from 'react-test-renderer';
 import { WorkflowParametersPanel } from '../workflowParametersPanel';
 import { useReadOnly, useLegacyWorkflowParameters } from '../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useCompareLabels, useIsCompareEditable, useIsCompareView, useWorkflowParameterCompareMap } from '../../../../core/state/compare';
 import {
   useWorkflowParameters,
   useWorkflowParameterValidationErrors,
 } from '../../../../core/state/workflowparameters/workflowparametersselector';
 import { addParameter, updateParameter } from '../../../../core/state/workflowparameters/workflowparametersSlice';
 import { deleteWorkflowParameter } from '../../../../core/actions/bjsworkflow/delete';
+import { revertCompareWorkflowParameter } from '../../../../core/actions/bjsworkflow/compareRevert';
 import type { PanelLocation } from '@microsoft/designer-ui';
 
 // Mock selectors
+vi.mock('../../../../core/state/compare', () => ({
+  useCompareLabels: vi.fn(),
+  useIsCompareEditable: vi.fn(),
+  useIsCompareView: vi.fn(),
+  useWorkflowParameterCompareMap: vi.fn(),
+}));
+
 vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useReadOnly: vi.fn(),
   useLegacyWorkflowParameters: vi.fn(),
@@ -29,6 +38,10 @@ vi.mock('../../../../core/state/workflowparameters/workflowparametersSlice', () 
 
 vi.mock('../../../../core/actions/bjsworkflow/delete', () => ({
   deleteWorkflowParameter: vi.fn((id: string) => ({ type: 'deleteWorkflowParameter', payload: id })),
+}));
+
+vi.mock('../../../../core/actions/bjsworkflow/compareRevert', () => ({
+  revertCompareWorkflowParameter: vi.fn((payload: unknown) => ({ type: 'compare/revertWorkflowParameter', payload })),
 }));
 
 // Mock dispatch
@@ -60,6 +73,10 @@ describe('WorkflowParametersPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     capturedProps = {};
+    (useIsCompareView as Mock).mockReturnValue(false);
+    (useIsCompareEditable as Mock).mockReturnValue(false);
+    (useCompareLabels as Mock).mockReturnValue({ beforeLabel: 'Production', afterLabel: 'Draft' });
+    (useWorkflowParameterCompareMap as Mock).mockReturnValue({});
     (useReadOnly as Mock).mockReturnValue(false);
     (useLegacyWorkflowParameters as Mock).mockReturnValue(false);
     (useWorkflowParameters as Mock).mockReturnValue({});
@@ -147,5 +164,40 @@ describe('WorkflowParametersPanel', () => {
 
     expect(updateParameter).toHaveBeenCalledWith(updateEvent);
     expect(mockDispatch).toHaveBeenCalledWith({ type: 'workflowParameters/updateParameter', payload: updateEvent });
+  });
+
+  it('attaches compareDiff, allows editing with onRevertParameter, filters $connections, and orders changed parameters first in compare view', () => {
+    (useIsCompareView as Mock).mockReturnValue(true);
+    (useIsCompareEditable as Mock).mockReturnValue(true);
+    (useReadOnly as Mock).mockReturnValue(false);
+    (useWorkflowParameters as Mock).mockReturnValue({
+      $connections: { name: '$connections', type: 'Object', value: '{}' },
+      env: { name: 'env', type: 'String', value: 'prod' },
+      threshold: { name: 'threshold', type: 'Int', value: '250' },
+      discount: { name: 'discount', type: 'Float', value: '0.15' },
+    });
+    (useWorkflowParameterCompareMap as Mock).mockReturnValue({
+      env: { name: 'env', status: 'unchanged', before: { type: 'String', value: 'prod' }, after: { type: 'String', value: 'prod' } },
+      threshold: { name: 'threshold', status: 'modified', before: { type: 'Int', value: 100 }, after: { type: 'Int', value: 250 } },
+      discount: { name: 'discount', status: 'added', after: { type: 'Float', value: 0.15 } },
+    });
+
+    renderer.create(<WorkflowParametersPanel {...defaultProps} />);
+
+    expect(capturedProps.isReadOnly).toBe(false);
+    expect(capturedProps.compareLabels).toEqual({ beforeLabel: 'Production', afterLabel: 'Draft' });
+    expect(capturedProps.parameters.map((p: any) => p.id)).toEqual(['discount', 'threshold', 'env']);
+    expect(capturedProps.parameters[1].compareDiff).toEqual({
+      status: 'modified',
+      before: { type: 'Int', value: '100', defaultValue: undefined, description: undefined },
+    });
+    expect(typeof capturedProps.onRevertParameter).toBe('function');
+
+    capturedProps.onRevertParameter({ id: 'threshold', field: 'value' });
+    expect(revertCompareWorkflowParameter).toHaveBeenCalledWith({ parameterId: 'threshold', field: 'value' });
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'compare/revertWorkflowParameter',
+      payload: { parameterId: 'threshold', field: 'value' },
+    });
   });
 });

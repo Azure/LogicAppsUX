@@ -214,6 +214,47 @@ export const createFluentTheme = (isInverted: boolean): Extension[] => {
       '.cm-selectionMatch': {
         backgroundColor: isInverted ? 'rgba(173, 214, 255, 0.15)' : 'rgba(173, 214, 255, 0.4)',
       },
+      // Diff / merge view styling (high contrast in both light and dark themes)
+      '&.cm-merge-a .cm-changedLine': {
+        backgroundColor: isInverted ? 'rgba(248, 81, 73, 0.20)' : 'rgba(255, 129, 130, 0.24)',
+      },
+      '&.cm-merge-b .cm-changedLine, .cm-inlineChangedLine': {
+        backgroundColor: isInverted ? 'rgba(46, 160, 67, 0.22)' : 'rgba(46, 160, 67, 0.18)',
+      },
+      '&.cm-merge-a .cm-changedText': {
+        backgroundColor: isInverted ? 'rgba(248, 81, 73, 0.42)' : 'rgba(255, 129, 130, 0.46)',
+        backgroundImage: 'none',
+      },
+      '&.cm-merge-b .cm-changedText': {
+        backgroundColor: isInverted ? 'rgba(46, 160, 67, 0.44)' : 'rgba(46, 160, 67, 0.36)',
+        backgroundImage: 'none',
+      },
+      '.cm-deletedChunk': {
+        backgroundColor: isInverted ? 'rgba(248, 81, 73, 0.20)' : 'rgba(255, 129, 130, 0.24)',
+        paddingLeft: '4px',
+      },
+      '.cm-deletedChunk .cm-deletedLine': {
+        padding: '0 4px',
+        textDecoration: 'none',
+      },
+      '.cm-deletedChunk .cm-deletedText, .cm-deletedChunk del, &.cm-merge-b .cm-deletedText': {
+        backgroundColor: isInverted ? 'rgba(248, 81, 73, 0.42)' : 'rgba(255, 129, 130, 0.46)',
+        backgroundImage: 'none',
+        textDecoration: 'none',
+      },
+      '.cm-insertedLine': {
+        textDecoration: 'none',
+      },
+      '.cm-changeGutter': {
+        width: '4px',
+        paddingLeft: '1px',
+      },
+      '&.cm-merge-a .cm-changedLineGutter, .cm-deletedLineGutter': {
+        backgroundColor: isInverted ? '#f85149' : '#cf222e',
+      },
+      '&.cm-merge-b .cm-changedLineGutter': {
+        backgroundColor: isInverted ? '#3fb950' : '#1a7f37',
+      },
     },
     { dark: isInverted }
   );

@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { addProjectsToWorkspace } from '../../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
 import { createWorkspaceWebviewCommandHandler } from '../../shared/workspaceWebviewCommandHandler';
+import { isLogicAppProject } from '../../../utils/verifyIsProject';
 import { createProject } from '../createProject';
 
 vi.mock('../../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace', () => ({ addProjectsToWorkspace: vi.fn() }));
 vi.mock('../../shared/workspaceWebviewCommandHandler', () => ({ createWorkspaceWebviewCommandHandler: vi.fn() }));
 vi.mock('../../createWorkspace/createWorkspace', () => ({ createWorkspace: vi.fn(), projectCreationTitles: {} }));
+vi.mock('../../../utils/verifyIsProject', () => ({ isLogicAppProject: vi.fn() }));
 
 describe('createProject full workspace wizard', () => {
   const root = path.resolve('workspace');
@@ -17,6 +19,7 @@ describe('createProject full workspace wizard', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(isLogicAppProject).mockResolvedValue(false);
     Object.assign(vscode.workspace, { workspaceFile });
   });
 
@@ -60,6 +63,41 @@ describe('createProject full workspace wizard', () => {
     expect(wizard.panelCacheKey).not.toBe(defaultWizard.panelCacheKey);
     await wizard.createHandler(data);
     expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.anything(), data, clicked.fsPath, activeFile);
+  });
+
+  it('creates beside a clicked Logic App root and uses the effective container for panel identity', async () => {
+    const clicked = { ...vscode.Uri.file(path.join(root, 'original-app')), scheme: 'file' };
+    Object.assign(vscode.workspace, {
+      workspaceFolders: [{ uri: clicked, name: 'Original app', index: 0 }],
+    });
+    vi.mocked(isLogicAppProject).mockResolvedValueOnce(true);
+
+    await createProject({} as IActionContext, undefined, clicked);
+
+    const wizard = vi.mocked(createWorkspaceWebviewCommandHandler).mock.lastCall[0];
+    expect(isLogicAppProject).toHaveBeenCalledWith(clicked.fsPath);
+    expect(wizard.panelCacheKey).toBe(JSON.stringify(['Add new project', root]));
+    expect(wizard.extraInitializeData).toMatchObject({
+      workspaceRootFolder: root,
+      workspaceName: path.basename(root),
+    });
+    expect(addProjectsToWorkspace).not.toHaveBeenCalled();
+
+    await wizard.createHandler(data);
+    expect(addProjectsToWorkspace).toHaveBeenCalledWith(expect.anything(), data, root, workspaceFile);
+  });
+
+  it('does not redirect a clicked Logic App root without a local workspace file', async () => {
+    const untitledFile = { ...vscode.Uri.file(path.resolve('vscode-data', 'workspace.json')), scheme: 'untitled' };
+    const clicked = { ...vscode.Uri.file(path.join(root, 'original-app')), scheme: 'file' };
+    Object.assign(vscode.workspace, {
+      workspaceFile: untitledFile,
+      workspaceFolders: [{ uri: clicked, name: 'Original app', index: 0 }],
+    });
+    vi.mocked(isLogicAppProject).mockResolvedValueOnce(true);
+
+    await expect(createProject({} as IActionContext, undefined, clicked)).rejects.toThrow('requires a local .code-workspace file');
+    expect(createWorkspaceWebviewCommandHandler).not.toHaveBeenCalled();
   });
 
   it('does not fall back to another root when the clicked folder is no longer in the workspace', async () => {
