@@ -5,7 +5,8 @@ import { initializeDynamicDataInNodes } from './actions/bjsworkflow/operationdes
 import { initializeGraphState, invalidateGraphLoadGeneration } from './parsers/ParseReduxAction';
 import { useIsCompareEditable } from './state/compare/compareSelectors';
 import type { CompareLabels } from './state/compare/compareSlice';
-import { initCustomCode } from './state/customcode/customcodeSlice';
+import type { CustomCodeState } from './state/customcode/customcodeInterfaces';
+import { initCustomCode, restoreCustomCodeState } from './state/customcode/customcodeSlice';
 import {
   useAreDesignerOptionsInitialized,
   useAreServicesInitialized,
@@ -52,6 +53,8 @@ export interface BJSWorkflowProviderProps {
   /** Optional display labels for the baseline (`beforeLabel`, default "Production") and target (`afterLabel`, default "Draft") versions in compare view. */
   compareLabels?: CompareLabels;
   customCode?: Record<string, string>;
+  /** Consumes a staged custom-code snapshot before reloading the Draft graph after Monitoring. */
+  takeRestoredCustomCode?: (definition: Workflow['definition']) => CustomCodeState | undefined;
   runInstance?: LogicAppsV2.RunInstanceDefinition | null;
   children?: React.ReactNode;
   appSettings?: Record<string, any>;
@@ -160,6 +163,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
   children,
   runInstance,
   customCode,
+  takeRestoredCustomCode,
   appSettings,
   isMultiVariableEnabled,
   externallyAppliedWorkflow,
@@ -241,7 +245,11 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       dispatch(setWorkflowKind(parseWorkflowKind(workflow?.kind)));
       dispatch(setRunInstance(runInstance ?? null));
       dispatch(initRunInPanel(runInstance ?? null));
-      if (!shouldPreserveCustomCodeEdits) {
+      const restoredCustomCode = isMonitoringView ? undefined : takeRestoredCustomCode?.(workflow.definition);
+      if (restoredCustomCode) {
+        lastInitializedCustomCode.current = customCode;
+        dispatch(restoreCustomCodeState(restoredCustomCode));
+      } else if (!shouldPreserveCustomCodeEdits) {
         lastInitializedCustomCode.current = customCode;
         dispatch(initCustomCode(customCode));
       }
@@ -267,6 +275,7 @@ const DataProviderInner: React.FC<BJSWorkflowProviderProps> = ({
       isCompareActive,
       compareLabels,
       customCode,
+      takeRestoredCustomCode,
       isHostReadOnly,
       isMonitoringView,
       isUnsupportedMultipleTriggers,

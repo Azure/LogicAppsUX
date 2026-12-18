@@ -1234,8 +1234,34 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
         expect(connectionError).toEqual(errorInfo);
       }
       await expect(serializeWorkflow(store.getState())).rejects.toMatchObject({ code: SerializationErrorCode.INVALID_CONNECTIONS });
+
+      await store.dispatch(onUndoClick()).unwrap();
+      expect(store.getState().connections.connectionsMapping.Shared).toBe(draftConnection);
+      expect(store.getState().operations.errors.Shared?.[ErrorLevel.Connection]).toEqual(errorInfo);
+
+      await store.dispatch(onRedoClick()).unwrap();
+      expect(store.getState().connections.connectionsMapping.Shared).toBe('Baseline');
+      expect(store.getState().operations.errors.Shared?.[ErrorLevel.Connection]).toEqual(connectionError);
     }
   );
+
+  it('restores a deleted action connection diagnostic on Undo and removes it again on Redo', async () => {
+    initConnectionTestManifest('Compose');
+    const draft = makeWorkflow({ Added: { type: 'Compose', inputs: 'draft', runAfter: {} } });
+    const store = buildTestStore(draft, makeWorkflow({}));
+    const errorInfo = { level: ErrorLevel.Connection, message: 'Managed identity missing.' };
+    store.dispatch(updateErrorDetails({ id: 'Added', errorInfo }));
+
+    await store.dispatch(revertCompareNode({ nodeId: 'Added' })).unwrap();
+    await expect(serializeWorkflow(store.getState())).resolves.toBeDefined();
+
+    await store.dispatch(onUndoClick()).unwrap();
+    await expect(serializeWorkflow(store.getState())).rejects.toMatchObject({ code: SerializationErrorCode.INVALID_CONNECTIONS });
+
+    await store.dispatch(onRedoClick()).unwrap();
+    expect(store.getState().operations.errors.Added?.[ErrorLevel.Connection]).toBeUndefined();
+    await expect(serializeWorkflow(store.getState())).resolves.toBeDefined();
+  });
 
   it('clears stale settings.validationErrors for deleted and reverted nodes after revert', async () => {
     const prod = makeWorkflow({

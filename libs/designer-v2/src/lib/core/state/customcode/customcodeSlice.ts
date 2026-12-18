@@ -15,6 +15,7 @@ export const customCodeSlice = createSlice({
   name: 'customCode',
   initialState,
   reducers: {
+    restoreCustomCodeState: (_state, action: PayloadAction<CustomCodeState>) => action.payload,
     initCustomCode: (state, action: PayloadAction<Record<string, string> | undefined>) => {
       const customCodeData = action.payload;
       if (!customCodeData) {
@@ -131,7 +132,14 @@ export const customCodeSlice = createSlice({
   },
 });
 
-export const { initCustomCode, addOrUpdateCustomCode, restoreCustomCodeFiles, deleteCustomCode, renameCustomCodeFile, resetCustomCode } =
-  customCodeSlice.actions;
+export const {
+  initCustomCode,
+  addOrUpdateCustomCode,
+  restoreCustomCodeFiles,
+  restoreCustomCodeState,
+  deleteCustomCode,
+  renameCustomCodeFile,
+  resetCustomCode,
+} = customCodeSlice.actions;
 
 export default customCodeSlice.reducer;

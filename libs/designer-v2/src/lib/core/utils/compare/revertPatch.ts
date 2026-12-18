@@ -248,22 +248,23 @@ export const resolveAcyclicRunAfter = (
 };
 
 const rewireDependentsOnDelete = (actionsMap: Record<string, any>, deletedId: string): void => {
-  const deletedPreds = (actionsMap[deletedId]?.runAfter ?? {}) as Record<string, string[]>;
+  const deletedPreds = Object.keys(actionsMap[deletedId]?.runAfter ?? {});
   delete actionsMap[deletedId];
 
   for (const [sibId, sibOp] of Object.entries(actionsMap)) {
     if (!sibOp?.runAfter || !Object.prototype.hasOwnProperty.call(sibOp.runAfter, deletedId)) {
       continue;
     }
+    const successorStatuses = sibOp.runAfter[deletedId];
     delete sibOp.runAfter[deletedId];
-    for (const [predId, predStatuses] of Object.entries(deletedPreds)) {
+    for (const predId of deletedPreds) {
       if (
         predId !== sibId &&
         Object.prototype.hasOwnProperty.call(actionsMap, predId) &&
         !Object.prototype.hasOwnProperty.call(sibOp.runAfter, predId) &&
         !hasRunAfterPath(actionsMap, predId, sibId)
       ) {
-        sibOp.runAfter[predId] = clone(predStatuses);
+        sibOp.runAfter[predId] = clone(successorStatuses);
       }
     }
   }

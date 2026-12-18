@@ -2,6 +2,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
+import { createAction } from '@reduxjs/toolkit';
 import type { Workflow } from '../../common/models/workflow';
 
 const mockDispatch = vi.fn();
@@ -23,10 +24,6 @@ vi.mock('../parsers/ParseReduxAction', () => ({
   invalidateGraphLoadGeneration: vi.fn(),
 }));
 
-vi.mock('../state/customcode/customcodeSlice', () => ({
-  initCustomCode: vi.fn((payload: unknown) => ({ type: 'initCustomCode', payload })),
-}));
-
 vi.mock('../state/designerOptions/designerOptionsSelectors', () => ({
   useAreDesignerOptionsInitialized: () => true,
   useAreServicesInitialized: () => true,
@@ -46,10 +43,14 @@ vi.mock('../state/workflow/workflowSlice', () => ({
   initWorkflowSpec: vi.fn((payload: unknown) => ({ type: 'initWorkflowSpec', payload })),
 }));
 
-vi.mock('../state/global', () => ({
-  resetWorkflowState: vi.fn(() => ({ type: 'resetWorkflowState' })),
-  resetNodesLoadStatus: vi.fn(() => ({ type: 'resetNodesLoadStatus' })),
-}));
+vi.mock('../state/global', async () => {
+  const { createAction } = await import('@reduxjs/toolkit');
+  return {
+    resetWorkflowState: createAction('resetWorkflowState'),
+    resetNodesLoadStatus: vi.fn(() => ({ type: 'resetNodesLoadStatus' })),
+    setStateAfterUndoRedo: createAction('setStateAfterUndoRedo'),
+  };
+});
 
 vi.mock('../utils/workflow', () => ({
   parseWorkflowKind: vi.fn((kind: unknown) => kind),
@@ -107,6 +108,7 @@ import { ProviderWrappedContext } from '../ProviderWrappedContext';
 import { recomputeCompareDiff } from '../actions/bjsworkflow/compareRevert';
 import { initializeGraphState } from '../parsers/ParseReduxAction';
 import { setHasUnsupportedMultipleTriggers } from '../state/workflow/workflowSlice';
+import customCodeReducer, { addOrUpdateCustomCode, deleteCustomCode, restoreCustomCodeFiles } from '../state/customcode/customcodeSlice';
 
 describe('BJSWorkflowProvider', () => {
   beforeEach(() => {
@@ -243,7 +245,7 @@ describe('BJSWorkflowProvider', () => {
         'setWorkflowKind',
         'setRunInstance',
         'initRunInPanel',
-        'initCustomCode',
+        'customCode/initCustomCode',
       ])
     );
   });
@@ -332,7 +334,7 @@ describe('BJSWorkflowProvider', () => {
         </BJSWorkflowProvider>
       </ProviderWrappedContext.Provider>
     );
-    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('initCustomCode');
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('customCode/initCustomCode');
 
     // Entering Compare with the same customCode prop preserves unsaved Redux custom-code edits
     vi.clearAllMocks();
@@ -343,7 +345,7 @@ describe('BJSWorkflowProvider', () => {
         </BJSWorkflowProvider>
       </ProviderWrappedContext.Provider>
     );
-    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('initCustomCode');
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('customCode/initCustomCode');
 
     // Exiting Compare with the same customCode prop also preserves unsaved Redux custom-code edits
     vi.clearAllMocks();
@@ -354,7 +356,7 @@ describe('BJSWorkflowProvider', () => {
         </BJSWorkflowProvider>
       </ProviderWrappedContext.Provider>
     );
-    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('initCustomCode');
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('customCode/initCustomCode');
 
     // A non-compare reload (e.g. Discard) still dispatches initCustomCode to reset server state
     vi.clearAllMocks();
@@ -368,7 +370,64 @@ describe('BJSWorkflowProvider', () => {
         </BJSWorkflowProvider>
       </ProviderWrappedContext.Provider>
     );
-    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('initCustomCode');
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('customCode/initCustomCode');
+  });
+
+  it('restores staged script bytes and deletion flags before loading the Draft graph after Monitoring', () => {
+    mockUseRealCompareEffect = true;
+    const draft: Workflow = { definition: { triggers: { manual: {} }, actions: {} }, connectionReferences: {} };
+    const production: Workflow = { definition: { triggers: { manual: {} }, actions: { Other: { type: 'Compose' } } } };
+    const serverCode = { 'Edit.csx': 'pristine edit', 'Delete.csx': 'pristine deletion', 'Restore.csx': 'pristine restore' };
+    let customCode = customCodeReducer(undefined, createAction('initialState')());
+    let codeAtGraphLoad = customCode;
+    mockDispatch.mockImplementation((action) => {
+      customCode = customCodeReducer(customCode, action);
+      if (action.type === 'initializeGraphState') {
+        codeAtGraphLoad = customCode;
+      }
+    });
+    const takeRestoredCustomCode = vi.fn<() => typeof customCode | undefined>(() => undefined);
+    const provider = (workflow: Workflow, compareWorkflow?: Workflow, scripts = serverCode) => (
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider
+          workflow={workflow}
+          compareWorkflow={compareWorkflow}
+          customCode={scripts}
+          takeRestoredCustomCode={takeRestoredCustomCode}
+        >
+          <div />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+
+    try {
+      const { rerender } = render(provider(draft, production));
+      customCode = customCodeReducer(
+        customCode,
+        addOrUpdateCustomCode({ nodeId: 'Edit', fileName: 'Edit.csx', fileExtension: 'csx', fileData: '' })
+      );
+      customCode = customCodeReducer(customCode, deleteCustomCode({ nodeId: 'Delete', fileName: 'Delete.csx' }));
+      customCode = customCodeReducer(
+        customCode,
+        restoreCustomCodeFiles({ files: [{ nodeId: 'Restore', fileName: 'Restore.csx', fileData: 'restored' }] })
+      );
+      const stagedDraft = customCode;
+
+      mockIsMonitoringView = true;
+      const serverRefresh = { ...serverCode, 'Edit.csx': 'refetched' };
+      rerender(provider(production, undefined, serverRefresh));
+      expect(customCode.loadedFileData).toEqual(serverRefresh);
+
+      takeRestoredCustomCode.mockReturnValueOnce(stagedDraft);
+      mockIsMonitoringView = false;
+      rerender(provider(draft, production, serverRefresh));
+      expect(codeAtGraphLoad).toEqual(stagedDraft);
+
+      rerender(provider(draft, undefined, serverRefresh));
+      expect(customCode).toEqual(stagedDraft);
+    } finally {
+      mockDispatch.mockReset();
+    }
   });
 
   it('dispatches recomputeCompareDiff when editable compare state slices change', () => {

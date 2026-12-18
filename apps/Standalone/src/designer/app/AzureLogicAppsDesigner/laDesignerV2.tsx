@@ -434,8 +434,10 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   // RUN HISTORY
 
+  type DraftCustomCode = ReturnType<typeof DesignerStore.getState>['customCode'];
   const compareDraftSnapshotRef = useRef<{
     workflow: WorkflowJson;
+    customCode: DraftCustomCode;
     parameters?: ParametersData;
     notes?: NotesData;
     connectionReferencesOverride?: {
@@ -444,6 +446,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     };
   } | null>(null);
   const skipNextServerWorkflowSyncRef = useRef(false);
+  const restoredCustomCodeRef = useRef<{ definition: Workflow['definition']; customCode: DraftCustomCode } | undefined>(undefined);
+  const takeRestoredCustomCode = useCallback((definition: Workflow['definition']) => {
+    const snapshot = restoredCustomCodeRef.current;
+    restoredCustomCodeRef.current = undefined;
+    return snapshot && snapshot.definition === definition ? snapshot.customCode : undefined;
+  }, []);
 
   const toggleMonitoringView = useCallback(() => {
     dispatch(setMonitoringView(!isMonitoringView));
@@ -475,6 +483,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       const savedCompareDraft = compareDraftSnapshotRef.current;
       if (savedCompareDraft) {
         compareDraftSnapshotRef.current = null;
+        restoredCustomCodeRef.current = { definition: savedCompareDraft.workflow.definition, customCode: savedCompareDraft.customCode };
         skipNextServerWorkflowSyncRef.current = true;
         flushSync(() => {
           setWorkflow(savedCompareDraft.workflow);
@@ -924,6 +933,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (preserveSnapshotForMonitoring) {
         compareDraftSnapshotRef.current = {
           workflow: nextWorkflow,
+          customCode: designerState.customCode,
           parameters: nextParameters ?? currentParameters,
           notes: nextNotes ?? currentNotes,
           connectionReferencesOverride: nextConnectionReferencesOverride,
@@ -1258,7 +1268,8 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             isCompareView={isCompareView}
             workflowId={designerID}
             customCode={customCodeData}
-            runInstance={runInstanceData as any}
+            takeRestoredCustomCode={takeRestoredCustomCode}
+            runInstance={isMonitoringView ? (runInstanceData as any) : undefined}
             appSettings={settingsData?.properties}
             isMultiVariableEnabled={hostOptions.enableMultiVariable && !isMonitoringView}
           >

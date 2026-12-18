@@ -115,14 +115,16 @@ describe('revertPatch (pure JSON compare revert)', () => {
     const draft = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },
       Added_B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
-      C: { type: 'Compose', inputs: 'c', runAfter: { Added_B: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { Added_B: ['Failed', 'TimedOut'] } },
+      D: { type: 'Compose', inputs: 'd', runAfter: { A: ['Skipped'], Added_B: ['Failed'] } },
     });
 
     const result = patchWorkflowRevertNode(draft, baseline, 'Added_B');
     expect(result.changed).toBe(true);
     expect(result.deletedAddedNode).toBe(true);
     expect(result.workflow.definition.actions?.Added_B).toBeUndefined();
-    expect(result.workflow.definition.actions?.C.runAfter).toEqual({ A: ['Succeeded'] });
+    expect(result.workflow.definition.actions?.C.runAfter).toEqual({ A: ['Failed', 'TimedOut'] });
+    expect(result.workflow.definition.actions?.D.runAfter).toEqual({ A: ['Skipped'] });
     // Original draft input is not mutated
     expect(draft.definition.actions?.Added_B).toBeDefined();
   });

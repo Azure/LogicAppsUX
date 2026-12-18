@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { configureStore, createReducer } from '@reduxjs/toolkit';
-import { Provider } from 'react-redux';
+import { Provider, useSelector } from 'react-redux';
 import type { ComponentProps, PropsWithChildren } from 'react';
-import type { Workflow as DesignerWorkflow } from '@microsoft/logic-apps-designer-v2';
+import type { BJSWorkflowProvider, Workflow as DesignerWorkflow } from '@microsoft/logic-apps-designer-v2';
 import type { CoPilotChatbot } from '@microsoft/logic-apps-chatbot';
 import type { VFSObject } from '@microsoft/logic-apps-shared';
 import type { DesignerCommandBar } from '../DesignerCommandBarV2';
@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   copilot: undefined as CopilotProps | undefined,
   workflow: undefined as DesignerWorkflow | undefined,
   compareWorkflow: undefined as DesignerWorkflow | undefined,
+  restoredCustomCode: undefined as ReturnType<NonNullable<ComponentProps<typeof BJSWorkflowProvider>['takeRestoredCustomCode']>>,
   isCompareView: false,
   codeViewInitialWorkflow: undefined as { definition: any; kind?: string } | undefined,
   codeViewMounted: false,
@@ -96,12 +97,17 @@ vi.mock('@microsoft/logic-apps-designer-v2', async () => {
       workflow,
       compareWorkflow,
       isCompareView,
-    }: PropsWithChildren<{ workflow: DesignerWorkflow; compareWorkflow?: DesignerWorkflow; isCompareView?: boolean }>) => {
+      takeRestoredCustomCode,
+    }: ComponentProps<typeof BJSWorkflowProvider>) => {
+      const monitoring = useSelector((state: { workflowLoader: { isMonitoringView: boolean } }) => state.workflowLoader.isMonitoringView);
       useLayoutEffect(() => {
         mocks.workflow = structuredClone(workflow);
         mocks.compareWorkflow = compareWorkflow ? structuredClone(compareWorkflow) : undefined;
         mocks.isCompareView = Boolean(isCompareView);
-      }, [workflow, compareWorkflow, isCompareView]);
+        if (!monitoring && takeRestoredCustomCode) {
+          mocks.restoredCustomCode = takeRestoredCustomCode(workflow.definition) ?? mocks.restoredCustomCode;
+        }
+      }, [workflow, compareWorkflow, isCompareView, monitoring, takeRestoredCustomCode]);
       return <>{children}</>;
     },
     Designer: () => null,
@@ -325,6 +331,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       copilot: undefined,
       workflow: undefined,
       compareWorkflow: undefined,
+      restoredCustomCode: undefined,
       isCompareView: false,
       codeViewInitialWorkflow: undefined,
       codeViewMounted: false,
@@ -559,11 +566,18 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     });
     expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('unsaved-local-edit');
 
+    const stagedCustomCode = {
+      files: { 'Script.csx': { nodeId: 'Script', fileExtension: 'csx', isModified: true } },
+      fileData: { Script: '' },
+      loadedFileData: { 'Script.csx': 'pristine' },
+    };
+    mocks.designerStoreState.customCode = stagedCustomCode;
     // Compare -> Monitoring -> Compare must succeed and retain the captured draft
     await act(async () => {
-      mocks.commandBar?.showMonitoringView?.();
+      await mocks.commandBar?.showMonitoringView?.();
     });
     await waitFor(() => expect(mocks.commandBar?.isMonitoringView).toBe(true));
+    mocks.designerStoreState.customCode = { files: {}, fileData: {}, loadedFileData: {} };
 
     await act(async () => {
       await mocks.commandBar?.showCompareView?.();
@@ -571,6 +585,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     await waitFor(() => expect(mocks.isCompareView).toBe(true));
     expect(mocks.commandBar?.isMonitoringView).toBe(false);
     expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('unsaved-local-edit');
+    expect(mocks.restoredCustomCode).toEqual(stagedCustomCode);
   });
 
   it('validates Code -> Compare JSON and rejects invalid definitions or stale validation results', async () => {

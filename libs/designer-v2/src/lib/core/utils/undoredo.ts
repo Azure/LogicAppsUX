@@ -22,6 +22,16 @@ let previousSliceRefs: Partial<Record<UndoRedoSliceName, unknown>> = {};
 let previousCompressedSlices: CompressedSliceMap = {};
 let previousIncludesDefinition = false;
 
+const checkpointErrorLevels = [ErrorLevel.Critical, ErrorLevel.Connection] as const;
+type CheckpointErrors = Partial<Record<(typeof checkpointErrorLevels)[number], ErrorInfo>>;
+
+const checkpointError = ({ level, message, code, error }: ErrorInfo): ErrorInfo => ({
+  level,
+  message,
+  ...(code !== undefined ? { code } : {}),
+  ...(level === ErrorLevel.Connection && typeof error?.source === 'string' ? { error: { source: error.source } } : {}),
+});
+
 /**
  * Strips immutable and transient fields from a slice before serialization.
  * Stripped fields are restored from the live state on decompression.
@@ -44,15 +54,20 @@ const stripSliceForSnapshot = (sliceName: UndoRedoSliceName, sliceData: unknown)
 
     case 'operations': {
       const { loadStatus: _ls, errors, repetitionInfos: _rep, supportedChannels: _sc, ...rest } = sliceData as RootState['operations'];
-      // Critical metadata failures belong to the saved graph, not the current operation with the same ID.
-      // Keep the diagnostic message without serializing the underlying service error.
-      const criticalErrors = Object.fromEntries(
+      // These errors belong to the saved graph and connection bindings, not the live operation with the same ID.
+      const savedErrors = Object.fromEntries(
         Object.entries(errors).flatMap(([id, details]) => {
-          const critical = details[ErrorLevel.Critical];
-          return critical ? [[id, { level: critical.level, message: critical.message }]] : [];
+          const diagnostics: CheckpointErrors = {};
+          for (const level of checkpointErrorLevels) {
+            const error = details[level];
+            if (error) {
+              diagnostics[level] = checkpointError(error);
+            }
+          }
+          return Object.keys(diagnostics).length ? [[id, diagnostics]] : [];
         })
       );
-      return { ...rest, criticalErrors };
+      return { ...rest, savedErrors };
     }
 
     case 'customCode': {
@@ -96,17 +111,28 @@ const restoreStrippedFields = (sliceName: UndoRedoSliceName, snapshotSlice: unkn
 
     case 'operations': {
       const current = currentSlice as RootState['operations'];
-      const { criticalErrors, ...snapshot } = snapshotSlice as Partial<RootState['operations']> & {
-        criticalErrors?: Record<string, ErrorInfo>;
+      const { savedErrors, ...snapshot } = snapshotSlice as Partial<RootState['operations']> & {
+        savedErrors?: Record<string, CheckpointErrors>;
       };
       const errors = { ...current.errors };
-      if (criticalErrors) {
-        for (const id of new Set([...Object.keys(errors), ...Object.keys(criticalErrors)])) {
+      if (savedErrors) {
+        for (const id of new Set([...Object.keys(errors), ...Object.keys(savedErrors)])) {
           const currentDetails = getRecordEntry(errors, id);
-          const critical = getRecordEntry(criticalErrors, id);
-          if (critical || currentDetails?.[ErrorLevel.Critical]) {
-            const details = { ...currentDetails, [ErrorLevel.Critical]: critical } as RootState['operations']['errors'][string];
-            if (Object.values(details).some(Boolean)) {
+          const savedDetails = getRecordEntry(savedErrors, id);
+          if (savedDetails || checkpointErrorLevels.some((level) => currentDetails?.[level])) {
+            const details = {
+              [ErrorLevel.Critical]: savedDetails?.[ErrorLevel.Critical],
+              [ErrorLevel.Connection]: savedDetails?.[ErrorLevel.Connection],
+              [ErrorLevel.DynamicInputs]: currentDetails?.[ErrorLevel.DynamicInputs],
+              [ErrorLevel.DynamicOutputs]: currentDetails?.[ErrorLevel.DynamicOutputs],
+              [ErrorLevel.Default]: currentDetails?.[ErrorLevel.Default],
+            };
+            for (const level of Object.values(ErrorLevel)) {
+              if (!details[level]) {
+                delete details[level];
+              }
+            }
+            if (Object.keys(details).length) {
               errors[id] = details;
             } else {
               delete errors[id];
