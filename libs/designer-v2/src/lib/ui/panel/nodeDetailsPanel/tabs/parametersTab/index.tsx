@@ -149,6 +149,9 @@ import {
   getConnectionToAssign,
   getDeploymentIdParameter,
   agentModelTypeParameterKey,
+  buildDeploymentModelDependencies,
+  deploymentModelPropertyKeys,
+  getBaselineDeploymentModelDependencies,
   getFirstDeploymentInfo,
   isAgentConnectorAndAgentModel,
   isAgentConnectorAndAgentServiceModel,
@@ -411,9 +414,9 @@ const updateConnectionAndDeployment = async (
         }
 
         const deploymentModelPropertiesMap: Record<string, string | undefined> = {
-          'inputs.$.agentModelSettings.deploymentModelProperties.name': modelName,
-          'inputs.$.agentModelSettings.deploymentModelProperties.format': modelFormat,
-          'inputs.$.agentModelSettings.deploymentModelProperties.version': modelVersion,
+          [deploymentModelPropertyKeys.name]: modelName,
+          [deploymentModelPropertyKeys.format]: modelFormat,
+          [deploymentModelPropertyKeys.version]: modelVersion,
         };
 
         for (const [key, val] of Object.entries(deploymentModelPropertiesMap)) {
@@ -1099,26 +1102,6 @@ export const ParameterSection = ({
 
       const isAgentDeployment = isAgentConnectorAndDeploymentId(operationInfo.connectorId ?? '', parameter?.parameterName ?? '');
 
-      // Shared helper for building dependent parameter update entries
-      const buildDependentParam = (key: string, val?: string) => {
-        const targetParam = parameterGroup.parameters.find((param) => equals(key, param.parameterKey, true));
-        const resolvedValue = val ?? targetParam?.schema?.default;
-        if (!resolvedValue) {
-          return undefined;
-        }
-        return {
-          definition: targetParam?.schema,
-          dependencyType: 'AgentSchema' as const,
-          dependentParameters: { [id]: { isValid: true } },
-          parameter: {
-            key,
-            name: targetParam?.parameterName ?? '',
-            type: targetParam?.type ?? '',
-            value: [createLiteralValueSegment(resolvedValue)],
-          },
-        };
-      };
-
       if (isAgentDeployment) {
         const selectedModelId = value?.length ? value[0]?.value : undefined;
 
@@ -1141,29 +1124,16 @@ export const ParameterSection = ({
             }
           }
 
-          updatedDependencies.inputs ??= {};
-
-          const agentDeploymentKeys = [
-            {
-              key: 'inputs.$.agentModelSettings.deploymentModelProperties.name',
-              default: modelName,
-            },
-            {
-              key: 'inputs.$.agentModelSettings.deploymentModelProperties.format',
-              default: modelFormat,
-            },
-            {
-              key: 'inputs.$.agentModelSettings.deploymentModelProperties.version',
-              default: modelVersion,
-            },
-          ];
-
-          for (const { key, default: defaultValue } of agentDeploymentKeys) {
-            const dependency = buildDependentParam(key, defaultValue);
-            if (dependency) {
-              updatedDependencies.inputs[key] = dependency;
-            }
-          }
+          const modelProperties: Record<string, string | undefined> = {
+            [deploymentModelPropertyKeys.name]: modelName,
+            [deploymentModelPropertyKeys.format]: modelFormat,
+            [deploymentModelPropertyKeys.version]: modelVersion,
+          };
+          const modelDependencies = buildDeploymentModelDependencies(parameterGroup.parameters, id, (target) => {
+            const value = modelProperties[target.parameterKey] ?? target.schema?.default;
+            return value ? [createLiteralValueSegment(value)] : undefined;
+          });
+          updatedDependencies.inputs = { ...updatedDependencies.inputs, ...modelDependencies };
         }
       }
 
@@ -1573,12 +1543,7 @@ export const ParameterSection = ({
         return;
       }
       const beforeCodeFile = beforeParam?.value?.[0]?.value;
-      if (
-        beforeCodeFile &&
-        beforeCodeFile !== param.value?.[0]?.value &&
-        isCustomCodeParameter(param) &&
-        equals(param.parameterName, constants.DEFAULT_CUSTOM_CODE_INPUT, true)
-      ) {
+      if (beforeCodeFile && isCustomCodeParameter(param) && equals(param.parameterName, constants.DEFAULT_CUSTOM_CODE_INPUT, true)) {
         dispatch(revertCompareCodeFile({ nodeId }));
         return;
       }
@@ -1710,6 +1675,14 @@ export const ParameterSection = ({
         }
       }
 
+      const revertedDependencies = clone(dependencies);
+      if (beforeNodeInputs && isAgentConnectorAndDeploymentId(operationInfo.connectorId ?? '', param.parameterName)) {
+        revertedDependencies.inputs = {
+          ...revertedDependencies.inputs,
+          ...getBaselineDeploymentModelDependencies(group.parameters, param.id, beforeNodeInputs),
+        };
+      }
+
       dispatch(
         updateParameterAndDependencies({
           nodeId,
@@ -1720,7 +1693,7 @@ export const ParameterSection = ({
           operationInfo,
           connectionReference,
           nodeInputs,
-          dependencies: clone(dependencies),
+          dependencies: revertedDependencies,
           operationDefinition,
           skipStateSave: true,
         })
@@ -1729,6 +1702,7 @@ export const ParameterSection = ({
       dispatch(bumpCompareRevertVersion());
     },
     [
+      beforeNodeInputs,
       connectionReference,
       dependencies,
       dispatch,
@@ -1736,6 +1710,7 @@ export const ParameterSection = ({
       foundryProjectEndpoint,
       foundryVersions,
       group.id,
+      group.parameters,
       isAgentServiceConnection,
       isCompareEditable,
       isTrigger,

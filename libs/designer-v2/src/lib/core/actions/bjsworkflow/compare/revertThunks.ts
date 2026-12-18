@@ -6,12 +6,11 @@ import {
   isActiveGraphMetadataReady,
   runDeferredGraphHydration,
 } from '../../../parsers/ParseReduxAction';
-import { revalidateNodeSettings } from '../../../../ui/settings/validation/validation';
+import { reconcileGraphSettingsValidation } from '../../../../ui/settings/validation/validation';
 import { bumpCompareRevertVersion } from '../../../state/compare/compareSlice';
 import { restoreCustomCodeFiles } from '../../../state/customcode/customcodeSlice';
 import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
 import { changePanelNode, clearPanel } from '../../../state/panel/panelSlice';
-import { setValidationError } from '../../../state/setting/settingSlice';
 import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import type { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import { setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
@@ -119,7 +118,7 @@ const applyWorkflowRevertPatch = async ({
 
     const draftNodeId = getRecordEntry(latestState.workflow.idReplacements, nodeId) ?? nodeId;
     const patchResult = patchFn(currentDraftWorkflow, baselineWorkflow, draftNodeId);
-    if (!patchResult.changed) {
+    if (!patchResult.changed && !patchResult.restoreScriptContents) {
       if (patchResult.blockedByIdCollision) {
         LoggerService().log({
           level: LogEntryLevel.Warning,
@@ -160,7 +159,11 @@ const applyWorkflowRevertPatch = async ({
         : undefined;
     for (const [fileName, scriptNodeId] of patchedScriptFiles) {
       const liveScript = getRecordEntry(liveScripts, fileName);
-      if ((fileName !== restoredFileName && draftScriptFiles.has(fileName)) || (liveScript && !liveScript.isDeleted)) {
+      const restoresContents = fileName === patchResult.restoreScriptContents;
+      if (
+        !restoresContents &&
+        ((fileName !== restoredFileName && draftScriptFiles.has(fileName)) || (liveScript && !liveScript.isDeleted))
+      ) {
         continue;
       }
       const fileData = getRecordEntry(latestState.customCode.loadedFileData, fileName);
@@ -169,7 +172,12 @@ const applyWorkflowRevertPatch = async ({
         LoggerService().log({ level: LogEntryLevel.Warning, area: actionType, message: error.message, args: [scriptNodeId] });
         throw error;
       }
-      scriptsToRestore.push({ nodeId: scriptNodeId, fileName, fileData });
+      if (liveScript?.fileData !== fileData || liveScript.isDeleted) {
+        scriptsToRestore.push({ nodeId: scriptNodeId, fileName, fileData });
+      }
+    }
+    if (!patchResult.changed && scriptsToRestore.length === 0) {
+      return;
     }
 
     await txDispatch(storeStateToUndoRedoHistory({ type: actionType, includeDefinition: true }));
@@ -214,16 +222,7 @@ const applyWorkflowRevertPatch = async ({
       clearFoundryUpdates ? new Set([nodeId, draftNodeId, ...(patchResult.revertedDraftIds ?? [])]) : undefined
     );
 
-    const postHydrationState = getState() as RootState;
-    const liveOperationIds = new Set(Object.keys(postHydrationState.workflow.operations ?? {}));
-    for (const errorNodeId of Object.keys(postHydrationState.settings?.validationErrors ?? {})) {
-      if (!liveOperationIds.has(errorNodeId)) {
-        txDispatch(setValidationError({ nodeId: errorNodeId, errors: [] }));
-      }
-    }
-    for (const liveNodeId of liveOperationIds) {
-      revalidateNodeSettings(liveNodeId, getState as () => RootState, txDispatch);
-    }
+    reconcileGraphSettingsValidation(getState as () => RootState, txDispatch);
 
     txDispatch(setIsWorkflowDirty(true));
 

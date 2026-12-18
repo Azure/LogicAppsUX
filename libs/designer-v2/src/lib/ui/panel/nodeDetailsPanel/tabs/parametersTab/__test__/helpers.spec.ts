@@ -10,6 +10,8 @@ import {
   isAgentConnectorAndFoundryAgentName,
   isAgentConnectorAndAgentModel,
   agentModelTypeParameterKey,
+  deploymentModelPropertyKeys,
+  getBaselineDeploymentModelDependencies,
   extractSystemInstructionsFromMessages,
   getConnectionToAssign,
   categorizeConnections,
@@ -19,7 +21,7 @@ import {
 } from '../helpers';
 import { getCognitiveServiceAccountDeploymentsForConnection } from '../../../../connectionsPanel/createConnection/custom/useCognitiveService';
 import type { ParameterGroup } from '../../../../../../core/state/operation/operationMetadataSlice';
-import { ValueSegmentType, type ParameterInfo } from '@microsoft/designer-ui';
+import { createLiteralValueSegment, ValueSegmentType, type ParameterInfo } from '@microsoft/designer-ui';
 import type { Connection } from '@microsoft/logic-apps-shared';
 
 const mockGetDeployments = vi.mocked(getCognitiveServiceAccountDeploymentsForConnection);
@@ -44,6 +46,19 @@ function makeParameterGroups(groupId: string, parameters: Partial<ParameterInfo>
     },
   };
 }
+
+it('rebuilds the deployment model dependencies from the baseline without catalog defaults', () => {
+  const { name, format, version } = deploymentModelPropertyKeys;
+  const parameter = (parameterKey: string, value: string) => ({ parameterKey, value: [createLiteralValueSegment(value)] });
+  const live = makeParameterGroups('default', [parameter(name, 'draft-model'), parameter(format, 'OpenAI'), parameter(version, '2')]);
+  const baseline = makeParameterGroups('default', [parameter(name, 'baseline-model'), parameter(version, '1')]);
+
+  const dependencies = getBaselineDeploymentModelDependencies(live.default.parameters, 'deploymentId', { parameterGroups: baseline });
+  expect(dependencies[name].parameter?.value).toMatchObject([{ value: 'baseline-model' }]);
+  expect(dependencies[format].parameter?.value).toEqual([]);
+  expect(dependencies[version].parameter?.value).toMatchObject([{ value: '1' }]);
+  expect(dependencies[version].dependentParameters).toEqual({ deploymentId: { isValid: true } });
+});
 
 describe('isAgentConnectorAndAgentServiceModel', () => {
   const agentConnectorId = 'connectionProviders/agent';

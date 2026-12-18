@@ -115,7 +115,7 @@ const buildWorkflowState = (): WorkflowState =>
     flowErrors: {},
   }) as unknown as WorkflowState;
 
-const makeStore = () =>
+const makeStore = (workflow = buildWorkflowState()) =>
   configureStore({
     reducer: {
       workflow: workflowReducer,
@@ -126,7 +126,7 @@ const makeStore = () =>
       workflowParameters: workflowParametersReducer,
     },
     middleware: (getDefaultMiddleware) => getDefaultMiddleware({ serializableCheck: false }),
-    preloadedState: { workflow: buildWorkflowState() } as any,
+    preloadedState: { workflow } as any,
   });
 
 type TestStore = ReturnType<typeof makeStore>;
@@ -172,6 +172,21 @@ describe('updateNodeFromCodeView', () => {
     // B->C edge removed and a trigger->C edge created.
     const edgeIds = (workflow.graph?.edges ?? []).map((edge) => edge.id).sort();
     expect(edgeIds).toEqual(['A-B', 'manual-A', 'manual-C']);
+  });
+
+  test.each([{ comment: 'edited' }, undefined])('keeps edited action metadata (%j) through node hydration', async (metadata) => {
+    const workflow = buildWorkflowState();
+    workflow.nodesMetadata.C.actionMetadata = { comment: 'original', deletedKey: 'old' };
+    const testStore = makeStore(workflow);
+    testStore.dispatch(
+      initializeNodes({ nodes: [{ ...makeNodeData('C'), actionMetadata: workflow.nodesMetadata.C.actionMetadata }], clearExisting: false })
+    );
+
+    await testStore
+      .dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: { ...composeWithoutRunAfter, metadata } }))
+      .unwrap();
+
+    expect(testStore.getState().operations.actionMetadata.C).toEqual(metadata);
   });
 
   test('synchronizes exact literal, expression, and literal connection mappings using the real import helper', async () => {

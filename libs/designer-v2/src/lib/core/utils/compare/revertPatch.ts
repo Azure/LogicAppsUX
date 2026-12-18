@@ -41,6 +41,7 @@ export interface RevertPatchResult {
   changed: boolean;
   deletedAddedNode?: boolean;
   restoredNode?: boolean;
+  restoreScriptContents?: string;
   revertedDraftIds?: string[];
   blockedByIdCollision?: boolean;
 }
@@ -1078,8 +1079,11 @@ export const patchWorkflowRevertCodeFile = (
   const fileName = getOperationScriptFileName(baseline);
   const nextDraft = clone(draftWorkflow);
   const draft = findNodeLocationInDefinition(nextDraft.definition, draftNodeId)?.operation;
-  if (!fileName || !draft || !equals(draft.type, baseline.type) || getOperationScriptFileName(draft) === fileName) {
+  if (!fileName || !draft || !equals(draft.type, baseline.type)) {
     return { workflow: draftWorkflow, changed: false };
+  }
+  if (getOperationScriptFileName(draft) === fileName) {
+    return { workflow: draftWorkflow, changed: false, restoreScriptContents: fileName };
   }
   draft.inputs ??= {};
   draft.inputs[constants.DEFAULT_CUSTOM_CODE_INPUT] = fileName;

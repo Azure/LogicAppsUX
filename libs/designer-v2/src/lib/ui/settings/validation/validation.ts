@@ -250,3 +250,15 @@ export const revalidateNodeSettings = (nodeId: string, getState: () => RootState
     validateNodeSettings(nodeId, settings, section, getState(), dispatch);
   }
 };
+
+export const reconcileGraphSettingsValidation = (getState: () => RootState, dispatch: AppDispatch): void => {
+  const { workflow, settings } = getState();
+  for (const nodeId of Object.keys(settings?.validationErrors ?? {})) {
+    if (!getRecordEntry(workflow.operations, nodeId)) {
+      dispatch(setValidationError({ nodeId, errors: [] }));
+    }
+  }
+  for (const nodeId of Object.keys(workflow.operations)) {
+    revalidateNodeSettings(nodeId, getState, dispatch);
+  }
+};

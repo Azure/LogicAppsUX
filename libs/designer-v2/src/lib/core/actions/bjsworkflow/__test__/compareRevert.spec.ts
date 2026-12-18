@@ -13,7 +13,7 @@ import { revertCompareCodeFile } from '../compare/revertThunks';
 import type { Workflow } from '../../../../common/models/workflow';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { getReactQueryClient } from '../../../ReactQueryProvider';
-import { initializeGraphState } from '../../../parsers/ParseReduxAction';
+import { initializeGraphState, isActiveGraphMetadataReady } from '../../../parsers/ParseReduxAction';
 import {
   advanceGraphLoadGeneration,
   areLiveOperationsInitialized,
@@ -25,7 +25,12 @@ import connectionReducer, {
   initializeConnectionReferences,
   initializeConnectionsMappings,
 } from '../../../state/connection/connectionSlice';
-import customCodeReducer, { deleteCustomCode, initCustomCode, renameCustomCodeFile } from '../../../state/customcode/customcodeSlice';
+import customCodeReducer, {
+  addOrUpdateCustomCode,
+  deleteCustomCode,
+  initCustomCode,
+  renameCustomCodeFile,
+} from '../../../state/customcode/customcodeSlice';
 import designerOptionsReducer, { initDesignerOptions } from '../../../state/designerOptions/designerOptionsSlice';
 import modalReducer from '../../../state/modal/modalSlice';
 import { selectEffectiveNotes } from '../../../state/notes/notesSelectors';
@@ -35,10 +40,11 @@ import operationsReducer, {
   initializeNodes,
   initializeOperationInfo,
   updateErrorDetails,
+  updateNodeSettings,
 } from '../../../state/operation/operationMetadataSlice';
 import panelReducer, { changePanelNode } from '../../../state/panel/panelSlice';
 import settingsReducer, { setValidationError } from '../../../state/setting/settingSlice';
-import { ValidationErrorKeys, ValidationErrorType } from '../../../../ui/settings/validation/validation';
+import { revalidateNodeSettings, ValidationErrorKeys, ValidationErrorType } from '../../../../ui/settings/validation/validation';
 import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
 import tokensReducer from '../../../state/tokens/tokensSlice';
 import undoRedoReducer, { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
@@ -102,7 +108,7 @@ const initPowerShellManifest = () => {
   } as any);
 };
 
-const initConnectionTestManifest = (type: 'Compose' | 'ServiceProvider') => {
+const initConnectionTestManifest = (type: 'Compose' | 'ServiceProvider' | 'Http') => {
   getReactQueryClient().clear();
   InitOperationManifestService({
     isSupported: (operationType: string) => operationType === type,
@@ -447,6 +453,37 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(savedFiles()[renamedFile]?.isDeleted).toBe(deleted);
   });
 
+  it('hydrates and reverts same-filename script edits from the loaded file, not the staged write', async () => {
+    initPowerShellManifest();
+    const fileName = 'Run.ps1';
+    const editedCode = 'Write-Output "draft"';
+    const script = { type: 'PowershellCode', inputs: { CodeFile: fileName }, runAfter: {} };
+    const prod = makeWorkflow({ Run: script });
+    const draft = makeWorkflow({ Run: { ...script, description: 'Keep this draft edit' } });
+    const store = buildTestStore(draft, prod);
+    store.dispatch(initCustomCode({ [fileName]: '' }));
+    store.dispatch(addOrUpdateCustomCode({ nodeId: 'Run', fileName, fileExtension: '.ps1', fileData: editedCode }));
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => {
+      const inputs = store.getState().compare.beforeInputParameters.Run;
+      expect(isActiveGraphMetadataReady(store.getState())).toBe(true);
+      expect(getParameterFromName(inputs, 'CodeFile')?.editorViewModel?.customCodeData.fileData).toBe('');
+    });
+    const draftToSave = await serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+    expect(draftToSave.definition.actions.Run).toMatchObject({ inputs: { CodeFile: fileName } });
+
+    await store.dispatch(revertCompareCodeFile({ nodeId: 'Run' })).unwrap();
+
+    const file = () => getCustomCodeFilesWithData(store.getState().customCode)[fileName];
+    expect(store.getState().workflow.operations.Run).toMatchObject({ description: 'Keep this draft edit', inputs: { CodeFile: fileName } });
+    expect(file()).toMatchObject({ fileData: '', isModified: true, isDeleted: false });
+    expect(store.getState().undoRedo.past).toHaveLength(1);
+    await store.dispatch(onUndoClick());
+    expect(file().fileData).toBe(editedCode);
+    await store.dispatch(onRedoClick());
+    expect(file().fileData).toBe('');
+  });
+
   it('rejects a missing saved script without treating an empty saved file as missing', async () => {
     const prod = makeWorkflow({ Run: { type: 'CSharpScriptCode', inputs: { CodeFile: 'Run.csx' }, runAfter: {} } });
     const store = buildTestStore(makeWorkflow({}), prod);
@@ -560,6 +597,34 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     await store.dispatch(revertCompareNote({ noteId: 'n_rem' }));
     expect(store.getState().notes.notes.n_rem.content).toBe('Removed');
     expect(store.getState().compare.notes.n_rem.status).toBe('unchanged');
+  });
+
+  it('moves timeout validation to the live ID on a compare rename and permits saving once fixed', async () => {
+    initConnectionTestManifest('Http');
+    const action = { type: 'Http', inputs: {}, runAfter: {} };
+    const prod = makeWorkflow({ Shared: action });
+    const draft = makeWorkflow({ Shared: { ...action, runtimeConfiguration: { requestOptions: { timeout: 'invalid' } } } });
+    const store = buildTestStore(draft, prod);
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => expect(isGraphLoadGenerationReady()).toBe(true));
+    const revalidate = (nodeId: string) => revalidateNodeSettings(nodeId, store.getState, store.dispatch);
+    revalidate('Shared');
+    expect(store.getState().settings.validationErrors.Shared).toContainEqual(
+      expect.objectContaining({ key: ValidationErrorKeys.TIMEOUT_VALUE_INVALID })
+    );
+
+    store.dispatch(replaceId({ originalId: 'Shared', newId: 'Renamed' }));
+    await store.dispatch(recomputeCompareDiff()).unwrap();
+
+    expect(store.getState().settings.validationErrors.Shared).toBeUndefined();
+    expect(store.getState().settings.validationErrors.Renamed).toContainEqual(
+      expect.objectContaining({ key: ValidationErrorKeys.TIMEOUT_VALUE_INVALID })
+    );
+    await expect(serializeWorkflow(store.getState())).rejects.toMatchObject({ code: SerializationErrorCode.INVALID_SETTINS });
+    store.dispatch(updateNodeSettings({ id: 'Renamed', settings: { requestOptions: { isSupported: true, value: { timeout: 'PT1M' } } } }));
+    revalidate('Renamed');
+    const serialized = await serializeWorkflow(store.getState());
+    expect(serialized.definition.actions.Renamed).toMatchObject({ runtimeConfiguration: { requestOptions: { timeout: 'PT1M' } } });
   });
 
   it('flushes colliding action renames cleanly in recomputeCompareDiff', async () => {

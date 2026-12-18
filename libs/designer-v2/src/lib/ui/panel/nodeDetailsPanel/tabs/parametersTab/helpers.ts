@@ -3,10 +3,11 @@ import type { Connection, ParameterInfo } from '@microsoft/logic-apps-shared';
 import { equals, foundryServiceConnectionRegex } from '@microsoft/logic-apps-shared';
 import { AgentUtils } from '../../../../../common/utilities/Utils';
 import type { PendingFoundryUpdate } from '../../../../../core/actions/bjsworkflow/foundryUpdates';
-import type { ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
+import type { NodeDependencies, NodeInputs, ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
 import { getCognitiveServiceAccountDeploymentsForConnection } from '../../../connectionsPanel/createConnection/custom/useCognitiveService';
 import type { RootState } from '../../../../../core';
 import { ParameterGroupKeys } from '../../../../../core/utils/parameters/helper';
+import { cloneCompareValue } from '../../../../../core/utils/compare';
 
 interface CategorizedConnections {
   azureOpenAI: Connection[];
@@ -14,6 +15,44 @@ interface CategorizedConnections {
 }
 
 export const agentModelTypeParameterKey = 'inputs.$.agentModelType';
+
+export const deploymentModelPropertyKeys = {
+  name: 'inputs.$.agentModelSettings.deploymentModelProperties.name',
+  format: 'inputs.$.agentModelSettings.deploymentModelProperties.format',
+  version: 'inputs.$.agentModelSettings.deploymentModelProperties.version',
+};
+
+export const buildDeploymentModelDependencies = (
+  parameters: ParameterInfo[],
+  deploymentParameterId: string,
+  getValue: (target: ParameterInfo) => ValueSegment[] | undefined
+): NodeDependencies['inputs'] => {
+  const dependencies: NodeDependencies['inputs'] = {};
+  for (const key of Object.values(deploymentModelPropertyKeys)) {
+    const target = parameters.find((parameter) => parameter.parameterKey === key);
+    const value = target && getValue(target);
+    if (target && value !== undefined) {
+      dependencies[key] = {
+        definition: target.schema,
+        dependencyType: 'AgentSchema',
+        dependentParameters: { [deploymentParameterId]: { isValid: true } },
+        parameter: { key, name: target.parameterName, type: target.type, value },
+      };
+    }
+  }
+  return dependencies;
+};
+
+export const getBaselineDeploymentModelDependencies = (
+  parameters: ParameterInfo[],
+  deploymentParameterId: string,
+  beforeInputs: NodeInputs
+): NodeDependencies['inputs'] => {
+  const baselineParameters = Object.values(beforeInputs.parameterGroups).flatMap((group) => group.parameters);
+  return buildDeploymentModelDependencies(parameters, deploymentParameterId, (parameter) =>
+    cloneCompareValue(baselineParameters.find((baseline) => baseline.parameterKey === parameter.parameterKey)?.value ?? [])
+  );
+};
 
 export const isAgentConnectorAndDeploymentId = (id: string, key: string): boolean => {
   return AgentUtils.isConnector(id) && AgentUtils.isDeploymentOrModelIdParameter(key);

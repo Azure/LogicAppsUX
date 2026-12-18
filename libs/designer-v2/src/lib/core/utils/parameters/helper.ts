@@ -112,6 +112,7 @@ import {
   ValidationException,
   parseErrorMessage,
   getRecordEntry,
+  splitFileName,
   replaceWhiteSpaceWithUnderscore,
   isRecordNotEmpty,
   isBodySegment,
@@ -3119,6 +3120,14 @@ export const getCustomCodeFilesWithData = (state: CustomCodeState): CustomCodeFi
   });
   return customCodeFilesWithData;
 };
+
+export const getLoadedCustomCodeFilesWithData = (state: CustomCodeState): CustomCodeFileNameMapping =>
+  Object.fromEntries(
+    Object.entries(state.loadedFileData).map(([fileName, fileData]) => {
+      const [nodeId, fileExtension] = splitFileName(fileName);
+      return [fileName, { nodeId, fileExtension, fileData, isModified: false, isDeleted: false }];
+    })
+  );
 
 export function getInputsValueFromDefinitionForManifest(
   inputsLocation: string[],

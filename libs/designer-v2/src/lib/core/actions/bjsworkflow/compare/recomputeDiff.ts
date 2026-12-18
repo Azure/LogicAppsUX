@@ -1,4 +1,5 @@
 import type { Workflow } from '../../../../common/models/workflow';
+import { reconcileGraphSettingsValidation } from '../../../../ui/settings/validation/validation';
 import type { DeserializedWorkflow } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import {
@@ -17,7 +18,7 @@ import type { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import { setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
 import type { AppDispatch, RootState } from '../../../store';
 import { collectDefinitionNodeIds, diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
-import { getCustomCodeFilesWithData } from '../../../utils/parameters/helper';
+import { getLoadedCustomCodeFilesWithData } from '../../../utils/parameters/helper';
 import { withHistoryTransaction } from '../../../utils/middleware';
 import { reconcilePendingFoundryUpdates } from '../foundryUpdates';
 import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
@@ -179,6 +180,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
       if (isStale(getState() as RootState, expectedReloadGen)) {
         return;
       }
+      reconcileGraphSettingsValidation(getState as () => RootState, txDispatch);
       if (nextSelectedNodeId) {
         txDispatch(changePanelNode(nextSelectedNodeId));
       }
@@ -243,7 +245,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
 
   if (missingBaselineNodeIds.size > 0) {
     try {
-      const customCodeWithData = getCustomCodeFilesWithData(postSerializeState.customCode);
+      const customCodeWithData = getLoadedCustomCodeFilesWithData(postSerializeState.customCode);
       const baselineRefs = {
         ...postSerializeState.connections.connectionReferences,
         ...prodConnectionReferences,

@@ -27,7 +27,7 @@ import type { RootState } from '../store';
 import { cloneCompareValue, diffNonWorkflowData, mergeDeserializedWorkflows } from '../utils/compare';
 import { getConnectionReference } from '../utils/connectors/connections';
 import { buildConnectionReferencesFromConnectionsParameter } from '../utils/connectors/connectionsParameter';
-import { getCustomCodeFilesWithData } from '../utils/parameters/helper';
+import { getCustomCodeFilesWithData, getLoadedCustomCodeFilesWithData } from '../utils/parameters/helper';
 import { parseWorkflowKind } from '../utils/workflow';
 import {
   advanceGraphLoadGeneration,
@@ -398,7 +398,7 @@ export const initializeGraphState = createAsyncThunk<
               baselineCompareNodeIds,
               baselineConnectionReferences,
               compareWorkflow?.parameters ?? parameters ?? {},
-              customCodeWithData,
+              getLoadedCustomCodeFilesWithData(hydrationGetState().customCode),
               effectiveCompareKind,
               dynamicBaselineNodeIds
             );

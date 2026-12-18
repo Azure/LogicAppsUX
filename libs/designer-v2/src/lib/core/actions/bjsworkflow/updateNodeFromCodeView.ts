@@ -144,7 +144,6 @@ export const updateNodeFromCodeView = createAsyncThunk(
               operationMetadata,
               staticResult,
               supportedChannels,
-              actionMetadata: getRecordEntry(nodesMetadata, id)?.actionMetadata,
               repetitionInfo: getRecordEntry(repetitionInfos, id),
             };
           }),
