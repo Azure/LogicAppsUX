@@ -636,22 +636,21 @@ describe('revertPatch (pure JSON compare revert)', () => {
     const baseline = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },
       B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
-      C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Failed'] } },
     });
-    // In draft, B was removed, and user edited C to run after A on Failed plus an extra dependency X.
+    // The Draft changed the generated A/Failed bypass to A/Succeeded and added a dependency on X.
     const draft = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },
       X: { type: 'Compose', inputs: 'x', runAfter: {} },
-      C: { type: 'Compose', inputs: 'c', runAfter: { A: ['Failed'], X: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { A: ['Succeeded'], X: ['Succeeded'] } },
     });
 
     const result = patchWorkflowRevertNode(draft, baseline, 'B');
     expect(result.changed).toBe(true);
-    // Custom A:['Failed'] status did not match B's inherited A:['Succeeded'], so both A:['Failed'] and X:['Succeeded'] are preserved alongside restored B:['Succeeded']
     expect(result.workflow.definition.actions?.C.runAfter).toEqual({
-      A: ['Failed'],
+      A: ['Succeeded'],
       X: ['Succeeded'],
-      B: ['Succeeded'],
+      B: ['Failed'],
     });
   });
 

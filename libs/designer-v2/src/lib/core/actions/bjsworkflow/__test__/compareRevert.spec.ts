@@ -72,6 +72,7 @@ import {
   revertCompareRunAfter,
   revertCompareWorkflowParameter,
 } from '../compareRevert';
+import { deleteOperation } from '../delete';
 import { clearPendingFoundryUpdate, getPendingFoundryUpdate, setPendingFoundryUpdate } from '../foundryUpdates';
 import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
 import { serializeWorkflow } from '../serializer';
@@ -338,6 +339,53 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     store.dispatch(deleteNote('new_note'));
     await store.dispatch(recomputeCompareDiff());
     expect(store.getState().compare.notes.new_note).toBeUndefined();
+  });
+
+  it('reinstates only the baseline successor edge after deleting and reverting a mixed-status action', async () => {
+    initConnectionTestManifest('Compose');
+    const workflow = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Failed'] } },
+      Explicit: { type: 'Compose', inputs: 'd', runAfter: { A: ['Failed'], B: ['Failed'] } },
+    });
+    const store = buildTestStore(workflow, workflow);
+    const serialize = () => serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+
+    await store.dispatch(deleteOperation({ nodeId: 'B', isTrigger: false })).unwrap();
+    await store.dispatch(recomputeCompareDiff()).unwrap();
+
+    expect(store.getState().compare.nodes.B.status).toBe('removed');
+    expect((await serialize()).definition.actions?.C.runAfter).toEqual({ A: ['Failed'] });
+
+    await store.dispatch(revertCompareNode({ nodeId: 'B' })).unwrap();
+
+    const actions = (await serialize()).definition.actions;
+    expect(actions?.B.runAfter).toEqual({ A: ['Succeeded'] });
+    expect(actions?.C.runAfter).toEqual({ B: ['Failed'] });
+    expect(actions?.Explicit.runAfter).toEqual({ A: ['Failed'], B: ['Failed'] });
+  });
+
+  it('removes inherited upstream edges when reverting a deleted join', async () => {
+    initConnectionTestManifest('Compose');
+    const workflow = makeWorkflow({
+      A: { type: 'Compose', inputs: 'a', runAfter: {} },
+      X: { type: 'Compose', inputs: 'x', runAfter: {} },
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'], X: ['TimedOut'] } },
+      C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Failed'] } },
+    });
+    const store = buildTestStore(workflow, workflow);
+    const serialize = () => serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+
+    await store.dispatch(deleteOperation({ nodeId: 'B', isTrigger: false })).unwrap();
+    await store.dispatch(recomputeCompareDiff()).unwrap();
+
+    expect(store.getState().compare.nodes.B.status).toBe('removed');
+    expect((await serialize()).definition.actions?.C.runAfter).toEqual({ A: ['Succeeded'], X: ['TimedOut'] });
+
+    await store.dispatch(revertCompareNode({ nodeId: 'B' })).unwrap();
+
+    expect((await serialize()).definition.actions?.C.runAfter).toEqual({ B: ['Failed'] });
   });
 
   it('reverts added, modified, and removed actions via pure JSON patch + initializeGraphState and round-trips with Undo/Redo', async () => {
