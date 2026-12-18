@@ -61,6 +61,10 @@ jobs:
           pnpm exec eslint libs/designer-ui-v2/src
       - run: pnpm turbo run build --cache-dir=.turbo
       - run: pnpm turbo run test:lib --cache-dir=.turbo
+      - name: Set up .NET SDK for Data Mapper
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
       - run: pnpm turbo run build:extension --cache-dir=.turbo
       - run: pnpm turbo run test:extension-unit --cache-dir=.turbo
       - run: pnpm turbo run test:iframe-app --cache-dir=.turbo

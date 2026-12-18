@@ -193,17 +193,28 @@ The default test command runs all extension unit tests and the original data-map
 
 For the full v2 test inventory, inherited skipped tests and integration limitations, see [LML test parity](docs/lml-integration-plan.md#test-parity). These commands do not run native-worker or browser E2E tests.
 
+Run the native transform tests on Windows from `libs/data-mapper-v3`:
+
+```powershell
+pnpm run publish:framework-transform
+dotnet test tools\compiler-worker\BizTalk.DataMapper.Core.Tests\BizTalk.DataMapper.Core.Tests.csproj
+```
+
 ## Building from Source
 
 For browser UI scenarios, known regressions, coverage measurement, and native-host
 testing limitations, see the [Playwright coverage guide](test/e2etests/README.md).
 
+Building the embedded mapper requires a stable .NET 10 SDK (10.0.100 or later
+within .NET 10). The compiler worker targets `net10.0` and ships self-contained
+for Windows x64. The legacy `FrameworkTransform` helper still targets `net472`
+to support Test Map transforms containing `msxsl:script`. The LML design-time
+Functions host has separate .NET 8 requirements.
+
+From the repository root, after installing workspace dependencies:
+
 ```bash
-cd src/BizTalk.DataMapper.VsCode
-npm install
-npm run compile
-npm run compile:webview
-npm run publish:worker
+pnpm --dir libs/data-mapper-v3 run build:embedded
 ```
 
 For breakpoint setup across the extension host, React webview, TypeScript
