@@ -28,6 +28,8 @@ export const selectEffectiveNotes = createSelector(
 
 export const useNotes = () => useSelector(selectEffectiveNotes);
 
+export const useDraftNotes = () => useSelector((state: RootState) => getNotesState(state).notes);
+
 export const useNote = (id: string) => useSelector(useMemo(() => createSelector(selectEffectiveNotes, (notes) => notes[id]), [id]));
 
 export const useIsNotesDirty = () => useSelector(createSelector(getNotesState, (state: NotesState) => state.isDirty));
