@@ -184,7 +184,7 @@ describe('installLogicAppsLanguageServerAssets', () => {
     expect(mocks.startAllLogicAppsLanguageClients).not.toHaveBeenCalled();
   });
 
-  it('does not replace or restart clients when stopping fails', async () => {
+  it('does not replace and attempts to restart clients when stopping fails', async () => {
     mocks.stopAllLogicAppsLanguageClients.mockRejectedValue(new Error('stop failed'));
 
     await expect(installLogicAppsLanguageServerAssets()).rejects.toThrow('Error stopping language clients before update');
@@ -202,6 +202,16 @@ describe('installLogicAppsLanguageServerAssets', () => {
     );
 
     expect(mocks.extractAllTo).not.toHaveBeenCalled();
+    expect(mocks.appendLog).toHaveBeenCalledWith(expect.stringContaining('restart failed'));
+  });
+
+  it('logs restart failures after successful replacement', async () => {
+    mocks.startAllLogicAppsLanguageClients.mockRejectedValue(new Error('restart failed'));
+
+    await expect(installLogicAppsLanguageServerAssets()).resolves.toBeUndefined();
+
+    expect(mocks.extractAllTo).toHaveBeenCalledOnce();
+    expect(mocks.startAllLogicAppsLanguageClients).toHaveBeenCalledOnce();
     expect(mocks.appendLog).toHaveBeenCalledWith(expect.stringContaining('restart failed'));
   });
 
@@ -226,7 +236,19 @@ describe('installLogicAppsLanguageServerAssets', () => {
 
     await expect(installLogicAppsLanguageServerAssets()).rejects.toThrow('Error extracting LSP server: Error: zip failed');
     expect(mocks.stopAllLogicAppsLanguageClients).toHaveBeenCalledOnce();
-    expect(mocks.startAllLogicAppsLanguageClients).not.toHaveBeenCalled();
+    expect(mocks.startAllLogicAppsLanguageClients).toHaveBeenCalledOnce();
+  });
+
+  it('preserves extraction failures when restoring clients also fails', async () => {
+    mocks.extractAllTo.mockImplementation(() => {
+      throw new Error('zip failed');
+    });
+    mocks.startAllLogicAppsLanguageClients.mockRejectedValue(new Error('restart failed'));
+
+    await expect(installLogicAppsLanguageServerAssets()).rejects.toThrow('Error extracting LSP server: Error: zip failed');
+
+    expect(mocks.startAllLogicAppsLanguageClients).toHaveBeenCalledOnce();
+    expect(mocks.appendLog).toHaveBeenCalledWith(expect.stringContaining('restart failed'));
   });
 
   it('reports actionable guidance for locked server files', () => {

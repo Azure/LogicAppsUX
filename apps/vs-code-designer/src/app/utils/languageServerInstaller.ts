@@ -28,13 +28,7 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
     try {
       await ext.languageClientRegistry.stopAll();
     } catch (error) {
-      try {
-        await ext.languageClientRegistry.startAll();
-      } catch (recoveryError) {
-        ext.outputChannel?.appendLog(
-          `Failed to restore Logic Apps language clients after replacement preparation failed: ${String(recoveryError)}`
-        );
-      }
+      await tryRestartLanguageClients();
       throw new Error(`Error stopping language clients before update: ${error}`);
     }
 
@@ -55,9 +49,19 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
       await cleanupStaleLspServerFolders(targetDirectory);
     } catch (error) {
       throw new Error(`Error extracting LSP server: ${formatLockedFileError(error)}`);
+    } finally {
+      await tryRestartLanguageClients();
     }
+  }
+}
 
+async function tryRestartLanguageClients(): Promise<void> {
+  try {
     await ext.languageClientRegistry.startAll();
+  } catch (recoveryError) {
+    ext.outputChannel?.appendLog(
+      `Failed to restore Logic Apps language clients after replacement preparation failed: ${String(recoveryError)}`
+    );
   }
 }
 
