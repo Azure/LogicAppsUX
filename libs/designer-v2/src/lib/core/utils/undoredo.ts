@@ -13,7 +13,7 @@ import { updateParameterAndDependencies, type UpdateParameterAndDependenciesPayl
 import constants from '../../common/constants';
 import { ErrorLevel, updateStaticResults, type ErrorInfo } from '../state/operation/operationMetadataSlice';
 import type { AnyAction } from '@reduxjs/toolkit';
-import { getRecordEntry, LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
+import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import { replaceId } from '../state/workflow/workflowSlice';
 import { transformOperationTitle } from './graph';
 
@@ -22,8 +22,8 @@ let previousSliceRefs: Partial<Record<UndoRedoSliceName, unknown>> = {};
 let previousCompressedSlices: CompressedSliceMap = {};
 let previousIncludesDefinition = false;
 
-const checkpointErrorLevels = [ErrorLevel.Critical, ErrorLevel.Connection] as const;
-type CheckpointErrors = Partial<Record<(typeof checkpointErrorLevels)[number], ErrorInfo>>;
+const checkpointErrorLevels = Object.values(ErrorLevel);
+type CheckpointErrors = Partial<Record<ErrorLevel, ErrorInfo>>;
 
 const checkpointError = ({ level, message, code, error }: ErrorInfo): ErrorInfo => ({
   level,
@@ -54,7 +54,7 @@ const stripSliceForSnapshot = (sliceName: UndoRedoSliceName, sliceData: unknown)
 
     case 'operations': {
       const { loadStatus: _ls, errors, repetitionInfos: _rep, supportedChannels: _sc, ...rest } = sliceData as RootState['operations'];
-      // These errors belong to the saved graph and connection bindings, not the live operation with the same ID.
+      // Checkpoint diagnostics with the graph and metadata they describe, not the live operation with the same ID.
       const savedErrors = Object.fromEntries(
         Object.entries(errors).flatMap(([id, details]) => {
           const diagnostics: CheckpointErrors = {};
@@ -114,36 +114,10 @@ const restoreStrippedFields = (sliceName: UndoRedoSliceName, snapshotSlice: unkn
       const { savedErrors, ...snapshot } = snapshotSlice as Partial<RootState['operations']> & {
         savedErrors?: Record<string, CheckpointErrors>;
       };
-      const errors = { ...current.errors };
-      if (savedErrors) {
-        for (const id of new Set([...Object.keys(errors), ...Object.keys(savedErrors)])) {
-          const currentDetails = getRecordEntry(errors, id);
-          const savedDetails = getRecordEntry(savedErrors, id);
-          if (savedDetails || checkpointErrorLevels.some((level) => currentDetails?.[level])) {
-            const details = {
-              [ErrorLevel.Critical]: savedDetails?.[ErrorLevel.Critical],
-              [ErrorLevel.Connection]: savedDetails?.[ErrorLevel.Connection],
-              [ErrorLevel.DynamicInputs]: currentDetails?.[ErrorLevel.DynamicInputs],
-              [ErrorLevel.DynamicOutputs]: currentDetails?.[ErrorLevel.DynamicOutputs],
-              [ErrorLevel.Default]: currentDetails?.[ErrorLevel.Default],
-            };
-            for (const level of Object.values(ErrorLevel)) {
-              if (!details[level]) {
-                delete details[level];
-              }
-            }
-            if (Object.keys(details).length) {
-              errors[id] = details;
-            } else {
-              delete errors[id];
-            }
-          }
-        }
-      }
       return {
         ...snapshot,
         loadStatus: current.loadStatus,
-        errors,
+        errors: savedErrors ?? current.errors,
         repetitionInfos: current.repetitionInfos,
         supportedChannels: current.supportedChannels,
       };

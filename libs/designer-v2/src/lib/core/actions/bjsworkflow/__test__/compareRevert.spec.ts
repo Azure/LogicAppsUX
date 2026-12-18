@@ -6,6 +6,7 @@ import {
   InitLoggerService,
   InitOperationManifestService,
   InitWorkflowService,
+  type LogicAppsV2,
   SerializationErrorCode,
   StaticResultService,
 } from '@microsoft/logic-apps-shared';
@@ -39,6 +40,7 @@ import { selectEffectiveNotes } from '../../../state/notes/notesSelectors';
 import notesReducer, { deleteNote, initializeNotes, restoreNote } from '../../../state/notes/notesSlice';
 import { ErrorLevel } from '../../../state/operation/errorLevel';
 import operationsReducer, {
+  addDynamicInputs,
   initializeNodes,
   initializeOperationInfo,
   updateErrorDetails,
@@ -732,6 +734,52 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     await store.dispatch(onRedoClick()).unwrap();
     expect(store.getState().operations.errors.Step?.[ErrorLevel.Critical]).toBeUndefined();
     expect(areLiveOperationsInitialized(store.getState() as any)).toBe(true);
+  });
+
+  it('does not serialize inputs from a stale dynamic schema error after undoing Revert', async () => {
+    getReactQueryClient().clear();
+    InitOperationManifestService({
+      isSupported: (type: string) => type === 'Compose' || type === 'Http',
+      isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
+      getOperationInfo: ({ type }: LogicAppsV2.OperationDefinition) => ({ connectorId: 'connectionProviders/test', operationId: type }),
+      getOperationManifest: vi.fn().mockResolvedValue({
+        properties: {
+          inputs: { type: 'object', properties: { value: { type: 'string' } } },
+          outputs: { type: 'object', properties: {} },
+        },
+      }),
+    } as any);
+    const baseline = makeWorkflow({ Step: { type: 'Http', inputs: { value: 'baseline' }, runAfter: {} } });
+    const draft = makeWorkflow({ Step: { type: 'Compose', inputs: { value: 'draft', legacy: 'not in the schema' }, runAfter: {} } });
+    const store = buildTestStore(draft, baseline);
+    const serializeStep = async () =>
+      (await serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true })).definition.actions.Step;
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: baseline })).unwrap();
+    await vi.waitFor(() => expect(isGraphLoadGenerationReady()).toBe(true));
+    const value = getParameterFromName(store.getState().operations.inputParameters.Step, 'value')!;
+    store.dispatch(addDynamicInputs({ nodeId: 'Step', groupId: 'default', inputs: [value], rawInputs: [] }));
+    expect((await serializeStep()).inputs).toEqual({ value: 'draft' });
+
+    await store.dispatch(revertCompareNode({ nodeId: 'Step' })).unwrap();
+    expect(store.getState().workflow.operations.Step.type).toBe('Http');
+    const inputsError = { level: ErrorLevel.DynamicInputs, message: 'Dynamic inputs failed', code: 400 };
+    const outputsError = { level: ErrorLevel.DynamicOutputs, message: 'Dynamic outputs failed' };
+    store.dispatch(updateErrorDetails({ id: 'Step', errorInfo: inputsError }));
+    store.dispatch(updateErrorDetails({ id: 'Step', errorInfo: outputsError }));
+
+    await store.dispatch(onUndoClick()).unwrap();
+    const restored = await serializeStep();
+    expect(restored.type).toBe('Compose');
+    expect(restored.inputs).toEqual({ value: 'draft' });
+    expect(store.getState().operations.errors.Step).toBeUndefined();
+
+    await store.dispatch(onRedoClick()).unwrap();
+    expect(store.getState().workflow.operations.Step.type).toBe('Http');
+    expect(store.getState().operations.errors.Step).toMatchObject({
+      [ErrorLevel.DynamicInputs]: inputsError,
+      [ErrorLevel.DynamicOutputs]: outputsError,
+    });
   });
 
   it('reverts only runAfter via revertCompareRunAfter while preserving other edits', async () => {
