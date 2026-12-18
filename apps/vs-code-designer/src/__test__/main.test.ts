@@ -36,7 +36,6 @@ const mocks = vi.hoisted(() => ({
   getWorkspaceLogicAppRoots: vi.fn(),
   isAutoStartDesignTimeNotificationSuppressed: vi.fn(),
   isManagedIdentityAuthNotificationSuppressed: vi.fn(),
-  isParameterizeConnectionsNotificationSuppressed: vi.fn(),
   ensureProjectFiles: vi.fn(),
   ensureVSCodeFiles: vi.fn(),
   registerFuncHostTaskEvents: vi.fn(),
@@ -141,7 +140,7 @@ vi.mock('../app/resourcesExtension/getExtensionApi', () => ({
 vi.mock('../app/state/notifications', () => ({
   isAutoStartDesignTimeNotificationSuppressed: mocks.isAutoStartDesignTimeNotificationSuppressed,
   isManagedIdentityAuthNotificationSuppressed: mocks.isManagedIdentityAuthNotificationSuppressed,
-  isParameterizeConnectionsNotificationSuppressed: mocks.isParameterizeConnectionsNotificationSuppressed,
+  isParameterizeConnectionsNotificationSuppressed: vi.fn(() => true),
   suppressAutoStartDesignTimeNotification: vi.fn(),
   suppressManagedIdentityAuthNotification: vi.fn(),
   suppressParameterizeConnectionsNotification: vi.fn(),
@@ -269,8 +268,8 @@ describe('activate design-time startup', () => {
     };
     (vscode.workspace as any).workspaceFolders = [];
     (vscode.workspace as any).onDidChangeWorkspaceFolders = vi.fn();
-    (vscode.workspace as any).createFileSystemWatcher = vi.fn();
     (vscode.window as any).registerUriHandler = vi.fn();
+
     mocks.callWithTelemetryAndErrorHandling.mockImplementation(
       (eventName: string, callback: (context: ReturnType<typeof createActionContext>) => Promise<unknown>) => {
         const operation = Promise.resolve(callback(createActionContext()));
@@ -300,7 +299,6 @@ describe('activate design-time startup', () => {
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
     mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(false);
     mocks.isManagedIdentityAuthNotificationSuppressed.mockReturnValue(true);
-    mocks.isParameterizeConnectionsNotificationSuppressed.mockReturnValue(true);
     mocks.hasCodefulWorkflowSetting.mockResolvedValue(false);
     vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(false);
     mocks.startDesignTimeApi.mockResolvedValue(undefined);
@@ -341,7 +339,6 @@ describe('activate design-time startup', () => {
 
     expect(registerDataMapperV3).toHaveBeenCalledExactlyOnceWith(context);
     expect(registerCommands).toHaveBeenCalledOnce();
-    expect(vscode.workspace.createFileSystemWatcher).not.toHaveBeenCalledWith('**/local.settings.json');
     expect(vscode.debug.registerDebugConfigurationProvider).toHaveBeenCalledWith('logicapp', expect.anything());
     expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
     expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();

@@ -151,10 +151,6 @@ async function prepareWorkspaceProjects(activateContext: IActionContext): Promis
     await ensureWorkspace(actionContext);
   });
 
-  if (isProjectConsistencyCheckEnabled()) {
-    await ensureWorkspaceProjectConsistency(activateContext);
-  }
-
   activateContext.telemetry.properties.lastStep = 'parameterizeConnections';
   callWithTelemetryAndErrorHandling('activate.parameterizeAllConnections', async (actionContext: IActionContext) => {
     actionContext.telemetry.properties.isActivationEvent = 'true';
@@ -163,6 +159,10 @@ async function prepareWorkspaceProjects(activateContext: IActionContext): Promis
       await parameterizeAllConnections(actionContext);
     }
   });
+
+  if (isProjectConsistencyCheckEnabled()) {
+    await ensureWorkspaceProjectConsistency(activateContext);
+  }
 }
 
 async function ensureWorkspaceProjectConsistency(activateContext: IActionContext): Promise<void> {
