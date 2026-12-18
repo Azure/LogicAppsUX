@@ -8,7 +8,18 @@ import {
   type Expression,
 } from '@microsoft/logic-apps-shared';
 
-const operationReferenceFunctions = new Set(['action', 'actions', 'body', 'outputs', 'items', 'result', 'iterationindexes']);
+const operationReferenceFunctions = new Set([
+  'action',
+  'actions',
+  'body',
+  'outputs',
+  'items',
+  'result',
+  'iterationindexes',
+  'formdatavalue',
+  'formdatamultivalues',
+  'multipartbody',
+]);
 const expressionBuilder = new ExpressionBuilder();
 
 export const referencesMissing = (

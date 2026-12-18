@@ -1,6 +1,7 @@
 import constants from '../../../common/constants';
 import type { Workflow } from '../../../common/models/workflow';
 import { buildConnectionReferencesFromConnectionsParameter } from '../connectors/connectionsParameter';
+import { getOperationScriptFileName } from '../customCodeFiles';
 import { SCOPE_CHILD_KEYS } from './compareFilters';
 import { cloneCompareValue as clone } from './parameterDiff';
 import { cleanReferenceExpression } from './referenceExpressions';
@@ -455,17 +456,6 @@ const walkOperationChildren = (
       walkActions(toolDef?.actions);
     }
   }
-};
-
-export const getOperationScriptFileName = (operation?: { type?: string; inputs?: unknown }): string | undefined => {
-  const inputs = operation?.inputs;
-  if (inputs && typeof inputs === 'object' && (equals(operation?.type, 'PowershellCode') || equals(operation?.type, 'CSharpScriptCode'))) {
-    const fileName: unknown = Object.getOwnPropertyDescriptor(inputs, constants.DEFAULT_CUSTOM_CODE_INPUT)?.value;
-    if (typeof fileName === 'string' && fileName) {
-      return fileName;
-    }
-  }
-  return undefined;
 };
 
 export const collectDefinitionScriptFiles = (definition: LogicAppsV2.WorkflowDefinition): Map<string, string> => {

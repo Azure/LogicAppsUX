@@ -22,7 +22,6 @@ import {
   collectDefinitionNodeIds,
   collectDefinitionScriptFiles,
   findNodeLocationInDefinition,
-  getOperationScriptFileName,
   isRevertibleCompareNode,
   patchWorkflowRevertCodeFile,
   patchWorkflowRevertNode,
@@ -31,7 +30,7 @@ import {
   type RevertPatchResult,
 } from '../../../utils/compare';
 import { withHistoryTransaction } from '../../../utils/middleware';
-import { getCustomCodeFilesWithData } from '../../../utils/parameters/helper';
+import { getCustomCodeFilesWithData, getOperationScriptFileName } from '../../../utils/customCodeFiles';
 import { deleteWorkflowParameter } from '../delete';
 import { reconcilePendingFoundryUpdates } from '../foundryUpdates';
 import { serializeWorkflow } from '../serializer';

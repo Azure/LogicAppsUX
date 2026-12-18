@@ -1,4 +1,3 @@
-import type { CustomCodeFileNameMapping } from '../../..';
 import constants from '../../../common/constants';
 import type { ConnectionReference, WorkflowParameter } from '../../../common/models/workflow';
 import { AgentUtils } from '../../../common/utilities/Utils';
@@ -6,7 +5,6 @@ import { getReactQueryClient } from '../../ReactQueryProvider';
 import type { NodeDataWithOperationMetadata, PasteScopeAdditionalParams } from '../../actions/bjsworkflow/operationdeserializer';
 import { updateOutputsAndTokens, getInputDependencies } from '../../actions/bjsworkflow/initialize';
 import { getConnectorWithSwagger } from '../../queries/connections';
-import type { CustomCodeState } from '../../state/customcode/customcodeInterfaces';
 import type {
   DependencyInfo,
   NodeDependencies,
@@ -112,7 +110,6 @@ import {
   ValidationException,
   parseErrorMessage,
   getRecordEntry,
-  splitFileName,
   replaceWhiteSpaceWithUnderscore,
   isRecordNotEmpty,
   isBodySegment,
@@ -3105,28 +3102,7 @@ export const getCustomCodeFileName = (nodeId: string, nodeInputs?: NodeInputs, i
   return fileName;
 };
 
-export const getCustomCodeFilesWithData = (state: CustomCodeState): CustomCodeFileNameMapping => {
-  const { files, fileData } = state;
-  const customCodeFilesWithData: CustomCodeFileNameMapping = {};
-  Object.entries(files).forEach(([fileName, fileInfo]) => {
-    const fileDataInfo = getRecordEntry(fileData, fileName);
-    if (fileDataInfo !== undefined || fileInfo.isDeleted) {
-      customCodeFilesWithData[fileName] = {
-        ...fileInfo,
-        fileData: fileDataInfo ?? '',
-      };
-    }
-  });
-  return customCodeFilesWithData;
-};
-
-export const getLoadedCustomCodeFilesWithData = (state: CustomCodeState): CustomCodeFileNameMapping =>
-  Object.fromEntries(
-    Object.entries(state.loadedFileData).map(([fileName, fileData]) => {
-      const [nodeId, fileExtension] = splitFileName(fileName);
-      return [fileName, { nodeId, fileExtension, fileData, isModified: false, isDeleted: false }];
-    })
-  );
+export { getCustomCodeFilesWithData, getLoadedCustomCodeFilesWithData } from '../customCodeFiles';
 
 export function getInputsValueFromDefinitionForManifest(
   inputsLocation: string[],

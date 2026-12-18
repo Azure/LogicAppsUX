@@ -158,6 +158,31 @@ describe('revertPatch (pure JSON compare revert)', () => {
     });
     expect(Object.keys(draft.definition.outputs)).toEqual(['childCount', 'summary', 'retained', 'literal', 'constant']);
   });
+
+  it.each([
+    ["formDataValue('Added', 'key')", "formDataValue('Live', 'Added')"],
+    ["FORMDATAMULTIVALUES('Added', 'key')", "formDataMultiValues('Live', 'Added')"],
+    ["multipartBody('Added', 0)", "multipartBody('Live', 0)"],
+  ])('clears %s when its action is reverted without clearing surviving references', (removedReference, liveReference) => {
+    const consumer = {
+      type: 'Compose',
+      inputs: { removed: `@${removedReference}`, mixed: `keep @{${liveReference}}@{${removedReference}}` },
+      runAfter: {},
+    };
+    const action = { type: 'Compose', inputs: 'value', runAfter: {} };
+    const baseline = makeWorkflow({ Consumer: consumer, Live: action });
+    const draft = makeWorkflow({ ...baseline.definition.actions, Added: action });
+    draft.definition.outputs = {
+      removed: { type: 'Object', value: `@${removedReference}` },
+      live: { type: 'Object', value: `@${liveReference}` },
+    };
+
+    const { workflow } = patchWorkflowRevertNode(draft, baseline, 'Added');
+
+    expect(workflow.definition.actions.Consumer.inputs).toEqual({ removed: '', mixed: `keep @{${liveReference}}` });
+    expect(workflow.definition.outputs).toEqual({ live: draft.definition.outputs.live });
+  });
+
   it('reverts an added action by deleting it and rewiring downstream dependents without cycles', () => {
     const baseline = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },

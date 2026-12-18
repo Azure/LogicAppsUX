@@ -172,9 +172,6 @@ describe('workflow extraction transaction', () => {
         initializeMetadata(workflow, dispatch);
       });
 
-    afterEach(() => {
-      restorePendingFoundryUpdates();
-    });
     vi.mocked(initializeDynamicDataInNodes)
       .mockReset()
       .mockImplementation(async (_getState, dispatch) => {
@@ -199,6 +196,10 @@ describe('workflow extraction transaction', () => {
       prepare: vi.fn(() => release),
       commit: vi.fn().mockResolvedValue(completed),
     };
+  });
+
+  afterEach(() => {
+    restorePendingFoundryUpdates();
   });
 
   it.each(['readOnly', 'isMonitoringView'] as const)('refuses %s without locking or host work', async (option) => {

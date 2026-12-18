@@ -3,7 +3,7 @@ import { equals, getRecordEntry } from '@microsoft/logic-apps-shared';
 import constants from '../../../common/constants';
 import { renameCustomCodeFile } from '../../state/customcode/customcodeSlice';
 import type { AppDispatch, RootState } from '../../store';
-import { getOperationScriptFileName } from '../../utils/compare/revertPatch';
+import { getOperationScriptFileName } from '../../utils/customCodeFiles';
 import { getParameterFromName } from '../../utils/parameters/helper';
 
 export const isCustomCodeFileReferencedByAnotherNode = (state: RootState, nodeId: string, fileName: string): boolean =>

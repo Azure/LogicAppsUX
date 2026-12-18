@@ -3,7 +3,7 @@ import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserial
 import type { WorkflowEdge, WorkflowNode } from '../../parsers/models/workflowNode';
 import type { CustomCodeState } from '../../state/customcode/customcodeInterfaces';
 import type { NodesMetadata, Operations } from '../../state/workflow/workflowInterfaces';
-import { getCustomCodeFilesWithData } from '../parameters/helper';
+import { getCustomCodeFilesWithData, getOperationScriptFileName } from '../customCodeFiles';
 import {
   type LogicAppsV2,
   SUBGRAPH_TYPES,
@@ -17,7 +17,6 @@ import isEqual from 'lodash.isequal';
 import type { CompareDiffResult, CompareStatus, CompareSummary, EdgeCompareData, NodeCompareData } from './types';
 import { getEdgeCompareKey } from './types';
 import { SCOPE_CHILD_KEY_SET } from './compareFilters';
-import { getOperationScriptFileName } from './revertPatch';
 
 const STRUCTURAL_SUBGRAPH_TYPES = new Set<string>([
   SUBGRAPH_TYPES.CONDITIONAL_TRUE,
