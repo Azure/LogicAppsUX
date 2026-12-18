@@ -48,11 +48,12 @@ vi.mock('../../../localize', () => ({
 
 describe('Logic Apps language client registry', () => {
   let logicAppsLanguageClients: LogicAppsLanguageClientRegistry;
-  const projectPath = 'D:\\workspace-a\\logic-app';
+  const workspacePath = path.resolve('workspace-a');
+  const projectPath = path.join(workspacePath, 'logic-app');
   const workspaceFolder: WorkspaceFolder = {
     index: 0,
     name: 'workspace-a',
-    uri: { fsPath: 'D:\\workspace-a' } as any,
+    uri: { fsPath: workspacePath } as any,
   };
 
   const createHandle = (projectRoot = projectPath): LogicAppsLanguageClient => ({
@@ -92,12 +93,13 @@ describe('Logic Apps language client registry', () => {
   });
 
   it('routes metadata and notifications by workspace folder and disposes only a removed folder', async () => {
+    const secondWorkspacePath = path.resolve('workspace-b');
     const secondWorkspaceFolder: WorkspaceFolder = {
       index: 1,
       name: 'workspace-b',
-      uri: { fsPath: 'D:\\workspace-b' } as any,
+      uri: { fsPath: secondWorkspacePath } as any,
     };
-    const secondProject = 'D:\\workspace-b\\logic-app';
+    const secondProject = path.join(secondWorkspacePath, 'logic-app');
     setWorkspaceFolders([workspaceFolder, secondWorkspaceFolder]);
     const firstClient = createHandle();
     const secondClient = createHandle(secondProject);
@@ -304,12 +306,13 @@ describe('Logic Apps language client registry', () => {
   });
 
   it('attempts later folders after a failed start and retries the failed folder', async () => {
+    const secondWorkspacePath = path.resolve('workspace-b');
     const secondWorkspaceFolder: WorkspaceFolder = {
       index: 1,
       name: 'workspace-b',
-      uri: { fsPath: 'D:\\workspace-b' } as any,
+      uri: { fsPath: secondWorkspacePath } as any,
     };
-    const secondProject = 'D:\\workspace-b\\logic-app';
+    const secondProject = path.join(secondWorkspacePath, 'logic-app');
     setWorkspaceFolders([workspaceFolder, secondWorkspaceFolder]);
     const secondClient = createHandle(secondProject);
     const retryClient = createHandle();
@@ -340,12 +343,13 @@ describe('Logic Apps language client registry', () => {
   });
 
   it('stops every client and is a no-op when repeated', async () => {
+    const secondWorkspacePath = path.resolve('workspace-b');
     const secondWorkspaceFolder: WorkspaceFolder = {
       index: 1,
       name: 'workspace-b',
-      uri: { fsPath: 'D:\\workspace-b' } as any,
+      uri: { fsPath: secondWorkspacePath } as any,
     };
-    const secondProject = 'D:\\workspace-b\\logic-app';
+    const secondProject = path.join(secondWorkspacePath, 'logic-app');
     setWorkspaceFolders([workspaceFolder, secondWorkspaceFolder]);
     const firstClient = createHandle();
     const secondClient = createHandle(secondProject);
@@ -360,12 +364,13 @@ describe('Logic Apps language client registry', () => {
   });
 
   it('reports one failed disposal without preventing other clients from stopping', async () => {
+    const secondWorkspacePath = path.resolve('workspace-b');
     const secondWorkspaceFolder: WorkspaceFolder = {
       index: 1,
       name: 'workspace-b',
-      uri: { fsPath: 'D:\\workspace-b' } as any,
+      uri: { fsPath: secondWorkspacePath } as any,
     };
-    const secondProject = 'D:\\workspace-b\\logic-app';
+    const secondProject = path.join(secondWorkspacePath, 'logic-app');
     setWorkspaceFolders([workspaceFolder, secondWorkspaceFolder]);
     const firstClient = createHandle();
     vi.mocked(firstClient.dispose).mockRejectedValueOnce(new Error('shutdown failed')).mockResolvedValueOnce(undefined);

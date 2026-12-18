@@ -1,3 +1,4 @@
+import path from 'path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Create mock functions
@@ -44,7 +45,7 @@ vi.mock('../../vsCodeConfig/settings', () => ({
 const mockModule = await import('../connection');
 
 describe('readConnectionsFile', () => {
-  const projectRoot = 'C:\\test\\project';
+  const projectRoot = path.resolve('test', 'project');
 
   beforeEach(() => {
     vi.clearAllMocks();

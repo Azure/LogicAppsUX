@@ -113,12 +113,13 @@ vi.mock('../../../extensionVariables', () => ({
 import { EncryptedLocalSettingsNotSupportedError } from '../../utils/appSettings/localSettings';
 
 describe('createLogicAppsLanguageClient', () => {
-  const dependenciesPath = 'D:\\dependencies';
-  const projectPath = 'D:\\workspace-a\\logic-app';
+  const dependenciesPath = path.resolve('dependencies');
+  const workspacePath = path.resolve('workspace-a');
+  const projectPath = path.join(workspacePath, 'logic-app');
   const workspaceFolder: WorkspaceFolder = {
     index: 0,
     name: 'workspace-a',
-    uri: { fsPath: 'D:\\workspace-a' } as any,
+    uri: { fsPath: workspacePath } as any,
   };
   const lspServerPath = path.join(dependenciesPath, 'LSPServer', 'LogicAppsLanguageServer.dll');
   const sdkPackagePath =
@@ -207,7 +208,7 @@ describe('createLogicAppsLanguageClient', () => {
     expect(clientOptions.documentSelector).toEqual([
       {
         language: 'csharp',
-        pattern: 'D:/workspace-a/**/*.cs',
+        pattern: `${workspacePath.replace(/\\/g, '/')}/**/*.cs`,
         scheme: 'file',
       },
     ]);
@@ -266,19 +267,21 @@ describe('createLogicAppsLanguageClient', () => {
   });
 
   it('escapes glob metacharacters in workspace-scoped selector strings', async () => {
+    const workspacePathWithGlobCharacters = path.resolve('work[space]{a}?');
     const workspaceFolderWithGlobCharacters: WorkspaceFolder = {
       index: 0,
       name: 'work[space]{a}?',
-      uri: { fsPath: 'D:\\work[space]{a}?' } as any,
+      uri: { fsPath: workspacePathWithGlobCharacters } as any,
     };
-    const projectWithGlobCharacters = 'D:\\work[space]{a}?\\logic-app';
+    const projectWithGlobCharacters = path.join(workspacePathWithGlobCharacters, 'logic-app');
+    const escapedWorkspacePath = path.join(path.dirname(workspacePathWithGlobCharacters), 'work[[]space[]][{]a[}][?]').replace(/\\/g, '/');
 
     handle = await createLogicAppsLanguageClient({} as any, projectWithGlobCharacters, workspaceFolderWithGlobCharacters);
 
     expect(mocks.languageClient.mock.calls[0][3].documentSelector).toEqual([
       {
         language: 'csharp',
-        pattern: 'D:/work[[]space[]][{]a[}][?]/**/*.cs',
+        pattern: `${escapedWorkspacePath}/**/*.cs`,
         scheme: 'file',
       },
     ]);
