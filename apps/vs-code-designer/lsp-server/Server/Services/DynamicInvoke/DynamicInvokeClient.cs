@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 using ZiggyCreatures.Caching.Fusion;
@@ -36,9 +38,17 @@ public class DynamicInvokeClient
     /// <param name="url">The URL to request.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The response content as a string, or null if the request fails.</returns>
-    public async Task<string?> GetAsync(string url, CancellationToken cancellationToken = default)
+    public Task<string?> GetAsync(string url, CancellationToken cancellationToken = default)
     {
-        string cacheKey = $"GET:{url}";
+        return GetAsync(url, Options.CaptureSnapshot(), cancellationToken);
+    }
+
+    public async Task<string?> GetAsync(
+        string url,
+        DynamicInvokeClientOptionsSnapshot snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        string cacheKey = $"GET:{snapshot.SnapshotId}:{url}";
 
         try
         {
@@ -77,9 +87,17 @@ public class DynamicInvokeClient
     /// <param name="url">The URL to request.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The deserialized object, or default if the request fails.</returns>
-    public async Task<T?> GetJsonAsync<T>(string url, CancellationToken cancellationToken = default)
+    public Task<T?> GetJsonAsync<T>(string url, CancellationToken cancellationToken = default)
     {
-        string cacheKey = $"GET_JSON:{typeof(T).FullName}:{url}";
+        return GetJsonAsync<T>(url, Options.CaptureSnapshot(), cancellationToken);
+    }
+
+    public async Task<T?> GetJsonAsync<T>(
+        string url,
+        DynamicInvokeClientOptionsSnapshot snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        string cacheKey = $"GET_JSON:{snapshot.SnapshotId}:{typeof(T).FullName}:{url}";
 
         try
         {
@@ -88,17 +106,7 @@ public class DynamicInvokeClient
                 async (ctx, ct) =>
                 {
                     HttpClient client = httpClientFactory.CreateClient("DynamicInvokeClient");
-
-                    // Add Authorization header if bearer token is configured
-                    if (!string.IsNullOrEmpty(Options.BearerToken))
-                    {
-                        // Remove "Bearer " prefix if it exists in the token
-                        string token = Options.BearerToken.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                            ? Options.BearerToken[7..].Trim()
-                            : Options.BearerToken;
-
-                        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-                    }
+                    ConfigureAuthorization(client, snapshot);
 
                     return await client.GetFromJsonAsync<T>(url, jsonOptions, ct);
                 },
@@ -128,10 +136,19 @@ public class DynamicInvokeClient
     /// <param name="payload">The object to serialize and send as JSON.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The response content as a string, or null if the request fails.</returns>
-    public async Task<string?> PostJsonAsync(string url, object payload, CancellationToken cancellationToken = default)
+    public Task<string?> PostJsonAsync(string url, object payload, CancellationToken cancellationToken = default)
     {
-        string payloadHash = JsonSerializer.Serialize(payload, jsonOptions).GetHashCode().ToString();
-        string cacheKey = $"POST:{url}:{payloadHash}";
+        return PostJsonAsync(url, payload, Options.CaptureSnapshot(), cancellationToken);
+    }
+
+    public async Task<string?> PostJsonAsync(
+        string url,
+        object payload,
+        DynamicInvokeClientOptionsSnapshot snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        string payloadHash = GetPayloadHash(payload);
+        string cacheKey = $"POST:{snapshot.SnapshotId}:{url}:{payloadHash}";
 
         try
         {
@@ -140,17 +157,7 @@ public class DynamicInvokeClient
                 async (ctx, ct) =>
                 {
                     HttpClient client = httpClientFactory.CreateClient("DynamicInvokeClient");
-
-                    // Add Authorization header if bearer token is configured
-                    if (!string.IsNullOrEmpty(Options.BearerToken))
-                    {
-                        // Remove "Bearer " prefix if it exists in the token
-                        string token = Options.BearerToken.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                            ? Options.BearerToken[7..].Trim()
-                            : Options.BearerToken;
-
-                        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-                    }
+                    ConfigureAuthorization(client, snapshot);
 
                     using HttpResponseMessage response = await client.PostAsJsonAsync(url, payload, jsonOptions, ct);
                     response.EnsureSuccessStatusCode();
@@ -183,10 +190,19 @@ public class DynamicInvokeClient
     /// <param name="payload">The object to serialize and send as JSON.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The deserialized response object, or default if the request fails.</returns>
-    public async Task<TResponse?> PostJsonAsync<TResponse>(string url, object payload, CancellationToken cancellationToken = default)
+    public Task<TResponse?> PostJsonAsync<TResponse>(string url, object payload, CancellationToken cancellationToken = default)
     {
-        string payloadHash = JsonSerializer.Serialize(payload, jsonOptions).GetHashCode().ToString();
-        string cacheKey = $"POST_JSON:{typeof(TResponse).FullName}:{url}:{payloadHash}";
+        return PostJsonAsync<TResponse>(url, payload, Options.CaptureSnapshot(), cancellationToken);
+    }
+
+    public async Task<TResponse?> PostJsonAsync<TResponse>(
+        string url,
+        object payload,
+        DynamicInvokeClientOptionsSnapshot snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        string payloadHash = GetPayloadHash(payload);
+        string cacheKey = $"POST_JSON:{snapshot.SnapshotId}:{typeof(TResponse).FullName}:{url}:{payloadHash}";
 
         try
         {
@@ -195,17 +211,7 @@ public class DynamicInvokeClient
                 async (ctx, ct) =>
                 {
                     HttpClient client = httpClientFactory.CreateClient("DynamicInvokeClient");
-
-                    // Add Authorization header if bearer token is configured
-                    if (!string.IsNullOrEmpty(Options.BearerToken))
-                    {
-                        // Remove "Bearer " prefix if it exists in the token
-                        string token = Options.BearerToken.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                            ? Options.BearerToken[7..].Trim()
-                            : Options.BearerToken;
-
-                        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-                    }
+                    ConfigureAuthorization(client, snapshot);
 
                     using HttpResponseMessage response = await client.PostAsJsonAsync(url, payload, jsonOptions, ct);
                     response.EnsureSuccessStatusCode();
@@ -227,5 +233,24 @@ public class DynamicInvokeClient
             await Console.Error.WriteLineAsync($"[DynamicInvokeClient] POST {url} error: {ex.Message}");
             return default;
         }
+    }
+
+    private string GetPayloadHash(object payload)
+    {
+        byte[] payloadBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, jsonOptions));
+        return Convert.ToHexString(SHA256.HashData(payloadBytes));
+    }
+
+    private static void ConfigureAuthorization(HttpClient client, DynamicInvokeClientOptionsSnapshot snapshot)
+    {
+        if (string.IsNullOrEmpty(snapshot.BearerToken))
+        {
+            return;
+        }
+
+        string token = snapshot.BearerToken.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? snapshot.BearerToken[7..].Trim()
+            : snapshot.BearerToken;
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
     }
 }

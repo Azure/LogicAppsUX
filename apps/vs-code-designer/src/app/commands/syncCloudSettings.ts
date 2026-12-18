@@ -7,12 +7,7 @@ import { localize } from '../../localize';
 import { ext } from '../../extensionVariables';
 import { tryGetLogicAppProjectRoot } from '../utils/verifyIsProject';
 import { getLocalSettingsJson } from '../utils/appSettings/localSettings';
-import {
-  azureWebJobsStorageKey,
-  cloudSettingsFileName,
-  ProjectDirectoryPathKey,
-  webhookRedirectHostUri,
-} from '../../constants';
+import { azureWebJobsStorageKey, cloudSettingsFileName, ProjectDirectoryPathKey, webhookRedirectHostUri } from '../../constants';
 import { isString } from '@microsoft/logic-apps-shared';
 import { writeFormattedJson } from '../utils/fs';
 import * as path from 'path';
@@ -43,7 +38,7 @@ export async function syncCloudSettings(context: IActionContext, node: vscode.Ur
     throw new Error(localize('noProjectSelected', 'Could not find a Logic App project at "{0}".', node.fsPath));
   }
 
-  const localSettings = await getLocalSettingsJson(context, projectPath, false);
+  const localSettings = await getLocalSettingsJson(context, projectPath);
   if (!localSettings) {
     throw new Error(localize('localSettingsNotFound', 'No local.settings.json found in logic app project "{0}".', projectPath));
   }

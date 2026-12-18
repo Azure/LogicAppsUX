@@ -14,12 +14,20 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 using LogicAppsLanguageServer.Services.DynamicInvoke;
 using LogicAppsLanguageServer.Services.Connections;
+using LogicAppsLanguageServer.Services;
 using LogicAppsLanguageServer.Services.Telemetry;
 using LogicAppsLanguageServer.Store.DynamicData;
 
 namespace LogicAppsLanguageServer.Handlers.HoverHandler;
 
-public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBufferStore documentBufferStore, ConnectionsService connectionsService, DynamicInvokeClient dynamicInvokeClient, DynamicDataStore dynamicDataStore, ITelemetryService telemetryService) : HoverHandlerBase
+public class HoverHandler(
+    WorkflowSdkMetadataIndex? sdkMetadataIndex,
+    DocumentBufferStore documentBufferStore,
+    ConnectionsService connectionsService,
+    DynamicInvokeClient dynamicInvokeClient,
+    DynamicDataStore dynamicDataStore,
+    ITelemetryService telemetryService,
+    ProjectRootService? projectRootService = null) : HoverHandlerBase
 {
     internal const string ApplyEditsCommand = "azureLogicAppsStandard.sdklsp.applyEdits";
 
@@ -41,6 +49,7 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
     private readonly DynamicInvokeClient dynamicInvokeClient = dynamicInvokeClient;
     private readonly DynamicDataStore dynamicDataStore = dynamicDataStore;
     private readonly ITelemetryService telemetry = telemetryService;
+    private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private int hoverRequestCount = 0;
 
     // Performance optimization: Cache Roslyn compilations per document
@@ -63,12 +72,6 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
         DynamicOperationsRegistry.Initialize(sdkMetadataIndex);
     }
 
-    private readonly TextDocumentSelector documentSelector = new(
-    new TextDocumentFilter()
-    {
-        Pattern = "**/*.cs",
-    });
-
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
         return new TextDocumentAttributes(uri, "csharp");
@@ -77,6 +80,11 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
     [RequiresAssemblyFiles]
     public override async Task<Hover?> Handle(HoverParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return null;
+        }
+
         // Ensure dynamic operations registry is initialized
         EnsureRegistryInitialized();
 
@@ -1253,7 +1261,7 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
     {
         return new HoverRegistrationOptions
         {
-            DocumentSelector = documentSelector,
+            DocumentSelector = null,
         };
     }
 
@@ -2210,20 +2218,28 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
                 return null;
             }
 
+            DynamicInvokeClientOptionsSnapshot apiConfig = dynamicInvokeClient.Options.CaptureSnapshot();
+
             // Check if values are already in the LSP store
-            List<DynamicValueItem>? cachedValues = dynamicDataStore.Get(connectorName, operationName, connectionName);
+            List<DynamicValueItem>? cachedValues = dynamicDataStore.Get(
+                connectorName,
+                operationName,
+                connectionName,
+                apiConfig.SnapshotId);
             if (cachedValues != null)
             {
-                await Console.Error.WriteLineAsync($"[FetchDynamicValues] Using cached values from DynamicDataStore ({cachedValues.Count} items)");
-                return cachedValues.Select(v => new HoverHandlerTypes.ParameterValue
+                List<HoverHandlerTypes.ParameterValue> cachedItems = cachedValues.Select(v => new HoverHandlerTypes.ParameterValue
                 {
                     Value = v.Value,
                     Description = v.Description,
-                });
+                }).ToList();
+                return dynamicInvokeClient.Options.CaptureSnapshot().SnapshotId == apiConfig.SnapshotId
+                    ? cachedItems
+                    : null;
             }
 
             // Build API URL based on connector, operation and api service config
-            string? apiUrl = BuildDynamicApiUrl(connectorName, operationName, context);
+            string? apiUrl = BuildDynamicApiUrl(connectorName, operationName, context, apiConfig);
             HoverHandlerTypes.DynamicInvokePayload? payload = BuildDynamicApiPayload(connectorName, operationName, context);
 
             if (string.IsNullOrEmpty(apiUrl))
@@ -2240,28 +2256,53 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
             await Console.Error.WriteLineAsync($"[FetchDynamicValues] Calling API: {apiUrl}");
             await Console.Error.WriteLineAsync($"[FetchDynamicValues] Payload: {System.Text.Json.JsonSerializer.Serialize(payload)}");
 
-            // Make the API call based on the connector type
-            IEnumerable<HoverHandlerTypes.ParameterValue>? values = await FetchDynamicValuesAsync(connectorName, apiUrl, payload);
-
-            // Store the values in the LSP store for later use by CompletionHandler
-            if (values != null)
-            {
-                var storeItems = values.Select(v => new DynamicValueItem
-                {
-                    Value = v.Value,
-                    Description = v.Description,
-                }).ToList();
-                dynamicDataStore.Set(connectorName, operationName, connectionName, storeItems);
-                await Console.Error.WriteLineAsync($"[FetchDynamicValues] Stored {storeItems.Count} values in DynamicDataStore");
-            }
-
-            return values;
+            return await FetchAndStoreDynamicValuesAsync(
+                connectorName,
+                operationName,
+                connectionName,
+                apiUrl,
+                payload,
+                apiConfig);
         }
         catch (Exception ex)
         {
             await Console.Error.WriteLineAsync($"[FetchDynamicValues] Error: {ex.Message}");
             return null;
         }
+    }
+
+    internal async Task<IEnumerable<HoverHandlerTypes.ParameterValue>?> FetchAndStoreDynamicValuesAsync(
+        string connectorName,
+        string operationName,
+        string connectionName,
+        string apiUrl,
+        HoverHandlerTypes.DynamicInvokePayload payload,
+        DynamicInvokeClientOptionsSnapshot apiConfig)
+    {
+        IEnumerable<HoverHandlerTypes.ParameterValue>? values = await FetchDynamicValuesAsync(
+            connectorName,
+            apiUrl,
+            payload,
+            apiConfig);
+
+        if (values == null)
+        {
+            return null;
+        }
+
+        List<HoverHandlerTypes.ParameterValue> parameterValues = values.ToList();
+        var storeItems = parameterValues.Select(v => new DynamicValueItem
+        {
+            Value = v.Value,
+            Description = v.Description,
+        }).ToList();
+        bool stored = dynamicInvokeClient.Options.TryExecuteForSnapshot(
+            apiConfig.SnapshotId,
+            () => dynamicDataStore.Set(connectorName, operationName, connectionName, storeItems, apiConfig.SnapshotId));
+
+        return stored && dynamicInvokeClient.Options.CaptureSnapshot().SnapshotId == apiConfig.SnapshotId
+            ? parameterValues
+            : null;
     }
 
     /// <summary>
@@ -2374,19 +2415,27 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
         return ExtractConnectionNameFromMethodCall(context);
     }
 
-    private async Task<IEnumerable<HoverHandlerTypes.ParameterValue>?> FetchDynamicValuesAsync(string connectorName, string apiUrl, HoverHandlerTypes.DynamicInvokePayload payload)
+    private async Task<IEnumerable<HoverHandlerTypes.ParameterValue>?> FetchDynamicValuesAsync(
+        string connectorName,
+        string apiUrl,
+        HoverHandlerTypes.DynamicInvokePayload payload,
+        DynamicInvokeClientOptionsSnapshot apiConfig)
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         try
         {
             await Console.Error.WriteLineAsync("[FetchDynamicValuesAsync] About to call API...");
-            await Console.Error.WriteLineAsync($"[FetchDynamicValuesAsync] API Config - BearerToken is null: {dynamicInvokeClient.Options.BearerToken == null}");
-            await Console.Error.WriteLineAsync($"[FetchDynamicValuesAsync] API Config - BearerToken length: {dynamicInvokeClient.Options.BearerToken?.Length ?? 0}");
+            await Console.Error.WriteLineAsync($"[FetchDynamicValuesAsync] API Config - BearerToken is null: {apiConfig.BearerToken == null}");
+            await Console.Error.WriteLineAsync($"[FetchDynamicValuesAsync] API Config - BearerToken length: {apiConfig.BearerToken?.Length ?? 0}");
 
             // Call Azure dynamicInvoke API with the payload
             // The body is an array directly, not wrapped in an object
-            HoverHandlerTypes.DynamicInvokeResponse<List<HoverHandlerTypes.FormItem>>? dynamicResponse = await dynamicInvokeClient.PostJsonAsync<HoverHandlerTypes.DynamicInvokeResponse<List<HoverHandlerTypes.FormItem>>>(apiUrl, payload, CancellationToken.None);
+            HoverHandlerTypes.DynamicInvokeResponse<List<HoverHandlerTypes.FormItem>>? dynamicResponse = await dynamicInvokeClient.PostJsonAsync<HoverHandlerTypes.DynamicInvokeResponse<List<HoverHandlerTypes.FormItem>>>(
+                apiUrl,
+                payload,
+                apiConfig,
+                CancellationToken.None);
 
             await Console.Error.WriteLineAsync("[FetchDynamicValuesAsync] API call completed");
             await Console.Error.WriteLineAsync("[FetchDynamicValuesAsync] Response received:");
@@ -2458,16 +2507,18 @@ public class HoverHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBu
     /// <summary>
     /// Builds the API URL for fetching dynamic values based on connector and operation.
     /// </summary>
-    private string? BuildDynamicApiUrl(string connectorName, string operationName, HoverHandlerTypes.ParameterContext context)
+    private static string? BuildDynamicApiUrl(
+        string connectorName,
+        string operationName,
+        HoverHandlerTypes.ParameterContext context,
+        DynamicInvokeClientOptionsSnapshot apiConfig)
     {
-        DynamicInvokeClientOptions options = dynamicInvokeClient.Options;
-
         // Extract connection name from the method call
         string? connectionName = ExtractConnectionNameFromMethodCall(context);
 
         return string.IsNullOrEmpty(connectionName)
             ? null
-            : $"{options.BaseUrl}/subscriptions/{options.SubscriptionId}/resourceGroups/{options.ResourceGroup}/providers/Microsoft.Web/connections/{connectionName}/dynamicInvoke?api-version={options.ApiVersion}";
+            : $"{apiConfig.BaseUrl}/subscriptions/{apiConfig.SubscriptionId}/resourceGroups/{apiConfig.ResourceGroup}/providers/Microsoft.Web/connections/{connectionName}/dynamicInvoke?api-version={apiConfig.ApiVersion}";
     }
 
     /// <summary>

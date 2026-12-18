@@ -14,22 +14,23 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Window;
 
+using LogicAppsLanguageServer.Services;
+
 namespace LogicAppsLanguageServer.Handlers;
 
-internal class TextDocumentSyncHandler(ILanguageServerFacade router, DocumentBufferStore documentBufferStore, WorkflowSdkMetadataIndex? sdkMetadataIndex) : TextDocumentSyncHandlerBase
+internal class TextDocumentSyncHandler(
+    ILanguageServerFacade router,
+    DocumentBufferStore documentBufferStore,
+    WorkflowSdkMetadataIndex? sdkMetadataIndex,
+    ProjectRootService? projectRootService = null) : TextDocumentSyncHandlerBase
 {
     private readonly ILanguageServerFacade router = router;
     private readonly DocumentBufferStore documentBufferStore = documentBufferStore;
     private readonly WorkflowSdkMetadataIndex? sdkMetadataIndex = sdkMetadataIndex;
+    private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private bool supportsCodeLensRefresh;
 
     public TextDocumentSyncKind Change { get; } = TextDocumentSyncKind.Full;
-
-    public TextDocumentSelector DocumentSelector { get; } = new TextDocumentSelector(
-        new TextDocumentFilter()
-        {
-            Pattern = "**/*.cs",
-        });
 
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
@@ -47,7 +48,7 @@ internal class TextDocumentSyncHandler(ILanguageServerFacade router, DocumentBuf
 
         return new TextDocumentSyncRegistrationOptions()
         {
-            DocumentSelector = DocumentSelector,
+            DocumentSelector = null,
             Change = Change,
             Save = new SaveOptions() { IncludeText = true }
         };
@@ -55,6 +56,11 @@ internal class TextDocumentSyncHandler(ILanguageServerFacade router, DocumentBuf
 
     public override Task<Unit> Handle(DidChangeTextDocumentParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return Unit.Task;
+        }
+
         string documentPath = request.TextDocument.Uri.ToString();
         string? text = request.ContentChanges.FirstOrDefault()?.Text;
 
@@ -71,6 +77,11 @@ internal class TextDocumentSyncHandler(ILanguageServerFacade router, DocumentBuf
 
     public override Task<Unit> Handle(DidOpenTextDocumentParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return Unit.Task;
+        }
+
         documentBufferStore.UpdateBuffer(request.TextDocument.Uri.ToString(), request.TextDocument.Text);
 
         router.Window.LogInfo($"[TextDocumentSyncHandler] Opened document: {request.TextDocument.Uri}");
@@ -83,6 +94,11 @@ internal class TextDocumentSyncHandler(ILanguageServerFacade router, DocumentBuf
 
     public override Task<Unit> Handle(DidSaveTextDocumentParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return Unit.Task;
+        }
+
         router.Window.LogInfo($"[TextDocumentSyncHandler] Saved document: {request.TextDocument.Uri}");
 
         // On save, trigger a refresh to ensure lenses appear immediately
@@ -92,6 +108,11 @@ internal class TextDocumentSyncHandler(ILanguageServerFacade router, DocumentBuf
 
     public override Task<Unit> Handle(DidCloseTextDocumentParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return Unit.Task;
+        }
+
         documentBufferStore.RemoveBuffer(request.TextDocument.Uri.ToString());
 
         router.Window.LogInfo($"[TextDocumentSyncHandler] Closed document: {request.TextDocument.Uri}");

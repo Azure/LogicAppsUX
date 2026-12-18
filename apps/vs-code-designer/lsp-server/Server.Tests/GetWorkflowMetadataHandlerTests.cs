@@ -9,6 +9,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol;
 
 using LogicAppsLanguageServer;
 using LogicAppsLanguageServer.Handlers;
+using LogicAppsLanguageServer.Services;
 
 using Xunit;
 
@@ -983,6 +984,26 @@ public class ManagedWorkflow
         Assert.Contains("_", expectedDefault);
         Assert.True(expectedDefault.StartsWith("builtin_"));
         Assert.True(char.IsLower(expectedDefault.Split('_')[1][0]));
+    }
+
+    [Fact]
+    public async Task Handle_DocumentOutsideProjectRoot_ReturnsError()
+    {
+        string projectRoot = Path.Combine(Path.GetTempPath(), $"project-root-{Guid.NewGuid():N}");
+        string outsideDocument = Path.Combine(Path.GetTempPath(), $"outside-{Guid.NewGuid():N}", "workflow.cs");
+        string documentUri = DocumentUri.FromFileSystemPath(outsideDocument).ToString();
+        documentBufferStore.UpdateBuffer(documentUri, "public class Workflow {}");
+        var projectRootService = new ProjectRootService();
+        projectRootService.Configure(projectRoot);
+        var handler = new GetWorkflowMetadataHandler(documentBufferStore, null, projectRootService);
+        var request = new GetWorkflowMetadataParams
+        {
+            Uri = documentUri,
+        };
+
+        GetWorkflowMetadataResponse response = await handler.Handle(request, CancellationToken.None);
+
+        Assert.Equal("Document is outside the configured project root", response.Error);
     }
 
     /// <summary>
