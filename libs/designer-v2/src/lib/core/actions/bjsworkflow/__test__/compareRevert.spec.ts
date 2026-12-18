@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MockHttpClient } from '../../../../__test__/mock-http-client';
 import {
   ExpressionParser,
   InitConnectionService,
@@ -8,6 +9,7 @@ import {
   InitWorkflowService,
   type LogicAppsV2,
   SerializationErrorCode,
+  StandardOperationManifestService,
   StaticResultService,
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
@@ -260,6 +262,80 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
         logErrorWithFormatting: vi.fn(),
       } as any,
     ]);
+  });
+
+  it.each([false, true])('keeps wire-identical HTTP actions unchanged after live recompute (sibling edited: %s)', async (editSibling) => {
+    getReactQueryClient().clear();
+    InitOperationManifestService(
+      new StandardOperationManifestService({
+        apiVersion: '2018-11-01',
+        baseUrl: 'https://example.invalid',
+        httpClient: new MockHttpClient(),
+      })
+    );
+    const prod = makeWorkflow({
+      Fetch: {
+        type: 'Http',
+        inputs: { method: 'GET', uri: 'https://example.invalid/orders', retryPolicy: { type: 'fixed', count: 2, interval: 'PT5S' } },
+        runAfter: {},
+      },
+      Notify: {
+        type: 'Http',
+        inputs: { method: 'POST', uri: 'https://example.invalid/notifications' },
+        runAfter: { Fetch: ['Succeeded'] },
+      },
+    });
+    const draft = structuredClone(prod);
+    const store = buildTestStore(draft, prod);
+    const status = (id: string) => store.getState().compare.nodes[id].status;
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => expect(isActiveGraphMetadataReady(store.getState())).toBe(true));
+    expect(status('Fetch')).toBe('unchanged');
+    expect(status('Notify')).toBe('unchanged');
+
+    if (editSibling) {
+      const { id } = getParameterFromName(store.getState().operations.inputParameters.Notify, 'uri')!;
+      store.dispatch(
+        updateNodeParameters({
+          nodeId: 'Notify',
+          isUserAction: true,
+          parameters: [
+            {
+              groupId: 'default',
+              parameterId: id,
+              propertiesToUpdate: { value: [createLiteralValueSegment('https://example.invalid/edited')], preservedValue: undefined },
+            },
+          ],
+        })
+      );
+    }
+
+    const { definition } = await serializeWorkflow(store.getState(), { skipValidation: true });
+    const fetch = definition.actions?.Fetch;
+    expect(fetch).toBeDefined();
+    expect(JSON.parse(JSON.stringify(fetch))).toStrictEqual(prod.definition.actions?.Fetch);
+    if (editSibling) {
+      expect(definition.actions?.Notify).toMatchObject({ inputs: { uri: 'https://example.invalid/edited' } });
+    }
+    await store.dispatch(recomputeCompareDiff()).unwrap();
+
+    expect(status('Notify')).toBe(editSibling ? 'modified' : 'unchanged');
+    expect(status('Fetch')).toBe('unchanged');
+
+    if (editSibling) {
+      store.dispatch(
+        updateNodeSettings({
+          id: 'Fetch',
+          settings: { retryPolicy: { isSupported: true, value: { type: 'fixed', count: 3, interval: 'PT5S' } } },
+        })
+      );
+      await store.dispatch(recomputeCompareDiff()).unwrap();
+      expect(store.getState().compare.nodes.Fetch).toMatchObject({
+        status: 'modified',
+        before: { inputs: { retryPolicy: { count: 2 } } },
+        after: { inputs: { retryPolicy: { count: 3 } } },
+      });
+    }
   });
 
   it('keeps mutable Redux slices pure Draft, projects removed ghosts via selectors, and serializes pure Draft only', async () => {
