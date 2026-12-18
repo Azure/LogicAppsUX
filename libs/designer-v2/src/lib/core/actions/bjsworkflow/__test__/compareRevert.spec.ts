@@ -1139,6 +1139,23 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     }
   });
 
+  it('discards the old Draft operation identity when a rename exposes a baseline ghost', async () => {
+    initConnectionTestManifest('Compose');
+    const baseline = makeWorkflow({ Original: { type: 'Compose', inputs: 'baseline', runAfter: {} } });
+    const draft = makeWorkflow({ Original: { type: 'Compose', inputs: 'draft', runAfter: {} } });
+    const store = buildTestStore(draft, baseline);
+    expect(store.getState().operations.operationInfo.Original?.connectorId).toBe('connectionProviders/dataOperationNew');
+
+    store.dispatch(replaceId({ originalId: 'Original', newId: 'Renamed' }));
+    await store.dispatch(recomputeCompareDiff()).unwrap();
+
+    const { compare, operations } = store.getState();
+    expect(compare.nodes.Original.status).toBe('removed');
+    expect(compare.baselineMetadata.operationInfo.Original?.connectorId).toBe('connectionProviders/test');
+    expect(operations.operationInfo.Original).toBeUndefined();
+    expect(operations.operationInfo.Renamed?.operationId).toBe('compose');
+  });
+
   it('keeps the editor locked until a colliding rename finishes hydrating', async () => {
     getReactQueryClient().clear();
     let resolveOperationInfo!: (info: { connectorId: string; operationId: string }) => void;

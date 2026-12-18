@@ -267,6 +267,9 @@ export const operationMetadataSlice = createSlice({
       const { id, connectorId, operationId, type, kind, operationPath } = action.payload;
       state.operationInfo[id] = { connectorId, operationId, type, kind, operationPath };
     },
+    clearOperationInfo: (state) => {
+      state.operationInfo = {};
+    },
     initializeNodes: (state, action: PayloadAction<InitializeNodesPayload>) => {
       const { nodes, clearExisting = false } = action.payload;
       if (clearExisting) {
@@ -942,6 +945,7 @@ export const {
   initializeNodes,
   initializeNodeOperationInputsData,
   initializeOperationInfo,
+  clearOperationInfo,
   updateNodeParameters,
   setAgentHarnessSandboxConfigurationId,
   updateNodeParameterGroups,

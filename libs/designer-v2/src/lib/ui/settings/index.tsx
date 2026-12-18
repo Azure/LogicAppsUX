@@ -14,6 +14,7 @@ import {
 } from '../../core/state/compare/compareSelectors';
 import { useHostOptions } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { updateNodeSettings } from '../../core/state/operation/operationMetadataSlice';
+import { getEffectiveOperationEntry } from '../../core/state/compare/compareOverlaySelectors';
 import { useRawInputParameters } from '../../core/state/operation/operationSelector';
 import { useOperationDownloadChunkMetadata, useOperationUploadChunkMetadata } from '../../core/state/selectors/actionMetadataSelector';
 import { SettingSectionName } from '../../core/state/setting/settingInterface';
@@ -186,10 +187,7 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
 
   const { nodeSettings, nodeSettingValidationErrors } = useSelector((state: RootState) => {
     return {
-      nodeSettings:
-        getRecordEntry(state.operations.settings, selectedNode) ??
-        (state.compare?.isCompareView ? getRecordEntry(state.compare.beforeSettings, selectedNode) : undefined) ??
-        {},
+      nodeSettings: getEffectiveOperationEntry(state.compare, selectedNode, state.operations.settings, state.compare?.beforeSettings) ?? {},
       nodeSettingValidationErrors: getRecordEntry(state.settings.validationErrors, selectedNode) ?? [],
     };
   });

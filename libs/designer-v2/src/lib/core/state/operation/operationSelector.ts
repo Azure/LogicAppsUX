@@ -1,7 +1,7 @@
 import type { NodeStaticResults } from '../../actions/bjsworkflow/staticresults';
 import type { RootState } from '../../store';
-import { isNodeRemovedInCompare } from '../../utils/compare/compareFilters';
 import { getParameterFromName, shouldUseParameterInGroup } from '../../utils/parameters/helper';
+import { getEffectiveOperationEntry } from '../compare/compareOverlaySelectors';
 import type { ErrorInfo, NodeDependencies, NodeInputs, OperationMetadataState } from './operationMetadataSlice';
 import { ErrorLevel } from './operationMetadataSlice';
 import type { NodeOutputs } from '@microsoft/logic-apps-shared';
@@ -19,16 +19,16 @@ const getEffectiveVisualMetadata = (
   compare: RootState['compare'],
   nodeId: string
 ): { brandColor: string; iconUri: string } | undefined =>
-  getRecordEntry(state.operationMetadata, nodeId) ??
-  (compare?.isCompareView ? getRecordEntry(compare.baselineMetadata?.operationMetadata, nodeId) : undefined);
+  getEffectiveOperationEntry(compare, nodeId, state.operationMetadata, compare?.baselineMetadata?.operationMetadata);
 
 const getEffectiveInputParameters = (
   state: OperationMetadataState,
   compare: RootState['compare'],
   nodeId: string
-): NodeInputs | undefined =>
-  getRecordEntry(state.inputParameters, nodeId) ??
-  (compare?.isCompareView ? getRecordEntry(compare.beforeInputParameters, nodeId) : undefined);
+): NodeInputs | undefined => getEffectiveOperationEntry(compare, nodeId, state.inputParameters, compare?.beforeInputParameters);
+
+export const selectEffectiveOperationInfo = (state: RootState, nodeId: string) =>
+  getEffectiveOperationEntry(state.compare, nodeId, state.operations.operationInfo, state.compare?.baselineMetadata?.operationInfo);
 
 export const useOperationVisuals = (nodeId: string) =>
   useSelector(
@@ -166,8 +166,7 @@ export const useSecureInputsOutputs = (nodeId: string): boolean =>
     useMemo(
       () =>
         createSelector([getOperationState, getCompareState], (state, compare) => {
-          const nodeSettings =
-            getRecordEntry(state.settings, nodeId) ?? (compare?.isCompareView ? getRecordEntry(compare.beforeSettings, nodeId) : undefined);
+          const nodeSettings = getEffectiveOperationEntry(compare, nodeId, state.settings, compare?.beforeSettings);
           return !!(nodeSettings?.secureInputs?.value || nodeSettings?.secureOutputs?.value);
         }),
       [nodeId]
@@ -178,11 +177,8 @@ export const useParameterStaticResult = (nodeId: string): NodeStaticResults | un
   useSelector(
     useMemo(
       () =>
-        createSelector(
-          [getOperationState, getCompareState],
-          (state, compare) =>
-            getRecordEntry(state.staticResults, nodeId) ??
-            (isNodeRemovedInCompare(compare, nodeId) ? getRecordEntry(compare?.baselineMetadata?.staticResults, nodeId) : undefined)
+        createSelector([getOperationState, getCompareState], (state, compare) =>
+          getEffectiveOperationEntry(compare, nodeId, state.staticResults, compare?.baselineMetadata?.staticResults)
         ),
       [nodeId]
     )
@@ -200,11 +196,8 @@ export const useRawOutputParameters = (nodeId: string): NodeOutputs | undefined 
   useSelector(
     useMemo(
       () =>
-        createSelector(
-          [getOperationState, getCompareState],
-          (state, compare) =>
-            getRecordEntry(state.outputParameters, nodeId) ??
-            (compare?.isCompareView ? getRecordEntry(compare.baselineMetadata?.outputParameters, nodeId) : undefined)
+        createSelector([getOperationState, getCompareState], (state, compare) =>
+          getEffectiveOperationEntry(compare, nodeId, state.outputParameters, compare?.baselineMetadata?.outputParameters)
         ),
       [nodeId]
     )
@@ -218,9 +211,7 @@ export const useDependencies = (nodeId: string) =>
         createSelector(
           [getOperationState, getCompareState],
           (state, compare) =>
-            getRecordEntry(state.dependencies, nodeId) ??
-            (compare?.isCompareView ? getRecordEntry(compare.baselineMetadata?.dependencies, nodeId) : undefined) ??
-            mockDeps
+            getEffectiveOperationEntry(compare, nodeId, state.dependencies, compare?.baselineMetadata?.dependencies) ?? mockDeps
         ),
       [nodeId]
     )
@@ -389,35 +380,16 @@ export const useIconUri = (nodeId: string) =>
 
 const selectAllIcons = createSelector([getOperationState, getCompareState], (state, compare) => {
   const icons: Record<string, string> = {};
-  if (compare?.isCompareView && compare.baselineMetadata?.operationMetadata) {
-    Object.entries(compare.baselineMetadata.operationMetadata).forEach(([nodeId, metadata]) => {
-      if (metadata?.iconUri) {
-        icons[nodeId] = metadata.iconUri;
-      }
-    });
-  }
-  Object.entries(state.operationMetadata).forEach(([nodeId, metadata]) => {
-    if (metadata?.iconUri) {
-      icons[nodeId] = metadata.iconUri;
+  for (const nodeId of [...Object.keys(state.operationMetadata), ...Object.keys(compare?.baselineMetadata?.operationMetadata ?? {})]) {
+    const iconUri = getEffectiveVisualMetadata(state, compare, nodeId)?.iconUri;
+    if (iconUri) {
+      icons[nodeId] = iconUri;
     }
-  });
+  }
   return icons;
 });
 
 export const useAllIcons = () => useSelector(selectAllIcons);
 
 export const useNodeConnectorId = (nodeId: string) =>
-  useSelector(
-    useMemo(
-      () =>
-        createSelector(
-          [getOperationState, getCompareState],
-          (state, compare) =>
-            (
-              getRecordEntry(state.operationInfo, nodeId) ??
-              (compare?.isCompareView ? getRecordEntry(compare.baselineMetadata?.operationInfo, nodeId) : undefined)
-            )?.connectorId
-        ),
-      [nodeId]
-    )
-  );
+  useSelector((state: RootState) => selectEffectiveOperationInfo(state, nodeId)?.connectorId);

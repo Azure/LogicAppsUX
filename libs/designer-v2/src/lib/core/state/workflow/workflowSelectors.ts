@@ -28,6 +28,7 @@ import type { OperationMetadataState } from '../operation/operationMetadataSlice
 import { getAgentRepetitionIdentity, getLoopRepetition, getScopeRepetitionName, isSameLoopRepetition } from '../../utils/loopRepetitions';
 import { isNodeRemovedInCompare } from '../../utils/compare/compareFilters';
 import {
+  getEffectiveOperationEntry,
   selectEffectiveCompareOverlay,
   selectEffectiveNodesMetadata,
   selectEffectiveOperations,
@@ -163,7 +164,7 @@ const getHandoffAdjustedGraph = createSelector(
     if (!graph) {
       return undefined;
     }
-    return handoffToolAdjustment(graph, workflowOperations, operationsState, compareState?.beforeInputParameters);
+    return handoffToolAdjustment(graph, workflowOperations, operationsState, compareState);
   }
 );
 
@@ -256,7 +257,7 @@ const handoffToolAdjustment = (
   graph: WorkflowNode,
   operations: WorkflowState['operations'],
   operationsState: OperationMetadataState,
-  beforeInputParameters?: OperationMetadataState['inputParameters']
+  compare: RootState['compare']
 ): WorkflowNode => {
   const edges = [...(graph.edges ?? [])];
   let edgeIds: Set<string> | undefined;
@@ -279,8 +280,11 @@ const handoffToolAdjustment = (
         // If the tool has a handoff action at all, add a handoff edge to the graph
         const firstHandoffAction = toolActions.find((action) => equals(operations[action.id]?.type, commonConstants.NODE.TYPE.HANDOFF));
         if (firstHandoffAction) {
-          const inputParameters = (
-            operationsState?.inputParameters?.[firstHandoffAction.id] ?? beforeInputParameters?.[firstHandoffAction.id]
+          const inputParameters = getEffectiveOperationEntry(
+            compare,
+            firstHandoffAction.id,
+            operationsState?.inputParameters,
+            compare?.beforeInputParameters
           )?.parameterGroups?.default?.parameters;
           const handoffTarget = inputParameters?.find((param) => equals(param.parameterName, 'name'))?.value?.[0]?.value ?? '';
           const pair = JSON.stringify([child.id, handoffTarget]);

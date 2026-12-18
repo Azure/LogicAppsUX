@@ -19,6 +19,7 @@ import type {
   NodeOutputs,
 } from '../../state/operation/operationMetadataSlice';
 import operationMetadataReducer, {
+  clearOperationInfo,
   ErrorLevel,
   updateErrorDetails,
   initializeOperationInfo,
@@ -136,6 +137,9 @@ export const initializeOperationMetadata = async (
   dispatch: Dispatch,
   pasteParams?: PasteScopeAdditionalParams
 ): Promise<void> => {
+  if (!pasteParams) {
+    dispatch(clearOperationInfo());
+  }
   initializeConnectorsForReferences(references);
 
   const promises: Promise<NodeDataWithOperationMetadata[] | undefined>[] = [];

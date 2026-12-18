@@ -1,8 +1,17 @@
 import { createSelector } from '@reduxjs/toolkit';
+import { getRecordEntry } from '@microsoft/logic-apps-shared';
 import commonConstants from '../../../common/constants';
 import type { RootState } from '../../store';
+import { isNodeRemovedInCompare } from '../../utils/compare/compareFilters';
 import { projectCompareOverlayGraph } from '../../utils/compare/workflowDiff';
 import type { Operations } from '../workflow/workflowInterfaces';
+
+export const getEffectiveOperationEntry = <T>(
+  compare: RootState['compare'],
+  nodeId: string,
+  draft: Record<string, T> | undefined,
+  baseline: Record<string, T> | undefined
+): T | undefined => getRecordEntry(isNodeRemovedInCompare(compare, nodeId) ? baseline : draft, nodeId);
 
 export const selectEffectiveCompareOverlay = createSelector(
   [

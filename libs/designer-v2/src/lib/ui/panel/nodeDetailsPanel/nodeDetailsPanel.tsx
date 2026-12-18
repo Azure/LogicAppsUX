@@ -15,7 +15,7 @@ import {
 } from '../../../core/state/panel/panelSelectors';
 import { setAlternateSelectedNode, updatePanelLocation } from '../../../core/state/panel/panelSlice';
 import { useUndoRedoClickToggle } from '../../../core/state/undoRedo/undoRedoSelectors';
-import { useRawInputParameters } from '../../../core/state/operation/operationSelector';
+import { selectEffectiveOperationInfo, useRawInputParameters } from '../../../core/state/operation/operationSelector';
 import {
   selectEffectiveNodesMetadata,
   selectEffectiveOperations,
@@ -78,9 +78,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
     const effectiveNodesMetadata = selectEffectiveNodesMetadata(state);
     const isAgent = equals(getRecordEntry(effectiveOperations, selectedNode)?.type, 'agent');
     const isTrigger = isTriggerNode(selectedNode, effectiveNodesMetadata) && !isAgent;
-    const operationInfo =
-      getRecordEntry(state.operations.operationInfo, selectedNode) ??
-      (state.compare?.isCompareView ? getRecordEntry(state.compare.baselineMetadata?.operationInfo, selectedNode) : undefined);
+    const operationInfo = selectEffectiveOperationInfo(state, selectedNode);
     return {
       isTrigger,
       nodesMetadata: effectiveNodesMetadata,

@@ -28,7 +28,8 @@ import {
 } from '../../workflow/workflowSelectors';
 import workflowReducer, { collapseGraphsToShowNode } from '../../workflow/workflowSlice';
 import { useNodeConnectionId } from '../../connection/connectionSelector';
-import { useParameterStaticResult } from '../../operation/operationSelector';
+import { useOperationVisuals, useParameterStaticResult, useRawInputParameters } from '../../operation/operationSelector';
+import { useOperationInfo } from '../../selectors/actionMetadataSelector';
 import { StaticResultOption } from '../../../actions/bjsworkflow/staticresults';
 
 const createWrapper = (
@@ -442,6 +443,61 @@ describe('compareSelectors', () => {
       name: 'Removed_Action0',
       staticResultOptions: StaticResultOption.ENABLED,
     });
+  });
+
+  it('uses only Production operation metadata for removed nodes, even while stale Draft data is present', () => {
+    const staleInfo = { connectorId: 'draft', operationId: 'compose', type: 'Compose' };
+    const baselineInfo = { connectorId: 'production', operationId: 'request', type: 'Request' };
+    const staleInputs = { parameterGroups: {}, preservedConnectionInputs: { origin: 'draft' } };
+    const baselineInputs = { parameterGroups: {}, preservedConnectionInputs: { origin: 'production' } };
+    const store = configureStore({
+      reducer: {
+        compare: compareSlice.reducer,
+        operations: () => ({
+          operationInfo: { Removed: staleInfo },
+          operationMetadata: { Removed: { iconUri: 'draft.svg', brandColor: 'blue' } },
+          inputParameters: { Removed: staleInputs, Live: staleInputs },
+        }),
+      },
+    });
+    store.dispatch(
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: {
+            Removed: { nodeId: 'Removed', status: 'removed', before: { type: 'Request' } },
+            Live: { nodeId: 'Live', status: 'modified', before: { type: 'Request' }, after: { type: 'Compose' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 1, removed: 1, unchanged: 0, edgeChanges: 0 },
+        },
+      })
+    );
+    store.dispatch(
+      setCompareBaselineData({
+        beforeInputParameters: { Removed: baselineInputs, Live: baselineInputs },
+        beforeSettings: {},
+        baselineMetadata: {
+          ...store.getState().compare.baselineMetadata,
+          operationInfo: { Removed: baselineInfo, Live: baselineInfo },
+          operationMetadata: { Removed: { iconUri: 'production.svg', brandColor: 'green' } },
+        },
+      })
+    );
+    const wrapper = ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+    const { result, rerender } = renderHook(
+      ({ id }) => ({ info: useOperationInfo(id), visuals: useOperationVisuals(id), inputs: useRawInputParameters(id) }),
+      { initialProps: { id: 'Removed' }, wrapper }
+    );
+    expect(result.current).toEqual({
+      info: baselineInfo,
+      visuals: { iconUri: 'production.svg', brandColor: 'green' },
+      inputs: baselineInputs,
+    });
+
+    rerender({ id: 'Live' });
+    expect(result.current.info.type).toBe('');
+    expect(result.current.inputs).toEqual(staleInputs);
   });
 
   it("reads a removed agent's handoffs from Production, without restoring a live agent's deleted tools", () => {
