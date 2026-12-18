@@ -2,8 +2,14 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { InitOperationManifestService, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import { updateNodeFromCodeView } from '../updateNodeFromCodeView';
+import { invalidateGraphLoadGeneration } from '../../../parsers/ParseReduxAction';
 import workflowReducer from '../../../state/workflow/workflowSlice';
-import operationsReducer, { initializeNodes } from '../../../state/operation/operationMetadataSlice';
+import operationsReducer, {
+  ErrorLevel,
+  initializeNodes,
+  initializeOperationInfo,
+  updateErrorDetails,
+} from '../../../state/operation/operationMetadataSlice';
 import tokensReducer, { initializeTokensAndVariables } from '../../../state/tokens/tokensSlice';
 import panelReducer from '../../../state/panel/panelSlice';
 import connectionsReducer, { initializeConnectionReferences, setNodeConnectionMapping } from '../../../state/connection/connectionSlice';
@@ -114,7 +120,7 @@ const buildWorkflowState = (): WorkflowState =>
     flowErrors: {},
   }) as unknown as WorkflowState;
 
-const makeStore = () =>
+const makeStore = (workflow = buildWorkflowState()) =>
   configureStore({
     reducer: {
       workflow: workflowReducer,
@@ -125,7 +131,7 @@ const makeStore = () =>
       workflowParameters: workflowParametersReducer,
     },
     middleware: (getDefaultMiddleware) => getDefaultMiddleware({ serializableCheck: false }),
-    preloadedState: { workflow: buildWorkflowState() } as any,
+    preloadedState: { workflow } as any,
   });
 
 type TestStore = ReturnType<typeof makeStore>;
@@ -171,6 +177,21 @@ describe('updateNodeFromCodeView', () => {
     // B->C edge removed and a trigger->C edge created.
     const edgeIds = (workflow.graph?.edges ?? []).map((edge) => edge.id).sort();
     expect(edgeIds).toEqual(['A-B', 'manual-A', 'manual-C']);
+  });
+
+  test.each([{ comment: 'edited' }, undefined])('keeps edited action metadata (%j) through node hydration', async (metadata) => {
+    const workflow = buildWorkflowState();
+    workflow.nodesMetadata.C.actionMetadata = { comment: 'original', deletedKey: 'old' };
+    const testStore = makeStore(workflow);
+    testStore.dispatch(
+      initializeNodes({ nodes: [{ ...makeNodeData('C'), actionMetadata: workflow.nodesMetadata.C.actionMetadata }], clearExisting: false })
+    );
+
+    await testStore
+      .dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: { ...composeWithoutRunAfter, metadata } }))
+      .unwrap();
+
+    expect(testStore.getState().operations.actionMetadata.C).toEqual(metadata);
   });
 
   test('synchronizes exact literal, expression, and literal connection mappings using the real import helper', async () => {
@@ -320,5 +341,64 @@ describe('updateNodeFromCodeView', () => {
 
     // The finally block resets it back to false once the mutation completes.
     expect(store.getState().panel.isLoading).toBe(false);
+  });
+
+  test('aborts stale metadata and token writes if graph load generation advances mid-flight', async () => {
+    let resumeManifest!: () => void;
+    let notifyManifestStarted!: () => void;
+    const manifestStarted = new Promise<void>((resolve) => {
+      notifyManifestStarted = resolve;
+    });
+    const pendingManifest = new Promise<void>((resolve) => {
+      resumeManifest = resolve;
+    });
+    mockManifest.mockImplementationOnce(async (nodeId, _operation, _files, _isTrigger, _workflowKind, dispatch) => {
+      notifyManifestStarted();
+      await pendingManifest;
+      dispatch(initializeOperationInfo({ id: nodeId, type: 'Compose', connectorId: 'stale', operationId: 'stale' }));
+      dispatch(updateErrorDetails({ id: nodeId, errorInfo: { level: ErrorLevel.Critical, message: 'Stale manifest failure' } }));
+      return [makeNodeData(nodeId)];
+    });
+    const staleVars = [{ name: 'staleVar', type: 'String' }];
+    mockInitializeVariables.mockReturnValue({ C: staleVars } as any);
+
+    const promise = store.dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: composeWithoutRunAfter }));
+    await manifestStarted;
+    invalidateGraphLoadGeneration();
+    store.dispatch(initializeOperationInfo({ id: 'C', type: 'Compose', connectorId: 'restored', operationId: 'restored' }));
+    resumeManifest();
+    await promise;
+
+    expect(store.getState().operations.operationInfo.C?.operationId).toBe('restored');
+    expect(store.getState().operations.errors.C?.[ErrorLevel.Critical]).toBeUndefined();
+    expect((store.getState().tokens.variables as any).C).toBeUndefined();
+    expect(store.getState().panel.isLoading).toBe(false);
+  });
+
+  test.each([false, true])('only applies dispatches from the current dynamic hydration (superseded: %s)', async (superseded) => {
+    let resumeHydration!: () => void;
+    let notifyHydrationStarted!: () => void;
+    const pendingHydration = new Promise<void>((resolve) => {
+      resumeHydration = resolve;
+    });
+    const hydrationStarted = new Promise<void>((resolve) => {
+      notifyHydrationStarted = resolve;
+    });
+    vi.mocked(operationDeserializer.initializeDynamicDataInNodes).mockImplementationOnce(async (_getState, dispatch) => {
+      notifyHydrationStarted();
+      await pendingHydration;
+      dispatch(updateErrorDetails({ id: 'C', errorInfo: { level: ErrorLevel.Critical, message: 'Hydration failure' } }));
+    });
+
+    const promise = store.dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: composeWithoutRunAfter }));
+    await hydrationStarted;
+    if (superseded) {
+      invalidateGraphLoadGeneration();
+    }
+    resumeHydration();
+    await promise;
+
+    expect(store.getState().operations.errors.C?.[ErrorLevel.Critical]?.message).toBe(superseded ? undefined : 'Hydration failure');
+    expect(initialize.updateAllUpstreamNodes).toHaveBeenCalledTimes(superseded ? 0 : 1);
   });
 });

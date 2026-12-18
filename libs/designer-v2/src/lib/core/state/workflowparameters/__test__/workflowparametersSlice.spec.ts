@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import workflowParametersReducer, { initializeParameters, type WorkflowParametersState } from '../workflowparametersSlice';
+import workflowParametersReducer, { initializeParameters, updateParameter, type WorkflowParametersState } from '../workflowparametersSlice';
 
 describe('workflowParametersSlice initializeParameters validationErrors reconciliation', () => {
   it('rekeys still-valid errors by parameter name when Compare reinitializes UUID IDs to name IDs', () => {
@@ -76,5 +76,18 @@ describe('workflowParametersSlice initializeParameters validationErrors reconcil
 
     expect(next.validationErrors.ratio?.value).toBeTruthy();
     expect(next.validationErrors.ratio?.defaultValue).toBeTruthy();
+  });
+
+  it('clears a stale required-value error on Object null reinitialization and accepts the editor text', () => {
+    const config = { name: 'config', type: 'Object', isEditable: true };
+    const loaded = workflowParametersReducer(undefined, initializeParameters({ config }));
+    const withMissingValue = workflowParametersReducer(loaded, updateParameter({ id: 'config', newDefinition: config }));
+    expect(withMissingValue.validationErrors.config?.value).toBeTruthy();
+
+    const reloaded = workflowParametersReducer(withMissingValue, initializeParameters({ config: { ...config, value: null } }));
+    expect(reloaded.validationErrors.config).toBeUndefined();
+
+    const edited = workflowParametersReducer(reloaded, updateParameter({ id: 'config', newDefinition: { ...config, value: 'null' } }));
+    expect(edited.validationErrors.config).toBeUndefined();
   });
 });

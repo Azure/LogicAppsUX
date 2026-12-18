@@ -10,16 +10,18 @@ import { deinitializeNodes, initializeNodeOperationInputsData } from '../../../.
 import { getAllNodeData } from '../../../../../core/configuretemplate/utils/helper';
 import { initializeOperationDetails } from '../../../../../core/templates/utils/parametershelper';
 import { setIsWorkflowParametersDirty } from '../../../../../core/state/workflowparameters/workflowparametersSlice';
-import { useReadOnly, useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
 import { isWorkflowEditLocked } from '../../../../../core/state/designerOptions/workflowEditLock';
 import { getActiveGraphLoadGeneration } from '../../../../../core/parsers/graphLoadGeneration';
+import { isNodeRemovedInCompare } from '../../../../../core/utils/compare';
 import { equals } from '@microsoft/logic-apps-shared';
 
 export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const dispatch = useDispatch<AppDispatch>();
   const store = useStore<RootState>();
-  const effectiveReadOnly = useReadOnly();
+  const effectiveReadOnly = useIsNodeReadOnly(selectedNodeId);
   const supportedChannels = useSupportedChannels(selectedNodeId);
   const channel = useMemo(() => (supportedChannels.length > 0 ? supportedChannels[0] : undefined), [supportedChannels]);
   const [isLoading, setIsLoading] = useState(false);
@@ -32,10 +34,15 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
     [channel?.output.type, selectedNodeId]
   );
 
-  const inputChannelParameters = useSelector((state: RootState) => state.operations.inputParameters[inputNodeId]);
+  const isRemovedInCompare = useSelector((state: RootState) => isNodeRemovedInCompare(state.compare, selectedNodeId));
+
+  const inputChannelParameters = useSelector((state: RootState) =>
+    isRemovedInCompare ? state.compare?.beforeInputParameters?.[inputNodeId] : state.operations.inputParameters[inputNodeId]
+  );
 
   const agentIdWhereChannelIsEnabled = useSelector((state: RootState) => {
-    const keys = Object.keys(state.operations.inputParameters);
+    const sourceParameters = isRemovedInCompare ? (state.compare?.beforeInputParameters ?? {}) : state.operations.inputParameters;
+    const keys = Object.keys(sourceParameters);
     const inputChannelSuffix = `${constants.CHANNELS.INPUT}${channel?.input?.type}`;
     const channelEnabled = keys.find((key) => key.endsWith(inputChannelSuffix)) ?? '';
 
@@ -47,7 +54,9 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
     [agentIdWhereChannelIsEnabled, selectedNodeId]
   );
 
-  const outputChannelParameters = useSelector((state: RootState) => state.operations.inputParameters[outputNodeId]);
+  const outputChannelParameters = useSelector((state: RootState) =>
+    isRemovedInCompare ? state.compare?.beforeInputParameters?.[outputNodeId] : state.operations.inputParameters[outputNodeId]
+  );
 
   const intl = useIntl();
 
@@ -169,7 +178,8 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
         const currentState = store.getState();
         if (
           getActiveGraphLoadGeneration() !== startGeneration ||
-          isWorkflowEditLocked(currentState.designerOptions, currentState.compare)
+          isWorkflowEditLocked(currentState.designerOptions) ||
+          isNodeRemovedInCompare(currentState.compare, selectedNodeId)
         ) {
           return;
         }
@@ -216,7 +226,7 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
         setIsLoading(false);
       }
     },
-    [dispatch, store, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters]
+    [dispatch, store, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters, selectedNodeId]
   );
 
   const onOptionChange = useCallback(

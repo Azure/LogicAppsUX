@@ -7,6 +7,7 @@ import {
   StandardManagementError,
   StandardManagementHttpClient,
 } from '../../../../../../../libs/logic-apps-shared/src/designer-client-services/lib/standard/management';
+import { StandardCustomCodeService } from '../../../../../../../libs/logic-apps-shared/src/designer-client-services/lib/standard/customcode';
 import {
   AzureManagementArmClient,
   armOnlyStandardManagement,
@@ -27,6 +28,10 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   legacyGet: vi.fn(),
   legacyPost: vi.fn(),
+  uploadCustomCode: vi.fn(),
+  deleteCustomCode: vi.fn(),
+  uploadCustomCodeAppFile: vi.fn(),
+  log: vi.fn(),
 }));
 
 vi.mock('axios', () => ({
@@ -41,6 +46,13 @@ vi.mock('../../../../environments/environment', () => ({ environment: {} }));
 vi.mock('@microsoft/logic-apps-shared', async () => ({
   ...(await import('../../../../../../../libs/logic-apps-shared/src/designer-client-services/lib/standard/management')),
   equals: (a: unknown, b: unknown) => a === b,
+  LogEntryLevel: { Error: 0, Warning: 1, Trace: 2, Verbose: 3 },
+  LoggerService: () => ({ log: mocks.log }),
+  CustomCodeService: () => ({
+    uploadCustomCode: mocks.uploadCustomCode,
+    deleteCustomCode: mocks.deleteCustomCode,
+    uploadCustomCodeAppFile: mocks.uploadCustomCodeAppFile,
+  }),
 }));
 vi.mock('@microsoft/logic-apps-designer', async () => {
   const { QueryClient } = await import('@tanstack/react-query');
@@ -103,6 +115,10 @@ describe('Azure-connected Standard management helper entrypoints', () => {
     mocks.post.mockReset().mockResolvedValue({ status: 200, data: {}, headers: {} });
     mocks.legacyGet.mockReset().mockResolvedValue({ status: 200, data: { name: 'run' }, headers: {} });
     mocks.legacyPost.mockReset().mockResolvedValue({ status: 200, data: {}, headers: {} });
+    mocks.uploadCustomCode.mockReset().mockResolvedValue(undefined);
+    mocks.deleteCustomCode.mockReset().mockResolvedValue(undefined);
+    mocks.uploadCustomCodeAppFile.mockReset().mockResolvedValue(undefined);
+    mocks.log.mockReset();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
   afterEach(cleanup);
@@ -600,5 +616,194 @@ describe('Azure-connected Standard management helper entrypoints', () => {
     });
     expect(mocks.legacyGet).toHaveBeenCalledOnce();
     expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it('awaits VFS notes and custom code writes before clearing dirty state and propagates VFS failures', async () => {
+    let resolveNotes!: () => void;
+    mocks.uploadCustomCode.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveNotes = resolve;
+        })
+    );
+    const clearDirtyState = vi.fn();
+    const notes = {
+      n1: { content: 'Hello', color: '#FFFFCC', metadata: { position: { x: 0, y: 0 }, width: 100, height: 80 } },
+    };
+
+    const pendingSave = saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      notes,
+      undefined,
+      clearDirtyState,
+      { skipValidation: true }
+    );
+
+    // Wait for deployWorkflowArtifacts POST to resolve while notes VFS upload is still pending
+    await vi.waitFor(() => expect(mocks.legacyPost).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(clearDirtyState).not.toHaveBeenCalled();
+
+    resolveNotes();
+    await expect(pendingSave).resolves.toHaveProperty(['files', 'Order/workflow.json']);
+    expect(clearDirtyState).toHaveBeenCalledOnce();
+
+    // Now simulate a concrete StandardCustomCodeService HTTP 404 VFS upload failure — must reject and never clear dirty state
+    const notFoundError = Object.assign(new Error('VFS endpoint not found'), { httpStatusCode: 404 });
+    const concreteCustomCodeService = new StandardCustomCodeService({
+      apiVersion: '2022-03-01',
+      baseUrl: 'https://management.azure.com',
+      subscriptionId: 'test',
+      resourceGroup: 'test',
+      appName: 'test',
+      workflowName: 'Order',
+      httpClient: { put: vi.fn().mockRejectedValue(notFoundError) } as unknown as IHttpClient,
+    });
+
+    mocks.uploadCustomCode.mockImplementationOnce((payload) => concreteCustomCodeService.uploadCustomCode(payload));
+    const clearDirtyOnFailure = vi.fn();
+    await expect(
+      saveWorkflowStandard(
+        resourceId,
+        [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        notes,
+        undefined,
+        clearDirtyOnFailure,
+        { skipValidation: true }
+      )
+    ).rejects.toBe(notFoundError);
+    expect(clearDirtyOnFailure).not.toHaveBeenCalled();
+  });
+
+  it.each(['invalid', 'stale', 'ready'])('runs the Code View publish gate only after validation (%s)', async (state) => {
+    if (state === 'invalid') {
+      mocks.legacyPost.mockRejectedValueOnce(Object.assign(new Error('Invalid workflow'), { status: 400 }));
+    }
+    const beforePublish = vi.fn(async () => {
+      expect(mocks.legacyPost).toHaveBeenCalledOnce();
+      expect(mocks.legacyPost.mock.calls[0][0]).toContain('/validate?');
+      expect(mocks.uploadCustomCode).not.toHaveBeenCalled();
+      return state === 'ready';
+    });
+    const clearDirtyState = vi.fn();
+    await saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      clearDirtyState,
+      { beforePublish }
+    );
+
+    expect(beforePublish).toHaveBeenCalledTimes(state === 'invalid' ? 0 : 1);
+    expect(mocks.legacyPost).toHaveBeenCalledTimes(state === 'ready' ? 2 : 1);
+    expect(clearDirtyState).toHaveBeenCalledTimes(state === 'ready' ? 1 : 0);
+  });
+
+  it('uploads an empty restored script before clearing dirty state', async () => {
+    let completeUpload!: () => void;
+    mocks.uploadCustomCode.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          completeUpload = resolve;
+        })
+    );
+    const clearDirtyState = vi.fn();
+    const save = saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        customCodeFiles: { 'Run.ps1': { nodeId: 'Run', fileExtension: '.ps1', fileData: '', isModified: true, isDeleted: false } },
+        appFiles: {},
+      },
+      undefined,
+      undefined,
+      clearDirtyState,
+      { skipValidation: true }
+    );
+
+    await vi.waitFor(() =>
+      expect(mocks.uploadCustomCode).toHaveBeenCalledWith({ fileName: 'Run.ps1', fileExtension: '.ps1', fileData: '' })
+    );
+    expect(clearDirtyState).not.toHaveBeenCalled();
+    completeUpload();
+    await save;
+    expect(clearDirtyState).toHaveBeenCalledOnce();
+  });
+
+  it.each(['app file', 'script', 'notes'])('waits for the pending %s before reporting a failed Publish', async (pendingFile) => {
+    let finishWrite!: () => void;
+    const pendingWrite = new Promise<void>((resolve) => {
+      finishWrite = resolve;
+    });
+    const failure = new Error('Artifact write failed');
+    mocks.uploadCustomCode.mockImplementation(({ fileName }) => {
+      if (fileName === 'notes.json') {
+        return pendingFile === 'notes' ? pendingWrite : Promise.reject(failure);
+      }
+      return pendingFile === 'script' ? pendingWrite : Promise.resolve();
+    });
+    if (pendingFile !== 'script') {
+      mocks.deleteCustomCode.mockRejectedValue(failure);
+    }
+    if (pendingFile === 'app file') {
+      mocks.uploadCustomCodeAppFile.mockReturnValue(pendingWrite);
+    }
+
+    const clearDirtyState = vi.fn();
+    const settled = vi.fn();
+    const save = saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        customCodeFiles: {
+          'Run.ps1': { nodeId: 'Run', fileExtension: '.ps1', fileData: '', isModified: true, isDeleted: false },
+          'Old.ps1': { nodeId: 'Old', fileExtension: '.ps1', fileData: '', isModified: false, isDeleted: true },
+        },
+        appFiles: { 'requirements.psd1': '@{}' },
+      },
+      pendingFile === 'app file' ? undefined : {},
+      undefined,
+      clearDirtyState,
+      { skipValidation: true }
+    );
+    void save.then(settled, settled);
+
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(mocks.legacyPost).toHaveBeenCalledOnce();
+      expect(mocks.deleteCustomCode).toHaveBeenCalledWith('Old.ps1');
+      expect(mocks.uploadCustomCodeAppFile).toHaveBeenCalledWith({ fileName: 'requirements.psd1', fileData: '@{}' });
+      expect(settled).not.toHaveBeenCalled();
+    } finally {
+      finishWrite();
+    }
+
+    await expect(save).rejects.toBe(failure);
+    expect(clearDirtyState).not.toHaveBeenCalled();
   });
 });

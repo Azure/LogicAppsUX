@@ -10,6 +10,8 @@ import {
   useSharedNodeUi,
 } from '../core/state/designerOptions/designerOptionsSelectors';
 import { useOperationPanelSelectedNodeId, useOperationPanelSelectedNodeIds } from '../core/state/panel/panelSelectors';
+import { useIsNodeOrAncestorRemovedInCompare } from '../core/state/compare';
+import { isNodeOrAncestorRemovedInCompare } from '../core/utils/compare';
 import { setNodeSelection } from '../core/state/panel/panelSlice';
 import { setShowDeleteModalNodeId, setShowMultiSelectDeleteModal } from '../core/state/designerView/designerViewSlice';
 import { useAllSelectableNodeIds, useRunInstance } from '../core/state/workflow/workflowSelectors';
@@ -134,6 +136,10 @@ export const Designer = (props: DesignerProps) => {
 
   const selectedNodeId = useOperationPanelSelectedNodeId();
   const selectedNodeIds = useOperationPanelSelectedNodeIds();
+  const isSelectedNodeRemovedInCompare = useIsNodeOrAncestorRemovedInCompare(selectedNodeId);
+  const hasDeletableMultiSelection = useSelector((state: RootState) =>
+    selectedNodeIds.some((id) => !isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, id))
+  );
   const allSelectableNodeIds = useAllSelectableNodeIds();
 
   // Delete / Backspace: open the delete confirmation for the current selection (single or multi).
@@ -141,9 +147,12 @@ export const Designer = (props: DesignerProps) => {
     ['delete', 'backspace'],
     (event) => {
       if (selectedNodeIds.length > 1) {
+        if (!hasDeletableMultiSelection) {
+          return;
+        }
         event.preventDefault();
         dispatch(setShowMultiSelectDeleteModal(true));
-      } else if (selectedNodeId) {
+      } else if (selectedNodeId && !isSelectedNodeRemovedInCompare) {
         event.preventDefault();
         dispatch(setShowDeleteModalNodeId(selectedNodeId));
       }

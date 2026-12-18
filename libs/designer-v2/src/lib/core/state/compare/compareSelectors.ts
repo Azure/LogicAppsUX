@@ -5,11 +5,10 @@ import { IntlContext } from 'react-intl';
 import { ReactReduxContext, useSelector } from 'react-redux';
 import type { Settings } from '../../actions/bjsworkflow/settings';
 import type { RootState } from '../../store';
+import { isNodeOrAncestorRemovedInCompare, isNodeRemovedInCompare } from '../../utils/compare/compareFilters';
+import { emptyNonWorkflowCounts } from '../../utils/compare/nonWorkflowDiff';
 import {
-  emptyNonWorkflowCounts,
   getEdgeCompareKey,
-  getOrderedChangedNodeIds,
-  isNodeRemovedInCompare,
   type CompareStatus,
   type CompareSummary,
   type ConnectionReferenceCompareData,
@@ -18,8 +17,11 @@ import {
   type NonWorkflowCompareDiff,
   type NoteCompareData,
   type WorkflowParameterCompareData,
-} from '../../utils/compare';
+} from '../../utils/compare/types';
+import { getOrderedChangedNodeIds } from '../../utils/compare/workflowDiff';
 import type { NodeInputs } from '../operation/operationMetadataSlice';
+import { useReadOnly } from '../designerOptions/designerOptionsSelectors';
+import { selectEffectiveWorkflowGraph } from './compareOverlaySelectors';
 import type { CompareLabels, ResolvedCompareLabels } from './compareSlice';
 
 const emptySummary: CompareSummary = {
@@ -41,8 +43,35 @@ export const useIsCompareView = (): boolean => {
   return useSelector((state: RootState) => Boolean(state.compare?.isCompareView));
 };
 
+export const useIsCompareEditable = (): boolean => {
+  return useSelector((state: RootState) =>
+    Boolean(state.compare?.isCompareView && !state.designerOptions?.readOnly && !state.designerOptions?.isMonitoringView)
+  );
+};
+
 export const useIsNodeCompareRemoved = (nodeId: string | undefined): boolean => {
   return useSelector((state: RootState) => Boolean(nodeId && isNodeRemovedInCompare(state.compare, nodeId)));
+};
+
+export const useIsNodeOrAncestorRemovedInCompare = (nodeId: string | undefined): boolean => {
+  return useSelector((state: RootState) =>
+    Boolean(nodeId && isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, nodeId))
+  );
+};
+
+export const useIsNodeReadOnly = (nodeId?: string, parentNodeId?: string): boolean => {
+  const isReadOnly = useReadOnly();
+  const isCompareRemoved = useSelector((state: RootState) =>
+    Boolean(
+      isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, nodeId) ||
+        isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, parentNodeId)
+    )
+  );
+  return isReadOnly || isCompareRemoved;
+};
+
+export const useCompareRevertVersion = (): number => {
+  return useSelector((state: RootState) => state.compare?.revertVersion ?? 0);
 };
 
 // Uses ReactReduxContext + useSyncExternalStore and IntlContext ?? getIntl() so components
@@ -188,7 +217,7 @@ const emptyChangedNodeIds: string[] = [];
 
 const selectOrderedChangedNodeIds = createSelector(
   (state: RootState) => state.compare?.isCompareView,
-  (state: RootState) => state.workflow?.graph,
+  selectEffectiveWorkflowGraph,
   (state: RootState) => state.compare?.nodes,
   (isCompareView, graph, nodes) => {
     if (!isCompareView || !nodes) {

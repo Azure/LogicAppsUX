@@ -16,6 +16,7 @@ const mockUseReadOnly = vi.fn().mockReturnValue(false);
 const mockUseNote = vi.fn();
 const mockUseNoteCompareData = vi.fn();
 const mockUseCompareLabels = vi.fn().mockReturnValue({ beforeLabel: 'Production', afterLabel: 'Draft' });
+const mockUseIsCompareEditable = vi.fn().mockReturnValue(false);
 
 vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useReadOnly: () => mockUseReadOnly(),
@@ -28,6 +29,7 @@ vi.mock('../../../core/state/notes/notesSelectors', () => ({
 vi.mock('../../../core/state/compare', () => ({
   useNoteCompareData: (...args: any[]) => mockUseNoteCompareData(...args),
   useCompareLabels: () => mockUseCompareLabels(),
+  useIsCompareEditable: () => mockUseIsCompareEditable(),
 }));
 
 vi.mock('../NoteNode/NoteMarkdownRenderer', () => ({

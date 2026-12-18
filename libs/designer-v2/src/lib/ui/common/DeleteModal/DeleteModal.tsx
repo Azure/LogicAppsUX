@@ -4,6 +4,7 @@ import { deleteOperation, deleteGraphNode } from '../../../core/actions/bjsworkf
 import { useShowDeleteModalNodeId } from '../../../core/state/designerView/designerViewSelectors';
 import { setShowDeleteModalNodeId } from '../../../core/state/designerView/designerViewSlice';
 import { useMonitoringView, useReadOnly } from '../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeOrAncestorRemovedInCompare } from '../../../core/state/compare';
 import { useActionMetadata, useWorkflowNode } from '../../../core/state/workflow/workflowSelectors';
 import { deleteAgentTool, deleteSwitchCase } from '../../../core/state/workflow/workflowSlice';
 import { DeleteNodeModal } from '@microsoft/designer-ui';
@@ -15,9 +16,10 @@ const DeleteModal = () => {
   const dispatch = useDispatch<AppDispatch>();
   const readOnly = useReadOnly();
   const monitoring = useMonitoringView();
-  const canDelete = !readOnly && !monitoring;
 
   const nodeId = useShowDeleteModalNodeId();
+  const isNodeRemovedInCompare = useIsNodeOrAncestorRemovedInCompare(nodeId);
+  const canDelete = !readOnly && !monitoring && !isNodeRemovedInCompare;
   const nodeName = useNodeDisplayName(nodeId);
   const nodeData = useWorkflowNode(nodeId);
   const metadata = useNodeMetadata(nodeId);

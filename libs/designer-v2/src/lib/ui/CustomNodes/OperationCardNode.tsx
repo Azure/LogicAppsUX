@@ -7,7 +7,6 @@ import {
   useMonitoringView,
   useNodeSelectAdditionalCallback,
   usePanelTabHideKeys,
-  useReadOnly,
   useSharedNodeUi,
   useSuppressDefaultNodeSelectFunctionality,
 } from '../../core/state/designerOptions/designerOptionsSelectors';
@@ -56,7 +55,7 @@ import {
   useIsCopilotModifiedNode,
   useSelectedLoopRepetition,
 } from '../../core/state/workflow/workflowSelectors';
-import { useNodeCompareStatus } from '../../core/state/compare';
+import { useIsNodeReadOnly, useNodeCompareStatus } from '../../core/state/compare';
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { setRepetitionRunData } from '../../core/state/workflow/workflowSlice';
 import { getAgentRepetitionIdentity, getScopeRepetitionName, useRepetitionName } from '../common/LoopsPager/helper';
@@ -198,7 +197,7 @@ const DefaultNode = ({ id, data }: NodeProps<OperationGraphNode>) => {
   const isLoadingDynamicData = useIsNodeLoadingDynamicData(id);
   const copilotModified = useIsCopilotModifiedNode(id);
   const compareStatus = useNodeCompareStatus(id);
-  const effectiveReadOnly = useReadOnly();
+  const effectiveReadOnly = useIsNodeReadOnly(id);
   const initialMountSettled = useInitialMountSettled();
 
   const suppressDefaultNodeSelect = useSuppressDefaultNodeSelectFunctionality();

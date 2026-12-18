@@ -33,6 +33,7 @@ export const undoRedoSlice = createSlice({
       // Add current edited panel details to state being added to history
       const newStateItem: StateHistoryItem = {
         compressedSlices: action.payload.compressedSlices,
+        ...(action.payload.pendingFoundryUpdates ? { pendingFoundryUpdates: action.payload.pendingFoundryUpdates } : {}),
         editedPanelTab: state.currentEditedPanelTab,
         editedPanelNode: state.currentEditedPanelNode,
       };
@@ -49,6 +50,7 @@ export const undoRedoSlice = createSlice({
       // Add current edited panel details to state being added to history
       const newStateItem: StateHistoryItem = {
         compressedSlices: action.payload.compressedSlices,
+        ...(action.payload.pendingFoundryUpdates ? { pendingFoundryUpdates: action.payload.pendingFoundryUpdates } : {}),
         editedPanelTab: state.currentEditedPanelTab,
         editedPanelNode: state.currentEditedPanelNode,
       };

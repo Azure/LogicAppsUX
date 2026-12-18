@@ -21,9 +21,13 @@ const mockState = vi.hoisted(() => ({
   selectedNodeId: undefined as string | undefined,
   isPanelCollapsed: true,
   currentPanelMode: undefined as string | undefined,
+  effectiveGraph: undefined as any,
 }));
 
-vi.mock('react-redux', () => ({ useDispatch: () => mockDispatch }));
+vi.mock('react-redux', () => ({
+  useDispatch: () => mockDispatch,
+  useStore: () => ({ getState: () => ({}) }),
+}));
 vi.mock('../../core/state/compare', () => ({
   useIsCompareView: () => mockState.isCompareView,
   useCompareLabels: () => mockState.labels,
@@ -39,6 +43,7 @@ vi.mock('../../core/state/panel/panelSelectors', () => ({
 }));
 vi.mock('../../core/state/workflow/workflowSelectors', () => ({
   useNodeDisplayName: (nodeId?: string) => (nodeId ? (mockState.nodeDisplayNames[nodeId] ?? nodeId) : ''),
+  selectEffectiveWorkflowGraph: () => mockState.effectiveGraph,
 }));
 
 describe('CompareDisplay', () => {
@@ -55,6 +60,7 @@ describe('CompareDisplay', () => {
       selectedNodeId: undefined,
       isPanelCollapsed: true,
       currentPanelMode: undefined,
+      effectiveGraph: { id: 'root', children: [{ id: 'Init_Total' }, { id: 'Legacy_Step' }, { id: 'VIP_Discount' }] },
       nonWorkflowCounts: { workflowParameters: { ...zeroCounts }, connectionReferences: { ...zeroCounts }, notes: { ...zeroCounts } },
     });
   });
@@ -73,7 +79,7 @@ describe('CompareDisplay', () => {
     expect(screen.getByText('No differences between Version 1 and Version 2.')).toBeInTheDocument();
   });
 
-  it('steps through changed nodes with wrap-around, syncs with panel selection, and focuses the canvas', () => {
+  it('steps through changed nodes with wrap-around, syncs with panel selection, and focuses the canvas using the effective graph', () => {
     mockState.summary = { added: 1, modified: 1, removed: 1, unchanged: 2, edgeChanges: 0 };
     mockState.orderedChangedNodeIds = ['Init_Total', 'Legacy_Step', 'VIP_Discount'];
     mockState.nodeStatuses = { Init_Total: 'modified', Legacy_Step: 'removed', VIP_Discount: 'added' };
@@ -86,7 +92,7 @@ describe('CompareDisplay', () => {
     fireEvent.click(screen.getByTestId('compare-pager-next'));
     vi.advanceTimersByTime(100);
     expect(mockDispatch.mock.calls.map((c) => [c[0].type, c[0].payload])).toEqual([
-      ['workflow/collapseGraphsToShowNode', 'Init_Total'],
+      ['workflow/collapseGraphsToShowNode', { nodeId: 'Init_Total', graph: mockState.effectiveGraph }],
       ['panel/changePanelNode', 'Init_Total'],
       ['workflow/setFocusNode', 'Init_Total'],
     ]);
@@ -94,7 +100,11 @@ describe('CompareDisplay', () => {
     mockDispatch.mockClear();
     fireEvent.click(screen.getByTestId('compare-pager-prev'));
     vi.advanceTimersByTime(100);
-    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual(['VIP_Discount', 'VIP_Discount', 'VIP_Discount']);
+    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual([
+      { nodeId: 'VIP_Discount', graph: mockState.effectiveGraph },
+      'VIP_Discount',
+      'VIP_Discount',
+    ]);
 
     mockState.currentPanelMode = 'Operation';
     mockState.isPanelCollapsed = false;
@@ -106,7 +116,11 @@ describe('CompareDisplay', () => {
     mockDispatch.mockClear();
     fireEvent.click(screen.getByTestId('compare-pager-next'));
     vi.advanceTimersByTime(100);
-    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual(['Init_Total', 'Init_Total', 'Init_Total']);
+    expect(mockDispatch.mock.calls.map((c) => c[0].payload)).toEqual([
+      { nodeId: 'Init_Total', graph: mockState.effectiveGraph },
+      'Init_Total',
+      'Init_Total',
+    ]);
   });
 
   it('renders accessible non-workflow buttons and custom footer actions', () => {

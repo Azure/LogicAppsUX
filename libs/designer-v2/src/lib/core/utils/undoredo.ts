@@ -11,7 +11,7 @@ import type { RootState } from '../store';
 import isEqual from 'lodash.isequal';
 import { updateParameterAndDependencies, type UpdateParameterAndDependenciesPayload } from './parameters/helper';
 import constants from '../../common/constants';
-import { updateStaticResults } from '../state/operation/operationMetadataSlice';
+import { ErrorLevel, updateStaticResults, type ErrorInfo } from '../state/operation/operationMetadataSlice';
 import type { AnyAction } from '@reduxjs/toolkit';
 import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import { replaceId } from '../state/workflow/workflowSlice';
@@ -20,6 +20,17 @@ import { transformOperationTitle } from './graph';
 // Module-level cache for diff-based compression: tracks slice references and compressed bytes from the last capture.
 let previousSliceRefs: Partial<Record<UndoRedoSliceName, unknown>> = {};
 let previousCompressedSlices: CompressedSliceMap = {};
+let previousIncludesDefinition = false;
+
+const checkpointErrorLevels = Object.values(ErrorLevel);
+type CheckpointErrors = Partial<Record<ErrorLevel, ErrorInfo>>;
+
+const checkpointError = ({ level, message, code, error }: ErrorInfo): ErrorInfo => ({
+  level,
+  message,
+  ...(code !== undefined ? { code } : {}),
+  ...(level === ErrorLevel.Connection && typeof error?.source === 'string' ? { error: { source: error.source } } : {}),
+});
 
 /**
  * Strips immutable and transient fields from a slice before serialization.
@@ -42,7 +53,25 @@ const stripSliceForSnapshot = (sliceName: UndoRedoSliceName, sliceData: unknown)
     }
 
     case 'operations': {
-      const { loadStatus: _ls, errors: _e, repetitionInfos: _rep, supportedChannels: _sc, ...rest } = sliceData as Record<string, unknown>;
+      const { loadStatus: _ls, errors, repetitionInfos: _rep, supportedChannels: _sc, ...rest } = sliceData as RootState['operations'];
+      // Checkpoint diagnostics with the graph and metadata they describe, not the live operation with the same ID.
+      const savedErrors = Object.fromEntries(
+        Object.entries(errors).flatMap(([id, details]) => {
+          const diagnostics: CheckpointErrors = {};
+          for (const level of checkpointErrorLevels) {
+            const error = details[level];
+            if (error) {
+              diagnostics[level] = checkpointError(error);
+            }
+          }
+          return Object.keys(diagnostics).length ? [[id, diagnostics]] : [];
+        })
+      );
+      return { ...rest, savedErrors };
+    }
+
+    case 'customCode': {
+      const { loadedFileData: _loaded, ...rest } = sliceData as RootState['customCode'];
       return rest;
     }
 
@@ -81,15 +110,24 @@ const restoreStrippedFields = (sliceName: UndoRedoSliceName, snapshotSlice: unkn
     }
 
     case 'operations': {
-      const current = currentSlice as Record<string, unknown>;
+      const current = currentSlice as RootState['operations'];
+      const { savedErrors, ...snapshot } = snapshotSlice as Partial<RootState['operations']> & {
+        savedErrors?: Record<string, CheckpointErrors>;
+      };
       return {
-        ...(snapshotSlice as Record<string, unknown>),
+        ...snapshot,
         loadStatus: current.loadStatus,
-        errors: current.errors,
+        errors: savedErrors ?? current.errors,
         repetitionInfos: current.repetitionInfos,
         supportedChannels: current.supportedChannels,
       };
     }
+
+    case 'customCode':
+      return {
+        ...(snapshotSlice as Omit<RootState['customCode'], 'loadedFileData'>),
+        loadedFileData: (currentSlice as RootState['customCode']).loadedFileData,
+      };
 
     case 'settings': {
       const current = currentSlice as Record<string, unknown>;
@@ -131,7 +169,7 @@ export const getCompressedSlicesFromRootState = (rootState: RootState, includeDe
     }
 
     if (
-      !(includeDefinition && sliceName === 'workflow') &&
+      (sliceName !== 'workflow' || includeDefinition === previousIncludesDefinition) &&
       currentSlice === previousSliceRefs[sliceName] &&
       previousCompressedSlices[sliceName]
     ) {
@@ -160,6 +198,7 @@ export const getCompressedSlicesFromRootState = (rootState: RootState, includeDe
 
   previousSliceRefs = Object.fromEntries(UNDO_REDO_SLICE_NAMES.map((name) => [name, rootState[name]]));
   previousCompressedSlices = result;
+  previousIncludesDefinition = includeDefinition;
 
   return result;
 };

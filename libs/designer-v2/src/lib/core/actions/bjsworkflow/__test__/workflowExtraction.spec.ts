@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InitLoggerService } from '@microsoft/logic-apps-shared';
 import type { Dispatch } from '@reduxjs/toolkit';
 import type { Workflow } from '../../../../common/models/workflow';
@@ -31,6 +31,7 @@ import { createDesignerStore, type RootState } from '../../../store';
 import { getRootStateFromCompressedSlices } from '../../../utils/undoredo';
 import { getConnectionsApiAndMapping } from '../connections';
 import * as connectionActions from '../connections';
+import { getPendingFoundryUpdate, restorePendingFoundryUpdates, setPendingFoundryUpdate } from '../foundryUpdates';
 import { updateWorkflowParameters } from '../initialize';
 import { initializeDynamicDataInNodes, initializeOperationMetadata } from '../operationdeserializer';
 import * as operationDeserializer from '../operationdeserializer';
@@ -116,21 +117,21 @@ function initializeMetadata(workflow: ReturnType<typeof Deserialize>, dispatch: 
   );
 }
 
-function createLiveStore() {
+function createLiveStore(workflow = original) {
   const store = createDesignerStore();
-  const deserializedWorkflow = Deserialize(original.definition, null, true, original.kind);
+  const deserializedWorkflow = Deserialize(workflow.definition, null, true, workflow.kind);
   store.dispatch(initWorkflowSpec('BJS'));
   store.dispatch(setWorkflowKind('stateful'));
   store.dispatch(
-    initializeGraphState.fulfilled({ deserializedWorkflow, originalDefinition: original.definition }, 'initial', {
-      workflowDefinition: original,
+    initializeGraphState.fulfilled({ deserializedWorkflow, originalDefinition: workflow.definition }, 'initial', {
+      workflowDefinition: workflow,
       runInstance: null,
     })
   );
   initializeMetadata(deserializedWorkflow, store.dispatch);
   store.dispatch(updateDynamicDataLoadStatus(true));
-  store.dispatch(initializeConnectionReferences(original.connectionReferences));
-  updateWorkflowParameters(original.parameters ?? {}, store.dispatch);
+  store.dispatch(initializeConnectionReferences(workflow.connectionReferences));
+  updateWorkflowParameters(workflow.parameters ?? {}, store.dispatch);
   store.dispatch(setNodeSelection(['A', 'B']));
   store.dispatch(setIsWorkflowDirty(true));
   return store;
@@ -170,6 +171,7 @@ describe('workflow extraction transaction', () => {
       .mockImplementation(async (workflow, _connections, _parameters, _options, _kind, dispatch) => {
         initializeMetadata(workflow, dispatch);
       });
+
     vi.mocked(initializeDynamicDataInNodes)
       .mockReset()
       .mockImplementation(async (_getState, dispatch) => {
@@ -194,6 +196,10 @@ describe('workflow extraction transaction', () => {
       prepare: vi.fn(() => release),
       commit: vi.fn().mockResolvedValue(completed),
     };
+  });
+
+  afterEach(() => {
+    restorePendingFoundryUpdates();
   });
 
   it.each(['readOnly', 'isMonitoringView'] as const)('refuses %s without locking or host work', async (option) => {
@@ -561,6 +567,41 @@ describe('workflow extraction transaction', () => {
     expect(live.getState().workflow.operations.Invoke_child).toBeDefined();
     expect(live.getState().operations.operationInfo.Invoke_child).toBeDefined();
     expect(service.commit).toHaveBeenCalledOnce();
+  });
+
+  it('preserves staged Foundry instructions on a surviving agent through extraction, Undo, and Redo', async () => {
+    const withAgent = (workflow: Workflow): Workflow => ({
+      ...workflow,
+      definition: {
+        ...workflow.definition,
+        actions: {
+          ...workflow.definition.actions,
+          Agent: { type: 'Agent', inputs: { parameters: { agentModelType: 'FoundryAgentServiceV2' } }, runAfter: {} },
+        },
+      },
+    });
+    const originalWithAgent = withAgent(original);
+    live = createLiveStore(originalWithAgent);
+    request.sourceFingerprint = workflowExtractionFingerprint(originalWithAgent);
+    request.plan.source = withAgent(source);
+    const staged = {
+      projectEndpoint: 'https://foundry.example',
+      agentId: 'draft-agent',
+      updates: { instructions: 'draft instructions' },
+    };
+    setPendingFoundryUpdate('Agent', staged);
+
+    await commitWorkflowExtraction(live, service, request, stages);
+    expect(live.getState().workflow.operations.Invoke_child).toBeDefined();
+    expect(getPendingFoundryUpdate('Agent')).toEqual(staged);
+
+    await live.dispatch(onUndoClick()).unwrap();
+    expect(live.getState().workflow.operations.A).toBeDefined();
+    expect(getPendingFoundryUpdate('Agent')).toEqual(staged);
+
+    await live.dispatch(onRedoClick()).unwrap();
+    expect(live.getState().workflow.operations.Invoke_child).toBeDefined();
+    expect(getPendingFoundryUpdate('Agent')).toEqual(staged);
   });
 
   it('marks the restored parent dirty when undoing an extraction of a previously saved workflow', async () => {

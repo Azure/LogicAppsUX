@@ -34,9 +34,16 @@ describe('parameterDiff', () => {
     expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'inputs.$.b', parameterName: 'x', label: 'X' }))?.id).toBe(
       'id-b'
     );
-    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'x', parameterName: 'a', label: 'X' }))?.id).toBe('id-a');
-    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'x', parameterName: 'x', label: 'Beta' }))?.id).toBe('id-b');
+    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: '', parameterName: 'a', label: 'X' }))?.id).toBe('id-a');
+    expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: '', parameterName: 'x', label: 'Beta' }))?.id).toBe('id-b');
     expect(findMatchingBeforeParameter(beforeInputs, makeParam({ parameterKey: 'y', parameterName: 'z', label: 'None' }))).toBeUndefined();
+  });
+
+  it('does not pair different schema keys just because their name or label matches', () => {
+    const before = makeParam({ parameterKey: 'inputs.$.headers.value', parameterName: 'value', label: 'Value' });
+    const draft = makeParam({ parameterKey: 'inputs.$.body.value', parameterName: 'value', label: 'Value' });
+
+    expect(findMatchingBeforeParameter(makeNodeInputs([before]), draft)).toBeUndefined();
   });
 
   it('ignores random IDs in segments and nested QueryBuilder editorViewModel groups', () => {

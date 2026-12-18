@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Deserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
-import { getOrderedChangedNodeIds, mergeDeserializedWorkflows, stripScopeChildren } from '../workflowDiff';
+import { getOrderedChangedNodeIds, mergeDeserializedWorkflows, projectCompareOverlayGraph, stripScopeChildren } from '../workflowDiff';
 import {
   getRemovedCompareNodeIds,
   isConnectionReferenceRemovedInCompare,
@@ -275,5 +275,32 @@ describe('workflowDiff', () => {
     expect(diff.nodes.Mcp_Tool?.status).toBe('modified');
     expect(diff.nodes.Mcp_Tool?.before?.inputs?.parameters?.url).toBe('https://v1');
     expect(diff.nodes.Mcp_Tool?.after?.inputs?.parameters?.url).toBe('https://v2');
+  });
+
+  it('keeps draft placeholder trigger alongside removed baseline trigger ghost when preserveDraftPlaceholderTrigger is enabled', () => {
+    const prodDeserialized = Deserialize(
+      buildDefinition({ Step_A: compose('a') }, { Prod_Trigger: { type: 'Request', kind: 'Http', inputs: {} } }),
+      undefined,
+      false
+    );
+    const draftDeserialized = Deserialize(buildDefinition({ Step_A: compose('a') }, {}), undefined, false);
+
+    const editableOverlay = projectCompareOverlayGraph(
+      { graph: draftDeserialized.graph, nodesMetadata: draftDeserialized.nodesMetadata },
+      { graph: prodDeserialized.graph, nodesMetadata: prodDeserialized.nodesMetadata },
+      { preserveDraftPlaceholderTrigger: true }
+    );
+    const editableRootIds = (editableOverlay.graph.children ?? []).map((c) => c.id);
+    expect(editableRootIds).toContain('Prod_Trigger');
+    expect(editableRootIds).toContain('builtin:newWorkflowTrigger');
+
+    const readOnlyOverlay = projectCompareOverlayGraph(
+      { graph: draftDeserialized.graph, nodesMetadata: draftDeserialized.nodesMetadata },
+      { graph: prodDeserialized.graph, nodesMetadata: prodDeserialized.nodesMetadata },
+      { preserveDraftPlaceholderTrigger: false }
+    );
+    const readOnlyRootIds = (readOnlyOverlay.graph.children ?? []).map((c) => c.id);
+    expect(readOnlyRootIds).toContain('Prod_Trigger');
+    expect(readOnlyRootIds).not.toContain('builtin:newWorkflowTrigger');
   });
 });

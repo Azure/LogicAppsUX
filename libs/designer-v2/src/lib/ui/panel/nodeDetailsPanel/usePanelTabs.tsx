@@ -9,7 +9,7 @@ import { useParameterValidationErrors } from '../../../core/state/operation/oper
 import { useIsNodePinnedToOperationPanel } from '../../../core/state/panel/panelSelectors';
 import { useSettingValidationErrors } from '../../../core/state/setting/settingSelector';
 import { useHasSchema } from '../../../core/state/staticresultschema/staitcresultsSelector';
-import { useRetryHistory } from '../../../core/state/workflow/workflowSelectors';
+import { selectEffectiveNodesMetadata, useRetryHistory } from '../../../core/state/workflow/workflowSelectors';
 import { hasNodeParameterChanges, hasNodeSettingsChanges } from '../../../core/utils/compare';
 import { isTriggerNode } from '../../../core/utils/graph';
 import { aboutTab } from './tabs/aboutTab';
@@ -35,7 +35,7 @@ export const usePanelTabs = ({ nodeId }: { nodeId: string }) => {
   const isMonitoringView = useMonitoringView();
   const panelTabHideKeys = usePanelTabHideKeys();
   const isPinnedNode = useIsNodePinnedToOperationPanel(nodeId);
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
   const operationInfo = useOperationInfo(nodeId);
   const nodeMetaData = useNodeMetadata(nodeId);
   const hasSchema = useHasSchema(operationInfo?.connectorId, operationInfo?.operationId);

@@ -6,7 +6,6 @@ import type {
   NodeChange,
   ReactFlowInstance,
   NodeDimensionChange,
-  NodePositionChange,
   XYPosition,
   OnSelectionChangeParams,
 } from '@xyflow/react';
@@ -27,7 +26,7 @@ import {
 import { useDispatch } from 'react-redux';
 import { useCompareEdges, useCompareNodes } from '../core/state/compare';
 import { getEdgeCompareKey } from '../core/utils/compare';
-import { useDebouncedEffect, useResizeObserver } from '@react-hookz/web';
+import { useResizeObserver } from '@react-hookz/web';
 import { useIntl } from 'react-intl';
 
 import { useAllAgentIds, useDisconnectedNodes, useIsGraphEmpty, useNodesMetadata } from '../core/state/workflow/workflowSelectors';
@@ -47,7 +46,7 @@ import { useLayout } from '../core/graphlayout';
 import { DesignerFlowViewPadding } from '../core/utils/designerLayoutHelpers';
 import { addAgentHandoff } from '../core/actions/bjsworkflow/handoff';
 import { setNodeContextMenuData } from '../core/state/designerView/designerViewSlice';
-import { useNotes } from '../core/state/notes/notesSelectors';
+import { useDraftNotes, useNotes } from '../core/state/notes/notesSelectors';
 import { updateNote } from '../core/state/notes/notesSlice';
 
 import GraphNode from './CustomNodes/GraphContainerNode';
@@ -199,42 +198,17 @@ const DesignerReactFlow = (props: any) => {
     [sharedOption]
   );
 
-  /// Position dispatch debounce (Only applicable for notes currently)
-
-  const [nodePositions, setNodePositions] = useState<Record<string, XYPosition> | undefined>(undefined);
-  useDebouncedEffect(
-    () => {
-      if (nodePositions && Object.keys(nodePositions).length > 0) {
-        for (const [id, position] of Object.entries(nodePositions)) {
-          dispatch(
-            updateNote({
-              id,
-              note: {
-                metadata: {
-                  position,
-                },
-              },
-            })
-          );
-        }
-        setNodePositions(undefined);
-      }
-    },
-    [dispatch, nodePositions],
-    500
-  );
-
-  /// Notes as nodes
-
+  const [draggedNotePositions, setDraggedNotePositions] = useState<Partial<Record<string, XYPosition>>>({});
   const notes = useNotes();
+  const draftNotes = useDraftNotes();
   const noteNodes: Node[] = useMemo(() => {
     return Object.entries(notes).map(
       ([id, note]) =>
         ({
           id,
           type: WORKFLOW_NODE_TYPES.NOTE_NODE,
-          position: nodePositions?.[id] ?? note.metadata?.position ?? { x: 0, y: 0 },
-          draggable: !isReadOnly,
+          position: (!isReadOnly && draftNotes[id] ? draggedNotePositions[id] : undefined) ?? note.metadata?.position ?? { x: 0, y: 0 },
+          draggable: !isReadOnly && !!draftNotes[id],
           dragHandle: '.note-drag-handle',
           measured: {
             width: note.metadata?.width ?? DEFAULT_NOTE_SIZE.width,
@@ -242,7 +216,7 @@ const DesignerReactFlow = (props: any) => {
           },
         }) as Node
     );
-  }, [notes, nodePositions, isReadOnly]);
+  }, [notes, draftNotes, draggedNotePositions, isReadOnly]);
 
   ///
 
@@ -648,16 +622,10 @@ const DesignerReactFlow = (props: any) => {
       }
       const actionChanges = [];
       for (const change of validChanges) {
-        const note = notes?.[change.id];
-        if (note) {
-          dispatch(
-            updateNote({
-              id: change.id,
-              note: {
-                metadata: change.dimensions,
-              },
-            })
-          );
+        if (notes[change.id]) {
+          if (draftNotes[change.id]) {
+            dispatch(updateNote({ id: change.id, note: { metadata: change.dimensions } }));
+          }
         } else if (!(actionNodes.find((node) => node.id === change.id)?.data.presentation as { shared?: boolean } | undefined)?.shared) {
           // Shared geometry is derived, not workflow state. Persisting it would leak into rollback.
           actionChanges.push(change);
@@ -667,35 +635,39 @@ const DesignerReactFlow = (props: any) => {
         dispatch(updateNodeSizes(actionChanges));
       }
     },
-    [dispatch, notes, actionNodes]
+    [dispatch, notes, draftNotes, actionNodes]
   );
 
   const handlePositionChanges = useCallback(
     (changes: NodeChange[]) => {
-      const validChanges = changes.filter(
-        (change) =>
-          change.type === 'position' &&
-          change?.id &&
-          change?.position &&
-          !Number.isNaN(change.position.x) &&
-          !Number.isNaN(change.position.y)
-      ) as NodePositionChange[];
-      if (validChanges.length === 0) {
+      if (isReadOnly) {
         return;
       }
-      for (const change of validChanges) {
-        const note = notes?.[change.id];
-        if (note) {
-          setNodePositions((prev) => ({
-            ...prev,
-            [change.id]: change.position!,
-          }));
-        } else {
-          // Non-note nodes position changes are not handled currently
+      for (const change of changes) {
+        if (change.type !== 'position' || !draftNotes[change.id]) {
+          continue;
         }
+        const { id, position, dragging } = change;
+        if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+          continue;
+        }
+        if (dragging) {
+          setDraggedNotePositions((previous) => ({ ...previous, [id]: position }));
+          continue;
+        }
+        // Commit on release so a delayed write can't overwrite a subsequent Revert.
+        dispatch(updateNote({ id, note: { metadata: { position } } }));
+        setDraggedNotePositions((previous) => {
+          if (!previous[id]) {
+            return previous;
+          }
+          const remaining = { ...previous };
+          delete remaining[id];
+          return remaining;
+        });
       }
     },
-    [notes]
+    [dispatch, draftNotes, isReadOnly]
   );
 
   const onNodesChange = useCallback(
