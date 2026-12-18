@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
-import type { ComponentProps, PropsWithChildren } from 'react';
+import { forwardRef, useImperativeHandle, type ComponentProps, type PropsWithChildren } from 'react';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FloatingRunButtonProps, Workflow } from '@microsoft/logic-apps-designer-v2';
-import type { saveWorkflowConsumption } from '../Services/WorkflowAndArtifacts';
+import type { saveWorkflowConsumption, validateWorkflowConsumption } from '../Services/WorkflowAndArtifacts';
 import type { DesignerCommandBar } from '../DesignerCommandBarV2';
 import DesignerEditorConsumption from '../laDesignerConsumptionV2';
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn<typeof saveWorkflowConsumption>(),
+  validate: vi.fn<typeof validateWorkflowConsumption>(),
+  code: '',
   runButton: undefined as FloatingRunButtonProps | undefined,
   workflow: undefined as Workflow | undefined,
   commandBar: undefined as ComponentProps<typeof DesignerCommandBar> | undefined,
@@ -39,6 +41,7 @@ vi.mock('../Services/WorkflowAndArtifacts', () => ({
   useCurrentTenantId: () => ({ data: 'tenant' }),
   useRunInstanceConsumption: () => ({ data: undefined }),
   saveWorkflowConsumption: mocks.save,
+  validateWorkflowConsumption: mocks.validate,
 }));
 vi.mock('@microsoft/logic-apps-designer-v2', () => ({
   DesignerProvider: ({ children }: PropsWithChildren) => <>{children}</>,
@@ -90,7 +93,12 @@ vi.mock('../DesignerCommandBarV2', () => ({
   },
 }));
 vi.mock('@microsoft/logic-apps-chatbot', () => ({ CoPilotChatbot: () => null }));
-vi.mock('../CodeViewV2', () => ({ default: () => null }));
+vi.mock('../CodeViewV2', () => ({
+  default: forwardRef((_props, ref) => {
+    useImperativeHandle(ref, () => ({ getValue: () => mocks.code, hasChanges: () => true }));
+    return null;
+  }),
+}));
 vi.mock('../Services/ChildWorkflow', () => ({ ChildWorkflowService: class {} }));
 vi.mock('../Services/HttpClient', () => ({ HttpClient: class {} }));
 vi.mock('../Services/OAuthService', () => ({ StandaloneOAuthService: class {} }));
@@ -118,6 +126,8 @@ const mountDesigner = (readOnly = false) => {
 describe('Consumption draft save safety', () => {
   beforeEach(() => {
     mocks.save.mockReset();
+    mocks.validate.mockReset().mockResolvedValue(undefined);
+    mocks.code = '';
     mocks.runButton = undefined;
     mocks.workflow = undefined;
     mocks.commandBar = undefined;
@@ -128,6 +138,37 @@ describe('Consumption draft save safety', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it.each(['missing definition', 'validation rejected', 'ready'])('gates Code View publish when %s', async (scenario) => {
+    const body = { definition: production.properties.definition };
+    mocks.code = JSON.stringify(scenario === 'missing definition' ? {} : body);
+    if (scenario === 'validation rejected') {
+      mocks.validate.mockRejectedValueOnce(new Error('Invalid workflow'));
+    }
+    const beforePublish = vi.fn().mockResolvedValue(true);
+    const clearDirtyState = vi.fn();
+    mountDesigner();
+    await waitFor(() => expect(mocks.commandBar?.isDesignerView).toBe(true));
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.commandBar?.isCodeView).toBe(true));
+    await act(async () => {
+      await mocks.commandBar?.saveWorkflowFromCode(clearDirtyState, beforePublish);
+    });
+
+    expect(mocks.validate).toHaveBeenCalledTimes(scenario === 'missing definition' ? 0 : 1);
+    if (scenario === 'ready') {
+      expect(mocks.validate).toHaveBeenCalledBefore(beforePublish);
+      expect(beforePublish).toHaveBeenCalledBefore(mocks.save);
+      expect(mocks.save).toHaveBeenCalledWith(production, body, clearDirtyState, { shouldConvertToConsumption: false, throwError: true });
+    } else {
+      expect(beforePublish).not.toHaveBeenCalled();
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(clearDirtyState).not.toHaveBeenCalled();
+      expect(window.alert).toHaveBeenCalledOnce();
+    }
   });
 
   it('reports draft persistence failures to both autosave and Run without clearing dirty state', async () => {

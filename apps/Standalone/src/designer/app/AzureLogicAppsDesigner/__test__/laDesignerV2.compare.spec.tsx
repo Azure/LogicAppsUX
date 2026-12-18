@@ -755,6 +755,10 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     mocks.codeEditorValue = JSON.stringify({ definition: codeEditedDef, kind: 'stateful' });
     mocks.codeEditorHasChanges = true;
     const clearDirtyState = vi.fn();
+    const beforePublish = vi.fn().mockResolvedValue(true);
+    mocks.saveWorkflowStandard.mockImplementationOnce(async (...args) => {
+      expect(await args[10].beforePublish()).toBe(true);
+    });
 
     mocks.serializeBJSWorkflow.mockResolvedValueOnce({
       ...makeSerialized({ sql: connRef('sql', 'sql') }),
@@ -762,7 +766,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       notes: compareEditedNotes,
     });
     await act(async () => {
-      await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+      await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState, beforePublish);
     });
 
     expect(mocks.saveWorkflowStandard).toHaveBeenCalledTimes(1);
@@ -772,6 +776,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     expect(notesArg).toEqual(compareEditedNotes);
     expect(clearDirtyArg).toBe(clearDirtyState);
     expect(isDraftSaveArg).toBe(false);
+    expect(beforePublish).toHaveBeenCalledOnce();
 
     mocks.codeEditorValue = undefined;
     mocks.codeEditorHasChanges = false;
@@ -803,7 +808,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
 
     const clearDirtyState = vi.fn();
     await act(async () => {
-      await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+      await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState, async () => true);
     });
 
     expect(mocks.saveWorkflowStandard).toHaveBeenCalledTimes(1);
@@ -834,13 +839,62 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
       try {
         const clearDirtyState = vi.fn();
+        const beforePublish = vi.fn().mockResolvedValue(true);
         await act(async () => {
-          await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+          await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState, beforePublish);
         });
 
         expect(mocks.saveWorkflowStandard).not.toHaveBeenCalled();
+        expect(beforePublish).not.toHaveBeenCalled();
         expect(clearDirtyState).not.toHaveBeenCalled();
         expect(alert).toHaveBeenCalledWith(expect.stringContaining('The Draft was not ready or changed'));
+      } finally {
+        alert.mockRestore();
+      }
+    }
+  );
+
+  it.each(['malformed JSON', 'stale after validation', 'stale during Foundry flush'])(
+    'does not persist a Code View publish that is %s',
+    async (scenario) => {
+      renderEditor();
+      await waitFor(() => expect(mocks.commandBar?.showCodeView).toBeDefined());
+      await act(async () => {
+        await mocks.commandBar?.showCodeView?.();
+      });
+      await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+      mocks.codeEditorValue =
+        scenario === 'malformed JSON' ? '{' : JSON.stringify({ definition: draftWorkflow.definition, kind: 'stateful' });
+      const beforePublish = vi.fn(async () => {
+        if (scenario === 'stale during Foundry flush') {
+          mocks.codeEditorValue = JSON.stringify({ definition: draftWorkflow.definition, kind: 'stateless' });
+        }
+        return true;
+      });
+      const persist = vi.fn();
+      if (scenario !== 'malformed JSON') {
+        mocks.saveWorkflowStandard.mockImplementationOnce(async (...args) => {
+          if (scenario === 'stale after validation') {
+            mocks.designerStoreState = { ...mocks.designerStoreState, notes: { notes: {} } };
+          }
+          if (await args[10].beforePublish()) {
+            persist();
+          }
+        });
+      }
+      const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      try {
+        const clearDirtyState = vi.fn();
+        await act(async () => {
+          await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState, beforePublish);
+        });
+
+        expect(beforePublish).toHaveBeenCalledTimes(scenario === 'stale during Foundry flush' ? 1 : 0);
+        expect(persist).not.toHaveBeenCalled();
+        expect(clearDirtyState).not.toHaveBeenCalled();
+        expect(alert).toHaveBeenCalledWith(
+          expect.stringContaining(scenario === 'malformed JSON' ? 'SyntaxError' : 'The Draft was not ready or changed')
+        );
       } finally {
         alert.mockRestore();
       }
@@ -938,7 +992,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
         notes: draftNotes,
       });
       await act(async () => {
-        await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+        await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState, async () => true);
       });
 
       expect(mocks.saveWorkflowStandard).toHaveBeenCalledTimes(1);

@@ -665,6 +665,7 @@ describe('Azure-connected Standard management helper entrypoints', () => {
       workflowName: 'Order',
       httpClient: { put: vi.fn().mockRejectedValue(notFoundError) } as unknown as IHttpClient,
     });
+
     mocks.uploadCustomCode.mockImplementationOnce((payload) => concreteCustomCodeService.uploadCustomCode(payload));
     const clearDirtyOnFailure = vi.fn();
     await expect(
@@ -683,6 +684,36 @@ describe('Azure-connected Standard management helper entrypoints', () => {
       )
     ).rejects.toBe(notFoundError);
     expect(clearDirtyOnFailure).not.toHaveBeenCalled();
+  });
+
+  it.each(['invalid', 'stale', 'ready'])('runs the Code View publish gate only after validation (%s)', async (state) => {
+    if (state === 'invalid') {
+      mocks.legacyPost.mockRejectedValueOnce(Object.assign(new Error('Invalid workflow'), { status: 400 }));
+    }
+    const beforePublish = vi.fn(async () => {
+      expect(mocks.legacyPost).toHaveBeenCalledOnce();
+      expect(mocks.legacyPost.mock.calls[0][0]).toContain('/validate?');
+      expect(mocks.uploadCustomCode).not.toHaveBeenCalled();
+      return state === 'ready';
+    });
+    const clearDirtyState = vi.fn();
+    await saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      clearDirtyState,
+      { beforePublish }
+    );
+
+    expect(beforePublish).toHaveBeenCalledTimes(state === 'invalid' ? 0 : 1);
+    expect(mocks.legacyPost).toHaveBeenCalledTimes(state === 'ready' ? 2 : 1);
+    expect(clearDirtyState).toHaveBeenCalledTimes(state === 'ready' ? 1 : 0);
   });
 
   it('uploads an empty restored script before clearing dirty state', async () => {

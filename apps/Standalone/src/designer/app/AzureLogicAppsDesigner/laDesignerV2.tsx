@@ -588,7 +588,8 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       workflowFromDesigner: Workflow,
       customCode: CustomCodeFileNameMapping | undefined,
       clearDirtyState: () => void,
-      isDraftSave?: boolean
+      isDraftSave?: boolean,
+      beforePublish?: () => Promise<boolean>
     ): Promise<any> => {
       const { definition, connectionReferences, parameters, notes, kind } = workflowFromDesigner;
       const workflowToSave = {
@@ -750,7 +751,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
           ? undefined
           : (notes as NotesData);
 
-      await saveWorkflowStandard(
+      const saved = await saveWorkflowStandard(
         siteResourceId,
         [{ name: workflowName, workflow: workflowToSave }],
         connectionsToUpdate,
@@ -761,10 +762,12 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         notesToUpdate,
         /*mcpServer*/ undefined,
         clearDirtyState,
-        { standardManagement, throwError: true },
+        { standardManagement, throwError: true, beforePublish },
         isDraftSave
       );
-      setConnectionReferencesOverride(undefined);
+      if (!beforePublish || saved) {
+        setConnectionReferencesOverride(undefined);
+      }
 
       return workflowToSave;
     },
@@ -794,17 +797,34 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     ]
   );
 
-  const saveWorkflowFromCode = async (clearDirtyState: () => void) => {
+  const saveWorkflowFromCode = async (clearDirtyState: () => void, beforePublish: () => Promise<boolean>) => {
     try {
       const code = codeEditorRef.current?.getValue();
       const codeToConvert = JSON.parse(code ?? '');
       const startEpoch = viewModeEpochRef.current;
+      const designerState = DesignerStore.getState();
+      const loadGeneration = getActiveGraphLoadGeneration();
+      const isSnapshotCurrent = () => {
+        const latestState = DesignerStore.getState();
+        return (
+          viewModeEpochRef.current === startEpoch &&
+          codeEditorRef.current?.getValue() === code &&
+          getActiveGraphLoadGeneration() === loadGeneration &&
+          isActiveGraphMetadataReady(latestState) &&
+          !hasDraftStateChanged(designerState, latestState)
+        );
+      };
+      const assertSnapshotIsCurrent = () => {
+        if (!isSnapshotCurrent()) {
+          throw new Error('The Draft was not ready or changed while preparing to publish. Try again.');
+        }
+      };
       const liveDraft = await serializeLiveDraft();
-      if (!liveDraft || viewModeEpochRef.current !== startEpoch || codeEditorRef.current?.getValue() !== code) {
+      if (!liveDraft) {
         throw new Error('The Draft was not ready or changed while preparing to publish. Try again.');
       }
+      assertSnapshotIsCurrent();
 
-      const designerState = DesignerStore.getState();
       const customCodeFilesWithData = getCustomCodeFilesWithData(designerState.customCode);
       const workflowBundle = buildCodeViewPublishWorkflow(codeToConvert, {
         fallbackKind: liveDraft.kind ?? workflow?.kind,
@@ -815,7 +835,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         parameters: liveDraft.parameters,
         notes: liveDraft.notes,
       });
-      await saveWorkflowFromDesigner(workflowBundle, customCodeFilesWithData, clearDirtyState, false);
+      await saveWorkflowFromDesigner(workflowBundle, customCodeFilesWithData, clearDirtyState, false, async () => {
+        assertSnapshotIsCurrent();
+        if (!(await beforePublish())) {
+          return false;
+        }
+        assertSnapshotIsCurrent();
+        return true;
+      });
     } catch (error: any) {
       if (error.status !== 404) {
         alert(`Error converting code to workflow ${error}`);

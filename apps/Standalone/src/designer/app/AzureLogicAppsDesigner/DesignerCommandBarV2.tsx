@@ -143,7 +143,7 @@ export const DesignerCommandBar = ({
     clearDirtyState: () => void,
     autoSave?: boolean
   ) => Promise<void>;
-  saveWorkflowFromCode: (clearDirtyState: () => void) => void | Promise<void>;
+  saveWorkflowFromCode: (clearDirtyState: () => void, beforePublish: () => Promise<boolean>) => Promise<void>;
   isDesignerView?: boolean;
   isMonitoringView?: boolean;
   isCodeView?: boolean;
@@ -291,15 +291,21 @@ export const DesignerCommandBar = ({
     }
     try {
       setAutoSaving(false);
-      const foundryError = await flushStagedFoundryUpdates();
-      if (discardingRef.current) {
-        return;
-      }
-      await saveWorkflowFromCode(() => {
-        if (foundryError === undefined) {
-          dispatch(resetDesignerDirtyState(undefined));
+      let foundryError: string | undefined;
+      await saveWorkflowFromCode(
+        () => {
+          if (foundryError === undefined) {
+            dispatch(resetDesignerDirtyState(undefined));
+          }
+        },
+        async () => {
+          if (discardingRef.current) {
+            return false;
+          }
+          foundryError = await flushStagedFoundryUpdates();
+          return !discardingRef.current;
         }
-      });
+      );
     } catch (error) {
       console.error('Error saving workflow from code:', error);
     }

@@ -262,8 +262,10 @@ describe('Draft discard and autosave ordering', () => {
     });
     const queryClient = new QueryClient();
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
-    const saveFromCode = vi.fn(async (clearDirtyState: () => void) => {
-      clearDirtyState();
+    const saveFromCode = vi.fn(async (clearDirtyState: () => void, beforePublish: () => Promise<boolean>) => {
+      if (await beforePublish()) {
+        clearDirtyState();
+      }
     });
 
     mocks.flush.mockImplementationOnce(async (onSuccess?: () => void) => {
@@ -317,5 +319,18 @@ describe('Draft discard and autosave ordering', () => {
     expect(saveFromCode).toHaveBeenCalledTimes(2);
     expect(dispatchedActions).not.toContainEqual({ type: 'reset' });
     rendered.unmount();
+  });
+
+  it('does not flush staged Foundry updates when Code View preparation rejects the workflow', async () => {
+    const saveFromCode = vi.fn(async () => {
+      throw new SyntaxError('Malformed workflow JSON');
+    });
+    mountCommandBar({ isDesignerView: false, isCodeView: true, saveWorkflowFromCode: saveFromCode });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Publish'));
+    });
+
+    expect(saveFromCode).toHaveBeenCalledOnce();
+    expect(mocks.flush).not.toHaveBeenCalled();
   });
 });

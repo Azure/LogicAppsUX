@@ -1094,6 +1094,7 @@ export const saveWorkflowStandard = async (
     skipValidation?: boolean;
     throwError?: boolean;
     standardManagement?: StandardManagementHttpClient;
+    beforePublish?: () => Promise<boolean>;
   },
   isDraftSave?: boolean
 ): Promise<any> => {
@@ -1173,6 +1174,10 @@ export const saveWorkflowStandard = async (
           }
         }
       }
+    }
+
+    if (options?.beforePublish && !(await options.beforePublish())) {
+      return;
     }
 
     let url = null;
