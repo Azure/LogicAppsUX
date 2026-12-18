@@ -872,7 +872,7 @@ export const saveCustomCodeStandard = async (allCustomCodeFiles?: AllCustomCodeF
     Object.entries(customCode ?? {}).forEach(([fileName, customCodeData]) => {
       const { fileExtension, isModified, isDeleted, fileData } = customCodeData;
       if (isDeleted) {
-        operations.push(Promise.resolve(CustomCodeService().deleteCustomCode(fileName)));
+        operations.push(Promise.resolve().then(() => CustomCodeService().deleteCustomCode(fileName)));
         LoggerService().log({
           level: LogEntryLevel.Verbose,
           area: 'serializeCustomcode',
@@ -880,7 +880,7 @@ export const saveCustomCodeStandard = async (allCustomCodeFiles?: AllCustomCodeF
         });
       } else if (isModified && typeof fileData === 'string') {
         operations.push(
-          Promise.resolve(
+          Promise.resolve().then(() =>
             CustomCodeService().uploadCustomCode({
               fileData,
               fileName,
@@ -896,9 +896,12 @@ export const saveCustomCodeStandard = async (allCustomCodeFiles?: AllCustomCodeF
       }
     });
     Object.entries(appFiles ?? {}).forEach(([fileName, fileData]) => {
-      operations.push(Promise.resolve(CustomCodeService().uploadCustomCodeAppFile({ fileName, fileData })));
+      operations.push(Promise.resolve().then(() => CustomCodeService().uploadCustomCodeAppFile({ fileName, fileData })));
     });
-    await Promise.all(operations);
+    const failedWrite = (await Promise.allSettled(operations)).find((result) => result.status === 'rejected');
+    if (failedWrite?.status === 'rejected') {
+      throw failedWrite.reason;
+    }
   } catch (error) {
     const errorMessage = `Failed to save custom code: ${error}`;
     LoggerService().log({
@@ -1141,7 +1144,7 @@ export const saveWorkflowStandard = async (
     data.appSettings = settings;
   }
 
-  let artifactWriteError: unknown;
+  let artifactWriteFailed = false;
   try {
     if (!options?.skipValidation) {
       for (const { name, workflow } of workflows) {
@@ -1172,11 +1175,6 @@ export const saveWorkflowStandard = async (
       }
     }
 
-    // saving custom code must happen synchronously with deploying the workflow artifacts as they both cause
-    // the host to go soft restart. We may need to look into if there's a race case where this may still happen
-    // eventually we want to move this logic to the backend to happen with deployWorkflowArtifacts
-    const artifactWritesPromise = Promise.all([saveCustomCodeStandard(customCodeData), saveNotesStandard(notesData)]);
-
     let url = null;
     if (HybridAppUtility.isHybridLogicApp(siteResourceId)) {
       url = `${baseUrl}${HybridAppUtility.getHybridAppBaseRelativeUrl(
@@ -1185,15 +1183,19 @@ export const saveWorkflowStandard = async (
     } else {
       url = `${baseUrl}${siteResourceId}/deployWorkflowArtifacts?api-version=${standardApiVersion}`;
     }
-    const deployPromise = axios.post(url, data, {
-      headers: {
-        'If-Match': '*',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${environment.armToken}`,
-      },
-    });
-
-    const [artifactWritesResult, deployResult] = await Promise.allSettled([artifactWritesPromise, deployPromise]);
+    // Both VFS and deployment can restart the host. Start them together, but don't
+    // release Publish for retry or Discard until all in-flight writes have settled.
+    const [customCodeResult, notesResult, deployResult] = await Promise.allSettled([
+      saveCustomCodeStandard(customCodeData),
+      saveNotesStandard(notesData),
+      axios.post(url, data, {
+        headers: {
+          'If-Match': '*',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${environment.armToken}`,
+        },
+      }),
+    ]);
     if (deployResult.status === 'rejected') {
       throw deployResult.reason;
     }
@@ -1206,15 +1208,16 @@ export const saveWorkflowStandard = async (
       }
       return;
     }
-    if (artifactWritesResult.status === 'rejected') {
-      artifactWriteError = artifactWritesResult.reason;
-      throw artifactWritesResult.reason;
+    const failedArtifact = [customCodeResult, notesResult].find((result) => result.status === 'rejected');
+    if (failedArtifact?.status === 'rejected') {
+      artifactWriteFailed = true;
+      throw failedArtifact.reason;
     }
     clearDirtyState?.();
 
     return data;
   } catch (error) {
-    if (isStandardManagementError(error) || (artifactWriteError !== undefined && error === artifactWriteError)) {
+    if (artifactWriteFailed || isStandardManagementError(error)) {
       throw error;
     }
     console.log(error);

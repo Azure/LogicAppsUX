@@ -719,4 +719,60 @@ describe('Azure-connected Standard management helper entrypoints', () => {
     await save;
     expect(clearDirtyState).toHaveBeenCalledOnce();
   });
+
+  it.each(['app file', 'script', 'notes'])('waits for the pending %s before reporting a failed Publish', async (pendingFile) => {
+    let finishWrite!: () => void;
+    const pendingWrite = new Promise<void>((resolve) => {
+      finishWrite = resolve;
+    });
+    const failure = new Error('Artifact write failed');
+    mocks.uploadCustomCode.mockImplementation(({ fileName }) => {
+      if (fileName === 'notes.json') {
+        return pendingFile === 'notes' ? pendingWrite : Promise.reject(failure);
+      }
+      return pendingFile === 'script' ? pendingWrite : Promise.resolve();
+    });
+    if (pendingFile !== 'script') {
+      mocks.deleteCustomCode.mockRejectedValue(failure);
+    }
+    if (pendingFile === 'app file') {
+      mocks.uploadCustomCodeAppFile.mockReturnValue(pendingWrite);
+    }
+
+    const clearDirtyState = vi.fn();
+    const settled = vi.fn();
+    const save = saveWorkflowStandard(
+      resourceId,
+      [{ name: 'Order', workflow: { definition: { triggers: {}, actions: {} } } }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        customCodeFiles: {
+          'Run.ps1': { nodeId: 'Run', fileExtension: '.ps1', fileData: '', isModified: true, isDeleted: false },
+          'Old.ps1': { nodeId: 'Old', fileExtension: '.ps1', fileData: '', isModified: false, isDeleted: true },
+        },
+        appFiles: { 'requirements.psd1': '@{}' },
+      },
+      pendingFile === 'app file' ? undefined : {},
+      undefined,
+      clearDirtyState,
+      { skipValidation: true }
+    );
+    void save.then(settled, settled);
+
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(mocks.legacyPost).toHaveBeenCalledOnce();
+      expect(mocks.deleteCustomCode).toHaveBeenCalledWith('Old.ps1');
+      expect(mocks.uploadCustomCodeAppFile).toHaveBeenCalledWith({ fileName: 'requirements.psd1', fileData: '@{}' });
+      expect(settled).not.toHaveBeenCalled();
+    } finally {
+      finishWrite();
+    }
+
+    await expect(save).rejects.toBe(failure);
+    expect(clearDirtyState).not.toHaveBeenCalled();
+  });
 });
