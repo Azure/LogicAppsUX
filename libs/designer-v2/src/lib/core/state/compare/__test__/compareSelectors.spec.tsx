@@ -4,6 +4,7 @@ import { renderHook } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { Provider } from 'react-redux';
 import { describe, expect, it } from 'vitest';
+import { Deserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { getEdgeCompareKey } from '../../../utils/compare';
 import {
   useBeforeInputParameters,
@@ -22,6 +23,7 @@ import {
   selectEffectiveCompareOverlay,
   selectEffectiveWorkflowGraph,
   useEffectiveNodeIds,
+  useHandoffActionsForAgent,
   useRootTriggerId,
 } from '../../workflow/workflowSelectors';
 import workflowReducer, { collapseGraphsToShowNode } from '../../workflow/workflowSlice';
@@ -440,5 +442,45 @@ describe('compareSelectors', () => {
       name: 'Removed_Action0',
       staticResultOptions: StaticResultOption.ENABLED,
     });
+  });
+
+  it("reads a removed agent's handoffs from Production, without restoring a live agent's deleted tools", () => {
+    const agent = {
+      type: 'Agent',
+      tools: {
+        Route: {
+          type: 'AgentCondition',
+          description: 'Route to support',
+          actions: { Transfer: { type: 'AgentHandoff', inputs: { name: 'Support' } } },
+        },
+      },
+    };
+    const makeBaseline = (nodeId: string) =>
+      Deserialize({ $schema: '', contentVersion: '1.0.0.0', actions: { [nodeId]: agent } }, null, false);
+    const store = configureStore({
+      reducer: {
+        compare: compareSlice.reducer,
+        operations: () => ({ inputParameters: {} }),
+        workflow: () => ({ operations: { Live: { type: 'Agent', tools: {} } }, nodesMetadata: {} }),
+      },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => <Provider store={store}>{children}</Provider>;
+    const setAgentBaseline = (nodeId: string, status: 'removed' | 'modified') =>
+      store.dispatch(
+        setCompareState({
+          isCompareView: true,
+          baselineDeserialized: makeBaseline(nodeId),
+          diff: { nodes: { [nodeId]: { nodeId, status } }, edges: {}, summary: emptySummary },
+        })
+      );
+    const emptySummary = { added: 0, modified: 0, removed: 0, unchanged: 0, edgeChanges: 0 };
+    setAgentBaseline('Removed', 'removed');
+    const removed = renderHook(() => useHandoffActionsForAgent('Removed'), { wrapper });
+    expect(removed.result.current).toEqual([
+      { id: 'Transfer', toolId: 'Route', toolDescription: 'Route to support', targetId: 'Support', isSingleAction: true },
+    ]);
+    removed.unmount();
+    setAgentBaseline('Live', 'modified');
+    expect(renderHook(() => useHandoffActionsForAgent('Live'), { wrapper }).result.current).toEqual([]);
   });
 });

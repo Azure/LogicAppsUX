@@ -31,6 +31,7 @@ vi.mock('@microsoft/logic-apps-shared', async (importOriginal) => {
 });
 
 import { AgentHarnessTab, agentHarnessTab } from '../agentHarnessTab';
+import { compareSlice } from '../../../../../../core/state/compare/compareSlice';
 
 const TEST_NODE_ID = 'agent-node-1';
 
@@ -66,11 +67,25 @@ const setHarnessParameterPresent = (present: boolean) => {
   harnessParameterPresent = present;
 };
 
-const createStore = () => {
-  const initialState = { operations: buildOperationsState(currentAgentHarness) };
+const createStore = (removed = false) => {
+  const operations = buildOperationsState(currentAgentHarness);
+  const initialState = {
+    operations: removed ? { inputParameters: {} } : operations,
+    compare: {
+      ...compareSlice.getInitialState(),
+      ...(removed
+        ? {
+            isCompareView: true,
+            nodes: { [TEST_NODE_ID]: { nodeId: TEST_NODE_ID, status: 'removed' as const } },
+            beforeInputParameters: operations.inputParameters,
+          }
+        : {}),
+    },
+  };
   return configureStore({
     reducer: {
       operations: (state = initialState.operations) => state,
+      compare: (state = initialState.compare) => state,
     },
     preloadedState: initialState,
   });
@@ -80,8 +95,8 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
 
-const renderWithProviders = (nodeId: string) => {
-  const store = createStore();
+const renderWithProviders = (nodeId: string, removed = false) => {
+  const store = createStore(removed);
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <IntlProvider locale="en" messages={{}}>
@@ -103,6 +118,14 @@ describe('AgentHarnessTab', () => {
     vi.clearAllMocks();
     queryClient.clear();
     mockHostOptions.mockReturnValue({});
+  });
+
+  it('shows the Production harness for a removed agent without allowing edits', () => {
+    setAgentHarness({ type: 'GHCP', inputFiles: [{ name: 'production.txt', content: 'production contents' }] });
+    renderWithProviders(TEST_NODE_ID, true);
+    expect(screen.getByText('production.txt')).toBeInTheDocument();
+    expect(screen.getByText('production contents')).toBeInTheDocument();
+    expect(screen.getAllByRole('combobox')[0]).toBeDisabled();
   });
 
   describe('Info MessageBar', () => {

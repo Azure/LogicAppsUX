@@ -465,8 +465,9 @@ export const useIsGraphEmpty = () => {
 // A brand-new/empty workflow still contains a placeholder trigger node in `operations`
 // (see BJSDeserializer). It is considered "empty" when there are no real triggers and no
 // actions, i.e. every operation id is the placeholder trigger (or there are none at all).
-const selectIsWorkflowEmpty = createSelector(selectEffectiveOperations, (operations) =>
-  Object.keys(operations).every((id) => id === commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER)
+const selectIsWorkflowEmpty = createSelector(
+  (state: RootState) => state.workflow.operations,
+  (operations) => Object.keys(operations).every((id) => id === commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER)
 );
 
 export const useIsWorkflowEmpty = (): boolean => useSelector(selectIsWorkflowEmpty);
@@ -1030,42 +1031,53 @@ export const useHandoffActionsForAgent = (agentId: string): any[] => {
   return useSelector(
     useMemo(
       () =>
-        createSelector([getWorkflowState, getOperationsState], (workflowState: WorkflowState, operationsState: OperationMetadataState) => {
-          // Check the action is an agent action
-          if (!equals(workflowState.operations[agentId]?.type, commonConstants.NODE.TYPE.AGENT)) {
-            return [];
-          }
-          const toolNodeIds = Object.keys(workflowState.nodesMetadata[agentId]?.handoffs ?? {});
-          const output: any[] = [];
-          for (const toolId of toolNodeIds) {
-            // If the tool contains a handoff action, add it to the output
-            const toolActionIds = getNodesWithGraphId(toolId, workflowState.nodesMetadata);
-            const isSingleAction = Object.keys(toolActionIds).length === 1;
-            for (const actionId of Object.keys(toolActionIds)) {
-              const action = workflowState.operations[actionId];
-              if (equals(action.type, commonConstants.NODE.TYPE.HANDOFF)) {
-                const toolDescription =
-                  operationsState?.inputParameters?.[toolId]?.parameterGroups?.default?.parameters?.find((param) =>
-                    equals(param.parameterName, 'description')
-                  )?.value?.[0]?.value ?? '';
-                const targetId =
-                  operationsState?.inputParameters?.[actionId]?.parameterGroups?.default?.parameters?.find((param) =>
-                    equals(param.parameterName, 'name')
-                  )?.value?.[0]?.value ?? '';
+        createSelector(
+          [
+            (state: RootState) => state.workflow.operations,
+            (state: RootState) => state.workflow.nodesMetadata,
+            (state: RootState) => state.operations.inputParameters,
+            (state: RootState) => (isNodeRemovedInCompare(state.compare, agentId) ? state.compare : undefined),
+          ],
+          (draftOperations, draftNodesMetadata, draftInputs, removedCompare) => {
+            const operations = removedCompare ? removedCompare.baselineDeserialized?.actionData : draftOperations;
+            const nodesMetadata = removedCompare ? removedCompare.baselineDeserialized?.nodesMetadata : draftNodesMetadata;
+            const inputs = removedCompare ? removedCompare.beforeInputParameters : draftInputs;
+            const agent = getRecordEntry(operations, agentId);
+            if (!nodesMetadata || !agent || !equals(agent.type, commonConstants.NODE.TYPE.AGENT)) {
+              return [];
+            }
+            const baselineTools = removedCompare ? (agent as LogicAppsV2.AgentAction).tools : undefined;
+            const handoffs = getRecordEntry(nodesMetadata, agentId)?.handoffs ?? {};
+            const output: any[] = [];
+            for (const [toolId, baselineTargetId] of Object.entries(handoffs)) {
+              const toolActionIds = Object.keys(getNodesWithGraphId(toolId, nodesMetadata));
+              const baselineTool = getRecordEntry(baselineTools, toolId);
+              for (const actionId of toolActionIds) {
+                if (equals(getRecordEntry(operations, actionId)?.type, commonConstants.NODE.TYPE.HANDOFF)) {
+                  const toolDescription =
+                    getRecordEntry(inputs, toolId)?.parameterGroups?.default?.parameters?.find((param) =>
+                      equals(param.parameterName, 'description')
+                    )?.value?.[0]?.value ??
+                    baselineTool?.description ??
+                    '';
+                  const targetId =
+                    getRecordEntry(inputs, actionId)?.parameterGroups?.default?.parameters?.find((param) =>
+                      equals(param.parameterName, 'name')
+                    )?.value?.[0]?.value ?? (removedCompare ? baselineTargetId : '');
 
-                const actionData = {
-                  id: actionId,
-                  toolId,
-                  toolDescription,
-                  targetId,
-                  isSingleAction,
-                };
-                output.push(actionData);
+                  output.push({
+                    id: actionId,
+                    toolId,
+                    toolDescription,
+                    targetId,
+                    isSingleAction: toolActionIds.length === 1,
+                  });
+                }
               }
             }
+            return output;
           }
-          return output;
-        }),
+        ),
       [agentId]
     )
   );

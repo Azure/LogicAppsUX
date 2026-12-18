@@ -213,6 +213,12 @@ const applyWorkflowRevertPatch = async ({
       txDispatch(restoreCustomCodeFiles({ files: scriptsToRestore, supersededFile, unreferencedWrites }));
       restoredScripts = true;
     }
+    reconcilePendingFoundryUpdates(
+      latestState.workflow.idReplacements,
+      collectDefinitionNodeIds(patchResult.workflow.definition),
+      clearFoundryUpdates ? new Set([nodeId, draftNodeId, ...(patchResult.revertedDraftIds ?? [])]) : undefined
+    );
+    txDispatch(setIsWorkflowDirty(true));
 
     // Run metadata & dynamic hydration after initializeGraphState.fulfilled has committed
     // the patched graph/workflowKind, while the history transaction is still active so writes are kept.
@@ -224,15 +230,7 @@ const applyWorkflowRevertPatch = async ({
       return;
     }
 
-    reconcilePendingFoundryUpdates(
-      latestState.workflow.idReplacements,
-      collectDefinitionNodeIds(patchResult.workflow.definition),
-      clearFoundryUpdates ? new Set([nodeId, draftNodeId, ...(patchResult.revertedDraftIds ?? [])]) : undefined
-    );
-
     reconcileGraphSettingsValidation(getState as () => RootState, txDispatch);
-
-    txDispatch(setIsWorkflowDirty(true));
 
     if (wasOperationPanelOpen && prevSelectedNodeId) {
       const cleanRevertedId = removeIdTag(nodeId);

@@ -54,7 +54,7 @@ import {
   selectEffectiveOperations,
   selectEffectiveWorkflowGraph,
 } from '../../../state/workflow/workflowSelectors';
-import workflowReducer, { replaceId, setWorkflowKind } from '../../../state/workflow/workflowSlice';
+import workflowReducer, { replaceId, setIsWorkflowDirty, setWorkflowKind } from '../../../state/workflow/workflowSlice';
 import workflowParametersReducer, {
   initializeParameters,
   updateParameter,
@@ -854,6 +854,7 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
 
     // If a newer graph load generation supersedes an in-flight revert hydration, stale writes must not clobber state
     getReactQueryClient().clear();
+    store.dispatch(setIsWorkflowDirty(false));
     let resolveSlowInfo!: (info: { connectorId: string; operationId: string }) => void;
     getOperationInfo.mockImplementationOnce(
       () =>
@@ -863,6 +864,8 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     );
     const revertPromise = store.dispatch(revertCompareNode({ nodeId: 'Step_A' }));
     await vi.waitFor(() => expect(resolveSlowInfo).toBeDefined());
+    expect(store.getState().workflow.operations.Step_A).toMatchObject({ inputs: 'hydrated-before' });
+    expect(store.getState().workflow.isDirty).toBe(true);
     advanceGraphLoadGeneration();
     resolveSlowInfo({ connectorId: 'stale/connector', operationId: 'stale-op' });
     await revertPromise;
