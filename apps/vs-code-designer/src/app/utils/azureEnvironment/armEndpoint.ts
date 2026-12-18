@@ -9,7 +9,7 @@ import { Environment } from '@azure/ms-rest-azure-env';
  * `https://management.chinacloudapi.cn/`. Returns `undefined` for anything that is not an absolute
  * HTTPS URL, including empty values and unresolved `@appsetting(...)` expressions.
  */
-export function normalizeArmEndpoint(value: string | undefined): string | undefined {
+export function normalizeArmEndpoint(value: unknown): string | undefined {
   const url = parseHttpsUrl(value);
   return url ? `${url.origin}/` : undefined;
 }
@@ -23,7 +23,7 @@ export const allowedArmEndpoints: readonly string[] = [Environment.AzureCloud, E
  * Returns the canonical form of `value` when it is exactly one of {@link allowedArmEndpoints}, ignoring
  * surrounding whitespace, host casing, and the trailing slash. Values with a path, query, or fragment don't match.
  */
-export function getAllowedArmEndpoint(value: string | undefined): string | undefined {
+export function getAllowedArmEndpoint(value: unknown): string | undefined {
   const url = parseHttpsUrl(value);
   if (!url || url.pathname !== '/' || url.search || url.hash) {
     return undefined;
@@ -32,9 +32,13 @@ export function getAllowedArmEndpoint(value: string | undefined): string | undef
   return allowedArmEndpoints.includes(endpoint) ? endpoint : undefined;
 }
 
-function parseHttpsUrl(value: string | undefined): URL | undefined {
-  const trimmed = value?.trim();
-  if (!trimmed) {
+function parseHttpsUrl(value: unknown): URL | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  const httpsPrefix = 'https://';
+  if (!trimmed.toLowerCase().startsWith(httpsPrefix) || trimmed.slice(httpsPrefix.length).startsWith('/')) {
     return undefined;
   }
   try {

@@ -56,8 +56,8 @@ class TestDesigner extends DesignerPanel {
   public testGetPanelOptions() {
     return this.getPanelOptions();
   }
-  public testGetApiHubServiceDetails(azureDetails: any, localSettings: any) {
-    return this.getApiHubServiceDetails(azureDetails, localSettings);
+  public testGetApiHubServiceDetails(azureDetails: any) {
+    return this.getApiHubServiceDetails(azureDetails);
   }
   public testGetInterpolateConnectionData(data: string) {
     return this.getInterpolateConnectionData(data);
@@ -251,7 +251,7 @@ describe('OpenDesignerBase', () => {
         tenantId: 'tenant-123',
         accessToken: 'token-123',
       };
-      const result = designer.testGetApiHubServiceDetails(azureDetails, {});
+      const result = designer.testGetApiHubServiceDetails(azureDetails);
 
       expect(result).toBeDefined();
       expect(result.subscriptionId).toBe('sub-123');
@@ -260,20 +260,20 @@ describe('OpenDesignerBase', () => {
 
     it('should return undefined when API hub is disabled', () => {
       const azureDetails = { enabled: false };
-      const result = designer.testGetApiHubServiceDetails(azureDetails, {});
+      const result = designer.testGetApiHubServiceDetails(azureDetails);
       expect(result).toBeUndefined();
     });
 
-    it('uses the resolved management endpoint when the setting is absent from local settings', () => {
+    it('uses the management endpoint validated by connector details', () => {
       const azureDetails = { enabled: true, workflowManagementBaseUrl: 'https://management.chinacloudapi.cn/' };
-      const result = designer.testGetApiHubServiceDetails(azureDetails, {});
+      const result = designer.testGetApiHubServiceDetails(azureDetails);
       expect(result.baseUrl).toBe('https://management.chinacloudapi.cn/');
     });
 
-    it('prefers the resolved management endpoint over the local settings value', () => {
-      const azureDetails = { enabled: true, workflowManagementBaseUrl: 'https://management.usgovcloudapi.net/' };
-      const result = designer.testGetApiHubServiceDetails(azureDetails, { WORKFLOWS_MANAGEMENT_BASE_URI: 'management.usgovcloudapi.net' });
-      expect(result.baseUrl).toBe('https://management.usgovcloudapi.net/');
+    it('falls back to Azure Public when connector details resolved no endpoint', () => {
+      const azureDetails = { enabled: true };
+      const result = designer.testGetApiHubServiceDetails(azureDetails);
+      expect(result.baseUrl).toBe('https://management.azure.com');
     });
   });
 

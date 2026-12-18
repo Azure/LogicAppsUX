@@ -2,14 +2,10 @@ import { getConfiguredAzureEnv } from '@microsoft/vscode-azext-azureauth';
 import axios from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
-import { workflowManagementBaseURIKey, workflowSubscriptionIdKey } from '../../../../constants';
+import { workflowManagementBaseURIKey } from '../../../../constants';
 import { ext } from '../../../../extensionVariables';
 import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../../appSettings/localSettings';
-import {
-  ensureWorkflowManagementBaseUrl,
-  resolveWorkflowManagementBaseUrl,
-  WorkflowManagementBaseUrlError,
-} from '../workflowManagementBaseUrl';
+import { resolveWorkflowManagementBaseUrl, WorkflowManagementBaseUrlError } from '../workflowManagementBaseUrl';
 
 vi.mock('../../../../localize', () => ({
   localize: (_key: string, message: string, ...args: unknown[]) =>
@@ -31,11 +27,11 @@ const clouds = {
 const projectPath = 'D:\\workspace\\LogicApp';
 
 // In-memory local.settings.json.
-let fileValues: Record<string, string>;
+let fileValues: Record<string, unknown>;
 let fileWrites: Record<string, string>[];
 
-const useFile = (values: Record<string, string | undefined>) => {
-  fileValues = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as Record<string, string>;
+const useFile = (values: Record<string, unknown>) => {
+  fileValues = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 };
 
 const useCloud = (cloud: { name: string; resourceManagerEndpointUrl: string }) => {
@@ -105,7 +101,13 @@ describe('resolveWorkflowManagementBaseUrl', () => {
       ['the legacy management.core endpoint', 'https://management.core.windows.net/'],
       ['a typo', 'https://managment.azure.com/'],
       ['a custom endpoint', 'https://management.contoso-cloud.example/'],
-    ])('when the value is %s', async (_label, storedValue) => {
+      ['a URL without the explicit separator', 'https:management.usgovcloudapi.net'],
+      ['a URL with one separator slash', 'https:/management.usgovcloudapi.net'],
+      ['a numeric JSON value', 123],
+      ['a boolean JSON value', false],
+      ['an object JSON value', {}],
+      ['an array JSON value', []],
+    ])('when the value is %s', async (_label, storedValue: unknown) => {
       useCloud(clouds.china);
       useFile({ [workflowManagementBaseURIKey]: storedValue, OtherSetting: 'kept' });
 
@@ -130,9 +132,7 @@ describe('resolveWorkflowManagementBaseUrl', () => {
       await expect(resolve()).resolves.toBe(expected);
 
       const notice = vi.mocked(vscode.window.showInformationMessage).mock.calls[0][0];
-      expect(notice).toBe(
-        `Updated "WORKFLOWS_MANAGEMENT_BASE_URI" in "local.settings.json" from "management.usgovcloudapi.net" to "${expected}", the Azure Resource Manager endpoint for ${cloud.name}.`
-      );
+      expect(notice).toContain(`to "${expected}"`);
     });
 
     it('words the notice as "Set" when the value was empty', async () => {
@@ -189,82 +189,6 @@ describe('resolveWorkflowManagementBaseUrl', () => {
       useFile({ [workflowManagementBaseURIKey]: 'https://management.azure.com/' });
 
       await expect(resolve()).resolves.toBe('https://management.azure.com/');
-    });
-  });
-});
-
-describe('ensureWorkflowManagementBaseUrl (extension startup)', () => {
-  let context: any;
-
-  beforeEach(() => {
-    context = { telemetry: { properties: {}, measurements: {} } };
-    useCloud(clouds.usGov);
-  });
-
-  it('repairs an invalid value for a project that uses Azure connectors', async () => {
-    useFile({ [workflowSubscriptionIdKey]: 'sub', [workflowManagementBaseURIKey]: 'management.usgovcloudapi.net' });
-
-    await ensureWorkflowManagementBaseUrl(context, projectPath);
-
-    expect(fileWrites).toEqual([{ [workflowManagementBaseURIKey]: 'https://management.usgovcloudapi.net/' }]);
-  });
-
-  it('keeps an allowed value for a project that uses Azure connectors', async () => {
-    useFile({ [workflowSubscriptionIdKey]: 'sub', [workflowManagementBaseURIKey]: 'https://management.azure.com/' });
-
-    await ensureWorkflowManagementBaseUrl(context, projectPath);
-
-    expect(fileWrites).toEqual([]);
-  });
-
-  it('does not add the key when it is absent', async () => {
-    useFile({ [workflowSubscriptionIdKey]: 'sub' });
-
-    await ensureWorkflowManagementBaseUrl(context, projectPath);
-
-    expect(fileWrites).toEqual([]);
-    expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
-  });
-
-  describe('when Azure connectors are off', () => {
-    it.each([
-      ['empty', { [workflowSubscriptionIdKey]: '' }],
-      ['missing', {}],
-    ])('leaves an empty value alone when the subscription is %s', async (_label, values) => {
-      useFile({ ...values, [workflowManagementBaseURIKey]: '' });
-
-      await ensureWorkflowManagementBaseUrl(context, projectPath);
-
-      expect(fileWrites).toEqual([]);
-      expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
-      expect(context.telemetry.properties.workflowManagementBaseUrlResult).toBe('skipped:emptyConnectorsDisabled');
-    });
-
-    it('leaves an absent key or an allowed value alone', async () => {
-      useFile({ [workflowManagementBaseURIKey]: 'https://management.chinacloudapi.cn/' });
-      await ensureWorkflowManagementBaseUrl(context, projectPath);
-      useFile({});
-      await ensureWorkflowManagementBaseUrl(context, projectPath);
-
-      expect(fileWrites).toEqual([]);
-    });
-
-    it('repairs any other value to the configured cloud', async () => {
-      useFile({ [workflowManagementBaseURIKey]: 'management.usgovcloudapi.net' });
-
-      await ensureWorkflowManagementBaseUrl(context, projectPath);
-
-      expect(fileWrites).toEqual([{ [workflowManagementBaseURIKey]: 'https://management.usgovcloudapi.net/' }]);
-      expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(1);
-    });
-
-    it('blocks on any other value when VS Code is configured for a custom cloud', async () => {
-      useCloud(clouds.custom);
-      useFile({ [workflowManagementBaseURIKey]: 'management.usgovcloudapi.net' });
-
-      await expect(ensureWorkflowManagementBaseUrl(context, projectPath)).rejects.toBeInstanceOf(WorkflowManagementBaseUrlError);
-
-      expect(fileWrites).toEqual([]);
     });
   });
 });

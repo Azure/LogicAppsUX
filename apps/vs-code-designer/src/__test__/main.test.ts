@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { validateAndInstallBinaries } from '../app/commands/binaries/validateAndInstallBinaries';
 import { parameterizeAllConnections } from '../app/commands/parameterizeConnections';
-import { ensureWorkflowManagementBaseUrl } from '../app/utils/azureEnvironment/workflowManagementBaseUrl';
-import { invalidateAzureDetailsCacheForSettingsFile } from '../app/commands/azureConnectors/azureConnectorDetails';
 import { registerCommands } from '../app/commands/registerCommands';
 import { runProjectConsistencyCheck } from '../app/commands/runProjectConsistencyCheck';
 import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsistency';
@@ -114,14 +112,6 @@ vi.mock('../app/commands/ensureWorkspace', () => ({
 
 vi.mock('../app/commands/parameterizeConnections', () => ({
   parameterizeAllConnections: vi.fn(),
-}));
-
-vi.mock('../app/utils/azureEnvironment/workflowManagementBaseUrl', () => ({
-  ensureWorkflowManagementBaseUrl: vi.fn(),
-}));
-
-vi.mock('../app/commands/azureConnectors/azureConnectorDetails', () => ({
-  invalidateAzureDetailsCacheForSettingsFile: vi.fn(),
 }));
 
 vi.mock('../app/commands/registerCommands', () => ({
@@ -269,7 +259,6 @@ describe('useBinariesDependencies', () => {
 
 describe('activate design-time startup', () => {
   let backgroundOperations: Promise<unknown>[];
-  let settingsWatcherHandlers: Record<string, (uri: { fsPath: string }) => void>;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -280,25 +269,8 @@ describe('activate design-time startup', () => {
     };
     (vscode.workspace as any).workspaceFolders = [];
     (vscode.workspace as any).onDidChangeWorkspaceFolders = vi.fn();
+    (vscode.workspace as any).createFileSystemWatcher = vi.fn();
     (vscode.window as any).registerUriHandler = vi.fn();
-    settingsWatcherHandlers = {};
-    const disposable = () => ({ dispose: vi.fn() });
-    (vscode.workspace as any).createFileSystemWatcher = vi.fn(() => ({
-      dispose: vi.fn(),
-      onDidCreate: vi.fn((handler) => {
-        settingsWatcherHandlers.create = handler;
-        return disposable();
-      }),
-      onDidChange: vi.fn((handler) => {
-        settingsWatcherHandlers.change = handler;
-        return disposable();
-      }),
-      onDidDelete: vi.fn((handler) => {
-        settingsWatcherHandlers.delete = handler;
-        return disposable();
-      }),
-    }));
-
     mocks.callWithTelemetryAndErrorHandling.mockImplementation(
       (eventName: string, callback: (context: ReturnType<typeof createActionContext>) => Promise<unknown>) => {
         const operation = Promise.resolve(callback(createActionContext()));
@@ -369,6 +341,7 @@ describe('activate design-time startup', () => {
 
     expect(registerDataMapperV3).toHaveBeenCalledExactlyOnceWith(context);
     expect(registerCommands).toHaveBeenCalledOnce();
+    expect(vscode.workspace.createFileSystemWatcher).not.toHaveBeenCalledWith('**/local.settings.json');
     expect(vscode.debug.registerDebugConfigurationProvider).toHaveBeenCalledWith('logicapp', expect.anything());
     expect(mocks.getResourceGroupsApi).toHaveBeenCalledOnce();
     expect(vscode.window.registerUriHandler).toHaveBeenCalledOnce();
@@ -687,60 +660,6 @@ describe('activate design-time startup', () => {
     await expect(activate(createExtensionContext())).rejects.toThrow('dependency setup failed');
     expect(debugActivationReady).toBeDefined();
     await expect(debugActivationReady!).rejects.toThrow('Logic Apps debug prerequisites failed to initialize.');
-  });
-
-  it.each(['create', 'change', 'delete'])('clears cached connector details when a local.settings.json is %sd', async (event) => {
-    await activate(createExtensionContext());
-
-    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith('**/local.settings.json');
-    settingsWatcherHandlers[event]({ fsPath: 'D:\\workspace\\app-one\\local.settings.json' });
-    expect(invalidateAzureDetailsCacheForSettingsFile).toHaveBeenCalledWith('D:\\workspace\\app-one\\local.settings.json');
-  });
-
-  it('repairs the management base URI before startup parameterization, without blocking activation', async () => {
-    let finishRepair!: () => void;
-    vi.mocked(ensureWorkflowManagementBaseUrl).mockReturnValue(
-      new Promise<void>((resolve) => {
-        finishRepair = resolve;
-      })
-    );
-    vi.mocked(shouldParameterizeConnections).mockReturnValue(true);
-    (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' }, name: 'workspace', index: 0 }];
-    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
-    mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(true);
-
-    await activate(createExtensionContext());
-    await flushPromises();
-
-    expect(ensureWorkflowManagementBaseUrl).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'D:\\workspace\\app-one');
-    expect(parameterizeAllConnections).not.toHaveBeenCalled();
-
-    finishRepair();
-    await Promise.all(backgroundOperations);
-
-    expect(parameterizeAllConnections).toHaveBeenCalledOnce();
-  });
-
-  it('does not wait for an unanswered parameterization prompt before repairing', async () => {
-    vi.mocked(shouldParameterizeConnections).mockReturnValue(false);
-    mocks.isParameterizeConnectionsNotificationSuppressed.mockReturnValue(false);
-    vi.mocked(vscode.window.showInformationMessage).mockReturnValue(new Promise(() => undefined) as any);
-    (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' }, name: 'workspace', index: 0 }];
-    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
-    mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(true);
-
-    await activate(createExtensionContext());
-    await flushPromises();
-    await flushPromises();
-
-    expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
-      'Allow parameterization for connections when your project loads?',
-      expect.anything(),
-      expect.anything(),
-      expect.anything()
-    );
-    expect(ensureWorkflowManagementBaseUrl).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'D:\\workspace\\app-one');
-    expect(parameterizeAllConnections).not.toHaveBeenCalled();
   });
 
   it('skips startup project consistency checks when the setting is disabled', async () => {

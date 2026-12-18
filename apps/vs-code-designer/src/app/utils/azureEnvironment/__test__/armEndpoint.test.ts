@@ -20,6 +20,13 @@ describe('normalizeArmEndpoint', () => {
     '',
     '   ',
     'http://management.azure.com/',
+    'https:management.azure.com',
+    'https:/management.azure.com',
+    'https:///management.azure.com/',
+    123,
+    true,
+    false,
+    null,
     "@appsetting('WORKFLOWS_MANAGEMENT_BASE_URI')",
     'management.azure.com',
     'https://user:secret@management.azure.com/',
@@ -55,6 +62,13 @@ describe('getAllowedArmEndpoint', () => {
     'https://management.azure.com/?a=1',
     'https://management.core.windows.net/',
     'https://management.contoso-cloud.example/',
+    'https:management.azure.com',
+    'https:/management.azure.com',
+    'https:///management.azure.com/',
+    123,
+    true,
+    false,
+    null,
   ])('rejects %j', (value) => {
     expect(getAllowedArmEndpoint(value)).toBeUndefined();
   });

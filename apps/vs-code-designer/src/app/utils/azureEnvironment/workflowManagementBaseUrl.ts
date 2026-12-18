@@ -5,7 +5,7 @@
 import { getConfiguredAzureEnv } from '@microsoft/vscode-azext-azureauth';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import * as vscode from 'vscode';
-import { localSettingsFileName, workflowManagementBaseURIKey, workflowSubscriptionIdKey } from '../../../constants';
+import { localSettingsFileName, workflowManagementBaseURIKey } from '../../../constants';
 import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
 import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../appSettings/localSettings';
@@ -43,14 +43,14 @@ export async function resolveWorkflowManagementBaseUrl(
     return getConfiguredEndpointForRun();
   }
 
-  const currentValue = values[workflowManagementBaseURIKey];
+  const currentValue: unknown = values[workflowManagementBaseURIKey];
   const currentAllowedEndpoint = getAllowedArmEndpoint(currentValue);
   if (currentAllowedEndpoint) {
     context.telemetry.properties.workflowManagementBaseUrlResult = 'allowed';
     return currentAllowedEndpoint;
   }
 
-  if (!connectorsEnabled && !currentValue?.trim()) {
+  if (!connectorsEnabled && typeof currentValue === 'string' && !currentValue.trim()) {
     context.telemetry.properties.workflowManagementBaseUrlResult = 'skipped:emptyConnectorsDisabled';
     return getConfiguredEndpointForRun();
   }
@@ -58,7 +58,7 @@ export async function resolveWorkflowManagementBaseUrl(
   const { endpoint, cloudName } = getConfiguredCloudEndpoint(context);
   await addOrUpdateLocalAppSettings(context, projectPath, { [workflowManagementBaseURIKey]: endpoint });
   context.telemetry.properties.workflowManagementBaseUrlResult = 'repaired';
-  const previousValue = currentValue?.trim();
+  const previousValue = typeof currentValue === 'string' ? currentValue.trim() : String(currentValue ?? '');
   const message = previousValue
     ? localize(
         'workflowManagementBaseUrlReplaced',
@@ -123,15 +123,4 @@ function getConfiguredCloudEndpoint(context: IActionContext): { endpoint: string
     );
   }
   return { endpoint, cloudName: cloudName ?? 'Azure' };
-}
-
-/**
- * Applies {@link resolveWorkflowManagementBaseUrl} to a project's local.settings.json at extension startup. When
- * Azure connectors are off (WORKFLOWS_SUBSCRIPTION_ID empty or missing), an empty value is also left alone.
- */
-export async function ensureWorkflowManagementBaseUrl(context: IActionContext, projectPath: string): Promise<void> {
-  const values = (await getLocalSettingsJson(context, projectPath)).Values ?? {};
-  await resolveWorkflowManagementBaseUrl(context, projectPath, {
-    connectorsEnabled: !!values[workflowSubscriptionIdKey],
-  });
 }

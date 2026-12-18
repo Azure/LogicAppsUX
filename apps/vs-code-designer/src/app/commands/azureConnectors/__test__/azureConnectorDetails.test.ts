@@ -67,13 +67,8 @@ import { getAuthData } from '../../../utils/codeless/getAuthorizationToken';
 import { resolveWorkflowManagementBaseUrl } from '../../../utils/azureEnvironment/workflowManagementBaseUrl';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../../utils/services/VSCodeAzureSubscriptionProvider';
 import { createAzureWizard } from '../azureConnectorWizard';
-import {
-  getAzureConnectorDetailsForLocalProject,
-  invalidateAzureDetailsCache,
-  invalidateAzureDetailsCacheForSettingsFile,
-} from '../azureConnectorDetails';
+import { getAzureConnectorDetailsForLocalProject, invalidateAzureDetailsCache } from '../azureConnectorDetails';
 import { setConnectorSetupSkipped } from '../../../state/connectors';
-import * as path from 'path';
 
 describe('getAzureConnectorDetailsForLocalProject', () => {
   const projectPath = 'D:\\workspace\\LogicApp';
@@ -129,36 +124,40 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(2);
   });
 
-  it('caches the resolved endpoint so repeated resolves do not re-check', async () => {
+  it('revalidates the endpoint on a cache hit without repeating authentication', async () => {
     vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
     vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
+    vi.mocked(resolveWorkflowManagementBaseUrl)
+      .mockResolvedValueOnce('https://management.chinacloudapi.cn/')
+      .mockResolvedValueOnce('https://management.usgovcloudapi.net/');
 
-    await getAzureConnectorDetailsForLocalProject(context, projectPath);
-    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    const first = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    const second = await getAzureConnectorDetailsForLocalProject(context, projectPath);
 
-    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(1);
-  });
-
-  it('re-checks after the project local.settings.json changes', async () => {
-    vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
-    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
-
-    await getAzureConnectorDetailsForLocalProject(context, projectPath);
-    invalidateAzureDetailsCacheForSettingsFile(path.join(projectPath, 'local.settings.json'));
-    await getAzureConnectorDetailsForLocalProject(context, projectPath);
-
+    expect(first.workflowManagementBaseUrl).toBe('https://management.chinacloudapi.cn/');
+    expect(second.workflowManagementBaseUrl).toBe('https://management.usgovcloudapi.net/');
     expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(2);
+    expect(getAuthData).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the cache when a nested local.settings.json changes', async () => {
-    vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
+  it('refreshes connector details when connector settings change during the cache lifetime', async () => {
+    let settings = existingSettings;
+    vi.mocked(getLocalSettingsJson).mockImplementation(async () => settings as any);
     vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
 
     await getAzureConnectorDetailsForLocalProject(context, projectPath);
-    invalidateAzureDetailsCacheForSettingsFile(path.join(projectPath, 'workflow-designtime', 'local.settings.json'));
-    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    settings = {
+      Values: {
+        ...existingSettings.Values,
+        [workflowSubscriptionIdKey]: 'updated-subscription-id',
+      },
+    };
 
-    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(1);
+    const updated = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(updated.subscriptionId).toBe('updated-subscription-id');
+    expect(getAuthData).toHaveBeenCalledTimes(2);
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(2);
   });
 
   it('checks the endpoint again after the wizard selects a subscription', async () => {

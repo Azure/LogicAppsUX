@@ -7,7 +7,6 @@ import { downloadExtensionBundle } from './app/utils/bundleFeed';
 import { stopAllDesignTimeApis, startDesignTimeApi } from './app/utils/codeless/startDesignTimeApi';
 import { UriHandler } from './app/utils/codeless/urihandler';
 import { getExtensionVersion, initializeCustomExtensionContext, updateLogicAppsContext } from './app/utils/extension';
-import { invalidateAzureDetailsCacheForSettingsFile } from './app/commands/azureConnectors/azureConnectorDetails';
 import { registerFuncHostTaskEvents } from './app/utils/funcCoreTools/funcHostTask';
 import { shouldRequireStrictDependencyValidation } from './app/utils/strictDependencyValidation';
 import { ensureVSCodeFiles } from './app/projectConsistency/vscodeConsistency';
@@ -18,7 +17,6 @@ import {
   extensionCommand,
   extensionEvent,
   funcCoreToolsBinaryPathSettingKey,
-  localSettingsFileName,
   logicAppFilter,
   nodeJsBinaryPathSettingKey,
   parameterizeConnectionsInProjectLoadSetting,
@@ -68,7 +66,6 @@ import { validateAndInstallBinaries } from './app/commands/binaries/validateAndI
 import { ensureProjectFiles } from './app/projectConsistency/projectFilesConsistency';
 import { runProjectConsistencyCheck } from './app/commands/runProjectConsistencyCheck';
 import { getWorkspaceLogicAppRoots } from './app/utils/workspace';
-import { ensureWorkflowManagementBaseUrl } from './app/utils/azureEnvironment/workflowManagementBaseUrl';
 import { registerDataMapperV3 } from './app/utils/mapper';
 import { migrateLegacyDataMapperProjects } from './app/utils/legacyDataMapperMigration';
 
@@ -97,7 +94,6 @@ export async function activate(context: vscode.ExtensionContext) {
   ext.outputChannel = createAzExtOutputChannel('Azure Logic Apps (Standard)', ext.prefix);
   ext.subscriptionProvider = await createAzureSubscriptionProvider();
   registerDataMapperV3(context);
-  registerAzureDetailsCacheInvalidation(context);
 
   registerUIExtensionVariables(ext);
   registerAzureUtilsExtensionVariables(ext);
@@ -146,12 +142,6 @@ export async function activate(context: vscode.ExtensionContext) {
   });
 }
 
-function registerAzureDetailsCacheInvalidation(context: vscode.ExtensionContext): void {
-  const watcher = vscode.workspace.createFileSystemWatcher(`**/${localSettingsFileName}`);
-  const invalidate = (uri: vscode.Uri) => invalidateAzureDetailsCacheForSettingsFile(uri.fsPath);
-  context.subscriptions.push(watcher, watcher.onDidCreate(invalidate), watcher.onDidChange(invalidate), watcher.onDidDelete(invalidate));
-}
-
 async function prepareWorkspaceProjects(activateContext: IActionContext): Promise<void> {
   activateContext.telemetry.properties.lastStep = 'ensureWorkspace';
   await callWithTelemetryAndErrorHandling('activate.ensureWorkspace', async (actionContext: IActionContext) => {
@@ -165,22 +155,9 @@ async function prepareWorkspaceProjects(activateContext: IActionContext): Promis
     await ensureWorkspaceProjectConsistency(activateContext);
   }
 
-  // Not awaited so activation isn't delayed; failures are shown as notifications by the telemetry wrapper.
-  // Repairs run before parameterization, which reads and saves a full settings snapshot: it then sees the repaired
-  // value, and an unanswered parameterization prompt can't delay the repair.
-  activateContext.telemetry.properties.lastStep = 'ensureWorkflowManagementBaseUrl';
-  const projectPaths = await getWorkspaceLogicAppRoots();
-  const repairs = projectPaths.map((projectPath) =>
-    callWithTelemetryAndErrorHandling('activate.ensureWorkflowManagementBaseUrl', async (actionContext: IActionContext) => {
-      actionContext.telemetry.properties.isActivationEvent = 'true';
-      await ensureWorkflowManagementBaseUrl(actionContext, projectPath);
-    })
-  );
-
   activateContext.telemetry.properties.lastStep = 'parameterizeConnections';
   callWithTelemetryAndErrorHandling('activate.parameterizeAllConnections', async (actionContext: IActionContext) => {
     actionContext.telemetry.properties.isActivationEvent = 'true';
-    await Promise.all(repairs);
     if (shouldParameterizeConnections() || (await promptShouldParameterizeConnections(actionContext))) {
       actionContext.telemetry.properties.actionTaken = 'true';
       await parameterizeAllConnections(actionContext);
