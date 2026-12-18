@@ -1219,6 +1219,13 @@ function testAzureToolsWrapperContract() {
   assert.match(pipelineScript, /'run', 'test:extension-unit', \.\.\.forwardedArgs/);
   assert.doesNotMatch(pipelineScript, /'--dir', 'apps\/vs-code-designer', 'run', 'test:extension-unit'/);
   assert.match(pipelineScript, /stage-vscode-e2e-build-artifact\.js/);
+  const packageBuild = pipelineScript.indexOf("run(['--dir', 'apps/vs-code-designer', 'run', 'build:e2e-cli:extension-staging'])");
+  const packageStage = pipelineScript.indexOf("execFileSync(process.execPath, ['scripts/stage-vscode-e2e-build-artifact.js']");
+  assert.ok(
+    packageBuild > pipelineScript.indexOf("run(['run', 'vscode:designer:pack'"),
+    'VSIX must be packaged before the E2E dist is rebuilt'
+  );
+  assert.ok(packageStage > packageBuild, 'The staged E2E artifact must use the E2E-specific extension entrypoint');
   assert.match(pipelineScript, /resolvePackageManagerInvocation/);
   assert.match(pipelineScript, /npm_execpath/);
   assert.doesNotMatch(pipelineScript, /__pnpm-version/);
@@ -1229,6 +1236,8 @@ function testAzureToolsWrapperContract() {
   assert.match(stageScript, /LA_VSCODE_ADO_PIPELINE !== 'true'/);
   assert.match(stageScript, /BUILD_ARTIFACTSTAGINGDIRECTORY/);
   assert.match(stageScript, /build', 'Root', 'vscode-e2e'/);
+  assert.match(stageScript, /apps', 'vs-code-designer', 'e2e-dist'/);
+  assert.match(stageScript, /fs\.cpSync\(e2eDistRoot, path\.join\(payloadExtensionRoot, 'dist'\)/);
   assert.match(stageScript, /--artifact-name',\s*'vscode-e2e-build'/);
   assert.match(stageScript, /BUILD_SOURCEVERSION/);
   assert.match(stageScript, /createWorkspace\.test\.js/);

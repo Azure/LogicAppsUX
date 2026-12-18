@@ -34,10 +34,10 @@ if (head.toLowerCase() !== process.env.BUILD_SOURCEVERSION.toLowerCase()) {
   throw new Error(`Checked out HEAD ${head} does not match BUILD_SOURCEVERSION ${process.env.BUILD_SOURCEVERSION}.`);
 }
 
-const distRoot = path.join(repoRoot, 'apps', 'vs-code-designer', 'dist');
+const e2eDistRoot = path.join(repoRoot, 'apps', 'vs-code-designer', 'e2e-dist');
 const outRoot = path.join(repoRoot, 'apps', 'vs-code-designer', 'out');
 const compiledCliTest = path.join(outRoot, 'test', 'e2e', 'createWorkspace.test.js');
-for (const requiredPath of [distRoot, outRoot, compiledCliTest]) {
+for (const requiredPath of [e2eDistRoot, outRoot, compiledCliTest]) {
   if (!fs.existsSync(requiredPath)) {
     throw new Error(`Required E2E payload path is missing: ${requiredPath}`);
   }
@@ -48,10 +48,17 @@ fs.mkdirSync(stagingRoot, { recursive: true });
 
 const artifactPath = path.join(stagingRoot, 'extension-build.tar.gz');
 const manifestPath = path.join(stagingRoot, 'vscode-e2e-build-manifest.json');
+const payloadRoot = path.join(stagingRoot, 'payload');
+const payloadExtensionRoot = path.join(payloadRoot, 'apps', 'vs-code-designer');
+fs.rmSync(payloadRoot, { recursive: true, force: true });
+fs.mkdirSync(payloadExtensionRoot, { recursive: true });
+fs.cpSync(e2eDistRoot, path.join(payloadExtensionRoot, 'dist'), { recursive: true });
+fs.cpSync(outRoot, path.join(payloadExtensionRoot, 'out'), { recursive: true });
 execFileSync('tar', ['-czf', artifactPath, 'apps/vs-code-designer/dist', 'apps/vs-code-designer/out'], {
-  cwd: repoRoot,
+  cwd: payloadRoot,
   stdio: 'inherit',
 });
+fs.rmSync(payloadRoot, { recursive: true, force: true });
 
 const manifestScript = path.join(repoRoot, 'apps', 'vs-code-designer', 'scripts', 'vscode-e2e-artifact-manifest.js');
 execFileSync(

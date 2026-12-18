@@ -368,21 +368,43 @@ test('scoped spawn project replacement stays unavailable and cannot repair the o
   assert.equal(result.receipts[1].state.nativeIdentityObserved, false);
 });
 
-test('owning spawn retains one non-blocking birth hook and startup receipt around the lifecycle owner', () => {
-  const owner = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessLifecycle.ts'), 'utf8');
-  assert.equal((owner.match(/cp\.spawn\(command, args, options\)/g) || []).length, 1);
-  assert.equal((owner.match(/observeSpawnIdentity\(child, projectPath,/g) || []).length, 1);
-  assert.doesNotMatch(owner, /await observeSpawnIdentity/);
-
+test('product lifecycle publishes neutral events while the E2E entrypoint owns all diagnostics', () => {
+  const lifecycle = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessLifecycle.ts'), 'utf8');
   const controller = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessController.ts'), 'utf8');
-  assert.equal((controller.match(/startDesignTimeDiagnostic\('design-time-startup'/g) || []).length, 1);
-  assert.equal((controller.match(/finishDesignTimeDiagnostic\(/g) || []).length, 1);
-  assert.equal((controller.match(/physicalDesignTimeDiagnosticPath\(this\.projectPath\)/g) || []).length, 2);
-  for (const field of ['settled: true', 'processPresent:', 'pid:', 'startupPromisePresent:', 'childFuncPid:']) {
-    assert.ok(controller.includes(field), `Startup receipt must retain ${field}`);
+  const events = fs.readFileSync(path.join(__dirname, '../src/app/utils/codeless/designTimeProcessEvents.ts'), 'utf8');
+  const testAdapter = fs.readFileSync(path.join(__dirname, '../src/test/e2e/designTimeDiagnostics.ts'), 'utf8');
+  const testEntry = fs.readFileSync(path.join(__dirname, '../src/e2eMain.ts'), 'utf8');
+  const packageManifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+
+  assert.equal((lifecycle.match(/cp\.spawn\(command, args, options\)/g) || []).length, 1);
+  for (const source of [lifecycle, controller, events]) {
+    assert.doesNotMatch(source, /e2e-cli-diagnostics|LA_E2E_|designTimeDiagnostics/);
   }
-  assert.match(controller, /startupPromise = undefined;[\s\S]*finishDesignTimeDiagnostic\(/);
-  assert.match(controller, /if \(!diagnosticSuperseded\) \{\s+finishDesignTimeDiagnostic\(/);
+  assert.equal((controller.match(/publishDesignTimeProcessSpawn\(/g) || []).length, 1);
+  assert.equal((controller.match(/publishDesignTimeStartupStart\(/g) || []).length, 1);
+  assert.equal((controller.match(/publishDesignTimeStartupFinish\(/g) || []).length, 2);
+  assert.match(controller, /startupPromise = undefined;[\s\S]*publishDesignTimeStartupFinish\(/);
+  assert.match(controller, /publishDesignTimeStartupFinish\(attempt\.eventToken, 'superseded'/);
+  assert.match(events, /const listeners = new Set<DesignTimeProcessEventListener>\(\)/);
+  assert.match(events, /listeners\.add\(listener\)/);
+  assert.match(events, /listeners\.delete\(listener\)/);
+  assert.match(events, /for \(const listener of listeners\) \{\s+try \{\s+listener\(event\);\s+\} catch/);
+
+  assert.match(testAdapter, /from '\.\.\/\.\.\/\.\.\/scripts\/e2e-cli-diagnostics'/);
+  assert.match(testAdapter, /bindSpawnIdentity\(event\.child, event\.projectPath, event\.workingDirectory\)/);
+  assert.match(testAdapter, /observeSpawnIdentity\(event\.child, event\.projectPath\)/);
+  for (const field of ['settled:', 'processPresent:', 'pid:', 'startupPromisePresent:', 'childFuncPid:', 'hostPid,']) {
+    assert.ok(testAdapter.includes(field), `Test diagnostics must retain ${field}`);
+  }
+  assert.ok(
+    testEntry.indexOf('installDesignTimeDiagnostics(subscribeDesignTimeProcessEvents)') < testEntry.indexOf('activateExtension(context)'),
+    'E2E entrypoint must subscribe before activating the product extension'
+  );
+  assert.match(
+    packageManifest.scripts['build:e2e-cli:extension-entry'],
+    /tsup --entry\.main src\/e2eMain\.ts/,
+    'Only the E2E extension artifact should install test diagnostics'
+  );
 });
 
 test('design-time admission fails closed without diagnostic IO for every incomplete native tuple', (t) => {

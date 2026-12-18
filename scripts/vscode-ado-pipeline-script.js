@@ -68,6 +68,7 @@ switch (command) {
   case 'package':
     run(['run', 'vscode:designer:pack', ...forwardedArgs]);
     if (isVscodeAdoPipeline) {
+      run(['--dir', 'apps/vs-code-designer', 'run', 'build:e2e-cli:extension-staging']);
       execFileSync(process.execPath, ['scripts/stage-vscode-e2e-build-artifact.js'], { stdio: 'inherit', env: process.env });
     }
     break;

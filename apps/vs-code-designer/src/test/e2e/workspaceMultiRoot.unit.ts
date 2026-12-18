@@ -7,6 +7,8 @@ import * as path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { test, mock } from 'node:test';
 import nativeFs from 'node:fs';
+import { createDiagnosticProducer, type DiagnosticProducer } from '../../../scripts/e2e-cli-diagnostics';
+import { installDesignTimeDiagnostics } from './designTimeDiagnostics';
 import {
   bootstrapRequest,
   parseBootstrapContext,
@@ -58,13 +60,185 @@ import {
 import { contextMenuDom, workbenchDomFixture } from './workbenchDomFixture';
 import { enterFieldValue, getFieldState, selectDropdownOption, setCheckboxOption, type CdpEvaluator } from './cdpFormHelpers';
 import type { CdpConnection } from './cdpClient';
-import { createDiagnosticProducer } from '../../../scripts/e2e-cli-diagnostics';
 import { createPopulationDiagnostics } from './workspaceMultiRootPopulationDiagnostics';
 import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { workbenchPromptDomScript } from './workbenchPrompts';
 import { setScreenshotFileSystemForTests } from './screenshot';
 import { boundedCdp, type ContextSubmenuState } from './workbenchCdpActions';
 import { multiRootProjectWizardText, resolveCreatedProjectPath, shouldRetryProjectWizardOpen } from './workspaceMultiRootProjectUi';
+
+test('E2E design-time diagnostics correlate exact spawn and out-of-order startup events', async () => {
+  type Subscribe = Parameters<typeof installDesignTimeDiagnostics>[0];
+  type Listener = Parameters<Subscribe>[0];
+  let listener: Listener | undefined;
+  const subscribe: Subscribe = (nextListener) => {
+    listener = nextListener;
+    return {
+      dispose() {
+        listener = undefined;
+      },
+    };
+  };
+  const emit = (event: Parameters<Listener>[0]) => listener?.(event);
+  const spawnBindings: unknown[][] = [];
+  const spawnObservations: unknown[][] = [];
+  const completed: Array<{
+    error?: unknown;
+    finalState: unknown;
+    operation: string;
+    startState: unknown;
+    status: 'failure' | 'success';
+  }> = [];
+  const trace: DiagnosticProducer = {
+    emit() {},
+    fork: () => trace,
+    async run(_operation, body) {
+      return await body();
+    },
+    start(operation, startState) {
+      return {
+        id: operation,
+        end(finalState) {
+          completed.push({ finalState, operation, startState, status: 'success' });
+        },
+        fail(error, finalState) {
+          completed.push({ error, finalState, operation, startState, status: 'failure' });
+        },
+      };
+    },
+    summary() {},
+  };
+  const disposable = installDesignTimeDiagnostics(subscribe, {
+    bindSpawnIdentity: (...args) => {
+      spawnBindings.push(args);
+    },
+    hostPid: 101,
+    observeSpawnIdentity: async (...args) => {
+      spawnObservations.push(args);
+    },
+    physicalPath: (projectPath) => `/physical${projectPath}`,
+    trace,
+  });
+
+  const child = { pid: 202, exitCode: null, signalCode: null };
+  emit({
+    child,
+    kind: 'spawn',
+    projectPath: '/project',
+    workingDirectory: '/project/workflow-designtime',
+  });
+  await Promise.resolve();
+  assert.equal(spawnBindings.length, 1);
+  assert.equal(spawnBindings[0][0], child);
+  assert.equal(spawnObservations.length, 1);
+  assert.equal(spawnObservations[0][0], child);
+
+  const firstToken = {};
+  const secondToken = {};
+  for (const token of [firstToken, secondToken]) {
+    emit({
+      kind: 'startup-start',
+      snapshot: {
+        childFuncPid: '303',
+        processPresent: false,
+        projectPath: '/project',
+        settled: false,
+        startupPromisePresent: true,
+      },
+      token,
+    });
+  }
+  const failure = new Error('startup failed');
+  emit({
+    failure: { error: failure },
+    kind: 'startup-finish',
+    outcome: 'failure',
+    snapshot: {
+      processPresent: false,
+      projectPath: '/project',
+      settled: true,
+      startupPromisePresent: false,
+    },
+    token: secondToken,
+  });
+  emit({
+    kind: 'startup-finish',
+    outcome: 'superseded',
+    snapshot: {
+      childFuncPid: '303',
+      pid: 202,
+      processPresent: true,
+      projectPath: '/project',
+      settled: true,
+      startupPromisePresent: false,
+    },
+    token: firstToken,
+  });
+
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].status, 'failure');
+  assert.equal(completed[0].error, failure);
+
+  disposable.dispose();
+  assert.equal(listener, undefined);
+});
+
+test('E2E design-time diagnostics remain absent without admission and swallow observer failures', () => {
+  type Subscribe = Parameters<typeof installDesignTimeDiagnostics>[0];
+  type Listener = Parameters<Subscribe>[0];
+  let listener: Listener | undefined;
+  let subscriptions = 0;
+  const subscribe: Subscribe = (nextListener) => {
+    subscriptions++;
+    listener = nextListener;
+    return { dispose() {} };
+  };
+  const dependencies = {
+    bindSpawnIdentity: () => {
+      throw new Error('diagnostic failure');
+    },
+    hostPid: 101,
+    observeSpawnIdentity: async () => undefined,
+    physicalPath: (projectPath: string) => projectPath,
+    trace: undefined,
+  };
+  installDesignTimeDiagnostics(subscribe, dependencies);
+  assert.equal(subscriptions, 0);
+
+  const trace: DiagnosticProducer = {
+    emit() {},
+    fork: () => trace,
+    async run(_operation, body) {
+      return await body();
+    },
+    start() {
+      throw new Error('diagnostic failure');
+    },
+    summary() {},
+  };
+  installDesignTimeDiagnostics(subscribe, { ...dependencies, trace });
+  assert.equal(subscriptions, 1);
+  assert.doesNotThrow(() =>
+    listener?.({
+      child: { pid: 202, exitCode: null, signalCode: null },
+      kind: 'spawn',
+      projectPath: '/project',
+      workingDirectory: '/project/workflow-designtime',
+    })
+  );
+  assert.doesNotThrow(() =>
+    listener?.({
+      kind: 'startup-start',
+      snapshot: {
+        processPresent: false,
+        projectPath: '/project',
+        settled: false,
+        startupPromisePresent: true,
+      },
+      token: {},
+    })
+  );
+});
 
 test('multi-root debug setup reuses the approved existing group and exact per-root affirmative UI policy', async () => {
   const fixture = folderMenuFixture();
