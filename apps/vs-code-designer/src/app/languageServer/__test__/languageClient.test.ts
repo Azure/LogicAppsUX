@@ -576,6 +576,25 @@ describe('createLogicAppsLanguageClient', () => {
     expect(mocks.onDidChangeSessions.mock.results[0].value.dispose).toHaveBeenCalledOnce();
   });
 
+  it('disposes remaining resources and the raw client when one extension disposable fails', async () => {
+    const languageClient = createClient();
+    mocks.languageClient.mockReturnValue(languageClient);
+    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
+    const fileSystemWatcher = mocks.createFileSystemWatcher.mock.results[0].value;
+    fileSystemWatcher.dispose.mockImplementation(() => {
+      throw new Error('watcher disposal failed');
+    });
+
+    await expect(handle.dispose()).resolves.toBeUndefined();
+    handle = undefined;
+
+    expect(mocks.createFileSystemWatcher.mock.results[1].value.dispose).toHaveBeenCalledOnce();
+    expect(mocks.createFileSystemWatcher.mock.results[2].value.dispose).toHaveBeenCalledOnce();
+    expect(mocks.onDidChangeSessions.mock.results[0].value.dispose).toHaveBeenCalledOnce();
+    expect(languageClient.dispose).toHaveBeenCalledOnce();
+    expect(mocks.appendLog).toHaveBeenCalledWith(expect.stringContaining('watcher disposal failed'));
+  });
+
   it('disposes watchers and the raw client when startup fails', async () => {
     const languageClient = createClient();
     languageClient.start.mockRejectedValue(new Error('startup failed'));

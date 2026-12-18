@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
   const admZip = vi.fn(() => ({ extractAllTo }));
   return {
     admZip,
+    appendLog: vi.fn(),
     extractAllTo,
     pathExists: vi.fn(),
     readFile: vi.fn(),
@@ -51,7 +52,7 @@ vi.mock('../../../extensionVariables', () => ({
       stopAll: mocks.stopAllLogicAppsLanguageClients,
     },
     outputChannel: {
-      appendLog: vi.fn(),
+      appendLog: mocks.appendLog,
     },
   },
 }));
@@ -190,6 +191,18 @@ describe('installLogicAppsLanguageServerAssets', () => {
 
     expect(mocks.extractAllTo).not.toHaveBeenCalled();
     expect(mocks.startAllLogicAppsLanguageClients).toHaveBeenCalledOnce();
+  });
+
+  it('preserves the stop failure when restoring clients also fails', async () => {
+    mocks.stopAllLogicAppsLanguageClients.mockRejectedValue(new Error('stop failed'));
+    mocks.startAllLogicAppsLanguageClients.mockRejectedValue(new Error('restart failed'));
+
+    await expect(installLogicAppsLanguageServerAssets()).rejects.toThrow(
+      'Error stopping language clients before update: Error: stop failed'
+    );
+
+    expect(mocks.extractAllTo).not.toHaveBeenCalled();
+    expect(mocks.appendLog).toHaveBeenCalledWith(expect.stringContaining('restart failed'));
   });
 
   it('retries locked server directory removal', async () => {

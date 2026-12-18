@@ -58,10 +58,17 @@ export class LogicAppsLanguageClient extends LanguageClient {
   public override async dispose(timeout?: number): Promise<void> {
     if (!this.extensionResourcesDisposed) {
       this.extensionResourcesDisposed = true;
-      for (const disposable of this.extensionDisposables) {
-        disposable.dispose();
-      }
+      const disposables = this.extensionDisposables;
       this.extensionDisposables = [];
+      for (const disposable of disposables) {
+        try {
+          disposable.dispose();
+        } catch (error) {
+          ext.outputChannel?.appendLog(
+            localize('lspResourceDisposalFailed', 'Failed to dispose a Logic Apps language client resource: {0}', String(error))
+          );
+        }
+      }
     }
     await super.dispose(timeout);
   }

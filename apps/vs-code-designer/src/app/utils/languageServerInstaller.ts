@@ -28,7 +28,13 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
     try {
       await ext.languageClientRegistry.stopAll();
     } catch (error) {
-      await ext.languageClientRegistry.startAll();
+      try {
+        await ext.languageClientRegistry.startAll();
+      } catch (recoveryError) {
+        ext.outputChannel?.appendLog(
+          `Failed to restore Logic Apps language clients after replacement preparation failed: ${String(recoveryError)}`
+        );
+      }
       throw new Error(`Error stopping language clients before update: ${error}`);
     }
 
