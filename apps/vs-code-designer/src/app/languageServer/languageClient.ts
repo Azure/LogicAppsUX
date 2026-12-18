@@ -184,9 +184,9 @@ export async function createLogicAppsLanguageClient(
           localize('lspApiConfigRefreshFailed', 'Failed to refresh the Logic Apps language server API configuration: {0}', String(error))
         );
         if (error instanceof EncryptedLocalSettingsNotSupportedError) {
-          await window.showErrorMessage(error.message);
           // Fatal shutdown can wait for the current client start to finish, so awaiting it here would deadlock startup.
           onFatalError?.();
+          await window.showErrorMessage(error.message);
         }
       }
     })();
