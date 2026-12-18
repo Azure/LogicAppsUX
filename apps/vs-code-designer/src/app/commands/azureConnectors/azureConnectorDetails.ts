@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { workflowTenantIdKey, workflowSubscriptionIdKey, workflowResourceGroupNameKey, workflowLocationKey } from '../../../constants';
+import * as path from 'path';
 import { createAzureWizard, type IAzureConnectorsContext } from './azureConnectorWizard';
 import { isConnectorSetupSkipped } from '../../state/connectors';
 import { getLocalSettingsJson } from '../../utils/appSettings/localSettings';
@@ -117,4 +118,18 @@ export async function getAzureConnectorDetailsForLocalProject(
 
 export function invalidateAzureDetailsCache(projectPath: string): void {
   azureDetailsCache.delete(projectPath);
+}
+
+export function invalidateAzureDetailsCacheForSettingsFile(settingsFilePath: string): void {
+  const projectPath = normalizeProjectPath(path.dirname(settingsFilePath));
+  for (const cachedPath of azureDetailsCache.keys()) {
+    if (normalizeProjectPath(cachedPath) === projectPath) {
+      azureDetailsCache.delete(cachedPath);
+    }
+  }
+}
+
+function normalizeProjectPath(projectPath: string): string {
+  const resolved = path.resolve(projectPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }

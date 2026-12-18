@@ -7,6 +7,7 @@ import { downloadExtensionBundle } from './app/utils/bundleFeed';
 import { stopAllDesignTimeApis, startDesignTimeApi } from './app/utils/codeless/startDesignTimeApi';
 import { UriHandler } from './app/utils/codeless/urihandler';
 import { getExtensionVersion, initializeCustomExtensionContext, updateLogicAppsContext } from './app/utils/extension';
+import { invalidateAzureDetailsCacheForSettingsFile } from './app/commands/azureConnectors/azureConnectorDetails';
 import { registerFuncHostTaskEvents } from './app/utils/funcCoreTools/funcHostTask';
 import { shouldRequireStrictDependencyValidation } from './app/utils/strictDependencyValidation';
 import { ensureVSCodeFiles } from './app/projectConsistency/vscodeConsistency';
@@ -17,6 +18,7 @@ import {
   extensionCommand,
   extensionEvent,
   funcCoreToolsBinaryPathSettingKey,
+  localSettingsFileName,
   logicAppFilter,
   nodeJsBinaryPathSettingKey,
   parameterizeConnectionsInProjectLoadSetting,
@@ -95,6 +97,7 @@ export async function activate(context: vscode.ExtensionContext) {
   ext.outputChannel = createAzExtOutputChannel('Azure Logic Apps (Standard)', ext.prefix);
   ext.subscriptionProvider = await createAzureSubscriptionProvider();
   registerDataMapperV3(context);
+  registerAzureDetailsCacheInvalidation(context);
 
   registerUIExtensionVariables(ext);
   registerAzureUtilsExtensionVariables(ext);
@@ -141,6 +144,12 @@ export async function activate(context: vscode.ExtensionContext) {
     cancelRuntimeInitialization(initialization);
     throw error;
   });
+}
+
+function registerAzureDetailsCacheInvalidation(context: vscode.ExtensionContext): void {
+  const watcher = vscode.workspace.createFileSystemWatcher(`**/${localSettingsFileName}`);
+  const invalidate = (uri: vscode.Uri) => invalidateAzureDetailsCacheForSettingsFile(uri.fsPath);
+  context.subscriptions.push(watcher, watcher.onDidCreate(invalidate), watcher.onDidChange(invalidate), watcher.onDidDelete(invalidate));
 }
 
 async function prepareWorkspaceProjects(activateContext: IActionContext): Promise<void> {

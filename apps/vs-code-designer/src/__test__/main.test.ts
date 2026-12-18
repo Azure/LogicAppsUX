@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { validateAndInstallBinaries } from '../app/commands/binaries/validateAndInstallBinaries';
 import { parameterizeAllConnections } from '../app/commands/parameterizeConnections';
 import { ensureWorkflowManagementBaseUrl } from '../app/utils/azureEnvironment/workflowManagementBaseUrl';
+import { invalidateAzureDetailsCacheForSettingsFile } from '../app/commands/azureConnectors/azureConnectorDetails';
 import { registerCommands } from '../app/commands/registerCommands';
 import { runProjectConsistencyCheck } from '../app/commands/runProjectConsistencyCheck';
 import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsistency';
@@ -117,6 +118,10 @@ vi.mock('../app/commands/parameterizeConnections', () => ({
 
 vi.mock('../app/utils/azureEnvironment/workflowManagementBaseUrl', () => ({
   ensureWorkflowManagementBaseUrl: vi.fn(),
+}));
+
+vi.mock('../app/commands/azureConnectors/azureConnectorDetails', () => ({
+  invalidateAzureDetailsCacheForSettingsFile: vi.fn(),
 }));
 
 vi.mock('../app/commands/registerCommands', () => ({
@@ -264,6 +269,7 @@ describe('useBinariesDependencies', () => {
 
 describe('activate design-time startup', () => {
   let backgroundOperations: Promise<unknown>[];
+  let settingsWatcherHandlers: Record<string, (uri: { fsPath: string }) => void>;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -275,6 +281,23 @@ describe('activate design-time startup', () => {
     (vscode.workspace as any).workspaceFolders = [];
     (vscode.workspace as any).onDidChangeWorkspaceFolders = vi.fn();
     (vscode.window as any).registerUriHandler = vi.fn();
+    settingsWatcherHandlers = {};
+    const disposable = () => ({ dispose: vi.fn() });
+    (vscode.workspace as any).createFileSystemWatcher = vi.fn(() => ({
+      dispose: vi.fn(),
+      onDidCreate: vi.fn((handler) => {
+        settingsWatcherHandlers.create = handler;
+        return disposable();
+      }),
+      onDidChange: vi.fn((handler) => {
+        settingsWatcherHandlers.change = handler;
+        return disposable();
+      }),
+      onDidDelete: vi.fn((handler) => {
+        settingsWatcherHandlers.delete = handler;
+        return disposable();
+      }),
+    }));
 
     mocks.callWithTelemetryAndErrorHandling.mockImplementation(
       (eventName: string, callback: (context: ReturnType<typeof createActionContext>) => Promise<unknown>) => {
@@ -664,6 +687,14 @@ describe('activate design-time startup', () => {
     await expect(activate(createExtensionContext())).rejects.toThrow('dependency setup failed');
     expect(debugActivationReady).toBeDefined();
     await expect(debugActivationReady!).rejects.toThrow('Logic Apps debug prerequisites failed to initialize.');
+  });
+
+  it.each(['create', 'change', 'delete'])('clears cached connector details when a local.settings.json is %sd', async (event) => {
+    await activate(createExtensionContext());
+
+    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith('**/local.settings.json');
+    settingsWatcherHandlers[event]({ fsPath: 'D:\\workspace\\app-one\\local.settings.json' });
+    expect(invalidateAzureDetailsCacheForSettingsFile).toHaveBeenCalledWith('D:\\workspace\\app-one\\local.settings.json');
   });
 
   it('repairs the management base URI before startup parameterization, without blocking activation', async () => {

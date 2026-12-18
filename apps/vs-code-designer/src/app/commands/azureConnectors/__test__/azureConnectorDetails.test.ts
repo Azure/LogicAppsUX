@@ -67,8 +67,13 @@ import { getAuthData } from '../../../utils/codeless/getAuthorizationToken';
 import { resolveWorkflowManagementBaseUrl } from '../../../utils/azureEnvironment/workflowManagementBaseUrl';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../../utils/services/VSCodeAzureSubscriptionProvider';
 import { createAzureWizard } from '../azureConnectorWizard';
-import { getAzureConnectorDetailsForLocalProject, invalidateAzureDetailsCache } from '../azureConnectorDetails';
+import {
+  getAzureConnectorDetailsForLocalProject,
+  invalidateAzureDetailsCache,
+  invalidateAzureDetailsCacheForSettingsFile,
+} from '../azureConnectorDetails';
 import { setConnectorSetupSkipped } from '../../../state/connectors';
+import * as path from 'path';
 
 describe('getAzureConnectorDetailsForLocalProject', () => {
   const projectPath = 'D:\\workspace\\LogicApp';
@@ -129,6 +134,28 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
 
     await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-checks after the project local.settings.json changes', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
+
+    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    invalidateAzureDetailsCacheForSettingsFile(path.join(projectPath, 'local.settings.json'));
+    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the cache when a nested local.settings.json changes', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
+
+    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    invalidateAzureDetailsCacheForSettingsFile(path.join(projectPath, 'workflow-designtime', 'local.settings.json'));
     await getAzureConnectorDetailsForLocalProject(context, projectPath);
 
     expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(1);
