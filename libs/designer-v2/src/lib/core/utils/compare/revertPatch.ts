@@ -492,7 +492,16 @@ export const collectDefinitionScriptFiles = (definition: LogicAppsV2.WorkflowDef
 const operationReferenceFunctions = new Set(['action', 'actions', 'body', 'outputs', 'items', 'result', 'iterationindexes']);
 const expressionBuilder = new ExpressionBuilder();
 
-const reconcileOperationReferences = (before: LogicAppsV2.WorkflowDefinition, after: LogicAppsV2.WorkflowDefinition): void => {
+const collectWorkflowParameterNames = (workflow: Workflow): Set<string> =>
+  new Set(
+    [...Object.keys(workflow.parameters ?? {}), ...Object.keys(workflow.definition.parameters ?? {})].map((name) => name.toLowerCase())
+  );
+
+const reconcileOperationReferences = (
+  before: LogicAppsV2.WorkflowDefinition,
+  after: LogicAppsV2.WorkflowDefinition,
+  missingBaselineParameters: ReadonlySet<string>
+): void => {
   const liveIds = collectDefinitionNodeIds(after);
   const removedIds = collectDefinitionNodeIds(before);
   for (const id of liveIds) {
@@ -524,10 +533,13 @@ const reconcileOperationReferences = (before: LogicAppsV2.WorkflowDefinition, af
     const name = expression.name.toLowerCase();
     const target = expression.arguments[0];
     if (target && isStringLiteral(target)) {
-      const variableName = target.value.toLowerCase();
+      const symbolName = target.value.toLowerCase();
+      if (name === 'parameters' && checkNewReferences && missingBaselineParameters.has(symbolName)) {
+        return true;
+      }
       if (
         name === 'variables'
-          ? removedVariables.has(variableName) || (checkNewReferences && !liveVariables.has(variableName))
+          ? removedVariables.has(symbolName) || (checkNewReferences && !liveVariables.has(symbolName))
           : operationReferenceFunctions.has(name) && (removedIds.has(target.value) || (checkNewReferences && !liveIds.has(target.value)))
       ) {
         return true;
@@ -1094,7 +1106,12 @@ export const patchWorkflowRevertNode = (
   if (!result.deletedAddedNode && hasDuplicateOperationNames(result.workflow.definition)) {
     return { workflow: draftWorkflow, changed: false, blockedByIdCollision: true };
   }
-  reconcileOperationReferences(draftWorkflow.definition, result.workflow.definition);
+  const liveParameters = collectWorkflowParameterNames(result.workflow);
+  const missingBaselineParameters = collectWorkflowParameterNames(baselineWorkflow);
+  for (const name of liveParameters) {
+    missingBaselineParameters.delete(name);
+  }
+  reconcileOperationReferences(draftWorkflow.definition, result.workflow.definition, missingBaselineParameters);
   const baseline = findNodeLocationInDefinition(baselineWorkflow.definition, removeIdTag(nodeId))?.operation;
   const draft = findNodeLocationInDefinition(draftWorkflow.definition, removeIdTag(draftNodeIdOverride ?? nodeId))?.operation;
   const fileName = getOperationScriptFileName(baseline);

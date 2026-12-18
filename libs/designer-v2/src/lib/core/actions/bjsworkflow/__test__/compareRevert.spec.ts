@@ -9,6 +9,7 @@ import {
   StaticResultService,
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
+import { ValueSegmentType, type ParameterInfo } from '@microsoft/designer-ui';
 import { revertCompareCodeFile } from '../compare/revertThunks';
 import type { Workflow } from '../../../../common/models/workflow';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
@@ -64,6 +65,7 @@ import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/
 import { getParameterCompareStatus } from '../../../utils/compare/parameterDiff';
 import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
 import { getCustomCodeFilesWithData, getParameterFromName } from '../../../utils/parameters/helper';
+import { createParameterToken } from '../../../utils/parameters/segment';
 import {
   REMOVED_WORKFLOW_PARAM_ID_PREFIX,
   recomputeCompareDiff,
@@ -784,6 +786,54 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(JSON.parse(JSON.stringify(saved.parameters?.Config))).not.toHaveProperty('value');
   });
 
+  it.each([false, true])('reconciles references by parameter name after reverting a Draft-only row (duplicate: %s)', async (duplicate) => {
+    const consumer = { type: 'Compose', inputs: "@parameters('Config')", runAfter: {} };
+    const baseline = makeWorkflow({ Consumer: { ...consumer, inputs: 'baseline' } });
+    const draft = makeWorkflow({ Consumer: consumer }, { parameters: { Config: { type: 'String', value: 'draft' } } });
+    const store = buildTestStore(draft, baseline);
+    const parameterId = 'new-parameter-row';
+    const config = { name: 'Config', type: 'String', value: 'draft', isEditable: true };
+    store.dispatch(initializeParameters({ [parameterId]: config, ...(duplicate ? { anotherRow: config } : {}) }));
+    const parameter = {
+      id: 'inputs',
+      type: 'string',
+      parameterKey: 'inputs',
+      parameterName: 'inputs',
+      required: false,
+      label: 'Inputs',
+      info: {},
+      value: [{ id: 'segment', type: ValueSegmentType.TOKEN, token: createParameterToken('Config'), value: "parameters('Config')" }],
+    } satisfies ParameterInfo;
+    const unrelated = {
+      ...parameter,
+      id: 'unrelated',
+      parameterKey: 'unrelated',
+      parameterName: 'unrelated',
+      value: [],
+      preservedValue: { kept: true },
+    };
+    store.dispatch(
+      initializeNodes({
+        nodes: [
+          {
+            id: 'Consumer',
+            nodeInputs: { parameterGroups: { default: { id: 'default', parameters: [parameter, unrelated] } } },
+            nodeOutputs: { outputs: {} },
+            nodeDependencies: { inputs: {}, outputs: {} },
+            settings: {},
+          },
+        ],
+      })
+    );
+
+    await store.dispatch(revertCompareWorkflowParameter({ parameterId })).unwrap();
+
+    expect(store.getState().workflowParameters.definitions[parameterId]).toBeUndefined();
+    const savedInputs = store.getState().operations.inputParameters.Consumer.parameterGroups.default.parameters;
+    expect(savedInputs[0].value).toEqual(duplicate ? parameter.value : []);
+    expect(savedInputs[1].preservedValue).toEqual({ kept: true });
+  });
+
   it('reverts added, modified, and removed notes in pure Draft state', async () => {
     const prod = makeWorkflow(
       {},
@@ -1056,72 +1106,78 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     }
   });
 
-  it('keeps restored Foundry values when the parameters panel initializes the selected version after Revert', async () => {
-    InitOperationManifestService({
-      isSupported: (type: string) => type === 'Agent',
-      isBuiltInConnector: () => true,
-      isAliasingSupported: () => false,
-      getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/agent', operationId: 'agent' }),
-      getOperationManifest: vi.fn().mockResolvedValue({
-        properties: {
-          inputsLocation: ['inputs', 'parameters'],
-          inputs: {
-            type: 'object',
-            properties: { deploymentId: { type: 'string' }, messages: { type: 'array', items: { type: 'object' } } },
+  it.each([
+    { messages: [{ role: 'system', content: '' }], expectedInstructions: '' },
+    { messages: [{ role: 'user', content: 'Keep this prompt' }], expectedInstructions: 'version instructions' },
+  ])(
+    'keeps restored Foundry Messages $messages when initializing the selected version after Revert',
+    async ({ messages, expectedInstructions }) => {
+      InitOperationManifestService({
+        isSupported: (type: string) => type === 'Agent',
+        isBuiltInConnector: () => true,
+        isAliasingSupported: () => false,
+        getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/agent', operationId: 'agent' }),
+        getOperationManifest: vi.fn().mockResolvedValue({
+          properties: {
+            inputsLocation: ['inputs', 'parameters'],
+            inputs: {
+              type: 'object',
+              properties: { deploymentId: { type: 'string' }, messages: { type: 'array', items: { type: 'object' } } },
+            },
+            outputs: { type: 'object', properties: {} },
           },
-          outputs: { type: 'object', properties: {} },
+        }),
+      } as any);
+      const makeAgent = (deploymentId: string, messages: { role: string; content: string }[]) => ({
+        type: 'Agent',
+        inputs: {
+          parameters: {
+            agentModelType: 'FoundryAgentServiceV2',
+            foundryAgentName: 'agent-1',
+            foundryVersionName: 'v7',
+            deploymentId,
+            messages,
+          },
         },
-      }),
-    } as any);
-    const makeAgent = (deploymentId: string, instructions: string) => ({
-      type: 'Agent',
-      inputs: {
-        parameters: {
-          agentModelType: 'FoundryAgentServiceV2',
-          foundryAgentName: 'agent-1',
-          foundryVersionName: 'v7',
-          deploymentId,
-          messages: [{ role: 'system', content: instructions }],
-        },
-      },
-    });
-    const store = buildTestStore(
-      makeWorkflow({ Agent_1: makeAgent('draft-model', 'draft instructions') }),
-      makeWorkflow({ Agent_1: makeAgent('restored-model', '') })
-    );
-    setPendingFoundryUpdate('Agent_1', {
-      projectEndpoint: 'https://foundry.example',
-      agentId: 'agent-1',
-      selectedVersion: '8',
-      updates: { model: 'draft-model', instructions: 'draft instructions' },
-    });
+      });
+      const store = buildTestStore(
+        makeWorkflow({ Agent_1: makeAgent('draft-model', [{ role: 'system', content: 'draft instructions' }]) }),
+        makeWorkflow({ Agent_1: makeAgent('restored-model', messages) })
+      );
+      setPendingFoundryUpdate('Agent_1', {
+        projectEndpoint: 'https://foundry.example',
+        agentId: 'agent-1',
+        selectedVersion: '8',
+        updates: { model: 'draft-model', instructions: 'draft instructions' },
+      });
 
-    try {
-      await store.dispatch(revertCompareNode({ nodeId: 'Agent_1' })).unwrap();
-      expect(getPendingFoundryUpdate('Agent_1')).toBeUndefined();
-      const inputs = store.getState().operations.inputParameters.Agent_1?.parameterGroups.default?.parameters;
-      const initialValues = {
-        deployment: inputs?.find((p) => p.parameterName === 'deploymentId'),
-        messages: inputs?.find((p) => p.parameterName === 'messages'),
-        versionModel: 'version-model',
-        versionInstructions: 'version instructions',
-      };
-      expect(resolveFoundryVersionDefaults({ ...initialValues, useWorkflowValues: true })).toEqual({
-        model: 'restored-model',
-        instructions: '',
-        writeModel: false,
-        writeInstructions: false,
-      });
-      expect(resolveFoundryVersionDefaults({ ...initialValues, useWorkflowValues: false })).toEqual({
-        model: 'version-model',
-        instructions: 'version instructions',
-        writeModel: true,
-        writeInstructions: true,
-      });
-    } finally {
-      clearPendingFoundryUpdate('Agent_1');
+      try {
+        await store.dispatch(revertCompareNode({ nodeId: 'Agent_1' })).unwrap();
+        expect(getPendingFoundryUpdate('Agent_1')).toBeUndefined();
+        const inputs = store.getState().operations.inputParameters.Agent_1?.parameterGroups.default?.parameters;
+        const initialValues = {
+          deployment: inputs?.find((p) => p.parameterName === 'deploymentId'),
+          messages: inputs?.find((p) => p.parameterName === 'messages'),
+          versionModel: 'version-model',
+          versionInstructions: 'version instructions',
+        };
+        expect(resolveFoundryVersionDefaults({ ...initialValues, useWorkflowValues: true })).toEqual({
+          model: 'restored-model',
+          instructions: expectedInstructions,
+          writeModel: false,
+          writeInstructions: false,
+        });
+        expect(resolveFoundryVersionDefaults({ ...initialValues, useWorkflowValues: false })).toEqual({
+          model: 'version-model',
+          instructions: 'version instructions',
+          writeModel: true,
+          writeInstructions: true,
+        });
+      } finally {
+        clearPendingFoundryUpdate('Agent_1');
+      }
     }
-  });
+  );
 
   it('retains baseline channel pseudo-nodes in deserializeCompareBaselineMetadata for removed or modified agents', async () => {
     const channelManifest = {

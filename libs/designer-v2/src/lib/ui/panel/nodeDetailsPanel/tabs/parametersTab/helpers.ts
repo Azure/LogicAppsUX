@@ -193,11 +193,13 @@ export const resolveFoundryVersionDefaults = ({
   const workflowInstructions = useWorkflowValues
     ? extractSystemInstructionsFromMessages(messages?.value, messages?.preservedValue)
     : undefined;
+  const hasWorkflowMessages =
+    useWorkflowValues && (messages?.value?.some(({ value, token }) => Boolean(value || token)) || messages?.preservedValue !== undefined);
   return {
     model: workflowModel ?? versionModel,
     instructions: workflowInstructions ?? versionInstructions,
     writeModel: workflowModel === undefined && Boolean(versionModel),
-    writeInstructions: workflowInstructions === undefined && versionInstructions !== undefined,
+    writeInstructions: !hasWorkflowMessages && versionInstructions !== undefined,
   };
 };
 

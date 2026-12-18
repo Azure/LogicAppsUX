@@ -16,7 +16,7 @@ import { isNodeOrAncestorRemovedInCompare, isWorkflowParameterRemovedInCompare }
 import { getParameterFromName } from '../../utils/parameters/helper';
 import { clearPendingFoundryUpdate } from './foundryUpdates';
 import { updateAllUpstreamNodes } from './initialize';
-import { WORKFLOW_NODE_TYPES, getRecordEntry } from '@microsoft/logic-apps-shared';
+import { WORKFLOW_NODE_TYPES, equals, getRecordEntry } from '@microsoft/logic-apps-shared';
 import type { Dispatch } from '@reduxjs/toolkit';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 import { batch } from 'react-redux';
@@ -44,7 +44,12 @@ export const deleteWorkflowParameter = createAsyncThunk('deleteWorkflowParameter
   ) {
     return;
   }
-  removeAllTokensFromNode(state, dispatch, undefined, parameterId);
+  if (
+    paramName &&
+    !Object.entries(state.workflowParameters.definitions).some(([id, parameter]) => id !== parameterId && equals(parameter.name, paramName))
+  ) {
+    removeAllTokensFromNode(state, dispatch, undefined, paramName);
+  }
   dispatch(deleteParameter(parameterId));
 });
 export const deleteOperation = createAsyncThunk(
@@ -90,7 +95,7 @@ export const removeAllTokensFromNode = (
   state: RootState,
   dispatch: Dispatch,
   nodeId?: string,
-  parameterId?: String,
+  parameterName?: string,
   isTrigger?: boolean
 ): void => {
   const variables = nodeId ? state.tokens.variables[nodeId] : [];
@@ -102,8 +107,8 @@ export const removeAllTokensFromNode = (
         parameterId: string;
         propertiesToUpdate: Partial<ParameterInfo>;
       }[] = [];
-      let updatedValue = false;
       for (const param of group.parameters) {
+        let updatedValue = false;
         let paramValue = [...param.value];
         for (const value of param.value) {
           if (isTokenValueSegment(value) && value.token) {
@@ -112,7 +117,7 @@ export const removeAllTokensFromNode = (
                 paramValue = paramValue.filter((v) => v.id !== value.id);
                 updatedValue = true;
               }
-            } else if (parameterId && isParameterToken(value.token) && value.token?.name === parameterId) {
+            } else if (parameterName && isParameterToken(value.token) && equals(value.token.name, parameterName)) {
               paramValue = paramValue.filter((v) => v.id !== value.id);
               updatedValue = true;
             } else if (

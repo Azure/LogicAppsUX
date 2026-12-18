@@ -32,27 +32,32 @@ it('clears unresolved baseline expressions only where Revert restored them', () 
     inputs: {
       missingAction: "@concat(outputs('Producer'), '!')",
       missingVariable: "@variables('removed')",
-      mixed: "keep @{outputs('Live')} @{outputs('Producer')}",
+      missingParameter: "@parameters('RemovedParam')",
+      mixed: "keep @{outputs('Live')} @{outputs('Producer')}@{parameters('LiveParam')}",
       literal: "@@outputs('Producer')",
     },
     runAfter: {},
   };
   const live = { type: 'Compose', inputs: 'live', runAfter: {} };
   const unrelated = { type: 'Compose', inputs: "@outputs('AlreadyMissing')", runAfter: {} };
-  const baseline = makeWorkflow({
-    Consumer: consumer,
-    Producer: live,
-    Init: { type: 'InitializeVariable', inputs: { variables: [{ name: 'removed', type: 'string' }] }, runAfter: {} },
-    Live: live,
-  });
-  const draft = makeWorkflow({ Live: live, Unrelated: unrelated });
+  const baseline = makeWorkflow(
+    {
+      Consumer: consumer,
+      Producer: live,
+      Init: { type: 'InitializeVariable', inputs: { variables: [{ name: 'removed', type: 'string' }] }, runAfter: {} },
+      Live: live,
+    },
+    { parameters: { RemovedParam: { type: 'String', value: 'old' }, LiveParam: { type: 'String', value: 'baseline' } } }
+  );
+  const draft = makeWorkflow({ Live: live, Unrelated: unrelated }, { parameters: { LiveParam: { type: 'String', value: 'draft' } } });
 
   const result = patchWorkflowRevertNode(draft, baseline, 'Consumer');
 
   expect(result.workflow.definition.actions?.Consumer.inputs).toEqual({
     missingAction: '',
     missingVariable: '',
-    mixed: "keep @{outputs('Live')} ",
+    missingParameter: '',
+    mixed: "keep @{outputs('Live')} @{parameters('LiveParam')}",
     literal: consumer.inputs.literal,
   });
   expect(result.workflow.definition.actions?.Unrelated).toEqual(unrelated);

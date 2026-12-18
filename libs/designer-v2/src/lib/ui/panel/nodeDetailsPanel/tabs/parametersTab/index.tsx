@@ -1780,7 +1780,9 @@ export const ParameterSection = ({
         continue;
       }
       const beforeSettingProp = buildSettingTokenFieldProp(beforeParam, true, true);
-      const matchingDraftParam = group?.parameters.find((p) => p.parameterKey === beforeParam.parameterKey || p.id === beforeParam.id);
+      const matchingDraftParam = group?.parameters.find((p) =>
+        beforeParam.parameterKey ? p.parameterKey === beforeParam.parameterKey : p.id === beforeParam.id
+      );
       settings.push({
         settingType: 'SettingTokenField',
         settingProp: beforeSettingProp,

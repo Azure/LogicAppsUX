@@ -90,10 +90,11 @@ export const findMatchingBeforeParameter = (
     return undefined;
   }
   const allBeforeParams = Object.values(beforeNodeInputs.parameterGroups).flatMap((group) => group?.parameters ?? []);
+  const fallbackCandidates = afterParam.parameterKey ? allBeforeParams.filter((p) => !p.parameterKey) : allBeforeParams;
   return (
     allBeforeParams.find((p) => p.parameterKey && p.parameterKey === afterParam.parameterKey) ??
-    allBeforeParams.find((p) => p.parameterName && p.parameterName === afterParam.parameterName) ??
-    allBeforeParams.find((p) => p.label && p.label === afterParam.label)
+    fallbackCandidates.find((p) => p.parameterName && p.parameterName === afterParam.parameterName) ??
+    fallbackCandidates.find((p) => p.label && p.label === afterParam.label)
   );
 };
 
