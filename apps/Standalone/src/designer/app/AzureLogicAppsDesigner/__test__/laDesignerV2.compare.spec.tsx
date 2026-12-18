@@ -328,6 +328,8 @@ describe('laDesignerV2 compare view transitions and guards', () => {
       isCompareView: false,
       codeViewInitialWorkflow: undefined,
       codeViewMounted: false,
+      codeEditorValue: undefined,
+      codeEditorHasChanges: false,
       writeConnection: undefined,
       designerStoreState: { workflow: { isDirty: false }, compare: { isCompareView: false }, operations: { operationMetadata: {} } },
     });
@@ -692,6 +694,11 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     mocks.codeEditorHasChanges = true;
     const clearDirtyState = vi.fn();
 
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce({
+      ...makeSerialized({ sql: connRef('sql', 'sql') }),
+      parameters: compareEditedParams,
+      notes: compareEditedNotes,
+    });
     await act(async () => {
       await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
     });
@@ -707,6 +714,76 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     mocks.codeEditorValue = undefined;
     mocks.codeEditorHasChanges = false;
   });
+
+  it.each(['edit', 'delete'])('publishes a pending Designer artifact %s after switching directly to Code View', async (change) => {
+    const savedNote = { content: 'Published note', color: '#FFFFCC', metadata: { position: { x: 1, y: 2 }, width: 100, height: 80 } };
+    const customCode = await mocks.loadCustomCode();
+    mocks.loadCustomCode.mockResolvedValue({
+      ...customCode,
+      files: { ...customCode.files, [VfsArtifact.NotesFile]: { note1: savedNote }, [VfsArtifact.DraftNotesFile]: { note1: savedNote } },
+    });
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCodeView).toBeDefined());
+    mocks.designerStoreState = { ...mocks.designerStoreState, workflow: { isDirty: true } };
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+
+    const parameters: DesignerWorkflow['parameters'] = change === 'delete' ? {} : { env: { type: 'String', value: 'unsaved' } };
+    const notes: DesignerWorkflow['notes'] = change === 'delete' ? {} : { note1: { ...savedNote, content: 'Unsaved note' } };
+    const codeDefinition = {
+      ...draftWorkflow.definition,
+      actions: { Compose: { type: 'Compose', inputs: 'edited in code', runAfter: {} } },
+    };
+    mocks.codeEditorValue = JSON.stringify({ definition: codeDefinition, kind: 'stateful' });
+    mocks.serializeBJSWorkflow.mockResolvedValueOnce({ ...makeSerialized({ sql: connRef('sql', 'sql') }), parameters, notes });
+
+    const clearDirtyState = vi.fn();
+    await act(async () => {
+      await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+    });
+
+    expect(mocks.saveWorkflowStandard).toHaveBeenCalledTimes(1);
+    const [, workflows, , savedParameters, , , , savedNotes] = mocks.saveWorkflowStandard.mock.calls[0];
+    expect(workflows[0].workflow.definition).toEqual(codeDefinition);
+    expect(savedParameters).toEqual(parameters);
+    expect(savedNotes).toEqual(notes);
+  });
+
+  it.each(['Draft artifacts', 'Code View text'])(
+    'does not publish or clear dirty state if %s became stale during serialization',
+    async (change) => {
+      renderEditor();
+      await waitFor(() => expect(mocks.commandBar?.showCodeView).toBeDefined());
+      await act(async () => {
+        await mocks.commandBar?.showCodeView?.();
+      });
+      await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+      mocks.codeEditorValue = JSON.stringify({ definition: draftWorkflow.definition, kind: 'stateful' });
+      mocks.serializeBJSWorkflow.mockImplementationOnce(async () => {
+        if (change === 'Draft artifacts') {
+          mocks.designerStoreState = { ...mocks.designerStoreState, notes: { notes: {} } };
+        } else {
+          mocks.codeEditorValue = JSON.stringify({ definition: draftWorkflow.definition, kind: 'stateless' });
+        }
+        return makeSerialized({ sql: connRef('sql', 'sql') });
+      });
+      const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      try {
+        const clearDirtyState = vi.fn();
+        await act(async () => {
+          await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
+        });
+
+        expect(mocks.saveWorkflowStandard).not.toHaveBeenCalled();
+        expect(clearDirtyState).not.toHaveBeenCalled();
+        expect(alert).toHaveBeenCalledWith(expect.stringContaining('The Draft was not ready or changed'));
+      } finally {
+        alert.mockRestore();
+      }
+    }
+  );
 
   it.each([true, false])(
     'publishes draft artifacts without dropping retained connection parameters (connection update: %s)',
@@ -793,6 +870,11 @@ describe('laDesignerV2 compare view transitions and guards', () => {
 
       mocks.codeEditorValue = JSON.stringify({ definition: draftWorkflow.definition, kind: 'stateful' });
       const clearDirtyState = vi.fn();
+      mocks.serializeBJSWorkflow.mockResolvedValueOnce({
+        ...makeSerialized({ sql: connRef('sql', 'sql') }),
+        parameters: draftParams,
+        notes: draftNotes,
+      });
       await act(async () => {
         await mocks.commandBar?.saveWorkflowFromCode?.(clearDirtyState);
       });

@@ -787,14 +787,24 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const saveWorkflowFromCode = async (clearDirtyState: () => void) => {
     try {
-      const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
+      const code = codeEditorRef.current?.getValue();
+      const codeToConvert = JSON.parse(code ?? '');
+      const startEpoch = viewModeEpochRef.current;
+      const liveDraft = await serializeLiveDraft();
+      if (!liveDraft || viewModeEpochRef.current !== startEpoch || codeEditorRef.current?.getValue() !== code) {
+        throw new Error('The Draft was not ready or changed while preparing to publish. Try again.');
+      }
+
       const designerState = DesignerStore.getState();
       const customCodeFilesWithData = getCustomCodeFilesWithData(designerState.customCode);
       const workflowBundle = buildCodeViewPublishWorkflow(codeToConvert, {
-        fallbackKind: workflow?.kind,
-        connectionReferences: effectiveConnectionReferences,
-        parameters: currentParameters as any,
-        notes: currentNotes,
+        fallbackKind: liveDraft.kind ?? workflow?.kind,
+        connectionReferences: {
+          ...designerState.connections?.connectionReferences,
+          ...liveDraft.connectionReferences,
+        },
+        parameters: liveDraft.parameters,
+        notes: liveDraft.notes,
       });
       await saveWorkflowFromDesigner(workflowBundle, customCodeFilesWithData, clearDirtyState, false);
     } catch (error: any) {
@@ -863,9 +873,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     return environment?.armToken ? `Bearer ${environment.armToken}` : '';
   };
 
-  const isTransitionSerializingRef = useRef(false);
+  const isDraftSerializingRef = useRef(false);
 
-  const serializeDraftForViewTransition = () =>
+  const serializeLiveDraft = () =>
     serializeFreshDraftWorkflow({
       getState: () => DesignerStore.getState(),
       isReady: isActiveGraphMetadataReady,
@@ -875,13 +885,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
           skipValidation: true,
           ignoreNonCriticalErrors: true,
         }),
-      inFlightRef: isTransitionSerializingRef,
+      inFlightRef: isDraftSerializingRef,
     });
 
   const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<Workflow | null> => {
     const startEpoch = viewModeEpochRef.current;
     try {
-      const updatedDraft = await serializeDraftForViewTransition();
+      const updatedDraft = await serializeLiveDraft();
       if (!updatedDraft || viewModeEpochRef.current !== startEpoch) {
         return null;
       }
@@ -1042,7 +1052,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
     if (isDesignerView) {
       try {
-        const updatedDraft = await serializeDraftForViewTransition();
+        const updatedDraft = await serializeLiveDraft();
         if (!updatedDraft || viewModeEpochRef.current !== startEpoch) {
           return;
         }
