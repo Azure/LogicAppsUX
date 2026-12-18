@@ -32,17 +32,12 @@ interface AzureConnectorDetailsLoadOptions {
   silentAuth: boolean;
 }
 
-export interface GetAzureConnectorDetailsOptions {
-  allowEncryptedSettings?: boolean;
-}
-
 export async function getAzureConnectorDetailsForLocalProject(
   context: IActionContext,
-  projectPath: string,
-  options: GetAzureConnectorDetailsOptions = {}
+  projectPath: string
 ): Promise<AzureConnectorDetails> {
   return loadAzureConnectorDetails(context, projectPath, {
-    allowEncryptedSettings: options.allowEncryptedSettings ?? true,
+    allowEncryptedSettings: true,
     allowSetupWizard: true,
     bypassCache: false,
     silentAuth: false,

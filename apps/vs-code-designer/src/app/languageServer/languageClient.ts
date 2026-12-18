@@ -7,10 +7,7 @@ import type { Disposable, WorkspaceFolder } from 'vscode';
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import type { Executable, HoverMiddleware, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
-import {
-  getAzureConnectorDetailsForLocalProject,
-  getAzureConnectorDetailsForLocalProjectNonInteractive,
-} from '../commands/azureConnectors/azureConnectorDetails';
+import { getAzureConnectorDetailsForLocalProjectNonInteractive } from '../commands/azureConnectors/azureConnectorDetails';
 import { autoRuntimeDependenciesPathSettingKey, connectionsFileName, extensionCommand, localSettingsFileName } from '../../constants';
 import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
@@ -90,15 +87,6 @@ export async function createLogicAppsLanguageClient(
   }
 
   if (!sdkNupkgPath) {
-    const restoreAction = localize('restoreSdkAndRetry', 'Restore SDK and retry');
-    const selection = await window.showWarningMessage(
-      localize('restoreSdkBeforeAuthoring', 'Restore the Logic App project SDK package before starting C# workflow authoring.'),
-      restoreAction
-    );
-    if (selection !== restoreAction) {
-      return;
-    }
-
     try {
       await restoreSdkForProject(normalizedProjectRoot);
       sdkNupkgPath = (await resolveSdkFromProject(normalizedProjectRoot))?.sdkNupkgPath;
@@ -122,9 +110,7 @@ export async function createLogicAppsLanguageClient(
     }
   }
 
-  const azureDetails = await getAzureConnectorDetailsForLocalProject(context, normalizedProjectRoot, {
-    allowEncryptedSettings: false,
-  });
+  const azureDetails = await getAzureConnectorDetailsForLocalProjectNonInteractive(context, normalizedProjectRoot);
   const serverArgs = [lspServerPath, '--sdk', sdkNupkgPath];
   let connections: ConnectionsData | null = null;
   try {

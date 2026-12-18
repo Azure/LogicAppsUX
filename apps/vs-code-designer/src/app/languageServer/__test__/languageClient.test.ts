@@ -8,7 +8,6 @@ import { createLogicAppsLanguageClient, LogicAppsLanguageClient } from '../langu
 const mocks = vi.hoisted(() => ({
   appendLog: vi.fn(),
   createFileSystemWatcher: vi.fn(),
-  getAzureConnectorDetailsForLocalProject: vi.fn(),
   getAzureConnectorDetailsForLocalProjectNonInteractive: vi.fn(),
   getWorkspaceFolder: vi.fn(),
   getDotNetCommand: vi.fn(),
@@ -105,7 +104,6 @@ vi.mock('../../utils/sdkResolution', () => ({
 }));
 
 vi.mock('../../commands/azureConnectors/azureConnectorDetails', () => ({
-  getAzureConnectorDetailsForLocalProject: mocks.getAzureConnectorDetailsForLocalProject,
   getAzureConnectorDetailsForLocalProjectNonInteractive: mocks.getAzureConnectorDetailsForLocalProjectNonInteractive,
 }));
 
@@ -175,13 +173,6 @@ describe('createLogicAppsLanguageClient', () => {
     mocks.restoreSdkForProject.mockResolvedValue(undefined);
     mocks.getDotNetCommand.mockReturnValue('D:\\dependencies\\DotNetSDK\\dotnet.exe');
     (ext as any).telemetryString = 'setInGitHubBuild';
-    mocks.getAzureConnectorDetailsForLocalProject.mockResolvedValue({
-      accessToken: 'Bearer token',
-      enabled: true,
-      resourceGroupName: 'resource-group',
-      subscriptionId: 'subscription-id',
-      workflowManagementBaseUrl: 'https://management.azure.com/',
-    });
     mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockResolvedValue({
       accessToken: 'Bearer token',
       enabled: true,
@@ -197,18 +188,33 @@ describe('createLogicAppsLanguageClient', () => {
     delete process.env.LSP_WAIT_FOR_DEBUGGER;
   });
 
-  it('does not start when the project SDK package has not been restored', async () => {
+  it('restores a missing project SDK package automatically before starting', async () => {
+    const languageClient = createClient();
+    mocks.languageClient.mockReturnValue(languageClient);
+    mocks.resolveSdkFromProject
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ sdkNupkgPath: sdkPackagePath, version: '1.0.0-preview.3' });
+
+    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
+
+    expect(handle).toBeDefined();
+    expect(mocks.restoreSdkForProject).toHaveBeenCalledExactlyOnceWith(projectPath);
+    expect(mocks.resolveSdkFromProject).toHaveBeenCalledTimes(2);
+    expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+    expect(languageClient.start).toHaveBeenCalledOnce();
+  });
+
+  it('does not start when automatic SDK restore fails', async () => {
     mocks.resolveSdkFromProject.mockResolvedValue(undefined);
+    mocks.restoreSdkForProject.mockRejectedValue(new Error('restore failed'));
 
     handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
 
     expect(handle).toBeUndefined();
-    expect(mocks.resolveSdkFromProject).toHaveBeenCalledWith(projectPath);
-    expect(mocks.languageClient).not.toHaveBeenCalled();
-    expect(mocks.showWarningMessage).toHaveBeenCalledWith(
-      'Restore the Logic App project SDK package before starting C# workflow authoring.',
-      'Restore SDK and retry'
+    expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+      'Failed to restore the Logic App project SDK. Check the output window for details.'
     );
+    expect(mocks.languageClient).not.toHaveBeenCalled();
   });
 
   it('starts with one workspace-scoped selector and project-scoped connections watcher', async () => {
@@ -239,9 +245,7 @@ describe('createLogicAppsLanguageClient', () => {
         }),
       })
     );
-    expect(mocks.getAzureConnectorDetailsForLocalProject).toHaveBeenCalledWith({}, projectPath, {
-      allowEncryptedSettings: false,
-    });
+    expect(mocks.getAzureConnectorDetailsForLocalProjectNonInteractive).toHaveBeenCalledWith({}, projectPath);
     expect(mocks.readConnectionsFile).toHaveBeenCalledWith(projectPath);
     expect(mocks.createFileSystemWatcher).toHaveBeenCalledWith(expect.objectContaining({ base: workspaceFolder, pattern: '**/*.cs' }));
     expect(mocks.createFileSystemWatcher).toHaveBeenCalledWith(expect.objectContaining({ base: projectPath, pattern: 'connections.json' }));
@@ -266,7 +270,7 @@ describe('createLogicAppsLanguageClient', () => {
   it('propagates encrypted local settings startup failures for registry error handling', async () => {
     const context = { errorHandling: {} } as any;
     const encryptedSettingsError = new EncryptedLocalSettingsNotSupportedError(path.join(projectPath, 'local.settings.json'));
-    mocks.getAzureConnectorDetailsForLocalProject.mockRejectedValue(encryptedSettingsError);
+    mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockRejectedValue(encryptedSettingsError);
 
     await expect(createLogicAppsLanguageClient(context, projectPath, workspaceFolder)).rejects.toBe(encryptedSettingsError);
 
@@ -275,7 +279,7 @@ describe('createLogicAppsLanguageClient', () => {
   });
 
   it('uses the public management endpoint when the configured API base URL is whitespace', async () => {
-    mocks.getAzureConnectorDetailsForLocalProject.mockResolvedValue({
+    mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockResolvedValue({
       accessToken: 'Bearer token',
       enabled: true,
       resourceGroupName: 'resource-group',
@@ -444,13 +448,14 @@ describe('createLogicAppsLanguageClient', () => {
     });
     const languageClient = createClient();
     mocks.languageClient.mockReturnValue(languageClient);
+    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
+    mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockClear();
     mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockReturnValueOnce(firstRefresh).mockResolvedValueOnce({
       accessToken: 'Bearer second-token',
       enabled: true,
       resourceGroupName: 'resource-group',
       subscriptionId: 'second-subscription',
     });
-    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
     const localSettingsWatcher = mocks.createFileSystemWatcher.mock.results[2].value;
     const onSettingsChange = localSettingsWatcher.onDidChange.mock.calls[0][0];
     const onSettingsCreate = localSettingsWatcher.onDidCreate.mock.calls[0][0];
@@ -496,6 +501,7 @@ describe('createLogicAppsLanguageClient', () => {
   it('continues API-config refreshes after a failed update', async () => {
     const languageClient = createClient();
     mocks.languageClient.mockReturnValue(languageClient);
+    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
     mocks.getAzureConnectorDetailsForLocalProjectNonInteractive
       .mockRejectedValueOnce(new Error('temporary auth failure'))
       .mockResolvedValueOnce({
@@ -504,7 +510,6 @@ describe('createLogicAppsLanguageClient', () => {
         resourceGroupName: 'resource-group',
         subscriptionId: 'subscription-id',
       });
-    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
     const localSettingsWatcher = mocks.createFileSystemWatcher.mock.results[2].value;
     const onSettingsChange = localSettingsWatcher.onDidChange.mock.calls[0][0];
     const onSettingsCreate = localSettingsWatcher.onDidCreate.mock.calls[0][0];
@@ -527,8 +532,8 @@ describe('createLogicAppsLanguageClient', () => {
     const onFatalError = vi.fn().mockResolvedValue(undefined);
     const encryptedSettingsError = new EncryptedLocalSettingsNotSupportedError(path.join(projectPath, 'local.settings.json'));
     mocks.languageClient.mockReturnValue(languageClient);
-    mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockRejectedValue(encryptedSettingsError);
     handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder, onFatalError);
+    mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockRejectedValue(encryptedSettingsError);
     const localSettingsWatcher = mocks.createFileSystemWatcher.mock.results[2].value;
     const onSettingsChange = localSettingsWatcher.onDidChange.mock.calls[0][0];
 
@@ -547,14 +552,14 @@ describe('createLogicAppsLanguageClient', () => {
       resourceGroupName: string;
       subscriptionId: string;
     }) => void;
+    const languageClient = createClient();
+    mocks.languageClient.mockReturnValue(languageClient);
+    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
     mocks.getAzureConnectorDetailsForLocalProjectNonInteractive.mockReturnValue(
       new Promise((resolve) => {
         resolveRefresh = resolve;
       })
     );
-    const languageClient = createClient();
-    mocks.languageClient.mockReturnValue(languageClient);
-    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
     const onAuthenticationChange = mocks.onDidChangeSessions.mock.calls[0][0];
 
     onAuthenticationChange();

@@ -334,19 +334,6 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     );
   });
 
-  it('forwards the encrypted-settings policy to the local settings reader', async () => {
-    vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: {} } as any);
-    mockGlobalStateGet.mockReturnValue(true);
-
-    await getAzureConnectorDetailsForLocalProject(context, projectPath, {
-      allowEncryptedSettings: false,
-    });
-
-    expect(getLocalSettingsJson).toHaveBeenCalledWith(context, projectPath, {
-      allowEncryptedSettings: false,
-    });
-  });
-
   it('preserves the selected tenant and uses the configured WIF client ID for SDK sessions', async () => {
     vi.mocked(getLocalSettingsJson).mockResolvedValue({
       Values: {
