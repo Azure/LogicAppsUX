@@ -609,6 +609,33 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     });
   });
 
+  it('restores critical metadata diagnostics and keeps Draft usable when undoing and redoing Revert', async () => {
+    initConnectionTestManifest('Compose');
+    const baseline = makeWorkflow({ Step: { type: 'Compose', inputs: 'baseline', runAfter: {} } });
+    const unsupportedAction = { type: 'UnhandledOperation', inputs: { example: 'draft' }, runAfter: {} };
+    const draft = makeWorkflow({ Step: unsupportedAction });
+    const store = buildTestStore(draft, baseline);
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: baseline })).unwrap();
+    await vi.waitFor(() => expect(isGraphLoadGenerationReady()).toBe(true));
+    const diagnostic = store.getState().operations.errors.Step?.[ErrorLevel.Critical];
+    expect(diagnostic?.message).toBeTruthy();
+    expect(store.getState().operations.inputParameters.Step).toBeUndefined();
+
+    await store.dispatch(revertCompareNode({ nodeId: 'Step' })).unwrap();
+    expect(store.getState().operations.inputParameters.Step).toBeDefined();
+    expect(store.getState().operations.errors.Step?.[ErrorLevel.Critical]).toBeUndefined();
+
+    await store.dispatch(onUndoClick()).unwrap();
+    expect(store.getState().operations.errors.Step?.[ErrorLevel.Critical]?.message).toBe(diagnostic?.message);
+    expect(areLiveOperationsInitialized(store.getState() as any)).toBe(true);
+    const serialized = await serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+    expect(serialized.definition.actions.Step).toEqual(unsupportedAction);
+
+    await store.dispatch(onRedoClick()).unwrap();
+    expect(store.getState().operations.errors.Step?.[ErrorLevel.Critical]).toBeUndefined();
+    expect(areLiveOperationsInitialized(store.getState() as any)).toBe(true);
+  });
+
   it('reverts only runAfter via revertCompareRunAfter while preserving other edits', async () => {
     const prod = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },

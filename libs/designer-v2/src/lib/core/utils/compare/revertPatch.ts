@@ -7,6 +7,7 @@ import {
   equals,
   ExpressionBuilder,
   ExpressionParser,
+  getRecordEntry,
   isFunction,
   isStringInterpolation,
   isStringLiteral,
@@ -216,40 +217,34 @@ export const resolveAcyclicRunAfter = (
   baselineSiblings: Record<string, any> | undefined,
   draftSiblings: Record<string, any>
 ): Record<string, string[]> => {
-  const resolved: Record<string, string[]> = {};
   if (!baselineRunAfter || typeof baselineRunAfter !== 'object') {
-    return resolved;
+    return {};
   }
 
-  for (const [directPredId, statuses] of Object.entries(baselineRunAfter)) {
-    const visited = new Set<string>();
-    const queue: string[] = [directPredId];
-    while (queue.length > 0) {
-      const candidateId = queue.shift() as string;
-      if (visited.has(candidateId) || candidateId === nodeId) {
-        continue;
-      }
-      visited.add(candidateId);
+  const resolved = new Map<string, string[]>();
+  const visited = new Set([nodeId]);
+  // Visit direct edges before any inherited ones, so explicit statuses take precedence.
+  const queue = Object.entries(baselineRunAfter);
+  for (const [candidateId, statuses] of queue) {
+    if (visited.has(candidateId)) {
+      continue;
+    }
+    visited.add(candidateId);
 
-      if (Object.prototype.hasOwnProperty.call(draftSiblings, candidateId)) {
-        if (!resolved[candidateId] && !hasRunAfterPath(draftSiblings, candidateId, nodeId)) {
-          resolved[candidateId] = clone(statuses);
-        }
-        continue;
+    if (Object.prototype.hasOwnProperty.call(draftSiblings, candidateId)) {
+      if (!hasRunAfterPath(draftSiblings, candidateId, nodeId)) {
+        resolved.set(candidateId, clone(statuses));
       }
+      continue;
+    }
 
-      const upstreamRunAfter = baselineSiblings?.[candidateId]?.runAfter;
-      if (upstreamRunAfter && typeof upstreamRunAfter === 'object') {
-        for (const upstreamId of Object.keys(upstreamRunAfter)) {
-          if (!visited.has(upstreamId)) {
-            queue.push(upstreamId);
-          }
-        }
-      }
+    const upstreamRunAfter = getRecordEntry(baselineSiblings, candidateId)?.runAfter as Record<string, string[]> | undefined;
+    if (upstreamRunAfter && typeof upstreamRunAfter === 'object') {
+      queue.push(...Object.entries(upstreamRunAfter));
     }
   }
 
-  return resolved;
+  return Object.fromEntries(resolved);
 };
 
 const rewireDependentsOnDelete = (actionsMap: Record<string, any>, deletedId: string): void => {
@@ -485,9 +480,10 @@ export const collectDefinitionScriptFiles = (definition: LogicAppsV2.WorkflowDef
 const operationReferenceFunctions = new Set(['action', 'actions', 'body', 'outputs', 'items', 'result', 'iterationindexes']);
 const expressionBuilder = new ExpressionBuilder();
 
-const clearRemovedOperationReferences = (before: LogicAppsV2.WorkflowDefinition, after: LogicAppsV2.WorkflowDefinition): void => {
+const reconcileOperationReferences = (before: LogicAppsV2.WorkflowDefinition, after: LogicAppsV2.WorkflowDefinition): void => {
+  const liveIds = collectDefinitionNodeIds(after);
   const removedIds = collectDefinitionNodeIds(before);
-  for (const id of collectDefinitionNodeIds(after)) {
+  for (const id of liveIds) {
     removedIds.delete(id);
   }
   const collectVariables = (definition: LogicAppsV2.WorkflowDefinition): Set<string> => {
@@ -503,32 +499,38 @@ const clearRemovedOperationReferences = (before: LogicAppsV2.WorkflowDefinition,
     });
     return names;
   };
+  const liveVariables = collectVariables(after);
   const removedVariables = collectVariables(before);
-  for (const name of collectVariables(after)) {
+  for (const name of liveVariables) {
     removedVariables.delete(name);
   }
-  if (!removedIds.size && !removedVariables.size) {
-    return;
-  }
 
-  const referencesRemoved = (expression: Expression): boolean => {
+  const referencesMissing = (expression: Expression, checkNewReferences: boolean): boolean => {
     if (!isFunction(expression)) {
       return false;
     }
     const name = expression.name.toLowerCase();
     const target = expression.arguments[0];
     if (target && isStringLiteral(target)) {
+      const variableName = target.value.toLowerCase();
       if (
         name === 'variables'
-          ? removedVariables.has(target.value.toLowerCase())
-          : operationReferenceFunctions.has(name) && removedIds.has(target.value)
+          ? removedVariables.has(variableName) || (checkNewReferences && !liveVariables.has(variableName))
+          : operationReferenceFunctions.has(name) && (removedIds.has(target.value) || (checkNewReferences && !liveIds.has(target.value)))
       ) {
         return true;
       }
     }
-    return expression.arguments.some(referencesRemoved) || expression.dereferences.some(({ expression }) => referencesRemoved(expression));
+    return (
+      expression.arguments.some((arg) => referencesMissing(arg, checkNewReferences)) ||
+      expression.dereferences.some(({ expression }) => referencesMissing(expression, checkNewReferences))
+    );
   };
-  const cleanValue = (value: unknown): unknown => {
+  const cleanValue = (value: unknown, previous: unknown): unknown => {
+    const checkNewReferences = value !== previous;
+    if (!checkNewReferences && !removedIds.size && !removedVariables.size) {
+      return value;
+    }
     if (typeof value === 'string' && isTemplateExpression(value)) {
       let expression: Expression;
       try {
@@ -538,41 +540,56 @@ const clearRemovedOperationReferences = (before: LogicAppsV2.WorkflowDefinition,
         return value;
       }
       if (isStringInterpolation(expression)) {
-        const segments = expression.segments.filter((segment) => !referencesRemoved(segment));
+        const segments = expression.segments.filter((segment) => !referencesMissing(segment, checkNewReferences));
         return segments.length === expression.segments.length
           ? value
           : expressionBuilder.buildTemplateExpression({ ...expression, segments });
       }
-      return referencesRemoved(expression) ? '' : value;
+      return referencesMissing(expression, checkNewReferences) ? '' : value;
     }
     if (value && typeof value === 'object') {
       let changed = false;
-      const cleanChild = (child: unknown) => {
-        const cleaned = cleanValue(child);
+      const cleanChild = (child: unknown, previousChild: unknown) => {
+        const cleaned = cleanValue(child, previousChild);
         changed ||= !Object.is(child, cleaned);
         return cleaned;
       };
       const cleaned = Array.isArray(value)
-        ? value.map(cleanChild)
-        : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cleanChild(entry)]));
+        ? value.map((entry, index) => cleanChild(entry, Array.isArray(previous) ? previous[index] : undefined))
+        : Object.fromEntries(
+            Object.entries(value).map(([key, entry]) => [
+              key,
+              cleanChild(
+                entry,
+                previous && typeof previous === 'object' ? getRecordEntry(previous as Record<string, unknown>, key) : undefined
+              ),
+            ])
+          );
       return changed ? cleaned : value;
     }
     return value;
   };
-  const cleanOperation = (operation: Record<string, unknown> | undefined) => {
+  const previousOperations = new Map<string, object>(Object.entries(before.triggers ?? {}));
+  walkOperationChildren({ actions: before.actions }, new Set(), undefined, (operation, id) => previousOperations.set(id, operation));
+  const cleanOperation = (operation: object | undefined, id: string) => {
     if (!operation) {
       return;
     }
-    for (const key of ['inputs', 'expression', 'foreach', 'splitOn', 'trackedProperties']) {
-      if (key in operation) {
-        operation[key] = cleanValue(operation[key]);
+    const fields = operation as Record<string, unknown>;
+    const previousFields = previousOperations.get(id) as Record<string, unknown> | undefined;
+    for (const key of ['inputs', 'expression', 'foreach', 'splitOn', 'conditions', 'trackedProperties']) {
+      if (key in fields) {
+        fields[key] = cleanValue(fields[key], getRecordEntry(previousFields, key));
       }
     }
   };
+  for (const [id, trigger] of Object.entries(after.triggers ?? {})) {
+    cleanOperation(trigger, id);
+  }
   walkOperationChildren({ actions: after.actions }, new Set(), undefined, cleanOperation);
   if (after.outputs) {
     for (const [name, output] of Object.entries(after.outputs)) {
-      if (!Object.is(output?.value, cleanValue(output?.value))) {
+      if (!Object.is(output?.value, cleanValue(output?.value, output?.value))) {
         // An empty string or a partially cleaned value may violate the declared output type.
         delete after.outputs[name];
       }
@@ -1065,7 +1082,7 @@ export const patchWorkflowRevertNode = (
   if (!result.deletedAddedNode && hasDuplicateOperationNames(result.workflow.definition)) {
     return { workflow: draftWorkflow, changed: false, blockedByIdCollision: true };
   }
-  clearRemovedOperationReferences(draftWorkflow.definition, result.workflow.definition);
+  reconcileOperationReferences(draftWorkflow.definition, result.workflow.definition);
   const baseline = findNodeLocationInDefinition(baselineWorkflow.definition, removeIdTag(nodeId))?.operation;
   const draft = findNodeLocationInDefinition(draftWorkflow.definition, removeIdTag(draftNodeIdOverride ?? nodeId))?.operation;
   const fileName = getOperationScriptFileName(baseline);

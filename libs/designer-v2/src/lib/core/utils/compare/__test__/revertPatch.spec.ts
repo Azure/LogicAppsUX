@@ -26,6 +26,39 @@ const makeWorkflow = (
   kind: extra?.kind ?? 'Stateful',
 });
 
+it('clears unresolved baseline expressions only where Revert restored them', () => {
+  const consumer = {
+    type: 'Compose',
+    inputs: {
+      missingAction: "@concat(outputs('Producer'), '!')",
+      missingVariable: "@variables('removed')",
+      mixed: "keep @{outputs('Live')} @{outputs('Producer')}",
+      literal: "@@outputs('Producer')",
+    },
+    runAfter: {},
+  };
+  const live = { type: 'Compose', inputs: 'live', runAfter: {} };
+  const unrelated = { type: 'Compose', inputs: "@outputs('AlreadyMissing')", runAfter: {} };
+  const baseline = makeWorkflow({
+    Consumer: consumer,
+    Producer: live,
+    Init: { type: 'InitializeVariable', inputs: { variables: [{ name: 'removed', type: 'string' }] }, runAfter: {} },
+    Live: live,
+  });
+  const draft = makeWorkflow({ Live: live, Unrelated: unrelated });
+
+  const result = patchWorkflowRevertNode(draft, baseline, 'Consumer');
+
+  expect(result.workflow.definition.actions?.Consumer.inputs).toEqual({
+    missingAction: '',
+    missingVariable: '',
+    mixed: "keep @{outputs('Live')} ",
+    literal: consumer.inputs.literal,
+  });
+  expect(result.workflow.definition.actions?.Unrelated).toEqual(unrelated);
+  expect(draft.definition.actions?.Consumer).toBeUndefined();
+});
+
 describe('revertPatch (pure JSON compare revert)', () => {
   it('clears references to removed descendants without changing surviving tokens or Draft input', () => {
     const consumer = {
@@ -309,22 +342,36 @@ describe('revertPatch (pure JSON compare revert)', () => {
   it('restores a removed middle action, walks up missing predecessors, and rewires baseline successors', () => {
     const baseline = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },
-      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Failed', 'TimedOut'] } },
       C: { type: 'Compose', inputs: 'c', runAfter: { B: ['Succeeded'] } },
       D: { type: 'Compose', inputs: 'd', runAfter: { C: ['Succeeded'] } },
     });
     // Both B and C were removed in draft, so D now runs directly after A.
     const draft = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },
-      D: { type: 'Compose', inputs: 'd', runAfter: { A: ['Succeeded'] } },
+      D: { type: 'Compose', inputs: 'd', runAfter: { A: ['Failed', 'TimedOut'] } },
     });
 
     // Restoring C should inherit nearest surviving ancestor A and rewire D -> C (dropping transitive A -> D)
     const result = patchWorkflowRevertNode(draft, baseline, 'C');
     expect(result.changed).toBe(true);
     expect(result.restoredNode).toBe(true);
-    expect(result.workflow.definition.actions?.C.runAfter).toEqual({ A: ['Succeeded'] });
+    expect(result.workflow.definition.actions?.C.runAfter).toEqual({ A: ['Failed', 'TimedOut'] });
     expect(result.workflow.definition.actions?.D.runAfter).toEqual({ C: ['Succeeded'] });
+  });
+
+  it('retains explicit Run After statuses when a missing path reaches the same surviving predecessor', () => {
+    const a = { type: 'Compose', inputs: 'a', runAfter: {} };
+    const draft = makeWorkflow({ A: a, C: { type: 'Compose', inputs: 'draft', runAfter: {} } });
+    const baseline = makeWorkflow({
+      A: a,
+      B: { type: 'Compose', inputs: 'b', runAfter: { A: ['Succeeded'] } },
+      C: { type: 'Compose', inputs: 'baseline', runAfter: { B: ['Skipped'], A: ['Failed'] } },
+    });
+
+    const result = patchWorkflowRevertRunAfter(draft, baseline, 'C');
+
+    expect(result.workflow.definition.actions?.C.runAfter).toEqual({ A: ['Failed'] });
   });
 
   it('revives missing ancestor container shells when restoring a removed nested child action', () => {

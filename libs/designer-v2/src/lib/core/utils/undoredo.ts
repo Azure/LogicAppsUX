@@ -11,9 +11,9 @@ import type { RootState } from '../store';
 import isEqual from 'lodash.isequal';
 import { updateParameterAndDependencies, type UpdateParameterAndDependenciesPayload } from './parameters/helper';
 import constants from '../../common/constants';
-import { updateStaticResults } from '../state/operation/operationMetadataSlice';
+import { ErrorLevel, updateStaticResults, type ErrorInfo } from '../state/operation/operationMetadataSlice';
 import type { AnyAction } from '@reduxjs/toolkit';
-import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
+import { getRecordEntry, LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
 import { replaceId } from '../state/workflow/workflowSlice';
 import { transformOperationTitle } from './graph';
 
@@ -43,8 +43,16 @@ const stripSliceForSnapshot = (sliceName: UndoRedoSliceName, sliceData: unknown)
     }
 
     case 'operations': {
-      const { loadStatus: _ls, errors: _e, repetitionInfos: _rep, supportedChannels: _sc, ...rest } = sliceData as Record<string, unknown>;
-      return rest;
+      const { loadStatus: _ls, errors, repetitionInfos: _rep, supportedChannels: _sc, ...rest } = sliceData as RootState['operations'];
+      // Critical metadata failures belong to the saved graph, not the current operation with the same ID.
+      // Keep the diagnostic message without serializing the underlying service error.
+      const criticalErrors = Object.fromEntries(
+        Object.entries(errors).flatMap(([id, details]) => {
+          const critical = details[ErrorLevel.Critical];
+          return critical ? [[id, { level: critical.level, message: critical.message }]] : [];
+        })
+      );
+      return { ...rest, criticalErrors };
     }
 
     case 'customCode': {
@@ -87,11 +95,29 @@ const restoreStrippedFields = (sliceName: UndoRedoSliceName, snapshotSlice: unkn
     }
 
     case 'operations': {
-      const current = currentSlice as Record<string, unknown>;
+      const current = currentSlice as RootState['operations'];
+      const { criticalErrors, ...snapshot } = snapshotSlice as Partial<RootState['operations']> & {
+        criticalErrors?: Record<string, ErrorInfo>;
+      };
+      const errors = { ...current.errors };
+      if (criticalErrors) {
+        for (const id of new Set([...Object.keys(errors), ...Object.keys(criticalErrors)])) {
+          const currentDetails = getRecordEntry(errors, id);
+          const critical = getRecordEntry(criticalErrors, id);
+          if (critical || currentDetails?.[ErrorLevel.Critical]) {
+            const details = { ...currentDetails, [ErrorLevel.Critical]: critical } as RootState['operations']['errors'][string];
+            if (Object.values(details).some(Boolean)) {
+              errors[id] = details;
+            } else {
+              delete errors[id];
+            }
+          }
+        }
+      }
       return {
-        ...(snapshotSlice as Record<string, unknown>),
+        ...snapshot,
         loadStatus: current.loadStatus,
-        errors: current.errors,
+        errors,
         repetitionInfos: current.repetitionInfos,
         supportedChannels: current.supportedChannels,
       };
