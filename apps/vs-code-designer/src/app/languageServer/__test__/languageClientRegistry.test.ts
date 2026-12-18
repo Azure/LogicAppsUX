@@ -60,7 +60,6 @@ describe('Logic Apps language client registry', () => {
     dispose: vi.fn().mockResolvedValue(undefined),
     getWorkflowMetadata: vi.fn(),
     projectRoot,
-    sendNotification: vi.fn().mockResolvedValue(undefined),
   });
 
   const setWorkspaceFolders = (folders: WorkspaceFolder[]) => {
@@ -92,7 +91,7 @@ describe('Logic Apps language client registry', () => {
     await logicAppsLanguageClients.dispose();
   });
 
-  it('routes metadata and notifications by workspace folder and disposes only a removed folder', async () => {
+  it('routes metadata by workspace folder and disposes only a removed folder', async () => {
     const secondWorkspacePath = path.resolve('workspace-b');
     const secondWorkspaceFolder: WorkspaceFolder = {
       index: 1,
@@ -108,88 +107,12 @@ describe('Logic Apps language client registry', () => {
 
     await logicAppsLanguageClients.reconcile([projectPath, secondProject]);
     await logicAppsLanguageClients.getWorkflowMetadata(path.join(secondProject, 'Workflows.cs'));
-    await logicAppsLanguageClients.sendNotification(secondProject, 'custom/updateApiConfig', { subscriptionId: 'two' });
     await logicAppsLanguageClients.reconcile([secondProject]);
 
     expect(secondClient.getWorkflowMetadata).toHaveBeenCalledOnce();
     expect(firstClient.getWorkflowMetadata).not.toHaveBeenCalled();
-    expect(secondClient.sendNotification).toHaveBeenCalledWith('custom/updateApiConfig', { subscriptionId: 'two' });
-    expect(firstClient.sendNotification).not.toHaveBeenCalled();
     expect(firstClient.dispose).toHaveBeenCalledOnce();
     expect(secondClient.dispose).not.toHaveBeenCalled();
-  });
-
-  it('queues notifications during initial start and delivers them in order', async () => {
-    let resolveStart!: (client: LogicAppsLanguageClient) => void;
-    const languageClient = createHandle();
-    mocks.createLogicAppsLanguageClient.mockReturnValue(
-      new Promise<LogicAppsLanguageClient>((resolve) => {
-        resolveStart = resolve;
-      })
-    );
-
-    const reconcilePromise = logicAppsLanguageClients.reconcile([projectPath]);
-    const firstNotification = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'one',
-    });
-    const secondNotification = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'two',
-    });
-    await flushPromises();
-    expect(languageClient.sendNotification).not.toHaveBeenCalled();
-
-    resolveStart(languageClient);
-    await reconcilePromise;
-    await Promise.all([firstNotification, secondNotification]);
-
-    expect(vi.mocked(languageClient.sendNotification).mock.calls).toEqual([
-      ['custom/updateApiConfig', { subscriptionId: 'one' }],
-      ['custom/updateApiConfig', { subscriptionId: 'two' }],
-    ]);
-  });
-
-  it('keeps strict FIFO order when a notification arrives during queue draining', async () => {
-    let resolveStart!: (client: LogicAppsLanguageClient) => void;
-    let resolveFirstNotification!: () => void;
-    const languageClient = createHandle();
-    vi.mocked(languageClient.sendNotification)
-      .mockReturnValueOnce(
-        new Promise<void>((resolve) => {
-          resolveFirstNotification = resolve;
-        })
-      )
-      .mockResolvedValue(undefined);
-    mocks.createLogicAppsLanguageClient.mockReturnValue(
-      new Promise<LogicAppsLanguageClient>((resolve) => {
-        resolveStart = resolve;
-      })
-    );
-
-    const reconcilePromise = logicAppsLanguageClients.reconcile([projectPath]);
-    const notificationA = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'A',
-    });
-    const notificationB = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'B',
-    });
-    resolveStart(languageClient);
-    await flushPromises();
-    expect(languageClient.sendNotification).toHaveBeenCalledTimes(1);
-
-    const notificationC = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'C',
-    });
-    expect(languageClient.sendNotification).toHaveBeenCalledTimes(1);
-
-    resolveFirstNotification();
-    await reconcilePromise;
-    await Promise.all([notificationA, notificationB, notificationC]);
-
-    expect(vi.mocked(languageClient.sendNotification).mock.calls).toEqual([
-      ['custom/updateApiConfig', { subscriptionId: 'A' }],
-      ['custom/updateApiConfig', { subscriptionId: 'B' }],
-      ['custom/updateApiConfig', { subscriptionId: 'C' }],
-    ]);
   });
 
   it('waits for an in-flight start and stops that client before server replacement begins', async () => {
@@ -221,7 +144,7 @@ describe('Logic Apps language client registry', () => {
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledTimes(2);
   });
 
-  it('defers reconciliation and ignores notifications until clients are started again', async () => {
+  it('defers reconciliation until clients are started again', async () => {
     const initialClient = createHandle();
     const restartedClient = createHandle();
     mocks.createLogicAppsLanguageClient.mockResolvedValueOnce(initialClient).mockResolvedValueOnce(restartedClient);
@@ -229,17 +152,12 @@ describe('Logic Apps language client registry', () => {
     await logicAppsLanguageClients.stopAll();
 
     await logicAppsLanguageClients.reconcile([projectPath]);
-    await logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'after-replacement',
-    });
 
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
-    expect(restartedClient.sendNotification).not.toHaveBeenCalled();
 
     await logicAppsLanguageClients.startAll();
 
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledTimes(2);
-    expect(restartedClient.sendNotification).not.toHaveBeenCalled();
   });
 
   it('uses the latest desired projects when clients are started again', async () => {
@@ -261,12 +179,8 @@ describe('Logic Apps language client registry', () => {
     await logicAppsLanguageClients.reconcile([projectPath]);
     await logicAppsLanguageClients.stopAll();
     await logicAppsLanguageClients.reconcile([projectPath]);
-    await logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'ignored',
-    });
 
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
-    expect(initialClient.sendNotification).not.toHaveBeenCalled();
   });
 
   it('stops and removes a client after a fatal client error', async () => {
@@ -279,30 +193,9 @@ describe('Logic Apps language client registry', () => {
     await logicAppsLanguageClients.reconcile([projectPath]);
 
     await reportFatalError(new Error('encrypted local settings'));
-    await logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'stale',
-    });
 
     expect(languageClient.dispose).toHaveBeenCalledOnce();
-    expect(languageClient.sendNotification).not.toHaveBeenCalled();
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
-  });
-
-  it('rejects queued notifications after a failed start without replaying them on retry', async () => {
-    const retryClient = createHandle();
-    mocks.createLogicAppsLanguageClient.mockRejectedValueOnce(new Error('startup failed')).mockResolvedValueOnce(retryClient);
-
-    const reconciliation = logicAppsLanguageClients.reconcile([projectPath]);
-    const notification = logicAppsLanguageClients.sendNotification(projectPath, 'custom/updateApiConfig', {
-      subscriptionId: 'stale',
-    });
-    const notificationExpectation = expect(notification).rejects.toThrow('failed to start');
-
-    await expect(reconciliation).rejects.toThrow('startup failed');
-    await notificationExpectation;
-    await logicAppsLanguageClients.reconcile([projectPath]);
-
-    expect(retryClient.sendNotification).not.toHaveBeenCalled();
   });
 
   it('attempts later folders after a failed start and retries the failed folder', async () => {
@@ -326,7 +219,6 @@ describe('Logic Apps language client registry', () => {
 
     await logicAppsLanguageClients.reconcile([projectPath, secondProject]);
 
-    expect(retryClient.sendNotification).not.toHaveBeenCalled();
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledTimes(3);
   });
 

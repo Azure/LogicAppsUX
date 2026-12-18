@@ -14,22 +14,12 @@ interface DesiredLanguageClient {
   workspaceFolder: WorkspaceFolder;
 }
 
-interface PendingLanguageClientNotification {
-  method: string;
-  params: unknown;
-  reject: (reason?: unknown) => void;
-  resolve: () => void;
-}
-
 export class LogicAppsLanguageClientRegistry {
   private readonly clients = new Map<string, LogicAppsLanguageClient>();
-  private readonly flushingNotificationQueues = new Set<string>();
-  private readonly pendingNotifications = new Map<string, PendingLanguageClientNotification[]>();
   private readonly startingClients = new Map<string, Promise<void>>();
   private readonly stoppingClients = new Map<string, Promise<void>>();
-  private desiredClients = new Map<string, DesiredLanguageClient>();
   private reconciliationQueue = Promise.resolve();
-  private desiredProjectRoots: string[] = [];
+  private projectRoots: string[] = [];
   private startsSuspended = false;
   private isDisposed = false;
 
@@ -38,14 +28,12 @@ export class LogicAppsLanguageClientRegistry {
       return Promise.resolve();
     }
 
-    this.desiredProjectRoots = [...projectRoots];
+    this.projectRoots = [...projectRoots];
     if (this.startsSuspended) {
       return Promise.resolve();
     }
 
     const desiredClients = this.getDesiredClients(projectRoots);
-    this.desiredClients = desiredClients;
-    this.clearUndesiredNotificationQueues(desiredClients);
     const reconciliation = this.reconciliationQueue.then(() => this.reconcileCore(desiredClients));
     this.reconciliationQueue = reconciliation.catch(() => undefined);
     return reconciliation;
@@ -57,13 +45,11 @@ export class LogicAppsLanguageClientRegistry {
     }
 
     this.startsSuspended = false;
-    await this.reconcile(this.desiredProjectRoots);
+    await this.reconcile(this.projectRoots);
   }
 
   public async stopAll(): Promise<void> {
     this.startsSuspended = true;
-    this.desiredClients.clear();
-    this.rejectAllPendingNotifications(new Error('Logic Apps language client notifications were cancelled because clients were stopped.'));
     await this.reconciliationQueue.catch(() => undefined);
     const workspaceFolderKeys = new Set([...this.clients.keys(), ...this.startingClients.keys(), ...this.stoppingClients.keys()]);
     const results = await Promise.allSettled([...workspaceFolderKeys].map((workspaceFolderKey) => this.stop(workspaceFolderKey)));
@@ -76,36 +62,8 @@ export class LogicAppsLanguageClientRegistry {
   public async dispose(): Promise<void> {
     this.isDisposed = true;
     this.startsSuspended = true;
-    this.desiredProjectRoots = [];
-    this.desiredClients.clear();
-    this.rejectAllPendingNotifications(new Error('Logic Apps language clients were disposed.'));
+    this.projectRoots = [];
     await this.stopAll();
-  }
-
-  public sendNotification(fsPath: string, method: string, params: unknown): Promise<void> {
-    if (this.startsSuspended || this.isDisposed) {
-      return Promise.resolve();
-    }
-
-    const workspaceFolder = getContainingWorkspaceFolder(fsPath);
-    if (!workspaceFolder) {
-      return Promise.resolve();
-    }
-
-    const workspaceFolderKey = getPathKey(workspaceFolder.uri.fsPath);
-    const client = this.clients.get(workspaceFolderKey);
-    if (client && !this.stoppingClients.has(workspaceFolderKey) && !this.flushingNotificationQueues.has(workspaceFolderKey)) {
-      return client.sendNotification(method, params);
-    }
-    if (!this.desiredClients.has(workspaceFolderKey)) {
-      return Promise.resolve();
-    }
-
-    return new Promise<void>((resolve, reject) => {
-      const notifications = this.pendingNotifications.get(workspaceFolderKey) ?? [];
-      notifications.push({ method, params, reject, resolve });
-      this.pendingNotifications.set(workspaceFolderKey, notifications);
-    });
   }
 
   public async getWorkflowMetadata(workflowFilePath: string, workflowName?: string): Promise<WorkflowMetadata | undefined> {
@@ -186,30 +144,21 @@ export class LogicAppsLanguageClientRegistry {
 
     const startPromise = callWithTelemetryAndErrorHandling(onStartLanguageClient, async (context: IActionContext) => {
       context.errorHandling.rethrow = true;
-      const handle = await createLogicAppsLanguageClient(context, desiredClient.projectRoot, desiredClient.workspaceFolder, (error) =>
-        this.stopAfterFatalError(workspaceFolderKey, error)
+      const handle = await createLogicAppsLanguageClient(context, desiredClient.projectRoot, desiredClient.workspaceFolder, () =>
+        this.stopAfterFatalError(workspaceFolderKey)
       );
       if (handle) {
         this.clients.set(workspaceFolderKey, handle);
-        await this.flushPendingNotifications(workspaceFolderKey, handle);
       }
     }).finally(() => {
       this.startingClients.delete(workspaceFolderKey);
-      if (!this.clients.has(workspaceFolderKey)) {
-        this.rejectPendingNotifications(
-          workspaceFolderKey,
-          new Error(`Logic Apps language client failed to start for workspace folder "${desiredClient.workspaceFolder.uri.fsPath}".`)
-        );
-      }
     });
 
     this.startingClients.set(workspaceFolderKey, startPromise);
     await startPromise;
   }
 
-  private async stopAfterFatalError(workspaceFolderKey: string, error: Error): Promise<void> {
-    this.desiredClients.delete(workspaceFolderKey);
-    this.rejectPendingNotifications(workspaceFolderKey, error);
+  private async stopAfterFatalError(workspaceFolderKey: string): Promise<void> {
     try {
       await this.stop(workspaceFolderKey);
     } catch (stopError) {
@@ -241,65 +190,10 @@ export class LogicAppsLanguageClientRegistry {
           this.clients.delete(workspaceFolderKey);
         }
       })
-      .catch((error) => {
-        this.rejectPendingNotifications(workspaceFolderKey, error);
-        throw error;
-      })
       .finally(() => {
         this.stoppingClients.delete(workspaceFolderKey);
       });
     this.stoppingClients.set(workspaceFolderKey, stopPromise);
     await stopPromise;
-  }
-
-  private async flushPendingNotifications(workspaceFolderKey: string, client: LogicAppsLanguageClient): Promise<void> {
-    if (!this.pendingNotifications.has(workspaceFolderKey)) {
-      return;
-    }
-
-    this.flushingNotificationQueues.add(workspaceFolderKey);
-    try {
-      while (true) {
-        const notifications = this.pendingNotifications.get(workspaceFolderKey);
-        const notification = notifications?.shift();
-        if (!notification) {
-          this.pendingNotifications.delete(workspaceFolderKey);
-          return;
-        }
-        try {
-          await client.sendNotification(notification.method, notification.params);
-          notification.resolve();
-        } catch (error) {
-          notification.reject(error);
-        }
-      }
-    } finally {
-      this.flushingNotificationQueues.delete(workspaceFolderKey);
-    }
-  }
-
-  private clearUndesiredNotificationQueues(desiredClients: Map<string, DesiredLanguageClient>): void {
-    for (const workspaceFolderKey of this.pendingNotifications.keys()) {
-      if (!desiredClients.has(workspaceFolderKey)) {
-        this.rejectPendingNotifications(workspaceFolderKey, new Error('Logic Apps language client is no longer desired.'));
-      }
-    }
-  }
-
-  private rejectPendingNotifications(workspaceFolderKey: string, reason: unknown): void {
-    const notifications = this.pendingNotifications.get(workspaceFolderKey);
-    if (!notifications) {
-      return;
-    }
-    this.pendingNotifications.delete(workspaceFolderKey);
-    for (const notification of notifications) {
-      notification.reject(reason);
-    }
-  }
-
-  private rejectAllPendingNotifications(reason: unknown): void {
-    for (const workspaceFolderKey of [...this.pendingNotifications.keys()]) {
-      this.rejectPendingNotifications(workspaceFolderKey, reason);
-    }
   }
 }

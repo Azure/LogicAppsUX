@@ -513,19 +513,17 @@ describe('createLogicAppsLanguageClient', () => {
     expect(languageClient.sendNotification).not.toHaveBeenCalled();
   });
 
-  it('routes notifications and metadata through the encapsulated client', async () => {
+  it('routes metadata through the encapsulated client', async () => {
     const languageClient = createClient();
     languageClient.sendRequest.mockResolvedValue({ workflowName: 'workflow', triggerName: 'trigger' });
     mocks.languageClient.mockReturnValue(languageClient);
     handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
 
-    await handle?.sendNotification('custom/updateApiConfig', { subscriptionId: 'test' });
     await expect(handle?.getWorkflowMetadata(path.join(projectPath, 'Workflows.cs'))).resolves.toEqual({
       workflowName: 'workflow',
       triggerName: 'trigger',
     });
 
-    expect(languageClient.sendNotification).toHaveBeenCalledWith('custom/updateApiConfig', { subscriptionId: 'test' });
     expect(languageClient.sendRequest).toHaveBeenCalledWith('custom/getWorkflowMetadata', {
       uri: path.join(projectPath, 'Workflows.cs'),
       workflowName: undefined,
