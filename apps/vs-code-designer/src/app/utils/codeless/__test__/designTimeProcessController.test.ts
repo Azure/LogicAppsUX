@@ -10,6 +10,7 @@ import {
   resetDesignTimeProcessControllers,
   stopAllDesignTimeProcesses,
 } from '../designTimeProcessController';
+import { subscribeDesignTimeProcessEvents, type DesignTimeProcessEvent } from '../designTimeProcessEvents';
 
 vi.mock('../../portReservation', () => ({
   releaseReservedPort: vi.fn(),
@@ -53,6 +54,64 @@ describe('DesignTimeProcessController', () => {
     expect(operation).toHaveBeenCalledTimes(1);
     finish();
     await Promise.all([first, second]);
+  });
+
+  it('publishes immutable lifecycle snapshots after owning the exact spawned child', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const child = createChild();
+    const events: DesignTimeProcessEvent[] = [];
+    const listener = (event: DesignTimeProcessEvent) => {
+      events.push(event);
+    };
+    const subscription = subscribeDesignTimeProcessEvents(listener);
+    vi.mocked(cp.spawn).mockReturnValue(child);
+    try {
+      await controller.start(async () => {
+        controller.spawn('func', ['host', 'start'], workingDirectory);
+      });
+    } finally {
+      subscription.dispose();
+    }
+
+    expect(events.map((event) => event.kind)).toEqual(['startup-start', 'spawn', 'startup-finish']);
+    const spawn = events[1];
+    expect(spawn.kind).toBe('spawn');
+    if (spawn.kind === 'spawn') {
+      expect(spawn.child).toBe(child);
+      expect(controller.process).toBe(child);
+      expect(Object.isFrozen(spawn)).toBe(true);
+    }
+    for (const event of [events[0], events[2]]) {
+      expect(event.kind).toMatch(/^startup-/);
+      if (event.kind !== 'spawn') {
+        expect(Object.isFrozen(event)).toBe(true);
+        expect(Object.isFrozen(event.snapshot)).toBe(true);
+      }
+    }
+    const finish = events[2];
+    expect(finish.kind).toBe('startup-finish');
+    if (finish.kind === 'startup-finish') {
+      expect(finish.outcome).toBe('success');
+      expect(finish.snapshot).toMatchObject({
+        pid: child.pid,
+        processPresent: true,
+        settled: true,
+        startupPromisePresent: false,
+      });
+    }
+  });
+
+  it('does not let an observer failure change startup behavior', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const listener = () => {
+      throw new Error('observer failure');
+    };
+    const subscription = subscribeDesignTimeProcessEvents(listener);
+    try {
+      await expect(controller.start(async () => undefined)).resolves.toBeUndefined();
+    } finally {
+      subscription.dispose();
+    }
   });
 
   it('cancels a pre-spawn attempt and releases its state immediately', async () => {
@@ -211,6 +270,61 @@ describe('DesignTimeProcessController', () => {
     expect(oldOperation).toHaveBeenCalledTimes(1);
     expect(replacementOperation).toHaveBeenCalledTimes(1);
     expect(controller.process).toBe(newChild);
+  });
+
+  it('correlates a restarted attempt and reports the superseded attempt as settled', async () => {
+    const controller = getDesignTimeProcessController(projectPath);
+    const firstChild = createChild(20457);
+    const replacementChild = createChild(20458);
+    const events: DesignTimeProcessEvent[] = [];
+    const subscription = subscribeDesignTimeProcessEvents((event) => {
+      events.push(event);
+    });
+    vi.mocked(cp.spawn).mockReturnValueOnce(firstChild).mockReturnValueOnce(replacementChild);
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      firstChild.emit('exit', null, 'SIGKILL');
+      return true;
+    });
+    let finishReplacement!: () => void;
+    const operation = vi.fn(async (signal: AbortSignal) => {
+      controller.spawn('func', ['host', 'start'], workingDirectory);
+      if (operation.mock.calls.length === 1) {
+        await new Promise<void>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DesignTimeStartCancelledError()), { once: true });
+        });
+      } else {
+        await new Promise<void>((resolve) => {
+          finishReplacement = resolve;
+        });
+      }
+    });
+
+    try {
+      const original = controller.start(operation);
+      await vi.waitFor(() => expect(controller.process).toBe(firstChild));
+      const restart = controller.restart(firstChild);
+      await vi.waitFor(() => expect(finishReplacement).toBeTypeOf('function'));
+      finishReplacement();
+      await Promise.all([original, restart]);
+    } finally {
+      subscription.dispose();
+    }
+
+    expect(events.map((event) => event.kind)).toEqual([
+      'startup-start',
+      'spawn',
+      'startup-start',
+      'spawn',
+      'startup-finish',
+      'startup-finish',
+    ]);
+    const finishes = events.filter((event) => event.kind === 'startup-finish');
+    expect(finishes.map((event) => event.outcome)).toEqual(['success', 'superseded']);
+    expect(finishes[1].snapshot).toMatchObject({
+      processPresent: false,
+      settled: true,
+      startupPromisePresent: false,
+    });
   });
 
   it('does not restart a stale child after an external stop', async () => {

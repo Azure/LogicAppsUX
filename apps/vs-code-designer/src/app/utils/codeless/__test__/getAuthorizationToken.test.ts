@@ -32,7 +32,10 @@ describe('getAuthorizationToken', () => {
   });
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.restoreAllMocks();
+    delete process.env.LA_E2E_CLI_AZURE_ACCESS_TOKEN;
+    delete process.env.LA_E2E_CLI_AZURE_TENANT_ID;
+    delete process.env.VSCODE_RUNNING_TESTS;
     mocks.getSessionFromVSCode.mockReset();
     for (const key of federatedEnvKeys) {
       delete process.env[key];
@@ -96,6 +99,9 @@ describe('getAuthorizationToken', () => {
   });
 
   it('should use provider-backed auth when Azure DevOps federated credentials are configured', async () => {
+    vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+    vi.stubEnv('LA_E2E_CLI_AZURE_ACCESS_TOKEN', 'synthetic-raw-token');
+    process.env.FC_SERVICE_CONNECTION_NAME = 'logicapps-e2e';
     process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
     process.env.FC_SERVICE_CONNECTION_TENANT_ID = 'tenant-id';
     process.env.FC_SERVICE_CONNECTION_CLIENT_ID = 'client-id';
@@ -123,6 +129,68 @@ describe('getAuthorizationToken', () => {
     expect(ext.subscriptionProvider.getSubscriptions).toHaveBeenCalledWith({ tenantId: 'tenant-id' });
     expect(getSession).toHaveBeenCalled();
     expect(getSessionFromVSCode).not.toHaveBeenCalled();
+  });
+
+  it.each(['tenant-1', undefined])('does not fabricate a missing silent session with a raw token (tenant %s)', async (tenantId) => {
+    vi.mocked(vscode.workspace.getConfiguration().get).mockReturnValue(true);
+    mocks.getSessionFromVSCode.mockResolvedValue(undefined);
+    vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+    vi.stubEnv('LA_E2E_CLI_AZURE_ACCESS_TOKEN', 'synthetic-raw-token');
+    vi.stubEnv('LA_E2E_CLI_AZURE_TENANT_ID', 'environment-tenant');
+    vi.stubEnv('WORKFLOWS_TENANT_ID', 'workflow-tenant');
+    vi.stubEnv('LA_E2E_CLI_AZURE_CLIENT_ID', 'environment-client');
+
+    expect(await getAuthData(tenantId)).toBeUndefined();
+    expect(getSessionFromVSCode).toHaveBeenCalledExactlyOnceWith(undefined, tenantId, { silent: true });
+  });
+
+  it.each([true, false])('returns the native session unchanged despite a raw token (silent %s)', async (silentAuth) => {
+    vi.mocked(vscode.workspace.getConfiguration().get).mockReturnValue(silentAuth);
+    vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+    vi.stubEnv('LA_E2E_CLI_AZURE_ACCESS_TOKEN', 'synthetic-raw-token');
+    const session = {
+      accessToken: 'native-token',
+      id: 'native-session',
+      account: { id: 'native-account', label: 'Native' },
+      scopes: [],
+    };
+    mocks.getSessionFromVSCode.mockResolvedValue(session);
+
+    expect(await getAuthData('tenant-1')).toBe(session);
+    expect(getSessionFromVSCode).toHaveBeenCalledExactlyOnceWith(
+      undefined,
+      'tenant-1',
+      silentAuth ? { silent: true } : { createIfNone: true }
+    );
+  });
+
+  it.each([true, false])('propagates native errors despite a raw token (silent %s)', async (silentAuth) => {
+    vi.mocked(vscode.workspace.getConfiguration().get).mockReturnValue(silentAuth);
+    vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+    vi.stubEnv('LA_E2E_CLI_AZURE_ACCESS_TOKEN', 'synthetic-raw-token');
+    const failure = new Error('Synthetic native session failure');
+    mocks.getSessionFromVSCode.mockRejectedValue(failure);
+
+    await expect(getAuthData('tenant-1')).rejects.toBe(failure);
+  });
+
+  it('reacquires native sessions on later calls rather than retaining a token snapshot', async () => {
+    vi.mocked(vscode.workspace.getConfiguration().get).mockReturnValue(true);
+    vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+    vi.stubEnv('LA_E2E_CLI_AZURE_ACCESS_TOKEN', 'synthetic-raw-token');
+    const first = {
+      accessToken: 'first-native-token',
+      id: 'native-session',
+      account: { id: 'native-account', label: 'Native' },
+      scopes: [],
+    };
+    const next = { ...first, accessToken: 'next-native-token' };
+    mocks.getSessionFromVSCode.mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+
+    expect(await getAuthData('tenant-1')).toBe(first);
+    expect(await getAuthData('tenant-1')).toBe(next);
+    expect(first.accessToken).toBe('first-native-token');
+    expect(getSessionFromVSCode).toHaveBeenCalledTimes(2);
   });
 
   it('uses the first provider subscription when no tenant is requested', async () => {
@@ -181,7 +249,7 @@ describe('getAuthorizationToken', () => {
 
 describe('getAuthorizationTokenFromNode', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.restoreAllMocks();
     mocks.getSessionFromVSCode.mockReset();
     for (const key of federatedEnvKeys) {
       delete process.env[key];
