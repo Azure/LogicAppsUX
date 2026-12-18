@@ -65,3 +65,29 @@ export const cleanReferenceExpression = (value: string, isMissing: Parameters<ty
   }
   return referencesMissing(expression, isMissing) ? '' : value;
 };
+
+export const introducesMissingReference = (
+  value: unknown,
+  previous: unknown,
+  isMissing: Parameters<typeof referencesMissing>[1]
+): boolean => {
+  if (value === previous) {
+    return false;
+  }
+  if (typeof value === 'string') {
+    return cleanReferenceExpression(value, isMissing) !== value;
+  }
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    Object.entries(value).some(([key, child]) =>
+      introducesMissingReference(
+        child,
+        previous && typeof previous === 'object' && Object.prototype.hasOwnProperty.call(previous, key)
+          ? (previous as Record<string, unknown>)[key]
+          : undefined,
+        isMissing
+      )
+    )
+  );
+};

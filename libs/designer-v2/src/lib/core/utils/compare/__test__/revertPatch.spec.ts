@@ -111,6 +111,22 @@ describe('revertPatch (pure JSON compare revert)', () => {
     expect(draft.definition.actions.Agent.channels).toEqual(channels);
   });
 
+  it.each([
+    { correlation: { clientTrackingId: "@parameters('removed')" } },
+    { splitOn: '@triggerBody()', splitOnConfiguration: { correlation: { clientTrackingId: "@parameters('removed')" } } },
+    { runtimeConfiguration: { requestOptions: { timeout: "@parameters('removed')" } } },
+  ])('blocks whole-node Revert when it would restore a missing dependency in %j', (settings) => {
+    const trigger = { type: 'Request', kind: 'Http' };
+    const baseline = makeWorkflow({}, { triggers: { manual: { ...trigger, ...settings } }, parameters: { Removed: { type: 'String' } } });
+    const draft = makeWorkflow({}, { triggers: { manual: trigger } });
+
+    expect(patchWorkflowRevertNode(draft, baseline, 'manual')).toEqual({
+      workflow: draft,
+      changed: false,
+      blockedBySettingReference: 'manual',
+    });
+  });
+
   it('clears references to removed descendants without changing surviving tokens or Draft input', () => {
     const consumer = {
       type: 'Compose',

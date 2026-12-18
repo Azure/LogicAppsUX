@@ -135,6 +135,13 @@ const applyWorkflowRevertPatch = async ({
           message: 'Compare revert was blocked because it would leave an Until loop without a count or timeout.',
           args: [patchResult.blockedByUntilLimit],
         });
+      } else if (patchResult.blockedBySettingReference !== undefined) {
+        LoggerService().log({
+          level: LogEntryLevel.Warning,
+          area: actionType,
+          message: 'Compare revert was blocked because a setting would reference a missing workflow dependency.',
+          args: [patchResult.blockedBySettingReference],
+        });
       }
       return;
     }
