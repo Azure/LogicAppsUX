@@ -225,9 +225,10 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       );
       await command(workbench, 'Debug: Select and Start Debugging', phase);
       await selectFolderDebugConfiguration(workbench, { workspaceFilePath: workspace.wsFilePath, folder, name: config.name }, phase);
+      let promptHandled = false;
       const debugState = await poll(
         async () => {
-          await azureSetup.handle(workbench, folder, phase);
+          promptHandled = (await azureSetup.handle(workbench, folder, phase)) || promptHandled;
           const events = debugEvents(options.eventsFile).filter(
             (event) =>
               event.kind === 'started' &&
@@ -237,7 +238,7 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
           // A secondary UI observation never substitutes for the recorder's
           // real start event or masks a recorder/read failure.
           const quickInput = await readQuickInputState(workbench).catch(() => undefined);
-          return { ...quickInput, events, count: events.length };
+          return { ...quickInput, events, count: events.length, promptHandled };
         },
         (state) => state.events.length > 0,
         phase,

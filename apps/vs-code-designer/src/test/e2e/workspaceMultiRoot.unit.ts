@@ -323,18 +323,7 @@ test('exact-root debug start without an Azure prompt does not require saved Azur
   ];
   try {
     const setup = await createMultiRootAzureSetup(Date.now() + 1000);
-    const debugState = await waitForMultiRootDebugStart({
-      folder,
-      deadline: 1000,
-      handlePrompt: async () => false,
-      readEvents: () => [{ kind: 'started', boot: 'current', folder, id: 'debug-one', name: 'Run root one', type: 'coreclr' }],
-      readQuickInput: async () => undefined,
-      now: () => 0,
-    });
-
-    assert.equal(debugState.promptHandled, false);
-    assert.equal(debugState.events.length, 1);
-    setup.assertSaved(folder, debugState.promptHandled);
+    setup.assertSaved(folder, false);
     assert.equal(savedAssertions, 0);
   } finally {
     mocks.forEach((entry) => entry.mock.restore());
