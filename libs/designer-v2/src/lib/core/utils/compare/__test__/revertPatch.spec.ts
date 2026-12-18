@@ -183,6 +183,32 @@ describe('revertPatch (pure JSON compare revert)', () => {
     expect(workflow.definition.outputs).toEqual({ live: draft.definition.outputs.live });
   });
 
+  it.each([
+    [{ count: "@outputs('Added')", timeout: "@outputs('Live')" }, { timeout: "@outputs('Live')" }],
+    [{ count: 10, timeout: "PT@{outputs('Added')}M" }, { count: 10 }],
+    [{ count: "@outputs('Added')", timeout: "@outputs('Added')" }, undefined],
+  ])('does not leave an Until limit dangling after reverting its producer', (limit, expectedLimit) => {
+    const action = { type: 'Compose', inputs: 'value', runAfter: {} };
+    const baseline = makeWorkflow({ Live: action });
+    const draft = makeWorkflow({
+      Live: action,
+      Added: action,
+      Loop: { type: 'Until', expression: '@equals(1, 1)', actions: {}, runAfter: {}, limit },
+    });
+
+    const result = patchWorkflowRevertNode(draft, baseline, 'Added');
+
+    expect(draft.definition.actions.Loop).toHaveProperty('limit', limit);
+    if (expectedLimit) {
+      expect(result.workflow.definition.actions.Added).toBeUndefined();
+      expect(result.workflow.definition.actions.Loop).toHaveProperty('limit', expectedLimit);
+    } else {
+      expect(result.changed).toBe(false);
+      expect(result.blockedByUntilLimit).toBe('Loop');
+      expect(result.workflow).toBe(draft);
+    }
+  });
+
   it('reverts an added action by deleting it and rewiring downstream dependents without cycles', () => {
     const baseline = makeWorkflow({
       A: { type: 'Compose', inputs: 'a', runAfter: {} },

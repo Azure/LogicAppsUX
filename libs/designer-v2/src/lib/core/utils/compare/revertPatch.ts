@@ -35,6 +35,7 @@ export interface RevertPatchResult {
   restoreScriptContents?: string;
   revertedDraftIds?: string[];
   blockedByIdCollision?: boolean;
+  blockedByUntilLimit?: string;
 }
 
 const serializePath = (segments: ContainerSegment[]): string =>
@@ -478,7 +479,7 @@ const reconcileOperationReferences = (
   before: LogicAppsV2.WorkflowDefinition,
   after: LogicAppsV2.WorkflowDefinition,
   missingBaselineParameters: ReadonlySet<string>
-): void => {
+): string | undefined => {
   const liveIds = collectDefinitionNodeIds(after);
   const removedIds = collectDefinitionNodeIds(before);
   for (const id of liveIds) {
@@ -544,6 +545,7 @@ const reconcileOperationReferences = (
   };
   const previousOperations = new Map<string, object>(Object.entries(before.triggers ?? {}));
   walkOperationChildren({ actions: before.actions }, new Set(), undefined, (operation, id) => previousOperations.set(id, operation));
+  let blockedLoopId: string | undefined;
   const cleanOperation = (operation: object | undefined, id: string) => {
     if (!operation) {
       return;
@@ -553,6 +555,28 @@ const reconcileOperationReferences = (
     for (const key of ['inputs', 'expression', 'foreach', 'splitOn', 'conditions', 'trackedProperties', 'channels']) {
       if (key in fields) {
         fields[key] = cleanValue(fields[key], getRecordEntry(previousFields, key));
+      }
+    }
+    if (fields.limit && typeof fields.limit === 'object') {
+      const limit = fields.limit as LogicAppsV2.Limit;
+      const previousLimit = previousFields?.limit as LogicAppsV2.Limit | undefined;
+      const dropCount = cleanValue(limit.count, previousLimit?.count) !== limit.count;
+      const dropTimeout = cleanValue(limit.timeout, previousLimit?.timeout) !== limit.timeout;
+      // Unlike text inputs, a partially cleaned limit need not be a valid count or duration.
+      if (dropCount) {
+        delete limit.count;
+      }
+      if (dropTimeout) {
+        delete limit.timeout;
+      }
+      if (
+        (dropCount || dropTimeout) &&
+        !limit.count &&
+        !limit.timeout &&
+        typeof fields.type === 'string' &&
+        equals(fields.type, constants.SERIALIZED_TYPE.UNTIL)
+      ) {
+        blockedLoopId ??= id;
       }
     }
   };
@@ -568,6 +592,7 @@ const reconcileOperationReferences = (
       }
     }
   }
+  return blockedLoopId;
 };
 
 export const collectDefinitionNodeIds = (definition: LogicAppsV2.WorkflowDefinition, excludeSubtreeId?: string): Set<string> => {
@@ -1055,7 +1080,10 @@ export const patchWorkflowRevertNode = (
   if (!result.deletedAddedNode && hasDuplicateOperationNames(result.workflow.definition)) {
     return { workflow: draftWorkflow, changed: false, blockedByIdCollision: true };
   }
-  reconcileRevertedWorkflowReferences(draftWorkflow, result.workflow, baselineWorkflow);
+  const blockedByUntilLimit = reconcileRevertedWorkflowReferences(draftWorkflow, result.workflow, baselineWorkflow);
+  if (blockedByUntilLimit !== undefined) {
+    return { workflow: draftWorkflow, changed: false, blockedByUntilLimit };
+  }
   const baseline = findNodeLocationInDefinition(baselineWorkflow.definition, removeIdTag(nodeId))?.operation;
   const draft = findNodeLocationInDefinition(draftWorkflow.definition, removeIdTag(draftNodeIdOverride ?? nodeId))?.operation;
   const fileName = getOperationScriptFileName(baseline);
@@ -1063,12 +1091,12 @@ export const patchWorkflowRevertNode = (
   return fileName && fileName === getOperationScriptFileName(draft) ? { ...result, restoreScriptContents: fileName } : result;
 };
 
-const reconcileRevertedWorkflowReferences = (draft: Workflow, next: Workflow, baseline: Workflow): void => {
+const reconcileRevertedWorkflowReferences = (draft: Workflow, next: Workflow, baseline: Workflow): string | undefined => {
   const missingBaselineParameters = collectWorkflowParameterNames(baseline);
   for (const name of collectWorkflowParameterNames(next)) {
     missingBaselineParameters.delete(name);
   }
-  reconcileOperationReferences(draft.definition, next.definition, missingBaselineParameters);
+  return reconcileOperationReferences(draft.definition, next.definition, missingBaselineParameters);
 };
 
 export const patchWorkflowRevertVariables = (
@@ -1089,7 +1117,10 @@ export const patchWorkflowRevertVariables = (
     return { workflow: draftWorkflow, changed: false };
   }
   draft.inputs = { ...draft.inputs, variables: clone(baseline.inputs.variables) };
-  reconcileRevertedWorkflowReferences(draftWorkflow, nextDraft, baselineWorkflow);
+  const blockedByUntilLimit = reconcileRevertedWorkflowReferences(draftWorkflow, nextDraft, baselineWorkflow);
+  if (blockedByUntilLimit !== undefined) {
+    return { workflow: draftWorkflow, changed: false, blockedByUntilLimit };
+  }
   return { workflow: nextDraft, changed: true, revertedDraftIds: [draftNodeId] };
 };
 

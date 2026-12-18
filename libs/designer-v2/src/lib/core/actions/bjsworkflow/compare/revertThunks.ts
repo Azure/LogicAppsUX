@@ -128,6 +128,13 @@ const applyWorkflowRevertPatch = async ({
           area: actionType,
           message: 'Compare revert was blocked because it would create duplicate operation IDs.',
         });
+      } else if (patchResult.blockedByUntilLimit !== undefined) {
+        LoggerService().log({
+          level: LogEntryLevel.Warning,
+          area: actionType,
+          message: 'Compare revert was blocked because it would leave an Until loop without a count or timeout.',
+          args: [patchResult.blockedByUntilLimit],
+        });
       }
       return;
     }
