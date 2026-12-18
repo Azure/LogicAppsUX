@@ -176,6 +176,31 @@ export const extractSystemInstructionsFromMessages = (segments?: ValueSegment[],
   return undefined;
 };
 
+export const resolveFoundryVersionDefaults = ({
+  deployment,
+  messages,
+  versionModel,
+  versionInstructions,
+  useWorkflowValues,
+}: {
+  deployment?: Pick<ParameterInfo, 'value'>;
+  messages?: Pick<ParameterInfo, 'value' | 'preservedValue'>;
+  versionModel?: string;
+  versionInstructions?: string;
+  useWorkflowValues: boolean;
+}) => {
+  const workflowModel = useWorkflowValues && deployment?.value?.length ? convertSegmentsToString(deployment.value) : undefined;
+  const workflowInstructions = useWorkflowValues
+    ? extractSystemInstructionsFromMessages(messages?.value, messages?.preservedValue)
+    : undefined;
+  return {
+    model: workflowModel ?? versionModel,
+    instructions: workflowInstructions ?? versionInstructions,
+    writeModel: workflowModel === undefined && Boolean(versionModel),
+    writeInstructions: workflowInstructions === undefined && versionInstructions !== undefined,
+  };
+};
+
 export interface ReconcileFoundryMessagesRevertResult {
   nextPendingUpdate: PendingFoundryUpdate | undefined;
   nextPendingInstructions: string | undefined;

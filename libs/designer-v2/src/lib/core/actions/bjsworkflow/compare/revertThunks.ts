@@ -9,6 +9,7 @@ import {
 import { reconcileGraphSettingsValidation } from '../../../../ui/settings/validation/validation';
 import { bumpCompareRevertVersion } from '../../../state/compare/compareSlice';
 import { restoreCustomCodeFiles } from '../../../state/customcode/customcodeSlice';
+import { isWorkflowEditLocked } from '../../../state/designerOptions/workflowEditLock';
 import { deleteNote, restoreNote } from '../../../state/notes/notesSlice';
 import { changePanelNode, clearPanel } from '../../../state/panel/panelSlice';
 import { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
@@ -51,6 +52,7 @@ const createRevertStalenessCheck = (getState: () => unknown, baselineWorkflow: W
   isStale.setExpectedLoadGeneration = (nextGeneration: number) => {
     expectedLoadGeneration = nextGeneration;
   };
+  isStale.canCommit = () => !isStale() && !isWorkflowEditLocked((getState() as RootState).designerOptions);
   return isStale;
 };
 
@@ -59,8 +61,7 @@ const canExecuteCompareRevert = (rootState: RootState): boolean => {
   return Boolean(
     compare?.isCompareView &&
       compare.baselineWorkflow &&
-      !designerOptions.readOnly &&
-      !designerOptions.isMonitoringView &&
+      !isWorkflowEditLocked(designerOptions) &&
       isActiveGraphMetadataReady(rootState) &&
       (undoRedo.activeHistoryTransactions ?? 0) === 0
   );
@@ -102,7 +103,7 @@ const applyWorkflowRevertPatch = async ({
       skipValidation: true,
       ignoreNonCriticalErrors: true,
     });
-    if (isStale()) {
+    if (!isStale.canCommit()) {
       return;
     }
 
@@ -187,10 +188,10 @@ const applyWorkflowRevertPatch = async ({
       return;
     }
 
-    await txDispatch(storeStateToUndoRedoHistory({ type: actionType, includeDefinition: true }));
-    if (isStale()) {
+    if (!isStale.canCommit()) {
       return;
     }
+    txDispatch(storeStateToUndoRedoHistory({ type: actionType, includeDefinition: true }));
 
     const beforeReloadGen = getActiveGraphLoadGeneration();
     isStale.setExpectedLoadGeneration(beforeReloadGen + 1);
@@ -389,10 +390,10 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
     txDispatch(beginHistoryTransaction());
     try {
       if (compareData.status === 'added') {
-        await txDispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
-        if (isStale()) {
+        if (!isStale.canCommit()) {
           return;
         }
+        txDispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
         await txDispatch(deleteWorkflowParameter(parameterId));
         if (isStale()) {
           return;
@@ -404,10 +405,10 @@ export const revertCompareWorkflowParameter = createAsyncThunk(
           return;
         }
 
-        await txDispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
-        if (isStale()) {
+        if (!isStale.canCommit()) {
           return;
         }
+        txDispatch(storeStateToUndoRedoHistory({ type: revertCompareWorkflowParameter.pending.type }));
 
         // If a renamed live parameter still occupies `paramName` as its Redux key, allocate a fresh
         // ID for the restored baseline parameter so we do not overwrite the renamed live parameter.
@@ -479,10 +480,10 @@ export const revertCompareNote = createAsyncThunk(
     let mutated = false;
     txDispatch(beginHistoryTransaction());
     try {
-      await txDispatch(storeStateToUndoRedoHistory({ type: revertCompareNote.pending.type }));
-      if (isStale()) {
+      if (!isStale.canCommit()) {
         return;
       }
+      txDispatch(storeStateToUndoRedoHistory({ type: revertCompareNote.pending.type }));
 
       if (noteCompare.status === 'added') {
         txDispatch(deleteNote(noteId));

@@ -146,6 +146,7 @@ import {
 import {
   categorizeConnections,
   extractSystemInstructionsFromMessages,
+  resolveFoundryVersionDefaults,
   getConnectionToAssign,
   getDeploymentIdParameter,
   agentModelTypeParameterKey,
@@ -695,15 +696,15 @@ export const ParameterSection = ({
     return undefined;
   }, [selectedFoundryVersion, foundryVersions, nodeInputs.parameterGroups, group.id]);
 
-  // Persist the derived version into state AND sync to workflow parameters on initial load
-  // or after an agent switch (hasInitializedVersion is reset when the agent changes).
-  // Skip instructions sync when pending edits exist (restored from module store after panel reopen).
+  // Use version defaults on an agent switch; on remount, keep the workflow values
+  // (including values restored by Revert) and any staged edits.
   const hasInitializedVersion = useRef(false);
   useEffect(() => {
     if (readOnly || !effectiveFoundryVersion || hasInitializedVersion.current) {
       return;
     }
     hasInitializedVersion.current = true;
+    const useWorkflowValues = !agentSwitchPendingRef.current;
     // Clear the agent-switch flag now that we've initialized with the correct version
     agentSwitchPendingRef.current = false;
 
@@ -725,21 +726,26 @@ export const ParameterSection = ({
       existingPendingUpdateRef.current?.updates?.model !== undefined ||
       existingPendingUpdateRef.current?.updates?.instructions !== undefined;
     if (!hasPendingEdits) {
-      const model = selectedVersionData?.definition?.model;
-      const instructions = selectedVersionData?.definition?.instructions ?? selectedFoundryAgent?.instructions;
+      const deploymentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.deploymentId');
+      const messagesParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.messages');
+      const { model, instructions, writeModel, writeInstructions } = resolveFoundryVersionDefaults({
+        deployment: deploymentParam,
+        messages: messagesParam,
+        versionModel: selectedVersionData?.definition?.model,
+        versionInstructions: selectedVersionData?.definition?.instructions ?? selectedFoundryAgent?.instructions ?? undefined,
+        useWorkflowValues,
+      });
 
-      if (model) {
+      if (model !== undefined) {
         setPendingFoundryModel(model);
-        const deploymentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.deploymentId');
-        if (deploymentParam) {
+        if (writeModel && deploymentParam) {
           dispatchParamUpdate(dispatch, nodeId, group.id, deploymentParam, model);
         }
       }
 
-      if (instructions) {
+      if (instructions !== undefined) {
         setPendingFoundryInstructions(instructions);
-        const messagesParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.messages');
-        if (messagesParam) {
+        if (writeInstructions && messagesParam) {
           const currentValue = convertSegmentsToString(messagesParam.value ?? []);
           const newMessagesJson = buildMessagesWithSystemInstructions(currentValue, instructions);
           dispatchParamUpdate(dispatch, nodeId, group.id, messagesParam, newMessagesJson);
@@ -791,6 +797,7 @@ export const ParameterSection = ({
       setPendingFoundryModel(undefined);
       setPendingFoundryInstructions(undefined);
       setSelectedFoundryVersion(undefined);
+      existingPendingUpdateRef.current = undefined;
       clearPendingFoundryUpdate(nodeId);
       // Allow the version-init effect to run again for the new agent's versions
       hasInitializedVersion.current = false;
@@ -887,7 +894,7 @@ export const ParameterSection = ({
     prevFoundryAgentIdRef.current = selectedFoundryAgent.id;
 
     const deploymentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.deploymentId');
-    if (deploymentParam) {
+    if (deploymentParam && !deploymentParam.value?.length && !effectiveFoundryVersion) {
       const modelValue = pendingFoundryModel ?? selectedFoundryAgent.model;
       dispatchParamUpdate(dispatch, nodeId, group.id, deploymentParam, modelValue);
     }
@@ -897,7 +904,16 @@ export const ParameterSection = ({
     if (nameParam) {
       dispatchParamUpdate(dispatch, nodeId, group.id, nameParam, selectedFoundryAgent.name ?? selectedFoundryAgent.id);
     }
-  }, [readOnly, selectedFoundryAgent, pendingFoundryModel, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
+  }, [
+    readOnly,
+    selectedFoundryAgent,
+    pendingFoundryModel,
+    effectiveFoundryVersion,
+    nodeInputs.parameterGroups,
+    group.id,
+    nodeId,
+    dispatch,
+  ]);
 
   // Handle version selection — update model/instructions to match the selected version
   const handleFoundryVersionChange = useCallback(

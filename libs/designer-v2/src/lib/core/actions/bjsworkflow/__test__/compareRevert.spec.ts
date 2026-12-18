@@ -45,6 +45,7 @@ import operationsReducer, {
 import panelReducer, { changePanelNode } from '../../../state/panel/panelSlice';
 import settingsReducer, { setValidationError } from '../../../state/setting/settingSlice';
 import { revalidateNodeSettings, ValidationErrorKeys, ValidationErrorType } from '../../../../ui/settings/validation/validation';
+import { resolveFoundryVersionDefaults } from '../../../../ui/panel/nodeDetailsPanel/tabs/parametersTab/helpers';
 import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
 import tokensReducer, { initializeTokensAndVariables } from '../../../state/tokens/tokensSlice';
 import undoRedoReducer, { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
@@ -812,6 +813,26 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect((store.getState().workflow.operations.Step_A as any).inputs).toBe('after');
   });
 
+  it.each([{ readOnly: true }, { isMonitoringView: true }])(
+    'aborts Revert when the host locks edits during serialization: %j',
+    async (lock) => {
+      const prod = makeWorkflow({ Step_A: { type: 'Compose', inputs: 'before', runAfter: {} } });
+      const draft = makeWorkflow({ Step_A: { type: 'Compose', inputs: 'after', runAfter: {} } });
+      const store = buildTestStore(draft, prod);
+      const initialHistory = store.getState().undoRedo;
+
+      const revert = store.dispatch(revertCompareNode({ nodeId: 'Step_A' }));
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(1);
+      store.dispatch(initDesignerOptions({ ...store.getState().designerOptions, ...lock }));
+      await revert.unwrap();
+
+      expect(store.getState().workflow.operations.Step_A).toMatchObject({ inputs: 'after' });
+      expect(store.getState().workflow.isDirty).toBe(false);
+      expect(store.getState().undoRedo.past).toEqual(initialHistory.past);
+      expect(store.getState().undoRedo.activeHistoryTransactions).toBe(0);
+    }
+  );
+
   it('awaits deferred graph hydration inside the revert transaction without dropping metadata writes and aborts stale generations', async () => {
     const composeManifest = {
       properties: {
@@ -918,6 +939,73 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
       expect(getPendingFoundryUpdate('B')).toBeUndefined();
     } finally {
       clearPendingFoundryUpdate('B');
+    }
+  });
+
+  it('keeps restored Foundry values when the parameters panel initializes the selected version after Revert', async () => {
+    InitOperationManifestService({
+      isSupported: (type: string) => type === 'Agent',
+      isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
+      getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/agent', operationId: 'agent' }),
+      getOperationManifest: vi.fn().mockResolvedValue({
+        properties: {
+          inputsLocation: ['inputs', 'parameters'],
+          inputs: {
+            type: 'object',
+            properties: { deploymentId: { type: 'string' }, messages: { type: 'array', items: { type: 'object' } } },
+          },
+          outputs: { type: 'object', properties: {} },
+        },
+      }),
+    } as any);
+    const makeAgent = (deploymentId: string, instructions: string) => ({
+      type: 'Agent',
+      inputs: {
+        parameters: {
+          agentModelType: 'FoundryAgentServiceV2',
+          foundryAgentName: 'agent-1',
+          foundryVersionName: 'v7',
+          deploymentId,
+          messages: [{ role: 'system', content: instructions }],
+        },
+      },
+    });
+    const store = buildTestStore(
+      makeWorkflow({ Agent_1: makeAgent('draft-model', 'draft instructions') }),
+      makeWorkflow({ Agent_1: makeAgent('restored-model', '') })
+    );
+    setPendingFoundryUpdate('Agent_1', {
+      projectEndpoint: 'https://foundry.example',
+      agentId: 'agent-1',
+      selectedVersion: '8',
+      updates: { model: 'draft-model', instructions: 'draft instructions' },
+    });
+
+    try {
+      await store.dispatch(revertCompareNode({ nodeId: 'Agent_1' })).unwrap();
+      expect(getPendingFoundryUpdate('Agent_1')).toBeUndefined();
+      const inputs = store.getState().operations.inputParameters.Agent_1?.parameterGroups.default?.parameters;
+      const initialValues = {
+        deployment: inputs?.find((p) => p.parameterName === 'deploymentId'),
+        messages: inputs?.find((p) => p.parameterName === 'messages'),
+        versionModel: 'version-model',
+        versionInstructions: 'version instructions',
+      };
+      expect(resolveFoundryVersionDefaults({ ...initialValues, useWorkflowValues: true })).toEqual({
+        model: 'restored-model',
+        instructions: '',
+        writeModel: false,
+        writeInstructions: false,
+      });
+      expect(resolveFoundryVersionDefaults({ ...initialValues, useWorkflowValues: false })).toEqual({
+        model: 'version-model',
+        instructions: 'version instructions',
+        writeModel: true,
+        writeInstructions: true,
+      });
+    } finally {
+      clearPendingFoundryUpdate('Agent_1');
     }
   });
 
