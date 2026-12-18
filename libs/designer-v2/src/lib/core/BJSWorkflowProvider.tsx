@@ -53,7 +53,7 @@ export interface BJSWorkflowProviderProps {
   /** Optional display labels for the baseline (`beforeLabel`, default "Production") and target (`afterLabel`, default "Draft") versions in compare view. */
   compareLabels?: CompareLabels;
   customCode?: Record<string, string>;
-  /** Consumes a staged custom-code snapshot before reloading the Draft graph after Monitoring. */
+  /** Consumes a staged custom-code snapshot before reloading the Draft graph. */
   takeRestoredCustomCode?: (definition: Workflow['definition']) => CustomCodeState | undefined;
   runInstance?: LogicAppsV2.RunInstanceDefinition | null;
   children?: React.ReactNode;

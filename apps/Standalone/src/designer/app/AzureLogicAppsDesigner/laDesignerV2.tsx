@@ -998,6 +998,15 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
   };
 
+  const applyCodeViewWorkflow = ({ definition, kind }: WorkflowJson) => {
+    restoredCustomCodeRef.current = { definition, customCode: DesignerStore.getState().customCode };
+    setWorkflow((prevState) => ({
+      ...prevState,
+      definition,
+      kind: kind ?? prevState?.kind,
+    }));
+  };
+
   const showDesignerView = async () => {
     if (isDesignerView) {
       return;
@@ -1026,17 +1035,18 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
     if (isCodeView) {
       try {
-        const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
+        const startEpoch = viewModeEpochRef.current;
+        const rawCode = codeEditorRef.current?.getValue() ?? '';
+        const codeToConvert = JSON.parse(rawCode);
         if (codeEditorRef.current?.hasChanges() && !isEqual(codeToConvert, { definition: workflow?.definition, kind: workflow?.kind })) {
           await validateWorkflowStandard(siteResourceId, workflowName, codeToConvert, undefined, undefined, undefined, standardManagement);
+          if (viewModeEpochRef.current !== startEpoch || (codeEditorRef.current?.getValue() ?? '') !== rawCode) {
+            return;
+          }
         }
         bumpViewModeEpoch();
         setCodeViewInitialWorkflow(undefined);
-        setWorkflow((prevState) => ({
-          ...prevState,
-          definition: codeToConvert.definition,
-          kind: codeToConvert.kind,
-        }));
+        applyCodeViewWorkflow(codeToConvert);
         setIsDesignerView(true);
         setIsCodeView(false);
       } catch (error: any) {
@@ -1127,11 +1137,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             return;
           }
         }
-        setWorkflow((prevState) => ({
-          ...prevState,
-          definition: codeToConvert.definition,
-          kind: codeToConvert.kind ?? prevState?.kind,
-        }));
+        applyCodeViewWorkflow(codeToConvert);
       } catch (error: any) {
         alert(`Error converting code to workflow ${error}`);
         return;

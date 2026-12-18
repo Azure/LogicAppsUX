@@ -23,6 +23,7 @@ type CommandBarProps = Pick<
   | 'showCompareView'
   | 'saveWorkflowFromCode'
   | 'isCompareView'
+  | 'isDesignerView'
   | 'isMonitoringView'
 >;
 type CopilotProps = Pick<
@@ -586,6 +587,52 @@ describe('laDesignerV2 compare view transitions and guards', () => {
     expect(mocks.commandBar?.isMonitoringView).toBe(false);
     expect((mocks.workflow?.definition?.actions?.Compose as any)?.inputs).toBe('unsaved-local-edit');
     expect(mocks.restoredCustomCode).toEqual(stagedCustomCode);
+  });
+
+  it.each(['Designer', 'Compare'] as const)('preserves staged scripts when applying Code View JSON to %s', async (target) => {
+    const liveDefinition = {
+      ...draftWorkflow.definition,
+      actions: {
+        ...draftWorkflow.definition.actions,
+        Script: { type: 'CSharpScriptCode', inputs: { CodeFile: 'Script.csx' }, runAfter: {} },
+      },
+    };
+    mocks.serializeBJSWorkflow.mockResolvedValue(makeSerialized({ sql: connRef('sql', 'sql') }, liveDefinition));
+    renderEditor();
+    await waitFor(() => expect(mocks.commandBar?.showCompareView).toBeDefined());
+    await enterCompare();
+    const stagedScript = {
+      files: { 'Script.csx': { nodeId: 'Script', fileExtension: 'csx', isModified: true } },
+      fileData: { 'Script.csx': '' },
+      loadedFileData: { 'Script.csx': 'pristine' },
+    };
+    mocks.designerStoreState.customCode = stagedScript;
+    await act(async () => {
+      await mocks.commandBar?.showCodeView?.();
+    });
+    await waitFor(() => expect(mocks.codeViewMounted).toBe(true));
+
+    const editedDefinition = {
+      ...liveDefinition,
+      actions: {
+        ...liveDefinition.actions,
+        Compose: { type: 'Compose', inputs: 'edited in Code View', runAfter: {} },
+      },
+    };
+    mocks.codeEditorValue = JSON.stringify({ definition: editedDefinition, kind: 'Stateful' });
+    mocks.codeEditorHasChanges = true;
+    await act(async () => {
+      if (target === 'Designer') {
+        await mocks.commandBar?.showDesignerView?.();
+      } else {
+        await mocks.commandBar?.showCompareView?.();
+      }
+    });
+
+    expect(mocks.commandBar?.isDesignerView).toBe(target === 'Designer');
+    expect(mocks.isCompareView).toBe(target === 'Compare');
+    expect(mocks.workflow?.definition).toEqual(editedDefinition);
+    expect(mocks.restoredCustomCode).toEqual(stagedScript);
   });
 
   it('validates Code -> Compare JSON and rejects invalid definitions or stale validation results', async () => {
