@@ -75,21 +75,18 @@ export class LogicAppsLanguageClientRegistry {
     });
     const stopResults = await Promise.allSettled(keysToStop.map((workspaceFolderKey) => this.stop(workspaceFolderKey)));
 
-    const startFailures: unknown[] = [];
-    for (const [workspaceFolderKey, desiredClient] of desiredClients) {
-      if (this.startsSuspended || this.isDisposed) {
-        break;
-      }
-      if (!this.clients.has(workspaceFolderKey)) {
-        try {
-          await this.start(workspaceFolderKey, desiredClient);
-        } catch (error) {
-          startFailures.push(error);
-        }
-      }
-    }
-
     const failedStops = stopResults.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+    const clientsToStart =
+      this.startsSuspended || this.isDisposed
+        ? []
+        : [...desiredClients].filter(([workspaceFolderKey]) => !this.clients.has(workspaceFolderKey));
+    const startResults = await Promise.allSettled(
+      clientsToStart.map(([workspaceFolderKey, desiredClient]) => this.start(workspaceFolderKey, desiredClient))
+    );
+    const startFailures = startResults
+      .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      .map((result) => result.reason);
+
     if (failedStops.length > 0 || startFailures.length > 0) {
       const firstFailure = failedStops[0]?.reason ?? startFailures[0];
       throw new Error(

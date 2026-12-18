@@ -111,6 +111,37 @@ describe('Logic Apps language client registry', () => {
     expect(secondClient.dispose).not.toHaveBeenCalled();
   });
 
+  it('starts later workspace folders while an earlier client start is still pending', async () => {
+    const secondWorkspacePath = path.resolve('workspace-b');
+    const secondWorkspaceFolder: WorkspaceFolder = {
+      index: 1,
+      name: 'workspace-b',
+      uri: { fsPath: secondWorkspacePath } as any,
+    };
+    const secondProject = path.join(secondWorkspacePath, 'logic-app');
+    setWorkspaceFolders([workspaceFolder, secondWorkspaceFolder]);
+    let resolveFirstStart!: (client: LogicAppsLanguageClient) => void;
+    const firstStart = new Promise<LogicAppsLanguageClient>((resolve) => {
+      resolveFirstStart = resolve;
+    });
+    const firstClient = createHandle();
+    const secondClient = createHandle(secondProject);
+    mocks.createLogicAppsLanguageClient.mockImplementation(async (_context, requestedProjectRoot: string) => {
+      if (requestedProjectRoot === projectPath) {
+        return await firstStart;
+      }
+      return secondClient;
+    });
+
+    const reconciliation = logicAppsLanguageClients.reconcile([projectPath, secondProject]);
+    await flushPromises();
+
+    expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledTimes(2);
+
+    resolveFirstStart(firstClient);
+    await reconciliation;
+  });
+
   it('waits for an in-flight start and stops that client before server replacement begins', async () => {
     let resolveStart!: (client: LogicAppsLanguageClient) => void;
     const initialClient = createHandle();
