@@ -2,17 +2,11 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import {
-  workflowTenantIdKey,
-  workflowSubscriptionIdKey,
-  workflowResourceGroupNameKey,
-  workflowLocationKey,
-  workflowManagementBaseURIKey,
-  azurePublicBaseUrl,
-} from '../../../constants';
+import { workflowTenantIdKey, workflowSubscriptionIdKey, workflowResourceGroupNameKey, workflowLocationKey } from '../../../constants';
 import { createAzureWizard, type IAzureConnectorsContext } from './azureConnectorWizard';
 import { isConnectorSetupSkipped } from '../../state/connectors';
 import { getLocalSettingsJson } from '../../utils/appSettings/localSettings';
+import { resolveWorkflowManagementBaseUrl } from '../../utils/azureEnvironment/workflowManagementBaseUrl';
 import { getAuthData } from '../../utils/codeless/getAuthorizationToken';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../utils/services/VSCodeAzureSubscriptionProvider';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
@@ -50,10 +44,12 @@ export async function getAzureConnectorDetailsForLocalProject(
   let location = localSettings.Values![workflowLocationKey];
   let accessToken = undefined;
   let clientId = undefined;
-  // Set default for customers who created Logic Apps before sovereign cloud support was added.
-  let workflowManagementBaseUrl = localSettings.Values![workflowManagementBaseURIKey] ?? `${azurePublicBaseUrl}/`;
+  let workflowManagementBaseUrl: string | undefined;
 
   if (!subscriptionId) {
+    // Connectors are off: an empty or allowed value is kept; anything else is repaired or blocks before continuing.
+    await resolveWorkflowManagementBaseUrl(context, projectPath, { connectorsEnabled: false });
+
     if (isConnectorSetupSkipped(projectPath)) {
       const skippedDetails: AzureConnectorDetails = { enabled: false };
       azureDetailsCache.set(projectPath, { timestamp: now, details: skippedDetails });
@@ -80,7 +76,6 @@ export async function getAzureConnectorDetailsForLocalProject(
     subscriptionId = connectorsContext.subscriptionId;
     resourceGroupName = connectorsContext.resourceGroup?.name || '';
     location = connectorsContext.resourceGroup?.location || '';
-    workflowManagementBaseUrl = connectorsContext.environment?.resourceManagerEndpointUrl;
   }
 
   // Get auth token if we have a valid subscription (whether from wizard or local.settings.json)
@@ -94,6 +89,10 @@ export async function getAzureConnectorDetailsForLocalProject(
     } else if (authData?.account?.id) {
       [clientId] = authData.account.id.split('.');
     }
+
+    // Checked on every uncached resolve (F5, import, designer, overview) after sign-in, against the current file.
+    // Throws only when a replacement is needed and the configured cloud has no valid endpoint; never cached.
+    workflowManagementBaseUrl = await resolveWorkflowManagementBaseUrl(context, projectPath);
   }
 
   // Compute enabled AFTER the wizard block — subscriptionId may now have a value

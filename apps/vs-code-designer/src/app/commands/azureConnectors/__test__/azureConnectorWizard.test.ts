@@ -145,6 +145,44 @@ describe('createAzureWizard', () => {
     });
   });
 
+  it('writes sovereign cloud ARM endpoints in the canonical trailing-slash form', async () => {
+    Object.assign(context, {
+      enabled: true,
+      tenantId: 'tenant-id',
+      subscriptionId: 'subscription-id',
+      resourceGroup: { name: 'rg', location: 'chinaeast2' },
+      environment: { resourceManagerEndpointUrl: 'https://management.chinacloudapi.cn' },
+    });
+    const wizard = createAzureWizard(context, projectPath) as any;
+
+    await wizard.options.executeSteps[0].execute(context);
+
+    expect(addOrUpdateLocalAppSettings).toHaveBeenCalledWith(
+      context,
+      projectPath,
+      expect.objectContaining({ [workflowManagementBaseURIKey]: 'https://management.chinacloudapi.cn/' })
+    );
+  });
+
+  it('does not write a custom cloud ARM endpoint', async () => {
+    Object.assign(context, {
+      enabled: true,
+      tenantId: 'tenant-id',
+      subscriptionId: 'subscription-id',
+      resourceGroup: { name: 'rg', location: 'westus' },
+      environment: { resourceManagerEndpointUrl: 'https://management.contoso-cloud.example/' },
+    });
+    const wizard = createAzureWizard(context, projectPath) as any;
+
+    await wizard.options.executeSteps[0].execute(context);
+
+    expect(addOrUpdateLocalAppSettings).toHaveBeenCalledWith(
+      context,
+      projectPath,
+      expect.objectContaining({ [workflowManagementBaseURIKey]: '' })
+    );
+  });
+
   it('executes only when Azure connectors are disabled or an Azure scope was selected', () => {
     const wizard = createAzureWizard(context, projectPath) as any;
     const saveStep = wizard.options.executeSteps[0];

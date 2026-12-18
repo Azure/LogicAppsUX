@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { validateAndInstallBinaries } from '../app/commands/binaries/validateAndInstallBinaries';
 import { parameterizeAllConnections } from '../app/commands/parameterizeConnections';
+import { ensureWorkflowManagementBaseUrl } from '../app/utils/azureEnvironment/workflowManagementBaseUrl';
 import { registerCommands } from '../app/commands/registerCommands';
 import { runProjectConsistencyCheck } from '../app/commands/runProjectConsistencyCheck';
 import { ensureProjectFiles } from '../app/projectConsistency/projectFilesConsistency';
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   getWorkspaceLogicAppRoots: vi.fn(),
   isAutoStartDesignTimeNotificationSuppressed: vi.fn(),
   isManagedIdentityAuthNotificationSuppressed: vi.fn(),
+  isParameterizeConnectionsNotificationSuppressed: vi.fn(),
   ensureProjectFiles: vi.fn(),
   ensureVSCodeFiles: vi.fn(),
   registerFuncHostTaskEvents: vi.fn(),
@@ -113,6 +115,10 @@ vi.mock('../app/commands/parameterizeConnections', () => ({
   parameterizeAllConnections: vi.fn(),
 }));
 
+vi.mock('../app/utils/azureEnvironment/workflowManagementBaseUrl', () => ({
+  ensureWorkflowManagementBaseUrl: vi.fn(),
+}));
+
 vi.mock('../app/commands/registerCommands', () => ({
   registerCommands: vi.fn(),
 }));
@@ -140,7 +146,7 @@ vi.mock('../app/resourcesExtension/getExtensionApi', () => ({
 vi.mock('../app/state/notifications', () => ({
   isAutoStartDesignTimeNotificationSuppressed: mocks.isAutoStartDesignTimeNotificationSuppressed,
   isManagedIdentityAuthNotificationSuppressed: mocks.isManagedIdentityAuthNotificationSuppressed,
-  isParameterizeConnectionsNotificationSuppressed: vi.fn(() => true),
+  isParameterizeConnectionsNotificationSuppressed: mocks.isParameterizeConnectionsNotificationSuppressed,
   suppressAutoStartDesignTimeNotification: vi.fn(),
   suppressManagedIdentityAuthNotification: vi.fn(),
   suppressParameterizeConnectionsNotification: vi.fn(),
@@ -299,6 +305,7 @@ describe('activate design-time startup', () => {
     mocks.getWorkspaceLogicAppRoots.mockResolvedValue([]);
     mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(false);
     mocks.isManagedIdentityAuthNotificationSuppressed.mockReturnValue(true);
+    mocks.isParameterizeConnectionsNotificationSuppressed.mockReturnValue(true);
     mocks.hasCodefulWorkflowSetting.mockResolvedValue(false);
     vi.mocked(shouldRequireStrictDependencyValidation).mockReturnValue(false);
     mocks.startDesignTimeApi.mockResolvedValue(undefined);
@@ -657,6 +664,52 @@ describe('activate design-time startup', () => {
     await expect(activate(createExtensionContext())).rejects.toThrow('dependency setup failed');
     expect(debugActivationReady).toBeDefined();
     await expect(debugActivationReady!).rejects.toThrow('Logic Apps debug prerequisites failed to initialize.');
+  });
+
+  it('repairs the management base URI before startup parameterization, without blocking activation', async () => {
+    let finishRepair!: () => void;
+    vi.mocked(ensureWorkflowManagementBaseUrl).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishRepair = resolve;
+      })
+    );
+    vi.mocked(shouldParameterizeConnections).mockReturnValue(true);
+    (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' }, name: 'workspace', index: 0 }];
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(true);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+
+    expect(ensureWorkflowManagementBaseUrl).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'D:\\workspace\\app-one');
+    expect(parameterizeAllConnections).not.toHaveBeenCalled();
+
+    finishRepair();
+    await Promise.all(backgroundOperations);
+
+    expect(parameterizeAllConnections).toHaveBeenCalledOnce();
+  });
+
+  it('does not wait for an unanswered parameterization prompt before repairing', async () => {
+    vi.mocked(shouldParameterizeConnections).mockReturnValue(false);
+    mocks.isParameterizeConnectionsNotificationSuppressed.mockReturnValue(false);
+    vi.mocked(vscode.window.showInformationMessage).mockReturnValue(new Promise(() => undefined) as any);
+    (vscode.workspace as any).workspaceFolders = [{ uri: { fsPath: 'D:\\workspace' }, name: 'workspace', index: 0 }];
+    mocks.getWorkspaceLogicAppRoots.mockResolvedValue(['D:\\workspace\\app-one']);
+    mocks.isAutoStartDesignTimeNotificationSuppressed.mockReturnValue(true);
+
+    await activate(createExtensionContext());
+    await flushPromises();
+    await flushPromises();
+
+    expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
+      'Allow parameterization for connections when your project loads?',
+      expect.anything(),
+      expect.anything(),
+      expect.anything()
+    );
+    expect(ensureWorkflowManagementBaseUrl).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'D:\\workspace\\app-one');
+    expect(parameterizeAllConnections).not.toHaveBeenCalled();
   });
 
   it('skips startup project consistency checks when the setting is disabled', async () => {

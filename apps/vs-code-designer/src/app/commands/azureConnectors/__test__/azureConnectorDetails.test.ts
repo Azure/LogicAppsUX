@@ -36,6 +36,10 @@ vi.mock('../../../utils/services/VSCodeAzureSubscriptionProvider', () => ({
   getAzureDevOpsFederatedCredentialConfig: vi.fn(),
 }));
 
+vi.mock('../../../utils/azureEnvironment/workflowManagementBaseUrl', () => ({
+  resolveWorkflowManagementBaseUrl: vi.fn(),
+}));
+
 vi.mock('@microsoft/vscode-azext-utils', () => ({
   DialogResponses: {
     cancel: { title: 'Cancel' },
@@ -60,6 +64,7 @@ vi.mock('fs-extra', () => ({
 
 import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../../../utils/appSettings/localSettings';
 import { getAuthData } from '../../../utils/codeless/getAuthorizationToken';
+import { resolveWorkflowManagementBaseUrl } from '../../../utils/azureEnvironment/workflowManagementBaseUrl';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../../utils/services/VSCodeAzureSubscriptionProvider';
 import { createAzureWizard } from '../azureConnectorWizard';
 import { getAzureConnectorDetailsForLocalProject, invalidateAzureDetailsCache } from '../azureConnectorDetails';
@@ -81,6 +86,74 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     mockGlobalStateUpdate = vi.mocked(ext.context.globalState.update);
     mockGlobalStateGet.mockReturnValue(undefined);
     vi.mocked(getAzureDevOpsFederatedCredentialConfig).mockReturnValue(undefined);
+    vi.mocked(resolveWorkflowManagementBaseUrl).mockResolvedValue('https://management.chinacloudapi.cn/');
+  });
+
+  const existingSettings = {
+    Values: {
+      [workflowSubscriptionIdKey]: 'subscription-id',
+      WORKFLOWS_TENANT_ID: 'tenant-id',
+      WORKFLOWS_RESOURCE_GROUP_NAME: 'rg',
+      WORKFLOWS_LOCATION_NAME: 'chinaeast2',
+      WORKFLOWS_MANAGEMENT_BASE_URI: 'https://management.azure.com/',
+    },
+  };
+
+  it('checks the management base URI after sign-in and returns the resolved endpoint', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token', account: { id: 'client-id.home-tenant-id' } } as any);
+
+    const details = await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledWith(context, projectPath);
+    // The resolver re-reads the file, so a value changed during sign-in is the one used.
+    expect(vi.mocked(getAuthData).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(resolveWorkflowManagementBaseUrl).mock.invocationCallOrder[0]
+    );
+    expect(details.workflowManagementBaseUrl).toBe('https://management.chinacloudapi.cn/');
+  });
+
+  it('propagates a blocked check and does not cache it', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
+    vi.mocked(resolveWorkflowManagementBaseUrl).mockRejectedValue(new Error("can't be repaired"));
+
+    await expect(getAzureConnectorDetailsForLocalProject(context, projectPath)).rejects.toThrow("can't be repaired");
+    await expect(getAzureConnectorDetailsForLocalProject(context, projectPath)).rejects.toThrow("can't be repaired");
+
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it('caches the resolved endpoint so repeated resolves do not re-check', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue(existingSettings as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
+
+    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the endpoint again after the wizard selects a subscription', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: {} } as any);
+    vi.mocked(getAuthData).mockResolvedValue({ accessToken: 'token' } as any);
+    vi.mocked(createAzureWizard).mockImplementation((wizardContext: any) => ({
+      prompt: vi.fn(async () => {
+        Object.assign(wizardContext, {
+          enabled: true,
+          tenantId: 'tenant-id',
+          subscriptionId: 'subscription-id',
+          resourceGroup: { name: 'rg', location: 'usgovvirginia' },
+          environment: { resourceManagerEndpointUrl: 'https://management.usgovcloudapi.net' },
+        });
+      }),
+      execute: vi.fn(),
+    })) as any;
+
+    await getAzureConnectorDetailsForLocalProject(context, projectPath);
+
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenNthCalledWith(1, context, projectPath, { connectorsEnabled: false });
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenNthCalledWith(2, context, projectPath);
   });
 
   it('returns disabled details without persisting skip state when Azure connector discovery is cancelled', async () => {
@@ -118,6 +191,16 @@ describe('getAzureConnectorDetailsForLocalProject', () => {
     expect(details.enabled).toBe(false);
     expect(createAzureWizard).not.toHaveBeenCalled();
     expect(getAuthData).not.toHaveBeenCalled();
+    expect(resolveWorkflowManagementBaseUrl).toHaveBeenCalledWith(context, projectPath, { connectorsEnabled: false });
+  });
+
+  it('blocks before connector setup when connectors are off and the value cannot be repaired', async () => {
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: { WORKFLOWS_MANAGEMENT_BASE_URI: 'management.usgovcloudapi.net' } } as any);
+    vi.mocked(resolveWorkflowManagementBaseUrl).mockRejectedValue(new Error("can't be repaired"));
+
+    await expect(getAzureConnectorDetailsForLocalProject(context, projectPath)).rejects.toThrow("can't be repaired");
+
+    expect(createAzureWizard).not.toHaveBeenCalled();
   });
 
   it('treats empty string subscription as absent and checks globalState', async () => {

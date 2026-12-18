@@ -136,4 +136,20 @@ describe('pickFuncProcess Azurite startup', () => {
     expect(preDebugValidate).not.toHaveBeenCalled();
     expect(tryBuildCustomCodeFunctionsProject).not.toHaveBeenCalled();
   });
+
+  it('stops debug startup before validation and build when the management base URI cannot be verified', async () => {
+    const blockedMessage =
+      '"WORKFLOWS_MANAGEMENT_BASE_URI" in "local.settings.json" is not a valid Azure Resource Manager endpoint and can\'t be repaired.';
+    vi.mocked(activateAzurite).mockResolvedValue(undefined);
+    vi.mocked(refreshConnectionKeys).mockRejectedValue(new Error(blockedMessage));
+
+    await expect(pickFuncProcessInternal(context, debugConfig, workspaceFolder, projectPath)).rejects.toThrow(blockedMessage);
+
+    // The outer pickProcess command shows this error once; the refresh scope must not show it again.
+    expect(telemetryContexts[1].errorHandling).toEqual({ suppressDisplay: true, rethrow: true, issueProperties: {} });
+    expect(refreshConnectionKeys).toHaveBeenCalledWith(telemetryContexts[1], projectPath);
+    expect(context.telemetry.properties.lastStep).toBe('refreshConnectionKeys');
+    expect(preDebugValidate).not.toHaveBeenCalled();
+    expect(tryBuildCustomCodeFunctionsProject).not.toHaveBeenCalled();
+  });
 });

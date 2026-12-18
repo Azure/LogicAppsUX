@@ -19,6 +19,7 @@ import {
 import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
 import { addOrUpdateLocalAppSettings } from '../../utils/appSettings/localSettings';
+import { getAllowedArmEndpoint } from '../../utils/azureEnvironment/armEndpoint';
 import { setConnectorSetupSkipped } from '../../state/connectors';
 
 export interface IAzureConnectorsContext extends IActionContext, IProjectWizardContext {
@@ -103,7 +104,7 @@ class SaveAzureContext extends AzureWizardExecuteStep<IAzureConnectorsContext> {
     valuesToUpdateInSettings[workflowSubscriptionIdKey] = subscriptionId;
     valuesToUpdateInSettings[workflowResourceGroupNameKey] = resourceGroup?.name || '';
     valuesToUpdateInSettings[workflowLocationKey] = resourceGroup?.location || '';
-    valuesToUpdateInSettings[workflowManagementBaseURIKey] = environment.resourceManagerEndpointUrl;
+    valuesToUpdateInSettings[workflowManagementBaseURIKey] = getAllowedArmEndpoint(environment.resourceManagerEndpointUrl) ?? '';
     valuesToUpdateInSettings[workflowsDynamicConnectionDefaultAuthAudienceKey] = defaultMsiAudience;
 
     ext?.languageClient?.sendNotification('custom/updateApiConfig', {

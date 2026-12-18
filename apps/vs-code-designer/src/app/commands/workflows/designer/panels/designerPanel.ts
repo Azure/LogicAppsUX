@@ -160,7 +160,9 @@ export abstract class DesignerPanel {
 
   protected getApiHubServiceDetails(azureDetails: AzureConnectorDetails, localSettings: Record<string, any>) {
     const isApiHubEnabled = azureDetails.enabled;
-    const workflowManagementBaseUrl = getRecordEntry(localSettings, workflowManagementBaseURIKey) ?? azurePublicBaseUrl;
+    // Prefer the endpoint resolved for this project (repaired, or the configured cloud's when the key is absent).
+    const workflowManagementBaseUrl =
+      azureDetails.workflowManagementBaseUrl ?? getRecordEntry(localSettings, workflowManagementBaseURIKey) ?? azurePublicBaseUrl;
 
     return isApiHubEnabled
       ? {

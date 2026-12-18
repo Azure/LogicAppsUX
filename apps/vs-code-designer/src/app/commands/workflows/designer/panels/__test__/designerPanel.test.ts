@@ -263,6 +263,18 @@ describe('OpenDesignerBase', () => {
       const result = designer.testGetApiHubServiceDetails(azureDetails, {});
       expect(result).toBeUndefined();
     });
+
+    it('uses the resolved management endpoint when the setting is absent from local settings', () => {
+      const azureDetails = { enabled: true, workflowManagementBaseUrl: 'https://management.chinacloudapi.cn/' };
+      const result = designer.testGetApiHubServiceDetails(azureDetails, {});
+      expect(result.baseUrl).toBe('https://management.chinacloudapi.cn/');
+    });
+
+    it('prefers the resolved management endpoint over the local settings value', () => {
+      const azureDetails = { enabled: true, workflowManagementBaseUrl: 'https://management.usgovcloudapi.net/' };
+      const result = designer.testGetApiHubServiceDetails(azureDetails, { WORKFLOWS_MANAGEMENT_BASE_URI: 'management.usgovcloudapi.net' });
+      expect(result.baseUrl).toBe('https://management.usgovcloudapi.net/');
+    });
   });
 
   describe('getInterpolateConnectionData', () => {
