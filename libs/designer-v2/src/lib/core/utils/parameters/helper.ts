@@ -3108,9 +3108,8 @@ export const getCustomCodeFileName = (nodeId: string, nodeInputs?: NodeInputs, i
 export const getCustomCodeFilesWithData = (state: CustomCodeState): CustomCodeFileNameMapping => {
   const { files, fileData } = state;
   const customCodeFilesWithData: CustomCodeFileNameMapping = {};
-  Object.entries(files).forEach(([fileName, { restoredFileData, ...fileInfo }]) => {
-    const { nodeId } = fileInfo;
-    const fileDataInfo = restoredFileData ?? getRecordEntry(fileData, nodeId);
+  Object.entries(files).forEach(([fileName, fileInfo]) => {
+    const fileDataInfo = getRecordEntry(fileData, fileName);
     if (fileDataInfo !== undefined || fileInfo.isDeleted) {
       customCodeFilesWithData[fileName] = {
         ...fileInfo,

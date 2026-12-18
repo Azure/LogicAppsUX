@@ -41,6 +41,7 @@ import operationsReducer, {
   initializeNodes,
   initializeOperationInfo,
   updateErrorDetails,
+  updateNodeParameters,
   updateNodeSettings,
 } from '../../../state/operation/operationMetadataSlice';
 import panelReducer, { changePanelNode } from '../../../state/panel/panelSlice';
@@ -65,7 +66,7 @@ import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/
 import { getParameterCompareStatus } from '../../../utils/compare/parameterDiff';
 import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
 import { getCustomCodeFilesWithData, getParameterFromName } from '../../../utils/parameters/helper';
-import { createParameterToken } from '../../../utils/parameters/segment';
+import { createLiteralValueSegment, createParameterToken } from '../../../utils/parameters/segment';
 import {
   REMOVED_WORKFLOW_PARAM_ID_PREFIX,
   recomputeCompareDiff,
@@ -74,6 +75,7 @@ import {
   revertCompareRunAfter,
   revertCompareWorkflowParameter,
 } from '../compareRevert';
+import { renameWorkflowCustomCode } from '../customCode';
 import { deleteOperation } from '../delete';
 import { clearPendingFoundryUpdate, getPendingFoundryUpdate, setPendingFoundryUpdate } from '../foundryUpdates';
 import { deserializeCompareBaselineMetadata } from '../operationdeserializer';
@@ -503,6 +505,50 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(action()).toMatchObject({ inputs: { CodeFile: 'Run.ps1' } });
     expect(savedFiles()['Run.ps1'].isDeleted).toBe(false);
     expect(savedFiles()[renamedFile]?.isDeleted).toBe(deleted);
+
+    if (shared) {
+      const editedCode = 'Write-Output "edited after revert"';
+      store.dispatch(addOrUpdateCustomCode({ nodeId: 'Run', fileName: 'Run.ps1', fileExtension: '.ps1', fileData: editedCode }));
+      const saved = await serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+      expect(saved.definition.actions?.Run.inputs).toEqual({ CodeFile: 'Run.ps1' });
+      expect(saved.definition.actions?.Sibling.inputs).toEqual({ CodeFile: renamedFile });
+      expect(savedFiles()['Run.ps1']).toMatchObject({ fileData: editedCode, isDeleted: false, isModified: true });
+      expect(savedFiles()[renamedFile]).toMatchObject({ fileData: scriptContents, isDeleted: false, isModified: true });
+    }
+  });
+
+  it.each([false, true])('deletes a script only after the last live reference is gone (renamed: %s)', async (renamed) => {
+    initPowerShellManifest();
+    const shared = 'Shared.ps1';
+    const contents = 'Write-Output "shared"';
+    const script = { type: 'PowershellCode', inputs: { CodeFile: shared }, runAfter: {} };
+    const draft = makeWorkflow({ Run: script, Sibling: script });
+    const store = buildTestStore(draft, draft);
+    store.dispatch(initCustomCode({ [shared]: contents }));
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: draft })).unwrap();
+    await vi.waitFor(() => expect(isActiveGraphMetadataReady(store.getState())).toBe(true));
+
+    const savedFiles = () => getCustomCodeFilesWithData(store.getState().customCode);
+    if (renamed) {
+      store.dispatch(renameWorkflowCustomCode('Run', shared, 'Run.ps1'));
+      expect(savedFiles()[shared]).toMatchObject({ fileData: contents, isDeleted: false });
+      expect(savedFiles()['Run.ps1']).toMatchObject({ fileData: contents, isDeleted: false, isModified: true });
+      const { id } = getParameterFromName(store.getState().operations.inputParameters.Run, 'CodeFile')!;
+      store.dispatch(
+        updateNodeParameters({
+          nodeId: 'Run',
+          isUserAction: true,
+          parameters: [{ groupId: 'default', parameterId: id, propertiesToUpdate: { value: [createLiteralValueSegment('Run.ps1')] } }],
+        })
+      );
+    }
+
+    await store.dispatch(deleteOperation({ nodeId: 'Sibling', isTrigger: false })).unwrap();
+
+    expect(savedFiles()[shared].isDeleted).toBe(renamed);
+    if (!renamed) {
+      expect(savedFiles()[shared].fileData).toBe(contents);
+    }
   });
 
   it.each([

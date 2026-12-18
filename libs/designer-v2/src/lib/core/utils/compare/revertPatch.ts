@@ -468,9 +468,10 @@ const walkOperationChildren = (
   }
 };
 
-export const getOperationScriptFileName = (operation?: { type?: string; inputs?: Record<string, unknown> }): string | undefined => {
-  if (equals(operation?.type, 'PowershellCode') || equals(operation?.type, 'CSharpScriptCode')) {
-    const fileName = operation?.inputs?.[constants.DEFAULT_CUSTOM_CODE_INPUT];
+export const getOperationScriptFileName = (operation?: { type?: string; inputs?: unknown }): string | undefined => {
+  const inputs = operation?.inputs;
+  if (inputs && typeof inputs === 'object' && (equals(operation?.type, 'PowershellCode') || equals(operation?.type, 'CSharpScriptCode'))) {
+    const fileName: unknown = Object.getOwnPropertyDescriptor(inputs, constants.DEFAULT_CUSTOM_CODE_INPUT)?.value;
     if (typeof fileName === 'string' && fileName) {
       return fileName;
     }

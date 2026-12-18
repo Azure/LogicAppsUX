@@ -9,7 +9,8 @@ import {
   useNodeCompareData,
 } from '../../../../../core/state/compare/compareSelectors';
 import { useConnectorByNodeId, useShowIdentitySelectorQuery } from '../../../../../core/state/connection/connectionSelector';
-import { addOrUpdateCustomCode, renameCustomCodeFile } from '../../../../../core/state/customcode/customcodeSlice';
+import { renameWorkflowCustomCode } from '../../../../../core/actions/bjsworkflow/customCode';
+import { addOrUpdateCustomCode } from '../../../../../core/state/customcode/customcodeSlice';
 import { useHostOptions } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import type { NodeInputs, ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
 import {
@@ -1211,14 +1212,9 @@ export const ParameterSection = ({
 
   const fileNameChange = useCallback(
     (originalFileName: string, fileName: string): void => {
-      dispatch(
-        renameCustomCodeFile({
-          newFileName: fileName,
-          oldFileName: originalFileName,
-        })
-      );
+      dispatch(renameWorkflowCustomCode(nodeId, originalFileName, fileName));
     },
-    [dispatch]
+    [dispatch, nodeId]
   );
 
   const getPickerCallbacks = (parameter: ParameterInfo) => ({

@@ -568,7 +568,7 @@ describe('laDesignerV2 compare view transitions and guards', () => {
 
     const stagedCustomCode = {
       files: { 'Script.csx': { nodeId: 'Script', fileExtension: 'csx', isModified: true } },
-      fileData: { Script: '' },
+      fileData: { 'Script.csx': '' },
       loadedFileData: { 'Script.csx': 'pristine' },
     };
     mocks.designerStoreState.customCode = stagedCustomCode;

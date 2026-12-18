@@ -30,27 +30,17 @@ export const customCodeSlice = createSlice({
           isModified: false,
           isDeleted: false,
         };
-        state.fileData[nodeId] = fileData;
+        state.fileData[fileName] = fileData;
       });
     },
     addOrUpdateCustomCode: (state, action: PayloadAction<AddCustomCodePayload>) => {
       const { nodeId, fileData, fileExtension, fileName } = action.payload;
       const currentFile = getRecordEntry(state.files, fileName);
-      if (
-        currentFile &&
-        !currentFile.isDeleted &&
-        (currentFile.restoredFileData ?? getRecordEntry(state.fileData, currentFile.nodeId)) === fileData
-      ) {
+      if (currentFile && !currentFile.isDeleted && getRecordEntry(state.fileData, fileName) === fileData) {
         return;
       }
       state.files[fileName] = { nodeId, fileExtension, isModified: true, isDeleted: false };
-      // cycle through the old files, and mark as deleted to all that share the same nodeId
-      Object.entries(state.files).forEach(([existingFileName, file]) => {
-        if (file.nodeId === nodeId && existingFileName !== fileName) {
-          state.files[existingFileName] = { ...file, isDeleted: true };
-        }
-      });
-      state.fileData[nodeId] = fileData;
+      state.fileData[fileName] = fileData;
     },
     restoreCustomCodeFiles: (
       state,
@@ -67,6 +57,7 @@ export const customCodeSlice = createSlice({
         if (discardOnly) {
           // A case-only alias can point at the same file on the host. Cancel the staged write, not the file.
           delete state.files[name];
+          delete state.fileData[name];
         } else if (stagedFile) {
           state.files[name] = { ...stagedFile, isDeleted: true };
         }
@@ -75,9 +66,11 @@ export const customCodeSlice = createSlice({
         const file = getRecordEntry(state.files, fileName);
         const loadedContents = getRecordEntry(state.loadedFileData, fileName);
         if (file && loadedContents !== undefined) {
-          state.files[fileName] = { ...file, restoredFileData: loadedContents, isModified: false };
+          state.files[fileName] = { ...file, isModified: false };
+          state.fileData[fileName] = loadedContents;
         } else {
           delete state.files[fileName];
+          delete state.fileData[fileName];
         }
       }
       for (const { nodeId, fileName, fileData } of files) {
@@ -85,24 +78,25 @@ export const customCodeSlice = createSlice({
         state.files[fileName] = {
           nodeId,
           fileExtension,
-          restoredFileData: fileData,
           isModified: true,
           isDeleted: false,
         };
+        state.fileData[fileName] = fileData;
       }
     },
     deleteCustomCode: (state, action: PayloadAction<DeleteCustomCodePayload>) => {
       const { nodeId, fileName } = action.payload;
       if (fileName) {
         state.files[fileName] = { nodeId, fileExtension: '', isDeleted: true };
+        delete state.fileData[fileName];
       }
-      delete state.fileData[nodeId];
     },
     renameCustomCodeFile: (state, action: PayloadAction<RenameCustomCodePayload>) => {
-      const { oldFileName, newFileName } = action.payload;
+      const { oldFileName, newFileName, keepOldFile } = action.payload;
 
-      const originalFile = state.files[oldFileName];
-      if (!originalFile) {
+      const originalFile = getRecordEntry(state.files, oldFileName);
+      const fileData = getRecordEntry(state.fileData, oldFileName);
+      if (!originalFile || fileData === undefined || oldFileName === newFileName) {
         return;
       }
 
@@ -111,15 +105,18 @@ export const customCodeSlice = createSlice({
         isModified: true,
         isDeleted: false,
       };
+      state.fileData[newFileName] = fileData;
 
-      // Mark old file as deleted
-      state.files[oldFileName] = { ...originalFile, isDeleted: true };
+      if (!keepOldFile) {
+        state.files[oldFileName] = { ...originalFile, isDeleted: true };
+      }
     },
     // on save we want to remove all deleted files and reset the modified flag
     resetCustomCode: (state) => {
       Object.entries(state.files).forEach(([fileName, file]) => {
         if (file.isDeleted) {
           delete state.files[fileName];
+          delete state.fileData[fileName];
         } else {
           state.files[fileName] = { ...file, isModified: false };
         }

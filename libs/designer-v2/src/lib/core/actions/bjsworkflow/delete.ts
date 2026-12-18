@@ -14,6 +14,7 @@ import { clearFocusNode, deleteMcpServer, deleteNode } from '../../state/workflo
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
 import { isNodeOrAncestorRemovedInCompare, isWorkflowParameterRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName } from '../../utils/parameters/helper';
+import { isCustomCodeFileReferencedByAnotherNode } from './customCode';
 import { clearPendingFoundryUpdate } from './foundryUpdates';
 import { updateAllUpstreamNodes } from './initialize';
 import { WORKFLOW_NODE_TYPES, equals, getRecordEntry } from '@microsoft/logic-apps-shared';
@@ -156,8 +157,9 @@ export const deleteCustomCodeInfo = (nodeId: string, dispatch: Dispatch, state: 
     const parameter = getParameterFromName(nodeInputs, constants.DEFAULT_CUSTOM_CODE_INPUT);
     if (parameter && isCustomCodeParameter(parameter)) {
       const fileName = parameter?.editorViewModel?.customCodeData?.fileName;
-      // if the file name is not present, then it is a new custom code and we just need to remove the file data
-      dispatch(deleteCustomCode({ nodeId, fileName }));
+      if (fileName && !isCustomCodeFileReferencedByAnotherNode(state, nodeId, fileName)) {
+        dispatch(deleteCustomCode({ nodeId, fileName }));
+      }
     }
   }
 };
