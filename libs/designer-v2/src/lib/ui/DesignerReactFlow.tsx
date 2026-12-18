@@ -6,10 +6,10 @@ import type {
   NodeChange,
   ReactFlowInstance,
   NodeDimensionChange,
-  NodePositionChange,
   XYPosition,
   OnSelectionChangeParams,
 } from '@xyflow/react';
+import { tokens } from '@fluentui/react-components';
 import { ReactFlow, SelectionMode, useUpdateNodeInternals } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -24,7 +24,9 @@ import {
   type WorkflowNodeType,
 } from '@microsoft/logic-apps-shared';
 import { useDispatch } from 'react-redux';
-import { useDebouncedEffect, useResizeObserver } from '@react-hookz/web';
+import { useCompareEdges, useCompareNodes } from '../core/state/compare';
+import { getEdgeCompareKey } from '../core/utils/compare';
+import { useResizeObserver } from '@react-hookz/web';
 import { useIntl } from 'react-intl';
 
 import { useAllAgentIds, useDisconnectedNodes, useIsGraphEmpty, useNodesMetadata } from '../core/state/workflow/workflowSelectors';
@@ -44,7 +46,7 @@ import { useLayout } from '../core/graphlayout';
 import { DesignerFlowViewPadding } from '../core/utils/designerLayoutHelpers';
 import { addAgentHandoff } from '../core/actions/bjsworkflow/handoff';
 import { setNodeContextMenuData } from '../core/state/designerView/designerViewSlice';
-import { useNotes } from '../core/state/notes/notesSelectors';
+import { useDraftNotes, useNotes } from '../core/state/notes/notesSelectors';
 import { updateNote } from '../core/state/notes/notesSlice';
 
 import GraphNode from './CustomNodes/GraphContainerNode';
@@ -62,6 +64,42 @@ import { OnlyEdge } from './connections/onlyEdge';
 import { NodeNavigation } from './NodeNavigation';
 import { designerUiTokens, useNodeOverviewStyles } from '@microsoft/designer-ui-v2';
 import { DESIGNER_MIN_ZOOM, fitSharedDesignerViewport } from './designerViewport';
+
+export const isValidDesignerConnection = (
+  connection: Pick<Connection, 'source' | 'target'>,
+  edges: readonly Pick<Edge, 'source' | 'target'>[],
+  compareNodes?: Record<string, { status: string }>,
+  compareEdges?: Record<string, { status: string }>
+): boolean => {
+  if (!connection.source || !connection.target) {
+    return false;
+  }
+
+  const sourceId = containsIdTag(connection.source) ? removeIdTag(connection.source) : connection.source;
+  const targetId = containsIdTag(connection.target) ? removeIdTag(connection.target) : connection.target;
+  // Prevent self-connection
+  if (sourceId === targetId) {
+    return false;
+  }
+  if (compareNodes?.[sourceId]?.status === 'removed' || compareNodes?.[targetId]?.status === 'removed') {
+    return false;
+  }
+  // Edge already exists (ignore removed comparison edges so users can reconnect live nodes)
+  if (
+    edges.some((edge) => {
+      if (edge.source !== sourceId || edge.target !== targetId) {
+        return false;
+      }
+      const edgeStatus =
+        compareEdges?.[getEdgeCompareKey(edge.source, edge.target)]?.status ??
+        compareEdges?.[getEdgeCompareKey(removeIdTag(edge.source), removeIdTag(edge.target))]?.status;
+      return edgeStatus !== 'removed';
+    })
+  ) {
+    return false;
+  }
+  return true;
+};
 
 const DesignerReactFlow = (props: any) => {
   const { canvasRef } = props;
@@ -160,42 +198,17 @@ const DesignerReactFlow = (props: any) => {
     [sharedOption]
   );
 
-  /// Position dispatch debounce (Only applicable for notes currently)
-
-  const [nodePositions, setNodePositions] = useState<Record<string, XYPosition> | undefined>(undefined);
-  useDebouncedEffect(
-    () => {
-      if (nodePositions && Object.keys(nodePositions).length > 0) {
-        for (const [id, position] of Object.entries(nodePositions)) {
-          dispatch(
-            updateNote({
-              id,
-              note: {
-                metadata: {
-                  position,
-                },
-              },
-            })
-          );
-        }
-        setNodePositions(undefined);
-      }
-    },
-    [dispatch, nodePositions],
-    500
-  );
-
-  /// Notes as nodes
-
+  const [draggedNotePositions, setDraggedNotePositions] = useState<Partial<Record<string, XYPosition>>>({});
   const notes = useNotes();
+  const draftNotes = useDraftNotes();
   const noteNodes: Node[] = useMemo(() => {
     return Object.entries(notes).map(
       ([id, note]) =>
         ({
           id,
           type: WORKFLOW_NODE_TYPES.NOTE_NODE,
-          position: nodePositions?.[id] ?? note.metadata?.position ?? { x: 0, y: 0 },
-          draggable: !isReadOnly,
+          position: (!isReadOnly && draftNotes[id] ? draggedNotePositions[id] : undefined) ?? note.metadata?.position ?? { x: 0, y: 0 },
+          draggable: !isReadOnly && !!draftNotes[id],
           dragHandle: '.note-drag-handle',
           measured: {
             width: note.metadata?.width ?? DEFAULT_NOTE_SIZE.width,
@@ -203,7 +216,7 @@ const DesignerReactFlow = (props: any) => {
           },
         }) as Node
     );
-  }, [notes, nodePositions, isReadOnly]);
+  }, [notes, draftNotes, draggedNotePositions, isReadOnly]);
 
   ///
 
@@ -299,6 +312,8 @@ const DesignerReactFlow = (props: any) => {
 
   const isA2AWorkflow = useIsA2AWorkflow();
   const allAgentIds = useAllAgentIds();
+  const compareNodes = useCompareNodes();
+  const compareEdges = useCompareEdges();
 
   const [isDraggingConnection, setIsDraggingConnection] = useState(false);
 
@@ -314,6 +329,10 @@ const DesignerReactFlow = (props: any) => {
 
       if (parentId === targetId) {
         // Prevent self-connection
+        return;
+      }
+
+      if ((parentId && compareNodes?.[parentId]?.status === 'removed') || (targetId && compareNodes?.[targetId]?.status === 'removed')) {
         return;
       }
 
@@ -377,28 +396,12 @@ const DesignerReactFlow = (props: any) => {
         }
       }
     },
-    [nodesMetadata, dispatch, isA2AWorkflow, allAgentIds]
+    [nodesMetadata, dispatch, isA2AWorkflow, allAgentIds, compareNodes]
   );
 
   const isValidConnection = useCallback(
-    (connection: Edge | Connection): boolean => {
-      if (!connection.source || !connection.target) {
-        return false;
-      }
-
-      const sourceId = containsIdTag(connection.source) ? removeIdTag(connection.source) : connection.source;
-      const targetId = containsIdTag(connection.target) ? removeIdTag(connection.target) : connection.target;
-      // Prevent self-connection
-      if (sourceId === targetId) {
-        return false;
-      }
-      // Edge already exists
-      if (edges.some((edge) => edge.source === sourceId && edge.target === targetId)) {
-        return false;
-      }
-      return true;
-    },
-    [edges]
+    (connection: Edge | Connection): boolean => isValidDesignerConnection(connection, edges, compareNodes, compareEdges),
+    [edges, compareNodes, compareEdges]
   );
 
   const intl = useIntl();
@@ -619,16 +622,10 @@ const DesignerReactFlow = (props: any) => {
       }
       const actionChanges = [];
       for (const change of validChanges) {
-        const note = notes?.[change.id];
-        if (note) {
-          dispatch(
-            updateNote({
-              id: change.id,
-              note: {
-                metadata: change.dimensions,
-              },
-            })
-          );
+        if (notes[change.id]) {
+          if (draftNotes[change.id]) {
+            dispatch(updateNote({ id: change.id, note: { metadata: change.dimensions } }));
+          }
         } else if (!(actionNodes.find((node) => node.id === change.id)?.data.presentation as { shared?: boolean } | undefined)?.shared) {
           // Shared geometry is derived, not workflow state. Persisting it would leak into rollback.
           actionChanges.push(change);
@@ -638,35 +635,39 @@ const DesignerReactFlow = (props: any) => {
         dispatch(updateNodeSizes(actionChanges));
       }
     },
-    [dispatch, notes, actionNodes]
+    [dispatch, notes, draftNotes, actionNodes]
   );
 
   const handlePositionChanges = useCallback(
     (changes: NodeChange[]) => {
-      const validChanges = changes.filter(
-        (change) =>
-          change.type === 'position' &&
-          change?.id &&
-          change?.position &&
-          !Number.isNaN(change.position.x) &&
-          !Number.isNaN(change.position.y)
-      ) as NodePositionChange[];
-      if (validChanges.length === 0) {
+      if (isReadOnly) {
         return;
       }
-      for (const change of validChanges) {
-        const note = notes?.[change.id];
-        if (note) {
-          setNodePositions((prev) => ({
-            ...prev,
-            [change.id]: change.position!,
-          }));
-        } else {
-          // Non-note nodes position changes are not handled currently
+      for (const change of changes) {
+        if (change.type !== 'position' || !draftNotes[change.id]) {
+          continue;
         }
+        const { id, position, dragging } = change;
+        if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+          continue;
+        }
+        if (dragging) {
+          setDraggedNotePositions((previous) => ({ ...previous, [id]: position }));
+          continue;
+        }
+        // Commit on release so a delayed write can't overwrite a subsequent Revert.
+        dispatch(updateNote({ id, note: { metadata: { position } } }));
+        setDraggedNotePositions((previous) => {
+          if (!previous[id]) {
+            return previous;
+          }
+          const remaining = { ...previous };
+          delete remaining[id];
+          return remaining;
+        });
       }
     },
-    [notes]
+    [dispatch, draftNotes, isReadOnly]
   );
 
   const onNodesChange = useCallback(
@@ -690,7 +691,13 @@ const DesignerReactFlow = (props: any) => {
         colorMode={isDarkMode ? 'dark' : 'light'}
         // The flow root, xy variable and <Background> share one canvas role so the pane never shows two tones;
         // outside DesignerUiScope the role falls back to Background1.
-        style={sharedOption ? { backgroundColor: designerUiTokens.canvasBackground } : undefined}
+        style={
+          sharedOption
+            ? { backgroundColor: designerUiTokens.canvasBackground }
+            : isDarkMode
+              ? undefined
+              : { backgroundColor: tokens.colorNeutralBackground2 }
+        }
         ref={canvasRef}
         {...loopGroupHover}
         onPointerMoveCapture={

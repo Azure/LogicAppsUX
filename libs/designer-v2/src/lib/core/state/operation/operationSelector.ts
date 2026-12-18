@@ -1,6 +1,7 @@
 import type { NodeStaticResults } from '../../actions/bjsworkflow/staticresults';
 import type { RootState } from '../../store';
 import { getParameterFromName, shouldUseParameterInGroup } from '../../utils/parameters/helper';
+import { getEffectiveOperationEntry } from '../compare/compareOverlaySelectors';
 import type { ErrorInfo, NodeDependencies, NodeInputs, OperationMetadataState } from './operationMetadataSlice';
 import { ErrorLevel } from './operationMetadataSlice';
 import type { NodeOutputs } from '@microsoft/logic-apps-shared';
@@ -11,15 +12,32 @@ import { useMemo } from 'react';
 import { useSelector } from 'react-redux';
 
 const getOperationState = (state: RootState) => state.operations;
+const getCompareState = (state: RootState) => state.compare;
+
+const getEffectiveVisualMetadata = (
+  state: OperationMetadataState,
+  compare: RootState['compare'],
+  nodeId: string
+): { brandColor: string; iconUri: string } | undefined =>
+  getEffectiveOperationEntry(compare, nodeId, state.operationMetadata, compare?.baselineMetadata?.operationMetadata);
+
+const getEffectiveInputParameters = (
+  state: OperationMetadataState,
+  compare: RootState['compare'],
+  nodeId: string
+): NodeInputs | undefined => getEffectiveOperationEntry(compare, nodeId, state.inputParameters, compare?.beforeInputParameters);
+
+export const selectEffectiveOperationInfo = (state: RootState, nodeId: string) =>
+  getEffectiveOperationEntry(state.compare, nodeId, state.operations.operationInfo, state.compare?.baselineMetadata?.operationInfo);
 
 export const useOperationVisuals = (nodeId: string) =>
   useSelector(
     useMemo(
       () =>
         createSelector(
-          getOperationState,
-          (state) =>
-            getRecordEntry(state.operationMetadata, nodeId) ?? {
+          [getOperationState, getCompareState],
+          (state, compare) =>
+            getEffectiveVisualMetadata(state, compare, nodeId) ?? {
               brandColor: '',
               iconUri: '',
             }
@@ -32,10 +50,10 @@ export const useOperationsVisuals = (nodesId: string[]) =>
   useSelector(
     useMemo(
       () =>
-        createSelector(getOperationState, (state) => {
+        createSelector([getOperationState, getCompareState], (state, compare) => {
           return nodesId.map((nodeId) => {
             return {
-              ...(getRecordEntry(state.operationMetadata, nodeId) ?? {
+              ...(getEffectiveVisualMetadata(state, compare, nodeId) ?? {
                 brandColor: '',
                 iconUri: '',
               }),
@@ -80,7 +98,7 @@ export const getOperationInputParameters = (nodeInputs: NodeInputs): ParameterIn
 };
 
 export const useOperationInputParameters = (nodeId: string): ParameterInfo[] => {
-  const nodeInputs = useSelector((rootState: RootState) => getRecordEntry(rootState.operations.inputParameters, nodeId));
+  const nodeInputs = useSelector((rootState: RootState) => getEffectiveInputParameters(rootState.operations, rootState.compare, nodeId));
   return useMemo(() => {
     const allParameters: ParameterInfo[] = [];
     if (nodeInputs) {
@@ -100,7 +118,7 @@ export const useOperationInputParameters = (nodeId: string): ParameterInfo[] => 
 };
 
 export const useOperationParameterByName = (nodeId: string, parameterName: string): ParameterInfo | undefined => {
-  const nodeInputs = useSelector((rootState: RootState) => getRecordEntry(rootState.operations.inputParameters, nodeId));
+  const nodeInputs = useSelector((rootState: RootState) => getEffectiveInputParameters(rootState.operations, rootState.compare, nodeId));
   return useMemo(() => {
     if (!nodeInputs) {
       return undefined;
@@ -126,7 +144,7 @@ export const useOperationDynamicInputsError = (nodeId: string | undefined): stri
     )
   );
 
-const selectAllConnectionErrors = createSelector(getOperationState, (state) => {
+export const selectAllConnectionErrors = createSelector([getOperationState], (state) => {
   const result: Record<string, string> = {};
   for (const [nodeId, errors] of Object.entries(state.errors ?? {})) {
     const connectionError = errors?.[ErrorLevel.Connection];
@@ -147,8 +165,8 @@ export const useSecureInputsOutputs = (nodeId: string): boolean =>
   useSelector(
     useMemo(
       () =>
-        createSelector(getOperationState, (state) => {
-          const nodeSettings = getRecordEntry(state.settings, nodeId);
+        createSelector([getOperationState, getCompareState], (state, compare) => {
+          const nodeSettings = getEffectiveOperationEntry(compare, nodeId, state.settings, compare?.beforeSettings);
           return !!(nodeSettings?.secureInputs?.value || nodeSettings?.secureOutputs?.value);
         }),
       [nodeId]
@@ -156,18 +174,47 @@ export const useSecureInputsOutputs = (nodeId: string): boolean =>
   );
 
 export const useParameterStaticResult = (nodeId: string): NodeStaticResults | undefined =>
-  useSelector(useMemo(() => createSelector(getOperationState, (state) => getRecordEntry(state.staticResults, nodeId)), [nodeId]));
+  useSelector(
+    useMemo(
+      () =>
+        createSelector([getOperationState, getCompareState], (state, compare) =>
+          getEffectiveOperationEntry(compare, nodeId, state.staticResults, compare?.baselineMetadata?.staticResults)
+        ),
+      [nodeId]
+    )
+  );
 
 export const useRawInputParameters = (nodeId: string): NodeInputs | undefined =>
-  useSelector(useMemo(() => createSelector(getOperationState, (state) => getRecordEntry(state.inputParameters, nodeId)), [nodeId]));
+  useSelector(
+    useMemo(
+      () => createSelector([getOperationState, getCompareState], (state, compare) => getEffectiveInputParameters(state, compare, nodeId)),
+      [nodeId]
+    )
+  );
 
 export const useRawOutputParameters = (nodeId: string): NodeOutputs | undefined =>
-  useSelector(useMemo(() => createSelector(getOperationState, (state) => getRecordEntry(state.outputParameters, nodeId)), [nodeId]));
+  useSelector(
+    useMemo(
+      () =>
+        createSelector([getOperationState, getCompareState], (state, compare) =>
+          getEffectiveOperationEntry(compare, nodeId, state.outputParameters, compare?.baselineMetadata?.outputParameters)
+        ),
+      [nodeId]
+    )
+  );
 
 const mockDeps: NodeDependencies = { inputs: {}, outputs: {} };
 export const useDependencies = (nodeId: string) =>
   useSelector(
-    useMemo(() => createSelector(getOperationState, (state) => getRecordEntry(state.dependencies, nodeId) ?? mockDeps), [nodeId])
+    useMemo(
+      () =>
+        createSelector(
+          [getOperationState, getCompareState],
+          (state, compare) =>
+            getEffectiveOperationEntry(compare, nodeId, state.dependencies, compare?.baselineMetadata?.dependencies) ?? mockDeps
+        ),
+      [nodeId]
+    )
   );
 
 interface TokenDependencies {
@@ -309,27 +356,40 @@ const getTopErrorInOperation = (errors?: Record<ErrorLevel, ErrorInfo | undefine
 
 export const useBrandColor = (nodeId: string) =>
   useSelector(
-    useMemo(() => createSelector(getOperationState, (state) => getRecordEntry(state.operationMetadata, nodeId)?.brandColor ?? ''), [nodeId])
+    useMemo(
+      () =>
+        createSelector(
+          [getOperationState, getCompareState],
+          (state, compare) => getEffectiveVisualMetadata(state, compare, nodeId)?.brandColor ?? ''
+        ),
+      [nodeId]
+    )
   );
 
 export const useIconUri = (nodeId: string) =>
   useSelector(
-    useMemo(() => createSelector(getOperationState, (state) => getRecordEntry(state.operationMetadata, nodeId)?.iconUri ?? ''), [nodeId])
+    useMemo(
+      () =>
+        createSelector(
+          [getOperationState, getCompareState],
+          (state, compare) => getEffectiveVisualMetadata(state, compare, nodeId)?.iconUri ?? ''
+        ),
+      [nodeId]
+    )
   );
 
-const selectAllIcons = createSelector(getOperationState, (state) => {
+const selectAllIcons = createSelector([getOperationState, getCompareState], (state, compare) => {
   const icons: Record<string, string> = {};
-  Object.entries(state.operationMetadata).forEach(([nodeId, metadata]) => {
-    if (metadata?.iconUri) {
-      icons[nodeId] = metadata.iconUri;
+  for (const nodeId of [...Object.keys(state.operationMetadata), ...Object.keys(compare?.baselineMetadata?.operationMetadata ?? {})]) {
+    const iconUri = getEffectiveVisualMetadata(state, compare, nodeId)?.iconUri;
+    if (iconUri) {
+      icons[nodeId] = iconUri;
     }
-  });
+  }
   return icons;
 });
 
 export const useAllIcons = () => useSelector(selectAllIcons);
 
 export const useNodeConnectorId = (nodeId: string) =>
-  useSelector(
-    useMemo(() => createSelector(getOperationState, (state) => getRecordEntry(state.operationInfo, nodeId)?.connectorId), [nodeId])
-  );
+  useSelector((state: RootState) => selectEffectiveOperationInfo(state, nodeId)?.connectorId);

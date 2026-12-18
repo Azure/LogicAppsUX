@@ -13,7 +13,7 @@ export interface RunAfterProps {
 export const RunAfter = ({ items, readOnly = false }: RunAfterProps) => {
   return (
     <div>
-      <RunAfterActionSelector readOnly={readOnly} />
+      {readOnly ? null : <RunAfterActionSelector readOnly={readOnly} />}
       {items.map((item, key) => (
         <RunAfterActionDetails {...item} key={key} readOnly={readOnly} />
       ))}

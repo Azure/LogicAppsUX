@@ -30,7 +30,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import constants from '../../../../../common/constants';
 import type { AppDispatch, RootState } from '../../../../../core/store';
 import { useHostOptions } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
 import { setAgentHarnessSandboxConfigurationId } from '../../../../../core/state/operation/operationMetadataSlice';
+import { isNodeRemovedInCompare } from '../../../../../core/utils/compare/compareFilters';
 import { useAgentHarnessTabStyles } from './agentHarnessTab.styles';
 import { ValueSegmentType } from '@microsoft/designer-ui';
 import { WorkflowService } from '@microsoft/logic-apps-shared';
@@ -68,22 +70,14 @@ const AGENT_HARNESS_PARAMETER_KEY = 'inputs.$.agentModelSettings.agentHarness';
  * and writes here stay 1:1 with what the rest of the designer sees.
  */
 const useAgentHarnessData = (nodeId: string): AgentHarnessData => {
-  const parameterValueSegments = useSelector((state: RootState) => {
-    const nodeInputs = state.operations.inputParameters[nodeId];
-    if (!nodeInputs) {
-      return undefined;
-    }
-    for (const group of Object.values(nodeInputs.parameterGroups)) {
-      const param = group.parameters.find((p) => p.parameterKey === AGENT_HARNESS_PARAMETER_KEY);
-      if (param) {
-        return param.value;
-      }
-    }
-    return undefined;
-  });
+  const nodeInputs = useSelector((state: RootState) =>
+    isNodeRemovedInCompare(state.compare, nodeId) ? state.compare.beforeInputParameters[nodeId] : state.operations.inputParameters[nodeId]
+  );
 
   return useMemo(() => {
-    const firstSegment = parameterValueSegments?.[0];
+    const firstSegment = Object.values(nodeInputs?.parameterGroups ?? {})
+      .flatMap((group) => group.parameters)
+      .find((parameter) => parameter.parameterKey === AGENT_HARNESS_PARAMETER_KEY)?.value[0];
     if (!firstSegment) {
       return {};
     }
@@ -98,7 +92,7 @@ const useAgentHarnessData = (nodeId: string): AgentHarnessData => {
       }
     }
     return {};
-  }, [parameterValueSegments]);
+  }, [nodeInputs]);
 };
 
 /**
@@ -228,6 +222,7 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
   const intl = useIntl();
   const styles = useAgentHarnessTabStyles();
   const dispatch = useDispatch<AppDispatch>();
+  const effectiveReadOnly = useIsNodeReadOnly(nodeId);
   const hostOptions = useHostOptions();
   const integrationAccount = hostOptions.integrationAccount;
 
@@ -236,9 +231,12 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
 
   const onSandboxConfigChange = useCallback(
     (_e: unknown, data: { optionValue?: string }) => {
+      if (effectiveReadOnly) {
+        return;
+      }
       dispatch(setAgentHarnessSandboxConfigurationId({ nodeId, sandboxConfigurationId: data.optionValue || undefined }));
     },
-    [dispatch, nodeId]
+    [dispatch, effectiveReadOnly, nodeId]
   );
 
   // Find the selected sandbox configuration object for status display.
@@ -404,6 +402,7 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
           <Dropdown
             value={harnessData.type === 'GHCP' ? 'GHCP (GitHub Copilot)' : (harnessData.type ?? '')}
             selectedOptions={[harnessData.type ?? 'GHCP']}
+            disabled={effectiveReadOnly}
           >
             <Option value="GHCP">GHCP (GitHub Copilot)</Option>
           </Dropdown>
@@ -452,6 +451,7 @@ export const AgentHarnessTab: React.FC<PanelTabProps> = (props) => {
                 value={selectedSandboxConfig?.name ?? harnessData.sandboxConfigurationId?.split('/').pop() ?? ''}
                 selectedOptions={selectedSandboxConfig?.id ? [selectedSandboxConfig.id] : []}
                 onOptionSelect={onSandboxConfigChange}
+                disabled={effectiveReadOnly}
               >
                 <Option value="">{intlText.nonePlaceholder}</Option>
                 {(sandboxConfigurations ?? []).map((config: any) => (

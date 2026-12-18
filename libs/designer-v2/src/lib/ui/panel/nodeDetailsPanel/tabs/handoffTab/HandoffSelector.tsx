@@ -97,7 +97,7 @@ export const HandoffSelector = ({ agentId, readOnly }: { agentId: string; readOn
           });
         }}
         onCheckedValueChange={(_e, data) => {
-          if (data.checkedItems.length === 0) {
+          if (readOnly || data.checkedItems.length === 0) {
             return;
           }
           const newItems = data.checkedItems.filter((x) => !selectedIds.includes(x));
@@ -112,7 +112,7 @@ export const HandoffSelector = ({ agentId, readOnly }: { agentId: string; readOn
         }}
       >
         <MenuTrigger>
-          <MenuButton icon={<AddIcon />} appearance="subtle" style={{ padding: '8px 12px' }}>
+          <MenuButton icon={<AddIcon />} appearance="subtle" disabled={readOnly} style={{ padding: '8px 12px' }}>
             {intlText.selectAgents}
           </MenuButton>
         </MenuTrigger>

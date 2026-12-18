@@ -31,9 +31,13 @@ const mocks = vi.hoisted(() => ({
   validate: vi.fn<(...args: unknown[]) => string[]>(() => ['validation error']),
   encode: vi.fn<(...args: unknown[]) => boolean>(() => true),
   state: {
+    compare: {
+      isCompareView: false,
+      nodes: {} as Record<string, { status: string }>,
+    },
     workflow: {
       operations: { Action: { type: 'Http' } },
-      nodesMetadata: {},
+      nodesMetadata: {} as Record<string, any>,
       idReplacements: {},
     },
     operations: {
@@ -41,6 +45,8 @@ const mocks = vi.hoisted(() => ({
       inputParameters: {} as Record<string, { parameterGroups: Record<string, { parameters: { id: string; value: string }[] }> }>,
     },
   },
+  isCompareEditable: false,
+  removedNodesMetadata: {},
 }));
 
 vi.mock('react-redux', () => ({
@@ -67,6 +73,16 @@ vi.mock('../../../../core/state/designerView/designerViewSelectors', () => ({
 vi.mock('../../../../core/state/designerView/designerViewSlice', () => ({
   setShowDeleteModalNodeId: (payload: string) => ({ type: 'setShowDeleteModalNodeId', payload }),
 }));
+vi.mock('../../../../core/actions/bjsworkflow/compareRevert', () => ({
+  revertCompareNode: (payload: unknown) => ({ type: 'revertCompareNode', payload }),
+}));
+vi.mock('../../../../core/state/compare/compareSelectors', () => ({
+  useCompareLabels: () => ({ beforeLabel: 'Production', afterLabel: 'Draft' }),
+  useCompareRevertVersion: () => 0,
+  useIsCompareEditable: () => mocks.isCompareEditable,
+  useIsCompareView: () => mocks.state.compare.isCompareView,
+  useNodeCompareStatus: (nodeId?: string) => (nodeId ? mocks.state.compare.nodes[nodeId]?.status : undefined),
+}));
 vi.mock('../../../../core/state/panel/panelSelectors', () => ({
   useIsPanelCollapsed: () => mocks.collapsed,
   useOperationAlternateSelectedNode: () => mocks.alternate,
@@ -80,6 +96,8 @@ vi.mock('../../../../core/state/undoRedo/undoRedoSelectors', () => ({
   useUndoRedoClickToggle: () => mocks.undoRedo,
 }));
 vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
+  selectEffectiveNodesMetadata: (state: typeof mocks.state) => ({ ...state.workflow.nodesMetadata, ...mocks.removedNodesMetadata }),
+  selectEffectiveOperations: (state: typeof mocks.state) => state.workflow.operations,
   useActionMetadata: () => ({ type: mocks.nodeType }),
   useRunData: () => mocks.runData,
   useRunInstance: () => mocks.runInstance,
@@ -178,6 +196,10 @@ describe('NodeDetailsPanel', () => {
     mocks.undoRedo = false;
     mocks.hostAvailable = true;
     mocks.monitorAvailable = true;
+    mocks.isCompareEditable = false;
+    mocks.removedNodesMetadata = {};
+    mocks.state.compare = { isCompareView: false, nodes: {} };
+    mocks.state.workflow.nodesMetadata = {};
     mocks.state.workflow.operations.Action.type = 'Http';
     mocks.state.operations.operationInfo = { Action: { type: 'Http' } };
     mocks.state.operations.inputParameters = {};
@@ -299,6 +321,19 @@ describe('NodeDetailsPanel', () => {
     expect(mocks.dispatch).toHaveBeenLastCalledWith({ type: 'replaceId', payload: { originalId: 'Action', newId: 'NewName' } });
   });
 
+  it('validates Draft renames without reserving names of removed Compare nodes', () => {
+    mocks.isCompareEditable = true;
+    mocks.state.compare = { isCompareView: true, nodes: { Removed: { status: 'removed' } } };
+    const draftMetadata = { Action: { graphId: 'root' }, Another: { graphId: 'root' } };
+    mocks.state.workflow.nodesMetadata = draftMetadata;
+    mocks.removedNodesMetadata = { Removed: { graphId: 'root' } };
+    mountPanel();
+
+    panelProps().onTitleChange('Action', 'Removed');
+
+    expect(isOperationNameValid).toHaveBeenCalledWith('Action', 'Removed', false, draftMetadata, {}, expect.anything());
+  });
+
   it('updates descriptions, dismisses, and unpins via the supplied callbacks', () => {
     mountPanel();
     panelProps().onCommentChange('Action', 'New description');
@@ -409,5 +444,37 @@ describe('NodeDetailsPanel', () => {
     } else {
       expect(mocks.monitor).not.toHaveBeenCalled();
     }
+  });
+
+  it('exposes Revert in panel header for UNTIL_DO and MCP_CLIENT and blocks mutations for descendants of removed compare scopes', () => {
+    mocks.isCompareEditable = true;
+    mocks.state.compare = {
+      isCompareView: true,
+      nodes: {
+        Action: { status: 'modified' },
+        RemovedScope: { status: 'removed' },
+      },
+    };
+
+    for (const subgraphType of [SUBGRAPH_TYPES.UNTIL_DO, SUBGRAPH_TYPES.MCP_CLIENT]) {
+      vi.mocked(usePanelNodeData).mockImplementation((nodeId) => (nodeId ? { ...nodeData(nodeId), subgraphType } : undefined));
+      mountPanel();
+      expect(panelProps().nodeHeaderItems?.some((item) => item.key === 'revert')).toBe(true);
+      cleanup();
+    }
+
+    vi.mocked(usePanelNodeData).mockImplementation((nodeId) => (nodeId ? nodeData(nodeId) : undefined));
+    mocks.state.workflow.nodesMetadata = {
+      RemovedScope: { graphId: 'root' },
+      Action: { graphId: 'RemovedScope', parentNodeId: 'RemovedScope' },
+    };
+    mocks.state.compare.nodes.Action = { status: 'unchanged' };
+    mountPanel();
+    expect(panelProps().nodeHeaderItems?.some((item) => item.key === 'delete')).toBe(false);
+    expect(panelProps().nodeHeaderItems?.some((item) => item.key === 'comment')).toBe(false);
+    mocks.dispatch.mockClear();
+    panelProps().onTitleUpdate?.('Action', 'Renamed');
+    panelProps().onCommentChange?.('Action', 'hello');
+    expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 });

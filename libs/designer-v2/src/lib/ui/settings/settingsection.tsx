@@ -7,7 +7,7 @@ import { RunAfter } from './sections/runafterconfiguration';
 import { CustomizableMessageBar } from './validation/errorbar';
 import type { ValidationError } from './validation/validation';
 import { ValidationErrorType } from './validation/validation';
-import { Badge, Button, Divider, type MessageBarIntent, Tooltip } from '@fluentui/react-components';
+import { Badge, Button, Divider, type MessageBarIntent, mergeClasses, Tooltip } from '@fluentui/react-components';
 import {
   bundleIcon,
   ChevronDown24Filled,
@@ -17,12 +17,15 @@ import {
   Dismiss24Filled,
   Dismiss24Regular,
 } from '@fluentui/react-icons';
+import { CompareDiffField, CompareRevertButton, CompareStatusBadge } from '../compare';
 import {
   MultiSelectSetting,
   MultiAddExpressionEditor,
   ExpressionsEditor,
   Expressions,
   Expression,
+  InfoDot,
+  Label,
   ReactiveToggle,
   CustomValueSlider,
   SettingTextField,
@@ -52,11 +55,14 @@ import type {
 } from '@microsoft/designer-ui';
 import { guid } from '@microsoft/logic-apps-shared';
 import { type AppDispatch, type RootState, storeStateToUndoRedoHistory, useOperationInfo } from '../../core';
+import { useCompareLabels, useIsCompareView } from '../../core/state/compare';
+import type { CompareStatus } from '../../core/utils/compare';
+import { useSettingSectionCompareStyles } from './settingsection.styles';
 import type { FC } from 'react';
 import { useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch, useSelector } from 'react-redux';
-import { useActionMetadata } from '../../core/state/workflow/workflowSelectors';
+import { selectEffectiveNodesMetadata, useActionMetadata } from '../../core/state/workflow/workflowSelectors';
 import constants from '../../common/constants';
 import { AdvancedSettingsMessage } from './advancedSettingsMessage';
 import { updateParameterConditionalVisibilityAndRefreshOutputs } from '../../core/actions/bjsworkflow/initialize';
@@ -66,9 +72,18 @@ const ClearIcon = bundleIcon(Dismiss24Filled, Dismiss24Regular);
 const ChevronDownIcon = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
 const ChevronRightIcon = bundleIcon(ChevronRight24Filled, ChevronRight24Regular);
 
+export type CompareChangeStatus = Exclude<CompareStatus, 'unchanged'>;
+
+export interface CompareSettingDiff {
+  status: CompareChangeStatus;
+  beforeSettingProp?: any;
+  onRevert?: () => void;
+}
+
 type SettingBase = {
   visible?: boolean;
   nodeTitle?: string;
+  compareDiff?: CompareSettingDiff;
 };
 
 export type Settings = SettingBase &
@@ -142,10 +157,41 @@ export interface SettingsSectionProps {
   expanded?: boolean;
   settings: Settings[];
   isReadOnly?: boolean;
+  compareStatus?: CompareChangeStatus;
+  onCompareRevert?: () => void;
   onHeaderClick?: HeaderClickHandler;
   validationErrors?: ValidationError[];
   onDismiss?: WarningDismissHandler;
 }
+
+export const CompareDiffIndicator: FC<{
+  status: CompareChangeStatus;
+  className?: string;
+  onRevert?: () => void;
+  revertTestId?: string;
+}> = ({ status, className, onRevert, revertTestId }) => {
+  const styles = useSettingSectionCompareStyles();
+
+  const badge = (
+    <CompareStatusBadge
+      status={status}
+      variant="indicator"
+      className={onRevert ? undefined : className}
+      data-testid={`compare-diff-indicator-${status}`}
+    />
+  );
+
+  if (!onRevert) {
+    return badge;
+  }
+
+  return (
+    <span className={mergeClasses(styles.compareIndicatorGroup, className)}>
+      {badge}
+      <CompareRevertButton onClick={onRevert} data-testid={revertTestId ?? `compare-revert-${status}`} />
+    </span>
+  );
+};
 
 export const SettingsSection: FC<SettingsSectionProps> = ({
   id,
@@ -156,6 +202,8 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
   showSeparator = true,
   expanded,
   isReadOnly,
+  compareStatus,
+  onCompareRevert,
   settings,
   onHeaderClick,
   validationErrors,
@@ -163,6 +211,7 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
 }) => {
   const selectedNodeId = useOperationPanelSelectedNodeId();
   const settingNodeId = nodeId ?? selectedNodeId;
+  const compareStyles = useSettingSectionCompareStyles();
 
   const intl = useIntl();
   const expandedLabel = intl.formatMessage({
@@ -213,16 +262,37 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
   return (
     <div className="msla-setting-section">
       <div className="msla-setting-section-content">
-        <Button
-          className="msla-setting-section-header"
-          onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
-          icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-          appearance={'subtle'}
-          aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
-        >
-          {title}
-          {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
-        </Button>
+        {compareStatus && onCompareRevert ? (
+          <div className={compareStyles.sectionHeaderRow}>
+            <Button
+              className="msla-setting-section-header"
+              onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
+              icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+              appearance={'subtle'}
+              aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
+            >
+              {title}
+              {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
+            </Button>
+            <CompareDiffIndicator
+              status={compareStatus}
+              onRevert={onCompareRevert}
+              revertTestId={sectionName ? `compare-revert-section-${sectionName}` : undefined}
+            />
+          </div>
+        ) : (
+          <Button
+            className="msla-setting-section-header"
+            onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
+            icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            appearance={'subtle'}
+            aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
+          >
+            {title}
+            {compareStatus ? <CompareDiffIndicator status={compareStatus} className={compareStyles.sectionHeaderBadge} /> : null}
+            {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
+          </Button>
+        )}
         {internalSettings}
       </div>
     </div>
@@ -238,13 +308,16 @@ const Setting = ({
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
   const readOnly = useReadOnly();
+  const isCompareView = useIsCompareView();
+  const { beforeLabel, afterLabel } = useCompareLabels();
+  const compareStyles = useSettingSectionCompareStyles();
   const [hideErrorMessage, setHideErrorMessage] = useState<boolean[]>(new Array(settings.length).fill(false));
   const node = useActionMetadata(nodeId);
   const normalizedType = node?.type.toLowerCase();
   const isAgent = normalizedType === constants.NODE.TYPE.AGENT;
 
   const operationInfo = useOperationInfo(nodeId);
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
 
   const updateHideErrorMessage = (index: number, b: boolean) => {
     setHideErrorMessage([...hideErrorMessage.slice(0, index), b, ...hideErrorMessage.slice(index + 1)]);
@@ -298,8 +371,52 @@ const Setting = ({
     description: 'The label for advanced parameters',
   });
 
+  const renderSettingControl = (settingType: Settings['settingType'], prop: any, i: number): JSX.Element | null => {
+    switch (settingType) {
+      case 'MultiSelectSetting':
+        return <MultiSelectSetting {...prop} />;
+      case 'MultiAddExpressionEditor':
+        return <MultiAddExpressionEditor {...prop} />;
+      case 'ExpressionsEditor':
+        return <ExpressionsEditor {...prop} />;
+      case 'Expressions':
+        return <Expressions {...prop} />;
+      case 'Expression':
+        return <Expression {...prop} />;
+      case 'ReactiveToggle':
+        return <ReactiveToggle {...prop} />;
+      case 'CustomValueSlider':
+        return <CustomValueSlider {...prop} />;
+      case 'SettingTextField':
+        return <SettingTextField {...prop} />;
+      case 'SettingToggle':
+        return <SettingToggle {...prop} />;
+      case 'SettingDictionary':
+        return <SettingDictionary {...prop} />;
+      case 'SettingTokenField':
+        return (
+          <SettingTokenField
+            {...{
+              hideValidationErrors: (newState: ChangeState) => {
+                updateHideErrorMessage(i, newState.viewModel.hideErrorMessage);
+              },
+              ...prop,
+            }}
+          />
+        );
+      case 'RunAfter':
+        return <RunAfter {...prop} />;
+      case 'SettingDropdown':
+        return <SettingDropdown {...prop} />;
+      case 'SettingTagPicker':
+        return <SettingTagPicker {...prop} />;
+      default:
+        return null;
+    }
+  };
+
   const renderSetting = (setting: Settings, i: number) => {
-    const { settingType, settingProp, visible = true } = setting;
+    const { settingType, settingProp, visible = true, compareDiff } = setting;
     const { id: parameterId, conditionalVisibility, readOnly, validationErrors, editorViewModel } = settingProp as any;
     if (!readOnly) {
       settingProp.readOnly = isReadOnly;
@@ -307,48 +424,108 @@ const Setting = ({
     const errorMessage = validationErrors?.reduce((acc: string, message: any) => `${acc + message} `, '');
 
     const getClassName = (): string => (settingType === 'MultiAddExpressionEditor' ? 'msla-setting-section-expression-field' : '');
-    const renderSetting = (): JSX.Element | null => {
-      switch (settingType) {
-        case 'MultiSelectSetting':
-          return <MultiSelectSetting {...settingProp} />;
-        case 'MultiAddExpressionEditor':
-          return <MultiAddExpressionEditor {...settingProp} />;
-        case 'ExpressionsEditor':
-          return <ExpressionsEditor {...settingProp} />;
-        case 'Expressions':
-          return <Expressions {...settingProp} />;
-        case 'Expression':
-          return <Expression {...settingProp} />;
-        case 'ReactiveToggle':
-          return <ReactiveToggle {...settingProp} />;
-        case 'CustomValueSlider':
-          return <CustomValueSlider {...settingProp} />;
-        case 'SettingTextField':
-          return <SettingTextField {...settingProp} />;
-        case 'SettingToggle':
-          return <SettingToggle {...settingProp} />;
-        case 'SettingDictionary':
-          return <SettingDictionary {...settingProp} />;
-        case 'SettingTokenField':
-          return (
-            <SettingTokenField
-              {...{
-                hideValidationErrors: (newState: ChangeState) => {
-                  updateHideErrorMessage(i, newState.viewModel.hideErrorMessage);
-                },
-                ...settingProp,
-              }}
+
+    const renderSettingContent = (): JSX.Element | null => {
+      if (settingType === 'SettingTokenField' && (compareDiff || isCompareView)) {
+        const tokenProp = settingProp as SettingTokenTextFieldProps;
+        const beforeTokenProp = compareDiff?.beforeSettingProp as SettingTokenTextFieldProps | undefined;
+        const displayLabel = tokenProp.label ?? beforeTokenProp?.label;
+        const displayHelpText = tokenProp.helpText ?? beforeTokenProp?.helpText;
+        const baseId = tokenProp.id ?? beforeTokenProp?.id ?? `param-${i}`;
+        const showBefore =
+          Boolean(compareDiff) && (compareDiff?.status === 'modified' || compareDiff?.status === 'removed') && Boolean(beforeTokenProp);
+        const showAfter = !compareDiff || compareDiff.status === 'modified' || compareDiff.status === 'added';
+
+        return (
+          <div
+            className={compareDiff ? compareStyles.compareFieldContainer : undefined}
+            data-testid={compareDiff ? `compare-setting-field-${compareDiff.status}` : undefined}
+          >
+            {compareDiff ? (
+              <div className={mergeClasses('msla-input-parameter-label', compareStyles.labelRow)}>
+                <div className={compareStyles.labelWithHelp}>
+                  {displayLabel ? <Label isRequiredField={tokenProp.required} text={displayLabel} /> : null}
+                  {displayHelpText ? <InfoDot title={displayLabel} description={displayHelpText} /> : null}
+                  <CompareDiffIndicator
+                    status={compareDiff.status}
+                    onRevert={compareDiff.onRevert}
+                    revertTestId={`compare-revert-param-${baseId}`}
+                  />
+                </div>
+              </div>
+            ) : null}
+            <CompareDiffField
+              isModified={Boolean(compareDiff)}
+              showBefore={showBefore && Boolean(beforeTokenProp)}
+              showAfter={showAfter}
+              beforeLabel={beforeLabel}
+              afterLabel={afterLabel}
+              beforeTestId="compare-setting-before"
+              afterTestId="compare-setting-after"
+              beforeContent={
+                beforeTokenProp
+                  ? renderSettingControl(
+                      'SettingTokenField',
+                      {
+                        ...beforeTokenProp,
+                        id: `${baseId}-compare-before`,
+                        hideLabel: true,
+                        readOnly: true,
+                      },
+                      i
+                    )
+                  : null
+              }
+              afterContent={renderSettingControl(
+                'SettingTokenField',
+                compareDiff
+                  ? {
+                      ...tokenProp,
+                      id: baseId,
+                      hideLabel: true,
+                      readOnly: Boolean(isReadOnly || tokenProp.readOnly),
+                    }
+                  : {
+                      ...tokenProp,
+                      id: baseId,
+                    },
+                i
+              )}
             />
-          );
-        case 'RunAfter':
-          return <RunAfter {...settingProp} />;
-        case 'SettingDropdown':
-          return <SettingDropdown {...settingProp} />;
-        case 'SettingTagPicker':
-          return <SettingTagPicker {...settingProp} />;
-        default:
-          return null;
+          </div>
+        );
       }
+
+      if (!compareDiff) {
+        return renderSettingControl(settingType, settingProp, i);
+      }
+
+      const showBefore = (compareDiff.status === 'modified' || compareDiff.status === 'removed') && Boolean(compareDiff.beforeSettingProp);
+      const showAfter = compareDiff.status === 'modified' || compareDiff.status === 'added';
+
+      return (
+        <CompareDiffField
+          isModified
+          showBefore={showBefore}
+          showAfter={showAfter}
+          beforeLabel={beforeLabel}
+          afterLabel={afterLabel}
+          className={compareStyles.compareFieldContainer}
+          data-testid={`compare-setting-field-${compareDiff.status}`}
+          beforeTestId="compare-setting-before"
+          afterTestId="compare-setting-after"
+          beforeContent={
+            compareDiff.beforeSettingProp
+              ? renderSettingControl(settingType, { ...compareDiff.beforeSettingProp, readOnly: true }, i)
+              : null
+          }
+          afterContent={renderSettingControl(
+            settingType,
+            { ...settingProp, readOnly: Boolean(isReadOnly || (settingProp as any).readOnly) },
+            i
+          )}
+        />
+      );
     };
 
     const removeParamCallback = () => {
@@ -378,14 +555,14 @@ const Setting = ({
     return visible && conditionalVisibility !== false ? (
       <div key={i} style={{ display: 'flex', gap: '4px' }}>
         <div className={getClassName()} style={{ flex: '1 1 auto', width: '100%' }}>
-          {renderSetting()}
+          {renderSettingContent()}
           {errorMessage && !hideErrorMessage[i] && !editorViewModel?.hideParameterErrors && (
             <span className="msla-input-parameter-error" role="alert">
               {errorMessage}
             </span>
           )}
         </div>
-        {!readOnly && conditionalVisibility === true ? (
+        {!readOnly && !isReadOnly && conditionalVisibility === true ? (
           <Tooltip relationship="label" content={removeParamTooltip}>
             <Button
               appearance="subtle"
@@ -400,11 +577,11 @@ const Setting = ({
   };
 
   return (
-    <div className="msla-setting-section-settings">
+    <div className={mergeClasses('msla-setting-section-settings', compareStyles.settingsContainer)}>
       {/* Render Required, Important, or Parameters with Values*/}
       {settings?.filter((setting) => (setting.settingProp as any).conditionalVisibility === undefined).map(renderSetting)}
       {/* Render the dropdown list of advanced parameters */}
-      {allConditionalSettings.length > 0 && !readOnly ? (
+      {allConditionalSettings.length > 0 && !readOnly && !isReadOnly ? (
         <div style={{ padding: '24px 0px 16px' }}>
           <Divider style={{ padding: '16px 0px' }} />
           <AdvancedSettingsMessage shouldShowMessage={isAgent} />

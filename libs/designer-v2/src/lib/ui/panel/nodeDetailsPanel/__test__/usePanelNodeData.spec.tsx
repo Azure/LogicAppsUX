@@ -23,6 +23,11 @@ vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () =>
   useSharedNodeUi: vi.fn(),
 }));
 
+vi.mock('../../../../core/state/compare', () => ({
+  useIsCompareView: vi.fn(() => false),
+  useNodeCompareStatus: vi.fn(() => undefined),
+}));
+
 vi.mock('../../../../core/state/panel/panelSlice', () => ({
   setPinnedPanelActiveTab: vi.fn((tabId: string) => ({ type: 'setPinnedPanelActiveTab', payload: tabId })),
   setSelectedPanelActiveTab: vi.fn((tabId: string) => ({ type: 'setSelectedPanelActiveTab', payload: tabId })),

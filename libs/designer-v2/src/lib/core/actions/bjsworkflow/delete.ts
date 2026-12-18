@@ -12,9 +12,12 @@ import { deinitializeStaticResultProperty } from '../../state/staticresultschema
 import { deinitializeTokensAndVariables } from '../../state/tokens/tokensSlice';
 import { clearFocusNode, deleteMcpServer, deleteNode } from '../../state/workflow/workflowSlice';
 import { getWorkflowNodeFromGraphState } from '../../state/workflow/workflowGraphTraversal';
+import { isNodeOrAncestorRemovedInCompare, isWorkflowParameterRemovedInCompare } from '../../utils/compare';
 import { getParameterFromName } from '../../utils/parameters/helper';
+import { isCustomCodeFileReferencedByAnotherNode } from './customCode';
+import { clearPendingFoundryUpdate } from './foundryUpdates';
 import { updateAllUpstreamNodes } from './initialize';
-import { WORKFLOW_NODE_TYPES, getRecordEntry } from '@microsoft/logic-apps-shared';
+import { WORKFLOW_NODE_TYPES, equals, getRecordEntry } from '@microsoft/logic-apps-shared';
 import type { Dispatch } from '@reduxjs/toolkit';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 import { batch } from 'react-redux';
@@ -34,15 +37,35 @@ export type DeleteGraphPayload = {
 };
 
 export const deleteWorkflowParameter = createAsyncThunk('deleteWorkflowParameter', async (parameterId: string, { getState, dispatch }) => {
-  removeAllTokensFromNode(getState() as RootState, dispatch, undefined, parameterId);
+  const state = getState() as RootState;
+  const paramName = state.workflowParameters?.definitions?.[parameterId]?.name;
+  if (
+    (state.designerOptions && isWorkflowEditLocked(state.designerOptions)) ||
+    isWorkflowParameterRemovedInCompare(state.compare, parameterId, paramName)
+  ) {
+    return;
+  }
+  if (
+    paramName &&
+    !Object.entries(state.workflowParameters.definitions).some(([id, parameter]) => id !== parameterId && equals(parameter.name, paramName))
+  ) {
+    removeAllTokensFromNode(state, dispatch, undefined, paramName);
+  }
   dispatch(deleteParameter(parameterId));
 });
 export const deleteOperation = createAsyncThunk(
   'deleteOperation',
   async (deletePayload: DeleteOperationPayload, { getState, dispatch }) => {
-    batch(() => {
-      const { nodeId, isTrigger, clearFocus = true } = deletePayload;
+    const initialState = getState() as RootState;
+    const { nodeId, isTrigger, clearFocus = true } = deletePayload;
+    if (
+      (initialState.designerOptions && isWorkflowEditLocked(initialState.designerOptions)) ||
+      isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, nodeId)
+    ) {
+      return;
+    }
 
+    batch(() => {
       if (clearFocus) {
         dispatch(clearFocusNode());
         dispatch(clearPanel());
@@ -66,13 +89,14 @@ const deleteOperationDetails = async (nodeId: string, dispatch: Dispatch, state:
   dispatch(deinitializeOperationInfo({ id: nodeId }));
   dispatch(setValidationError({ nodeId, errors: [] }));
   dispatch(deinitializeStaticResultProperty({ id: nodeId + 0 }));
+  clearPendingFoundryUpdate(nodeId);
 };
 
 export const removeAllTokensFromNode = (
   state: RootState,
   dispatch: Dispatch,
   nodeId?: string,
-  parameterId?: String,
+  parameterName?: string,
   isTrigger?: boolean
 ): void => {
   const variables = nodeId ? state.tokens.variables[nodeId] : [];
@@ -84,8 +108,8 @@ export const removeAllTokensFromNode = (
         parameterId: string;
         propertiesToUpdate: Partial<ParameterInfo>;
       }[] = [];
-      let updatedValue = false;
       for (const param of group.parameters) {
+        let updatedValue = false;
         let paramValue = [...param.value];
         for (const value of param.value) {
           if (isTokenValueSegment(value) && value.token) {
@@ -94,7 +118,7 @@ export const removeAllTokensFromNode = (
                 paramValue = paramValue.filter((v) => v.id !== value.id);
                 updatedValue = true;
               }
-            } else if (parameterId && isParameterToken(value.token) && value.token?.name === parameterId) {
+            } else if (parameterName && isParameterToken(value.token) && equals(value.token.name, parameterName)) {
               paramValue = paramValue.filter((v) => v.id !== value.id);
               updatedValue = true;
             } else if (
@@ -127,14 +151,15 @@ export const removeAllTokensFromNode = (
   }
 };
 
-const deleteCustomCodeInfo = (nodeId: string, dispatch: Dispatch, state: RootState): void => {
+export const deleteCustomCodeInfo = (nodeId: string, dispatch: Dispatch, state: RootState): void => {
   const nodeInputs = getRecordEntry(state.operations.inputParameters, nodeId);
   if (nodeInputs) {
     const parameter = getParameterFromName(nodeInputs, constants.DEFAULT_CUSTOM_CODE_INPUT);
     if (parameter && isCustomCodeParameter(parameter)) {
       const fileName = parameter?.editorViewModel?.customCodeData?.fileName;
-      // if the file name is not present, then it is a new custom code and we just need to remove the file data
-      dispatch(deleteCustomCode({ nodeId, fileName }));
+      if (fileName && !isCustomCodeFileReferencedByAnotherNode(state, nodeId, fileName)) {
+        dispatch(deleteCustomCode({ nodeId, fileName }));
+      }
     }
   }
 };
@@ -146,8 +171,15 @@ const deletePinnedOperation = (nodeId: string, dispatch: Dispatch, state: RootSt
   }
 };
 
-export const deleteGraphNode = createAsyncThunk('deleteGraph', async (deletePayload: DeleteGraphPayload, { dispatch }) => {
-  const { graphNode, clearFocus = true } = deletePayload;
+export const deleteGraphNode = createAsyncThunk('deleteGraph', async (deletePayload: DeleteGraphPayload, { getState, dispatch }) => {
+  const { graphId, graphNode, clearFocus = true } = deletePayload;
+  const initialState = getState() as RootState;
+  if (
+    (initialState.designerOptions && isWorkflowEditLocked(initialState.designerOptions)) ||
+    isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, graphId || graphNode?.id)
+  ) {
+    return;
+  }
 
   if (clearFocus) {
     dispatch(clearFocusNode());
@@ -180,7 +212,8 @@ export const deleteOperations = createAsyncThunk(
   'deleteOperations',
   async (deletePayload: DeleteOperationsPayload, { getState, dispatch }) => {
     const { nodeIds } = deletePayload;
-    if (!nodeIds || nodeIds.length === 0 || isWorkflowEditLocked((getState() as RootState).designerOptions)) {
+    const state = getState() as RootState;
+    if (!nodeIds || nodeIds.length === 0 || (state.designerOptions && isWorkflowEditLocked(state.designerOptions))) {
       return;
     }
 
@@ -189,6 +222,9 @@ export const deleteOperations = createAsyncThunk(
 
     for (const nodeId of nodeIds) {
       const state = getState() as RootState;
+      if (isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, nodeId)) {
+        continue;
+      }
       const workflowNode = getWorkflowNodeFromGraphState(state.workflow, nodeId);
       const isTrigger = getRecordEntry(state.workflow.nodesMetadata, nodeId)?.isTrigger ?? false;
       if (
@@ -205,8 +241,16 @@ export const deleteOperations = createAsyncThunk(
 
 export const deleteMcpServerNode = createAsyncThunk(
   'deleteMcpServer',
-  async (deletePayload: { agentId: string; toolId: string; clearFocus?: boolean }, { dispatch }) => {
+  async (deletePayload: { agentId: string; toolId: string; clearFocus?: boolean }, { getState, dispatch }) => {
     const { agentId, toolId, clearFocus = true } = deletePayload;
+    const initialState = getState() as RootState;
+    if (
+      (initialState.designerOptions && isWorkflowEditLocked(initialState.designerOptions)) ||
+      isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, toolId) ||
+      isNodeOrAncestorRemovedInCompare(initialState.compare, initialState.workflow?.nodesMetadata, agentId)
+    ) {
+      return;
+    }
 
     if (clearFocus) {
       dispatch(clearFocusNode());

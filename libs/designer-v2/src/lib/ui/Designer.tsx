@@ -10,6 +10,8 @@ import {
   useSharedNodeUi,
 } from '../core/state/designerOptions/designerOptionsSelectors';
 import { useOperationPanelSelectedNodeId, useOperationPanelSelectedNodeIds } from '../core/state/panel/panelSelectors';
+import { useIsNodeOrAncestorRemovedInCompare } from '../core/state/compare';
+import { isNodeOrAncestorRemovedInCompare } from '../core/utils/compare';
 import { setNodeSelection } from '../core/state/panel/panelSlice';
 import { setShowDeleteModalNodeId, setShowMultiSelectDeleteModal } from '../core/state/designerView/designerViewSlice';
 import { useAllSelectableNodeIds, useRunInstance } from '../core/state/workflow/workflowSelectors';
@@ -21,6 +23,7 @@ import DeleteModal from './common/DeleteModal/DeleteModal';
 import { MultiSelectDeleteModal } from './common/DeleteModal/MultiSelectDeleteModal';
 import { DesignerDialog } from './DesignerDialog';
 import { PanelRoot } from './panel/panelRoot';
+import { tokens } from '@fluentui/react-components';
 import { css, setLayerHostSelector } from '@fluentui/react';
 import { mergeClasses, PanelLocation, MultiTriggerUnsupportedMessage } from '@microsoft/designer-ui';
 import type { CustomPanelLocation } from '@microsoft/designer-ui';
@@ -44,6 +47,7 @@ import DesignerReactFlow from './DesignerReactFlow';
 import { RunHistoryPanel } from './panel';
 import { useDesignerStyles } from './Designer.styles';
 import { RunDisplay } from './RunDisplay';
+import { CompareDisplay, type CompareDisplayAction } from './CompareDisplay';
 import { KindChangeDialog } from './common/KindChangeDialog/KindChangeDialog';
 import { WorkflowExtractionDialog } from './panel/multiSelectPanel/workflowExtraction';
 import { designerUiTokens } from '@microsoft/designer-ui-v2';
@@ -53,6 +57,7 @@ export interface DesignerProps {
   panelLocation?: PanelLocation;
   customPanelLocations?: CustomPanelLocation[];
   displayRuntimeInfo?: boolean;
+  compareActions?: CompareDisplayAction[];
 }
 
 export const SearchPreloader = () => {
@@ -62,7 +67,7 @@ export const SearchPreloader = () => {
 };
 
 export const Designer = (props: DesignerProps) => {
-  const { backgroundProps, panelLocation = PanelLocation.Right, customPanelLocations } = props;
+  const { backgroundProps, panelLocation = PanelLocation.Right, customPanelLocations, compareActions } = props;
 
   const isVSCode = useIsVSCode();
   const readOnly = useReadOnly();
@@ -131,6 +136,10 @@ export const Designer = (props: DesignerProps) => {
 
   const selectedNodeId = useOperationPanelSelectedNodeId();
   const selectedNodeIds = useOperationPanelSelectedNodeIds();
+  const isSelectedNodeRemovedInCompare = useIsNodeOrAncestorRemovedInCompare(selectedNodeId);
+  const hasDeletableMultiSelection = useSelector((state: RootState) =>
+    selectedNodeIds.some((id) => !isNodeOrAncestorRemovedInCompare(state.compare, state.workflow?.nodesMetadata, id))
+  );
   const allSelectableNodeIds = useAllSelectableNodeIds();
 
   // Delete / Backspace: open the delete confirmation for the current selection (single or multi).
@@ -138,9 +147,12 @@ export const Designer = (props: DesignerProps) => {
     ['delete', 'backspace'],
     (event) => {
       if (selectedNodeIds.length > 1) {
+        if (!hasDeletableMultiSelection) {
+          return;
+        }
         event.preventDefault();
         dispatch(setShowMultiSelectDeleteModal(true));
-      } else if (selectedNodeId) {
+      } else if (selectedNodeId && !isSelectedNodeRemovedInCompare) {
         event.preventDefault();
         dispatch(setShowDeleteModalNodeId(selectedNodeId));
       }
@@ -274,7 +286,7 @@ export const Designer = (props: DesignerProps) => {
                   <Background bgColor={designerUiTokens.canvasBackground} />
                 ) : (
                   <Background
-                    bgColor={isReadOnly ? '#80808010' : undefined}
+                    bgColor={isDarkMode ? (isReadOnly ? '#80808010' : undefined) : tokens.colorNeutralBackground2}
                     color={isReadOnly ? '#00000000' : '#80808080'}
                     size={2}
                     // gap={[19.9, 20.3333]} // I don't know why, but it renders not exact by default
@@ -288,6 +300,7 @@ export const Designer = (props: DesignerProps) => {
                 <DesignerContextualMenu />
                 <EdgeContextualMenu />
                 <RunDisplay />
+                <CompareDisplay actions={compareActions} />
                 <div className={css('msla-designer-tools', panelLocation === PanelLocation.Left && 'left-panel')}>
                   <Controls canvasRef={canvasRef} />
                   <Minimap />

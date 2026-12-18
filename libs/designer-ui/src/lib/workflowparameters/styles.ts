@@ -138,4 +138,38 @@ export const useWorkflowParameterStyles = makeStyles({
     fontSize: tokens.fontSizeBase200,
     marginTop: tokens.spacingVerticalXXS,
   },
+
+  compareUnchanged: {
+    opacity: 0.6,
+  },
+
+  compareBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    marginLeft: 'auto',
+    marginRight: tokens.spacingHorizontalXS,
+    flexShrink: 0,
+  },
+
+  compareBadgeGroup: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    flexShrink: 0,
+  },
+
+  compareFieldHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacingHorizontalS,
+  },
+
+  compareReadOnlyValue: {
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground1,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+  },
 });

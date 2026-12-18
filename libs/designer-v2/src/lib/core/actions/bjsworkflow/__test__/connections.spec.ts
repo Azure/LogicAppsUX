@@ -16,6 +16,7 @@ import {
 import connectionsReducer, { changeConnectionMapping } from '../../../state/connection/connectionSlice';
 import workflowReducer, { setIsWorkflowDirty } from '../../../state/workflow/workflowSlice';
 import type { RootState } from '../../../store';
+import * as parameterHelpers from '../../../utils/parameters/helper';
 import {
   InitOperationManifestService,
   StandardOperationManifestService,
@@ -28,13 +29,6 @@ import {
   ResourceIdentityType,
 } from '@microsoft/logic-apps-shared';
 import type { LogicAppsV2, OperationManifest, Connector } from '@microsoft/logic-apps-shared';
-
-const updateDynamicDataInNodeMock = vi.hoisted(() => vi.fn());
-
-vi.mock('../../../utils/parameters/helper', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../utils/parameters/helper')>()),
-  updateDynamicDataInNode: updateDynamicDataInNodeMock,
-}));
 
 const nodeId = '1';
 const connectionName = 'name123';
@@ -59,7 +53,6 @@ describe('connection workflow mappings', () => {
     }
     vi.clearAllMocks();
     vi.resetAllMocks();
-    vi.resetModules();
     vi.restoreAllMocks();
 
     getReactQueryClient().clear();
@@ -143,17 +136,14 @@ describe('connection update dirty state', () => {
     connectionId,
   };
 
-  beforeEach(() => {
-    updateDynamicDataInNodeMock.mockReset();
-  });
-
   it('marks the mapping dirty before dynamic data loads and again after it settles', async () => {
     const deferredDynamicData = createDeferred<void>();
-    updateDynamicDataInNodeMock.mockReturnValue(deferredDynamicData.promise);
+    const updateDynamicData = vi.spyOn(parameterHelpers, 'updateDynamicDataInNode').mockReturnValue(deferredDynamicData.promise);
     const harness = createConnectionUpdateHarness();
 
     const updatePromise = updateNodeConnectionAndProperties(updatePayload, harness.dispatch, harness.getState);
 
+    expect(updateDynamicData).toHaveBeenCalledOnce();
     const pendingState = harness.getState();
     const referenceKey = pendingState.connections.connectionsMapping[nodeId];
     expect(referenceKey).toBeTruthy();
@@ -173,14 +163,16 @@ describe('connection update dirty state', () => {
 
   it('marks the connection change dirty again when dynamic data loading rejects', async () => {
     const deferredDynamicData = createDeferred<void>();
-    updateDynamicDataInNodeMock.mockReturnValue(deferredDynamicData.promise);
+    const updateDynamicData = vi.spyOn(parameterHelpers, 'updateDynamicDataInNode').mockReturnValue(deferredDynamicData.promise);
     const harness = createConnectionUpdateHarness();
 
     const updatePromise = updateNodeConnectionAndProperties(updatePayload, harness.dispatch, harness.getState);
+    expect(updateDynamicData).toHaveBeenCalledOnce();
+    const rejection = expect(updatePromise).rejects.toThrow('Dynamic data failed.');
     harness.dispatch(setIsWorkflowDirty(false));
     deferredDynamicData.reject(new Error('Dynamic data failed.'));
 
-    await expect(updatePromise).rejects.toThrow('Dynamic data failed.');
+    await rejection;
     expect(harness.getState().workflow.isDirty).toBe(true);
     expect(harness.getState().workflow.changeCount).toBe(2);
     expect(getDirtyActions(harness.actions)).toHaveLength(2);

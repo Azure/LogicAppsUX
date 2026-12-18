@@ -1,5 +1,6 @@
 import { addRunAfter, removeRunAfter } from '../../state/workflow/workflowSlice';
 import type { RootState } from '../../store';
+import { isNodeRemovedInCompare } from '../../utils/compare';
 import { updateAllUpstreamNodes } from './initialize';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
@@ -12,6 +13,10 @@ export const addOperationRunAfter = createAsyncThunk(
   'addOperationRunAfter',
   async (edgePayload: EdgeRunAfterPayload, { dispatch, getState }) => {
     const { parentOperationId, childOperationId } = edgePayload;
+    const state = getState() as RootState;
+    if (isNodeRemovedInCompare(state.compare, parentOperationId) || isNodeRemovedInCompare(state.compare, childOperationId)) {
+      return;
+    }
     dispatch(
       addRunAfter({
         parentOperationId,

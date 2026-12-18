@@ -11,34 +11,48 @@ import { useState, forwardRef, useImperativeHandle } from 'react';
 interface CodeViewProps {
   workflowKind?: string;
   isConsumption?: boolean;
+  initialWorkflow?: {
+    definition: any;
+    kind?: string;
+    connectionReferences?: any;
+    parameters?: any;
+  };
 }
 
 // eslint-disable-next-line react/display-name
-const CodeViewEditor = forwardRef(({ workflowKind, isConsumption }: CodeViewProps, ref) => {
+const CodeViewEditor = forwardRef(({ workflowKind, isConsumption, initialWorkflow }: CodeViewProps, ref) => {
   const dispatch = useDispatch<AppDispatch>();
   const isWorkflowIsDirty = useIsWorkflowDirty();
   const [code, setCode] = useState<string | undefined>();
   const [changesMade, setChangesMade] = useState(false);
 
   useMount(async () => {
-    const serializedWorkflowDefinition = await serializeBJSWorkflow(DesignerStore.getState(), {
-      skipValidation: true,
-      ignoreNonCriticalErrors: true,
-    }).then(async (serializedWorkflow) => {
-      if (isConsumption) {
-        const { definition, connectionReferences, parameters } = serializedWorkflow;
-        const workflowToSave = {
-          definition,
-          parameters,
-          connectionReferences,
-        };
+    const serializedWorkflowDefinition = initialWorkflow?.definition
+      ? isConsumption
+        ? await convertDesignerWorkflowToConsumptionWorkflow({
+            definition: initialWorkflow.definition,
+            parameters: initialWorkflow.parameters,
+            connectionReferences: initialWorkflow.connectionReferences,
+          })
+        : { definition: initialWorkflow.definition, kind: initialWorkflow.kind ?? workflowKind }
+      : await serializeBJSWorkflow(DesignerStore.getState(), {
+          skipValidation: true,
+          ignoreNonCriticalErrors: true,
+        }).then(async (serializedWorkflow) => {
+          if (isConsumption) {
+            const { definition, connectionReferences, parameters } = serializedWorkflow;
+            const workflowToSave = {
+              definition,
+              parameters,
+              connectionReferences,
+            };
 
-        const workflow = await convertDesignerWorkflowToConsumptionWorkflow(workflowToSave);
-        return workflow;
-      }
+            const workflow = await convertDesignerWorkflowToConsumptionWorkflow(workflowToSave);
+            return workflow;
+          }
 
-      return { definition: serializedWorkflow.definition, kind: workflowKind };
-    });
+          return { definition: serializedWorkflow.definition, kind: workflowKind };
+        });
 
     setCode(JSON.stringify(serializedWorkflowDefinition, null, 2));
   });

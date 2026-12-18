@@ -260,7 +260,7 @@ const getTrigger = async (rootState: RootState, options?: SerializeOptions): Pro
     : {};
 };
 
-const getWorkflowParameters = (
+export const getWorkflowParameters = (
   workflowParameters: Record<string, WorkflowParameterDefinition>
 ): Record<string, WorkflowParameter> | undefined => {
   return Object.keys(workflowParameters).reduce((result: Record<string, WorkflowParameter>, parameterId: string) => {

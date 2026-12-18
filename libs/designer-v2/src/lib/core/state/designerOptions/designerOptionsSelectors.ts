@@ -6,12 +6,22 @@ import { useEffect, useState } from 'react';
 import { equals } from '@microsoft/logic-apps-shared';
 import { getSupportedChannels } from '../../utils/agent';
 import constants from '../../../common/constants';
+import { isWorkflowEditLocked } from './workflowEditLock';
 
 export const useReadOnly = () => {
+  return useSelector((state: RootState) =>
+    state.compare?.isCompareView
+      ? isWorkflowEditLocked(state.designerOptions) || Boolean(state.undoRedo?.activeHistoryTransactions)
+      : Boolean(state.designerOptions.readOnly)
+  );
+};
+
+export const useHostReadOnly = () => {
   return useSelector((state: RootState) => state.designerOptions.readOnly);
 };
 
-export const useSharedNodeUi = () => useSelector((state: RootState) => state.designerOptions.useSharedNodeUi ?? false);
+export const useSharedNodeUi = () =>
+  useSelector((state: RootState) => (state.compare?.isCompareView ? false : (state.designerOptions.useSharedNodeUi ?? false)));
 
 export const useMonitoringView = () => {
   return useSelector((state: RootState) => state.designerOptions.isMonitoringView);

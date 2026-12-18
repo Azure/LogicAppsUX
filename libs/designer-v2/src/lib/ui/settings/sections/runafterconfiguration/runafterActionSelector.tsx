@@ -26,7 +26,7 @@ const getSuccessorNodes = (state: RootState, nodeId: string) => {
     }
     processedNodes.push(node);
     const newNodes = Object.entries(wfs.operations)
-      // eslint-disable-next-line no-loop-func
+
       .filter(([, op]: [string, LogicAppsV2.ActionDefinition]) => !!getRecordEntry(op.runAfter, node))
       .map(([key]) => key);
     successors = [...successors, ...newNodes];

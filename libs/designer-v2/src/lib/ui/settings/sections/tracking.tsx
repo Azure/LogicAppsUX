@@ -17,6 +17,8 @@ export const Tracking = ({
   nodeId,
   readOnly,
   expanded,
+  showHeading,
+  showSeparator,
   correlation,
   trackedProperties,
   validationErrors,
@@ -70,6 +72,8 @@ export const Tracking = ({
     title: trackingTitle,
     sectionName: SettingSectionName.TRACKING,
     expanded,
+    showHeading,
+    showSeparator,
     isReadOnly: readOnly,
     onHeaderClick,
     settings: [

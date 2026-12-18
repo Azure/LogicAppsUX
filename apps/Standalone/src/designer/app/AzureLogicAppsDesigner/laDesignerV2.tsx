@@ -2,14 +2,7 @@ import { environment } from '../../../environments/environment';
 import type { AppDispatch, RootState } from '../../state/store';
 import { changeRunId, setIsChatBotEnabled, setMonitoringView, setReadOnly, setRunHistoryEnabled } from '../../state/workflowLoadingSlice';
 import { DesignerCommandBar } from './DesignerCommandBarV2';
-import type {
-  ConnectionAndAppSetting,
-  ConnectionReferenceModel,
-  ConnectionsData,
-  NotesData,
-  ParametersData,
-  WorkflowJson,
-} from './Models/Workflow';
+import type { ConnectionAndAppSetting, ConnectionsData, NotesData, ParametersData, WorkflowJson } from './Models/Workflow';
 import { Artifact, VfsArtifact } from './Models/Workflow';
 import type { WorkflowApp } from './Models/WorkflowApp';
 import { ArtifactService } from './Services/Artifact';
@@ -74,8 +67,12 @@ import {
   DesignerProvider,
   BJSWorkflowProvider,
   Designer,
+  getCustomCodeFilesWithData,
   getReactQueryClient,
+  isConnectionReferenceRemovedInCompare,
   serializeBJSWorkflow,
+  getActiveGraphLoadGeneration,
+  isActiveGraphMetadataReady,
   store as DesignerStore,
   Constants,
   getSKUDefaultHostOptions,
@@ -102,6 +99,9 @@ import { CustomEditorService } from './Services/customEditorService';
 import { FloatingRunButton } from '../../../../../../libs/designer-v2/src/lib/ui/FloatingRunButton';
 import { useAzureStandardManagement, type AzureStandardManagementHostConfiguration } from './Services/StandardManagement';
 import { useStandaloneManagementClient } from '../DesignerShell/standaloneManagementContext';
+import { buildCodeViewPublishWorkflow, hasDraftStateChanged, serializeFreshDraftWorkflow } from './Utilities/compareTransition';
+
+export { buildCodeViewPublishWorkflow, hasDraftStateChanged, serializeFreshDraftWorkflow };
 
 const apiVersion = '2020-06-01';
 const httpClient = new HttpClient();
@@ -174,6 +174,7 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   const [workflow, setWorkflow] = useState<WorkflowJson>(); // Current workflow on the designer
   const [isDesignerView, setIsDesignerView] = useState(true);
   const [isCodeView, setIsCodeView] = useState(false);
+  const [isCompareView, setIsCompareView] = useState(false);
   const [isDraftMode, setIsDraftMode] = useState(true);
   const useSavedDraft = isDraftMode && !!customCodeData?.[Artifact.DraftFile] && !isProductionNewerThanDraft;
 
@@ -216,19 +217,40 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [useSavedDraft, draftNotes, prodNotes]);
   const [currentNotes, setCurrentNotes] = useState<NotesData>(initialNotes);
   const [currentParameters, setCurrentParameters] = useState<ParametersData>(parameters ?? {});
+  const [connectionReferencesOverride, setConnectionReferencesOverride] = useState<
+    | {
+        baseline: NonNullable<Workflow['connectionReferences']>;
+        draft: NonNullable<Workflow['connectionReferences']>;
+      }
+    | undefined
+  >();
+  const [codeViewInitialWorkflow, setCodeViewInitialWorkflow] = useState<
+    { definition: any; kind?: string; connectionReferences?: any; parameters?: any } | undefined
+  >();
+  const isCompareViewRef = useRef(isCompareView);
+  isCompareViewRef.current = isCompareView;
+  const [viewModeEpoch, setViewModeEpoch] = useState(0);
+  const viewModeEpochRef = useRef(0);
+  const bumpViewModeEpoch = useCallback(() => {
+    viewModeEpochRef.current += 1;
+    setViewModeEpoch(viewModeEpochRef.current);
+  }, []);
 
   useEffect(() => {
-    if (customCodeLoading || artifactsLoading) {
+    if (isCompareViewRef.current || customCodeLoading || artifactsLoading) {
       return;
     }
     setCurrentNotes(initialNotes);
   }, [initialNotes, customCodeLoading, artifactsLoading]);
   useEffect(() => {
-    if (customCodeLoading || artifactsLoading) {
+    if (isCompareViewRef.current || customCodeLoading || artifactsLoading) {
       return;
     }
     setCurrentParameters(parameters ?? {});
   }, [parameters, customCodeLoading, artifactsLoading]);
+  useEffect(() => {
+    setConnectionReferencesOverride(undefined);
+  }, [workflowId]);
   const queryClient = getReactQueryClient();
   const [connectionsData, setConnectionsData] = useState<ConnectionsData>({});
   const previousServerConnectionsRef = useRef<ConnectionsData>();
@@ -248,6 +270,20 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     });
   }, [originalConnectionsData, currentParameters, settingsData?.properties, customCodeLoading, artifactsLoading, settingsLoading]);
   const connectionReferences = WorkflowUtility.convertConnectionsDataToReferences(connectionsData);
+  const effectiveConnectionReferences = (() => {
+    if (!connectionReferencesOverride) {
+      return connectionReferences;
+    }
+    const merged: NonNullable<Workflow['connectionReferences']> = { ...connectionReferences };
+    const { baseline, draft } = connectionReferencesOverride;
+    for (const key of Object.keys(draft)) {
+      const inBaseline = Object.prototype.hasOwnProperty.call(baseline, key);
+      if (!inBaseline || !isEqual(draft[key], baseline[key])) {
+        merged[key] = draft[key];
+      }
+    }
+    return merged;
+  })();
   const { data: runInstanceData } = useRun(runId);
 
   const addConnectionDataInternal = async (connectionAndSetting: ConnectionAndAppSetting): Promise<void> => {
@@ -270,9 +306,20 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     [siteResourceId, getReconciledDraftConnections, settingsData?.properties]
   );
 
-  const switchWorkflowMode = useCallback((draftMode: boolean) => {
-    setIsDraftMode(draftMode);
-  }, []);
+  const switchWorkflowMode = useCallback(
+    (draftMode: boolean) => {
+      bumpViewModeEpoch();
+      setCodeViewInitialWorkflow(undefined);
+      setConnectionReferencesOverride(undefined);
+      setIsDraftMode(draftMode);
+      if (!draftMode) {
+        isCompareViewRef.current = false;
+        setIsCompareView(false);
+        setIsDesignerView(true);
+      }
+    },
+    [bumpViewModeEpoch]
+  );
 
   const getConnectionConfiguration = async (connectionId: string, _manifest?: any, useMcpConnections?: boolean): Promise<any> => {
     if (!connectionId) {
@@ -369,11 +416,14 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [workflowId, saveDraftWorkflow, draftConnectionsData, prodConnectionsData, draftParameters, prodParameters]);
 
   const discardAllChanges = useCallback(async () => {
+    bumpViewModeEpoch();
+    setCodeViewInitialWorkflow(undefined);
+    setConnectionReferencesOverride(undefined);
     if (isDraftMode) {
       await resetDraftWorkflow();
     }
     setDesignerID(guid());
-  }, [isDraftMode, resetDraftWorkflow]);
+  }, [bumpViewModeEpoch, isDraftMode, resetDraftWorkflow]);
 
   const onRunSelected = useCallback(
     (runId: string) => {
@@ -383,6 +433,25 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   );
 
   // RUN HISTORY
+
+  type DraftCustomCode = ReturnType<typeof DesignerStore.getState>['customCode'];
+  const compareDraftSnapshotRef = useRef<{
+    workflow: WorkflowJson;
+    customCode: DraftCustomCode;
+    parameters?: ParametersData;
+    notes?: NotesData;
+    connectionReferencesOverride?: {
+      baseline: NonNullable<Workflow['connectionReferences']>;
+      draft: NonNullable<Workflow['connectionReferences']>;
+    };
+  } | null>(null);
+  const skipNextServerWorkflowSyncRef = useRef(false);
+  const restoredCustomCodeRef = useRef<{ definition: Workflow['definition']; customCode: DraftCustomCode } | undefined>(undefined);
+  const takeRestoredCustomCode = useCallback((definition: Workflow['definition']) => {
+    const snapshot = restoredCustomCodeRef.current;
+    restoredCustomCodeRef.current = undefined;
+    return snapshot && snapshot.definition === definition ? snapshot.customCode : undefined;
+  }, []);
 
   const toggleMonitoringView = useCallback(() => {
     dispatch(setMonitoringView(!isMonitoringView));
@@ -395,11 +464,13 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const showMonitoringView = useCallback(() => {
     if (!isMonitoringView) {
+      bumpViewModeEpoch();
+      setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(false);
       setIsCodeView(false);
       toggleMonitoringView();
     }
-  }, [isMonitoringView, toggleMonitoringView]);
+  }, [bumpViewModeEpoch, isMonitoringView, toggleMonitoringView]);
 
   const hideMonitoringView = useCallback(async () => {
     if (isMonitoringView) {
@@ -409,6 +480,24 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       // selected run's definition. Editing in that window reintroduces the data-loss scenario.
       // Setting the workflow first guarantees the first render outside monitoring view already
       // has the correct draft/published definition.
+      const savedCompareDraft = compareDraftSnapshotRef.current;
+      if (savedCompareDraft) {
+        compareDraftSnapshotRef.current = null;
+        restoredCustomCodeRef.current = { definition: savedCompareDraft.workflow.definition, customCode: savedCompareDraft.customCode };
+        skipNextServerWorkflowSyncRef.current = true;
+        flushSync(() => {
+          setWorkflow(savedCompareDraft.workflow);
+          if (savedCompareDraft.parameters) {
+            setCurrentParameters(savedCompareDraft.parameters);
+          }
+          if (savedCompareDraft.notes) {
+            setCurrentNotes(savedCompareDraft.notes);
+          }
+          setConnectionReferencesOverride(savedCompareDraft.connectionReferencesOverride);
+        });
+        toggleMonitoringView();
+        return true;
+      }
       try {
         const [freshCustomCodeFiles, freshArtifacts] = await Promise.all([
           customCodeRefetch({ throwOnError: true }),
@@ -491,15 +580,16 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     return { ...(settingsData?.properties ?? {}) };
   }, [settingsData?.properties]);
 
-  const originalParametersData: ParametersData = clone(currentParameters ?? {});
-  const originalNotesData: NotesData = clone(currentNotes ?? {});
+  const originalParametersData: ParametersData = useMemo(() => clone(parameters ?? {}), [parameters]);
+  const originalNotesData: NotesData = useMemo(() => clone(initialNotes ?? {}), [initialNotes]);
 
   const saveWorkflowFromDesigner = useCallback(
     async (
       workflowFromDesigner: Workflow,
       customCode: CustomCodeFileNameMapping | undefined,
       clearDirtyState: () => void,
-      isDraftSave?: boolean
+      isDraftSave?: boolean,
+      beforePublish?: () => Promise<boolean>
     ): Promise<any> => {
       const { definition, connectionReferences, parameters, notes, kind } = workflowFromDesigner;
       const workflowToSave = {
@@ -596,11 +686,54 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         }
       }
 
-      const replaceStaleDraftArtifacts = isDraftSave && isProductionNewerThanDraft;
+      const isPublishing = !isDraftSave;
+      const baselineConnectionsData = isPublishing ? prodConnectionsData : originalConnectionsData;
+      const baselineParametersData = isPublishing ? prodParameters : originalParametersData;
+      const baselineNotesData = isPublishing ? prodNotes : originalNotesData;
+      const effectiveParameters = parameters ?? currentParameters;
+      const resolvedBaselineConnections = resolveConnectionsReferences(
+        JSON.stringify(clone(baselineConnectionsData ?? {})),
+        baselineParametersData,
+        settingsData?.properties ?? {}
+      );
+      const resolvedBaselineWithCurrentParameters = resolveConnectionsReferences(
+        JSON.stringify(clone(baselineConnectionsData ?? {})),
+        effectiveParameters,
+        settingsData?.properties ?? {}
+      );
+      const rawDraftConnectionsForPublish = isPublishing && useSavedDraft ? draftConnectionsData : undefined;
+      const resolvedDraftWithLoadedParameters = rawDraftConnectionsForPublish
+        ? resolveConnectionsReferences(
+            JSON.stringify(clone(rawDraftConnectionsForPublish)),
+            originalParametersData,
+            settingsData?.properties ?? {}
+          )
+        : undefined;
+      const resolvedDraftConnectionsForPublish = rawDraftConnectionsForPublish
+        ? resolveConnectionsReferences(
+            JSON.stringify(clone(rawDraftConnectionsForPublish)),
+            effectiveParameters,
+            settingsData?.properties ?? {}
+          )
+        : undefined;
+
+      const replaceStaleDraftArtifacts = Boolean(isDraftSave && isProductionNewerThanDraft);
       const connectionsToUpdate = replaceStaleDraftArtifacts
         ? getReconciledDraftConnections()
-        : getConnectionsToUpdate(originalConnectionsData, connectionsData ?? {});
+        : getConnectionsToUpdate(
+            baselineConnectionsData,
+            connectionsData ?? {},
+            resolvedBaselineConnections,
+            rawDraftConnectionsForPublish,
+            resolvedDraftConnectionsForPublish,
+            resolvedBaselineWithCurrentParameters,
+            resolvedDraftWithLoadedParameters
+          );
       const customCodeToUpdate = await getCustomCodeToUpdate(originalCustomCodeData, customCode ?? {}, appId);
+      const parametersForSave =
+        isPublishing && parameters !== undefined
+          ? preserveConnectionParameters(connectionsToUpdate ?? baselineConnectionsData, prodParameters, parameters as ParametersData)
+          : (parameters as ParametersData | undefined);
       const parametersToUpdate = replaceStaleDraftArtifacts
         ? {
             ...Object.fromEntries(
@@ -608,17 +741,17 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
             ),
             ...((parameters ?? currentParameters) as ParametersData),
           }
-        : isEqual(originalParametersData, parameters)
+        : isEqual(baselineParametersData, parametersForSave)
           ? undefined
-          : (parameters as ParametersData);
+          : parametersForSave;
       const settingsToUpdate = isEqual(settingsData?.properties, originalSettings) ? undefined : settingsData?.properties;
       const notesToUpdate = replaceStaleDraftArtifacts
         ? (notes ?? currentNotes)
-        : isEqual(originalNotesData, notes)
+        : isEqual(baselineNotesData, notes)
           ? undefined
           : (notes as NotesData);
 
-      await saveWorkflowStandard(
+      const saved = await saveWorkflowStandard(
         siteResourceId,
         [{ name: workflowName, workflow: workflowToSave }],
         connectionsToUpdate,
@@ -629,16 +762,21 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         notesToUpdate,
         /*mcpServer*/ undefined,
         clearDirtyState,
-        { standardManagement },
+        { standardManagement, throwError: true, beforePublish },
         isDraftSave
       );
+      if (!beforePublish || saved) {
+        setConnectionReferencesOverride(undefined);
+      }
 
       return workflowToSave;
     },
     [
       appId,
       isProductionNewerThanDraft,
+      useSavedDraft,
       getReconciledDraftConnections,
+      draftConnectionsData,
       draftParameters,
       connectionsData,
       currentNotes,
@@ -647,6 +785,8 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       originalCustomCodeData,
       originalNotesData,
       originalParametersData,
+      prodConnectionsData,
+      prodNotes,
       prodParameters,
       originalSettings,
       settingsData?.properties,
@@ -657,23 +797,52 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     ]
   );
 
-  const saveWorkflowFromCode = async (clearDirtyState: () => void) => {
+  const saveWorkflowFromCode = async (clearDirtyState: () => void, beforePublish: () => Promise<boolean>) => {
     try {
-      const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
-      // code view editor cannot add/remove connections, parameters, settings, or customcode
-      saveWorkflowStandard(
-        siteResourceId,
-        [{ name: workflowName, workflow: codeToConvert }],
-        /*connections*/ undefined,
-        /*parameters*/ undefined,
-        /*settings*/ undefined,
-        /*hostConfig*/ undefined,
-        /*customcode*/ undefined,
-        /*notes*/ undefined,
-        /*mcpServer*/ undefined,
-        clearDirtyState,
-        { standardManagement }
-      );
+      const code = codeEditorRef.current?.getValue();
+      const codeToConvert = JSON.parse(code ?? '');
+      const startEpoch = viewModeEpochRef.current;
+      const designerState = DesignerStore.getState();
+      const loadGeneration = getActiveGraphLoadGeneration();
+      const isSnapshotCurrent = () => {
+        const latestState = DesignerStore.getState();
+        return (
+          viewModeEpochRef.current === startEpoch &&
+          codeEditorRef.current?.getValue() === code &&
+          getActiveGraphLoadGeneration() === loadGeneration &&
+          isActiveGraphMetadataReady(latestState) &&
+          !hasDraftStateChanged(designerState, latestState)
+        );
+      };
+      const assertSnapshotIsCurrent = () => {
+        if (!isSnapshotCurrent()) {
+          throw new Error('The Draft was not ready or changed while preparing to publish. Try again.');
+        }
+      };
+      const liveDraft = await serializeLiveDraft();
+      if (!liveDraft) {
+        throw new Error('The Draft was not ready or changed while preparing to publish. Try again.');
+      }
+      assertSnapshotIsCurrent();
+
+      const customCodeFilesWithData = getCustomCodeFilesWithData(designerState.customCode);
+      const workflowBundle = buildCodeViewPublishWorkflow(codeToConvert, {
+        fallbackKind: liveDraft.kind ?? workflow?.kind,
+        connectionReferences: {
+          ...designerState.connections?.connectionReferences,
+          ...liveDraft.connectionReferences,
+        },
+        parameters: liveDraft.parameters,
+        notes: liveDraft.notes,
+      });
+      await saveWorkflowFromDesigner(workflowBundle, customCodeFilesWithData, clearDirtyState, false, async () => {
+        assertSnapshotIsCurrent();
+        if (!(await beforePublish())) {
+          return false;
+        }
+        assertSnapshotIsCurrent();
+        return true;
+      });
     } catch (error: any) {
       if (error.status !== 404) {
         alert(`Error converting code to workflow ${error}`);
@@ -681,14 +850,55 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
     }
   };
 
+  const getCleanHostDraftSnapshot = (): Workflow => ({
+    definition: workflow?.definition as any,
+    kind: workflow?.kind,
+    connectionReferences: effectiveConnectionReferences,
+    parameters: currentParameters as any,
+    notes: currentNotes,
+  });
+
   const getUpdatedWorkflow = async (): Promise<Workflow> => {
+    if (isCompareViewRef.current) {
+      return getCleanHostDraftSnapshot();
+    }
+    const startEpoch = viewModeEpochRef.current;
     const designerState = DesignerStore.getState();
     const serializedWorkflow = await serializeBJSWorkflow(designerState, {
       skipValidation: true,
       ignoreNonCriticalErrors: true,
     });
+    if (isCompareViewRef.current || viewModeEpochRef.current !== startEpoch) {
+      return getCleanHostDraftSnapshot();
+    }
     return serializedWorkflow;
   };
+
+  const handleWorkflowProposed = useCallback(
+    (newWorkflow: Workflow, changes?: { nodeIds: string[] }[]) => {
+      if (isCompareViewRef.current || viewModeEpoch !== viewModeEpochRef.current) {
+        return;
+      }
+      setCurrentNotes(newWorkflow.notes ?? {});
+      if (newWorkflow.parameters) {
+        setCurrentParameters(newWorkflow.parameters as unknown as ParametersData);
+      }
+      setWorkflow((prevWorkflow) => ({
+        definition: newWorkflow.definition,
+        kind: newWorkflow.kind ?? 'stateful',
+        metadata: (newWorkflow as any)?.metadata ?? prevWorkflow?.metadata,
+      }));
+      DesignerStore.dispatch(setIsWorkflowDirty(true));
+      if (changes) {
+        const nodeIds = changes.flatMap((change) => change.nodeIds);
+        DesignerStore.dispatch(setCopilotModifiedNodeIds(nodeIds));
+        setTimeout(() => DesignerStore.dispatch(clearCopilotModifiedNodeIds()), 3000);
+      } else {
+        DesignerStore.dispatch(clearCopilotModifiedNodeIds());
+      }
+    },
+    [viewModeEpoch]
+  );
 
   // This is a callback used in Azure Portal, but not supported in standalone
   const openPanel = (s: string) => {
@@ -697,6 +907,81 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
 
   const getAuthToken = async () => {
     return environment?.armToken ? `Bearer ${environment.armToken}` : '';
+  };
+
+  const isDraftSerializingRef = useRef(false);
+
+  const serializeLiveDraft = () =>
+    serializeFreshDraftWorkflow({
+      getState: () => DesignerStore.getState(),
+      isReady: isActiveGraphMetadataReady,
+      getLoadGeneration: getActiveGraphLoadGeneration,
+      serialize: (state) =>
+        serializeBJSWorkflow(state, {
+          skipValidation: true,
+          ignoreNonCriticalErrors: true,
+        }),
+      inFlightRef: isDraftSerializingRef,
+    });
+
+  const syncDraftFromCompare = async (preserveSnapshotForMonitoring = false): Promise<Workflow | null> => {
+    const startEpoch = viewModeEpochRef.current;
+    try {
+      const updatedDraft = await serializeLiveDraft();
+      if (!updatedDraft || viewModeEpochRef.current !== startEpoch) {
+        return null;
+      }
+      const nextWorkflow: WorkflowJson = {
+        ...workflow,
+        definition: updatedDraft.definition,
+        kind: updatedDraft.kind ?? workflow?.kind ?? 'Stateful',
+      };
+      const nextParameters = updatedDraft.parameters as unknown as ParametersData | undefined;
+      const nextNotes = updatedDraft.notes as unknown as NotesData | undefined;
+      const designerState = DesignerStore.getState();
+      const reduxConnectionReferences = designerState.connections?.connectionReferences;
+      const liveReduxConnectionReferences = reduxConnectionReferences
+        ? Object.fromEntries(
+            Object.entries(reduxConnectionReferences).filter(
+              ([referenceKey]) => !isConnectionReferenceRemovedInCompare(designerState.compare, referenceKey)
+            )
+          )
+        : undefined;
+      const nextConnectionReferencesOverride =
+        updatedDraft.connectionReferences || (liveReduxConnectionReferences && Object.keys(liveReduxConnectionReferences).length > 0)
+          ? {
+              baseline: connectionReferencesOverride?.baseline ?? clone(connectionReferences),
+              draft: clone({
+                ...liveReduxConnectionReferences,
+                ...updatedDraft.connectionReferences,
+              }),
+            }
+          : connectionReferencesOverride;
+      if (preserveSnapshotForMonitoring) {
+        compareDraftSnapshotRef.current = {
+          workflow: nextWorkflow,
+          customCode: designerState.customCode,
+          parameters: nextParameters ?? currentParameters,
+          notes: nextNotes ?? currentNotes,
+          connectionReferencesOverride: nextConnectionReferencesOverride,
+        };
+      }
+      setWorkflow(nextWorkflow);
+      if (nextParameters) {
+        setCurrentParameters(nextParameters);
+      }
+      if (nextNotes) {
+        setCurrentNotes(nextNotes);
+      }
+      if (nextConnectionReferencesOverride !== connectionReferencesOverride) {
+        setConnectionReferencesOverride(nextConnectionReferencesOverride);
+      }
+      return updatedDraft;
+    } catch (error) {
+      console.error('Error serializing draft before exiting compare:', error);
+      alert(`Unable to serialize draft changes from compare view: ${error}`);
+      return null;
+    }
   };
 
   const showCodeView = async () => {
@@ -708,13 +993,45 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (!(await hideMonitoringView())) {
         return;
       }
+      bumpViewModeEpoch();
+      setCodeViewInitialWorkflow(undefined);
       setIsCodeView(true);
     }
 
+    if (isCompareView) {
+      const updatedDraft = await syncDraftFromCompare();
+      if (!updatedDraft) {
+        return;
+      }
+      bumpViewModeEpoch();
+      isCompareViewRef.current = false;
+      setCodeViewInitialWorkflow({
+        definition: updatedDraft.definition,
+        kind: updatedDraft.kind ?? workflow?.kind,
+        connectionReferences: updatedDraft.connectionReferences,
+        parameters: updatedDraft.parameters,
+      });
+      setIsDesignerView(false);
+      setIsCompareView(false);
+      setIsCodeView(true);
+      return;
+    }
+
     if (isDesignerView) {
+      bumpViewModeEpoch();
+      setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(false);
       setIsCodeView(true);
     }
+  };
+
+  const applyCodeViewWorkflow = ({ definition, kind }: WorkflowJson) => {
+    restoredCustomCodeRef.current = { definition, customCode: DesignerStore.getState().customCode };
+    setWorkflow((prevState) => ({
+      ...prevState,
+      definition,
+      kind: kind ?? prevState?.kind,
+    }));
   };
 
   const showDesignerView = async () => {
@@ -726,20 +1043,37 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
       if (!(await hideMonitoringView())) {
         return;
       }
+      bumpViewModeEpoch();
+      setCodeViewInitialWorkflow(undefined);
       setIsDesignerView(true);
+    }
+
+    if (isCompareView) {
+      if (!(await syncDraftFromCompare())) {
+        return;
+      }
+      bumpViewModeEpoch();
+      isCompareViewRef.current = false;
+      setCodeViewInitialWorkflow(undefined);
+      setIsCompareView(false);
+      setIsDesignerView(true);
+      return;
     }
 
     if (isCodeView) {
       try {
-        const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
+        const startEpoch = viewModeEpochRef.current;
+        const rawCode = codeEditorRef.current?.getValue() ?? '';
+        const codeToConvert = JSON.parse(rawCode);
         if (codeEditorRef.current?.hasChanges() && !isEqual(codeToConvert, { definition: workflow?.definition, kind: workflow?.kind })) {
           await validateWorkflowStandard(siteResourceId, workflowName, codeToConvert, undefined, undefined, undefined, standardManagement);
+          if (viewModeEpochRef.current !== startEpoch || (codeEditorRef.current?.getValue() ?? '') !== rawCode) {
+            return;
+          }
         }
-        setWorkflow((prevState) => ({
-          ...prevState,
-          definition: codeToConvert.definition,
-          kind: codeToConvert.kind,
-        }));
+        bumpViewModeEpoch();
+        setCodeViewInitialWorkflow(undefined);
+        applyCodeViewWorkflow(codeToConvert);
         setIsDesignerView(true);
         setIsCodeView(false);
       } catch (error: any) {
@@ -748,6 +1082,101 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
         }
       }
     }
+  };
+
+  const showCompareView = async () => {
+    if (isCompareView || !isDraftMode || !prodWorkflow) {
+      return;
+    }
+
+    const startEpoch = viewModeEpochRef.current;
+
+    if (isMonitoringView) {
+      if (!(await hideMonitoringView()) || viewModeEpochRef.current !== startEpoch) {
+        return;
+      }
+    }
+
+    if (isDesignerView) {
+      try {
+        const updatedDraft = await serializeLiveDraft();
+        if (!updatedDraft || viewModeEpochRef.current !== startEpoch) {
+          return;
+        }
+        setWorkflow((prevState) => ({
+          ...prevState,
+          definition: updatedDraft.definition,
+          kind: updatedDraft.kind ?? prevState?.kind ?? 'Stateful',
+        }));
+        if (updatedDraft.parameters) {
+          setCurrentParameters(updatedDraft.parameters as unknown as ParametersData);
+        }
+        if (updatedDraft.notes) {
+          setCurrentNotes(updatedDraft.notes);
+        }
+        const reduxConnectionReferences = DesignerStore.getState().connections?.connectionReferences;
+        if (updatedDraft.connectionReferences || (reduxConnectionReferences && Object.keys(reduxConnectionReferences).length > 0)) {
+          setConnectionReferencesOverride({
+            baseline: clone(connectionReferences),
+            draft: clone({
+              ...reduxConnectionReferences,
+              ...updatedDraft.connectionReferences,
+            }),
+          });
+        }
+      } catch (error) {
+        console.error('Error serializing draft before compare:', error);
+        return;
+      }
+    }
+
+    if (isCodeView) {
+      try {
+        const rawCode = codeEditorRef.current?.getValue() ?? '';
+        const codeToConvert = JSON.parse(rawCode);
+        if (
+          !codeToConvert ||
+          typeof codeToConvert !== 'object' ||
+          !codeToConvert.definition ||
+          typeof codeToConvert.definition !== 'object' ||
+          Array.isArray(codeToConvert.definition)
+        ) {
+          alert('Error converting code to workflow: workflow JSON must contain a valid "definition" object.');
+          return;
+        }
+        if (codeEditorRef.current?.hasChanges() && !isEqual(codeToConvert, { definition: workflow?.definition, kind: workflow?.kind })) {
+          try {
+            await validateWorkflowStandard(
+              siteResourceId,
+              workflowName,
+              codeToConvert,
+              undefined,
+              undefined,
+              undefined,
+              standardManagement
+            );
+          } catch (validationError: any) {
+            if (validationError?.status !== 404) {
+              throw validationError;
+            }
+          }
+          if (viewModeEpochRef.current !== startEpoch || (codeEditorRef.current?.getValue() ?? '') !== rawCode) {
+            return;
+          }
+        }
+        applyCodeViewWorkflow(codeToConvert);
+      } catch (error: any) {
+        alert(`Error converting code to workflow ${error}`);
+        return;
+      }
+    }
+
+    bumpViewModeEpoch();
+    isCompareViewRef.current = true;
+    setCodeViewInitialWorkflow(undefined);
+    setIsDesignerView(false);
+    setIsCodeView(false);
+    setIsCompareView(true);
   };
 
   // Our iframe root element is given a strange padding (not in this repo), this removes it
@@ -774,7 +1203,11 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
   }, [isMonitoringView, runInstanceData, prodWorkflow]);
 
   useEffect(() => {
-    if (isMonitoringView || customCodeLoading || artifactsLoading || !prodWorkflow) {
+    if (isMonitoringView || isCompareViewRef.current || customCodeLoading || artifactsLoading || !prodWorkflow) {
+      return;
+    }
+    if (skipNextServerWorkflowSyncRef.current) {
+      skipNextServerWorkflowSyncRef.current = false;
       return;
     }
 
@@ -849,14 +1282,27 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
           <BJSWorkflowProvider
             workflow={{
               definition: workflow?.definition,
-              connectionReferences,
+              connectionReferences: effectiveConnectionReferences,
               parameters: currentParameters,
               notes: currentNotes,
               kind: workflow?.kind,
             }}
+            compareWorkflow={
+              isCompareView && prodWorkflow?.definition
+                ? {
+                    definition: prodWorkflow.definition,
+                    connectionReferences: WorkflowUtility.convertConnectionsDataToReferences(prodConnectionsData),
+                    parameters: prodParameters,
+                    notes: prodNotes,
+                    kind: prodWorkflow.kind,
+                  }
+                : undefined
+            }
+            isCompareView={isCompareView}
             workflowId={designerID}
             customCode={customCodeData}
-            runInstance={runInstanceData as any}
+            takeRestoredCustomCode={takeRestoredCustomCode}
+            runInstance={isMonitoringView ? (runInstanceData as any) : undefined}
             appSettings={settingsData?.properties}
             isMultiVariableEnabled={hostOptions.enableMultiVariable && !isMonitoringView}
           >
@@ -870,11 +1316,23 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               isMonitoringView={isMonitoringView}
               isDesignerView={isDesignerView}
               isCodeView={isCodeView}
+              isCompareView={isCompareView}
               enableCopilot={() => dispatch(setIsChatBotEnabled(!showChatBot))}
               saveWorkflowFromCode={saveWorkflowFromCode}
-              showMonitoringView={showMonitoringView}
+              showMonitoringView={async () => {
+                if (isCompareView) {
+                  if (!(await syncDraftFromCompare(true))) {
+                    return;
+                  }
+                  bumpViewModeEpoch();
+                  isCompareViewRef.current = false;
+                  setIsCompareView(false);
+                }
+                showMonitoringView();
+              }}
               showDesignerView={showDesignerView}
               showCodeView={showCodeView}
+              showCompareView={showCompareView}
               switchWorkflowMode={switchWorkflowMode}
               isDraftMode={isDraftMode}
               prodWorkflow={artifactData?.properties.files[Artifact.WorkflowFile]}
@@ -898,27 +1356,9 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
                   getUpdatedWorkflow={getUpdatedWorkflow}
                   openFeedbackPanel={() => openPanel('Azure Feedback Panel has been opened')}
                   closeChatBot={() => dispatch(setIsChatBotEnabled(false))}
-                  enableWorkflowEditing={true}
-                  autoApply={true}
-                  onWorkflowProposed={(newWorkflow, changes) => {
-                    setCurrentNotes(newWorkflow.notes ?? {});
-                    if (newWorkflow.parameters) {
-                      setCurrentParameters(newWorkflow.parameters as unknown as ParametersData);
-                    }
-                    setWorkflow({
-                      definition: newWorkflow.definition,
-                      kind: newWorkflow.kind ?? 'stateful',
-                      metadata: (newWorkflow as any)?.metadata ?? workflow?.metadata,
-                    });
-                    DesignerStore.dispatch(setIsWorkflowDirty(true));
-                    if (changes) {
-                      const nodeIds = changes.flatMap((change) => change.nodeIds);
-                      DesignerStore.dispatch(setCopilotModifiedNodeIds(nodeIds));
-                      setTimeout(() => DesignerStore.dispatch(clearCopilotModifiedNodeIds()), 3000);
-                    } else {
-                      DesignerStore.dispatch(clearCopilotModifiedNodeIds());
-                    }
-                  }}
+                  enableWorkflowEditing={!isCompareView}
+                  autoApply={!isCompareView}
+                  onWorkflowProposed={handleWorkflowProposed}
                   getNodeVisuals={(nodeId) => {
                     const meta = DesignerStore.getState().operations.operationMetadata[nodeId];
                     return meta ? { iconUri: meta.iconUri, brandColor: meta.brandColor } : undefined;
@@ -931,26 +1371,36 @@ const DesignerEditor = ({ managementHost }: { managementHost?: AzureStandardMana
               </div>
               {!isCodeView && (
                 <div style={{ flexGrow: 1, display: 'inherit' }}>
-                  <Designer />
-                  <FloatingRunButton
-                    siteResourceId={siteResourceId}
-                    workflowName={workflowName}
-                    saveDraftWorkflow={saveWorkflowFromDesigner}
-                    onRun={onRun}
-                    isDarkMode={isDarkMode}
-                    isDraftMode={isDraftMode}
-                    forceSave={isDraftMode && isProductionNewerThanDraft}
-                    isDisabled={derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft}
-                    tooltipOverride={
-                      derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft
-                        ? 'Switch to the published version to run the current workflow without saving a draft.'
-                        : undefined
-                    }
-                    workflowReadOnly={derivedIsReadOnly}
+                  <Designer
+                    compareActions={[
+                      {
+                        id: 'close',
+                        label: 'Close',
+                        onClick: showDesignerView,
+                      },
+                    ]}
                   />
+                  {!isCompareView && (
+                    <FloatingRunButton
+                      siteResourceId={siteResourceId}
+                      workflowName={workflowName}
+                      saveDraftWorkflow={saveWorkflowFromDesigner}
+                      onRun={onRun}
+                      isDarkMode={isDarkMode}
+                      isDraftMode={isDraftMode}
+                      forceSave={isDraftMode && isProductionNewerThanDraft}
+                      isDisabled={derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft}
+                      tooltipOverride={
+                        derivedIsReadOnly && isDraftMode && isProductionNewerThanDraft
+                          ? 'Switch to the published version to run the current workflow without saving a draft.'
+                          : undefined
+                      }
+                      workflowReadOnly={derivedIsReadOnly}
+                    />
+                  )}
                 </div>
               )}
-              {isCodeView && <CodeViewEditor ref={codeEditorRef} workflowKind={workflow?.kind} />}
+              {isCodeView && <CodeViewEditor ref={codeEditorRef} workflowKind={workflow?.kind} initialWorkflow={codeViewInitialWorkflow} />}
               <CombineInitializeVariableDialog />
               <TriggerDescriptionDialog workflowId={workflowId} />
             </div>
@@ -1390,114 +1840,158 @@ const hasNewKeys = (original: Record<string, any>, updated: Record<string, any>)
   return Object.keys(updated).some((key) => !Object.keys(original).includes(key));
 };
 
-const hasNewConnectionRuntimeUrl = (
-  original: Record<string, ConnectionReferenceModel>,
-  updated: Record<string, ConnectionReferenceModel>
-) => {
-  return Object.keys(updated).some((key) => {
-    const originalConnection = original[key];
-    const updatedConnection = updated[key];
-    const haveDifferentRuntimeUrl = originalConnection?.connectionRuntimeUrl !== updatedConnection?.connectionRuntimeUrl;
-    const haveSameConnectionId = originalConnection?.connection.id === updatedConnection?.connection.id;
-    return haveDifferentRuntimeUrl && haveSameConnectionId;
-  });
+const CONNECTION_SECTION_KEYS = [
+  'functionConnections',
+  'apiManagementConnections',
+  'managedApiConnections',
+  'serviceProviderConnections',
+  'agentConnections',
+  'agentMcpConnections',
+  'knowledgeHubConnections',
+] as const;
+
+const isPlainObject = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Recursively preserves raw `@appsetting(...)` / `@parameters(...)` expressions from baseline or
+ * draft connection entries whenever the corresponding field in `updatedValue` still matches one
+ * of the known resolved snapshots (resolved with baseline or current parameters).
+ */
+const preserveUnchangedRawFields = (updatedValue: any, candidates: Array<{ raw: any; resolvedValues: any[] }>): any => {
+  for (const { raw, resolvedValues } of candidates) {
+    if (raw === undefined) {
+      continue;
+    }
+    if (resolvedValues.some((resolved) => isEqual(resolved, updatedValue))) {
+      return typeof raw === 'object' && raw !== null ? clone(raw) : raw;
+    }
+  }
+
+  if (Array.isArray(updatedValue)) {
+    return updatedValue.map((item, idx) =>
+      preserveUnchangedRawFields(
+        item,
+        candidates
+          .filter((c) => Array.isArray(c.raw) && idx < c.raw.length)
+          .map((c) => ({
+            raw: c.raw[idx],
+            resolvedValues: c.resolvedValues.filter((rv) => Array.isArray(rv) && idx < rv.length).map((rv) => rv[idx]),
+          }))
+      )
+    );
+  }
+
+  if (isPlainObject(updatedValue)) {
+    const result: Record<string, any> = {};
+    for (const field of Object.keys(updatedValue)) {
+      result[field] = preserveUnchangedRawFields(
+        updatedValue[field],
+        candidates
+          .filter((c) => isPlainObject(c.raw) && Object.prototype.hasOwnProperty.call(c.raw, field))
+          .map((c) => ({
+            raw: c.raw[field],
+            resolvedValues: c.resolvedValues
+              .filter((rv) => isPlainObject(rv) && Object.prototype.hasOwnProperty.call(rv, field))
+              .map((rv) => rv[field]),
+          }))
+      );
+    }
+    return result;
+  }
+
+  return updatedValue;
 };
 
-const getConnectionsToUpdate = (
+export const getConnectionsToUpdate = (
   originalConnectionsJson: ConnectionsData,
-  connectionsJson: ConnectionsData
+  connectionsJson: ConnectionsData,
+  resolvedOriginalConnectionsJson?: ConnectionsData,
+  rawDraftConnectionsJson?: ConnectionsData,
+  resolvedDraftConnectionsJson?: ConnectionsData,
+  resolvedOriginalWithCurrentParamsJson?: ConnectionsData,
+  resolvedDraftWithLoadedParamsJson?: ConnectionsData
 ): ConnectionsData | undefined => {
-  const hasNewFunctionKeys = hasNewKeys(originalConnectionsJson.functionConnections ?? {}, connectionsJson.functionConnections ?? {});
-  const hasNewApimKeys = hasNewKeys(originalConnectionsJson.apiManagementConnections ?? {}, connectionsJson.apiManagementConnections ?? {});
-  const hasNewManagedApiKeys = hasNewKeys(originalConnectionsJson.managedApiConnections ?? {}, connectionsJson.managedApiConnections ?? {});
-  const hasNewServiceProviderKeys = hasNewKeys(
-    originalConnectionsJson.serviceProviderConnections ?? {},
-    connectionsJson.serviceProviderConnections ?? {}
-  );
+  const resolvedBaseline = resolvedOriginalConnectionsJson ?? originalConnectionsJson;
 
-  const hasNewManagedApiConnectionRuntimeUrl = hasNewConnectionRuntimeUrl(
-    originalConnectionsJson.managedApiConnections ?? {},
-    connectionsJson.managedApiConnections ?? {}
-  );
+  let hasChanges = false;
+  const connectionsToUpdate: ConnectionsData = { ...connectionsJson };
 
-  const hasNewMcpConnectionKeys = hasNewKeys(originalConnectionsJson.agentMcpConnections ?? {}, connectionsJson.agentMcpConnections ?? {});
+  for (const section of CONNECTION_SECTION_KEYS) {
+    const updatedSection = (connectionsJson[section] ?? {}) as Record<string, any>;
+    const originalSection = (originalConnectionsJson[section] ?? {}) as Record<string, any>;
+    const resolvedBaselineSection = (resolvedBaseline[section] ?? {}) as Record<string, any>;
+    const resolvedBaselineCurrentSection = (resolvedOriginalWithCurrentParamsJson?.[section] ?? {}) as Record<string, any>;
+    const rawDraftSection = (rawDraftConnectionsJson?.[section] ?? {}) as Record<string, any>;
+    const resolvedDraftSection = (resolvedDraftConnectionsJson?.[section] ?? {}) as Record<string, any>;
+    const resolvedDraftLoadedSection = (resolvedDraftWithLoadedParamsJson?.[section] ?? {}) as Record<string, any>;
 
-  const hasNewAgentKeys = hasNewKeys(originalConnectionsJson.agentConnections ?? {}, connectionsJson.agentConnections ?? {});
+    const sectionHasNewKeys = hasNewKeys(originalSection, updatedSection);
+    let sectionHasModifiedKeys = false;
 
-  if (
-    !hasNewFunctionKeys &&
-    !hasNewApimKeys &&
-    !hasNewManagedApiKeys &&
-    !hasNewServiceProviderKeys &&
-    !hasNewAgentKeys &&
-    !hasNewMcpConnectionKeys
-  ) {
-    return undefined;
-  }
-
-  const connectionsToUpdate = { ...connectionsJson };
-
-  if (hasNewFunctionKeys) {
-    for (const functionConnectionName of Object.keys(connectionsJson.functionConnections ?? {})) {
-      if (originalConnectionsJson.functionConnections?.[functionConnectionName]) {
-        (connectionsToUpdate.functionConnections as any)[functionConnectionName] =
-          originalConnectionsJson.functionConnections[functionConnectionName];
-      }
-    }
-  }
-
-  if (hasNewApimKeys) {
-    for (const apimConnectionName of Object.keys(connectionsJson.apiManagementConnections ?? {})) {
-      if (originalConnectionsJson.apiManagementConnections?.[apimConnectionName]) {
-        (connectionsToUpdate.apiManagementConnections as any)[apimConnectionName] =
-          originalConnectionsJson.apiManagementConnections[apimConnectionName];
-      }
-    }
-  }
-
-  if (hasNewManagedApiKeys) {
-    for (const managedApiConnectionName of Object.keys(connectionsJson.managedApiConnections ?? {})) {
-      if (originalConnectionsJson.managedApiConnections?.[managedApiConnectionName]) {
-        (connectionsToUpdate.managedApiConnections as any)[managedApiConnectionName] =
-          originalConnectionsJson.managedApiConnections[managedApiConnectionName];
-
-        if (hasNewManagedApiConnectionRuntimeUrl) {
-          const newRuntimeUrl = connectionsJson?.managedApiConnections?.[managedApiConnectionName]?.connectionRuntimeUrl;
-          if (newRuntimeUrl !== undefined) {
-            (connectionsToUpdate.managedApiConnections as any)[managedApiConnectionName].connectionRuntimeUrl = newRuntimeUrl;
+    if (connectionsJson[section] || Object.keys(originalSection).length > 0) {
+      const nextSection: Record<string, any> = { ...clone(originalSection) };
+      for (const key of Object.keys(updatedSection)) {
+        const hasOriginal = Object.prototype.hasOwnProperty.call(originalSection, key);
+        const hasRawDraft = Object.prototype.hasOwnProperty.call(rawDraftSection, key);
+        const candidates: Array<{ raw: any; resolvedValues: any[] }> = [];
+        if (hasRawDraft) {
+          const resolvedValues: any[] = [];
+          if (Object.prototype.hasOwnProperty.call(resolvedDraftLoadedSection, key)) {
+            resolvedValues.push(resolvedDraftLoadedSection[key]);
           }
+          if (Object.prototype.hasOwnProperty.call(resolvedDraftSection, key)) {
+            resolvedValues.push(resolvedDraftSection[key]);
+          }
+          candidates.push({ raw: rawDraftSection[key], resolvedValues });
+        }
+        if (hasOriginal) {
+          const resolvedValues: any[] = [];
+          if (Object.prototype.hasOwnProperty.call(resolvedBaselineSection, key)) {
+            resolvedValues.push(resolvedBaselineSection[key]);
+          }
+          if (Object.prototype.hasOwnProperty.call(resolvedBaselineCurrentSection, key)) {
+            resolvedValues.push(resolvedBaselineCurrentSection[key]);
+          }
+          candidates.push({ raw: originalSection[key], resolvedValues });
+        }
+
+        const preserved = candidates.length > 0 ? preserveUnchangedRawFields(updatedSection[key], candidates) : updatedSection[key];
+        nextSection[key] = preserved;
+        if (hasOriginal && !isEqual(originalSection[key], preserved)) {
+          sectionHasModifiedKeys = true;
         }
       }
+      (connectionsToUpdate as any)[section] = nextSection;
+    }
+
+    if (sectionHasNewKeys || sectionHasModifiedKeys) {
+      hasChanges = true;
     }
   }
 
-  if (hasNewServiceProviderKeys) {
-    for (const serviceProviderConnectionName of Object.keys(connectionsJson.serviceProviderConnections ?? {})) {
-      if (originalConnectionsJson.serviceProviderConnections?.[serviceProviderConnectionName]) {
-        (connectionsJson.serviceProviderConnections as any)[serviceProviderConnectionName] =
-          originalConnectionsJson.serviceProviderConnections[serviceProviderConnectionName];
+  return hasChanges ? connectionsToUpdate : undefined;
+};
+
+const preserveConnectionParameters = (connections: ConnectionsData, production: ParametersData, draft: ParametersData): ParametersData => {
+  const requiredNames = new Set<string>();
+  const collectReferences = (value: unknown): void => {
+    if (typeof value === 'string') {
+      for (const match of value.matchAll(/^@parameters\('([^']+)'\)$|(?<!@)@\{parameters\('([^']+)'\)\}/gi)) {
+        requiredNames.add((match[1] ?? match[2]).toLowerCase());
       }
+    } else if (value !== null && typeof value === 'object') {
+      Object.values(value).forEach(collectReferences);
     }
-  }
-
-  if (hasNewAgentKeys) {
-    for (const agentConnectionName of Object.keys(connectionsJson.agentConnections ?? {})) {
-      if (originalConnectionsJson.agentConnections?.[agentConnectionName]) {
-        (connectionsJson.agentConnections as any)[agentConnectionName] = originalConnectionsJson.agentConnections[agentConnectionName];
-      }
-    }
-  }
-
-  if (hasNewMcpConnectionKeys) {
-    for (const agentMcpConnectionName of Object.keys(connectionsJson.agentMcpConnections ?? {})) {
-      if (originalConnectionsJson.agentMcpConnections?.[agentMcpConnectionName]) {
-        (connectionsToUpdate.agentMcpConnections as any)[agentMcpConnectionName] =
-          originalConnectionsJson.agentMcpConnections[agentMcpConnectionName];
-      }
-    }
-  }
-
-  return connectionsToUpdate;
+  };
+  collectReferences(connections);
+  const draftNames = new Set(Object.keys(draft).map((name) => name.toLowerCase()));
+  return {
+    ...Object.fromEntries(
+      Object.entries(production).filter(([name]) => requiredNames.has(name.toLowerCase()) && !draftNames.has(name.toLowerCase()))
+    ),
+    ...draft,
+  };
 };
 
 const getCustomCodeToUpdate = async (

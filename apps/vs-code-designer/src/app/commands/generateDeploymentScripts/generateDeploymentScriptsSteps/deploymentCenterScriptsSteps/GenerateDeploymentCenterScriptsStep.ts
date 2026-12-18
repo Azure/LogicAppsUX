@@ -11,6 +11,7 @@ import * as fse from 'fs-extra';
 import * as vscode from 'vscode';
 import { syncCloudSettings } from '../../../syncCloudSettings';
 import type { IAzureDeploymentScriptsContext } from '../../generateDeploymentScripts';
+import { DeploymentTargetType } from '@microsoft/vscode-extension-logic-apps';
 
 export class GenerateDeploymentCenterScriptsStep extends AzureWizardExecuteStep<IAzureDeploymentScriptsContext> {
   public priority = 250;
@@ -30,6 +31,19 @@ export class GenerateDeploymentCenterScriptsStep extends AzureWizardExecuteStep<
    */
   public async execute(context: IAzureDeploymentScriptsContext): Promise<void> {
     context.telemetry.properties.lastStep = 'GenerateDeploymentCenterScriptsStep';
+
+    if (
+      context.deploymentTarget === DeploymentTargetType.hybrid ||
+      context.logicAppNode?.isHybridLogicApp ||
+      context.logicAppNode?.hybridSite
+    ) {
+      throw new Error(
+        localize(
+          'hybridDeploymentCenterNotSupported',
+          'Azure Deployment Center does not support Hybrid Logic Apps. Generate an Azure DevOps pipeline for Hybrid deployment instead.'
+        )
+      );
+    }
 
     // Read the template files and replace placeholders
     const deploymentScriptTemplateFileName = 'DeploymentCenterScript';

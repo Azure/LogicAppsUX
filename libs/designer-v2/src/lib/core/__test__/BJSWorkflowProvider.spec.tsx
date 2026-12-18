@@ -2,22 +2,28 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
+import { createAction } from '@reduxjs/toolkit';
 import type { Workflow } from '../../common/models/workflow';
 
 const mockDispatch = vi.fn();
 let mockHasMultipleTriggers = false;
 let mockReadOnly = false;
+let mockGraphMetadataReady = true;
+let mockSelectorState: Record<string, any> = {};
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
+  useSelector: (selector: (state: any) => any) => selector(mockSelectorState),
+}));
+
+vi.mock('../actions/bjsworkflow/compareRevert', () => ({
+  recomputeCompareDiff: vi.fn(() => ({ type: 'compare/recomputeDiff' })),
 }));
 
 vi.mock('../parsers/ParseReduxAction', () => ({
   initializeGraphState: vi.fn((payload: unknown) => ({ type: 'initializeGraphState', payload })),
-}));
-
-vi.mock('../state/customcode/customcodeSlice', () => ({
-  initCustomCode: vi.fn((payload: unknown) => ({ type: 'initCustomCode', payload })),
+  invalidateGraphLoadGeneration: vi.fn(),
+  useIsActiveGraphMetadataReady: () => mockGraphMetadataReady,
 }));
 
 vi.mock('../state/designerOptions/designerOptionsSelectors', () => ({
@@ -25,6 +31,7 @@ vi.mock('../state/designerOptions/designerOptionsSelectors', () => ({
   useAreServicesInitialized: () => true,
   useMonitoringView: () => mockIsMonitoringView,
   useReadOnly: () => mockReadOnly,
+  useHostReadOnly: () => mockReadOnly,
 }));
 
 vi.mock('../state/designerOptions/designerOptionsSlice', () => ({
@@ -38,9 +45,14 @@ vi.mock('../state/workflow/workflowSlice', () => ({
   initWorkflowSpec: vi.fn((payload: unknown) => ({ type: 'initWorkflowSpec', payload })),
 }));
 
-vi.mock('../state/global', () => ({
-  resetWorkflowState: vi.fn(() => ({ type: 'resetWorkflowState' })),
-}));
+vi.mock('../state/global', async () => {
+  const { createAction } = await import('@reduxjs/toolkit');
+  return {
+    resetWorkflowState: createAction('resetWorkflowState'),
+    resetNodesLoadStatus: vi.fn(() => ({ type: 'resetNodesLoadStatus' })),
+    setStateAfterUndoRedo: createAction('setStateAfterUndoRedo'),
+  };
+});
 
 vi.mock('../utils/workflow', () => ({
   parseWorkflowKind: vi.fn((kind: unknown) => kind),
@@ -80,7 +92,9 @@ vi.mock('@tanstack/react-query', () => ({
 }));
 
 vi.mock('../state/panel/panelSlice', () => ({
+  clearPanel: vi.fn(() => ({ type: 'clearPanel' })),
   initRunInPanel: vi.fn((payload: unknown) => ({ type: 'initRunInPanel', payload })),
+  setIsPanelLoading: vi.fn((payload: unknown) => ({ type: 'setIsPanelLoading', payload })),
 }));
 
 vi.mock('../actions/bjsworkflow/initialize', () => ({
@@ -93,14 +107,22 @@ vi.mock('../state/operation/operationMetadataSlice', () => ({
 
 import { BJSWorkflowProvider, useIsUnsupportedMultipleTriggers } from '../BJSWorkflowProvider';
 import { ProviderWrappedContext } from '../ProviderWrappedContext';
+import { recomputeCompareDiff } from '../actions/bjsworkflow/compareRevert';
 import { initializeGraphState } from '../parsers/ParseReduxAction';
 import { setHasUnsupportedMultipleTriggers } from '../state/workflow/workflowSlice';
+import customCodeReducer, { addOrUpdateCustomCode, deleteCustomCode, restoreCustomCodeFiles } from '../state/customcode/customcodeSlice';
 
 describe('BJSWorkflowProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockHasMultipleTriggers = false;
     mockReadOnly = false;
+    mockGraphMetadataReady = true;
+    mockSelectorState = {
+      operations: { loadStatus: { nodesInitialized: false } },
+      compare: { isCompareView: false },
+      customCode: { files: {} },
+    };
     mockRunDeepCompareEffect = true;
     mockUseRealCompareEffect = false;
     mockIsMonitoringView = false;
@@ -226,7 +248,7 @@ describe('BJSWorkflowProvider', () => {
         'setWorkflowKind',
         'setRunInstance',
         'initRunInPanel',
-        'initCustomCode',
+        'customCode/initCustomCode',
       ])
     );
   });
@@ -284,5 +306,180 @@ describe('BJSWorkflowProvider', () => {
     expect(dispatchedActionTypes).not.toContain('setHasUnsupportedMultipleTriggers');
     expect(dispatchedActionTypes).not.toContain('resetWorkflowState');
     expect(initializeGraphState).not.toHaveBeenCalled();
+  });
+
+  it('clears stale panel loading state when reloading or replacing the graph', () => {
+    renderProvider({ definition: { triggers: { manual: {} }, actions: {} } });
+
+    const dispatchedActions = mockDispatch.mock.calls.map(([action]) => action);
+    const panelLoadingFalseIdx = dispatchedActions.findIndex((action) => action?.type === 'setIsPanelLoading' && action?.payload === false);
+    const initGraphIdx = dispatchedActions.findIndex((action) => action?.type === 'initializeGraphState');
+
+    expect(panelLoadingFalseIdx).toBeGreaterThanOrEqual(0);
+    expect(initGraphIdx).toBeGreaterThan(panelLoadingFalseIdx);
+  });
+
+  it('preserves Redux custom-code edits across Compare enter and exit while resetting on non-compare reload', () => {
+    const draftWorkflow: Workflow = {
+      definition: { triggers: { manual: {} }, actions: {} },
+      connectionReferences: {},
+    };
+    const prodWorkflow: Workflow = {
+      definition: { triggers: { manual: {} }, actions: {} },
+      connectionReferences: {},
+    };
+    const initialCustomCode = { 'script.csx': 'console.log("server");' };
+
+    const { rerender } = render(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('customCode/initCustomCode');
+
+    // Entering Compare with the same customCode prop preserves unsaved Redux custom-code edits
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode} compareWorkflow={prodWorkflow} isCompareView={true}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('customCode/initCustomCode');
+
+    // Exiting Compare with the same customCode prop also preserves unsaved Redux custom-code edits
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider workflow={draftWorkflow} customCode={initialCustomCode} compareWorkflow={undefined} isCompareView={false}>
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).not.toContain('customCode/initCustomCode');
+
+    // A non-compare reload (e.g. Discard) still dispatches initCustomCode to reset server state
+    vi.clearAllMocks();
+    rerender(
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider
+          workflow={{ ...draftWorkflow, definition: { triggers: { manual: {} }, actions: { Reset: { type: 'Compose', inputs: 1 } } } }}
+          customCode={initialCustomCode}
+        >
+          <div data-testid="shell-child" />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+    expect(mockDispatch.mock.calls.map(([action]) => action.type)).toContain('customCode/initCustomCode');
+  });
+
+  it('restores staged script bytes and deletion flags before loading the Draft graph after Monitoring', () => {
+    mockUseRealCompareEffect = true;
+    const draft: Workflow = { definition: { triggers: { manual: {} }, actions: {} }, connectionReferences: {} };
+    const production: Workflow = { definition: { triggers: { manual: {} }, actions: { Other: { type: 'Compose' } } } };
+    const serverCode = { 'Edit.csx': 'pristine edit', 'Delete.csx': 'pristine deletion', 'Restore.csx': 'pristine restore' };
+    let customCode = customCodeReducer(undefined, createAction('initialState')());
+    let codeAtGraphLoad = customCode;
+    mockDispatch.mockImplementation((action) => {
+      customCode = customCodeReducer(customCode, action);
+      if (action.type === 'initializeGraphState') {
+        codeAtGraphLoad = customCode;
+      }
+    });
+    const takeRestoredCustomCode = vi.fn<() => typeof customCode | undefined>(() => undefined);
+    const provider = (workflow: Workflow, compareWorkflow?: Workflow, scripts = serverCode) => (
+      <ProviderWrappedContext.Provider value={{} as any}>
+        <BJSWorkflowProvider
+          workflow={workflow}
+          compareWorkflow={compareWorkflow}
+          customCode={scripts}
+          takeRestoredCustomCode={takeRestoredCustomCode}
+        >
+          <div />
+        </BJSWorkflowProvider>
+      </ProviderWrappedContext.Provider>
+    );
+
+    try {
+      const { rerender } = render(provider(draft, production));
+      customCode = customCodeReducer(
+        customCode,
+        addOrUpdateCustomCode({ nodeId: 'Edit', fileName: 'Edit.csx', fileExtension: 'csx', fileData: '' })
+      );
+      customCode = customCodeReducer(customCode, deleteCustomCode({ nodeId: 'Delete', fileName: 'Delete.csx' }));
+      customCode = customCodeReducer(
+        customCode,
+        restoreCustomCodeFiles({ files: [{ nodeId: 'Restore', fileName: 'Restore.csx', fileData: 'restored' }] })
+      );
+      const stagedDraft = customCode;
+
+      mockIsMonitoringView = true;
+      const serverRefresh = { ...serverCode, 'Edit.csx': 'refetched' };
+      rerender(provider(production, undefined, serverRefresh));
+      expect(customCode.loadedFileData).toEqual(serverRefresh);
+
+      takeRestoredCustomCode.mockReturnValueOnce(stagedDraft);
+      mockIsMonitoringView = false;
+      rerender(provider(draft, production, serverRefresh));
+      expect(codeAtGraphLoad).toEqual(stagedDraft);
+
+      rerender(provider(draft, undefined, serverRefresh));
+      expect(customCode).toEqual(stagedDraft);
+    } finally {
+      mockDispatch.mockReset();
+    }
+  });
+
+  it.each([false, true])('recomputes the editable Compare diff after changes (paste in progress: %s)', (pasteInProgress) => {
+    vi.useFakeTimers();
+    try {
+      const workflow: Workflow = { definition: { triggers: { manual: {} }, actions: {} }, connectionReferences: {} };
+      const initialInputs = { Action_1: { parameterGroups: {} } };
+      mockSelectorState = {
+        compare: { isCompareView: true },
+        workflow: { operations: {}, nodesMetadata: {}, isDirty: false },
+        operations: { inputParameters: initialInputs, settings: {}, loadStatus: { nodesInitialized: true } },
+        connections: { connectionsMapping: {}, connectionReferences: {} },
+        notes: { notes: {} },
+        workflowParameters: { definitions: {} },
+        staticResults: { properties: {} },
+        customCode: { files: {} },
+      };
+
+      const renderWorkflow = () => (
+        <ProviderWrappedContext.Provider value={{} as any}>
+          <BJSWorkflowProvider workflow={workflow} compareWorkflow={workflow} isCompareView={true}>
+            <div data-testid="shell-child" />
+          </BJSWorkflowProvider>
+        </ProviderWrappedContext.Provider>
+      );
+      const { rerender } = render(renderWorkflow());
+      vi.advanceTimersByTime(300);
+      expect(recomputeCompareDiff).not.toHaveBeenCalled();
+
+      mockGraphMetadataReady = !pasteInProgress;
+      mockSelectorState = {
+        ...mockSelectorState,
+        operations: {
+          ...mockSelectorState.operations,
+          inputParameters: { Action_1: { parameterGroups: { default: { id: 'default', parameters: [] } } } },
+        },
+      };
+      rerender(renderWorkflow());
+      if (pasteInProgress) {
+        vi.advanceTimersByTime(200);
+        expect(recomputeCompareDiff).not.toHaveBeenCalled();
+        mockGraphMetadataReady = true;
+        rerender(renderWorkflow());
+      }
+
+      vi.advanceTimersByTime(200);
+      expect(recomputeCompareDiff).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

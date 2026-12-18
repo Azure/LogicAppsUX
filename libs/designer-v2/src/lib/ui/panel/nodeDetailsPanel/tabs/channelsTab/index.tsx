@@ -3,7 +3,7 @@ import constants from '../../../../../common/constants';
 import { MessageBarBody, Radio, RadioGroup, type RadioGroupOnChangeData } from '@fluentui/react-components';
 import { useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState, AppDispatch } from '../../../../../core/store';
 import { Link, MessageBar, MessageBarType } from '@fluentui/react';
 import { deinitializeNodes, initializeNodeOperationInputsData } from '../../../../../core/state/operation/operationMetadataSlice';
@@ -11,11 +11,17 @@ import { getAllNodeData } from '../../../../../core/configuretemplate/utils/help
 import { initializeOperationDetails } from '../../../../../core/templates/utils/parametershelper';
 import { setIsWorkflowParametersDirty } from '../../../../../core/state/workflowparameters/workflowparametersSlice';
 import { useSupportedChannels } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { isWorkflowEditLocked } from '../../../../../core/state/designerOptions/workflowEditLock';
+import { getActiveGraphLoadGeneration } from '../../../../../core/parsers/graphLoadGeneration';
+import { isNodeRemovedInCompare } from '../../../../../core/utils/compare';
 import { equals } from '@microsoft/logic-apps-shared';
 
 export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
   const { nodeId: selectedNodeId } = props;
   const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
+  const effectiveReadOnly = useIsNodeReadOnly(selectedNodeId);
   const supportedChannels = useSupportedChannels(selectedNodeId);
   const channel = useMemo(() => (supportedChannels.length > 0 ? supportedChannels[0] : undefined), [supportedChannels]);
   const [isLoading, setIsLoading] = useState(false);
@@ -28,10 +34,15 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
     [channel?.output.type, selectedNodeId]
   );
 
-  const inputChannelParameters = useSelector((state: RootState) => state.operations.inputParameters[inputNodeId]);
+  const isRemovedInCompare = useSelector((state: RootState) => isNodeRemovedInCompare(state.compare, selectedNodeId));
+
+  const inputChannelParameters = useSelector((state: RootState) =>
+    isRemovedInCompare ? state.compare?.beforeInputParameters?.[inputNodeId] : state.operations.inputParameters[inputNodeId]
+  );
 
   const agentIdWhereChannelIsEnabled = useSelector((state: RootState) => {
-    const keys = Object.keys(state.operations.inputParameters);
+    const sourceParameters = isRemovedInCompare ? (state.compare?.beforeInputParameters ?? {}) : state.operations.inputParameters;
+    const keys = Object.keys(sourceParameters);
     const inputChannelSuffix = `${constants.CHANNELS.INPUT}${channel?.input?.type}`;
     const channelEnabled = keys.find((key) => key.endsWith(inputChannelSuffix)) ?? '';
 
@@ -43,7 +54,9 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
     [agentIdWhereChannelIsEnabled, selectedNodeId]
   );
 
-  const outputChannelParameters = useSelector((state: RootState) => state.operations.inputParameters[outputNodeId]);
+  const outputChannelParameters = useSelector((state: RootState) =>
+    isRemovedInCompare ? state.compare?.beforeInputParameters?.[outputNodeId] : state.operations.inputParameters[outputNodeId]
+  );
 
   const intl = useIntl();
 
@@ -132,79 +145,95 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
       if (!channel) {
         return;
       }
+      const startGeneration = getActiveGraphLoadGeneration();
       setIsLoading(true);
-      const { input, output } = channel;
-      const { type: inputOperationType } = input;
-      const { type: outputOperationType } = output;
+      try {
+        const { input, output } = channel;
+        const { type: inputOperationType } = input;
+        const { type: outputOperationType } = output;
 
-      const operationsData = await getAllNodeData([
-        initializeOperationDetails(
-          inputNodeId,
-          {
-            type: inputOperationType,
-          },
-          undefined,
-          true,
-          [],
-          {}
-        ),
-        initializeOperationDetails(
-          outputNodeId,
-          {
-            type: outputOperationType,
-          },
-          undefined,
-          false,
-          [],
-          {}
-        ),
-      ]);
+        const operationsData = await getAllNodeData([
+          initializeOperationDetails(
+            inputNodeId,
+            {
+              type: inputOperationType,
+            },
+            undefined,
+            true,
+            [],
+            {}
+          ),
+          initializeOperationDetails(
+            outputNodeId,
+            {
+              type: outputOperationType,
+            },
+            undefined,
+            false,
+            [],
+            {}
+          ),
+        ]);
 
-      const updatedOperationsData = [];
-
-      if (operationOptions.input) {
-        if (inputChannelParameters) {
-          operationsData[0].nodeInputs = inputChannelParameters;
-        } else if (operationsData[0].nodeInputs.parameterGroups['default']) {
-          for (const [key, defaultValue] of Object.entries(channel?.input.default ?? {})) {
-            const index = operationsData[0].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
-            if (index >= 0) {
-              operationsData[0].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
-
-              operationsData[0].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
-            }
-          }
+        const currentState = store.getState();
+        if (
+          getActiveGraphLoadGeneration() !== startGeneration ||
+          isWorkflowEditLocked(currentState.designerOptions) ||
+          isNodeRemovedInCompare(currentState.compare, selectedNodeId)
+        ) {
+          return;
         }
 
-        updatedOperationsData.push(operationsData[0]);
-      }
+        const updatedOperationsData = [];
 
-      if (operationOptions.output) {
-        if (outputChannelParameters) {
-          operationsData[1].nodeInputs = outputChannelParameters;
-        } else if (operationsData[1].nodeInputs.parameterGroups['default']) {
-          for (const [key, defaultValue] of Object.entries(channel?.output.default ?? {})) {
-            const index = operationsData[1].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
-            if (index >= 0) {
-              operationsData[1].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
-              operationsData[1].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
+        if (operationOptions.input) {
+          if (inputChannelParameters) {
+            operationsData[0].nodeInputs = inputChannelParameters;
+          } else if (operationsData[0].nodeInputs.parameterGroups['default']) {
+            for (const [key, defaultValue] of Object.entries(channel?.input.default ?? {})) {
+              const index = operationsData[0].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
+              if (index >= 0) {
+                operationsData[0].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
+
+                operationsData[0].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
+              }
             }
           }
+
+          updatedOperationsData.push(operationsData[0]);
         }
 
-        updatedOperationsData.push(operationsData[1]);
-      }
+        if (operationOptions.output) {
+          if (outputChannelParameters) {
+            operationsData[1].nodeInputs = outputChannelParameters;
+          } else if (operationsData[1].nodeInputs.parameterGroups['default']) {
+            for (const [key, defaultValue] of Object.entries(channel?.output.default ?? {})) {
+              const index = operationsData[1].nodeInputs.parameterGroups['default'].rawInputs.findIndex((item) => item.key === key);
+              if (index >= 0) {
+                operationsData[1].nodeInputs.parameterGroups['default'].rawInputs[index].value = defaultValue;
+                operationsData[1].nodeInputs.parameterGroups['default'].parameters[index].value[0].value = defaultValue as string;
+              }
+            }
+          }
 
-      setIsLoading(false);
-      dispatch(initializeNodeOperationInputsData(updatedOperationsData));
-      // TODO: Need to handle content change
-      dispatch(setIsWorkflowParametersDirty(true));
+          updatedOperationsData.push(operationsData[1]);
+        }
+
+        dispatch(initializeNodeOperationInputsData(updatedOperationsData));
+        // TODO: Need to handle content change
+        dispatch(setIsWorkflowParametersDirty(true));
+      } finally {
+        setIsLoading(false);
+      }
     },
-    [dispatch, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters]
+    [dispatch, store, channel, inputNodeId, outputNodeId, inputChannelParameters, outputChannelParameters, selectedNodeId]
   );
 
   const onOptionChange = useCallback(
     (option: string) => {
+      if (effectiveReadOnly) {
+        return;
+      }
       if (option === 'none') {
         disableOperation({ input: true, output: true });
       } else if (option === 'input') {
@@ -214,7 +243,7 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
         initializeOperation({ input: true, output: true });
       }
     },
-    [disableOperation, initializeOperation]
+    [disableOperation, effectiveReadOnly, initializeOperation]
   );
 
   return (
@@ -245,7 +274,7 @@ export const ChannelsTab: React.FC<PanelTabProps> = (props) => {
               value={inputChannelParameters && outputChannelParameters ? 'input-ouput' : inputChannelParameters ? 'input' : 'none'}
               className={'msla-channel-settings-radio-group'}
               required={true}
-              disabled={isLoading || channelEnabledForDifferentAgent}
+              disabled={isLoading || channelEnabledForDifferentAgent || effectiveReadOnly}
               onChange={(_e: any, option: RadioGroupOnChangeData) => onOptionChange(option.value)}
             >
               <Radio

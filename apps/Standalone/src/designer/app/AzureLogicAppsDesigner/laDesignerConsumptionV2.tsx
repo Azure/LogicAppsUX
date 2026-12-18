@@ -262,6 +262,9 @@ const DesignerEditorConsumption = () => {
     isDraftSave = false
   ): Promise<void> => {
     if (!workflowAndArtifactsData) {
+      if (isDraftSave) {
+        throw new Error('Workflow artifacts are not available for draft save');
+      }
       return;
     }
     const { definition, connectionReferences, parameters, notes } = workflowFromDesigner;
@@ -297,23 +300,43 @@ const DesignerEditorConsumption = () => {
       await saveWorkflowConsumption(workflowAndArtifactsData, workflowToSave, clearDirtyState, { throwError: isDraftSave }, isDraftSave);
 
       return workflowToSave;
-    } catch (e: any) {
+    } catch (e) {
+      if (isDraftSave) {
+        throw e;
+      }
       console.error(e);
       alert('Error saving workflow, check console for error object');
       return;
     }
   };
 
-  const saveWorkflowFromCode = async (clearDirtyState: () => void) => {
+  const saveWorkflowFromCode = async (clearDirtyState: () => void, beforePublish: () => Promise<boolean>) => {
     if (!workflowAndArtifactsData) {
       return;
     }
     try {
-      const codeToConvert = JSON.parse(codeEditorRef.current?.getValue() ?? '');
-      if (workflowAndArtifactsData && codeEditorRef.current?.hasChanges()) {
+      const code = codeEditorRef.current?.getValue();
+      const codeToConvert = JSON.parse(code ?? '');
+      if (!codeToConvert?.definition) {
+        throw new Error('Code view workflow is missing a definition.');
+      }
+      if (codeEditorRef.current?.hasChanges()) {
         await validateWorkflowConsumption(workflowId, canonicalLocation, workflowAndArtifactsData, codeToConvert);
       }
-      saveWorkflowConsumption(workflowAndArtifactsData, codeToConvert, clearDirtyState, { shouldConvertToConsumption: false });
+      const assertEditorIsCurrent = () => {
+        if (codeEditorRef.current?.getValue() !== code) {
+          throw new Error('The Code View changed while preparing to publish. Try again.');
+        }
+      };
+      assertEditorIsCurrent();
+      if (!(await beforePublish())) {
+        return;
+      }
+      assertEditorIsCurrent();
+      await saveWorkflowConsumption(workflowAndArtifactsData, codeToConvert, clearDirtyState, {
+        shouldConvertToConsumption: false,
+        throwError: true,
+      });
     } catch (error: any) {
       if (error.status !== 404) {
         alert(`Error converting code to workflow ${error}`);

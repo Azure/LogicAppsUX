@@ -9,6 +9,7 @@ describe('customcode slice reducers', () => {
     const customCodeState: CustomCodeState = {
       files: {},
       fileData: { test: 'test' },
+      loadedFileData: {},
     };
 
     const undoRedoPartialRootState = getMockedUndoRedoPartialRootState();
