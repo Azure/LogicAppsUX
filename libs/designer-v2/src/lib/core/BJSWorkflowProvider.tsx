@@ -2,7 +2,7 @@ import type { Workflow } from '../common/models/workflow';
 import { ProviderWrappedContext } from './ProviderWrappedContext';
 import { recomputeCompareDiff } from './actions/bjsworkflow/compareRevert';
 import { initializeDynamicDataInNodes } from './actions/bjsworkflow/operationdeserializer';
-import { initializeGraphState, invalidateGraphLoadGeneration } from './parsers/ParseReduxAction';
+import { initializeGraphState, invalidateGraphLoadGeneration, useIsActiveGraphMetadataReady } from './parsers/ParseReduxAction';
 import { useIsCompareEditable } from './state/compare/compareSelectors';
 import type { CompareLabels } from './state/compare/compareSlice';
 import type { CustomCodeState } from './state/customcode/customcodeInterfaces';
@@ -65,6 +65,7 @@ export interface BJSWorkflowProviderProps {
 
 const CompareEditWatcher: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
+  const isGraphMetadataReady = useIsActiveGraphMetadataReady();
   const workflowChangeCount = useSelector((state: RootState) => state.workflow.changeCount);
   const workflowOperations = useSelector((state: RootState) => state.workflow.operations);
   const workflowIdReplacements = useSelector((state: RootState) => state.workflow.idReplacements);
@@ -124,12 +125,12 @@ const CompareEditWatcher: React.FC = () => {
       prev.connectionReferences !== currentSnapshot.connectionReferences ||
       prev.customCodeFiles !== currentSnapshot.customCodeFiles;
 
-    if (!hasChanged) {
+    if (!hasChanged || !isGraphMetadataReady) {
       return;
     }
 
-    lastSnapshotRef.current = currentSnapshot;
     const timer = window.setTimeout(() => {
+      lastSnapshotRef.current = currentSnapshot;
       dispatch(recomputeCompareDiff());
     }, 100);
 
@@ -138,6 +139,7 @@ const CompareEditWatcher: React.FC = () => {
     };
   }, [
     dispatch,
+    isGraphMetadataReady,
     workflowChangeCount,
     workflowOperations,
     workflowIdReplacements,

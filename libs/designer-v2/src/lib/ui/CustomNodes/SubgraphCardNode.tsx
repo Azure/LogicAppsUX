@@ -1,5 +1,5 @@
 import constants from '../../common/constants';
-import { useOperationInfo, type AppDispatch } from '../../core';
+import { useOperationInfo, type AppDispatch, type RootState } from '../../core';
 import { initializeSubgraphFromManifest } from '../../core/actions/bjsworkflow/add';
 import { getOperationManifest } from '../../core/queries/operation';
 import { useIsNodeReadOnly, useNodeCompareStatus } from '../../core/state/compare';
@@ -59,7 +59,7 @@ import {
 } from '@microsoft/logic-apps-shared';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import type { NodeProps } from '@xyflow/react';
 import { DefaultHandle } from './components/handles/DefaultHandle';
 import { SubgraphCard } from './components/card/subgraphCard';
@@ -99,6 +99,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   const graphNode = useWorkflowNode(graphId);
   const operationInfo = useOperationInfo(graphId);
   const nodesMetadata = useNodesMetadata();
+  const draftNodesMetadata = useSelector((state: RootState) => state.workflow.nodesMetadata);
   const idReplacements = useReplacedIds();
   const isMonitoringView = useMonitoringView();
   const normalizedType = node?.type.toLowerCase();
@@ -357,7 +358,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
       return;
     }
     // Rename only the switch-case node identifier; the runtime match expression and branch children remain untouched.
-    const validation = isOperationNameValid(subgraphId, renameCaseDraft.trim(), false, nodesMetadata, idReplacements, intl);
+    const validation = isOperationNameValid(subgraphId, renameCaseDraft.trim(), false, draftNodesMetadata, idReplacements, intl);
     if (!validation.isValid) {
       setRenameCaseError(validation.message || intlText.renameCaseValidationError);
       return;
@@ -370,7 +371,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
     metadata?.subgraphType,
     subgraphId,
     renameCaseDraft,
-    nodesMetadata,
+    draftNodesMetadata,
     idReplacements,
     intl,
     intlText.renameCaseValidationError,

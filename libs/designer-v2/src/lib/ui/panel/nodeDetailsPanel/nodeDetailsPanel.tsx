@@ -69,11 +69,11 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   const selectedNode = useOperationPanelSelectedNodeId();
   const compareRevertVersion = useCompareRevertVersion();
   const compareState = useSelector((state: RootState) => state.compare);
-  const workflowNodesMetadata = useSelector((state: RootState) => state.workflow?.nodesMetadata);
+  const workflowNodesMetadata = useSelector((state: RootState) => state.workflow.nodesMetadata);
 
   const runMode = useRunMode();
   const runData = useRunData(selectedNode);
-  const { isTrigger, nodesMetadata, idReplacements, operationInfo, showTriggerInfo } = useSelector((state: RootState) => {
+  const { isTrigger, idReplacements, operationInfo, showTriggerInfo } = useSelector((state: RootState) => {
     const effectiveOperations = selectEffectiveOperations(state);
     const effectiveNodesMetadata = selectEffectiveNodesMetadata(state);
     const isAgent = equals(getRecordEntry(effectiveOperations, selectedNode)?.type, 'agent');
@@ -81,7 +81,6 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
     const operationInfo = selectEffectiveOperationInfo(state, selectedNode);
     return {
       isTrigger,
-      nodesMetadata: effectiveNodesMetadata,
       idReplacements: state.workflow.idReplacements,
       operationInfo,
       showTriggerInfo: isTrigger && operationInfo?.type === constants.SERIALIZED_TYPE.REQUEST && !isA2AWorkflow,
@@ -216,7 +215,7 @@ export const NodeDetailsPanel = (props: CommonPanelProps): JSX.Element => {
   );
 
   const onTitleChange = (originalId: string, newId: string): { valid: boolean; oldValue?: string; message: string } => {
-    const validation = isOperationNameValid(originalId, newId, isTrigger, nodesMetadata, idReplacements, intl);
+    const validation = isOperationNameValid(originalId, newId, isTrigger, workflowNodesMetadata, idReplacements, intl);
     return { valid: validation.isValid, oldValue: validation.isValid ? newId : originalId, message: validation.message };
   };
 

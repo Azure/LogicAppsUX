@@ -8,6 +8,7 @@ import type { Workflow } from '../../common/models/workflow';
 const mockDispatch = vi.fn();
 let mockHasMultipleTriggers = false;
 let mockReadOnly = false;
+let mockGraphMetadataReady = true;
 let mockSelectorState: Record<string, any> = {};
 
 vi.mock('react-redux', () => ({
@@ -22,6 +23,7 @@ vi.mock('../actions/bjsworkflow/compareRevert', () => ({
 vi.mock('../parsers/ParseReduxAction', () => ({
   initializeGraphState: vi.fn((payload: unknown) => ({ type: 'initializeGraphState', payload })),
   invalidateGraphLoadGeneration: vi.fn(),
+  useIsActiveGraphMetadataReady: () => mockGraphMetadataReady,
 }));
 
 vi.mock('../state/designerOptions/designerOptionsSelectors', () => ({
@@ -115,6 +117,7 @@ describe('BJSWorkflowProvider', () => {
     vi.clearAllMocks();
     mockHasMultipleTriggers = false;
     mockReadOnly = false;
+    mockGraphMetadataReady = true;
     mockSelectorState = {
       operations: { loadStatus: { nodesInitialized: false } },
       compare: { isCompareView: false },
@@ -430,7 +433,7 @@ describe('BJSWorkflowProvider', () => {
     }
   });
 
-  it('dispatches recomputeCompareDiff when editable compare state slices change', () => {
+  it.each([false, true])('recomputes the editable Compare diff after changes (paste in progress: %s)', (pasteInProgress) => {
     vi.useFakeTimers();
     try {
       const workflow: Workflow = { definition: { triggers: { manual: {} }, actions: {} }, connectionReferences: {} };
@@ -446,16 +449,18 @@ describe('BJSWorkflowProvider', () => {
         customCode: { files: {} },
       };
 
-      const { rerender } = render(
+      const renderWorkflow = () => (
         <ProviderWrappedContext.Provider value={{} as any}>
           <BJSWorkflowProvider workflow={workflow} compareWorkflow={workflow} isCompareView={true}>
             <div data-testid="shell-child" />
           </BJSWorkflowProvider>
         </ProviderWrappedContext.Provider>
       );
+      const { rerender } = render(renderWorkflow());
       vi.advanceTimersByTime(300);
       expect(recomputeCompareDiff).not.toHaveBeenCalled();
 
+      mockGraphMetadataReady = !pasteInProgress;
       mockSelectorState = {
         ...mockSelectorState,
         operations: {
@@ -463,13 +468,13 @@ describe('BJSWorkflowProvider', () => {
           inputParameters: { Action_1: { parameterGroups: { default: { id: 'default', parameters: [] } } } },
         },
       };
-      rerender(
-        <ProviderWrappedContext.Provider value={{} as any}>
-          <BJSWorkflowProvider workflow={workflow} compareWorkflow={workflow} isCompareView={true}>
-            <div data-testid="shell-child" />
-          </BJSWorkflowProvider>
-        </ProviderWrappedContext.Provider>
-      );
+      rerender(renderWorkflow());
+      if (pasteInProgress) {
+        vi.advanceTimersByTime(200);
+        expect(recomputeCompareDiff).not.toHaveBeenCalled();
+        mockGraphMetadataReady = true;
+        rerender(renderWorkflow());
+      }
 
       vi.advanceTimersByTime(200);
       expect(recomputeCompareDiff).toHaveBeenCalledTimes(1);

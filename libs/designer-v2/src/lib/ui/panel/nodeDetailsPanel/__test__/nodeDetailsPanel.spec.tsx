@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => ({
     },
   },
   isCompareEditable: false,
+  removedNodesMetadata: {},
 }));
 
 vi.mock('react-redux', () => ({
@@ -95,7 +96,7 @@ vi.mock('../../../../core/state/undoRedo/undoRedoSelectors', () => ({
   useUndoRedoClickToggle: () => mocks.undoRedo,
 }));
 vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
-  selectEffectiveNodesMetadata: (state: typeof mocks.state) => state.workflow.nodesMetadata,
+  selectEffectiveNodesMetadata: (state: typeof mocks.state) => ({ ...state.workflow.nodesMetadata, ...mocks.removedNodesMetadata }),
   selectEffectiveOperations: (state: typeof mocks.state) => state.workflow.operations,
   useActionMetadata: () => ({ type: mocks.nodeType }),
   useRunData: () => mocks.runData,
@@ -196,6 +197,7 @@ describe('NodeDetailsPanel', () => {
     mocks.hostAvailable = true;
     mocks.monitorAvailable = true;
     mocks.isCompareEditable = false;
+    mocks.removedNodesMetadata = {};
     mocks.state.compare = { isCompareView: false, nodes: {} };
     mocks.state.workflow.nodesMetadata = {};
     mocks.state.workflow.operations.Action.type = 'Http';
@@ -317,6 +319,19 @@ describe('NodeDetailsPanel', () => {
     expect(isOperationNameValid).toHaveBeenCalledWith('Action', 'NewName', false, {}, {}, expect.anything());
     panelProps().handleTitleUpdate('Action', 'NewName');
     expect(mocks.dispatch).toHaveBeenLastCalledWith({ type: 'replaceId', payload: { originalId: 'Action', newId: 'NewName' } });
+  });
+
+  it('validates Draft renames without reserving names of removed Compare nodes', () => {
+    mocks.isCompareEditable = true;
+    mocks.state.compare = { isCompareView: true, nodes: { Removed: { status: 'removed' } } };
+    const draftMetadata = { Action: { graphId: 'root' }, Another: { graphId: 'root' } };
+    mocks.state.workflow.nodesMetadata = draftMetadata;
+    mocks.removedNodesMetadata = { Removed: { graphId: 'root' } };
+    mountPanel();
+
+    panelProps().onTitleChange('Action', 'Removed');
+
+    expect(isOperationNameValid).toHaveBeenCalledWith('Action', 'Removed', false, draftMetadata, {}, expect.anything());
   });
 
   it('updates descriptions, dismisses, and unpins via the supplied callbacks', () => {
