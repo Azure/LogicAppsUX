@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ExpressionParser,
   InitConnectionService,
   InitExperimentationServiceService,
   InitLoggerService,
@@ -64,9 +65,10 @@ import workflowParametersReducer, {
 } from '../../../state/workflowparameters/workflowparametersSlice';
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
 import { getParameterCompareStatus } from '../../../utils/compare/parameterDiff';
+import { restoreParameterValues } from '../../../utils/compare/revertParameter';
 import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
 import { getCustomCodeFilesWithData, getParameterFromName } from '../../../utils/parameters/helper';
-import { createLiteralValueSegment, createParameterToken } from '../../../utils/parameters/segment';
+import { createExpressionToken, createLiteralValueSegment, createParameterToken } from '../../../utils/parameters/segment';
 import {
   REMOVED_WORKFLOW_PARAM_ID_PREFIX,
   recomputeCompareDiff,
@@ -878,6 +880,82 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     const savedInputs = store.getState().operations.inputParameters.Consumer.parameterGroups.default.parameters;
     expect(savedInputs[0].value).toEqual(duplicate ? parameter.value : []);
     expect(savedInputs[1].preservedValue).toEqual({ kept: true });
+  });
+
+  it('does not reintroduce a deleted producer when reverting and saving a single field', async () => {
+    initConnectionTestManifest('Compose');
+    const compose = (inputs: string) => ({ type: 'Compose', inputs, runAfter: {} });
+    const baseline = makeWorkflow({ Producer: compose('before'), Live: compose('available'), Consumer: compose('baseline') });
+    const draft = makeWorkflow({ Live: compose('available'), Consumer: compose('draft') });
+    const store = buildTestStore(draft, baseline);
+    const token = (text: string) => ({
+      id: text,
+      type: ValueSegmentType.TOKEN,
+      value: text,
+      token: createExpressionToken(ExpressionParser.parseExpression(text)),
+    });
+    const deleted = token("outputs('Producer')");
+    const nested = token("concat('prefix', body('Producer'))");
+    const live = token("outputs('Live')");
+    const literal = createLiteralValueSegment("outputs('Producer') is literal text");
+    const before = {
+      id: 'inputs',
+      type: 'string',
+      parameterKey: 'inputs.$',
+      parameterName: 'inputs',
+      required: false,
+      label: 'Inputs',
+      info: {},
+      value: [deleted, literal, live],
+      preservedValue: { string: "prefix @{body('Producer')}@{outputs('Live')}", escaped: "@@outputs('Producer')" },
+      editorViewModel: { rows: [{ value: [nested, live] }] },
+    } satisfies ParameterInfo;
+    store.dispatch(
+      initializeNodes({
+        nodes: [
+          {
+            id: 'Consumer',
+            nodeInputs: {
+              parameterGroups: {
+                default: {
+                  id: 'default',
+                  parameters: [
+                    { ...before, value: [createLiteralValueSegment('draft')], preservedValue: undefined, editorViewModel: undefined },
+                  ],
+                },
+              },
+            },
+            nodeOutputs: { outputs: {} },
+            nodeDependencies: { inputs: {}, outputs: {} },
+            settings: {},
+          },
+        ],
+      })
+    );
+
+    const applyField = (propertiesToUpdate: Partial<ParameterInfo>) =>
+      store.dispatch(
+        updateNodeParameters({
+          nodeId: 'Consumer',
+          isUserAction: true,
+          parameters: [{ groupId: 'default', parameterId: 'inputs', propertiesToUpdate }],
+        })
+      );
+    applyField({ value: before.value, preservedValue: before.preservedValue, editorViewModel: before.editorViewModel });
+    expect((await serializeWorkflow(store.getState())).definition.actions?.Consumer.inputs).toContain("@{body('Producer')}");
+
+    const restored = restoreParameterValues(before, store.getState());
+    applyField(restored);
+    expect(restored).toEqual({
+      value: [literal, live],
+      preservedValue: { string: "prefix @{outputs('Live')}", escaped: "@@outputs('Producer')" },
+      editorViewModel: { rows: [{ value: [live] }] },
+    });
+    const saved = await serializeWorkflow(store.getState());
+    expect(saved.definition.actions?.Consumer.inputs).toEqual(JSON.stringify(restored.preservedValue));
+    expect(saved.definition.actions?.Producer).toBeUndefined();
+    applyField({ preservedValue: undefined });
+    expect((await serializeWorkflow(store.getState())).definition.actions?.Consumer.inputs).toEqual(`${literal.value}@{outputs('Live')}`);
   });
 
   it('reverts added, modified, and removed notes in pure Draft state', async () => {

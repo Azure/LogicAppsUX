@@ -19,12 +19,8 @@ import {
   updateAgentParametersInNode,
   updateNodeParameters,
 } from '../../../../../core/state/operation/operationMetadataSlice';
-import {
-  cloneCompareValue,
-  findMatchingBeforeParameter,
-  getParameterCompareStatus,
-  isParameterEffectivelyEmpty,
-} from '../../../../../core/utils/compare';
+import { findMatchingBeforeParameter, getParameterCompareStatus, isParameterEffectivelyEmpty } from '../../../../../core/utils/compare';
+import { restoreParameterValues } from '../../../../../core/utils/compare/revertParameter';
 import { useDependencies, useNodesInitialized, useOperationErrorInfo } from '../../../../../core/state/operation/operationSelector';
 import { useIsPanelInPinnedViewMode, usePanelLocation } from '../../../../../core/state/panel/panelSelectors';
 import {
@@ -128,7 +124,7 @@ import { getRoleDefinitionsToAssign } from '../../../../../core/queries/role';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { ConnectionInline } from './connectionInline';
 import { ConnectionsSubMenu } from './connectionsSubMenu';
 import {
@@ -507,6 +503,7 @@ export const ParameterSection = ({
   expressionGroup: TokenGroup[];
 }) => {
   const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
   const intl = useIntl();
   const [sectionExpanded, setSectionExpanded] = useState<boolean>(false);
   const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
@@ -1559,37 +1556,12 @@ export const ParameterSection = ({
         dispatch(revertCompareCodeFile({ nodeId }));
         return;
       }
-      const clonedBeforeValue = Array.isArray(beforeParam?.value) ? cloneCompareValue(beforeParam.value) : [];
-      const clonedBeforeViewModel = beforeParam?.editorViewModel !== undefined ? cloneCompareValue(beforeParam.editorViewModel) : undefined;
-      const clonedPreservedValue = beforeParam?.preservedValue !== undefined ? cloneCompareValue(beforeParam.preservedValue) : undefined;
+      const restored = restoreParameterValues(beforeParam, store.getState());
 
-      const propertiesToUpdate: Partial<ParameterInfo> =
-        diffStatus === 'added'
-          ? beforeParam
-            ? {
-                value: clonedBeforeValue,
-                preservedValue: clonedPreservedValue,
-                editorViewModel: clonedBeforeViewModel,
-                conditionalVisibility: param.conditionalVisibility !== undefined ? (beforeParam.conditionalVisibility ?? false) : undefined,
-              }
-            : {
-                value: [],
-                preservedValue: undefined,
-                editorViewModel: undefined,
-                conditionalVisibility: param.conditionalVisibility === true ? false : param.conditionalVisibility,
-              }
-          : beforeParam
-            ? {
-                value: clonedBeforeValue,
-                preservedValue: clonedPreservedValue,
-                editorViewModel: clonedBeforeViewModel,
-                conditionalVisibility: param.conditionalVisibility !== undefined ? true : undefined,
-              }
-            : {
-                value: [],
-                preservedValue: undefined,
-                editorViewModel: undefined,
-              };
+      const propertiesToUpdate: Partial<ParameterInfo> = { ...restored };
+      if (param.conditionalVisibility !== undefined && (beforeParam || diffStatus === 'added')) {
+        propertiesToUpdate.conditionalVisibility = diffStatus === 'added' ? (beforeParam?.conditionalVisibility ?? false) : true;
+      }
 
       dispatch(storeStateToUndoRedoHistory({ type: updateNodeParameters.type }));
       if (
@@ -1635,7 +1607,7 @@ export const ParameterSection = ({
       }
 
       if (isInitializeVariableOperation(operationInfo)) {
-        const variablesList = clonedBeforeViewModel?.variables;
+        const variablesList = restored.editorViewModel?.variables;
         if (Array.isArray(variablesList)) {
           dispatch(
             updateVariableInfo({
@@ -1651,7 +1623,7 @@ export const ParameterSection = ({
 
       const nodeMetadataInfo = getRecordEntry(nodesMetadata, nodeId);
       if (nodeMetadataInfo?.subgraphType === SUBGRAPH_TYPES.AGENT_CONDITION && nodeMetadataInfo?.parentNodeId) {
-        const agentParameters = (clonedBeforeViewModel?.variables ?? []) as InitializeVariableProps[];
+        const agentParameters = (restored.editorViewModel?.variables ?? []) as InitializeVariableProps[];
         const agentParameterMap: Record<string, AgentParameterDeclaration> = Object.fromEntries(
           agentParameters.map(({ name, type, description }) => [
             name?.[0]?.value,
@@ -1733,6 +1705,7 @@ export const ParameterSection = ({
       operationInfo,
       readOnly,
       selectedFoundryAgent,
+      store,
     ]
   );
 

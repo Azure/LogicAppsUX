@@ -3,20 +3,8 @@ import type { Workflow } from '../../../common/models/workflow';
 import { buildConnectionReferencesFromConnectionsParameter } from '../connectors/connectionsParameter';
 import { SCOPE_CHILD_KEYS } from './compareFilters';
 import { cloneCompareValue as clone } from './parameterDiff';
-import {
-  equals,
-  ExpressionBuilder,
-  ExpressionParser,
-  getRecordEntry,
-  isFunction,
-  isStringInterpolation,
-  isStringLiteral,
-  isTemplateExpression,
-  removeIdTag,
-  type ConnectionReference,
-  type Expression,
-  type LogicAppsV2,
-} from '@microsoft/logic-apps-shared';
+import { cleanReferenceExpression } from './referenceExpressions';
+import { equals, getRecordEntry, removeIdTag, type ConnectionReference, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
 
 const CONTAINER_TYPES = new Set(['scope', 'if', 'foreach', 'until', 'switch', 'agent']);
 
@@ -490,10 +478,7 @@ export const collectDefinitionScriptFiles = (definition: LogicAppsV2.WorkflowDef
   return files;
 };
 
-const operationReferenceFunctions = new Set(['action', 'actions', 'body', 'outputs', 'items', 'result', 'iterationindexes']);
-const expressionBuilder = new ExpressionBuilder();
-
-const collectWorkflowParameterNames = (workflow: Workflow): Set<string> =>
+export const collectWorkflowParameterNames = (workflow: Workflow): Set<string> =>
   new Set(
     [...Object.keys(workflow.parameters ?? {}), ...Object.keys(workflow.definition.parameters ?? {})].map((name) => name.toLowerCase())
   );
@@ -527,50 +512,22 @@ const reconcileOperationReferences = (
     removedVariables.delete(name);
   }
 
-  const referencesMissing = (expression: Expression, checkNewReferences: boolean): boolean => {
-    if (!isFunction(expression)) {
-      return false;
-    }
-    const name = expression.name.toLowerCase();
-    const target = expression.arguments[0];
-    if (target && isStringLiteral(target)) {
-      const symbolName = target.value.toLowerCase();
-      if (name === 'parameters' && checkNewReferences && missingBaselineParameters.has(symbolName)) {
-        return true;
-      }
-      if (
-        name === 'variables'
-          ? removedVariables.has(symbolName) || (checkNewReferences && !liveVariables.has(symbolName))
-          : operationReferenceFunctions.has(name) && (removedIds.has(target.value) || (checkNewReferences && !liveIds.has(target.value)))
-      ) {
-        return true;
-      }
-    }
-    return (
-      expression.arguments.some((arg) => referencesMissing(arg, checkNewReferences)) ||
-      expression.dereferences.some(({ expression }) => referencesMissing(expression, checkNewReferences))
-    );
-  };
   const cleanValue = (value: unknown, previous: unknown): unknown => {
     const checkNewReferences = value !== previous;
     if (!checkNewReferences && !removedIds.size && !removedVariables.size) {
       return value;
     }
-    if (typeof value === 'string' && isTemplateExpression(value)) {
-      let expression: Expression;
-      try {
-        expression = ExpressionParser.parseTemplateExpression(value);
-      } catch {
-        // Leave incomplete Draft expressions intact.
-        return value;
-      }
-      if (isStringInterpolation(expression)) {
-        const segments = expression.segments.filter((segment) => !referencesMissing(segment, checkNewReferences));
-        return segments.length === expression.segments.length
-          ? value
-          : expressionBuilder.buildTemplateExpression({ ...expression, segments });
-      }
-      return referencesMissing(expression, checkNewReferences) ? '' : value;
+    if (typeof value === 'string') {
+      return cleanReferenceExpression(value, (kind, name) => {
+        switch (kind) {
+          case 'parameter':
+            return checkNewReferences && missingBaselineParameters.has(name);
+          case 'variable':
+            return removedVariables.has(name) || (checkNewReferences && !liveVariables.has(name));
+          case 'operation':
+            return removedIds.has(name) || (checkNewReferences && !liveIds.has(name));
+        }
+      });
     }
     if (value && typeof value === 'object') {
       let changed = false;
