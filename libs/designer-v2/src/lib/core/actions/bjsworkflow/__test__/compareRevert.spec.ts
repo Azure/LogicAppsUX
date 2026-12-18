@@ -12,7 +12,7 @@ import {
 } from '@microsoft/logic-apps-shared';
 import { configureStore } from '@reduxjs/toolkit';
 import { ValueSegmentType, type ParameterInfo } from '@microsoft/designer-ui';
-import { revertCompareCodeFile } from '../compare/revertThunks';
+import { revertCompareCodeFile, revertCompareVariables } from '../compare/revertThunks';
 import type { Workflow } from '../../../../common/models/workflow';
 import { Deserialize as BJSDeserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import { getReactQueryClient } from '../../../ReactQueryProvider';
@@ -780,6 +780,51 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
       [ErrorLevel.DynamicInputs]: inputsError,
       [ErrorLevel.DynamicOutputs]: outputsError,
     });
+  });
+
+  it('rehydrates variable declarations after field Revert and restores their consumers on Undo', async () => {
+    getReactQueryClient().clear();
+    InitOperationManifestService({
+      isSupported: (type: string) => type === 'InitializeVariable',
+      isBuiltInConnector: () => true,
+      isAliasingSupported: () => false,
+      getOperationInfo: vi.fn().mockResolvedValue({ connectorId: 'connectionProviders/variable', operationId: 'initializevariable' }),
+      getOperationManifest: vi.fn().mockResolvedValue({
+        properties: {
+          inputs: {
+            type: 'object',
+            properties: { variables: { type: 'array', 'x-ms-editor': 'initializevariable' } },
+            required: ['variables'],
+          },
+        },
+      }),
+    } as any);
+    const initialize = (name: string) => ({
+      type: 'InitializeVariable',
+      inputs: { variables: [{ name, type: 'string', value: 'ready' }] },
+      runAfter: {},
+    });
+    const baseline = makeWorkflow({ Init: initialize('Production') });
+    const draft = makeWorkflow({ Init: initialize('Draft') });
+    draft.definition.outputs = { result: { type: 'String', value: "@variables('Draft')" } };
+    const store = buildTestStore(draft, baseline);
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: baseline })).unwrap();
+    await vi.waitFor(() => expect(isActiveGraphMetadataReady(store.getState())).toBe(true));
+    const serializeDraft = () => serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
+
+    await store.dispatch(revertCompareVariables({ nodeId: 'Init' })).unwrap();
+
+    const reverted = (await serializeDraft()).definition;
+    expect(reverted.actions.Init.inputs).toEqual(initialize('Production').inputs);
+    expect(reverted.outputs?.result).toBeUndefined();
+    expect(store.getState().tokens.variables.Init).toEqual([expect.objectContaining({ name: 'Production' })]);
+    expect(store.getState().undoRedo.past).toHaveLength(1);
+
+    await store.dispatch(onUndoClick()).unwrap();
+
+    const restored = (await serializeDraft()).definition;
+    expect(restored.actions.Init.inputs).toEqual(initialize('Draft').inputs);
+    expect(restored.outputs).toEqual(draft.definition.outputs);
   });
 
   it('reverts only runAfter via revertCompareRunAfter while preserving other edits', async () => {

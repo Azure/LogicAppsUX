@@ -27,6 +27,7 @@ import {
   patchWorkflowRevertCodeFile,
   patchWorkflowRevertNode,
   patchWorkflowRevertRunAfter,
+  patchWorkflowRevertVariables,
   type RevertPatchResult,
 } from '../../../utils/compare';
 import { withHistoryTransaction } from '../../../utils/middleware';
@@ -328,6 +329,24 @@ export const revertCompareRunAfter = createAsyncThunk(
       actionType: revertCompareRunAfter.pending.type,
       patchFn: (draftWorkflow, baselineWorkflow, draftNodeId) =>
         patchWorkflowRevertRunAfter(draftWorkflow, baselineWorkflow, nodeId, draftNodeId),
+      getState,
+      dispatch: dispatch as AppDispatch,
+      requestId,
+    });
+  }
+);
+
+export const revertCompareVariables = createAsyncThunk(
+  'compare/revertVariables',
+  async ({ nodeId }: { nodeId: string }, { getState, dispatch, requestId }) => {
+    if (!canExecuteCompareRevert(getState() as RootState)) {
+      return;
+    }
+
+    await applyWorkflowRevertPatch({
+      nodeId,
+      actionType: revertCompareVariables.pending.type,
+      patchFn: (draft, baseline, draftNodeId) => patchWorkflowRevertVariables(draft, baseline, nodeId, draftNodeId),
       getState,
       dispatch: dispatch as AppDispatch,
       requestId,

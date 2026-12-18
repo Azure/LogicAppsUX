@@ -6,6 +6,7 @@ import {
   isA2ATriggerOperation,
   patchWorkflowRevertNode,
   patchWorkflowRevertRunAfter,
+  patchWorkflowRevertVariables,
   resolveAcyclicRunAfter,
 } from '../revertPatch';
 
@@ -65,6 +66,51 @@ it('clears unresolved baseline expressions only where Revert restored them', () 
 });
 
 describe('revertPatch (pure JSON compare revert)', () => {
+  it('reverts only the variable declarations and reconciles their consumers', () => {
+    const baseline = makeWorkflow({
+      Init: { type: 'InitializeVariable', inputs: { variables: [{ name: 'Production', type: 'string' }] }, runAfter: {} },
+    });
+    const draft = makeWorkflow({
+      Init: {
+        type: 'InitializeVariable',
+        description: 'Draft description',
+        inputs: { variables: [{ name: 'Draft', type: 'string' }] },
+        runAfter: {},
+      },
+      Other: { type: 'InitializeVariable', inputs: { variables: [{ name: 'Shared', type: 'string' }] }, runAfter: {} },
+      Consumer: { type: 'Compose', inputs: "keep @{variables('Shared')}@{variables('Draft')}", runAfter: {} },
+    });
+    draft.definition.outputs = { result: { type: 'String', value: "@variables('Draft')" } };
+
+    const { workflow, changed } = patchWorkflowRevertVariables(draft, baseline, 'Init', 'Init');
+
+    expect(changed).toBe(true);
+    expect(workflow.definition.actions.Init).toEqual({ ...baseline.definition.actions.Init, description: 'Draft description' });
+    expect(workflow.definition.actions.Consumer.inputs).toBe("keep @{variables('Shared')}");
+    expect(workflow.definition.outputs).toEqual({});
+    expect(draft.definition.actions.Consumer.inputs).toContain("variables('Draft')");
+  });
+
+  it('clears only newly dangling channel expressions after removing an upstream action', () => {
+    const channels = {
+      in: { incoming: { trigger: { type: 'Request', inputs: "@outputs('Upstream')" } } },
+      out: {
+        outgoing: { action: { type: 'Compose', inputs: "keep @{outputs('Live')}@{outputs('Upstream')}@{outputs('AlreadyMissing')}" } },
+      },
+    };
+    const live = { type: 'Compose', inputs: 'live', runAfter: {} };
+    const baseline = makeWorkflow({ Agent: { type: 'Agent', channels, runAfter: {} }, Live: live });
+    const draft = makeWorkflow({ ...baseline.definition.actions, Upstream: live });
+
+    const { workflow } = patchWorkflowRevertNode(draft, baseline, 'Upstream');
+
+    expect(workflow.definition.actions.Agent.channels).toEqual({
+      in: { incoming: { trigger: { type: 'Request', inputs: '' } } },
+      out: { outgoing: { action: { type: 'Compose', inputs: "keep @{outputs('Live')}@{outputs('AlreadyMissing')}" } } },
+    });
+    expect(draft.definition.actions.Agent.channels).toEqual(channels);
+  });
+
   it('clears references to removed descendants without changing surviving tokens or Draft input', () => {
     const consumer = {
       type: 'Compose',

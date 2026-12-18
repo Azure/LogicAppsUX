@@ -5,6 +5,7 @@ import { SCOPE_CHILD_KEYS } from './compareFilters';
 import { cloneCompareValue as clone } from './parameterDiff';
 import { cleanReferenceExpression } from './referenceExpressions';
 import { equals, getRecordEntry, removeIdTag, type ConnectionReference, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
+import isEqual from 'lodash.isequal';
 
 const CONTAINER_TYPES = new Set(['scope', 'if', 'foreach', 'until', 'switch', 'agent']);
 
@@ -559,7 +560,7 @@ const reconcileOperationReferences = (
     }
     const fields = operation as Record<string, unknown>;
     const previousFields = previousOperations.get(id) as Record<string, unknown> | undefined;
-    for (const key of ['inputs', 'expression', 'foreach', 'splitOn', 'conditions', 'trackedProperties']) {
+    for (const key of ['inputs', 'expression', 'foreach', 'splitOn', 'conditions', 'trackedProperties', 'channels']) {
       if (key in fields) {
         fields[key] = cleanValue(fields[key], getRecordEntry(previousFields, key));
       }
@@ -1064,17 +1065,42 @@ export const patchWorkflowRevertNode = (
   if (!result.deletedAddedNode && hasDuplicateOperationNames(result.workflow.definition)) {
     return { workflow: draftWorkflow, changed: false, blockedByIdCollision: true };
   }
-  const liveParameters = collectWorkflowParameterNames(result.workflow);
-  const missingBaselineParameters = collectWorkflowParameterNames(baselineWorkflow);
-  for (const name of liveParameters) {
-    missingBaselineParameters.delete(name);
-  }
-  reconcileOperationReferences(draftWorkflow.definition, result.workflow.definition, missingBaselineParameters);
+  reconcileRevertedWorkflowReferences(draftWorkflow, result.workflow, baselineWorkflow);
   const baseline = findNodeLocationInDefinition(baselineWorkflow.definition, removeIdTag(nodeId))?.operation;
   const draft = findNodeLocationInDefinition(draftWorkflow.definition, removeIdTag(draftNodeIdOverride ?? nodeId))?.operation;
   const fileName = getOperationScriptFileName(baseline);
   // A file reference change must not overwrite edits already staged for the destination file.
   return fileName && fileName === getOperationScriptFileName(draft) ? { ...result, restoreScriptContents: fileName } : result;
+};
+
+const reconcileRevertedWorkflowReferences = (draft: Workflow, next: Workflow, baseline: Workflow): void => {
+  const missingBaselineParameters = collectWorkflowParameterNames(baseline);
+  for (const name of collectWorkflowParameterNames(next)) {
+    missingBaselineParameters.delete(name);
+  }
+  reconcileOperationReferences(draft.definition, next.definition, missingBaselineParameters);
+};
+
+export const patchWorkflowRevertVariables = (
+  draftWorkflow: Workflow,
+  baselineWorkflow: Workflow,
+  nodeId: string,
+  draftNodeId: string
+): RevertPatchResult => {
+  const baseline = findNodeLocationInDefinition(baselineWorkflow.definition, nodeId)?.operation;
+  const nextDraft = clone(draftWorkflow);
+  const draft = findNodeLocationInDefinition(nextDraft.definition, draftNodeId)?.operation;
+  if (
+    !equals(draft?.type, constants.SERIALIZED_TYPE.INITIALIZE_VARIABLE) ||
+    !equals(baseline?.type, constants.SERIALIZED_TYPE.INITIALIZE_VARIABLE) ||
+    !Array.isArray(baseline.inputs?.variables) ||
+    isEqual(draft.inputs?.variables, baseline.inputs.variables)
+  ) {
+    return { workflow: draftWorkflow, changed: false };
+  }
+  draft.inputs = { ...draft.inputs, variables: clone(baseline.inputs.variables) };
+  reconcileRevertedWorkflowReferences(draftWorkflow, nextDraft, baselineWorkflow);
+  return { workflow: nextDraft, changed: true, revertedDraftIds: [draftNodeId] };
 };
 
 export const patchWorkflowRevertCodeFile = (

@@ -1,5 +1,5 @@
 import constants from '../../../../../common/constants';
-import { revertCompareCodeFile } from '../../../../../core/actions/bjsworkflow/compare/revertThunks';
+import { revertCompareCodeFile, revertCompareVariables } from '../../../../../core/actions/bjsworkflow/compare/revertThunks';
 import { storeStateToUndoRedoHistory } from '../../../../../core/actions/bjsworkflow/undoRedo';
 import { bumpCompareRevertVersion } from '../../../../../core/state/compare/compareSlice';
 import {
@@ -1556,6 +1556,10 @@ export const ParameterSection = ({
         dispatch(revertCompareCodeFile({ nodeId }));
         return;
       }
+      if (isInitializeVariableOperation(operationInfo) && param.editor === constants.EDITOR.INITIALIZE_VARIABLE) {
+        dispatch(revertCompareVariables({ nodeId }));
+        return;
+      }
       const restored = restoreParameterValues(beforeParam, store.getState());
 
       const propertiesToUpdate: Partial<ParameterInfo> = { ...restored };
@@ -1604,21 +1608,6 @@ export const ParameterSection = ({
         }
         existingPendingUpdateRef.current = nextPendingUpdate;
         setPendingFoundryInstructions(nextPendingInstructions);
-      }
-
-      if (isInitializeVariableOperation(operationInfo)) {
-        const variablesList = restored.editorViewModel?.variables;
-        if (Array.isArray(variablesList)) {
-          dispatch(
-            updateVariableInfo({
-              id: nodeId,
-              variables: variablesList.map((v: InitializeVariableProps) => ({
-                name: v.name?.[0]?.value ?? '',
-                type: v.type?.[0]?.value ?? '',
-              })),
-            })
-          );
-        }
       }
 
       const nodeMetadataInfo = getRecordEntry(nodesMetadata, nodeId);
@@ -1709,6 +1698,23 @@ export const ParameterSection = ({
     ]
   );
 
+  const getParameterRevert = (
+    param: ParameterInfo,
+    beforeParam: ParameterInfo | undefined,
+    diffStatus: 'added' | 'modified' | 'removed'
+  ) => {
+    if (
+      readOnly ||
+      !isCompareEditable ||
+      (isInitializeVariableOperation(operationInfo) &&
+        param.editor === constants.EDITOR.INITIALIZE_VARIABLE &&
+        beforeParam?.editor !== constants.EDITOR.INITIALIZE_VARIABLE)
+    ) {
+      return undefined;
+    }
+    return () => handleRevertParameter(param, beforeParam, diffStatus);
+  };
+
   const matchedBeforeKeys = new Set<string>();
   const settings: Settings[] = group?.parameters
     .filter((x) => !x.hideInUI && shouldUseParameterInGroup(x, group.parameters))
@@ -1730,7 +1736,7 @@ export const ParameterSection = ({
             compareDiff: {
               status: diffStatus,
               beforeSettingProp,
-              onRevert: isCompareEditable && !readOnly ? () => handleRevertParameter(param, beforeParam, diffStatus) : undefined,
+              onRevert: getParameterRevert(param, beforeParam, diffStatus),
             },
           };
         }
@@ -1758,10 +1764,7 @@ export const ParameterSection = ({
         compareDiff: {
           status: 'removed',
           beforeSettingProp,
-          onRevert:
-            isCompareEditable && !readOnly && matchingDraftParam
-              ? () => handleRevertParameter(matchingDraftParam, beforeParam, 'removed')
-              : undefined,
+          onRevert: matchingDraftParam ? getParameterRevert(matchingDraftParam, beforeParam, 'removed') : undefined,
         },
       });
     }
