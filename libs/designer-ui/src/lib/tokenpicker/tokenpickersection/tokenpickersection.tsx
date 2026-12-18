@@ -14,7 +14,6 @@ export interface TokenPickerBaseProps {
   selectedMode: TokenPickerMode;
   searchQuery: string;
   expressionEditorRef: MutableRefObject<CodeMirrorEditorRef | null>;
-  expression: ExpressionEditorEvent;
   setExpression: Dispatch<SetStateAction<ExpressionEditorEvent>>;
   getValueSegmentFromToken: GetValueSegmentHandler;
   tokenClickedCallback?: (token: ValueSegment) => void;

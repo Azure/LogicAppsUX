@@ -1,5 +1,6 @@
 import type { OutputToken } from '../..';
-import { getReducedTokenList } from '../tokenpickerhelpers';
+import { getReducedTokenList, insertIntoExpression } from '../tokenpickerhelpers';
+import { EditorState } from '@codemirror/state';
 import { describe, it, expect } from 'vitest';
 describe('ui/tokenPicker/tokenPickerSection helpers', () => {
   describe('getReducedTokenList', () => {
@@ -303,5 +304,42 @@ describe('ui/tokenPicker/tokenPickerSection helpers', () => {
         { isAdvanced: true, value: 'Value 6' },
       ]);
     });
+  });
+});
+
+describe('insertIntoExpression', () => {
+  const variable = "variables('name')";
+
+  it('inserts a variable at the caret on the second line of an LF expression', () => {
+    const doc = "concat('a',\n  )";
+    const at = doc.lastIndexOf(')');
+    const state = EditorState.create({ doc, selection: { anchor: at } });
+
+    const result = insertIntoExpression(state, variable, 0);
+
+    expect(result.newDoc.toString()).toBe("concat('a',\n  variables('name'))");
+    expect(result.newSelection.main.head).toBe(at + variable.length);
+  });
+
+  it('replaces a selection that spans two lines without changing the surrounding text', () => {
+    const doc = "concat('a',\n  placeholder +\n  suffix, 'b')";
+    const anchor = doc.indexOf('placeholder');
+    const head = doc.indexOf('suffix') + 'suffix'.length;
+    const state = EditorState.create({ doc, selection: { anchor, head } });
+
+    const result = insertIntoExpression(state, variable, 0);
+
+    expect(result.newDoc.toString()).toBe("concat('a',\n  variables('name'), 'b')");
+    expect(result.newSelection.main.empty).toBe(true);
+    expect(result.newSelection.main.head).toBe(anchor + variable.length);
+  });
+
+  it('keeps the caret inside the parentheses when inserting a function', () => {
+    const state = EditorState.create({ doc: 'add(1, )', selection: { anchor: 7 } });
+
+    const result = insertIntoExpression(state, 'int()', -1);
+
+    expect(result.newDoc.toString()).toBe('add(1, int())');
+    expect(result.newSelection.main.head).toBe(11);
   });
 });

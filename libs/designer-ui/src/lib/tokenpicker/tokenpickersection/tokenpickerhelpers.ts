@@ -1,3 +1,4 @@
+import type { EditorState, Transaction } from '@codemirror/state';
 import type { OutputToken } from '..';
 
 export const getReducedTokenList = (
@@ -30,4 +31,15 @@ export const getReducedTokenList = (
   }
 
   return filteredTokens.slice(0, maxRowsShown);
+};
+
+/** CodeMirror selections use document offsets, including across line breaks. */
+export const insertIntoExpression = (state: EditorState, text: string, caretOffset: number): Transaction => {
+  const { from, to } = state.selection.main;
+  const insert = state.toText(text);
+  return state.update({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length + caretOffset },
+    userEvent: 'input',
+  });
 };
