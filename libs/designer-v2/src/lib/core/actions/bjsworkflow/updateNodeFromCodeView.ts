@@ -1,7 +1,7 @@
 import { getTriggerNodeId, type AppDispatch, type RootState } from '../..';
 import type { LogicAppsV2 } from '@microsoft/logic-apps-shared';
 import { OperationManifestService, equals, getRecordEntry } from '@microsoft/logic-apps-shared';
-import { createAsyncThunk } from '@reduxjs/toolkit';
+import { createAsyncThunk, type Dispatch } from '@reduxjs/toolkit';
 import { getActiveGraphLoadGeneration } from '../../parsers/ParseReduxAction';
 import { setIsPanelLoading } from '../../state/panel/panelSlice';
 import { initializeNodes, replaceActionMetadata, updateErrorDetails } from '../../state/operation/operationMetadataSlice';
@@ -63,6 +63,7 @@ export const updateNodeFromCodeView = createAsyncThunk(
         !getRecordEntry(current.workflow.operations, nodeId)
       );
     };
+    const guardedDispatch: Dispatch = (action) => (isStale() ? action : dispatch(action));
 
     dispatch(setIsPanelLoading(true));
     try {
@@ -100,13 +101,19 @@ export const updateNodeFromCodeView = createAsyncThunk(
       dispatch(updateErrorDetails({ id: nodeId, clear: true }));
       let nodeData: NodeDataWithOperationMetadata[] | undefined;
       if (isManagedMcpOperation(serializedOperation)) {
-        nodeData = await initializeOperationDetailsForManagedMcpServer(nodeId, serializedOperation, references, workflowKind, dispatch);
+        nodeData = await initializeOperationDetailsForManagedMcpServer(
+          nodeId,
+          serializedOperation,
+          references,
+          workflowKind,
+          guardedDispatch
+        );
       } else if (serializedOperation.type === Constants.NODE.TYPE.CONNECTOR) {
         nodeData = await initializeConnectorOperationDetails(
           nodeId,
           serializedOperation as LogicAppsV2.ConnectorAction,
           workflowKind,
-          dispatch
+          guardedDispatch
         );
       } else if (operationManifestService.isSupported(serializedOperation.type, serializedOperation.kind)) {
         nodeData = await initializeOperationDetailsForManifest(
@@ -115,10 +122,17 @@ export const updateNodeFromCodeView = createAsyncThunk(
           {} /* customCode */,
           isTrigger,
           workflowKind,
-          dispatch
+          guardedDispatch
         );
       } else {
-        nodeData = await initializeOperationDetailsForSwagger(nodeId, serializedOperation, references, isTrigger, workflowKind, dispatch);
+        nodeData = await initializeOperationDetailsForSwagger(
+          nodeId,
+          serializedOperation,
+          references,
+          isTrigger,
+          workflowKind,
+          guardedDispatch
+        );
       }
 
       if (isStale() || !nodeData || nodeData.length === 0) {
@@ -161,7 +175,7 @@ export const updateNodeFromCodeView = createAsyncThunk(
       dispatch(deinitializeTokensAndVariables({ id: nodeId }));
       dispatch(initializeTokensAndVariables({ outputTokens, variables }));
 
-      await initializeDynamicDataInNodes(getState as () => RootState, dispatch, [nodeId]);
+      await initializeDynamicDataInNodes(getState as () => RootState, guardedDispatch, [nodeId]);
       if (isStale()) {
         return;
       }

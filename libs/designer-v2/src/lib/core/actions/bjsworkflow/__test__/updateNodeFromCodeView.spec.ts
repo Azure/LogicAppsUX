@@ -4,7 +4,12 @@ import { InitOperationManifestService, type LogicAppsV2 } from '@microsoft/logic
 import { updateNodeFromCodeView } from '../updateNodeFromCodeView';
 import { invalidateGraphLoadGeneration } from '../../../parsers/ParseReduxAction';
 import workflowReducer from '../../../state/workflow/workflowSlice';
-import operationsReducer, { initializeNodes } from '../../../state/operation/operationMetadataSlice';
+import operationsReducer, {
+  ErrorLevel,
+  initializeNodes,
+  initializeOperationInfo,
+  updateErrorDetails,
+} from '../../../state/operation/operationMetadataSlice';
 import tokensReducer, { initializeTokensAndVariables } from '../../../state/tokens/tokensSlice';
 import panelReducer from '../../../state/panel/panelSlice';
 import connectionsReducer, { initializeConnectionReferences, setNodeConnectionMapping } from '../../../state/connection/connectionSlice';
@@ -339,28 +344,61 @@ describe('updateNodeFromCodeView', () => {
   });
 
   test('aborts stale metadata and token writes if graph load generation advances mid-flight', async () => {
-    let resolveManifest!: (value: any) => void;
+    let resumeManifest!: () => void;
     let notifyManifestStarted!: () => void;
     const manifestStarted = new Promise<void>((resolve) => {
       notifyManifestStarted = resolve;
     });
-    mockManifest.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveManifest = resolve;
-          notifyManifestStarted();
-        })
-    );
+    const pendingManifest = new Promise<void>((resolve) => {
+      resumeManifest = resolve;
+    });
+    mockManifest.mockImplementationOnce(async (nodeId, _operation, _files, _isTrigger, _workflowKind, dispatch) => {
+      notifyManifestStarted();
+      await pendingManifest;
+      dispatch(initializeOperationInfo({ id: nodeId, type: 'Compose', connectorId: 'stale', operationId: 'stale' }));
+      dispatch(updateErrorDetails({ id: nodeId, errorInfo: { level: ErrorLevel.Critical, message: 'Stale manifest failure' } }));
+      return [makeNodeData(nodeId)];
+    });
     const staleVars = [{ name: 'staleVar', type: 'String' }];
     mockInitializeVariables.mockReturnValue({ C: staleVars } as any);
 
     const promise = store.dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: composeWithoutRunAfter }));
     await manifestStarted;
     invalidateGraphLoadGeneration();
-    resolveManifest([makeNodeData('C')]);
+    store.dispatch(initializeOperationInfo({ id: 'C', type: 'Compose', connectorId: 'restored', operationId: 'restored' }));
+    resumeManifest();
     await promise;
 
+    expect(store.getState().operations.operationInfo.C?.operationId).toBe('restored');
+    expect(store.getState().operations.errors.C?.[ErrorLevel.Critical]).toBeUndefined();
     expect((store.getState().tokens.variables as any).C).toBeUndefined();
     expect(store.getState().panel.isLoading).toBe(false);
+  });
+
+  test.each([false, true])('only applies dispatches from the current dynamic hydration (superseded: %s)', async (superseded) => {
+    let resumeHydration!: () => void;
+    let notifyHydrationStarted!: () => void;
+    const pendingHydration = new Promise<void>((resolve) => {
+      resumeHydration = resolve;
+    });
+    const hydrationStarted = new Promise<void>((resolve) => {
+      notifyHydrationStarted = resolve;
+    });
+    vi.mocked(operationDeserializer.initializeDynamicDataInNodes).mockImplementationOnce(async (_getState, dispatch) => {
+      notifyHydrationStarted();
+      await pendingHydration;
+      dispatch(updateErrorDetails({ id: 'C', errorInfo: { level: ErrorLevel.Critical, message: 'Hydration failure' } }));
+    });
+
+    const promise = store.dispatch(updateNodeFromCodeView({ nodeId: 'C', serializedOperation: composeWithoutRunAfter }));
+    await hydrationStarted;
+    if (superseded) {
+      invalidateGraphLoadGeneration();
+    }
+    resumeHydration();
+    await promise;
+
+    expect(store.getState().operations.errors.C?.[ErrorLevel.Critical]?.message).toBe(superseded ? undefined : 'Hydration failure');
+    expect(initialize.updateAllUpstreamNodes).toHaveBeenCalledTimes(superseded ? 0 : 1);
   });
 });
