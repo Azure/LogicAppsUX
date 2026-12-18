@@ -6,6 +6,7 @@ import { isWorkflowEditLocked } from '../../state/designerOptions/workflowEditLo
 import { setStateAfterUndoRedo } from '../../state/global';
 import { changePanelNode, setSelectedPanelActiveTab } from '../../state/panel/panelSlice';
 import { saveStateToHistory, updateStateHistoryOnRedoClick, updateStateHistoryOnUndoClick } from '../../state/undoRedo/undoRedoSlice';
+import type { StateHistoryItem } from '../../state/undoRedo/undoRedoTypes';
 import type { RootState } from '../../store';
 import {
   getCompressedSlicesFromRootState,
@@ -15,6 +16,15 @@ import {
   shouldSkipSavingStateToHistory,
 } from '../../utils/undoredo';
 import { getAllPendingFoundryUpdates, restorePendingFoundryUpdates } from './foundryUpdates';
+
+export const captureUndoRedoCheckpoint = (rootState: RootState, includeDefinition: boolean): StateHistoryItem => {
+  const compressedSlices = getCompressedSlicesFromRootState(rootState, includeDefinition);
+  const pendingFoundryUpdates = getAllPendingFoundryUpdates();
+  return {
+    compressedSlices,
+    ...(Object.keys(pendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates } : {}),
+  };
+};
 
 export const storeStateToUndoRedoHistory = createAsyncThunk(
   'storeStateToUndoRedoHistory',
@@ -30,13 +40,10 @@ export const storeStateToUndoRedoHistory = createAsyncThunk(
     try {
       const editedPanelTab = getEditedPanelTab(action.type);
       const editedPanelNode = getEditedPanelNode(action.type, rootState);
-      const compressedSlices = getCompressedSlicesFromRootState(rootState, action.includeDefinition === true);
-      const pendingFoundryUpdates = getAllPendingFoundryUpdates();
       dispatch(
         saveStateToHistory({
           stateHistoryItem: {
-            compressedSlices,
-            ...(Object.keys(pendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates } : {}),
+            ...captureUndoRedoCheckpoint(rootState, action.includeDefinition === true),
             editedPanelTab,
             editedPanelNode,
           },
@@ -77,20 +84,14 @@ export const onUndoClick = createAsyncThunk('onUndoClick', async (_, { dispatch,
 
   const previousStateHistoryItem = undoRedoState.past[undoRedoState.past.length - 1];
   const previousDecompressedState = getRootStateFromCompressedSlices(previousStateHistoryItem.compressedSlices, currentRootState);
-  const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
-  const currentPendingFoundryUpdates = getAllPendingFoundryUpdates();
+  const currentCheckpoint = captureUndoRedoCheckpoint(currentRootState, true);
 
   // Change current state to previous state
   dispatch(setStateAfterUndoRedo(previousDecompressedState));
   restorePendingFoundryUpdates(previousStateHistoryItem.pendingFoundryUpdates);
 
   // Store current state to state history
-  dispatch(
-    updateStateHistoryOnUndoClick({
-      compressedSlices: currentCompressedSlices,
-      ...(Object.keys(currentPendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates: currentPendingFoundryUpdates } : {}),
-    })
-  );
+  dispatch(updateStateHistoryOnUndoClick(currentCheckpoint));
 
   // If the updates were panel related, change panel node and tab to the changed ones
   const panelNode = previousStateHistoryItem.editedPanelNode;
@@ -126,20 +127,14 @@ export const onRedoClick = createAsyncThunk('onRedoClick', async (_, { dispatch,
 
   const nextStateHistoryItem = undoRedoState.future[0];
   const nextDecompressedState = getRootStateFromCompressedSlices(nextStateHistoryItem.compressedSlices, currentRootState);
-  const currentCompressedSlices = getCompressedSlicesFromRootState(currentRootState, true);
-  const currentPendingFoundryUpdates = getAllPendingFoundryUpdates();
+  const currentCheckpoint = captureUndoRedoCheckpoint(currentRootState, true);
 
   // Change current state to next state
   dispatch(setStateAfterUndoRedo(nextDecompressedState));
   restorePendingFoundryUpdates(nextStateHistoryItem.pendingFoundryUpdates);
 
   // Store current state to state history
-  dispatch(
-    updateStateHistoryOnRedoClick({
-      compressedSlices: currentCompressedSlices,
-      ...(Object.keys(currentPendingFoundryUpdates).length > 0 ? { pendingFoundryUpdates: currentPendingFoundryUpdates } : {}),
-    })
-  );
+  dispatch(updateStateHistoryOnRedoClick(currentCheckpoint));
 
   // If the updates were panel related, change panel node and tab to the changed ones
   const panelNode = undoRedoState.currentEditedPanelNode;
