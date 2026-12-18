@@ -29,7 +29,7 @@ export const initialState: WorkflowParametersState = {
 
 export const validateParameter = (
   id: string,
-  data: { name?: string; type?: string; value?: string; defaultValue?: string },
+  data: { name?: string; type?: string; value?: unknown; defaultValue?: unknown },
   keyToValidate: string,
   allDefinitions: Record<string, WorkflowParameterDefinition>,
   required = true
@@ -62,8 +62,13 @@ export const validateParameter = (
 
     case 'value':
     case 'defaultvalue': {
-      const valueToValidate = equals(keyToValidate, 'value') ? data.value : data.defaultValue;
+      const rawValue = equals(keyToValidate, 'value') ? data.value : data.defaultValue;
       const { type } = data;
+      const valueToValidate = normalizeParameterFieldValue(rawValue);
+      if (equals(type, UIConstants.WORKFLOW_PARAMETER_TYPE.OBJECT) && (rawValue === null || valueToValidate?.trim() === 'null')) {
+        return undefined;
+      }
+
       if (valueToValidate === '' || valueToValidate === undefined) {
         if (!required) {
           return undefined;
@@ -128,28 +133,22 @@ export const workflowParametersSlice = createSlice({
         }
 
         const targetDef = nextDefinitions[targetId];
-        const normalizedTarget = {
-          name: targetDef.name,
-          type: targetDef.type,
-          value: normalizeParameterFieldValue(targetDef.value),
-          defaultValue: normalizeParameterFieldValue(targetDef.defaultValue),
-        };
         const carriedErrors: Record<string, string | undefined> = {};
 
         if (oldErrors.name) {
-          const nameError = validateParameter(targetId, normalizedTarget, 'name', nextDefinitions);
+          const nameError = validateParameter(targetId, targetDef, 'name', nextDefinitions);
           if (nameError) {
             carriedErrors.name = nameError;
           }
         }
         if (oldErrors.value) {
-          const valueError = validateParameter(targetId, normalizedTarget, 'value', nextDefinitions);
+          const valueError = validateParameter(targetId, targetDef, 'value', nextDefinitions);
           if (valueError) {
             carriedErrors.value = valueError;
           }
         }
         if (oldErrors.defaultValue) {
-          const defaultValueError = validateParameter(targetId, normalizedTarget, 'defaultValue', nextDefinitions);
+          const defaultValueError = validateParameter(targetId, targetDef, 'defaultValue', nextDefinitions);
           if (defaultValueError) {
             carriedErrors.defaultValue = defaultValueError;
           }

@@ -745,6 +745,45 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(store.getState().compare.workflowParameters.Rem_Param.status).toBe('unchanged');
   });
 
+  it.each([
+    { field: 'value', removed: false, legacy: false },
+    { field: 'defaultValue', removed: false, legacy: true },
+    { field: 'value', removed: true, legacy: false },
+    { field: 'defaultValue', removed: true, legacy: true },
+  ] as const)('restores explicit null Object $field (removed: $removed)', async ({ field, removed, legacy }) => {
+    const baseline = makeWorkflow({}, { parameters: { Config: { type: 'Object', [field]: null } } });
+    const draft = makeWorkflow({}, { parameters: removed ? {} : { Config: { type: 'Object', [field]: { enabled: true } } } });
+    const store = buildTestStore(draft, baseline);
+    store.dispatch(initDesignerOptions({ useLegacyWorkflowParameters: legacy }));
+    expect(store.getState().compare.workflowParameters.Config.status).toBe(removed ? 'removed' : 'modified');
+
+    await store
+      .dispatch(
+        revertCompareWorkflowParameter(
+          removed ? { parameterId: `${REMOVED_WORKFLOW_PARAM_ID_PREFIX}Config` } : { parameterId: 'Config', field }
+        )
+      )
+      .unwrap();
+
+    expect(store.getState().workflowParameters.validationErrors.Config).toBeUndefined();
+    expect(store.getState().compare.workflowParameters.Config.status).toBe('unchanged');
+    const saved = await serializeWorkflow(store.getState());
+    expect(saved.parameters?.Config?.[field]).toBeNull();
+  });
+
+  it('still treats an omitted Object value as missing after Revert', async () => {
+    const baseline = makeWorkflow({}, { parameters: { Config: { type: 'Object' } } });
+    const draft = makeWorkflow({}, { parameters: { Config: { type: 'Object', value: { enabled: true } } } });
+    const store = buildTestStore(draft, baseline);
+
+    await store.dispatch(revertCompareWorkflowParameter({ parameterId: 'Config', field: 'value' })).unwrap();
+
+    expect(store.getState().workflowParameters.validationErrors.Config?.value).toBe('Must provide value for parameter.');
+    expect(store.getState().compare.workflowParameters.Config.status).toBe('unchanged');
+    const saved = await serializeWorkflow(store.getState());
+    expect(JSON.parse(JSON.stringify(saved.parameters?.Config))).not.toHaveProperty('value');
+  });
+
   it('reverts added, modified, and removed notes in pure Draft state', async () => {
     const prod = makeWorkflow(
       {},

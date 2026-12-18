@@ -36,6 +36,7 @@ import { reconcilePendingFoundryUpdates } from '../foundryUpdates';
 import { serializeWorkflow } from '../serializer';
 import { storeStateToUndoRedoHistory } from '../undoRedo';
 import { recomputeCompareDiff } from './recomputeDiff';
+import { UIConstants } from '@microsoft/designer-ui';
 import { equals, getRecordEntry, guid, LogEntryLevel, LoggerService, removeIdTag } from '@microsoft/logic-apps-shared';
 import { createAsyncThunk } from '@reduxjs/toolkit';
 
@@ -351,10 +352,10 @@ export const revertCompareCodeFile = createAsyncThunk(
   }
 );
 
-const formatParameterValueForStore = (param: WorkflowParameter | undefined, field: 'value' | 'defaultValue'): string | undefined => {
-  const raw = param?.[field];
-  if (raw === undefined || raw === null) {
-    return undefined;
+const formatParameterValueForStore = (param: WorkflowParameter, field: 'value' | 'defaultValue'): string | null | undefined => {
+  const raw = param[field];
+  if (raw === null) {
+    return equals(param.type, UIConstants.WORKFLOW_PARAMETER_TYPE.OBJECT) ? null : undefined;
   }
   return typeof raw === 'string' ? raw : JSON.stringify(raw);
 };
