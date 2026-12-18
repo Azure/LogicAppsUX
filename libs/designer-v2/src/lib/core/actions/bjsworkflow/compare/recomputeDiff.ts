@@ -119,7 +119,7 @@ export const recomputeCompareDiff = createAsyncThunk('compare/recomputeDiff', as
   const prodDeserialized =
     postSerializeState.compare.baselineDeserialized ??
     getCachedDeserializedBaseline(baselineWorkflow.definition, baselineWorkflow.kind ?? currentDraft.kind);
-  const { diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
+  const { diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized, { customCode: postSerializeState.customCode });
 
   const { draftNotes, draftParameters, draftConnectionReferences } = extractLiveDraftNonWorkflowData(postSerializeState);
   const prodConnectionReferences = getBaselineConnectionReferences(baselineWorkflow);

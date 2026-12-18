@@ -1,19 +1,23 @@
 import constants from '../../../common/constants';
 import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import type { WorkflowEdge, WorkflowNode } from '../../parsers/models/workflowNode';
+import type { CustomCodeState } from '../../state/customcode/customcodeInterfaces';
 import type { NodesMetadata, Operations } from '../../state/workflow/workflowInterfaces';
+import { getCustomCodeFilesWithData } from '../parameters/helper';
 import {
   type LogicAppsV2,
   SUBGRAPH_TYPES,
   WORKFLOW_EDGE_TYPES,
   WORKFLOW_NODE_TYPES,
   containsIdTag,
+  getRecordEntry,
   removeIdTag,
 } from '@microsoft/logic-apps-shared';
 import isEqual from 'lodash.isequal';
 import type { CompareDiffResult, CompareStatus, CompareSummary, EdgeCompareData, NodeCompareData } from './types';
 import { getEdgeCompareKey } from './types';
 import { SCOPE_CHILD_KEY_SET } from './compareFilters';
+import { getOperationScriptFileName } from './revertPatch';
 
 const STRUCTURAL_SUBGRAPH_TYPES = new Set<string>([
   SUBGRAPH_TYPES.CONDITIONAL_TRUE,
@@ -564,7 +568,7 @@ export const projectCompareOverlayGraph = (
 export const mergeDeserializedWorkflows = (
   draft: DeserializedWorkflow,
   prod: DeserializedWorkflow,
-  options?: CompareOverlayProjectionOptions
+  options?: CompareOverlayProjectionOptions & { customCode?: CustomCodeState }
 ): MergedCompareWorkflowResult => {
   const {
     graph: mergedGraph,
@@ -609,7 +613,19 @@ export const mergeDeserializedWorkflows = (
     edgeChanges: 0,
   };
 
+  const customCode = options?.customCode;
+  const draftFiles = customCode ? getCustomCodeFilesWithData(customCode) : undefined;
   for (const nodeData of Object.values(nodesDiff)) {
+    if (nodeData.status === 'unchanged' && customCode && draftFiles) {
+      const fileName = getOperationScriptFileName(nodeData.before);
+      if (fileName && fileName === getOperationScriptFileName(nodeData.after)) {
+        const savedBytes = getRecordEntry(customCode.loadedFileData, fileName);
+        const draftFile = getRecordEntry(draftFiles, fileName);
+        if (typeof savedBytes === 'string' && draftFile && !draftFile.isDeleted && draftFile.fileData !== savedBytes) {
+          nodeData.status = 'modified';
+        }
+      }
+    }
     if (nodeData.status === 'added') {
       summary.added++;
     } else if (nodeData.status === 'modified') {

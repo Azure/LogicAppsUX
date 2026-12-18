@@ -1066,7 +1066,11 @@ export const patchWorkflowRevertNode = (
     return { workflow: draftWorkflow, changed: false, blockedByIdCollision: true };
   }
   clearRemovedOperationReferences(draftWorkflow.definition, result.workflow.definition);
-  return result;
+  const baseline = findNodeLocationInDefinition(baselineWorkflow.definition, removeIdTag(nodeId))?.operation;
+  const draft = findNodeLocationInDefinition(draftWorkflow.definition, removeIdTag(draftNodeIdOverride ?? nodeId))?.operation;
+  const fileName = getOperationScriptFileName(baseline);
+  // A file reference change must not overwrite edits already staged for the destination file.
+  return fileName && fileName === getOperationScriptFileName(draft) ? { ...result, restoreScriptContents: fileName } : result;
 };
 
 export const patchWorkflowRevertCodeFile = (

@@ -152,7 +152,7 @@ export const initializeGraphState = createAsyncThunk<
       onMetadataReady,
       onHydrationSettled,
     } = graphState;
-    const { workflow, designerOptions, compare, connections: previousConnections } = getState() as RootState;
+    const { workflow, designerOptions, compare, connections: previousConnections, customCode } = getState() as RootState;
     const spec = workflow.workflowSpec;
     pendingGraphHydrations.clear();
     const loadGeneration = advanceGraphLoadGeneration();
@@ -236,7 +236,7 @@ export const initializeGraphState = createAsyncThunk<
         );
         const previousBaselineFlattened = flattenWorkflowNodes(compare?.baselineDeserialized?.graph?.children || []);
         updateChildrenDimensions(prodDeserialized.graph?.children || [], previousBaselineFlattened);
-        const { diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized);
+        const { diff } = mergeDeserializedWorkflows(draftDeserialized, prodDeserialized, { customCode });
         // Keep Redux workflow/operations/connections/notes/parameters 100% pure Draft;
         // removed baseline ghosts are projected at the selector/layout layer from compare.baselineDeserialized.
         deserializedWorkflow = draftDeserialized;

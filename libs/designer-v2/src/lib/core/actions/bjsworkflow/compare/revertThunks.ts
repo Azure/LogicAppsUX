@@ -94,6 +94,7 @@ const applyWorkflowRevertPatch = async ({
   const prevSelectedNodeId = rootState.panel.operationContent.selectedNodeId;
   const wasOperationPanelOpen = rootState.panel.currentPanelMode === 'Operation';
   let deferredLoadGeneration: number | undefined;
+  let restoredScripts = false;
 
   txDispatch(beginHistoryTransaction());
   try {
@@ -157,6 +158,12 @@ const applyWorkflowRevertPatch = async ({
             discardOnly: [...patchedScriptFiles.keys()].some((fileName) => equals(fileName, previousScript, true)),
           }
         : undefined;
+    // Reverting an action or subtree can remove its last reference to a staged file.
+    // Cancel that write without deleting a file that might be shared with another workflow.
+    const unreferencedWrites = [...draftScriptFiles.keys()].filter((fileName) => {
+      const file = getRecordEntry(liveScripts, fileName);
+      return file?.isModified && !file.isDeleted && !patchedScriptFiles.has(fileName) && fileName !== supersededFile?.name;
+    });
     for (const [fileName, scriptNodeId] of patchedScriptFiles) {
       const liveScript = getRecordEntry(liveScripts, fileName);
       const restoresContents = fileName === patchResult.restoreScriptContents;
@@ -202,8 +209,9 @@ const applyWorkflowRevertPatch = async ({
     if (initializeGraphState.rejected.match(initAction) || isStale()) {
       return;
     }
-    if (scriptsToRestore.length || supersededFile) {
-      txDispatch(restoreCustomCodeFiles({ files: scriptsToRestore, supersededFile }));
+    if (scriptsToRestore.length || supersededFile || unreferencedWrites.length) {
+      txDispatch(restoreCustomCodeFiles({ files: scriptsToRestore, supersededFile, unreferencedWrites }));
+      restoredScripts = true;
     }
 
     // Run metadata & dynamic hydration after initializeGraphState.fulfilled has committed
@@ -252,6 +260,9 @@ const applyWorkflowRevertPatch = async ({
       clearDeferredGraphHydration(deferredLoadGeneration);
     }
     txDispatch(endHistoryTransaction());
+  }
+  if (restoredScripts) {
+    await dispatch(recomputeCompareDiff());
   }
 };
 

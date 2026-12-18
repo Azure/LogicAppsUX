@@ -258,6 +258,7 @@ export const initializeOperationMetadata = async (
       outputTokens,
       variables,
       agentParameters,
+      clearExisting: !pasteParams,
     })
   );
 

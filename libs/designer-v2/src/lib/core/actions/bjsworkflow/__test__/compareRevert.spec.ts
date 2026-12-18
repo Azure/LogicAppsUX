@@ -46,7 +46,7 @@ import panelReducer, { changePanelNode } from '../../../state/panel/panelSlice';
 import settingsReducer, { setValidationError } from '../../../state/setting/settingSlice';
 import { revalidateNodeSettings, ValidationErrorKeys, ValidationErrorType } from '../../../../ui/settings/validation/validation';
 import staticResultsReducer from '../../../state/staticresultschema/staticresultsSlice';
-import tokensReducer from '../../../state/tokens/tokensSlice';
+import tokensReducer, { initializeTokensAndVariables } from '../../../state/tokens/tokensSlice';
 import undoRedoReducer, { beginHistoryTransaction, endHistoryTransaction } from '../../../state/undoRedo/undoRedoSlice';
 import type { WorkflowKind } from '../../../state/workflow/workflowInterfaces';
 import {
@@ -60,6 +60,7 @@ import workflowParametersReducer, {
   updateParameter,
 } from '../../../state/workflowparameters/workflowparametersSlice';
 import { diffNonWorkflowData, mergeDeserializedWorkflows } from '../../../utils/compare';
+import { getParameterCompareStatus } from '../../../utils/compare/parameterDiff';
 import { historyTransactionGuardMiddleware } from '../../../utils/middleware';
 import { getCustomCodeFilesWithData, getParameterFromName } from '../../../utils/parameters/helper';
 import {
@@ -453,35 +454,138 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     expect(savedFiles()[renamedFile]?.isDeleted).toBe(deleted);
   });
 
-  it('hydrates and reverts same-filename script edits from the loaded file, not the staged write', async () => {
+  it.each([
+    { path: 'initial load', wholeNode: false },
+    { path: 'live recompute', wholeNode: true },
+  ])('detects script-only edits on $path and restores empty saved bytes (whole node: $wholeNode)', async ({ path, wholeNode }) => {
     initPowerShellManifest();
     const fileName = 'Run.ps1';
     const editedCode = 'Write-Output "draft"';
     const script = { type: 'PowershellCode', inputs: { CodeFile: fileName }, runAfter: {} };
     const prod = makeWorkflow({ Run: script });
-    const draft = makeWorkflow({ Run: { ...script, description: 'Keep this draft edit' } });
-    const store = buildTestStore(draft, prod);
+    const store = buildTestStore(prod, prod);
     store.dispatch(initCustomCode({ [fileName]: '' }));
-    store.dispatch(addOrUpdateCustomCode({ nodeId: 'Run', fileName, fileExtension: '.ps1', fileData: editedCode }));
-    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    const stageEdit = () => store.dispatch(addOrUpdateCustomCode({ nodeId: 'Run', fileName, fileExtension: '.ps1', fileData: editedCode }));
+    if (path === 'initial load') {
+      stageEdit();
+    }
+    await store.dispatch(initializeGraphState({ workflowDefinition: prod, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => expect(isActiveGraphMetadataReady(store.getState())).toBe(true));
+    if (path === 'live recompute') {
+      expect(store.getState().compare.nodes.Run.status).toBe('unchanged');
+      stageEdit();
+      await store.dispatch(recomputeCompareDiff()).unwrap();
+    }
     await vi.waitFor(() => {
       const inputs = store.getState().compare.beforeInputParameters.Run;
-      expect(isActiveGraphMetadataReady(store.getState())).toBe(true);
       expect(getParameterFromName(inputs, 'CodeFile')?.editorViewModel?.customCodeData.fileData).toBe('');
     });
+    expect(store.getState().compare.nodes.Run.status).toBe('modified');
+    expect(store.getState().compare.summary.modified).toBe(1);
+    if (path === 'initial load') {
+      const { compare, operations } = store.getState();
+      const before = getParameterFromName(compare.beforeInputParameters.Run, 'CodeFile');
+      const after = getParameterFromName(operations.inputParameters.Run, 'CodeFile');
+      expect(after).toBeDefined();
+      expect(after && getParameterCompareStatus(before, after)).toBe('modified');
+    }
     const draftToSave = await serializeWorkflow(store.getState(), { skipValidation: true, ignoreNonCriticalErrors: true });
     expect(draftToSave.definition.actions.Run).toMatchObject({ inputs: { CodeFile: fileName } });
 
-    await store.dispatch(revertCompareCodeFile({ nodeId: 'Run' })).unwrap();
+    const revert = wholeNode ? revertCompareNode : revertCompareCodeFile;
+    await store.dispatch(revert({ nodeId: 'Run' })).unwrap();
 
     const file = () => getCustomCodeFilesWithData(store.getState().customCode)[fileName];
-    expect(store.getState().workflow.operations.Run).toMatchObject({ description: 'Keep this draft edit', inputs: { CodeFile: fileName } });
+    expect(store.getState().workflow.operations.Run).toMatchObject({ inputs: { CodeFile: fileName } });
     expect(file()).toMatchObject({ fileData: '', isModified: true, isDeleted: false });
     expect(store.getState().undoRedo.past).toHaveLength(1);
+    expect(store.getState().compare.nodes.Run.status).toBe('unchanged');
+    expect(store.getState().compare.summary.modified).toBe(0);
     await store.dispatch(onUndoClick());
     expect(file().fileData).toBe(editedCode);
     await store.dispatch(onRedoClick());
     expect(file().fileData).toBe('');
+  });
+
+  it('restores the saved script when reverting both the action definition and staged bytes', async () => {
+    initPowerShellManifest();
+    const fileName = 'Run.ps1';
+    const script = { type: 'PowershellCode', inputs: { CodeFile: fileName }, runAfter: {} };
+    const prod = makeWorkflow({ Run: script });
+    const draft = makeWorkflow({ Run: { ...script, description: 'Draft description' } });
+    const store = buildTestStore(draft, prod);
+    const loadedCode = 'Write-Output "loaded"';
+    store.dispatch(initCustomCode({ [fileName]: loadedCode }));
+    store.dispatch(addOrUpdateCustomCode({ nodeId: 'Run', fileName, fileExtension: '.ps1', fileData: 'Write-Output "draft"' }));
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => expect(isActiveGraphMetadataReady(store.getState())).toBe(true));
+
+    await store.dispatch(revertCompareNode({ nodeId: 'Run' })).unwrap();
+
+    expect(store.getState().workflow.operations.Run).not.toHaveProperty('description');
+    expect(getCustomCodeFilesWithData(store.getState().customCode)[fileName]).toMatchObject({
+      fileData: loadedCode,
+      isModified: true,
+      isDeleted: false,
+    });
+  });
+
+  it('reverts a script reference without overwriting edits to the destination file shared with a sibling', async () => {
+    initPowerShellManifest();
+    const script = (CodeFile: string) => ({ type: 'PowershellCode', inputs: { CodeFile }, runAfter: {} });
+    const prod = makeWorkflow({ Run: script('Shared.ps1'), Sibling: script('Shared.ps1') });
+    const draft = makeWorkflow({ Run: script('Draft.ps1'), Sibling: script('Shared.ps1') });
+    const store = buildTestStore(draft, prod);
+    const editedCode = 'Write-Output "sibling edit"';
+    store.dispatch(initCustomCode({ 'Shared.ps1': 'Write-Output "loaded"', 'Draft.ps1': 'Write-Output "run"' }));
+    store.dispatch(addOrUpdateCustomCode({ nodeId: 'Sibling', fileName: 'Shared.ps1', fileExtension: '.ps1', fileData: editedCode }));
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => expect(isActiveGraphMetadataReady(store.getState())).toBe(true));
+
+    await store.dispatch(revertCompareNode({ nodeId: 'Run' })).unwrap();
+
+    expect(store.getState().workflow.operations.Run).toMatchObject({ inputs: { CodeFile: 'Shared.ps1' } });
+    expect(getCustomCodeFilesWithData(store.getState().customCode)['Shared.ps1']).toMatchObject({
+      fileData: editedCode,
+      isModified: true,
+      isDeleted: false,
+    });
+  });
+
+  it('cancels orphaned staged script writes when reverting an added scope without touching shared files', async () => {
+    initPowerShellManifest();
+    const script = (CodeFile: string) => ({ type: 'PowershellCode', inputs: { CodeFile }, runAfter: {} });
+    const sibling = { Sibling: script('Shared.ps1') };
+    const prod = makeWorkflow(sibling);
+    const draft = makeWorkflow({
+      ...sibling,
+      Added: {
+        type: 'Scope',
+        actions: { New: script('New.ps1'), Saved: script('Saved.ps1'), AlsoShared: script('Shared.ps1') },
+        runAfter: {},
+      },
+    });
+    const store = buildTestStore(draft, prod);
+    store.dispatch(initCustomCode({ 'Saved.ps1': 'loaded', 'Shared.ps1': 'shared' }));
+    for (const nodeId of ['New', 'Saved', 'Shared']) {
+      store.dispatch(addOrUpdateCustomCode({ nodeId, fileName: `${nodeId}.ps1`, fileExtension: '.ps1', fileData: 'draft' }));
+    }
+    await store.dispatch(initializeGraphState({ workflowDefinition: draft, runInstance: null, compareWorkflow: prod })).unwrap();
+    await vi.waitFor(() => expect(isActiveGraphMetadataReady(store.getState())).toBe(true));
+
+    await store.dispatch(revertCompareNode({ nodeId: 'Added' })).unwrap();
+
+    const files = () => getCustomCodeFilesWithData(store.getState().customCode);
+    expect(store.getState().workflow.operations).not.toHaveProperty('Added');
+    expect(files()).not.toHaveProperty('New.ps1');
+    expect(files()['Saved.ps1']).toMatchObject({ fileData: 'loaded', isModified: false, isDeleted: false });
+    expect(files()['Shared.ps1']).toMatchObject({ fileData: 'draft', isModified: true, isDeleted: false });
+    await store.dispatch(onUndoClick());
+    expect(files()['New.ps1']).toMatchObject({ fileData: 'draft', isModified: true });
+    expect(files()['Saved.ps1']).toMatchObject({ fileData: 'draft', isModified: true });
+    await store.dispatch(onRedoClick());
+    store.dispatch(addOrUpdateCustomCode({ nodeId: 'New', fileName: 'New.ps1', fileExtension: '.ps1', fileData: 'draft' }));
+    expect(files()['New.ps1']).toMatchObject({ fileData: 'draft', isModified: true });
   });
 
   it('rejects a missing saved script without treating an empty saved file as missing', async () => {
@@ -910,6 +1014,16 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
     });
     const store = buildTestStore(draft, prod);
     const previousId = change === 'revert' ? 'Added' : 'Shared';
+    const previousVariables = [{ name: 'OldVariable', type: 'string' }];
+    const previousAgentParameters = { condition: { OldParameter: { type: 'string', description: '' } } };
+    const previousOutputTokens = { tokens: [], upstreamNodeIds: [] };
+    store.dispatch(
+      initializeTokensAndVariables({
+        variables: { [previousId]: previousVariables },
+        agentParameters: { [previousId]: previousAgentParameters },
+        outputTokens: { [previousId]: previousOutputTokens },
+      })
+    );
     const errorInfo = {
       level: ErrorLevel.Connection,
       message: 'Invalid connection',
@@ -929,12 +1043,19 @@ describe('Editable Compare: pure-Draft overlay, live diff, and JSON-patch revert
 
     expect(store.getState().workflow.operations[previousId]).toBeUndefined();
     expect(store.getState().operations.errors[previousId]).toBeUndefined();
+    expect(store.getState().tokens.variables).not.toHaveProperty(previousId);
+    expect(store.getState().tokens.agentParameters).not.toHaveProperty(previousId);
+    expect(store.getState().tokens.outputTokens).not.toHaveProperty(previousId);
+    expect(store.getState().tokens.outputTokens).toHaveProperty('Sibling');
     const serialized = await serialize();
     expect(serialized.definition.actions).not.toHaveProperty(previousId);
 
     if (change === 'revert') {
       await store.dispatch(onUndoClick());
       expect(store.getState().workflow.operations[previousId]).toBeDefined();
+      expect(store.getState().tokens.variables[previousId]).toEqual(previousVariables);
+      expect(store.getState().tokens.agentParameters[previousId]).toEqual(previousAgentParameters);
+      expect(store.getState().tokens.outputTokens[previousId]).toEqual(previousOutputTokens);
       await store.dispatch(onRedoClick());
       expect((await serialize()).definition.actions).not.toHaveProperty(previousId);
     } else {

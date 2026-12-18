@@ -34,8 +34,12 @@ export const customCodeSlice = createSlice({
     },
     addOrUpdateCustomCode: (state, action: PayloadAction<AddCustomCodePayload>) => {
       const { nodeId, fileData, fileExtension, fileName } = action.payload;
-      // only update if the fileData is different
-      if ((getRecordEntry(state.files, fileName)?.restoredFileData ?? getRecordEntry(state.fileData, nodeId)) === fileData) {
+      const currentFile = getRecordEntry(state.files, fileName);
+      if (
+        currentFile &&
+        !currentFile.isDeleted &&
+        (currentFile.restoredFileData ?? getRecordEntry(state.fileData, currentFile.nodeId)) === fileData
+      ) {
         return;
       }
       state.files[fileName] = { nodeId, fileExtension, isModified: true, isDeleted: false };
@@ -52,9 +56,10 @@ export const customCodeSlice = createSlice({
       action: PayloadAction<{
         files: Pick<AddCustomCodePayload, 'nodeId' | 'fileName' | 'fileData'>[];
         supersededFile?: { name: string; discardOnly: boolean };
+        unreferencedWrites?: string[];
       }>
     ) => {
-      const { files, supersededFile } = action.payload;
+      const { files, supersededFile, unreferencedWrites } = action.payload;
       if (supersededFile) {
         const { name, discardOnly } = supersededFile;
         const stagedFile = getRecordEntry(state.files, name);
@@ -63,6 +68,15 @@ export const customCodeSlice = createSlice({
           delete state.files[name];
         } else if (stagedFile) {
           state.files[name] = { ...stagedFile, isDeleted: true };
+        }
+      }
+      for (const fileName of unreferencedWrites ?? []) {
+        const file = getRecordEntry(state.files, fileName);
+        const loadedContents = getRecordEntry(state.loadedFileData, fileName);
+        if (file && loadedContents !== undefined) {
+          state.files[fileName] = { ...file, restoredFileData: loadedContents, isModified: false };
+        } else {
+          delete state.files[fileName];
         }
       }
       for (const { nodeId, fileName, fileData } of files) {
