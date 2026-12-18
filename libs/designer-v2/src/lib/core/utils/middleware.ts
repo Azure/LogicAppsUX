@@ -5,6 +5,8 @@ import { resetWorkflowState } from '../state/global';
 import { beginHistoryTransaction, endHistoryTransaction, saveStateToHistory } from '../state/undoRedo/undoRedoSlice';
 import { HISTORY_TRANSACTION_META, undoableActionTypes } from '../state/undoRedo/undoRedoTypes';
 import { renameConnectionExpressionParameter } from '../state/connection/connectionSlice';
+import { isWorkflowEditLocked } from '../state/designerOptions/workflowEditLock';
+import { addNote, deleteNote, restoreNote, updateNote } from '../state/notes/notesSlice';
 import { clearAllErrors } from '../state/operation/operationMetadataSlice';
 import {
   initWorkflowSpec,
@@ -14,11 +16,17 @@ import {
   setRunInstance,
   setWorkflowKind,
 } from '../state/workflow/workflowSlice';
-import { setIsWorkflowParametersDirty } from '../state/workflowparameters/workflowparametersSlice';
+import {
+  addParameter,
+  deleteParameter,
+  replaceParameter,
+  setIsWorkflowParametersDirty,
+  updateParameter,
+} from '../state/workflowparameters/workflowparametersSlice';
 import type { RootState } from '../store';
 import { getCompressedSlicesFromRootState, getEditedPanelNode, getEditedPanelTab, shouldSkipSavingStateToHistory } from './undoredo';
 import { LogEntryLevel, LoggerService } from '@microsoft/logic-apps-shared';
-import type { Middleware } from '@reduxjs/toolkit';
+import { isAnyOf, type Middleware } from '@reduxjs/toolkit';
 import { setWorkflowExtractionBusy } from '../state/designerView/designerViewSlice';
 
 type DesignerThunk = (dispatch: (action: unknown) => unknown, getState: () => unknown, extraArgument: unknown) => unknown;
@@ -244,18 +252,35 @@ export const extractionMutationGuardMiddleware: Middleware = ({ dispatch, getSta
   };
 };
 
+const isCompareArtifactEdit = isAnyOf(
+  addNote,
+  deleteNote,
+  restoreNote,
+  updateNote,
+  addParameter,
+  deleteParameter,
+  replaceParameter,
+  updateParameter
+);
+
 export const storeStateHistoryMiddleware: Middleware =
   ({ dispatch, getState }) =>
   (next) =>
   (action: any) => {
+    // Block editor callbacks before they mutate artifacts or rename connection expressions.
+    const preState = getState() as RootState;
+    if (preState.compare?.isCompareView && isWorkflowEditLocked(preState.designerOptions) && isCompareArtifactEdit(action)) {
+      return action;
+    }
+
     if (
       action.type === 'updateNodeConnection/pending' &&
-      !isExpressionConnectionMapping((getState() as RootState).connections.connectionsMapping[action.meta.arg.nodeId])
+      !isExpressionConnectionMapping(preState.connections.connectionsMapping[action.meta.arg.nodeId])
     ) {
       return next(action);
     }
-    if (action.type === 'workflowParameters/updateParameter') {
-      const oldName = (getState() as RootState).workflowParameters.definitions[action.payload.id]?.name;
+    if (updateParameter.match(action)) {
+      const oldName = preState.workflowParameters.definitions[action.payload.id]?.name;
       const newName = action.payload.newDefinition.name;
       if (oldName && newName && oldName !== newName) {
         dispatch(renameConnectionExpressionParameter({ oldName, newName }));
@@ -271,14 +296,8 @@ export const storeStateHistoryMiddleware: Middleware =
       return next(action);
     }
 
-    // Capture pre-mutation state references (cheap — Immer won't mutate these in-place)
-    const preState = getState() as RootState;
-
-    // In read-only / monitoring view no genuine edits occur, so skip undo/redo snapshots
-    // entirely. This keeps side-effect dispatches (e.g. a parameter editor re-emitting its
-    // value on mount, whose action type is undoable) true no-ops and avoids growing undo
-    // history / doing compression work for changes the user cannot make.
-    if (preState.designerOptions.readOnly || preState.designerOptions.isMonitoringView) {
+    // Host and editor events in read-only views should not create undo history.
+    if (isWorkflowEditLocked(preState.designerOptions)) {
       return next(action);
     }
 

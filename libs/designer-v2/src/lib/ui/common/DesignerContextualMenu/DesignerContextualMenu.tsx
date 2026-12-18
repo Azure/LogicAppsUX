@@ -100,6 +100,7 @@ export const DesignerContextualMenu = () => {
 
   const rootState = useSelector((state: RootState) => state);
   const editLocked = isWorkflowEditLocked(rootState.designerOptions);
+  const isCompareCanvasLocked = !nodeId && rootState.compare?.isCompareView && editLocked;
   const metadata = useNodeMetadata(nodeId);
   const isCompareEditable = useIsCompareEditable();
   const compareStatus = useNodeCompareStatus(nodeId);
@@ -378,9 +379,10 @@ export const DesignerContextualMenu = () => {
     [nodeId]
   );
 
-  const canvasMenuItems = useMemo(() => {
-    return [<AddNoteMenuItem onClick={onAddNoteClick} key="add-note" />];
-  }, [onAddNoteClick]);
+  const canvasMenuItems = useMemo(
+    () => (isCompareCanvasLocked ? [] : [<AddNoteMenuItem onClick={onAddNoteClick} key="add-note" />]),
+    [isCompareCanvasLocked, onAddNoteClick]
+  );
 
   const bulkDeleteClick = useCallback(() => {
     setOpen(false);
@@ -497,7 +499,7 @@ export const DesignerContextualMenu = () => {
       <CardContextMenu
         contextMenuLocation={menuData?.location}
         menuItems={menuItems}
-        open={open}
+        open={open && !isCompareCanvasLocked}
         title={title}
         setOpen={(o) => setOpen(o)}
       />

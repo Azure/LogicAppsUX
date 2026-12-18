@@ -228,11 +228,16 @@ describe('compareSelectors', () => {
   });
 
   it('useIsCompareEditable and useIsNodeReadOnly allow editing live nodes in editable compare while locking removed nodes and host readOnly', () => {
-    const createEditableStore = (hostReadOnly: boolean, isCompareView: boolean, activeHistoryTransactions = 0) => {
+    const createEditableStore = (
+      hostReadOnly: boolean,
+      isCompareView: boolean,
+      activeHistoryTransactions = 0,
+      isMonitoringView = false
+    ) => {
       const store = configureStore({
         reducer: {
           compare: compareSlice.reducer,
-          designerOptions: () => ({ readOnly: hostReadOnly, isMonitoringView: false }),
+          designerOptions: () => ({ readOnly: hostReadOnly, isMonitoringView }),
           undoRedo: () => ({ activeHistoryTransactions }),
         },
       });
@@ -266,6 +271,10 @@ describe('compareSelectors', () => {
 
     const reloadingCompare = createEditableStore(false, true, 1);
     expect(renderHook(() => useIsNodeReadOnly('Live_Action'), { wrapper: reloadingCompare }).result.current).toBe(true);
+
+    const monitoringCompare = createEditableStore(false, true, 0, true);
+    expect(renderHook(() => useIsCompareEditable(), { wrapper: monitoringCompare }).result.current).toBe(false);
+    expect(renderHook(() => useIsNodeReadOnly('Live_Action'), { wrapper: monitoringCompare }).result.current).toBe(true);
 
     const normalDesigner = createEditableStore(false, false);
     expect(renderHook(() => useIsCompareEditable(), { wrapper: normalDesigner }).result.current).toBe(false);

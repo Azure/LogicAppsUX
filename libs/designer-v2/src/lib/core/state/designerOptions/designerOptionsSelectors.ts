@@ -6,10 +6,13 @@ import { useEffect, useState } from 'react';
 import { equals } from '@microsoft/logic-apps-shared';
 import { getSupportedChannels } from '../../utils/agent';
 import constants from '../../../common/constants';
+import { isWorkflowEditLocked } from './workflowEditLock';
 
 export const useReadOnly = () => {
   return useSelector((state: RootState) =>
-    Boolean(state.designerOptions.readOnly || (state.compare?.isCompareView && state.undoRedo?.activeHistoryTransactions))
+    state.compare?.isCompareView
+      ? isWorkflowEditLocked(state.designerOptions) || Boolean(state.undoRedo?.activeHistoryTransactions)
+      : Boolean(state.designerOptions.readOnly)
   );
 };
 

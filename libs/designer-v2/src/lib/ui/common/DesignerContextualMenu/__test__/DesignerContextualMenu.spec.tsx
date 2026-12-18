@@ -12,6 +12,7 @@ import * as operationInfoHook from '../../../../core/state/selectors/actionMetad
 import { RUN_AFTER_PANEL_TAB } from '../../../../ui/CustomNodes/constants';
 
 const mocks = vi.hoisted(() => ({
+  isCompareView: false,
   isMonitoringView: false,
   dispatch: vi.fn(),
   screenToFlowPosition: vi.fn(({ x, y }: { x: number; y: number }) => ({ x: x / 2, y: y / 2 })),
@@ -33,7 +34,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mocks.dispatch,
-  useSelector: (selector: any) => selector({ workflow: { operations: {} }, designerOptions: { isMonitoringView: mocks.isMonitoringView } }),
+  useSelector: (selector: any) =>
+    selector({
+      workflow: { operations: {} },
+      compare: { isCompareView: mocks.isCompareView },
+      designerOptions: { readOnly: false, isMonitoringView: mocks.isMonitoringView },
+    }),
 }));
 
 vi.mock('@xyflow/react', () => ({
@@ -236,6 +242,7 @@ describe('DesignerContextualMenu', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    mocks.isCompareView = false;
     mocks.isMonitoringView = false;
     mocks.rawInputsOutputs = { data: { inputs: {}, outputs: {} } };
 
@@ -388,6 +395,17 @@ describe('DesignerContextualMenu', () => {
 
     expect(mocks.screenToFlowPosition).toHaveBeenCalledWith({ x: 40, y: 60 });
     expect(dispatchedAction('addNote')?.payload).toEqual({ x: 20, y: 30 });
+  });
+
+  it('does not open the Add Note menu on the monitoring Compare canvas', () => {
+    mocks.isCompareView = true;
+    mocks.isMonitoringView = true;
+    vi.spyOn(designerViewSelectors, 'useNodeContextMenuData').mockReturnValue({ location: { x: 40, y: 60 } });
+
+    const tree = renderMenu();
+
+    expect(tree.root.findByProps({ 'data-testid': 'card-context-menu' }).props['data-open']).toBe(false);
+    expect(tree.root.findAllByProps({ 'data-testid': 'add-note-menu-item' })).toHaveLength(0);
   });
 
   it('shows bulk commands, including extraction, only when the clicked node is in the multi-selection', () => {

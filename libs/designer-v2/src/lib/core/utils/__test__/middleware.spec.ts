@@ -3,7 +3,13 @@ import { monitoringDirtyGuardMiddleware, storeStateHistoryMiddleware } from '../
 import { undoableActionTypes } from '../../state/undoRedo/undoRedoTypes';
 import { saveStateToHistory } from '../../state/undoRedo/undoRedoSlice';
 import { setIsWorkflowDirty } from '../../state/workflow/workflowSlice';
-import { setIsWorkflowParametersDirty } from '../../state/workflowparameters/workflowparametersSlice';
+import { initializeNotes, updateNote } from '../../state/notes/notesSlice';
+import {
+  initializeParameters,
+  setIsWorkflowParametersDirty,
+  updateParameter,
+} from '../../state/workflowparameters/workflowparametersSlice';
+import { renameConnectionExpressionParameter } from '../../state/connection/connectionSlice';
 import { restorePendingFoundryUpdates, setPendingFoundryUpdate } from '../../actions/bjsworkflow/foundryUpdates';
 import * as undoRedoUtils from '../undoredo';
 import { default as CONSTANTS } from '../../../common/constants';
@@ -139,6 +145,44 @@ describe('middleware utils', () => {
     expect(store.dispatch).not.toHaveBeenCalled();
     expect(compressSpy).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { isCompareView: true, readOnly: false, isMonitoringView: true, locked: true },
+    { isCompareView: true, readOnly: true, isMonitoringView: false, locked: true },
+    { isCompareView: true, readOnly: false, isMonitoringView: false, locked: false },
+    { isCompareView: false, readOnly: false, isMonitoringView: true, locked: false },
+  ])(
+    'guards note and parameter edits (compare=$isCompareView, readOnly=$readOnly, monitoring=$isMonitoringView) without blocking initialization',
+    ({ isCompareView, readOnly, isMonitoringView, locked }) => {
+      store.getState.mockReturnValue({
+        ...createMockState(),
+        compare: { isCompareView },
+        designerOptions: { hostOptions: {}, readOnly, isMonitoringView },
+        workflowParameters: { definitions: { param: { name: 'before', type: 'string' } } },
+      });
+
+      const editNote = updateNote({ id: 'note', note: { content: 'edited' } });
+      const editParameter = updateParameter({ id: 'param', newDefinition: { id: 'param', name: 'after', type: 'string' } });
+      invoke(editNote);
+      invoke(editParameter);
+
+      if (locked) {
+        expect(next).not.toHaveBeenCalled();
+        expect(store.dispatch).not.toHaveBeenCalled();
+      } else {
+        expect(next).toHaveBeenCalledWith(editNote);
+        expect(next).toHaveBeenCalledWith(editParameter);
+        expect(store.dispatch).toHaveBeenCalledWith(renameConnectionExpressionParameter({ oldName: 'before', newName: 'after' }));
+      }
+
+      const notes = initializeNotes({});
+      const parameters = initializeParameters({});
+      invoke(notes);
+      invoke(parameters);
+      expect(next).toHaveBeenCalledWith(notes);
+      expect(next).toHaveBeenCalledWith(parameters);
+    }
+  );
 
   it.each(['Sql', null, undefined])('does not save history for a concrete connection update when the prior mapping is %s', (mapping) => {
     const compressSpy = vi.spyOn(undoRedoUtils, 'getCompressedSlicesFromRootState');
