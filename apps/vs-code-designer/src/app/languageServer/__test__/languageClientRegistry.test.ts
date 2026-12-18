@@ -56,11 +56,11 @@ describe('Logic Apps language client registry', () => {
     uri: { fsPath: workspacePath } as any,
   };
 
-  const createHandle = (projectRoot = projectPath): LogicAppsLanguageClient => ({
-    dispose: vi.fn().mockResolvedValue(undefined),
-    getWorkflowMetadata: vi.fn(),
-    projectRoot,
-  });
+  const createHandle = (projectRoot = projectPath): LogicAppsLanguageClient =>
+    ({
+      dispose: vi.fn().mockResolvedValue(undefined),
+      projectRoot,
+    }) as unknown as LogicAppsLanguageClient;
 
   const setWorkspaceFolders = (folders: WorkspaceFolder[]) => {
     mocks.getContainingWorkspaceFolder.mockImplementation((fsPath: string) => {
@@ -91,7 +91,7 @@ describe('Logic Apps language client registry', () => {
     await logicAppsLanguageClients.dispose();
   });
 
-  it('routes metadata by workspace folder and disposes only a removed folder', async () => {
+  it('disposes only a removed workspace folder client', async () => {
     const secondWorkspacePath = path.resolve('workspace-b');
     const secondWorkspaceFolder: WorkspaceFolder = {
       index: 1,
@@ -102,15 +102,11 @@ describe('Logic Apps language client registry', () => {
     setWorkspaceFolders([workspaceFolder, secondWorkspaceFolder]);
     const firstClient = createHandle();
     const secondClient = createHandle(secondProject);
-    vi.mocked(secondClient.getWorkflowMetadata).mockResolvedValue({ workflowName: 'two', triggerName: 'trigger-two' });
     mocks.createLogicAppsLanguageClient.mockResolvedValueOnce(firstClient).mockResolvedValueOnce(secondClient);
 
     await logicAppsLanguageClients.reconcile([projectPath, secondProject]);
-    await logicAppsLanguageClients.getWorkflowMetadata(path.join(secondProject, 'Workflows.cs'));
     await logicAppsLanguageClients.reconcile([secondProject]);
 
-    expect(secondClient.getWorkflowMetadata).toHaveBeenCalledOnce();
-    expect(firstClient.getWorkflowMetadata).not.toHaveBeenCalled();
     expect(firstClient.dispose).toHaveBeenCalledOnce();
     expect(secondClient.dispose).not.toHaveBeenCalled();
   });
@@ -185,14 +181,14 @@ describe('Logic Apps language client registry', () => {
 
   it('stops and removes a client after a fatal client error', async () => {
     const languageClient = createHandle();
-    let reportFatalError!: (error: Error) => Promise<void>;
+    let reportFatalError!: () => Promise<void>;
     mocks.createLogicAppsLanguageClient.mockImplementation(async (_context, _projectRoot, _workspaceFolder, onFatalError) => {
       reportFatalError = onFatalError;
       return languageClient;
     });
     await logicAppsLanguageClients.reconcile([projectPath]);
 
-    await reportFatalError(new Error('encrypted local settings'));
+    await reportFatalError();
 
     expect(languageClient.dispose).toHaveBeenCalledOnce();
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();

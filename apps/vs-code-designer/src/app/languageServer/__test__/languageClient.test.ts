@@ -3,8 +3,7 @@ import type { WorkspaceFolder } from 'vscode';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extensionCommand } from '../../../constants';
 import { ext } from '../../../extensionVariables';
-import type { LogicAppsLanguageClient } from '../languageClient';
-import { createLogicAppsLanguageClient } from '../languageClient';
+import { createLogicAppsLanguageClient, LogicAppsLanguageClient } from '../languageClient';
 
 const mocks = vi.hoisted(() => ({
   appendLog: vi.fn(),
@@ -63,7 +62,25 @@ vi.mock('vscode', () => ({
 }));
 
 vi.mock('vscode-languageclient/node', () => ({
-  LanguageClient: mocks.languageClient,
+  LanguageClient: class MockLanguageClient {
+    private readonly delegate: ReturnType<typeof mocks.languageClient>;
+
+    constructor(...args: unknown[]) {
+      this.delegate = mocks.languageClient(...args);
+    }
+
+    public start(...args: unknown[]) {
+      return this.delegate.start(...args);
+    }
+
+    public dispose(...args: unknown[]) {
+      return this.delegate.dispose(...args);
+    }
+
+    public sendNotification(...args: unknown[]) {
+      return this.delegate.sendNotification(...args);
+    }
+  },
 }));
 
 vi.mock('fs-extra', () => ({
@@ -129,7 +146,6 @@ describe('createLogicAppsLanguageClient', () => {
   const createClient = () => ({
     dispose: vi.fn().mockResolvedValue(undefined),
     sendNotification: vi.fn().mockResolvedValue(undefined),
-    sendRequest: vi.fn(),
     start: vi.fn().mockResolvedValue(undefined),
   });
 
@@ -234,6 +250,17 @@ describe('createLogicAppsLanguageClient', () => {
     );
     expect(mocks.onDidChangeSessions).toHaveBeenCalledOnce();
     expect(languageClient.start).toHaveBeenCalledOnce();
+  });
+
+  it('exposes standard LanguageClient APIs on the created client', async () => {
+    const languageClient = createClient();
+    mocks.languageClient.mockReturnValue(languageClient);
+
+    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
+    await handle?.sendNotification('custom/test', { value: 'test' });
+
+    expect(handle).toBeInstanceOf(LogicAppsLanguageClient);
+    expect(languageClient.sendNotification).toHaveBeenCalledWith('custom/test', { value: 'test' });
   });
 
   it('propagates encrypted local settings startup failures for registry error handling', async () => {
@@ -509,25 +536,8 @@ describe('createLogicAppsLanguageClient', () => {
     await flushPromises();
 
     expect(mocks.showErrorMessage).toHaveBeenCalledExactlyOnceWith(encryptedSettingsError.message);
-    expect(onFatalError).toHaveBeenCalledExactlyOnceWith(encryptedSettingsError);
+    expect(onFatalError).toHaveBeenCalledOnce();
     expect(languageClient.sendNotification).not.toHaveBeenCalled();
-  });
-
-  it('routes metadata through the encapsulated client', async () => {
-    const languageClient = createClient();
-    languageClient.sendRequest.mockResolvedValue({ workflowName: 'workflow', triggerName: 'trigger' });
-    mocks.languageClient.mockReturnValue(languageClient);
-    handle = await createLogicAppsLanguageClient({} as any, projectPath, workspaceFolder);
-
-    await expect(handle?.getWorkflowMetadata(path.join(projectPath, 'Workflows.cs'))).resolves.toEqual({
-      workflowName: 'workflow',
-      triggerName: 'trigger',
-    });
-
-    expect(languageClient.sendRequest).toHaveBeenCalledWith('custom/getWorkflowMetadata', {
-      uri: path.join(projectPath, 'Workflows.cs'),
-      workflowName: undefined,
-    });
   });
 
   it('disposes API-config listeners and suppresses an in-flight refresh', async () => {

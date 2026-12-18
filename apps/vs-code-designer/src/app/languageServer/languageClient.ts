@@ -24,24 +24,47 @@ import { filterCompletionResult } from './completionFilter';
 
 const trustedHoverCommands = [extensionCommand.sdkLspApplyEdits];
 
-export interface WorkflowMetadata {
-  workflowName: string;
-  triggerName: string;
-}
-
-export interface LogicAppsLanguageClient {
-  projectRoot: string;
-  getWorkflowMetadata(workflowFilePath: string, workflowName?: string): Promise<WorkflowMetadata | undefined>;
-  dispose(): Promise<void>;
-}
-
-export type FatalLanguageClientErrorHandler = (error: Error) => Promise<void>;
+export type FatalLanguageClientErrorHandler = () => Promise<void>;
 
 interface DynamicInvokeConfigSnapshot {
   baseUrl: string;
   bearerToken: string;
   resourceGroup: string;
   subscriptionId: string;
+}
+
+export class LogicAppsLanguageClient extends LanguageClient {
+  private extensionDisposables: Disposable[] = [];
+  private extensionResourcesDisposed = false;
+
+  constructor(
+    public readonly projectRoot: string,
+    id: string,
+    name: string,
+    serverOptions: ServerOptions,
+    clientOptions: LanguageClientOptions
+  ) {
+    super(id, name, serverOptions, clientOptions);
+  }
+
+  public get isDisposed(): boolean {
+    return this.extensionResourcesDisposed;
+  }
+
+  public registerDisposables(...disposables: Disposable[]): void {
+    this.extensionDisposables.push(...disposables);
+  }
+
+  public override async dispose(timeout?: number): Promise<void> {
+    if (!this.extensionResourcesDisposed) {
+      this.extensionResourcesDisposed = true;
+      for (const disposable of this.extensionDisposables) {
+        disposable.dispose();
+      }
+      this.extensionDisposables = [];
+    }
+    await super.dispose(timeout);
+  }
 }
 
 export async function createLogicAppsLanguageClient(
@@ -112,8 +135,7 @@ export async function createLogicAppsLanguageClient(
   const fileSystemWatcher = workspace.createFileSystemWatcher(new RelativePattern(workspaceFolder, '**/*.cs'));
   const connectionsWatcher = workspace.createFileSystemWatcher(new RelativePattern(normalizedProjectRoot, connectionsFileName));
   const localSettingsWatcher = workspace.createFileSystemWatcher(new RelativePattern(normalizedProjectRoot, localSettingsFileName));
-  let languageClient!: LanguageClient;
-  let disposed = false;
+  let languageClient!: LogicAppsLanguageClient;
   let connectionsUpdateQueue = Promise.resolve();
   const queueConnectionsUpdate = (allowMissing: boolean) => {
     connectionsUpdateQueue = connectionsUpdateQueue
@@ -141,13 +163,13 @@ export async function createLogicAppsLanguageClient(
     const previousUpdate = apiConfigUpdateQueue;
     apiConfigUpdateQueue = (async () => {
       await previousUpdate;
-      if (disposed) {
+      if (languageClient.isDisposed) {
         return;
       }
 
       try {
         const updatedAzureDetails = await getAzureConnectorDetailsForLocalProjectNonInteractive(context, normalizedProjectRoot);
-        if (!disposed) {
+        if (!languageClient.isDisposed) {
           await languageClient.sendNotification('custom/updateApiConfig', getDynamicInvokeConfigSnapshot(updatedAzureDetails));
         }
       } catch (error) {
@@ -157,7 +179,7 @@ export async function createLogicAppsLanguageClient(
         if (error instanceof EncryptedLocalSettingsNotSupportedError) {
           await window.showErrorMessage(error.message);
           // Fatal shutdown can wait for the current client start to finish, so awaiting it here would deadlock startup.
-          onFatalError?.(error);
+          onFatalError?.();
         }
       }
     })();
@@ -227,13 +249,14 @@ export async function createLogicAppsLanguageClient(
   };
 
   const workspaceFolderKey = getPathKey(workspaceFolder.uri.fsPath);
-  languageClient = new LanguageClient(
+  languageClient = new LogicAppsLanguageClient(
+    normalizedProjectRoot,
     `logicAppsLanguageServer:${workspaceFolderKey}`,
     `Logic Apps language server (${workspaceFolder.name})`,
     serverOptions,
     clientOptions
   );
-  let disposables: Disposable[] = [
+  languageClient.registerDisposables(
     fileSystemWatcher,
     connectionsWatcher,
     localSettingsWatcher,
@@ -243,47 +266,17 @@ export async function createLogicAppsLanguageClient(
     localSettingsWatcher.onDidChange(queueApiConfigUpdate),
     localSettingsWatcher.onDidCreate(queueApiConfigUpdate),
     localSettingsWatcher.onDidDelete(queueApiConfigUpdate),
-    vscode.authentication.onDidChangeSessions(queueApiConfigUpdate),
-  ];
-
-  const dispose = async (): Promise<void> => {
-    disposed = true;
-    for (const disposable of disposables) {
-      disposable.dispose();
-    }
-    disposables = [];
-    await languageClient.dispose();
-  };
+    vscode.authentication.onDidChangeSessions(queueApiConfigUpdate)
+  );
 
   try {
     await languageClient.start();
   } catch (error) {
-    await dispose().catch(() => undefined);
+    await languageClient.dispose().catch(() => undefined);
     throw error;
   }
 
-  return {
-    projectRoot: normalizedProjectRoot,
-    getWorkflowMetadata: async (workflowFilePath, workflowName) => {
-      try {
-        const response = await languageClient.sendRequest<WorkflowMetadata | null>('custom/getWorkflowMetadata', {
-          uri: workflowFilePath,
-          workflowName,
-        });
-
-        if (!response) {
-          console.warn('[LSP] No workflow metadata returned from server');
-          return undefined;
-        }
-
-        return response;
-      } catch (error) {
-        console.error('[LSP] Failed to get workflow metadata:', error);
-        return undefined;
-      }
-    },
-    dispose,
-  };
+  return languageClient;
 }
 
 function getDynamicInvokeConfigSnapshot(azureDetails: AzureConnectorDetails): DynamicInvokeConfigSnapshot {

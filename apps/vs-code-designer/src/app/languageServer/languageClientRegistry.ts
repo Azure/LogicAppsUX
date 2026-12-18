@@ -7,7 +7,7 @@ import { localize } from '../../localize';
 import { getPathKey } from '../utils/fs';
 import { getContainingWorkspaceFolder } from '../utils/workspace';
 import { createLogicAppsLanguageClient } from './languageClient';
-import type { LogicAppsLanguageClient, WorkflowMetadata } from './languageClient';
+import type { LogicAppsLanguageClient } from './languageClient';
 
 interface DesiredLanguageClient {
   projectRoot: string;
@@ -64,21 +64,6 @@ export class LogicAppsLanguageClientRegistry {
     this.startsSuspended = true;
     this.projectRoots = [];
     await this.stopAll();
-  }
-
-  public async getWorkflowMetadata(workflowFilePath: string, workflowName?: string): Promise<WorkflowMetadata | undefined> {
-    const languageClient = this.getClientForPath(workflowFilePath);
-    if (!languageClient) {
-      console.warn(`[LSP] Language client not initialized for ${workflowFilePath}`);
-      return undefined;
-    }
-
-    return languageClient.getWorkflowMetadata(workflowFilePath, workflowName);
-  }
-
-  private getClientForPath(fsPath: string): LogicAppsLanguageClient | undefined {
-    const workspaceFolder = getContainingWorkspaceFolder(fsPath);
-    return workspaceFolder ? this.clients.get(getPathKey(workspaceFolder.uri.fsPath)) : undefined;
   }
 
   private async reconcileCore(desiredClients: Map<string, DesiredLanguageClient>): Promise<void> {
