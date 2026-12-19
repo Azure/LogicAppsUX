@@ -2,17 +2,11 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import {
-  workflowTenantIdKey,
-  workflowSubscriptionIdKey,
-  workflowResourceGroupNameKey,
-  workflowLocationKey,
-  workflowManagementBaseURIKey,
-  azurePublicBaseUrl,
-} from '../../../constants';
+import { workflowTenantIdKey, workflowSubscriptionIdKey, workflowResourceGroupNameKey, workflowLocationKey } from '../../../constants';
 import { createAzureWizard, type IAzureConnectorsContext } from './azureConnectorWizard';
 import { isConnectorSetupSkipped } from '../../state/connectors';
 import { getLocalSettingsJson } from '../../utils/appSettings/localSettings';
+import { resolveWorkflowManagementBaseUrl } from '../../utils/azureEnvironment/workflowManagementBaseUrl';
 import { getAuthData } from '../../utils/codeless/getAuthorizationToken';
 import { getAzureDevOpsFederatedCredentialConfig } from '../../utils/services/VSCodeAzureSubscriptionProvider';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
@@ -21,7 +15,20 @@ import type { AzureConnectorDetails } from '@microsoft/vscode-extension-logic-ap
 
 // --- Azure connector details cache and orchestration ---
 
-const azureDetailsCache = new Map<string, { timestamp: number; details: AzureConnectorDetails }>();
+interface LocalConnectorSettingsSnapshot {
+  tenantId?: string;
+  subscriptionId?: string;
+  resourceGroupName?: string;
+  location?: string;
+}
+
+interface AzureDetailsCacheEntry {
+  timestamp: number;
+  details: AzureConnectorDetails;
+  settings: LocalConnectorSettingsSnapshot;
+}
+
+const azureDetailsCache = new Map<string, AzureDetailsCacheEntry>();
 const AZURE_DETAILS_CACHE_TTL = 300000; // 5 minutes
 
 export async function getAzureConnectorDetailsForLocalProject(
@@ -39,24 +46,39 @@ export async function getAzureConnectorDetailsForLocalProject(
   const cached = azureDetailsCache.get(projectPath);
   const now = Date.now();
   if (cached && now - cached.timestamp < AZURE_DETAILS_CACHE_TTL) {
-    return cached.details;
+    const localSettings = await getLocalSettingsJson(context, projectPath);
+    const settings = getLocalConnectorSettingsSnapshot(localSettings.Values ?? {});
+    if (hasSameLocalConnectorSettings(settings, cached.settings)) {
+      const workflowManagementBaseUrl = await resolveWorkflowManagementBaseUrl(context, projectPath, {
+        connectorsEnabled: cached.details.enabled,
+      });
+      if (cached.details.enabled) {
+        cached.details = { ...cached.details, workflowManagementBaseUrl };
+      }
+      return cached.details;
+    }
+    azureDetailsCache.delete(projectPath);
   }
 
   const connectorsContext = context as IAzureConnectorsContext;
   const localSettings = await getLocalSettingsJson(context, projectPath);
-  let tenantId = localSettings.Values![workflowTenantIdKey];
-  let subscriptionId = localSettings.Values![workflowSubscriptionIdKey];
-  let resourceGroupName = localSettings.Values![workflowResourceGroupNameKey];
-  let location = localSettings.Values![workflowLocationKey];
+  const values = localSettings.Values ?? {};
+  let settingsSnapshot = getLocalConnectorSettingsSnapshot(values);
+  let tenantId = values[workflowTenantIdKey];
+  let subscriptionId = values[workflowSubscriptionIdKey];
+  let resourceGroupName = values[workflowResourceGroupNameKey];
+  let location = values[workflowLocationKey];
   let accessToken = undefined;
   let clientId = undefined;
-  // Set default for customers who created Logic Apps before sovereign cloud support was added.
-  let workflowManagementBaseUrl = localSettings.Values![workflowManagementBaseURIKey] ?? `${azurePublicBaseUrl}/`;
+  let workflowManagementBaseUrl: string | undefined;
 
   if (!subscriptionId) {
+    // Connectors are off: an empty or allowed value is kept; anything else is repaired or blocks before continuing.
+    await resolveWorkflowManagementBaseUrl(context, projectPath, { connectorsEnabled: false });
+
     if (isConnectorSetupSkipped(projectPath)) {
       const skippedDetails: AzureConnectorDetails = { enabled: false };
-      azureDetailsCache.set(projectPath, { timestamp: now, details: skippedDetails });
+      azureDetailsCache.set(projectPath, { timestamp: now, details: skippedDetails, settings: settingsSnapshot });
       return skippedDetails;
     }
 
@@ -72,15 +94,16 @@ export async function getAzureConnectorDetailsForLocalProject(
       context.telemetry.properties.useDefaultAzureConnectorDetails = 'true';
       connectorsContext.enabled = undefined;
       const defaultDetails = { enabled: false };
-      azureDetailsCache.set(projectPath, { timestamp: now, details: defaultDetails });
+      azureDetailsCache.set(projectPath, { timestamp: now, details: defaultDetails, settings: settingsSnapshot });
       return defaultDetails;
     }
 
+    const updatedLocalSettings = await getLocalSettingsJson(context, projectPath);
+    settingsSnapshot = getLocalConnectorSettingsSnapshot(updatedLocalSettings.Values ?? {});
     tenantId = connectorsContext.tenantId;
     subscriptionId = connectorsContext.subscriptionId;
     resourceGroupName = connectorsContext.resourceGroup?.name || '';
     location = connectorsContext.resourceGroup?.location || '';
-    workflowManagementBaseUrl = connectorsContext.environment?.resourceManagerEndpointUrl;
   }
 
   // Get auth token if we have a valid subscription (whether from wizard or local.settings.json)
@@ -94,6 +117,8 @@ export async function getAzureConnectorDetailsForLocalProject(
     } else if (authData?.account?.id) {
       [clientId] = authData.account.id.split('.');
     }
+
+    workflowManagementBaseUrl = await resolveWorkflowManagementBaseUrl(context, projectPath);
   }
 
   // Compute enabled AFTER the wizard block — subscriptionId may now have a value
@@ -111,9 +136,27 @@ export async function getAzureConnectorDetailsForLocalProject(
   };
 
   // Cache the result
-  azureDetailsCache.set(projectPath, { timestamp: now, details });
+  azureDetailsCache.set(projectPath, { timestamp: now, details, settings: settingsSnapshot });
 
   return details;
+}
+
+function getLocalConnectorSettingsSnapshot(values: Record<string, string>): LocalConnectorSettingsSnapshot {
+  return {
+    tenantId: values[workflowTenantIdKey],
+    subscriptionId: values[workflowSubscriptionIdKey],
+    resourceGroupName: values[workflowResourceGroupNameKey],
+    location: values[workflowLocationKey],
+  };
+}
+
+function hasSameLocalConnectorSettings(left: LocalConnectorSettingsSnapshot, right: LocalConnectorSettingsSnapshot): boolean {
+  return (
+    left.tenantId === right.tenantId &&
+    left.subscriptionId === right.subscriptionId &&
+    left.resourceGroupName === right.resourceGroupName &&
+    left.location === right.location
+  );
 }
 
 export function invalidateAzureDetailsCache(projectPath: string): void {

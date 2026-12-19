@@ -1,3 +1,6 @@
+import { Environment } from '@azure/ms-rest-azure-env';
+import { getConfiguredAzureEnv } from '@microsoft/vscode-azext-azureauth';
+import { AzureWizardPromptStep } from '@microsoft/vscode-azext-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultMsiAudience,
@@ -9,11 +12,24 @@ import {
   workflowTenantIdKey,
 } from '../../../../constants';
 import { ext } from '../../../../extensionVariables';
-import { addOrUpdateLocalAppSettings } from '../../../utils/appSettings/localSettings';
+import { addOrUpdateLocalAppSettings, getLocalSettingsJson } from '../../../utils/appSettings/localSettings';
+import { resolveWorkflowManagementBaseUrl } from '../../../utils/azureEnvironment/workflowManagementBaseUrl';
 import { createAzureWizard, type IAzureConnectorsContext } from '../azureConnectorWizard';
 
+const { promptForResourceGroup } = vi.hoisted(() => ({ promptForResourceGroup: vi.fn() }));
+
+vi.mock('@microsoft/vscode-azext-azureauth', () => ({
+  getConfiguredAzureEnv: vi.fn(),
+}));
+
 vi.mock('@microsoft/vscode-azext-azureutils', () => ({
-  ResourceGroupListStep: class ResourceGroupListStep {},
+  ResourceGroupListStep: class ResourceGroupListStep {
+    public prompt = promptForResourceGroup;
+
+    public shouldPrompt(): boolean {
+      return true;
+    }
+  },
 }));
 
 vi.mock('@microsoft/vscode-azext-utils', () => ({
@@ -54,7 +70,15 @@ vi.mock('../../../../localize', () => ({
 
 vi.mock('../../../utils/appSettings/localSettings', () => ({
   addOrUpdateLocalAppSettings: vi.fn(),
+  getLocalSettingsJson: vi.fn(),
 }));
+
+const customCloud = {
+  ...Environment.AzureCloud,
+  name: 'ContosoCloud',
+  resourceManagerEndpointUrl: 'https://management.contoso-cloud.example/',
+  isCustomCloud: true,
+};
 
 describe('createAzureWizard', () => {
   const projectPath = 'D:\\workspace\\LogicApp';
@@ -62,6 +86,7 @@ describe('createAzureWizard', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getConfiguredAzureEnv).mockReturnValue(Environment.AzureCloud);
     context = {
       telemetry: { properties: {} },
       ui: {
@@ -143,6 +168,121 @@ describe('createAzureWizard', () => {
       subscriptionId: 'subscription-id',
       resourceGroup: 'rg',
     });
+  });
+
+  it('writes sovereign cloud ARM endpoints in the canonical trailing-slash form', async () => {
+    Object.assign(context, {
+      enabled: true,
+      tenantId: 'tenant-id',
+      subscriptionId: 'subscription-id',
+      resourceGroup: { name: 'rg', location: 'chinaeast2' },
+      environment: { resourceManagerEndpointUrl: 'https://management.chinacloudapi.cn' },
+    });
+    const wizard = createAzureWizard(context, projectPath) as any;
+
+    await wizard.options.executeSteps[0].execute(context);
+
+    expect(addOrUpdateLocalAppSettings).toHaveBeenCalledWith(
+      context,
+      projectPath,
+      expect.objectContaining({ [workflowManagementBaseURIKey]: 'https://management.chinacloudapi.cn/' })
+    );
+  });
+
+  it('rejects an unsupported configured ARM endpoint before requesting subscriptions', async () => {
+    const originalSettings = { OtherSetting: 'keep' };
+    const settings = { ...originalSettings };
+    vi.mocked(getLocalSettingsJson).mockResolvedValue({ Values: settings });
+    vi.mocked(getConfiguredAzureEnv).mockReturnValue(customCloud);
+    vi.mocked(context.ui.showQuickPick).mockImplementation(async (items) => (await items)[0]);
+    const wizard = createAzureWizard(context, projectPath) as any;
+    const [enableStep] = wizard.options.promptSteps;
+
+    await enableStep.prompt(context);
+
+    await expect(enableStep.getSubWizard(context)).rejects.toThrow(/ARM endpoint.*Azure Public.*Azure China.*Azure US Government/);
+    expect(ext.azureAccountTreeItem.getSubscriptionPromptStep).not.toHaveBeenCalled();
+    expect(promptForResourceGroup).not.toHaveBeenCalled();
+    expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
+    expect(ext.languageClient.sendNotification).not.toHaveBeenCalled();
+    expect(ext.context.globalState.update).not.toHaveBeenCalled();
+    expect(settings).toStrictEqual(originalSettings);
+  });
+
+  it.each(['automatic', 'explicit'])(
+    'rejects a custom cloud after %s subscription selection without changing project settings',
+    async (selection) => {
+      const originalSettings = { OtherSetting: 'keep' };
+      let settings = { ...originalSettings };
+      vi.mocked(getLocalSettingsJson).mockImplementation(async () => ({ Values: { ...settings } }));
+      vi.mocked(addOrUpdateLocalAppSettings).mockImplementation(async (_context, _projectPath, updates) => {
+        settings = { ...settings, ...updates };
+      });
+      vi.mocked(getConfiguredAzureEnv).mockReturnValue(Environment.AzureCloud);
+      vi.mocked(context.ui.showQuickPick).mockImplementation(async (items) => (await items)[0]);
+      const subscription = { subscriptionId: 'subscription-id', tenantId: 'tenant-id', environment: customCloud };
+      vi.mocked(ext.azureAccountTreeItem.getSubscriptionPromptStep).mockImplementation(async () => {
+        if (selection === 'automatic') {
+          Object.assign(context, subscription);
+          return undefined;
+        }
+
+        return new (class extends AzureWizardPromptStep<IAzureConnectorsContext> {
+          public shouldPrompt(): boolean {
+            return true;
+          }
+
+          public async prompt(): Promise<void> {
+            Object.assign(context, subscription);
+          }
+        })();
+      });
+      const wizard = createAzureWizard(context, projectPath) as any;
+      const [enableStep] = wizard.options.promptSteps;
+      const [saveStep] = wizard.options.executeSteps;
+
+      const runWizard = async () => {
+        await enableStep.prompt(context);
+        const { promptSteps } = await enableStep.getSubWizard(context);
+        for (const step of promptSteps) {
+          await step.configureBeforePrompt?.(context);
+          if (step.shouldPrompt(context)) {
+            await step.prompt(context);
+          }
+        }
+        await saveStep.execute(context);
+      };
+
+      await expect(runWizard()).rejects.toThrow(/ARM endpoint.*Azure Public.*Azure China.*Azure US Government/);
+      expect(context).toMatchObject(subscription);
+      expect(promptForResourceGroup).not.toHaveBeenCalled();
+      expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
+      expect(ext.languageClient.sendNotification).not.toHaveBeenCalled();
+      expect(ext.context.globalState.update).not.toHaveBeenCalled();
+      expect(settings).toStrictEqual(originalSettings);
+      expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rejects an unsupported endpoint at save time without overwriting an existing blank setting', async () => {
+    const originalSettings = { OtherSetting: 'keep', [workflowManagementBaseURIKey]: '' };
+    let settings = { ...originalSettings };
+    vi.mocked(addOrUpdateLocalAppSettings).mockImplementation(async (_context, _projectPath, updates) => {
+      settings = { ...settings, ...updates };
+    });
+    Object.assign(context, {
+      enabled: true,
+      tenantId: 'tenant-id',
+      subscriptionId: 'subscription-id',
+      resourceGroup: { name: 'rg', location: 'westus' },
+      environment: customCloud,
+    });
+    const wizard = createAzureWizard(context, projectPath) as any;
+
+    await expect(wizard.options.executeSteps[0].execute(context)).rejects.toThrow(/ARM endpoint/);
+    expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
+    expect(ext.languageClient.sendNotification).not.toHaveBeenCalled();
+    expect(settings).toStrictEqual(originalSettings);
   });
 
   it('executes only when Azure connectors are disabled or an Azure scope was selected', () => {

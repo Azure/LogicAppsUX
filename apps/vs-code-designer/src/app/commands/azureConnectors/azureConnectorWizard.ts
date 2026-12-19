@@ -2,7 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { ResourceGroupListStep } from '@microsoft/vscode-azext-azureutils';
+import { type IResourceGroupWizardContext, ResourceGroupListStep } from '@microsoft/vscode-azext-azureutils';
+import { getConfiguredAzureEnv } from '@microsoft/vscode-azext-azureauth';
 import { AzureWizard, AzureWizardExecuteStep, AzureWizardPromptStep } from '@microsoft/vscode-azext-utils';
 import type { IActionContext, IAzureQuickPickItem, IWizardOptions } from '@microsoft/vscode-azext-utils';
 import type { IProjectWizardContext } from '@microsoft/vscode-extension-logic-apps';
@@ -19,6 +20,7 @@ import {
 import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
 import { addOrUpdateLocalAppSettings } from '../../utils/appSettings/localSettings';
+import { getAllowedArmEndpoint } from '../../utils/azureEnvironment/armEndpoint';
 import { setConnectorSetupSkipped } from '../../state/connectors';
 
 export interface IAzureConnectorsContext extends IActionContext, IProjectWizardContext {
@@ -67,6 +69,7 @@ class GetSubscriptionDetailsStep extends AzureWizardPromptStep<IAzureConnectorsC
 
   public async getSubWizard(context: IAzureConnectorsContext): Promise<IWizardOptions<IAzureConnectorsContext> | undefined> {
     if (context.enabled) {
+      requireConnectorArmEndpoint(getConfiguredAzureEnv().resourceManagerEndpointUrl);
       const azurePromptSteps: AzureWizardPromptStep<IActionContext>[] = [];
       const subscriptionPromptStep: AzureWizardPromptStep<IActionContext> | undefined =
         await ext.azureAccountTreeItem.getSubscriptionPromptStep(context);
@@ -74,11 +77,30 @@ class GetSubscriptionDetailsStep extends AzureWizardPromptStep<IAzureConnectorsC
         azurePromptSteps.push(subscriptionPromptStep);
       }
 
-      azurePromptSteps.push(new ResourceGroupListStep());
+      azurePromptSteps.push(new ConnectorResourceGroupListStep());
 
       return { promptSteps: azurePromptSteps };
     }
     return undefined;
+  }
+}
+
+function requireConnectorArmEndpoint(value: unknown): string {
+  const endpoint = getAllowedArmEndpoint(value);
+  if (!endpoint) {
+    throw new Error(
+      localize(
+        'unsupportedAzureConnectorsArmEndpoint',
+        'The configured Azure ARM endpoint is not supported for Azure connectors. Sign in to Azure Public, Azure China, or Azure US Government and try again.'
+      )
+    );
+  }
+  return endpoint;
+}
+
+class ConnectorResourceGroupListStep extends ResourceGroupListStep<IResourceGroupWizardContext> {
+  public override configureBeforePrompt(context: IResourceGroupWizardContext): void {
+    requireConnectorArmEndpoint(context.environment?.resourceManagerEndpointUrl);
   }
 }
 
@@ -97,13 +119,14 @@ class SaveAzureContext extends AzureWizardExecuteStep<IAzureConnectorsContext> {
       return;
     }
 
+    const endpoint = requireConnectorArmEndpoint(context.environment?.resourceManagerEndpointUrl);
     const valuesToUpdateInSettings: Record<string, string> = {};
-    const { resourceGroup, subscriptionId, tenantId, environment } = context;
+    const { resourceGroup, subscriptionId, tenantId } = context;
     valuesToUpdateInSettings[workflowTenantIdKey] = tenantId;
     valuesToUpdateInSettings[workflowSubscriptionIdKey] = subscriptionId;
     valuesToUpdateInSettings[workflowResourceGroupNameKey] = resourceGroup?.name || '';
     valuesToUpdateInSettings[workflowLocationKey] = resourceGroup?.location || '';
-    valuesToUpdateInSettings[workflowManagementBaseURIKey] = environment.resourceManagerEndpointUrl;
+    valuesToUpdateInSettings[workflowManagementBaseURIKey] = endpoint;
     valuesToUpdateInSettings[workflowsDynamicConnectionDefaultAuthAudienceKey] = defaultMsiAudience;
 
     ext?.languageClient?.sendNotification('custom/updateApiConfig', {
