@@ -56,6 +56,7 @@ namespace LogicAppsLanguageServer.Tests.RendererFixtures
     {
         public Microsoft.Azure.Workflows.Sdk.FlowDefinition[] GetWorkflows()
         {
+            Console.Write(new string('x', 256 * 1024));
             return
             [
                 new Microsoft.Azure.Workflows.Sdk.FlowDefinition

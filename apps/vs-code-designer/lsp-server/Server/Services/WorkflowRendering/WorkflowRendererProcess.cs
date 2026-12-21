@@ -28,7 +28,8 @@ internal static class WorkflowRendererProcess
         throw new InvalidOperationException("Failed to start the workflow renderer process.");
       }
 
-      Task<string> standardErrorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+      Task standardOutputTask = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+      Task<string> standardErrorTask = process.StandardError.ReadToEndAsync();
       using CancellationTokenSource timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
       timeoutSource.CancelAfter(RenderTimeout);
 
@@ -47,6 +48,7 @@ internal static class WorkflowRendererProcess
         throw;
       }
 
+      await standardOutputTask;
       string standardError = await standardErrorTask;
       if (process.ExitCode != 0)
       {
@@ -90,6 +92,7 @@ internal static class WorkflowRendererProcess
       FileName = processPath,
       WorkingDirectory = projectRoot,
       UseShellExecute = false,
+      RedirectStandardOutput = true,
       RedirectStandardError = true,
       CreateNoWindow = true,
     };
