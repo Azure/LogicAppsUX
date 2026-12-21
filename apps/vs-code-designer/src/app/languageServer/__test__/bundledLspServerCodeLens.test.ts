@@ -456,12 +456,12 @@ public class AgentWorkflow
             deploymentId: "gpt-4.1",
             agentModelSettings: new AgentModelSettings(),
             connectionName: "agent",
-            messages: () => new AgentPromptMessage[]
+            messages: new AgentPromptMessage[]
             {
                 new AgentPromptMessage
                 {
                     Role = MessageRole.System,
-                    Content = "You are a weather agent"
+                    Content = () => "You are a weather agent"
                 }
             }).WithName("WeatherAgent");
 
