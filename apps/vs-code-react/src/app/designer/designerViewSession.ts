@@ -1,8 +1,8 @@
 import { DesignerViewType } from './constants';
 import type { Workflow } from '@microsoft/logic-apps-shared';
-import type { StandardWorkflow } from '@microsoft/vscode-extension-logic-apps';
+import type { StandardApp } from '@microsoft/vscode-extension-logic-apps';
 
-export type DesignerSessionWorkflow = StandardWorkflow & Partial<Pick<Workflow, 'connectionReferences' | 'notes' | 'parameters'>>;
+export type DesignerSessionWorkflow = StandardApp & Partial<Pick<Workflow, 'connectionReferences' | 'notes' | 'parameters'>>;
 
 export interface CodeSession {
   seed: DesignerSessionWorkflow | undefined;
@@ -26,7 +26,7 @@ export type DesignerViewSessionAction =
   | { type: 'commitCode'; workflow: DesignerSessionWorkflow; saved: boolean }
   | { type: 'enterMonitoring'; workflow: DesignerSessionWorkflow | undefined; runId?: string }
   | { type: 'setRunId'; runId: string }
-  | { type: 'enterWorkflow'; workflow?: StandardWorkflow | undefined }
+  | { type: 'enterWorkflow'; workflow?: StandardApp | undefined }
   | { type: 'discard' };
 
 export const createDesignerViewSession = (

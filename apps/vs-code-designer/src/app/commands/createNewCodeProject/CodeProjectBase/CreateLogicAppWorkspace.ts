@@ -31,12 +31,7 @@ import { writeFormattedJson } from '../../../utils/fs';
 import { generateHostJson, generateLocalSettingsJson } from '../../../projectConsistency/fileGenerators';
 import { getCodelessWorkflowTemplate } from '../../../utils/codeless/templates';
 import { CreateFunctionAppFiles } from './CreateFunctionAppFiles';
-import type {
-  IFunctionWizardContext,
-  ITargetDirectory,
-  IWebviewProjectContext,
-  StandardWorkflow,
-} from '@microsoft/vscode-extension-logic-apps';
+import type { IFunctionWizardContext, ITargetDirectory, IWebviewProjectContext, StandardApp } from '@microsoft/vscode-extension-logic-apps';
 import {
   FuncVersion,
   OpenBehavior,
@@ -89,7 +84,7 @@ export async function createLogicAppAndWorkflow(
     await createCodefulWorkflowFile(logicAppFolderPath, logicAppName, workflowName, workflowType);
   } else {
     const codelessWorkflowType = workflowType ?? WorkflowType.stateful;
-    const codelessDefinition: StandardWorkflow = getCodelessWorkflowTemplate(logicAppType, codelessWorkflowType, functionName);
+    const codelessDefinition: StandardApp = getCodelessWorkflowTemplate(logicAppType, codelessWorkflowType, functionName);
     const logicAppWorkflowFolderPath = path.join(logicAppFolderPath, workflowName);
     await fse.ensureDir(logicAppWorkflowFolderPath);
 

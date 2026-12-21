@@ -12,13 +12,13 @@ import { getAzureConnectorDetailsForLocalProjectNonInteractive } from '../../../
 import { DesignerPanel } from '../../designer/panels/designerPanel';
 import { getDesignTimeBundleVersion } from '../../../../utils/bundleFeed';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
-import type { DesignerPanelMetadata, FileDetails, RenderedWorkflowSource, StandardWorkflow } from '@microsoft/vscode-extension-logic-apps';
+import type { DesignerPanelMetadata, FileDetails, RenderedWorkflowSource, StandardApp } from '@microsoft/vscode-extension-logic-apps';
 import { ExtensionCommand, ProjectName } from '@microsoft/vscode-extension-logic-apps';
 import * as path from 'path';
 import { Uri, ViewColumn, window, workspace } from 'vscode';
 
 interface RenderedWorkflowsResponse {
-  workflows: Array<StandardWorkflow & { name: string }>;
+  workflows: Array<StandardApp & { name: string }>;
   assemblyPath?: string;
   buildTimeUtc?: string;
   sourceIsNewerThanBuild: boolean;

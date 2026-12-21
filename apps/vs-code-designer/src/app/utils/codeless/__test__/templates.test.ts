@@ -1,4 +1,4 @@
-import { type StandardWorkflow, ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
+import { type StandardApp, ProjectType, WorkflowType } from '@microsoft/vscode-extension-logic-apps';
 import { describe, it, expect } from 'vitest';
 import { getCodelessWorkflowTemplate } from '../templates';
 import { WorkflowKind } from '../../../../constants';
@@ -8,43 +8,43 @@ const functionName = 'testFunction';
 
 describe('utils/codeless/templates', () => {
   it('Should return a stateful workflow definition with the custom code template', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.customCode, WorkflowType.stateful, functionName);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.customCode, WorkflowType.stateful, functionName);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateful);
     expect(workflowDefinition.definition.actions).toHaveProperty('Call_a_local_function_in_this_logic_app');
   });
 
   it('Should return a stateless workflow definition with the custom code template', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.customCode, WorkflowType.stateless, functionName);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.customCode, WorkflowType.stateless, functionName);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateless);
     expect(workflowDefinition.definition.actions).toHaveProperty('Call_a_local_function_in_this_logic_app');
   });
 
   it('Should return a stateful workflow definition with the rules template', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.rulesEngine, WorkflowType.stateful, functionName);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.rulesEngine, WorkflowType.stateful, functionName);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateful);
     expect(workflowDefinition.definition.actions).toHaveProperty('Call_a_local_rules_function_in_this_logic_app');
   });
 
   it('Should return a stateless workflow definition with the rules template', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.rulesEngine, WorkflowType.stateless, functionName);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.rulesEngine, WorkflowType.stateless, functionName);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateless);
     expect(workflowDefinition.definition.actions).toHaveProperty('Call_a_local_rules_function_in_this_logic_app');
   });
 
   it('Should return an empty stateful workflow definition', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.stateful);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.stateful);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateful);
     expect(isNullOrEmpty(workflowDefinition.definition.actions)).toBe(true);
   });
 
   it('Should return an empty stateless workflow definition', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.stateless);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.stateless);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateless);
     expect(isNullOrEmpty(workflowDefinition.definition.actions)).toBe(true);
   });
 
   it('Should return an agentic workflow definition with Agent action', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.agentic);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.agentic);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateful);
     expect(Object.values(workflowDefinition?.definition?.actions ?? {}).some((action) => action.type === 'Agent')).toBe(true);
     expect(workflowDefinition.definition.actions).toHaveProperty('Default_Agent');
@@ -52,7 +52,7 @@ describe('utils/codeless/templates', () => {
   });
 
   it('Should return an agent workflow definition with Agent trigger and action', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.agent);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.agent);
     expect(workflowDefinition.kind).toBe(WorkflowKind.agent);
     expect(Object.values(workflowDefinition?.definition?.actions ?? {}).some((action) => action.type === 'Agent')).toBe(true);
     expect(workflowDefinition.definition.actions).toHaveProperty('Default_Agent');
@@ -64,7 +64,7 @@ describe('utils/codeless/templates', () => {
   });
 
   it('Should return agentic workflow with empty triggers', () => {
-    const workflowDefinition: StandardWorkflow = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.agentic);
+    const workflowDefinition: StandardApp = getCodelessWorkflowTemplate(ProjectType.logicApp, WorkflowType.agentic);
     expect(workflowDefinition.kind).toBe(WorkflowKind.stateful);
     expect(workflowDefinition.definition.triggers).toEqual({});
     expect(workflowDefinition.definition.actions?.Default_Agent.runAfter).toEqual({});

@@ -2,10 +2,10 @@ import { RenderedWorkflowsPanel } from './panels/renderedWorkflowsPanel';
 import { ext } from '../../../../extensionVariables';
 import { localize } from '../../../../localize';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
-import type { StandardWorkflow } from '@microsoft/vscode-extension-logic-apps';
+import type { StandardApp } from '@microsoft/vscode-extension-logic-apps';
 
 interface RenderedWorkflowsResponse {
-  workflows: Array<StandardWorkflow & { name: string }>;
+  workflows: Array<StandardApp & { name: string }>;
   assemblyPath?: string;
   buildTimeUtc?: string;
   sourceIsNewerThanBuild: boolean;

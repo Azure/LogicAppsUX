@@ -19,7 +19,7 @@ import {
   store as DesignerStore,
 } from '@microsoft/logic-apps-designer-v2';
 import { BundleVersionRequirements, guid, isEmptyString, isVersionSupported, Theme } from '@microsoft/logic-apps-shared';
-import type { FileSystemConnectionInfo, MessageToVsix, StandardWorkflow } from '@microsoft/vscode-extension-logic-apps';
+import type { FileSystemConnectionInfo, MessageToVsix, StandardApp } from '@microsoft/vscode-extension-logic-apps';
 import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
 import { useContext, useMemo, useState, useEffect, useCallback, useRef, useReducer } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -188,7 +188,7 @@ export const DesignerApp = () => {
     return {
       ...session.working,
       definition: (runInstance.properties.workflow as any).properties.definition,
-    } as StandardWorkflow;
+    } as StandardApp;
   }, [isMonitoringView, providerWorkflow, runInstance, session.working]);
 
   const hostWorkflowChanged = JSON.stringify(hostWorkflow) !== JSON.stringify(session.saved);

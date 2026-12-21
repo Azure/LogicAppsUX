@@ -1,4 +1,4 @@
-import { ProjectType, WorkflowType, type StandardWorkflow } from '@microsoft/vscode-extension-logic-apps';
+import { ProjectType, WorkflowType, type StandardApp } from '@microsoft/vscode-extension-logic-apps';
 import { assetsFolderName, WorkflowKind } from '../../../constants';
 import * as fs from 'fs-extra';
 import * as path from 'path';
@@ -9,9 +9,9 @@ import { equals } from '@microsoft/logic-apps-shared';
  * @param {ProjectType} projectType - The type of the project (regular/custom code/rules engine).
  * @param {WorkflowType} workflowType - The kind of the workflow (stateful/stateless/agentic).
  * @param {string} [functionName] - The name of the function to be invoked (custom code and rules engine only).
- * @returns {StandardWorkflow} - The codeless workflow template.
+ * @returns {StandardApp} - The codeless workflow template.
  */
-export function getCodelessWorkflowTemplate(projectType: ProjectType, workflowType: WorkflowType, functionName?: string): StandardWorkflow {
+export function getCodelessWorkflowTemplate(projectType: ProjectType, workflowType: WorkflowType, functionName?: string): StandardApp {
   const workflowKind = getWorkflowStateType(workflowType);
 
   if (projectType === ProjectType.customCode) {
@@ -101,7 +101,7 @@ export function getCodelessWorkflowTemplate(projectType: ProjectType, workflowTy
     };
   }
 
-  const baseDefinition: StandardWorkflow = {
+  const baseDefinition: StandardApp = {
     definition: {
       $schema: 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#',
       contentVersion: '1.0.0.0',

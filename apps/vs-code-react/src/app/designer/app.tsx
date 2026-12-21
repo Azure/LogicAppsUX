@@ -24,7 +24,7 @@ import {
   isVersionSupported,
   Theme,
 } from '@microsoft/logic-apps-shared';
-import type { FileSystemConnectionInfo, MessageToVsix, StandardWorkflow } from '@microsoft/vscode-extension-logic-apps';
+import type { FileSystemConnectionInfo, MessageToVsix, StandardApp } from '@microsoft/vscode-extension-logic-apps';
 import { ExtensionCommand } from '@microsoft/vscode-extension-logic-apps';
 import { useContext, useMemo, useState, useEffect, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -55,7 +55,7 @@ const DesignerAppV1 = () => {
     hostVersion,
     workflowRuntimeBaseUrl,
   } = vscodeState;
-  const [standardApp, setStandardApp] = useState<StandardWorkflow | undefined>(panelMetaData?.standardApp);
+  const [standardApp, setStandardApp] = useState<StandardApp | undefined>(panelMetaData?.standardApp);
   const [customCode, setCustomCode] = useState<Record<string, string> | undefined>(panelMetaData?.customCodeData);
   const [runInstance, setRunInstance] = useState<LogicAppsV2.RunInstanceDefinition | null>(null);
   const isRenderedWorkflowView = !!panelMetaData?.renderedWorkflows?.length;
