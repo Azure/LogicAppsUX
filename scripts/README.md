@@ -25,7 +25,8 @@ Repository writers and admins are eligible automatically. For other PR authors:
 3. Submit an **Approve** review on the current head commit. Include the exact
    `AI-Validation-Snapshot: <digest>` line from the pending notice in the review
    body.
-4. Select **Re-run failed jobs** in the PR AI Validation run.
+4. Select **Re-run all jobs** in the latest PR AI Validation run for the current
+   head commit.
 
 A label alone is insufficient. The latest decisive review from a current
 repository writer or admin other than the author must approve that snapshot.
@@ -33,10 +34,13 @@ Comments do not supersede approval; changes requested or a dismissed review do.
 
 The snapshot binds the PR number, base/head commits, title, description, relevant
 labels, source branch name and author. Editing metadata can invalidate approval
-even without a new commit. If those inputs change, rerun failed jobs to obtain
-an updated notice, review the new snapshot and approve it again. The approval
-label and this workflow's result labels are excluded from both the model input
-and snapshot so publishing a result does not invalidate itself.
+even without a new commit. If those inputs change, select **Re-run all jobs** on
+the latest run for the current head to obtain an updated notice, review the new
+snapshot and approve it again. **Re-run failed jobs** can retain a successful
+analyzer's old snapshot when only the publisher failed; retrying that publisher
+cannot refresh the snapshot. The approval label and this workflow's result
+labels are excluded from both the model input and snapshot so publishing a result
+does not invalidate itself.
 
 ### Reruns and failure handling
 
@@ -58,8 +62,9 @@ the final check can still require another validation run.
 
 A missing, unavailable or invalid CLI verdict fails validation. The legacy
 PR-number-only Logic App fallback is no longer used because its result cannot
-be tied to the analyzed snapshot. Fix the underlying CLI/API failure and rerun;
-an unavailable validator must not produce a successful check.
+be tied to the analyzed snapshot. Fix the underlying CLI/API failure and rerun all
+jobs on the latest run for the current head; an unavailable validator must not
+produce a successful check.
 
 ## Test local packages in Portal
 
