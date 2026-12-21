@@ -59,6 +59,19 @@ if (!existsSync(rendererRuntimeConfigPath)) {
   throw new Error(`Published workflow renderer is missing '${rendererRuntimeConfigPath}'.`);
 }
 
+const rendererRuntimeConfig = JSON.parse(readFileSync(rendererRuntimeConfigPath, 'utf8'));
+if (rendererRuntimeConfig.runtimeOptions?.tfm !== 'net10.0') {
+  throw new Error(`Published workflow renderer targets '${rendererRuntimeConfig.runtimeOptions?.tfm ?? 'unknown'}' instead of 'net10.0'.`);
+}
+
+const rendererRuntimeFrameworks = rendererRuntimeConfig.runtimeOptions.frameworks ?? [rendererRuntimeConfig.runtimeOptions.framework];
+for (const frameworkName of ['Microsoft.NETCore.App', 'Microsoft.AspNetCore.App']) {
+  const framework = rendererRuntimeFrameworks.find((candidate) => candidate?.name === frameworkName);
+  if (!framework?.version?.startsWith('10.')) {
+    throw new Error(`Published workflow renderer requires '${frameworkName} ${framework?.version ?? 'unknown'}' instead of version 10.`);
+  }
+}
+
 const runtimeConfig = JSON.parse(readFileSync(runtimeConfigPath, 'utf8'));
 if (runtimeConfig.runtimeOptions?.tfm !== 'net10.0') {
   throw new Error(`Published LSP server targets '${runtimeConfig.runtimeOptions?.tfm ?? 'unknown'}' instead of 'net10.0'.`);

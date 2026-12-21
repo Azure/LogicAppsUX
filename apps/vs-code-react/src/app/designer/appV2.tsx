@@ -453,7 +453,7 @@ export const DesignerApp = () => {
   }
 
   return (
-    <div key={designerID} style={{ height: '100vh', display: 'flex', flexDirection: 'column', position: 'relative' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', position: 'relative' }}>
       {isRenderedWorkflowView ? <RenderedWorkflowHeader /> : null}
       <DesignerProvider
         id={workflowDefinitionId}

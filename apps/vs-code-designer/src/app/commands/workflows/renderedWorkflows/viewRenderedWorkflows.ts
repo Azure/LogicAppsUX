@@ -63,6 +63,6 @@ export async function viewRenderedWorkflows(context: IActionContext, documentPat
     throw new Error(`Workflow provider "${providerTypeName}" did not return any workflows.`);
   }
 
-  const panel = new RenderedWorkflowsPanel(context, documentPath, providerTypeName, response);
+  const panel = new RenderedWorkflowsPanel(context, languageClient.projectRoot, documentPath, providerTypeName, response);
   await panel.create();
 }

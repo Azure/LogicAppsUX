@@ -42,6 +42,7 @@ describe('viewRenderedWorkflows', () => {
     mocks.isWorkspaceTrusted = true;
     mocks.create.mockResolvedValue(undefined);
     mocks.getClientForDocument.mockReturnValue({
+      projectRoot: 'D:\\workspace',
       sendRequest: mocks.sendRequest,
     });
   });
@@ -62,7 +63,13 @@ describe('viewRenderedWorkflows', () => {
       uri: 'D:\\workspace\\Orders.cs',
       providerTypeName: 'Contoso.OrdersProvider',
     });
-    expect(mocks.panelConstructor).toHaveBeenCalledWith(context, 'D:\\workspace\\Orders.cs', 'Contoso.OrdersProvider', response);
+    expect(mocks.panelConstructor).toHaveBeenCalledWith(
+      context,
+      'D:\\workspace',
+      'D:\\workspace\\Orders.cs',
+      'Contoso.OrdersProvider',
+      response
+    );
     expect(mocks.create).toHaveBeenCalledOnce();
   });
 

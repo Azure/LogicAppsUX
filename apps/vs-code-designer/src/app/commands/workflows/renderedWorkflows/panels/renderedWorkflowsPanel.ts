@@ -7,7 +7,7 @@ import { cacheWebviewPanel, removeWebviewPanelFromCache } from '../../../../util
 import { getConnectionsJson } from '../../../../utils/codeless/connection';
 import { getParametersJson } from '../../../../utils/codeless/parameter';
 import { startDesignTimeApi } from '../../../../utils/codeless/startDesignTimeApi';
-import { tryGetLogicAppProjectRoot } from '../../../../utils/verifyIsProject';
+import { getPathKey } from '../../../../utils/fs';
 import { getAzureConnectorDetailsForLocalProjectNonInteractive } from '../../../azureConnectors/azureConnectorDetails';
 import { DesignerPanel } from '../../designer/panels/designerPanel';
 import { getDesignTimeBundleVersion } from '../../../../utils/bundleFeed';
@@ -26,13 +26,20 @@ interface RenderedWorkflowsResponse {
 
 export class RenderedWorkflowsPanel extends DesignerPanel {
   private readonly documentPath: string;
+  private readonly projectPath: string;
   private readonly providerTypeName: string;
   private readonly renderedResponse: RenderedWorkflowsResponse;
   private panelMetadata?: DesignerPanelMetadata;
 
-  constructor(context: IActionContext, documentPath: string, providerTypeName: string, renderedResponse: RenderedWorkflowsResponse) {
+  constructor(
+    context: IActionContext,
+    projectPath: string,
+    documentPath: string,
+    providerTypeName: string,
+    renderedResponse: RenderedWorkflowsResponse
+  ) {
     const providerName = providerTypeName.split('.').at(-1) ?? providerTypeName;
-    const panelName = `${workspace.name}-${providerTypeName}-rendered`;
+    const panelName = `${getPathKey(projectPath)}-${providerTypeName}`;
     super(
       context,
       renderedResponse.workflows[0].name,
@@ -44,6 +51,7 @@ export class RenderedWorkflowsPanel extends DesignerPanel {
       false,
       ''
     );
+    this.projectPath = projectPath;
     this.documentPath = documentPath;
     this.providerTypeName = providerTypeName;
     this.renderedResponse = renderedResponse;
@@ -61,13 +69,8 @@ export class RenderedWorkflowsPanel extends DesignerPanel {
     const existingPanel = this.getExistingPanel();
     existingPanel?.dispose();
 
-    const projectPath = await tryGetLogicAppProjectRoot(this.context, this.documentPath, true);
-    if (!projectPath) {
-      throw new Error(localize('projectPathUndefined', 'Unable to determine project root folder.'));
-    }
-
-    await startDesignTimeApi(this.context, projectPath);
-    const designTimeInstance = ext.designTimeInstances.get(projectPath);
+    await startDesignTimeApi(this.context, this.projectPath);
+    const designTimeInstance = ext.designTimeInstances.get(this.projectPath);
     if (!designTimeInstance?.port) {
       throw new Error(localize('designTimeNotRunning', 'The workflow design-time API is not running.'));
     }
@@ -79,7 +82,7 @@ export class RenderedWorkflowsPanel extends DesignerPanel {
       dark: Uri.file(path.join(ext.context.extensionPath, assetsFolderName, 'dark', 'workflow.svg')),
     };
 
-    this.panelMetadata = await this.getPanelMetadata(projectPath);
+    this.panelMetadata = await this.getPanelMetadata(this.projectPath);
     this.panel.webview.html = await this.getWebviewContent({
       connectionsData: this.panelMetadata.connectionsData,
       parametersData: this.panelMetadata.parametersData,
