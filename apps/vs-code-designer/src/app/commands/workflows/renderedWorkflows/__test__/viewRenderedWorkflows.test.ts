@@ -3,8 +3,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   getClientForDocument: vi.fn(),
+  isWorkspaceTrusted: true,
   panelConstructor: vi.fn(),
   sendRequest: vi.fn(),
+}));
+
+vi.mock('vscode', () => ({
+  workspace: {
+    get isTrusted() {
+      return mocks.isWorkspaceTrusted;
+    },
+  },
 }));
 
 vi.mock('../../../../../extensionVariables', () => ({
@@ -30,6 +39,7 @@ import { viewRenderedWorkflows } from '../viewRenderedWorkflows';
 describe('viewRenderedWorkflows', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.isWorkspaceTrusted = true;
     mocks.create.mockResolvedValue(undefined);
     mocks.getClientForDocument.mockReturnValue({
       sendRequest: mocks.sendRequest,
@@ -92,6 +102,17 @@ describe('viewRenderedWorkflows', () => {
       'Unable to view rendered workflows because the Logic Apps language server is not running for this project.'
     );
 
+    expect(mocks.sendRequest).not.toHaveBeenCalled();
+  });
+
+  it('rejects rendering in an untrusted workspace before calling the language server', async () => {
+    mocks.isWorkspaceTrusted = false;
+
+    await expect(viewRenderedWorkflows({} as any, 'D:\\workspace\\Orders.cs', 'Contoso.OrdersProvider')).rejects.toThrow(
+      'Trust this workspace before viewing rendered workflows because rendering executes project code.'
+    );
+
+    expect(mocks.getClientForDocument).not.toHaveBeenCalled();
     expect(mocks.sendRequest).not.toHaveBeenCalled();
   });
 });

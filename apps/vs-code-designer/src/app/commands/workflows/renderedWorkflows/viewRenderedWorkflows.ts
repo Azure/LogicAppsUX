@@ -3,6 +3,7 @@ import { ext } from '../../../../extensionVariables';
 import { localize } from '../../../../localize';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { StandardApp } from '@microsoft/vscode-extension-logic-apps';
+import { workspace } from 'vscode';
 
 interface RenderedWorkflowsResponse {
   workflows: Array<StandardApp & { name: string }>;
@@ -27,6 +28,15 @@ export async function viewRenderedWorkflows(context: IActionContext, documentPat
       localize(
         'renderedWorkflowProviderTypeMissing',
         'Unable to view rendered workflows because the workflow provider type was not provided.'
+      )
+    );
+  }
+
+  if (!workspace.isTrusted) {
+    throw new Error(
+      localize(
+        'renderedWorkflowWorkspaceTrustRequired',
+        'Trust this workspace before viewing rendered workflows because rendering executes project code.'
       )
     );
   }
