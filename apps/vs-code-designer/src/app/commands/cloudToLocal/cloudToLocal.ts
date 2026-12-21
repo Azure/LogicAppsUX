@@ -21,6 +21,7 @@ export async function cloudToLocal(_context: IActionContext): Promise<void> {
     createCommand: ExtensionCommand.createWorkspaceFromPackage,
     createHandler: async (data: any) => {
       await callWithTelemetryAndErrorHandling(ExtensionCommand.createWorkspaceFromPackage, async (actionContext: IActionContext) => {
+        actionContext.errorHandling.rethrow = true;
         const packagePath = data?.packagePath?.fsPath;
         if (typeof packagePath !== 'string' || !packagePath) {
           throw new Error('packagePath is required and must have an fsPath property when creating workspace from package');
