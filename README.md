@@ -108,7 +108,7 @@ Use `pnpm run graphify:rebuild` to regenerate every supported graph, or pass `--
 
 Most contributions require a [Contributor License Agreement](https://cla.opensource.microsoft.com). This project follows the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/); see [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for details.
 
-Before submitting changes, use the package-specific guidance under `docs/ai-setup/packages` and run the smallest relevant build, test, and lint commands.
+Before submitting changes, use the package-specific guidance under [package-specific contribution guidance](docs/ai-setup/packages) and run the smallest relevant build, test, and lint commands.
 
 ## Support and security
 
