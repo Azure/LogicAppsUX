@@ -56,6 +56,7 @@ export interface DesignerOptionsState {
     collapseGraphsByDefault?: boolean; // collapse scope by default
     enableMultiVariable?: boolean; // prevent creating multiple variables in one action
     enableNestedAgentLoops?: boolean; // allow agent loops to be added inside regular loops (requires bundle version >= 1.115.0)
+    skipDynamicDataInitialization?: boolean;
     disableMcpClientTools?: boolean; // hide MCP client tools from browse panel
     disableNativeMcpClientTools?: boolean; // hide native (built-in) MCP client tools tab from browse panel
     enableEditableCodeView?: boolean; // allow editing an action's JSON inline from the node code view tab (opt-in per host)

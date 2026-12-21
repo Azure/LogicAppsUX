@@ -214,6 +214,7 @@ export const extensionCommand = {
   loadDataMapFile: 'azureLogicAppsStandard.dataMap.loadDataMapFile',
   debugLogicApp: 'azureLogicAppsStandard.debugLogicApp',
   openLanguageServerConnectionView: 'azureLogicAppsStandard.openLanguageServerConnectionView',
+  viewRenderedWorkflows: 'azureLogicAppsStandard.viewRenderedWorkflows',
   sdkLspApplyEdits: 'azureLogicAppsStandard.sdklsp.applyEdits',
   enableDevContainer: 'azureLogicAppsStandard.enableDevContainer',
   runProjectConsistencyCheck: 'azureLogicAppsStandard.runProjectConsistencyCheck',

@@ -60,6 +60,7 @@ describe('Logic Apps language client registry', () => {
     ({
       dispose: vi.fn().mockResolvedValue(undefined),
       projectRoot,
+      sendRequest: vi.fn().mockResolvedValue({ workflows: [] }),
     }) as unknown as LogicAppsLanguageClient;
 
   const setWorkspaceFolders = (folders: WorkspaceFolder[]) => {
@@ -217,12 +218,22 @@ describe('Logic Apps language client registry', () => {
       reportFatalError = onFatalError;
       return languageClient;
     });
+
     await logicAppsLanguageClients.reconcile([projectPath]);
 
     await reportFatalError();
 
     expect(languageClient.dispose).toHaveBeenCalledOnce();
     expect(mocks.createLogicAppsLanguageClient).toHaveBeenCalledOnce();
+  });
+
+  it('returns the client for the project containing a document', async () => {
+    const languageClient = createHandle();
+    mocks.createLogicAppsLanguageClient.mockResolvedValue(languageClient);
+    await logicAppsLanguageClients.reconcile([projectPath]);
+    const documentPath = path.join(projectPath, 'Workflows.cs');
+
+    expect(logicAppsLanguageClients.getClientForDocument(documentPath)).toBe(languageClient);
   });
 
   it('attempts later folders after a failed start and retries the failed folder', async () => {

@@ -12,7 +12,7 @@ export interface ILocalSettingsJson {
 export interface DesignerPanelMetadata {
   panelId: string;
   appSettingNames?: string[];
-  standardApp: StandardApp;
+  standardApp: StandardWorkflow;
   connectionsData: string;
   parametersData: Record<string, Parameter>;
   customCodeData?: Record<string, string>;
@@ -27,6 +27,15 @@ export interface DesignerPanelMetadata {
   schemaArtifacts: FileDetails[];
   mapArtifacts: Record<string, FileDetails[]>;
   extensionBundleVersion?: string;
+  renderedWorkflows?: Array<StandardWorkflow & { name: string }>;
+  renderedWorkflowSource?: RenderedWorkflowSource;
+}
+
+export interface RenderedWorkflowSource {
+  providerTypeName: string;
+  sourceFilePath: string;
+  buildTimeUtc?: string;
+  sourceIsNewerThanBuild: boolean;
 }
 
 export interface CompleteFileSystemConnectionData {
@@ -35,7 +44,7 @@ export interface CompleteFileSystemConnectionData {
   error: string;
 }
 
-export interface StandardApp {
+export interface StandardWorkflow {
   statelessRunMode?: string;
   definition: LogicAppsV2.WorkflowDefinition;
   name?: string;

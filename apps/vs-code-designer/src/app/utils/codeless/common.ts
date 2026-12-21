@@ -17,7 +17,7 @@ import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import { DialogResponses } from '@microsoft/vscode-azext-utils';
 import type {
   IWorkflowFileContent,
-  StandardApp,
+  StandardWorkflow,
   ILocalSettingsJson,
   Parameter,
   WorkflowParameter,
@@ -54,7 +54,7 @@ export function removeWebviewPanelFromCache(category: string, name: string): voi
   }
 }
 
-export function getStandardAppData(workflowName: string, workflow: IWorkflowFileContent): StandardApp {
+export function getStandardAppData(workflowName: string, workflow: IWorkflowFileContent): StandardWorkflow {
   const { definition, kind, runtimeConfiguration } = workflow;
   const statelessRunMode = runtimeConfiguration && runtimeConfiguration.statelessRunMode ? runtimeConfiguration.statelessRunMode : '';
   const operationOptions = runtimeConfiguration && runtimeConfiguration.operationOptions ? runtimeConfiguration.operationOptions : '';
@@ -243,7 +243,7 @@ export async function getWorkflowsPathInLocalProject(projectPath: string): Promi
  * @param {string} projectPath - The path to the project.
  * @returns A promise that resolves to a record of workflow names and their corresponding schemas.
  */
-export async function getWorkflowsInLocalProject(projectPath: string): Promise<Record<string, StandardApp>> {
+export async function getWorkflowsInLocalProject(projectPath: string): Promise<Record<string, StandardWorkflow>> {
   if (!(await fse.pathExists(projectPath))) {
     return {};
   }

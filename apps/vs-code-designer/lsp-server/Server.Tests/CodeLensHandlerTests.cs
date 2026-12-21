@@ -171,6 +171,40 @@ public class Calculator
     }
 
     [Fact]
+    public async Task WorkflowProvider_ShouldDisplayRenderedWorkflowsCodeLens()
+    {
+        string workflowCode = """
+            using Microsoft.Azure.Workflows.Sdk;
+
+            namespace Contoso.Workflows;
+
+            public class OrdersProvider : IWorkflowProvider
+            {
+                public FlowDefinition[] GetWorkflows() => [];
+            }
+            """;
+        string documentUri = "file:///test/orders.cs";
+        documentBufferStore.UpdateBuffer(documentUri, workflowCode);
+        var handler = new CodeLensHandler(null, documentBufferStore, telemetryService, connectionsService);
+        var request = new CodeLensParams
+        {
+            TextDocument = new TextDocumentIdentifier
+            {
+                Uri = DocumentUri.From(documentUri),
+            },
+        };
+
+        CodeLensContainer? codeLenses = await handler.Handle(request, CancellationToken.None);
+
+        Assert.NotNull(codeLenses);
+        CodeLens renderedWorkflowsLens = Assert.Single(
+            codeLenses,
+            lens => lens.Command?.Name == "azureLogicAppsStandard.viewRenderedWorkflows");
+        Assert.Equal("View rendered workflows", renderedWorkflowsLens.Command?.Title);
+        Assert.Contains("Contoso.Workflows.OrdersProvider", renderedWorkflowsLens.Command?.Arguments?.ToString());
+    }
+
+    [Fact]
     public async Task OldManagedPattern_ShouldStillDisplayCodeLens()
     {
         // Arrange - Code with old Managed pattern (for backward compatibility)
