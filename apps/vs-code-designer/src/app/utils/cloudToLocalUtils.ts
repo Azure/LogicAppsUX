@@ -35,6 +35,7 @@ import { callWithTelemetryAndErrorHandling, type IActionContext } from '@microso
 import { getContainingWorkspaceFolder } from './workspace';
 import { getExtensionAssetPath } from './extensionAssets';
 import AdmZip from 'adm-zip';
+import { containsCodefulSdkReference } from './codeful';
 
 export async function extractConnectionDetails(connections: any): Promise<any> {
   const SUBSCRIPTION_INDEX = 2;
@@ -392,6 +393,22 @@ export async function logicAppPackageProcessing(context: IFunctionWizardContext)
     context.telemetry.properties.result = 'Failed';
     context.telemetry.properties.errorMessage = error.message;
   }
+}
+
+export async function packageContainsCodefulProject(zipFilePath: string): Promise<boolean> {
+  return packageEntriesContainCodefulProject(await getPackageEntries(zipFilePath));
+}
+
+export function packageEntriesContainCodefulProject(
+  zipEntries: Array<{ entryName: string; isDirectory: boolean; getData: () => Buffer }>
+): boolean {
+  return zipEntries.some((entry) => {
+    if (entry.isDirectory || !entry.entryName.toLowerCase().endsWith('.csproj')) {
+      return false;
+    }
+
+    return containsCodefulSdkReference(entry.getData().toString('utf8'));
+  });
 }
 
 export async function getPackageEntries(zipFilePath: string) {
