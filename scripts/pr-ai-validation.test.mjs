@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +41,13 @@ function stepBlock(jobId, name) {
 
 function stepScript(jobId, name) {
   const block = stepBlock(jobId, name);
-  const script = block.split('          script: |\n')[1];
+  const alias = block.match(/^          script: \*(\w+)$/m);
+  const source = alias ? stepBlock('analyze', 'Check if contributor is trusted') : block;
+  const marker = source.match(/^          script: (?:&(\w+) )?\|\n/m);
+  if (alias) {
+    assert.equal(alias[1], marker?.[1], 'writer must use the same authorization script as analyzer');
+  }
+  const script = marker && source.slice(marker.index + marker[0].length);
   assert.ok(script, `Missing inline script for "${name}" in job "${jobId}"`);
   return script
     .split('\n')
@@ -52,7 +59,11 @@ function compileStep(jobId, name, ...args) {
   return (...callArgs) => new AsyncFunction(...args, stepScript(jobId, name))(...callArgs);
 }
 
-const checkContributor = compileStep('analyze', 'Check if contributor is trusted', 'github', 'context', 'core', 'console');
+const checkContributor = compileStep('analyze', 'Check if contributor is trusted', 'github', 'context', 'core', 'console', 'process', 'require');
+const loadCrypto = (name) => {
+  assert.equal(name, 'node:crypto');
+  return { createHash };
+};
 const gather = compileStep('analyze', 'Gather PR data', 'github', 'context', 'core', 'require', 'console', 'process');
 const validateGate = compileStep(
   'validate-pr',
@@ -61,19 +72,36 @@ const validateGate = compileStep(
   'context',
   'core',
   'console',
-  'process'
+  'process',
+  'require'
 );
-const fallback = compileStep('validate-pr', 'Fallback to Logic App', 'context', 'core', 'require', 'console', 'process', 'fetch');
 const post = compileStep('validate-pr', 'Post result and manage labels', 'github', 'context', 'core', 'require', 'console', 'process');
 const pr = {
   number: 9677,
   title: 'feat: shared node rendering',
   body: 'Actual description',
   labels: [{ name: 'risk:medium' }],
-  head: { ref: 'feature/shared-node' },
+  head: { ref: 'feature/shared-node', sha: '1111111111111111111111111111111111111111' },
+  base: { ref: 'main', sha: '0000000000000000000000000000000000000000' },
+  state: 'open',
   user: { login: 'contributor' },
 };
 const request = { owner: 'Azure', repo: 'LogicAppsUX', pull_number: pr.number };
+const sha256Hex = /^[a-f0-9]{64}$/;
+const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const canonicalSnapshot = JSON.stringify({
+  number: pr.number,
+  head: pr.head.sha,
+  base: pr.base.sha,
+  metadata: {
+    title: hash(pr.title),
+    body: hash(pr.body),
+    labels: hash(pr.labels.map(({ name }) => name)),
+    head_ref: hash(pr.head.ref),
+    author: hash(pr.user.login),
+  },
+});
+const approvalBody = `AI-Validation-Snapshot: ${hash(canonicalSnapshot)}`;
 
 function oversizedDiffError(status = 406, errors = [{ resource: 'PullRequest', field: 'diff', code: 'too_large' }]) {
   return Object.assign(new Error('Diff retrieval failed'), { status, response: { data: { errors } } });
@@ -83,42 +111,79 @@ function file(filename, patch = '+change') {
   return { filename, status: 'modified', additions: 1, deletions: 0, patch };
 }
 
-function fixture({ error, diff = '+normal', pages = [], pageError, manual = false, number = '9677', payloadPr = pr, livePr = pr } = {}) {
-  const state = { writes: new Map(), requests: [], pagesFetched: 0, warnings: [], failures: [], logs: [] };
-  const listFiles = () => assert.fail('Use the native pagination iterator');
+function fixture({
+  compareError,
+  compareDiff = '+normal',
+  comparePage = { files: [{ filename: 'fallback.ts', patch: '+fallback' }] },
+  comparePageError,
+  manual = false,
+  number = '9677',
+  payloadPr = pr,
+  livePr = pr,
+  ref = 'refs/heads/main',
+  actor = 'maintainer',
+  env = {},
+} = {}) {
+  const state = {
+    writes: new Map(),
+    requests: [],
+    compareRequests: [],
+    warnings: [],
+    failures: [],
+    logs: [],
+    outputs: new Map(),
+    listFilesCalls: 0,
+  };
+  const listFiles = () => {
+    state.listFilesCalls++;
+    assert.fail('Gather must not call pulls.listFiles for diff sampling');
+  };
+  const compare = async (options) => {
+    state.compareRequests.push(options);
+    if (options.mediaType?.format === 'diff') {
+      if (compareError) {
+        throw compareError;
+      }
+      return { data: compareDiff };
+    }
+    if (comparePageError) {
+      throw comparePageError;
+    }
+    return { data: comparePage };
+  };
   const github = {
     rest: {
       pulls: {
         listFiles,
+        compareCommitsWithBasehead: compare,
         get: async (options) => {
           state.requests.push(options);
-          if (!options.mediaType) {
-            return { data: livePr };
-          }
-          if (error) {
-            throw error;
-          }
-          return { data: diff };
+          return { data: livePr };
         },
       },
-    },
-    paginate: {
-      iterator: async function* (method, options) {
-        assert.equal(method, listFiles);
-        assert.deepEqual(options, { ...request, per_page: 100 });
-        for (const data of pages) {
-          state.pagesFetched++;
-          yield { data };
-        }
-        if (pageError) {
-          throw pageError;
-        }
+      repos: {
+        compareCommitsWithBasehead: compare,
       },
     },
   };
-  const context = { repo: { owner: request.owner, repo: request.repo }, payload: manual ? {} : { pull_request: payloadPr } };
-  const core = { warning: (message) => state.warnings.push(message), setFailed: (message) => state.failures.push(message) };
+  const context = {
+    actor,
+    ref,
+    eventName: manual ? 'workflow_dispatch' : 'pull_request_target',
+    repo: { owner: request.owner, repo: request.repo },
+    payload: manual
+      ? { repository: { default_branch: 'main' } }
+      : { pull_request: payloadPr, repository: { default_branch: 'main' } },
+  };
+  const core = {
+    warning: (message) => state.warnings.push(message),
+    setFailed: (message) => state.failures.push(message),
+    setOutput: (key, value) => state.outputs.set(key, String(value)),
+  };
   const require = (name) => {
+    if (name === 'node:crypto') {
+      return { createHash };
+    }
     assert.equal(name, 'fs');
     return {
       writeFileSync: (path, data) => {
@@ -132,7 +197,17 @@ function fixture({ error, diff = '+normal', pages = [], pageError, manual = fals
     };
   };
   const console = { log: (message) => state.logs.push(message) };
-  const process = { env: { PR_NUMBER: number, FALLBACK_STATUS: 'skipped' } };
+  const process = {
+    env: {
+      PR_NUMBER: number,
+      FALLBACK_STATUS: 'skipped',
+      EXPECTED_HEAD_SHA: pr.head.sha,
+      EXPECTED_BASE_SHA: pr.base.sha,
+      AUTHORIZED_SNAPSHOT: canonicalSnapshot,
+      PR_HEAD_SHA: pr.head.sha,
+      ...env,
+    },
+  };
   return {
     state,
     run: () => gather(github, context, core, require, console, process),
@@ -140,10 +215,25 @@ function fixture({ error, diff = '+normal', pages = [], pageError, manual = fals
   };
 }
 
-test('preserves normal raw-diff sampling and live metadata retrieval without listing files', async () => {
+test('gather uses immutable base...head comparison and emits hashed snapshot output', async () => {
   const input = Array.from({ length: 4005 }, (_, i) => `+line ${i}`).join('\n');
-  const { run, state } = fixture({ diff: input });
+  const { run, state } = fixture({ compareDiff: input });
   await run();
+  const snapshot = JSON.parse(state.outputs.get('snapshot'));
+  assert.deepEqual(
+    Object.keys(snapshot).sort(),
+    ['base', 'head', 'metadata', 'number'],
+    'snapshot envelope must include immutable head/base and metadata hash payload'
+  );
+  assert.equal(snapshot.number, pr.number);
+  assert.equal(snapshot.head, pr.head.sha);
+  assert.equal(snapshot.base, pr.base.sha);
+  assert.ok(snapshot.metadata && typeof snapshot.metadata === 'object');
+  assert.ok(sha256Hex.test(snapshot.metadata.title));
+  assert.ok(sha256Hex.test(snapshot.metadata.body));
+  assert.ok(sha256Hex.test(snapshot.metadata.labels));
+  assert.ok(sha256Hex.test(snapshot.metadata.head_ref));
+  assert.ok(sha256Hex.test(snapshot.metadata.author));
   assert.equal(state.writes.get('/tmp/pr-diff.txt'), input.split('\n').slice(0, 4000).join('\n'));
   assert.deepEqual(JSON.parse(state.writes.get('/tmp/pr-meta.json')), {
     number: pr.number,
@@ -153,81 +243,66 @@ test('preserves normal raw-diff sampling and live metadata retrieval without lis
     head_ref: pr.head.ref,
     author: pr.user.login,
   });
-  assert.deepEqual(state.requests, [request, { ...request, mediaType: { format: 'diff' } }]);
-  assert.equal(state.pagesFetched, 0);
+  assert.deepEqual(state.requests, [request]);
+  assert.deepEqual(state.compareRequests, [
+    { owner: 'Azure', repo: 'LogicAppsUX', basehead: `${pr.base.sha}...${pr.head.sha}`, mediaType: { format: 'diff' } },
+  ]);
+  assert.equal(state.listFilesCalls, 0);
   assert.deepEqual(state.warnings, []);
 });
 
-test('fetches live PR metadata on pull_request_target reruns so newly added labels override stale webhook payloads', async () => {
-  const stalePayloadPr = { ...pr, labels: [] };
-  const updatedLivePr = { ...pr, labels: [{ name: 'external-approved' }, { name: 'risk:medium' }] };
-  const { run, state } = fixture({ payloadPr: stalePayloadPr, livePr: updatedLivePr });
+test('gather fails stale head/base before requesting any diff', async () => {
+  const { run, state } = fixture({ env: { EXPECTED_HEAD_SHA: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } });
   await run();
-  assert.deepEqual(JSON.parse(state.writes.get('/tmp/pr-meta.json')).labels, ['external-approved', 'risk:medium']);
-  assert.deepEqual(state.requests, [request, { ...request, mediaType: { format: 'diff' } }]);
+  assert.equal(state.compareRequests.length, 0);
+  assert.equal(state.writes.has('/tmp/pr-diff.txt'), false);
+  assert.equal(state.failures.length, 1);
+  assert.match(state.failures[0], /stale|head|base/i);
 });
 
-test('retains workflow_dispatch metadata retrieval before the diff request', async () => {
-  const { run, state } = fixture({ manual: true });
-  await run();
-  assert.deepEqual(state.requests, [request, { ...request, mediaType: { format: 'diff' } }]);
+test('gather refuses title or body changed after authorization, even at the same head', async () => {
+  for (const edit of [{ title: 'feat: edited title' }, { body: 'Edited description' }]) {
+    const { run, state } = fixture({ livePr: { ...pr, ...edit } });
+    await run();
+    assert.equal(state.compareRequests.length, 0);
+    assert.equal(state.writes.size, 0);
+    assert.match(state.failures[0], /snapshot|changed/i);
+  }
 });
 
-test('retains the explicit failure when workflow_dispatch has no PR number', async () => {
-  const { run, state } = fixture({ manual: true, number: '' });
-  await run();
-  assert.deepEqual(state.failures, ['No pull_request context and no pr_number input provided.']);
-  assert.equal(state.requests.length, 0);
-  assert.equal(state.writes.size, 0);
-});
-
-test('samples native listFiles pages after only the structured oversized-diff error', async () => {
+test('gather falls back to compare JSON first-page sampling on structured 406 without listFiles', async () => {
   const { run, state } = fixture({
-    error: oversizedDiffError(),
-    pages: [Array.from({ length: 100 }, (_, i) => file(`first-${i}.ts`)), [file('second.ts', '@@ hunk @@\n+actual')]],
+    compareError: oversizedDiffError(),
+    comparePage: { files: [file('fallback.ts', '@@ chunk @@\n+actual')] },
   });
   await run();
-  assert.equal(state.pagesFetched, 2);
-  const sample = state.writes.get('/tmp/pr-diff.txt');
-  assert.ok(sample.startsWith('diff --git a/first-0.ts b/first-0.ts\n+change'));
-  assert.ok(sample.endsWith('diff --git a/second.ts b/second.ts\n@@ hunk @@\n+actual'));
-  assert.equal(state.warnings.length, 1);
+  assert.equal(state.compareRequests.length, 2);
+  assert.deepEqual(state.compareRequests[0], {
+    owner: 'Azure',
+    repo: 'LogicAppsUX',
+    basehead: `${pr.base.sha}...${pr.head.sha}`,
+    mediaType: { format: 'diff' },
+  });
+  assert.deepEqual(state.compareRequests[1], {
+    owner: 'Azure',
+    repo: 'LogicAppsUX',
+    basehead: `${pr.base.sha}...${pr.head.sha}`,
+    per_page: 1,
+  });
+  assert.equal(state.listFilesCalls, 0);
+  assert.ok(state.writes.get('/tmp/pr-diff.txt').includes('fallback.ts'));
 });
 
-test('stops pagination at the 4000-line sample bound without fetching the next page', async () => {
+test('gather rejects 406 comparison fallback when no usable patch sample exists', async () => {
   const { run, state } = fixture({
-    error: oversizedDiffError(),
-    pages: [[file('huge.ts', '+line\n'.repeat(5000))], [file('must-not-fetch.ts')]],
+    compareError: oversizedDiffError(),
+    comparePage: { files: [{ filename: 'binary.png', patch: null }] },
   });
   await run();
-  assert.equal(state.pagesFetched, 1);
-  assert.equal(state.writes.get('/tmp/pr-diff.txt').split('\n').length, 4000);
-  assert.ok(!state.writes.get('/tmp/pr-diff.txt').includes('must-not-fetch'));
-});
-
-test('stops within a page when a file exactly fills the remaining sample', async () => {
-  const { run, state } = fixture({
-    error: oversizedDiffError(),
-    pages: [[file('first.ts', Array(3998).fill('+line').join('\n')), file('header-only.ts'), file('excluded.ts')]],
-  });
-  await run();
-  const sample = state.writes.get('/tmp/pr-diff.txt');
-  assert.equal(sample.split('\n').length, 4000);
-  assert.ok(sample.endsWith('diff --git a/header-only.ts b/header-only.ts'));
-  assert.ok(!sample.includes('excluded'));
-});
-
-test('identifies unavailable patches explicitly instead of inventing source changes', async () => {
-  const { run, state } = fixture({
-    error: oversizedDiffError(),
-    pages: [[file('binary.png', null), file('omitted.ts', ''), { ...file('renamed.ts'), previous_filename: 'original.ts' }]],
-  });
-  await run();
-  const sample = state.writes.get('/tmp/pr-diff.txt');
-  assert.ok(sample.includes('[Patch unavailable: binary.png (modified, +1/-0)]'));
-  assert.ok(sample.includes('[Patch unavailable: omitted.ts (modified, +1/-0)]'));
-  assert.ok(sample.includes('diff --git a/original.ts b/renamed.ts\n+change'));
-  assert.equal(state.warnings.length, 3);
+  assert.equal(state.compareRequests.length, 2);
+  assert.equal(state.writes.has('/tmp/pr-diff.txt'), false);
+  assert.equal(state.failures.length, 1);
+  assert.match(state.failures[0], /sample|patch|unavailable/i);
 });
 
 for (const [name, error] of [
@@ -238,41 +313,38 @@ for (const [name, error] of [
   ['service failure', oversizedDiffError(500)],
   ['network failure', new Error('ECONNRESET')],
   ['unstructured 406', oversizedDiffError(406, null)],
-  ['wrong resource', oversizedDiffError(406, [{ resource: 'Repository', field: 'diff', code: 'too_large' }])],
   ['wrong field', oversizedDiffError(406, [{ resource: 'PullRequest', field: 'body', code: 'too_large' }])],
   ['wrong code', oversizedDiffError(406, [{ resource: 'PullRequest', field: 'diff', code: 'invalid' }])],
   ['malformed errors', oversizedDiffError(406, 'too_large')],
 ]) {
   test(`rethrows ${name} without fallback or a success-shaped sample`, async () => {
-    const { run, state } = fixture({ error });
+    const { run, state } = fixture({ compareError: error });
     await assert.rejects(run, (actual) => actual === error);
-    assert.equal(state.pagesFetched, 0);
+    assert.equal(state.compareRequests.length, 1);
+    assert.equal(state.listFilesCalls, 0);
     assert.ok(!state.writes.has('/tmp/pr-diff.txt'));
     assert.ok(!state.writes.has('/tmp/validation-result.json'));
   });
 }
 
-test('propagates listFiles failures without writing a partial sample or verdict', async () => {
-  const pageError = new Error('Pagination network error');
-  const { run, state } = fixture({ error: oversizedDiffError(), pages: [[file('partial.ts')]], pageError });
-  await assert.rejects(run, (error) => error === pageError);
-  assert.ok(!state.writes.has('/tmp/pr-diff.txt'));
-  assert.ok(!state.writes.has('/tmp/validation-result.json'));
-});
-
-test('rejects empty oversized-diff file listings instead of silently validating an empty sample', async () => {
-  const { run, state } = fixture({ error: oversizedDiffError(), pages: [[]] });
-  await assert.rejects(run, /No files returned for the oversized PR diff/);
+test('propagates compare fallback failures without writing a partial sample or verdict', async () => {
+  const fallbackError = new Error('Compare pagination error');
+  const { run, state } = fixture({
+    compareError: oversizedDiffError(),
+    comparePageError: fallbackError,
+  });
+  await assert.rejects(run, (error) => error === fallbackError);
   assert.ok(!state.writes.has('/tmp/pr-diff.txt'));
 });
 
-test('retrieval success alone never posts approval, labels or an AI verdict', async () => {
-  const { run, post, state } = fixture({ error: oversizedDiffError(), pages: [[file('actual.ts')]] });
+test('compare fallback accepts structured too-large diff errors from the comparison endpoint', async () => {
+  const { run, state } = fixture({
+    compareError: oversizedDiffError(406, [{ resource: 'Comparison', field: 'diff', code: 'too_large' }]),
+  });
   await run();
-  await post();
-  assert.deepEqual([...state.writes.keys()], ['/tmp/pr-meta.json', '/tmp/pr-diff.txt']);
-  assert.deepEqual(state.failures, []);
-  assert.ok(state.logs.some((msg) => msg.includes('Validation skipped')));
+  assert.equal(state.compareRequests.length, 2);
+  assert.equal(state.failures.length, 0);
+  assert.ok(state.writes.get('/tmp/pr-diff.txt').includes('fallback.ts'));
 });
 
 function promptSample(input, { missingInput = false, missingTemp = false, unreadableInput = false } = {}) {
@@ -358,6 +430,7 @@ test('runs the regression suite from the existing trusted checkout before gather
   assert.ok(checkout.includes('          persist-credentials: false'));
   assert.ok(checkout.includes('            prompts/copilot-pr-desc-check.md'));
   assert.ok(checkout.includes('            .github/workflows/pr-ai-validation.yml'));
+  assert.ok(checkout.includes('            .github/workflows/test.yml'));
   assert.ok(checkout.includes('            scripts/pr-ai-validation.test.mjs'));
   assert.ok(checkout.includes('          sparse-checkout-cone-mode: false'));
   assert.ok(
@@ -367,6 +440,12 @@ test('runs the regression suite from the existing trusted checkout before gather
   );
   assert.ok(analyze.indexOf('      - name: Test PR validation data gathering') < analyze.indexOf('      - name: Gather PR data'));
   assert.ok(workflow.includes('  pull_request_target:'));
+});
+
+test('normal PR CI runs the proposed workflow regressions from the PR checkout', () => {
+  const ci = readFileSync(new URL('../.github/workflows/test.yml', import.meta.url), 'utf8');
+  assert.match(ci, /  pull_request:\n/);
+  assert.ok(ci.includes('node --test scripts/pr-ai-validation.test.mjs'));
 });
 
 test('enforces least-privilege two-job workflow separation and preserves required check name validate-pr', () => {
@@ -395,8 +474,8 @@ test('enforces least-privilege two-job workflow separation and preserves require
   assert.match(validatePr, /(?:^|\n)    needs:\s*\[analyze\]/);
   assert.match(validatePr, /(?:^|\n)    if:\s*always\(\)/);
   assert.ok(!validatePr.includes('copilot-requests: write'));
-  assert.ok(validatePr.includes('LOGIC_APP_URL: ${{ secrets.PR_VALIDATION_LOGIC_APP_URL }}'));
-  assert.ok(!workflow.includes('vars.PR_VALIDATION_LOGIC_APP_URL'));
+  assert.ok(!validatePr.includes('LOGIC_APP_URL'));
+  assert.ok(!workflow.includes('PR_VALIDATION_LOGIC_APP_URL'));
 });
 
 test('enforces zero-tool Copilot CLI execution without permissive flags', () => {
@@ -489,16 +568,17 @@ test('extracts and validates verdict JSON from noisy Copilot CLI output, rejecti
   const dir = mkdtempSync(join(tmpdir(), 'pr-ai-verdict-'));
   const rawPath = join(dir, 'copilot-raw-output.txt');
   const outPath = join(dir, 'validation-result.json');
+  const expectedSnapshot = canonicalSnapshot;
   try {
     // 1. Noisy output with extra {braces} and extraneous keys stripped from persisted verdict
     writeFileSync(
       rawPath,
-      'Debug {not json} {"meta": 1}\n{"passes": true, "message": "Looks good!", "advisedRiskLevel": "low", "extra": "drop-me"}\nSummary {elapsed: 17s}\n'
+      'Debug {not json} {"meta": 1}\n{"passes": true, "message": "Looks good!", "advisedRiskLevel": "low", "snapshot": "tampered", "extra": "drop-me"}\nSummary {elapsed: 17s}\n'
     );
     const rawRes = spawnSync('python3', ['-', rawPath], {
       input: pythonScript,
       encoding: 'utf8',
-      env: { ...process.env, USED_MODEL: 'auto', VALIDATION_RESULT_PATH: outPath },
+      env: { ...process.env, USED_MODEL: 'auto', VALIDATION_RESULT_PATH: outPath, PR_SNAPSHOT: expectedSnapshot },
     });
     assert.equal(rawRes.status, 0, rawRes.stderr);
     assert.equal(rawRes.stdout, 'cli_success=true\nused_model=auto\npasses=true\n');
@@ -506,18 +586,23 @@ test('extracts and validates verdict JSON from noisy Copilot CLI output, rejecti
       passes: true,
       message: 'Looks good!',
       advisedRiskLevel: 'low',
+      snapshot: expectedSnapshot,
     });
 
     // 2. Fenced ```json block surrounded by unrelated JSON and braces
-    writeFileSync(rawPath, 'Noise {x}\n```json\n{"passes": false, "message": "Needs details"}\n```\nFooter {"other": true}\n');
+    writeFileSync(rawPath, 'Noise {x}\n```json\n{"passes": false, "message": "Needs details", "snapshot": "model-snapshot"}\n```\nFooter {"other": true}\n');
     const fencedRes = spawnSync('python3', ['-', rawPath], {
       input: pythonScript,
       encoding: 'utf8',
-      env: { ...process.env, USED_MODEL: 'claude-sonnet-5.5', VALIDATION_RESULT_PATH: outPath },
+      env: { ...process.env, USED_MODEL: 'claude-sonnet-5.5', VALIDATION_RESULT_PATH: outPath, PR_SNAPSHOT: expectedSnapshot },
     });
     assert.equal(fencedRes.status, 0, fencedRes.stderr);
     assert.equal(fencedRes.stdout, 'cli_success=true\nused_model=claude-sonnet-5.5\npasses=false\n');
-    assert.deepEqual(JSON.parse(readFileSync(outPath, 'utf8')), { passes: false, message: 'Needs details' });
+    assert.deepEqual(JSON.parse(readFileSync(outPath, 'utf8')), {
+      passes: false,
+      message: 'Needs details',
+      snapshot: expectedSnapshot,
+    });
 
     // 3. Invalid/non-boolean, empty-message, oversized-message, nested (object or array), and conflicting outputs emit cli_success=false
     for (const [label, payload] of [
@@ -577,20 +662,31 @@ test('pull_request_target omits labeled and unlabeled triggers to avoid label-ch
   assert.deepEqual(types, ['opened', 'edited', 'synchronize']);
 });
 
-test('trust gate verifies repository collaborator permissions and fails closed on read/none/missing/API error', async () => {
+test('trust gate requires live head-matched external approval and decisive write/admin reviewer', async () => {
   const runTrustCheck = async ({
     eventName = 'pull_request_target',
     hasPullRequest = true,
-    login = 'external-user',
-    authorAssociation = 'CONTRIBUTOR',
-    permission = 'none',
+    actor = 'maintainer',
+    ref = 'refs/heads/main',
+    payloadHeadSha = pr.head.sha,
+    env = {},
+    liveLabels = ['risk:medium', 'external-approved'],
+    reviews = [{ state: 'APPROVED', commit_id: pr.head.sha, user: { login: 'reviewer' }, body: approvalBody, id: 1 }],
+    permissions = { contributor: 'read', reviewer: 'write', maintainer: 'write' },
+    authorLogin = 'contributor',
+    edit = {},
     permissionError,
-    payloadLabels = [],
-    liveLabels = [],
-    liveLabelsError,
+    liveError,
+    writer = false,
   } = {}) => {
-    const calls = { permissionChecks: [], pullsGet: 0, outputs: new Map(), failures: [] };
+    const calls = { permissionChecks: [], pullsGet: 0, reviewCalls: [], outputs: new Map(), failures: [] };
+    const listReviews = async () => ({ data: reviews });
     const github = {
+      paginate: async (method, options) => {
+        assert.equal(method, listReviews);
+        calls.reviewCalls.push(options);
+        return reviews;
+      },
       rest: {
         repos: {
           getCollaboratorPermissionLevel: async (opts) => {
@@ -598,139 +694,258 @@ test('trust gate verifies repository collaborator permissions and fails closed o
             if (permissionError) {
               throw permissionError;
             }
-            return { data: { permission } };
+            return { data: { permission: permissions[opts.username] ?? 'none' } };
           },
         },
         pulls: {
+          listReviews,
           get: async (opts) => {
             calls.pullsGet += 1;
             assert.deepEqual(opts, request);
-            if (liveLabelsError) {
-              throw liveLabelsError;
+            if (liveError) {
+              throw liveError;
             }
-            return { data: { labels: liveLabels.map((name) => ({ name })) } };
+            return {
+              data: {
+                number: pr.number,
+                state: 'open',
+                title: pr.title,
+                body: pr.body,
+                labels: liveLabels.map((name) => ({ name })),
+                head: { ref: pr.head.ref, sha: pr.head.sha },
+                base: { ref: pr.base.ref, sha: pr.base.sha },
+                user: { login: authorLogin },
+                ...edit,
+              },
+            };
           },
         },
       },
     };
     const context = {
+      actor,
+      ref,
       eventName,
       repo: { owner: request.owner, repo: request.repo },
       payload: hasPullRequest
         ? {
-            pull_request: {
-              number: pr.number,
-              author_association: authorAssociation,
-              user: login === undefined ? undefined : { login },
-              labels: payloadLabels.map((name) => ({ name })),
-            },
+            repository: { default_branch: 'main' },
+            pull_request: { number: pr.number, user: { login: authorLogin }, head: { sha: payloadHeadSha }, base: edit.base || pr.base },
           }
-        : {},
+        : { repository: { default_branch: 'main' } },
     };
     const core = {
       setOutput: (key, value) => calls.outputs.set(key, String(value)),
       setFailed: (msg) => calls.failures.push(msg),
     };
-    await checkContributor(github, context, core, { log: () => {} });
+    const proc = { env: { PR_NUMBER: String(pr.number), PR_HEAD_SHA: payloadHeadSha, ...env } };
+    const verify = writer
+      ? compileStep('validate-pr', 'Recheck contributor authorization', 'github', 'context', 'core', 'console', 'process', 'require')
+      : checkContributor;
+    await verify(github, context, core, { log: () => {} }, proc, loadCrypto);
     return calls;
   };
 
-  // Write and admin collaborators are trusted immediately without fetching live labels.
-  for (const permission of ['write', 'admin']) {
-    const res = await runTrustCheck({ login: 'maintainer', permission });
-    assert.deepEqual(res.permissionChecks, [{ owner: 'Azure', repo: 'LogicAppsUX', username: 'maintainer' }]);
-    assert.equal(res.outputs.get('trusted'), 'true');
-    assert.equal(res.outputs.get('untrusted_external'), 'false');
-    assert.deepEqual(res.failures, []);
-    assert.equal(res.pullsGet, 0);
+  const trustedMaintainer = await runTrustCheck({
+    authorLogin: 'maintainer',
+    permissions: { maintainer: 'write' },
+    liveLabels: [],
+    reviews: [],
+  });
+  assert.equal(trustedMaintainer.outputs.get('trusted'), 'true');
+  assert.equal(trustedMaintainer.outputs.get('untrusted_external'), 'false');
+  assert.deepEqual(trustedMaintainer.failures, []);
+
+  const trustedAdmin = await runTrustCheck({ authorLogin: 'maintainer', permissions: { maintainer: 'admin' }, liveLabels: [] });
+  assert.equal(trustedAdmin.outputs.get('trusted'), 'true');
+  const releaseTarget = await runTrustCheck({
+    ref: 'refs/heads/hotfix/regression',
+    edit: { base: { ...pr.base, ref: 'hotfix/regression' } },
+    authorLogin: 'maintainer',
+  });
+  assert.equal(releaseTarget.outputs.get('trusted'), 'true', 'trusted repository target branches remain supported');
+  for (const options of [
+    { permissionError: Object.assign(new Error('Permission lookup failed'), { status: 500 }) },
+    { liveError: new Error('PR lookup failed') },
+    { authorLogin: '' },
+    { permissionError: Object.assign(new Error('Not found'), { status: 404 }) },
+    { env: { EXPECTED_HEAD_SHA: '2'.repeat(40) } },
+    { env: { EXPECTED_SNAPSHOT: 'obsolete snapshot' } },
+  ]) {
+    const invalid = await runTrustCheck(options);
+    assert.equal(invalid.outputs.get('trusted'), 'false');
+    assert.equal(invalid.failures.length, 1);
   }
 
-  // Read and none permissions are rejected even when author_association is CONTRIBUTOR,
-  // and fail analyze with untrusted_external=true so "Re-run failed jobs" re-evaluates trust.
-  for (const permission of ['read', 'none', 'triage']) {
-    const res = await runTrustCheck({ login: 'external-contributor', authorAssociation: 'CONTRIBUTOR', permission });
-    assert.equal(res.outputs.get('trusted'), 'false');
-    assert.equal(res.outputs.get('untrusted_external'), 'true');
-    assert.equal(res.pullsGet, 1);
-    assert.equal(res.failures.length, 1);
+  const approved = await runTrustCheck({});
+  assert.equal(approved.outputs.get('trusted'), 'true');
+  assert.equal(approved.outputs.get('untrusted_external'), 'false');
+  assert.equal(approved.pullsGet, 1);
+  assert.equal(approved.reviewCalls.length, 1);
+
+  const expected = {
+    EXPECTED_HEAD_SHA: pr.head.sha,
+    EXPECTED_BASE_SHA: pr.base.sha,
+    EXPECTED_SNAPSHOT: canonicalSnapshot,
+  };
+  const sameWriterSnapshot = await runTrustCheck({ writer: true, env: expected });
+  assert.equal(sameWriterSnapshot.outputs.get('trusted'), 'true');
+  for (const [key, value] of Object.entries(expected)) {
+    const staleWriter = await runTrustCheck({ writer: true, env: { ...expected, [key]: `stale-${value}` } });
+    assert.equal(staleWriter.outputs.get('trusted'), 'false', `writer retry must bind ${key}`);
+    assert.equal(staleWriter.failures.length, 1);
+  }
+  const recheck = stepBlock('validate-pr', 'Recheck contributor authorization');
+  for (const [key, output] of [
+    ['EXPECTED_HEAD_SHA', 'head_sha'],
+    ['EXPECTED_BASE_SHA', 'base_sha'],
+    ['EXPECTED_SNAPSHOT', 'snapshot'],
+  ]) {
+    assert.ok(recheck.includes(`${key}: \${{ needs.analyze.outputs.${output} }}`));
   }
 
-  // 404 from collaborator permission API treats user as none and checks live external-approved label.
-  const approvedOn404 = await runTrustCheck({
-    permissionError: Object.assign(new Error('Not Found'), { status: 404 }),
-    payloadLabels: [],
-    liveLabels: ['external-approved'],
+  for (const edit of [
+    { title: 'feat: title changed after approval' },
+    { body: 'New description at the same head' },
+    { base: { ...pr.base, sha: '2'.repeat(40) } },
+    { labels: [{ name: 'risk:high' }, { name: 'external-approved' }] },
+  ]) {
+    const staleSnapshot = await runTrustCheck({ edit });
+    assert.equal(staleSnapshot.outputs.get('trusted'), 'false');
+    assert.equal(staleSnapshot.outputs.get('untrusted_external'), 'true');
+  }
+
+  const unboundReview = await runTrustCheck({
+    reviews: [{ state: 'APPROVED', commit_id: pr.head.sha, user: { login: 'reviewer' } }],
   });
-  assert.equal(approvedOn404.outputs.get('trusted'), 'true');
-  assert.equal(approvedOn404.outputs.get('untrusted_external'), 'false');
-  assert.equal(approvedOn404.pullsGet, 1);
-  assert.deepEqual(approvedOn404.failures, []);
+  assert.equal(unboundReview.outputs.get('trusted'), 'false');
 
-  // Re-running a previously unapproved PR replays empty payload labels, so live PR labels unblock it.
-  const approvedOnRerun = await runTrustCheck({ permission: 'read', payloadLabels: [], liveLabels: ['external-approved'] });
-  assert.equal(approvedOnRerun.pullsGet, 1);
-  assert.equal(approvedOnRerun.outputs.get('trusted'), 'true');
-  assert.equal(approvedOnRerun.outputs.get('untrusted_external'), 'false');
-  assert.deepEqual(approvedOnRerun.failures, []);
+  const labelOnly = await runTrustCheck({ reviews: [] });
+  assert.equal(labelOnly.outputs.get('trusted'), 'false');
+  assert.equal(labelOnly.outputs.get('untrusted_external'), 'true');
+  assert.equal(labelOnly.failures.length, 1);
 
-  // Revoking external-approved after the initial webhook payload is honored via live pulls.get.
-  const revokedApproval = await runTrustCheck({ permission: 'none', payloadLabels: ['external-approved'], liveLabels: [] });
-  assert.equal(revokedApproval.pullsGet, 1);
-  assert.equal(revokedApproval.outputs.get('trusted'), 'false');
-  assert.equal(revokedApproval.outputs.get('untrusted_external'), 'true');
-  assert.equal(revokedApproval.failures.length, 1);
+  const staleApproval = await runTrustCheck({ reviews: [{ state: 'APPROVED', commit_id: 'old-head', user: { login: 'reviewer' } }] });
+  assert.equal(staleApproval.outputs.get('trusted'), 'false');
+  assert.equal(staleApproval.outputs.get('untrusted_external'), 'true');
 
-  // Non-404 API error on collaborator check fails closed without checking labels or marking untrusted_external.
-  const apiError = await runTrustCheck({
-    permissionError: Object.assign(new Error('Internal Server Error'), { status: 500 }),
-    payloadLabels: ['external-approved'],
+  const nonWriterReviewer = await runTrustCheck({ permissions: { contributor: 'read', reviewer: 'read' } });
+  assert.equal(nonWriterReviewer.outputs.get('trusted'), 'false');
+  assert.equal(nonWriterReviewer.outputs.get('untrusted_external'), 'true');
+
+  const selfApproval = await runTrustCheck({
+    reviews: [{ state: 'APPROVED', commit_id: pr.head.sha, user: { login: 'contributor' } }],
   });
-  assert.equal(apiError.outputs.get('trusted'), 'false');
-  assert.equal(apiError.outputs.get('untrusted_external'), 'false');
-  assert.equal(apiError.pullsGet, 0);
-  assert.equal(apiError.failures.length, 1);
+  assert.equal(selfApproval.outputs.get('trusted'), 'false');
+  assert.equal(selfApproval.outputs.get('untrusted_external'), 'true');
 
-  // API error fetching live labels fails closed without marking untrusted_external.
-  const liveLabelError = await runTrustCheck({
-    permission: 'none',
-    liveLabelsError: Object.assign(new Error('Rate limited'), { status: 403 }),
+  const decisiveRejection = await runTrustCheck({
+    reviews: [
+      { state: 'APPROVED', commit_id: pr.head.sha, user: { login: 'reviewer' }, body: approvalBody, submitted_at: '2026-01-01T00:00:00Z' },
+      { state: 'CHANGES_REQUESTED', commit_id: pr.head.sha, user: { login: 'reviewer' }, submitted_at: '2026-01-01T00:01:00Z' },
+    ],
   });
-  assert.equal(liveLabelError.outputs.get('trusted'), 'false');
-  assert.equal(liveLabelError.outputs.get('untrusted_external'), 'false');
-  assert.equal(liveLabelError.failures.length, 1);
+  assert.equal(decisiveRejection.outputs.get('trusted'), 'false');
+  assert.equal(decisiveRejection.outputs.get('untrusted_external'), 'true');
 
-  // Missing user login fails closed without marking untrusted_external.
-  const missingLogin = await runTrustCheck({ login: '' });
-  assert.equal(missingLogin.outputs.get('trusted'), 'false');
-  assert.equal(missingLogin.outputs.get('untrusted_external'), 'false');
-  assert.equal(missingLogin.permissionChecks.length, 0);
-  assert.equal(missingLogin.failures.length, 1);
-
-  // Manual workflow_dispatch without pull_request payload is allowed.
-  const dispatchRun = await runTrustCheck({ eventName: 'workflow_dispatch', hasPullRequest: false });
-  assert.equal(dispatchRun.outputs.get('trusted'), 'true');
-  assert.equal(dispatchRun.outputs.get('untrusted_external'), 'false');
-  assert.deepEqual(dispatchRun.failures, []);
+  const revokedLabel = await runTrustCheck({ liveLabels: [] });
+  assert.equal(revokedLabel.outputs.get('trusted'), 'false');
+  assert.equal(revokedLabel.outputs.get('untrusted_external'), 'true');
 });
 
-test('validate-pr gate fails closed on cancellation/analyze failure, re-verifies live trust, and posts idempotent pending comment when untrusted', async () => {
+test('manual trust flow requires explicit PR head SHA, default branch ref, and privileged dispatcher', async () => {
+  const runManual = async (overrides = {}) =>
+    checkContributor(
+      {
+        paginate: async () => [{ state: 'APPROVED', commit_id: pr.head.sha, user: { login: 'reviewer' }, body: approvalBody }],
+        rest: {
+          repos: {
+            getCollaboratorPermissionLevel: async ({ username }) => {
+              const permission = username === 'maintainer' || username === 'reviewer' ? 'write' : 'read';
+              return { data: { permission } };
+            },
+          },
+          pulls: {
+            listReviews: async () => ({ data: [] }),
+            get: async () => ({
+              data: {
+                number: pr.number,
+                state: 'open',
+                title: pr.title,
+                body: pr.body,
+                labels: [...pr.labels, { name: 'external-approved' }],
+                head: { ref: pr.head.ref, sha: pr.head.sha },
+                base: { ref: pr.base.ref, sha: pr.base.sha },
+                user: { login: 'contributor' },
+              },
+            }),
+          },
+        },
+      },
+      {
+        actor: overrides.actor ?? 'maintainer',
+        ref: overrides.ref ?? 'refs/heads/main',
+        eventName: 'workflow_dispatch',
+        repo: { owner: request.owner, repo: request.repo },
+        payload: { repository: { default_branch: 'main' } },
+      },
+      {
+        setOutput: (key, value) => overrides.outputs.set(key, String(value)),
+        setFailed: (msg) => overrides.failures.push(msg),
+      },
+      { log: () => {} },
+      { env: { PR_NUMBER: overrides.prNumber ?? String(pr.number), PR_HEAD_SHA: overrides.prHeadSha ?? pr.head.sha } },
+      loadCrypto
+    );
+
+  const ok = { outputs: new Map(), failures: [] };
+  await runManual(ok);
+  assert.equal(ok.outputs.get('trusted'), 'true');
+  assert.equal(ok.outputs.get('untrusted_external'), 'false');
+  assert.deepEqual(ok.failures, []);
+
+  const missingHead = { outputs: new Map(), failures: [], prHeadSha: '' };
+  await runManual(missingHead);
+  assert.equal(missingHead.outputs.get('trusted'), 'false');
+  assert.equal(missingHead.failures.length, 1);
+
+  const staleHead = { outputs: new Map(), failures: [], prHeadSha: '2'.repeat(40) };
+  await runManual(staleHead);
+  assert.equal(staleHead.outputs.get('trusted'), 'false');
+  assert.equal(staleHead.failures.length, 1);
+
+  const wrongRef = { outputs: new Map(), failures: [], ref: 'refs/heads/feature/not-default' };
+  await runManual(wrongRef);
+  assert.equal(wrongRef.outputs.get('trusted'), 'false');
+  assert.equal(wrongRef.failures.length, 1);
+
+  const unprivilegedActor = { outputs: new Map(), failures: [], actor: 'contributor' };
+  await runManual(unprivilegedActor);
+  assert.equal(unprivilegedActor.outputs.get('trusted'), 'false');
+  assert.equal(unprivilegedActor.failures.length, 1);
+});
+
+test('validate-pr gate fails closed and only posts a current pending snapshot notice', async () => {
   const runGate = async ({
-    eventName = 'pull_request_target',
-    hasPullRequest = true,
-    login = 'maintainer',
-    permission = 'write',
-    permissionError,
-    liveLabels = [],
-    liveLabelsError,
     analyzeResult = 'success',
     trusted = 'false',
     untrustedExternal = 'false',
-    cliSuccess = '',
-    expectedPasses = '',
-    negativeVerdict = '',
+    expectedHead = pr.head.sha,
+    eventHead = pr.head.sha,
+    liveHead = pr.head.sha,
+    liveEdit = {},
     existingComments = [],
+    cliSuccess = 'true',
+    expectedPasses = 'false',
   } = {}) => {
-    const calls = { createdComments: [], outputs: new Map(), failures: [], permissionChecks: [], pullsGet: 0 };
+    const calls = {
+      createdComments: [],
+      updatedComments: [],
+      outputs: new Map(),
+      failures: [],
+      permissionChecks: 0,
+      pullsGet: 0,
+    };
     const listComments = async () => ({ data: existingComments });
     const github = {
       paginate: async (method) => {
@@ -739,34 +954,28 @@ test('validate-pr gate fails closed on cancellation/analyze failure, re-verifies
       },
       rest: {
         repos: {
-          getCollaboratorPermissionLevel: async (opts) => {
-            calls.permissionChecks.push(opts);
-            if (permissionError) {
-              throw permissionError;
-            }
-            return { data: { permission } };
+          getCollaboratorPermissionLevel: async () => {
+            calls.permissionChecks++;
+            return { data: { permission: 'write' } };
           },
         },
         pulls: {
-          get: async (opts) => {
-            calls.pullsGet += 1;
-            assert.deepEqual(opts, request);
-            if (liveLabelsError) {
-              throw liveLabelsError;
-            }
-            return { data: { labels: liveLabels.map((name) => ({ name })) } };
+          get: async () => {
+            calls.pullsGet++;
+            return { data: { ...pr, head: { ...pr.head, sha: liveHead }, ...liveEdit } };
           },
         },
         issues: {
           listComments,
           createComment: async (opts) => calls.createdComments.push(opts),
+          updateComment: async (opts) => calls.updatedComments.push(opts),
         },
       },
     };
     const context = {
-      eventName,
+      eventName: 'pull_request_target',
       repo: { owner: request.owner, repo: request.repo },
-      payload: hasPullRequest ? { pull_request: { number: pr.number, user: login === undefined ? undefined : { login } } } : {},
+      payload: { pull_request: { number: pr.number, head: { sha: eventHead }, user: { login: 'contributor' } } },
     };
     const core = {
       setOutput: (key, value) => calls.outputs.set(key, String(value)),
@@ -779,235 +988,87 @@ test('validate-pr gate fails closed on cancellation/analyze failure, re-verifies
         UNTRUSTED_EXTERNAL: untrustedExternal,
         CLI_SUCCESS: cliSuccess,
         EXPECTED_PASSES: expectedPasses,
-        NEGATIVE_VERDICT: negativeVerdict,
+        NEGATIVE_VERDICT: 'true',
         PR_NUMBER: String(pr.number),
+        EXPECTED_HEAD_SHA: expectedHead,
+        APPROVAL_DIGEST: hash(canonicalSnapshot),
       },
     };
-    await validateGate(github, context, core, { log: () => {} }, proc);
+    await validateGate(github, context, core, { log: () => {} }, proc, loadCrypto);
     return calls;
   };
 
-  // Cancelled analyze fails closed without posting misleading PR comments so required check never passes green.
   const cancelled = await runGate({ analyzeResult: 'cancelled', trusted: '', untrustedExternal: '' });
   assert.equal(cancelled.outputs.get('proceed'), 'false');
   assert.equal(cancelled.createdComments.length, 0);
   assert.equal(cancelled.failures.length, 1);
 
-  // Unexpected analyze failure fails closed without posting a misleading pending comment.
-  const failed = await runGate({ analyzeResult: 'failure', trusted: 'false', untrustedExternal: 'false' });
-  assert.equal(failed.outputs.get('proceed'), 'false');
-  assert.equal(failed.createdComments.length, 0);
-  assert.equal(failed.failures.length, 1);
+  const sameHeadPending = await runGate({ analyzeResult: 'failure', trusted: 'false', untrustedExternal: 'true' });
+  assert.equal(sameHeadPending.outputs.get('proceed'), 'false');
+  assert.equal(sameHeadPending.createdComments.length, 1);
+  assert.equal(sameHeadPending.permissionChecks, 0);
+  assert.equal(sameHeadPending.pullsGet, 1);
 
-  // Expected negative-verdict analyze failure proceeds after live trust verification so validate-pr posts the failure report.
-  const expectedNegative = await runGate({
+  const staleHeadPending = await runGate({
     analyzeResult: 'failure',
-    trusted: 'true',
-    untrustedExternal: 'false',
-    cliSuccess: 'true',
-    expectedPasses: 'false',
-    negativeVerdict: 'true',
-    login: 'maintainer',
-    permission: 'write',
+    trusted: 'false',
+    untrustedExternal: 'true',
+    expectedHead: '2222222222222222222222222222222222222222',
   });
-  assert.equal(expectedNegative.outputs.get('proceed'), 'true');
-  assert.deepEqual(expectedNegative.failures, []);
+  assert.equal(staleHeadPending.outputs.get('proceed'), 'false');
+  assert.equal(staleHeadPending.createdComments.length, 0);
+  assert.equal(staleHeadPending.failures.length, 1);
 
-  // Negative-verdict handoff still fails closed if expectedPasses is not false or cliSuccess is not true.
-  for (const badState of [
-    { cliSuccess: 'true', expectedPasses: 'true', negativeVerdict: 'true' },
-    { cliSuccess: 'false', expectedPasses: 'false', negativeVerdict: 'true' },
-  ]) {
-    const mismatch = await runGate({
-      analyzeResult: 'failure',
-      trusted: 'true',
-      untrustedExternal: 'false',
-      ...badState,
-    });
-    assert.equal(mismatch.outputs.get('proceed'), 'false');
-    assert.equal(mismatch.failures.length, 1);
+  const movedHeadPending = await runGate({
+    analyzeResult: 'failure',
+    untrustedExternal: 'true',
+    liveHead: '2222222222222222222222222222222222222222',
+  });
+  assert.equal(movedHeadPending.createdComments.length, 0);
+  assert.equal(movedHeadPending.failures.length, 1);
+
+  for (const liveEdit of [{ title: 'Edited title' }, { body: 'Edited body' }, { base: { ...pr.base, sha: '2'.repeat(40) } }]) {
+    const editedPending = await runGate({ analyzeResult: 'failure', untrustedExternal: 'true', liveEdit });
+    assert.equal(editedPending.createdComments.length, 0, 'pending notice must not advertise a stale approval digest');
+    assert.equal(editedPending.updatedComments.length, 0);
   }
-
-  // Analyze succeeded with trusted != true fails closed.
-  const untrustedFallback = await runGate({ analyzeResult: 'success', trusted: 'false', untrustedExternal: 'false' });
-  assert.equal(untrustedFallback.outputs.get('proceed'), 'false');
-  assert.equal(untrustedFallback.createdComments.length, 0);
-  assert.equal(untrustedFallback.failures.length, 1);
-
-  // Untrusted external contributor posts pending comment once and fails (even when analyze failed on trust).
-  const untrustedFirst = await runGate({
+  const approvalLine = `AI-Validation-Snapshot: ${hash(canonicalSnapshot)}`;
+  const samePending = { id: 8, user: { type: 'Bot' }, body: `<!-- AI_VALIDATION_PENDING -->\n${approvalLine}` };
+  const repeated = await runGate({ analyzeResult: 'failure', untrustedExternal: 'true', existingComments: [samePending] });
+  assert.equal(repeated.createdComments.length, 0);
+  assert.equal(repeated.updatedComments.length, 0);
+  const staleNotice = await runGate({
     analyzeResult: 'failure',
-    trusted: 'false',
     untrustedExternal: 'true',
-    existingComments: [],
+    existingComments: [{ ...samePending, body: '<!-- AI_VALIDATION_PENDING -->old snapshot' }],
   });
-  assert.equal(untrustedFirst.outputs.get('proceed'), 'false');
-  assert.equal(untrustedFirst.createdComments.length, 1);
-  assert.ok(untrustedFirst.createdComments[0].body.includes('<!-- AI_VALIDATION_PENDING -->'));
-  assert.equal(untrustedFirst.failures.length, 1);
-
-  // A non-bot user comment containing the pending marker cannot suppress the bot notice.
-  const spoofedPending = await runGate({
+  assert.equal(staleNotice.updatedComments.length, 1);
+  const spoofedNotice = await runGate({
     analyzeResult: 'failure',
-    trusted: 'false',
     untrustedExternal: 'true',
-    existingComments: [{ id: 9, user: { type: 'User' }, body: '<!-- AI_VALIDATION_PENDING -->' }],
+    existingComments: [{ ...samePending, user: { type: 'User' } }],
   });
-  assert.equal(spoofedPending.outputs.get('proceed'), 'false');
-  assert.equal(spoofedPending.createdComments.length, 1);
-  assert.equal(spoofedPending.failures.length, 1);
-
-  // Existing bot-owned pending comment is not duplicated.
-  const untrustedRepeat = await runGate({
-    analyzeResult: 'failure',
-    trusted: 'false',
-    untrustedExternal: 'true',
-    existingComments: [{ id: 10, user: { type: 'Bot' }, body: '<!-- AI_VALIDATION_PENDING -->\n## 🔒 AI Validation Pending' }],
-  });
-  assert.equal(untrustedRepeat.outputs.get('proceed'), 'false');
-  assert.equal(untrustedRepeat.createdComments.length, 0);
-  assert.equal(untrustedRepeat.failures.length, 1);
-
-  // Writer-only retry after external-approved was revoked fails closed even when cached analyze trusted=true.
-  const revokedOnWriterRetry = await runGate({
-    analyzeResult: 'success',
-    trusted: 'true',
-    untrustedExternal: 'false',
-    login: 'external-contributor',
-    permission: 'none',
-    liveLabels: [],
-  });
-  assert.equal(revokedOnWriterRetry.outputs.get('proceed'), 'false');
-  assert.equal(revokedOnWriterRetry.pullsGet, 1);
-  assert.equal(revokedOnWriterRetry.createdComments.length, 1);
-  assert.equal(revokedOnWriterRetry.failures.length, 1);
-
-  // Writer-only retry succeeds when external-approved is still present live.
-  const approvedOnWriterRetry = await runGate({
-    analyzeResult: 'success',
-    trusted: 'true',
-    untrustedExternal: 'false',
-    login: 'external-contributor',
-    permission: 'read',
-    liveLabels: ['external-approved'],
-  });
-  assert.equal(approvedOnWriterRetry.outputs.get('proceed'), 'true');
-  assert.equal(approvedOnWriterRetry.pullsGet, 1);
-  assert.deepEqual(approvedOnWriterRetry.failures, []);
-
-  // API error during live collaborator re-verification fails closed without posting pending comment.
-  const writerPermError = await runGate({
-    analyzeResult: 'success',
-    trusted: 'true',
-    untrustedExternal: 'false',
-    permissionError: Object.assign(new Error('500'), { status: 500 }),
-  });
-  assert.equal(writerPermError.outputs.get('proceed'), 'false');
-  assert.equal(writerPermError.createdComments.length, 0);
-  assert.equal(writerPermError.failures.length, 1);
-
-  // Trusted write/admin collaborator proceeds without fetching live labels.
-  const trustedOk = await runGate({
-    analyzeResult: 'success',
-    trusted: 'true',
-    untrustedExternal: 'false',
-    login: 'maintainer',
-    permission: 'write',
-  });
-  assert.equal(trustedOk.outputs.get('proceed'), 'true');
-  assert.equal(trustedOk.pullsGet, 0);
-  assert.equal(trustedOk.createdComments.length, 0);
-  assert.deepEqual(trustedOk.failures, []);
-
-  // Manual workflow_dispatch without pull_request payload proceeds when analyze succeeded and trusted.
-  const dispatchOk = await runGate({
-    eventName: 'workflow_dispatch',
-    hasPullRequest: false,
-    analyzeResult: 'success',
-    trusted: 'true',
-    untrustedExternal: 'false',
-  });
-  assert.equal(dispatchOk.outputs.get('proceed'), 'true');
-  assert.deepEqual(dispatchOk.failures, []);
+  assert.equal(spoofedNotice.createdComments.length, 1);
+  for (const options of [
+    { analyzeResult: 'failure', trusted: 'true', expectedPasses: 'true' },
+    { analyzeResult: 'failure', trusted: 'true', cliSuccess: 'false' },
+    { analyzeResult: 'success', trusted: 'true', cliSuccess: 'false' },
+    { analyzeResult: 'failure' },
+  ]) {
+    const blocked = await runGate(options);
+    assert.equal(blocked.outputs.get('proceed'), 'false');
+    assert.equal(blocked.createdComments.length, 0);
+    assert.equal(blocked.failures.length, 1);
+  }
 });
 
-test('fallback Logic App runs isolated in validate-pr and reports skipped vs ok vs error cleanly', async () => {
-  const runFallback = async ({ url = 'https://logic-app.example/validate', response, fetchError } = {}) => {
-    const writes = new Map();
-    const outputs = new Map();
-    const failures = [];
-    const context = { payload: { pull_request: { number: pr.number } } };
-    const core = {
-      setOutput: (k, v) => outputs.set(k, String(v)),
-      setFailed: (msg) => failures.push(msg),
-    };
-    const req = (name) => {
-      if (name === 'fs') {
-        return {
-          mkdirSync: () => {},
-          writeFileSync: (p, data) => writes.set(p, data),
-        };
-      }
-      if (name === 'path') {
-        return { dirname: (p) => p.split('/').slice(0, -1).join('/') };
-      }
-      assert.fail(`Unexpected require: ${name}`);
-    };
-    const mockFetch = async () => {
-      if (fetchError) {
-        throw fetchError;
-      }
-      return response;
-    };
-    const proc = {
-      env: {
-        PR_NUMBER: String(pr.number),
-        LOGIC_APP_URL: url,
-        VALIDATION_RESULT_PATH: '/tmp/pr-validation-verdict/validation-result.json',
-      },
-    };
-    await fallback(context, core, req, { log: () => {} }, proc, mockFetch);
-    return { writes, outputs, failures };
-  };
-
-  const noUrl = await runFallback({ url: '' });
-  assert.equal(noUrl.outputs.get('fallback_status'), 'skipped');
-  assert.equal(noUrl.writes.size, 0);
-  assert.deepEqual(noUrl.failures, []);
-
-  const unavailable = await runFallback({ response: { ok: false, status: 503 } });
-  assert.equal(unavailable.outputs.get('fallback_status'), 'skipped');
-  assert.equal(unavailable.writes.size, 0);
-  assert.deepEqual(unavailable.failures, []);
-
-  const networkErr = await runFallback({ fetchError: new Error('ECONNREFUSED') });
-  assert.equal(networkErr.outputs.get('fallback_status'), 'skipped');
-  assert.equal(networkErr.writes.size, 0);
-  assert.deepEqual(networkErr.failures, []);
-
-  // HTTP 200 with malformed JSON must fail closed rather than silently skipping.
-  const malformedJson = await runFallback({
-    response: {
-      ok: true,
-      status: 200,
-      json: async () => {
-        throw new SyntaxError('Unexpected token < in JSON');
-      },
-    },
-  });
-  assert.equal(malformedJson.outputs.get('fallback_status'), 'error');
-  assert.equal(malformedJson.writes.size, 0);
-  assert.equal(malformedJson.failures.length, 1);
-
-  const okRes = await runFallback({
-    response: { ok: true, status: 200, json: async () => ({ passes: true, message: 'OK from fallback' }) },
-  });
-  assert.equal(okRes.outputs.get('fallback_status'), 'ok');
-  assert.deepEqual(okRes.failures, []);
-  assert.deepEqual(JSON.parse(okRes.writes.get('/tmp/pr-validation-verdict/validation-result.json')), {
-    passes: true,
-    message: 'OK from fallback',
-  });
+test('workflow adds dedicated re-auth step and removes legacy Logic App fallback plumbing', () => {
+  assert.ok(stepBlock('validate-pr', 'Recheck contributor authorization'));
+  const gateScript = stepScript('validate-pr', 'Check analyze job status and contributor approval');
+  assert.ok(!gateScript.includes('getCollaboratorPermissionLevel'));
+  assert.ok(!workflow.includes('name: Fallback to Logic App'));
+  assert.ok(!workflow.includes('PR_VALIDATION_LOGIC_APP_URL'));
+  assert.ok(!workflow.includes('LOGIC_APP_URL'));
 });
 
 function postFixture({
@@ -1020,9 +1081,16 @@ function postFixture({
   cliSuccess = 'true',
   cliModel = 'auto',
   expectedPasses,
-  fallbackStatus = '',
+  expectedSnapshot,
+  liveBefore = { ...pr, labels: pr.labels, head: pr.head, base: pr.base, user: pr.user },
+  liveAfter = { ...pr, labels: pr.labels, head: pr.head, base: pr.base, user: pr.user },
+  authorPermission = 'write',
+  reviewState = 'APPROVED',
+  permissionError,
 } = {}) {
   const calls = {
+    timeline: [],
+    pullsGet: [],
     summaries: [],
     createdComments: [],
     updatedComments: [],
@@ -1032,30 +1100,91 @@ function postFixture({
     failures: [],
   };
   const listComments = async () => ({ data: comments });
+  const listReviews = async () => ({ data: [] });
   const github = {
     paginate: async (method) => {
+      if (method === listReviews) {
+        calls.timeline.push('listReviews');
+        return [{ state: reviewState, commit_id: pr.head.sha, body: approvalBody, user: { login: 'reviewer' } }];
+      }
       assert.equal(method, listComments);
+      calls.timeline.push('listComments');
       return comments;
     },
     rest: {
+      repos: {
+        getCollaboratorPermissionLevel: async ({ username }) => {
+          calls.timeline.push('permission');
+          if (permissionError) {
+            throw permissionError;
+          }
+          return { data: { permission: username === 'reviewer' ? 'write' : authorPermission } };
+        },
+      },
+      pulls: {
+        listReviews,
+        get: async (opts) => {
+          calls.timeline.push('pulls.get');
+          calls.pullsGet.push(opts);
+          const current = calls.pullsGet.length === 1 ? liveBefore : liveAfter;
+          return {
+            data: {
+              number: current.number,
+              title: current.title,
+              body: current.body,
+              labels: (current.labels || []).map((label) => (typeof label === 'string' ? { name: label } : label)),
+              head: current.head,
+              base: current.base,
+              state: current.state ?? 'open',
+              user: current.user,
+            },
+          };
+        },
+      },
       issues: {
         listComments,
-        createComment: async (opts) => calls.createdComments.push(opts),
-        updateComment: async (opts) => calls.updatedComments.push(opts),
+        createComment: async (opts) => {
+          calls.timeline.push('createComment');
+          calls.createdComments.push(opts);
+        },
+        updateComment: async (opts) => {
+          calls.timeline.push('updateComment');
+          calls.updatedComments.push(opts);
+        },
         deleteComment: async (opts) => {
+          calls.timeline.push('deleteComment');
           calls.deletedComments.push(opts);
           if (deleteError) {
             throw deleteError;
           }
         },
-        addLabels: async (opts) => calls.addedLabels.push(opts),
-        removeLabel: async (opts) => calls.removedLabels.push(opts),
+        addLabels: async (opts) => {
+          calls.timeline.push('addLabels');
+          calls.addedLabels.push(opts);
+        },
+        removeLabel: async (opts) => {
+          calls.timeline.push('removeLabel');
+          calls.removedLabels.push(opts);
+        },
       },
     },
   };
-  const context = { repo: { owner: request.owner, repo: request.repo }, payload: { pull_request: { number: pr.number } } };
+  const context = {
+    repo: { owner: request.owner, repo: request.repo },
+    payload: { pull_request: { number: pr.number, head: { sha: pr.head.sha }, base: { sha: pr.base.sha } } },
+  };
   const core = { setFailed: (message) => calls.failures.push(message) };
+  const normalizedResult =
+    rawFile !== undefined || result === undefined
+      ? result
+      : {
+          snapshot: expectedSnapshot ?? canonicalSnapshot,
+          ...result,
+        };
   const require = (name) => {
+    if (name === 'node:crypto') {
+      return { createHash };
+    }
     assert.equal(name, 'fs');
     return {
       readFileSync: (path) => {
@@ -1063,9 +1192,10 @@ function postFixture({
         if (missingFile) {
           throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
         }
-        return rawFile !== undefined ? rawFile : JSON.stringify(result);
+        return rawFile !== undefined ? rawFile : JSON.stringify(normalizedResult);
       },
       appendFileSync: (path, data) => {
+        calls.timeline.push('appendSummary');
         calls.summaries.push({ path, data });
       },
     };
@@ -1076,8 +1206,8 @@ function postFixture({
       PR_NUMBER: String(pr.number),
       CLI_SUCCESS: cliSuccess,
       CLI_MODEL: cliModel,
-      EXPECTED_PASSES: expectedPasses ?? (typeof result?.passes === 'boolean' ? String(result.passes) : ''),
-      FALLBACK_STATUS: fallbackStatus,
+      EXPECTED_PASSES: expectedPasses ?? (typeof normalizedResult?.passes === 'boolean' ? String(normalizedResult.passes) : ''),
+      EXPECTED_SNAPSHOT: expectedSnapshot ?? normalizedResult?.snapshot ?? '',
       GITHUB_STEP_SUMMARY: summaryPath,
     },
   };
@@ -1087,9 +1217,12 @@ function postFixture({
   };
 }
 
-test('passing validation writes to GITHUB_STEP_SUMMARY without posting a PR comment', async () => {
+test('passing validation writes to GITHUB_STEP_SUMMARY and only mutates labels after snapshot recheck', async () => {
   const { run, calls } = postFixture({ result: { passes: true, message: 'All checks passed.' } });
   await run();
+  assert.equal(calls.pullsGet.length, 2, 'writer should read live PR before and after listing comments');
+  assert.ok(calls.timeline.indexOf('listComments') > calls.timeline.indexOf('pulls.get'));
+  assert.ok(calls.timeline.indexOf('addLabels') > calls.timeline.lastIndexOf('pulls.get'));
   assert.equal(calls.summaries.length, 1);
   assert.equal(calls.summaries[0].path, '/tmp/step-summary.md');
   assert.ok(calls.summaries[0].data.includes('All checks passed.'));
@@ -1100,7 +1233,7 @@ test('passing validation writes to GITHUB_STEP_SUMMARY without posting a PR comm
   assert.deepEqual(calls.failures, []);
 });
 
-test('passing validation deletes an existing stale failure comment (legacy or marker) and pending approval comment', async () => {
+test('passing validation deletes stale bot comments after snapshot verification', async () => {
   const { run, calls } = postFixture({
     result: { passes: true, message: 'Now passing.' },
     comments: [
@@ -1118,7 +1251,52 @@ test('passing validation deletes an existing stale failure comment (legacy or ma
   assert.deepEqual(calls.failures, []);
 });
 
-test('passing validation falls back to updating stale failure comment when deleteComment fails', async () => {
+test('writer fails closed when live PR metadata drifts before mutation', async () => {
+  const { run, calls } = postFixture({
+    result: { passes: true, message: 'All checks passed.' },
+    liveAfter: { ...pr, title: 'feat: tampered after analyze', labels: pr.labels, head: pr.head, base: pr.base, user: pr.user },
+  });
+  await run();
+  assert.equal(calls.failures.length, 1);
+  assert.equal(calls.addedLabels.length, 0);
+  assert.equal(calls.createdComments.length, 0);
+  assert.equal(calls.updatedComments.length, 0);
+});
+
+test('writer rejects revoked review, label, head, base and metadata at the final write boundary', async () => {
+  const approvedPr = { ...pr, labels: [...pr.labels, { name: 'external-approved' }] };
+  for (const options of [
+    { authorPermission: 'read', reviewState: 'DISMISSED', liveBefore: approvedPr, liveAfter: approvedPr },
+    { authorPermission: 'read', liveBefore: approvedPr, liveAfter: pr },
+    { permissionError: new Error('Permission lookup unavailable') },
+    ...[
+      { head: { ...pr.head, sha: '2'.repeat(40) } },
+      { base: { ...pr.base, sha: '2'.repeat(40) } },
+      { body: 'Changed body' },
+      { labels: [{ name: 'risk:high' }] },
+    ].map((edit) => ({ liveAfter: { ...pr, ...edit } })),
+  ]) {
+    const { run, calls } = postFixture({ result: { passes: true, message: 'Valid result' }, ...options });
+    await run();
+    assert.equal(calls.failures.length, 1);
+    assert.deepEqual(calls.summaries, []);
+    assert.deepEqual(calls.addedLabels, []);
+    assert.deepEqual(calls.createdComments, []);
+    assert.deepEqual(calls.deletedComments, []);
+  }
+  const positive = postFixture({
+    result: { passes: true, message: 'Valid result' },
+    authorPermission: 'read',
+    liveBefore: approvedPr,
+    liveAfter: approvedPr,
+  });
+  await positive.run();
+  assert.equal(positive.calls.failures.length, 0);
+  assert.equal(positive.calls.addedLabels.length, 1);
+  assert.ok(positive.calls.timeline.lastIndexOf('listReviews') > positive.calls.timeline.indexOf('listComments'));
+});
+
+test('passing validation updates stale failure comment when deleteComment fails', async () => {
   const { run, calls } = postFixture({
     result: { passes: true, message: 'Resolved.' },
     comments: [{ id: 502, user: { type: 'Bot' }, body: '## 🤖 AI PR Validation Report\n\nOld failure' }],
@@ -1156,17 +1334,17 @@ test('failing validation creates or updates the PR comment with marker and marks
   assert.equal(second.calls.failures.length, 1);
 });
 
-test('post step fails closed on malformed verdicts, missing expected CLI verdicts, or output mismatch', async () => {
+test('post step fails closed on malformed verdicts, missing CLI artifacts, or envelope mismatches', async () => {
   for (const [label, opts] of [
     ['invalid JSON', { rawFile: '{not-json' }],
     ['non-boolean passes', { result: { passes: 'true', message: 'Looks good' } }],
     ['empty message', { result: { passes: true, message: '   ' } }],
     ['oversized message', { result: { passes: true, message: 'x'.repeat(60001) } }],
     ['missing expected CLI verdict', { missingFile: true, cliSuccess: 'true' }],
-    ['missing expected fallback verdict', { missingFile: true, cliSuccess: 'false', fallbackStatus: 'ok' }],
-    ['missing verdict after fallback error', { missingFile: true, cliSuccess: 'false', fallbackStatus: 'error' }],
-    ['missing verdict with empty fallback status', { missingFile: true, cliSuccess: 'false', fallbackStatus: '' }],
+    ['missing expected non-CLI verdict', { missingFile: true, cliSuccess: 'false' }],
     ['passes mismatch between output and artifact', { result: { passes: true, message: 'ok' }, expectedPasses: 'false' }],
+    ['snapshot mismatch between output and artifact', { result: { passes: true, message: 'ok', snapshot: 'artifact-snapshot' }, expectedSnapshot: canonicalSnapshot }],
+    ['snapshot missing from verdict', { result: { passes: true, message: 'ok', snapshot: '' } }],
   ]) {
     const { run, calls } = postFixture(opts);
     await run();

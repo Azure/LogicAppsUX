@@ -8,7 +8,11 @@ on:
     inputs:
       pr_number:
         description: 'PR number to validate (manual runs only)'
-        required: false
+        required: true
+        type: string
+      head_sha:
+        description: 'Full current PR head commit SHA (manual runs only)'
+        required: true
         type: string
 
 # Least privilege at workflow level; each job grants only the permissions it needs.
@@ -29,10 +33,16 @@ jobs:
       copilot-requests: write
     env:
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+      PR_HEAD_SHA: ${{ github.event.inputs.head_sha }}
       COPILOT_CLI_VERSION: 1.0.115-4
     outputs:
       trusted: ${{ steps.trust.outputs.trusted }}
       untrusted_external: ${{ steps.trust.outputs.untrusted_external }}
+      head_sha: ${{ steps.trust.outputs.head_sha }}
+      base_sha: ${{ steps.trust.outputs.base_sha }}
+      approval_digest: ${{ steps.trust.outputs.approval_digest }}
+      snapshot: ${{ steps.gather.outputs.snapshot }}
+      artifact_name: pr-validation-verdict-${{ github.run_attempt }}
       cli_success: ${{ steps.validate.outputs.cli_success }}
       used_model: ${{ steps.validate.outputs.used_model }}
       passes: ${{ steps.validate.outputs.passes }}
@@ -42,86 +52,125 @@ jobs:
         id: trust
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
-          script: |
-            if (!context.payload.pull_request) {
-              if (context.eventName === 'workflow_dispatch') {
-                console.log('Manual workflow_dispatch run; proceeding...');
-                core.setOutput('trusted', 'true');
-                core.setOutput('untrusted_external', 'false');
-                return;
+          script: &verify_contributor |
+            const fail = (message, pending = false) => {
+              core.setOutput('trusted', 'false');
+              core.setOutput('untrusted_external', String(pending));
+              core.setFailed(message);
+            };
+
+            const defaultBranch = context.payload.repository?.default_branch;
+            const manual = context.eventName === 'workflow_dispatch';
+            if (!defaultBranch || (manual && context.ref !== `refs/heads/${defaultBranch}`)) {
+              return fail('Manual PR validation must use the repository default branch workflow ref.');
+            }
+            const eventPr = context.payload.pull_request;
+            const inputNumber = process.env.PR_NUMBER || '';
+            const pull_number = manual ? (/^[0-9]+$/.test(inputNumber) ? Number(inputNumber) : NaN) : eventPr?.number;
+            const head = manual ? process.env.PR_HEAD_SHA : eventPr?.head?.sha;
+            const isSha = (value) => typeof value === 'string' && value.length === 40 && /^[a-f0-9]+$/.test(value);
+            if ((!manual && context.eventName !== 'pull_request_target') ||
+                !Number.isSafeInteger(pull_number) || pull_number <= 0 || !isSha(head)) {
+              return fail('PR validation requires a positive PR number and a full head SHA.');
+            }
+
+            const { owner, repo } = context.repo;
+            const isWriter = async (username) => {
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username });
+                return data?.permission === 'admin' || data?.permission === 'write';
+              } catch (error) {
+                if (error?.status === 404) {
+                  return false;
+                }
+                throw error;
               }
-              core.setOutput('trusted', 'false');
-              core.setOutput('untrusted_external', 'false');
-              core.setFailed('Missing pull_request payload on non-dispatch event.');
-              return;
-            }
+            };
 
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const issue_number = context.payload.pull_request.number;
-            const username = typeof context.payload.pull_request.user?.login === 'string'
-              ? context.payload.pull_request.user.login.trim()
-              : '';
-
-            if (!username) {
-              core.setOutput('trusted', 'false');
-              core.setOutput('untrusted_external', 'false');
-              core.setFailed('Pull request author login is missing; failing closed.');
-              return;
-            }
-
-            // Require repository write or admin permission via the collaborator API.
-            // GitHub reports 'write' for maintain roles; fail closed on unexpected API errors.
-            let permission = 'none';
+            let pr;
             try {
-              const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
-                owner,
-                repo,
-                username,
-              });
-              permission = data?.permission ?? 'none';
-            } catch (error) {
-              if (error?.status === 404) {
-                permission = 'none';
-              } else {
-                core.setOutput('trusted', 'false');
-                core.setOutput('untrusted_external', 'false');
-                core.setFailed(`Failed to verify repository collaborator permission: ${error?.message || error}`);
-                return;
+              ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number }));
+            } catch {
+              return fail('Failed to fetch the live pull request.');
+            }
+            if (pr?.number !== pull_number || pr.state !== 'open' ||
+                !isSha(pr.base.sha) || pr.head?.sha !== head) {
+              return fail('Pull request must be open and match the requested head SHA.');
+            }
+            // Automatic runs retain support for repository-owned release/backport targets.
+            // Checkout still uses the trusted target event SHA, never the PR head.
+            if (!manual && (context.ref !== `refs/heads/${pr.base.ref}` || eventPr.base?.ref !== pr.base.ref)) {
+              return fail('Pull request target must still match the trusted event workflow ref.');
+            }
+            // Writer-only retries must re-authorize the exact base and head analyzed previously.
+            if ((process.env.EXPECTED_HEAD_SHA !== undefined && process.env.EXPECTED_HEAD_SHA !== head) ||
+                (process.env.EXPECTED_BASE_SHA !== undefined && process.env.EXPECTED_BASE_SHA !== pr.base.sha)) {
+              return fail('Pull request head or base changed since analysis.');
+            }
+            const author = typeof pr.user?.login === 'string' ? pr.user.login.trim() : '';
+            if (!author) {
+              return fail('Pull request author login is missing.');
+            }
+
+            const { createHash } = require('node:crypto');
+            const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+            // Approval and machine-managed labels are not model inputs. Adding approval or
+            // publishing a result must not change the snapshot that was approved.
+            const statusLabels = ['external-approved', 'pr-validated', 'needs-pr-update', 'needs-title-update', 'needs-description-update'];
+            const snapshot = JSON.stringify({
+              number: pr.number,
+              head,
+              base: pr.base.sha,
+              metadata: {
+                title: hash(pr.title), body: hash(pr.body || ''),
+                labels: hash(pr.labels.map(({ name }) => name).filter((name) => !statusLabels.includes(name)).sort()),
+                head_ref: hash(pr.head.ref), author: hash(pr.user.login),
+              },
+            });
+            if (process.env.EXPECTED_SNAPSHOT !== undefined && process.env.EXPECTED_SNAPSHOT !== snapshot) {
+              return fail('Pull request snapshot changed since analysis.');
+            }
+            const approvalDigest = hash(snapshot);
+            const approvalLine = `AI-Validation-Snapshot: ${approvalDigest}`;
+            // Keep the safe pins even when an external contributor has yet to be approved.
+            core.setOutput('head_sha', head);
+            core.setOutput('base_sha', pr.base.sha);
+            core.setOutput('snapshot', snapshot);
+            core.setOutput('approval_digest', approvalDigest);
+            let approved;
+            try {
+              if (manual && (!context.actor || !(await isWriter(context.actor)))) {
+                return fail('Manual PR validation requires a dispatcher with current repository write or admin permission.');
               }
+              approved = await isWriter(author);
+              if (!approved && pr.labels?.some((label) => label.name === 'external-approved')) {
+                const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number, per_page: 100 });
+                // GitHub returns reviews chronologically. Find the latest decisive review from
+                // a current maintainer other than the author before checking state and commit.
+                for (const review of reviews.reverse()) {
+                  const reviewer = review.user?.login;
+                  if (!reviewer || reviewer.toLowerCase() === author.toLowerCase() ||
+                      !['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) {
+                    continue;
+                  }
+                  if (await isWriter(reviewer)) {
+                    // A GitHub review pins code, not editable PR metadata.
+                    approved = review.state === 'APPROVED' && review.commit_id === head &&
+                      typeof review.body === 'string' && review.body.split(/\r?\n/).some((line) => line.trim() === approvalLine);
+                    break;
+                  }
+                }
+              }
+            } catch {
+              return fail('Failed to verify current repository permissions or pull request reviews.');
             }
 
-            if (permission === 'admin' || permission === 'write') {
-              console.log(`Trusted repository collaborator (${permission}), proceeding...`);
-              core.setOutput('trusted', 'true');
-              core.setOutput('untrusted_external', 'false');
-              return;
+            if (!approved) {
+              // Fail analyze so "Re-run failed jobs" rechecks the live approval and label.
+              return fail('External contributor - requires maintainer approval for this snapshot and the external-approved label.', true);
             }
-
-            // Always fetch live PR labels for external contributors so both newly added and
-            // revoked `external-approved` labels take effect on workflow re-runs.
-            let labels = [];
-            try {
-              const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
-              labels = (livePr.labels || []).map((l) => l.name);
-            } catch (error) {
-              core.setOutput('trusted', 'false');
-              core.setOutput('untrusted_external', 'false');
-              core.setFailed(`Failed to verify live PR labels: ${error?.message || error}`);
-              return;
-            }
-            if (labels.includes('external-approved')) {
-              console.log('External PR approved by maintainer, proceeding...');
-              core.setOutput('trusted', 'true');
-              core.setOutput('untrusted_external', 'false');
-              return;
-            }
-
-            console.log(`Contributor permission (${permission}) requires maintainer approval.`);
-            core.setOutput('trusted', 'false');
-            core.setOutput('untrusted_external', 'true');
-            // Fail this job too so "Re-run failed jobs" re-evaluates trust after a maintainer adds external-approved.
-            core.setFailed('External contributor - requires manual approval');
+            core.setOutput('trusted', 'true');
+            core.setOutput('untrusted_external', 'false');
 
       - name: Checkout for prompt access
         if: steps.trust.outputs.trusted == 'true'
@@ -134,6 +183,7 @@ jobs:
           sparse-checkout: |
             prompts/copilot-pr-desc-check.md
             .github/workflows/pr-ai-validation.yml
+            .github/workflows/test.yml
             scripts/pr-ai-validation.test.mjs
           sparse-checkout-cone-mode: false
 
@@ -170,75 +220,89 @@ jobs:
             sleep $((attempt * 5))
           done
           if [ "$install_ok" != "1" ]; then
-            echo "::warning::Copilot CLI could not be verified after 3 attempts; validation will fall back."
+            echo "::error::Copilot CLI could not be verified after 3 attempts."
+            exit 1
           fi
 
       - name: Gather PR data
         if: steps.trust.outputs.trusted == 'true'
         id: gather
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          EXPECTED_HEAD_SHA: ${{ steps.trust.outputs.head_sha }}
+          EXPECTED_BASE_SHA: ${{ steps.trust.outputs.base_sha }}
+          AUTHORIZED_SNAPSHOT: ${{ steps.trust.outputs.snapshot }}
         with:
           script: |
             const fs = require('fs');
+            const { createHash } = require('node:crypto');
             const num = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
-            if (!num) { core.setFailed('No pull_request context and no pr_number input provided.'); return; }
-            // Always fetch live PR metadata so manual re-runs after adding/updating labels
-            // (e.g. risk:*) or editing the PR do not reuse the frozen webhook payload.
+            const { owner, repo } = context.repo;
             const pr = (await github.rest.pulls.get({
-              owner: context.repo.owner, repo: context.repo.repo, pull_number: num
+              owner, repo, pull_number: num
             })).data;
+            const head = pr.head?.sha;
+            const base = pr.base?.sha;
+            if (pr.number !== num || pr.state !== 'open' || !/^[a-f0-9]{40}$/.test(head) || !/^[a-f0-9]{40}$/.test(base) ||
+                head !== process.env.EXPECTED_HEAD_SHA || base !== process.env.EXPECTED_BASE_SHA) {
+              return core.setFailed('Pull request head or base changed after authorization.');
+            }
+            const statusLabels = ['external-approved', 'pr-validated', 'needs-pr-update', 'needs-title-update', 'needs-description-update'];
             const prData = {
               number: pr.number,
               title: pr.title,
               body: pr.body || '',
-              labels: pr.labels.map(l => l.name),
+              labels: pr.labels.map(({ name }) => name).filter((name) => !statusLabels.includes(name)).sort(),
               head_ref: pr.head.ref,
               author: pr.user.login,
             };
-            fs.writeFileSync('/tmp/pr-meta.json', JSON.stringify(prData, null, 2));
+            const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+            const { number, ...metadata } = prData;
+            const snapshot = JSON.stringify({ number, head, base, metadata: Object.fromEntries(
+              Object.entries(metadata).map(([field, value]) => [field, hash(value)])
+            ) });
+            if (snapshot !== process.env.AUTHORIZED_SNAPSHOT) {
+              return core.setFailed('Pull request metadata snapshot changed after authorization.');
+            }
 
+            // Both compare representations are pinned by commit, never by a mutable PR/ref.
+            const comparison = { owner, repo, basehead: `${base}...${head}` };
             let diff;
             try {
-              ({ data: diff } = await github.rest.pulls.get({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: pr.number,
+              ({ data: diff } = await github.rest.repos.compareCommitsWithBasehead({
+                ...comparison,
                 mediaType: { format: 'diff' }
               }));
             } catch (error) {
               const errors = error?.response?.data?.errors;
               if (error?.status !== 406 || !Array.isArray(errors) || !errors.some(
-                item => item?.resource === 'PullRequest' && item?.field === 'diff' && item?.code === 'too_large'
+                item => item?.field === 'diff' && item?.code === 'too_large'
               )) {
                 throw error;
               }
-              // GitHub rejects oversized raw diffs before local sampling; use API patches, never execute PR code.
-              core.warning('Raw PR diff exceeds GitHub limits; sampling paginated file patches instead.');
-              const lines = [];
-              pages: for await (const { data: files } of github.paginate.iterator(github.rest.pulls.listFiles, {
-                owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100
-              })) {
-                for (const file of files) {
-                  const unavailable = `[Patch unavailable: ${file.filename} (${file.status}, +${file.additions}/-${file.deletions})]`;
-                  if (!file.patch) {
-                    core.warning(unavailable);
-                  }
-                  const header = `diff --git a/${file.previous_filename || file.filename} b/${file.filename}`;
-                  lines.push(...`${header}\n${file.patch || unavailable}`.split('\n').slice(0, 4000 - lines.length));
-                  // Stop requesting pages as soon as the existing sample budget is filled.
-                  if (lines.length === 4000) {
-                    break pages;
-                  }
-                }
+              // Compare exposes file patches only on the first page (at most 300 files).
+              core.warning('Raw diff exceeds GitHub limits; using a partial sample from the same commit comparison.');
+              const { data: { files } } = await github.rest.repos.compareCommitsWithBasehead({ ...comparison, per_page: 1 });
+              if (!Array.isArray(files) || !files.some((file) => typeof file.patch === 'string' && file.patch.trim())) {
+                return core.setFailed('No usable file patch sample in the pinned comparison.');
               }
-              if (!lines.length) {
-                throw new Error('No files returned for the oversized PR diff.');
+              const lines = [];
+              for (const file of files) {
+                const header = `diff --git a/${file.previous_filename || file.filename} b/${file.filename}`;
+                const patch = file.patch || '[Patch unavailable]';
+                lines.push(...`${header}\n${patch}`.split('\n').slice(0, 4000 - lines.length));
+                if (lines.length === 4000) {
+                  break;
+                }
               }
               diff = lines.join('\n');
             }
-            const diffLines = (typeof diff === 'string' ? diff : '').split('\n').slice(0, 4000).join('\n');
-            fs.writeFileSync('/tmp/pr-diff.txt', diffLines);
-            console.log(`PR #${pr.number}: ${pr.title} (${prData.labels.join(', ')})`);
+            if (typeof diff !== 'string') {
+              return core.setFailed('GitHub did not return a diff for the pinned comparison.');
+            }
+            fs.writeFileSync('/tmp/pr-meta.json', JSON.stringify(prData, null, 2));
+            fs.writeFileSync('/tmp/pr-diff.txt', diff.split('\n').slice(0, 4000).join('\n'));
+            core.setOutput('snapshot', snapshot);
 
       - name: Run Copilot CLI validation
         if: steps.trust.outputs.trusted == 'true'
@@ -246,6 +310,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           S2STOKENS: true
+          PR_SNAPSHOT: ${{ steps.gather.outputs.snapshot }}
         shell: bash
         run: |
           SYSTEM_PROMPT=$(cat prompts/copilot-pr-desc-check.md 2>/dev/null || echo "Validate this PR description.")
@@ -270,7 +335,7 @@ jobs:
           set +e
           MODELS="${COPILOT_MODELS:-auto claude-sonnet-5.5 gpt-5.4}"
           RESULT=""; CLI_EXIT=1; USED_MODEL=""
-          # Keep total CLI retries well inside the 5-minute analyze job timeout so fallback still runs.
+          # Keep total CLI retries within the analyze job timeout.
           CLI_START_TS=$(date +%s)
           CLI_BUDGET_SECONDS=180
           for MODEL in $MODELS; do
@@ -278,7 +343,7 @@ jobs:
               ELAPSED=$(( $(date +%s) - CLI_START_TS ))
               REMAINING=$(( CLI_BUDGET_SECONDS - ELAPSED ))
               if [ "$REMAINING" -lt 15 ]; then
-                echo "::warning::Copilot CLI total retry budget (${CLI_BUDGET_SECONDS}s) exhausted; proceeding to fallback."
+                echo "::warning::Copilot CLI total retry budget (${CLI_BUDGET_SECONDS}s) exhausted."
                 break 2
               fi
               ATTEMPT_TIMEOUT=$REMAINING
@@ -320,7 +385,7 @@ jobs:
 
           if [ $CLI_EXIT -ne 0 ] || [ -z "$RESULT" ]; then
             echo "cli_success=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Copilot CLI unavailable (last exit $CLI_EXIT) — using fallback"
+            echo "::warning::Copilot CLI unavailable (last exit $CLI_EXIT)."
             echo "----- Copilot CLI output (tail, for debugging) -----"
             printf '%s\n' "$RESULT" | tr -d '\r' | tail -n 25 | sed 's/##\[/## [/g; s/^/[cli] /'
             echo "----------------------------------------------------"
@@ -449,6 +514,7 @@ jobs:
           data = extract_unambiguous_verdict(text)
 
           if data is not None:
+              data["snapshot"] = os.environ["PR_SNAPSHOT"]
               out_path = os.environ.get("VALIDATION_RESULT_PATH", "/tmp/validation-result.json")
               with open(out_path, "w", encoding="utf-8") as f:
                   json.dump(data, f)
@@ -469,12 +535,18 @@ jobs:
           EOF
           fi
 
+      - name: Fail when no validated verdict exists
+        if: steps.trust.outputs.trusted == 'true' && steps.validate.outputs.cli_success != 'true'
+        run: |
+          echo "::error::No valid verdict for the authorized PR snapshot. Re-run failed jobs to validate again."
+          exit 1
+
       - name: Upload validated verdict
         if: steps.trust.outputs.trusted == 'true' && steps.validate.outputs.cli_success == 'true'
         id: upload_verdict
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: pr-validation-verdict
+          name: pr-validation-verdict-${{ github.run_attempt }}
           path: /tmp/validation-result.json
           retention-days: 1
           if-no-files-found: error
@@ -498,6 +570,7 @@ jobs:
       issues: write
     env:
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+      PR_HEAD_SHA: ${{ github.event.inputs.head_sha }}
     steps:
       - name: Check analyze job status and contributor approval
         id: gate
@@ -509,6 +582,8 @@ jobs:
           CLI_SUCCESS: ${{ needs.analyze.outputs.cli_success }}
           EXPECTED_PASSES: ${{ needs.analyze.outputs.passes }}
           NEGATIVE_VERDICT: ${{ needs.analyze.outputs.negative_verdict }}
+          EXPECTED_HEAD_SHA: ${{ needs.analyze.outputs.head_sha }}
+          APPROVAL_DIGEST: ${{ needs.analyze.outputs.approval_digest }}
         with:
           script: |
             const analyzeResult = process.env.ANALYZE_RESULT;
@@ -520,16 +595,38 @@ jobs:
 
             const postPendingAndFail = async () => {
               const issue_number = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
-              if (issue_number) {
+              const eventHead = context.payload.pull_request?.head?.sha || process.env.PR_HEAD_SHA;
+              if (issue_number && eventHead && eventHead === process.env.EXPECTED_HEAD_SHA && /^[a-f0-9]{64}$/.test(process.env.APPROVAL_DIGEST)) {
                 const owner = context.repo.owner;
                 const repo = context.repo.repo;
                 const marker = '<!-- AI_VALIDATION_PENDING -->';
-                const pendingBody = `${marker}\n## 🔒 AI Validation Pending\n\nThis PR is from an external contributor. AI validation will be performed after manual review.\n\nMaintainers: Add the \`external-approved\` label and re-run this workflow (**Re-run failed jobs** or **Re-run all jobs**) to enable AI validation.`;
+                const approvalLine = `AI-Validation-Snapshot: ${process.env.APPROVAL_DIGEST}`;
+                const pendingBody = `${marker}\n## 🔒 AI Validation Pending\n\nMaintainers: Review the current changes, title, description and labels. Add \`external-approved\` and submit an **Approve** review including this line, then **Re-run failed jobs**:\n\n\`\`\`\n${approvalLine}\n\`\`\`\n\nChanges to those inputs or the base/head commit require a new snapshot approval.`;
 
                 const comments = typeof github.paginate === 'function'
                   ? await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 })
                   : (await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 100 })).data;
-                if (!comments.find((c) => c.user?.type === 'Bot' && c.body?.includes(marker))) {
+                const { data: live } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+                const { createHash } = require('node:crypto');
+                const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+                const statusLabels = ['external-approved', 'pr-validated', 'needs-pr-update', 'needs-title-update', 'needs-description-update'];
+                const liveSnapshot = JSON.stringify({
+                  number: live.number,
+                  head: live.head?.sha,
+                  base: live.base?.sha,
+                  metadata: {
+                    title: hash(live.title), body: hash(live.body || ''),
+                    labels: hash(live.labels.map(({ name }) => name).filter((name) => !statusLabels.includes(name)).sort()),
+                    head_ref: hash(live.head.ref), author: hash(live.user.login),
+                  },
+                });
+                if (live.state !== 'open' || live.head.sha !== eventHead || hash(liveSnapshot) !== process.env.APPROVAL_DIGEST) {
+                  return core.setFailed('Pull request snapshot changed; re-run failed jobs to obtain a current approval digest.');
+                }
+                const pending = comments.find((c) => c.user?.type === 'Bot' && c.body?.includes(marker));
+                if (pending && !pending.body.includes(approvalLine)) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: pending.id, body: pendingBody });
+                } else if (!pending) {
                   await github.rest.issues.createComment({ owner, repo, issue_number, body: pendingBody });
                 }
               }
@@ -557,65 +654,9 @@ jobs:
               return;
             }
 
-            if (process.env.TRUSTED !== 'true') {
+            if (process.env.TRUSTED !== 'true' || process.env.CLI_SUCCESS !== 'true') {
               core.setOutput('proceed', 'false');
-              core.setFailed('Contributor trust verification did not pass; failing closed.');
-              return;
-            }
-
-            // Re-verify contributor permission and live approval label in the writer job so
-            // writer-only retries ("Re-run failed jobs") cannot proceed after approval is revoked.
-            if (context.payload.pull_request) {
-              const owner = context.repo.owner;
-              const repo = context.repo.repo;
-              const issue_number = context.payload.pull_request.number;
-              const username = typeof context.payload.pull_request.user?.login === 'string'
-                ? context.payload.pull_request.user.login.trim()
-                : '';
-              if (!username) {
-                core.setOutput('proceed', 'false');
-                core.setFailed('Pull request author login is missing; failing closed.');
-                return;
-              }
-
-              let permission = 'none';
-              try {
-                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
-                  owner,
-                  repo,
-                  username,
-                });
-                permission = data?.permission ?? 'none';
-              } catch (error) {
-                if (error?.status === 404) {
-                  permission = 'none';
-                } else {
-                  core.setOutput('proceed', 'false');
-                  core.setFailed(`Failed to re-verify repository collaborator permission: ${error?.message || error}`);
-                  return;
-                }
-              }
-
-              if (permission !== 'admin' && permission !== 'write') {
-                let labels = [];
-                try {
-                  const { data: livePr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
-                  labels = (livePr.labels || []).map((l) => l.name);
-                } catch (error) {
-                  core.setOutput('proceed', 'false');
-                  core.setFailed(`Failed to re-fetch pull request labels: ${error?.message || error}`);
-                  return;
-                }
-
-                if (!labels.includes('external-approved')) {
-                  core.setOutput('proceed', 'false');
-                  await postPendingAndFail();
-                  return;
-                }
-              }
-            } else if (context.eventName !== 'workflow_dispatch') {
-              core.setOutput('proceed', 'false');
-              core.setFailed('Missing pull_request payload on non-dispatch event.');
+              core.setFailed('Contributor trust verification or snapshot verdict is missing; failing closed.');
               return;
             }
 
@@ -625,72 +666,35 @@ jobs:
         if: steps.gate.outputs.proceed == 'true' && needs.analyze.outputs.cli_success == 'true'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: pr-validation-verdict
+          name: ${{ needs.analyze.outputs.artifact_name }}
           path: /tmp/pr-validation-verdict
 
-      - name: Fallback to Logic App
-        if: steps.gate.outputs.proceed == 'true' && needs.analyze.outputs.cli_success != 'true'
-        id: fallback
+      # The legacy Logic App accepts only a PR number and returns no snapshot identity.
+      # Missing CLI verdicts must fail instead of allowing an unbound fallback result.
+      - name: Recheck contributor authorization
+        if: steps.gate.outputs.proceed == 'true'
+        id: recheck
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
-          LOGIC_APP_URL: ${{ secrets.PR_VALIDATION_LOGIC_APP_URL }}
-          VALIDATION_RESULT_PATH: /tmp/pr-validation-verdict/validation-result.json
+          EXPECTED_HEAD_SHA: ${{ needs.analyze.outputs.head_sha }}
+          EXPECTED_BASE_SHA: ${{ needs.analyze.outputs.base_sha }}
+          EXPECTED_SNAPSHOT: ${{ needs.analyze.outputs.snapshot }}
         with:
-          script: |
-            const fs = require('fs');
-            const path = require('path');
-            const pr_number = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
-            if (!pr_number || !process.env.LOGIC_APP_URL) {
-              console.log('No Logic App URL configured either. Skipping validation.');
-              core.setOutput('fallback_status', 'skipped');
-              return;
-            }
-            let response;
-            try {
-              response = await fetch(process.env.LOGIC_APP_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ pr_id: pr_number })
-              });
-            } catch (error) {
-              // Network error reaching the fallback — infrastructure unavailable, not a PR problem. Skip, don't block.
-              console.log(`Logic App fallback unreachable: ${error.message}. Skipping validation (non-blocking).`);
-              core.setOutput('fallback_status', 'skipped');
-              return;
-            }
-            if (!response.ok) {
-              // Validator infrastructure is unavailable (e.g. 502/503/504). Validation could not run,
-              // which is not a defect in the PR — do not block it and do not post a false failure.
-              // The check fails only on an actual negative verdict (see "Post result and manage labels").
-              console.log(`Logic App unavailable (status ${response.status}). Skipping validation (non-blocking).`);
-              core.setOutput('fallback_status', 'skipped');
-              return;
-            }
-            let result;
-            try {
-              result = await response.json();
-            } catch (error) {
-              core.setOutput('fallback_status', 'error');
-              core.setFailed(`Logic App returned malformed JSON response: ${error?.message || error}`);
-              return;
-            }
-            const outPath = process.env.VALIDATION_RESULT_PATH || '/tmp/validation-result.json';
-            fs.mkdirSync(path.dirname(outPath), { recursive: true });
-            fs.writeFileSync(outPath, JSON.stringify(result));
-            core.setOutput('fallback_status', 'ok');
+          script: *verify_contributor
 
       - name: Post result and manage labels
-        if: steps.gate.outputs.proceed == 'true'
+        if: steps.recheck.outputs.trusted == 'true'
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           CLI_SUCCESS: ${{ needs.analyze.outputs.cli_success }}
           CLI_MODEL: ${{ needs.analyze.outputs.used_model }}
           EXPECTED_PASSES: ${{ needs.analyze.outputs.passes }}
-          FALLBACK_STATUS: ${{ steps.fallback.outputs.fallback_status }}
+          EXPECTED_SNAPSHOT: ${{ needs.analyze.outputs.snapshot }}
           VALIDATION_RESULT_PATH: /tmp/pr-validation-verdict/validation-result.json
         with:
           script: |
             const fs = require('fs');
+            const { createHash } = require('node:crypto');
             const pr_number = context.payload.pull_request?.number || Number(process.env.PR_NUMBER);
             if (!pr_number) {
               core.setFailed('No pull request number available for posting validation results.');
@@ -706,12 +710,7 @@ jobs:
             try {
               rawText = fs.readFileSync(verdictPath, 'utf8');
             } catch (error) {
-              // Allow non-blocking skip ONLY when the CLI failed and the Logic App fallback explicitly skipped due to unavailability.
-              if (error?.code === 'ENOENT' && process.env.CLI_SUCCESS !== 'true' && process.env.FALLBACK_STATUS === 'skipped') {
-                console.log('Validation skipped because validator infrastructure is unavailable.');
-                return;
-              }
-              core.setFailed(`Validation verdict file unavailable: ${error?.message || error}`);
+              core.setFailed('Validation verdict file unavailable.');
               return;
             }
 
@@ -737,19 +736,41 @@ jobs:
             }
 
             if (
-              process.env.CLI_SUCCESS === 'true' &&
-              process.env.EXPECTED_PASSES &&
+              process.env.CLI_SUCCESS !== 'true' ||
+              !process.env.EXPECTED_SNAPSHOT ||
+              result.snapshot !== process.env.EXPECTED_SNAPSHOT ||
               String(result.passes) !== process.env.EXPECTED_PASSES
             ) {
               core.setFailed('Validation verdict mismatch between analyze output and artifact.');
               return;
             }
 
-            const source = process.env.CLI_SUCCESS === 'true' ? `Copilot CLI (${process.env.CLI_MODEL || 'auto'})` : 'Logic App (fallback)';
-            const commentBody = `${botCommentMarker}\n${botCommentIdentifier}\n\n${result.message}\n\n---\n*Powered by: ${source} | Last updated: ${new Date().toUTCString()}*`;
-
-            if (process.env.GITHUB_STEP_SUMMARY) {
-              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${commentBody}\n`);
+            const { owner, repo } = context.repo;
+            const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+            const statusLabels = ['external-approved', 'pr-validated', 'needs-pr-update', 'needs-title-update', 'needs-description-update'];
+            const getLiveSnapshot = async () => {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pr_number });
+              if (pr.state !== 'open') {
+                return null;
+              }
+              return {
+                pr,
+                approvedLabel: pr.labels.some(({ name }) => name === 'external-approved'),
+                snapshot: JSON.stringify({
+                  number: pr.number,
+                  head: pr.head.sha,
+                  base: pr.base.sha,
+                  metadata: {
+                    title: hash(pr.title), body: hash(pr.body || ''),
+                    labels: hash(pr.labels.map(({ name }) => name).filter((name) => !statusLabels.includes(name)).sort()),
+                    head_ref: hash(pr.head.ref), author: hash(pr.user.login),
+                  },
+                }),
+              };
+            };
+            const before = await getLiveSnapshot();
+            if (before?.snapshot !== result.snapshot) {
+              return core.setFailed('Pull request snapshot changed; refusing to publish an obsolete verdict.');
             }
 
             const comments = typeof github.paginate === 'function'
@@ -759,6 +780,63 @@ jobs:
               : (await github.rest.issues.listComments({
                   owner: context.repo.owner, repo: context.repo.repo, issue_number: pr_number, per_page: 100
                 })).data;
+            // Recheck the whole authorization after comment pagination, not just the label:
+            // review dismissal and permission changes do not alter the PR snapshot.
+            const isWriter = async (username) => {
+              if (!username) {
+                return false;
+              }
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username });
+                return data?.permission === 'admin' || data?.permission === 'write';
+              } catch (error) {
+                if (error?.status === 404) {
+                  return false;
+                }
+                throw error;
+              }
+            };
+            let approved = false;
+            try {
+              if (context.eventName === 'workflow_dispatch' && !(await isWriter(context.actor))) {
+                return core.setFailed('Manual dispatcher no longer has repository write or admin permission.');
+              }
+              const author = before.pr.user.login;
+              approved = await isWriter(author);
+              if (!approved && before.approvedLabel) {
+                const approvalLine = `AI-Validation-Snapshot: ${hash(result.snapshot)}`;
+                const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: pr_number, per_page: 100 });
+                for (const review of reviews.reverse()) {
+                  const reviewer = review.user?.login;
+                  if (!reviewer || reviewer.toLowerCase() === author.toLowerCase() ||
+                      !['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) {
+                    continue;
+                  }
+                  if (await isWriter(reviewer)) {
+                    approved = review.state === 'APPROVED' && review.commit_id === before.pr.head.sha &&
+                      typeof review.body === 'string' && review.body.split(/\r?\n/).some((line) => line.trim() === approvalLine);
+                    break;
+                  }
+                }
+              }
+            } catch {
+              return core.setFailed('Failed to recheck permissions or reviews before publication.');
+            }
+            if (!approved) {
+              return core.setFailed('Contributor or snapshot approval was revoked before publication.');
+            }
+            // GitHub write APIs offer no snapshot precondition. Refresh metadata after the
+            // authorization calls to bound, but not eliminate, the final API race window.
+            const after = await getLiveSnapshot();
+            if (after?.snapshot !== result.snapshot || after.approvedLabel !== before.approvedLabel) {
+              return core.setFailed('Pull request snapshot or approval changed before publishing the verdict.');
+            }
+            const source = `Copilot CLI (${process.env.CLI_MODEL || 'auto'})`;
+            const { head } = JSON.parse(result.snapshot);
+            const commentBody = `${botCommentMarker}\n${botCommentIdentifier}\n\n${result.message}\n\n---\n*Validated head: \`${head}\` | Powered by: ${source} | Last updated: ${new Date().toUTCString()}*`;
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${commentBody}\n`);
+            }
             const botComment = comments.find(
               (c) => c.user?.type === 'Bot' && (c.body?.includes(botCommentMarker) || c.body?.includes(botCommentIdentifier))
             );
