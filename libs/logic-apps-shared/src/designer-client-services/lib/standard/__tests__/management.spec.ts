@@ -1198,6 +1198,24 @@ describe('Standard direct management through existing services', () => {
     expect(direct.get).toHaveBeenCalledTimes(2);
   });
 
+  it('accepts a runtime continuation with the explicit default HTTPS port', async () => {
+    const prefixedEndpoint = `${runtimeOrigin}/myteam/v1`;
+    const nextLink = `${runtimeOrigin}:443/myteam/v1/workflows/Order/runs?api-version=2018-11-01&$skiptoken=opaque`;
+    vi.mocked(arm.get).mockResolvedValue({ ...envelope(), endpoint: prefixedEndpoint });
+    vi.mocked(direct.get)
+      .mockResolvedValueOnce({ nextLink, value: [{ name: 'run' }] })
+      .mockResolvedValueOnce({ value: [] });
+    expect(await runService.getRuns()).toEqual({ nextLink, runs: [{ name: 'run' }] });
+    await runService.getMoreRuns(nextLink);
+    expect(direct.get).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        uri: `${prefixedEndpoint}/workflows/Order/runs`,
+        queryParameters: { 'api-version': '2018-11-01', $skiptoken: 'opaque' },
+      })
+    );
+    expect(arm.get).toHaveBeenCalledOnce();
+  });
+
   it('never dispatches a direct request when the token response omits endpoint', async () => {
     const { endpoint: _omitted, ...withoutEndpoint } = envelope();
     vi.mocked(arm.get).mockResolvedValueOnce(withoutEndpoint).mockResolvedValue({ value: [] });
@@ -1289,6 +1307,7 @@ describe('Standard direct management through existing services', () => {
     `${endpoint}/workflows/Order/runs?api-version=2018-11-01&api-version=2018-11-01`,
     `${endpoint}/workflows/Order/runs?api-version=other`,
     `${endpoint}/workflows/Other/runs?api-version=2018-11-01`,
+    `${endpoint.replace(runtimeOrigin, `${runtimeOrigin}:8443`)}/workflows/Order/runs?api-version=2018-11-01`,
   ])('rejects unsafe direct paging link %s', async (nextLink) => {
     vi.mocked(direct.get).mockResolvedValue({ nextLink, value: [] });
     await expect(runService.getRuns()).rejects.toThrow(/paging/i);
