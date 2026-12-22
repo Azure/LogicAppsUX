@@ -4,7 +4,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Divider,
   Dropdown,
@@ -23,7 +22,7 @@ import {
 import React, { useEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { AssemblyClassInfo } from '../../../src/protocol/mapEditorProtocol';
-import { VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
+import { MapperDialogSurface, VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
 
 export type ScriptingConfigType =
   | 'inlineCSharp'
@@ -179,7 +178,7 @@ function ScriptingConfigDialogView({
           }
         }}
       >
-        <DialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
+        <MapperDialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
           <DialogBody>
             <DialogTitle>
               Scripting Functoid Properties
@@ -340,7 +339,7 @@ function ScriptingConfigDialogView({
               </Button>
             </DialogActions>
           </DialogBody>
-        </DialogSurface>
+        </MapperDialogSurface>
       </Dialog>
     </FluentProvider>
   );

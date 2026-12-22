@@ -5,7 +5,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Field,
   makeStyles,
@@ -15,7 +14,7 @@ import {
 // biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
+import { MapperDialogSurface, VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
 
 export interface SchemaNodePropertyRow {
   label: string;
@@ -164,7 +163,7 @@ function SchemaNodePropertiesDialogView({ model, onClose, onSave }: SchemaNodePr
           }
         }}
       >
-        <DialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
+        <MapperDialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
           <DialogBody className={styles.body}>
             <DialogTitle>{model.title}</DialogTitle>
             <SchemaNodePropertiesContent
@@ -183,7 +182,7 @@ function SchemaNodePropertiesDialogView({ model, onClose, onSave }: SchemaNodePr
               )}
             />
           </DialogBody>
-        </DialogSurface>
+        </MapperDialogSurface>
       </Dialog>
     </FluentProvider>
   );

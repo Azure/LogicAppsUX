@@ -4,7 +4,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Field,
   Input,
@@ -22,7 +21,7 @@ import { Add16Regular, ArrowDown16Regular, ArrowUp16Regular, Dismiss16Regular } 
 // biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
+import { MapperDialogSurface, VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
 
 export interface FunctoidConfigInput {
   isConstant: boolean;
@@ -254,7 +253,7 @@ function FunctoidConfigDialogView({ model, onSave, onCancel }: FunctoidConfigDia
           }
         }}
       >
-        <DialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
+        <MapperDialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
           <DialogBody className={styles.body}>
             <DialogTitle className={styles.title}>
               <span className="config-title">{model.title}</span>
@@ -445,7 +444,7 @@ function FunctoidConfigDialogView({ model, onSave, onCancel }: FunctoidConfigDia
               </Button>
             </DialogActions>
           </DialogBody>
-        </DialogSurface>
+        </MapperDialogSurface>
       </Dialog>
     </FluentProvider>
   );
