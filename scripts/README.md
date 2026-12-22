@@ -2,6 +2,70 @@
 
 This directory contains utility scripts for the LogicAppsUX project and their corresponding tests.
 
+## PR AI validation
+
+Run the workflow regression suite without installing project dependencies:
+
+```bash
+node --test scripts/pr-ai-validation.test.mjs
+```
+
+The suite executes the workflow's inline JavaScript with fake GitHub APIs and its
+verdict parser with Python 3. It does not call GitHub or run the model. Normal PR
+CI runs these tests from the proposed changes; `pull_request_target` runs the
+trusted target-branch workflow, so that check alone does not test workflow edits.
+
+### External contributor approval
+
+Repository writers and admins are eligible automatically. For other PR authors:
+
+1. Read the pending validation notice and review the current changes, title,
+   description and labels.
+2. Apply `external-approved`.
+3. Submit an **Approve** review on the current head commit. Include the exact
+   `AI-Validation-Snapshot: <digest>` line from the pending notice in the review
+   body.
+4. Select **Re-run all jobs** in the latest PR AI Validation run for the current
+   head commit.
+
+A label alone is insufficient. The latest decisive review from a current
+repository writer or admin other than the author must approve that snapshot.
+Comments do not supersede approval; changes requested or a dismissed review do.
+
+The snapshot binds the PR number, base/head commits, title, description, relevant
+labels, source branch name and author. Editing metadata can invalidate approval
+even without a new commit. If those inputs change, select **Re-run all jobs** on
+the latest run for the current head to obtain an updated notice, review the new
+snapshot and approve it again. **Re-run failed jobs** can retain a successful
+analyzer's old snapshot when only the publisher failed; retrying that publisher
+cannot refresh the snapshot. The approval label and this workflow's result
+labels are excluded from both the model input and snapshot so publishing a result
+does not invalidate itself.
+
+### Reruns and failure handling
+
+Manual dispatch requires the repository's default workflow branch, an explicit
+PR number and full current head SHA, and a dispatcher with current repository
+write or admin access. It does not bypass the PR-author approval policy.
+Automatic validation also supports PRs targeting other repository branches.
+Neither path checks out the PR head or executes fork code.
+
+Diffs use an immutable base/head comparison. Oversized diffs use partial file
+patches from the same comparison, not a fresh mutable PR file listing. GitHub's
+first-page file limit and the workflow's line/byte limits mean the model sees
+only a sample, not a full code review.
+
+The publisher rechecks the artifact's snapshot, live metadata, permissions and
+approval before writing comments or labels. Stale results fail. GitHub does not
+provide an atomic snapshot precondition for these writes; a change racing after
+the final check can still require another validation run.
+
+A missing, unavailable or invalid CLI verdict fails validation. The legacy
+PR-number-only Logic App fallback is no longer used because its result cannot
+be tied to the analyzed snapshot. Fix the underlying CLI/API failure and rerun all
+jobs on the latest run for the current head; an unavailable validator must not
+produce a successful check.
+
 ## Test local packages in Portal
 
 `portal-local.js` builds the LogicAppsUX library packages consumed by Portal, packs and extracts them directly into that Portal checkout without accessing a package registry or changing its manifests, and runs the Portal hybrid development build and server.
