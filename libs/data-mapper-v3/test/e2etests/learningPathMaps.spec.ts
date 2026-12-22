@@ -45,7 +45,7 @@ test.describe('BizTalk learning-path maps @learning-path', () => {
       const { ui, host } = mapper;
       await expect(ui.treeNode('source', payload.sourceSchema!.rootElement.path)).toBeVisible();
       await expect(ui.treeNode('target', payload.targetSchema!.rootElement.path)).toBeVisible();
-      await expect(ui.pageTabs).toHaveText(pages.map((page) => page.Name));
+      await expect(ui.pageTabNames).toHaveText(pages.map((page) => page.Name));
       for (const side of ['source', 'target'] as const) {
         const expand = ui.tree(side).getByRole('button', { name: 'Expand all schema nodes', exact: true });
         if (await expand.count()) {
@@ -82,7 +82,7 @@ test.describe('BizTalk learning-path maps @learning-path', () => {
         );
       }
       await mapper.open(reopened);
-      await expect(ui.pageTabs).toHaveText(expected.pages.map((page) => page.name));
+      await expect(ui.pageTabNames).toHaveText(expected.pages.map((page) => page.name));
       await expect(ui.functoidNodes).toHaveCount(expected.pages[0].functoids.length);
       expect(reopened.map.pages.flatMap((page) => page.functoids)).toEqual(expected.pages.flatMap((page) => page.functoids));
     });

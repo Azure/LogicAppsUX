@@ -214,7 +214,7 @@ test.describe('assistant controls', () => {
     await expect(panel.locator('.copilot-result')).toHaveText('Applied 1 link and 1 functoid. Review the result.');
     await expect(panel.locator('#copilot-prompt')).toBeEnabled();
     await expect(panel.getByRole('button', { name: 'Apply with Assistant', exact: true })).toBeEnabled();
-    await expect(ui.pageTabs).toHaveText(['Assistant mappings', 'Review']);
+    await expect(ui.pageTabNames).toHaveText(['Assistant mappings', 'Review']);
     await expect(ui.statusBar).toContainText('Links: 1');
     await expect(ui.statusBar).toContainText('Functoids: 1');
     expect(host.messages('update')).toEqual([]);

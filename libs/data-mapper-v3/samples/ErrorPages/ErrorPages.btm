@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mapsource Name="Error Pages" Version="2" XRange="2600" YRange="1850">
+  <SrcTree RootNode_Name="Source">
+    <Reference Location="Source.xsd"/>
+  </SrcTree>
+  <TrgTree RootNode_Name="Result">
+    <Reference Location="Target.xsd"/>
+  </TrgTree>
+  <Pages>
+    <Page Name="Disconnected">
+      <Functoid FunctoidID="1" TypeID="107" Name="String Concatenate" X="180" Y="100"/>
+    </Page>
+    <Page Name="Missing and Disconnected">
+      <Link LinkID="100" SourceID="/Source/Name" TargetID="2" SourceType="schemaNode" TargetType="functoid" SourcePath="/Source/Name"/>
+      <Link LinkID="101" SourceID="2" TargetID="/Result/ConvertedName" SourceType="functoid" TargetType="schemaNode" TargetPath="/Result/ConvertedName"/>
+      <Functoid FunctoidID="2" TypeID="99999" Name="Unavailable Functoid" X="180" Y="100">
+        <Input-Parameters>
+          <Parameter Index="0" Type="link" Value="100"/>
+        </Input-Parameters>
+      </Functoid>
+      <Functoid FunctoidID="3" TypeID="107" Name="String Concatenate" X="2400" Y="1700"/>
+    </Page>
+    <Page Name="Valid Mapping">
+      <Link LinkID="102" SourceID="/Source/Name" TargetID="/Result/OriginalName" SourceType="schemaNode" TargetType="schemaNode" SourcePath="/Source/Name" TargetPath="/Result/OriginalName"/>
+    </Page>
+  </Pages>
+</mapsource>

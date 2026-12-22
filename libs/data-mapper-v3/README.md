@@ -16,7 +16,9 @@ A Logic App Data Mapper extension for Visual Studio Code with BizTalk-compatible
 - **Auto-Link by Name** — Automatically link matching source/target nodes
 - **Multi-Page Maps** — Organize complex mappings across multiple pages
 - **Map Testing** — Test maps with sample XML input
-- **Map Validation** — Validate map completeness and correctness
+- **Map Validation** — Page badges count live functoid errors. Select **Show Errors** in the command bar for a page-by-page
+  summary and suggested fixes, then select an error to jump to its functoid. Compiler diagnostics remain in
+  **Validate and Compile** results.
 
 ### Data Mapper Assistant layout
 

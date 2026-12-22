@@ -1,4 +1,4 @@
-import { makeStyles } from '@fluentui/react-components';
+import { Badge, makeStyles } from '@fluentui/react-components';
 // biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React, { useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,6 +38,7 @@ const useStyles = makeStyles({
     fontWeight: 600,
   },
   group: { display: 'inline-flex', alignItems: 'center', borderLeft: '1px solid var(--vscode-panel-border, transparent)' },
+  errorBadge: { marginLeft: '6px' },
   deleteBtn: {
     width: '20px',
     height: '22px',
@@ -82,6 +83,7 @@ const useStyles = makeStyles({
 
 export interface PageBarItem {
   name: string;
+  errorCount: number;
 }
 
 export interface PageBarCallbacks {
@@ -156,11 +158,20 @@ function PageBarView({ pages, activePage, onSelect, onRename, onAdd, onDelete }:
                 <button
                   type="button"
                   className={`page-tab ${styles.tab} ${index === activePage ? styles.tabActive : ''}`}
+                  aria-current={index === activePage ? 'page' : undefined}
+                  aria-label={
+                    page.errorCount ? `${page.name}, ${page.errorCount} ${page.errorCount === 1 ? 'error' : 'errors'}` : undefined
+                  }
                   title="Double-click to rename"
                   onClick={() => handleSelect(index)}
                   onDoubleClick={() => beginRename(index)}
                 >
-                  {page.name}
+                  <span className="page-tab-name">{page.name}</span>
+                  {page.errorCount > 0 && (
+                    <Badge className={styles.errorBadge} color="danger" appearance="filled" size="small" aria-hidden="true">
+                      {page.errorCount}
+                    </Badge>
+                  )}
                 </button>
                 <button
                   type="button"

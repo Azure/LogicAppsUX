@@ -105,7 +105,7 @@ Each callout advances after its action completes; there is no **Next** button. D
 
 | Element | Purpose |
 | --- | --- |
-| Main toolbar | Provides **Validate and Compile**, **Test Map**, **Publish**, and **Assistant**. Its status area reports current operations. |
+| Main toolbar | Provides **Validate and Compile**, **Show Errors**, **Test Map**, **Publish**, and **Assistant**. Its status area reports current operations. |
 | Functoids pane | Search transformation components, expand/collapse categories, or collapse the pane. Click an item to add it near the visible canvas center, or drag it to a chosen position. Existing nearby items are avoided for click placement. |
 | Source schema, on the left | Shows input elements, records, attributes, and their connectors. |
 | Canvas, in the middle | Shows transformation components and mapping lines. Use its zoom controls and Links toolbar to navigate and inspect a map. |
@@ -299,6 +299,8 @@ Pages organize portions of a single map; they do not create independent transfor
 | **Move to Page** in the selection menu | Moves mappings to an existing page or **New Page**. Connected components and related links are kept together to avoid dangling endpoints. |
 
 Review the active page before using Select All, Delete, or Fit. To find a mapping that seems absent, inspect the other page tabs as well as display filters.
+
+A badge on a page tab counts the functoid errors on that page. Select **Show Errors** in the main toolbar to see the errors grouped by page with suggested fixes, then select an error to open its page and functoid. Compiler diagnostics are still reported by **Validate and Compile**.
 
 ## Grid Properties
 
