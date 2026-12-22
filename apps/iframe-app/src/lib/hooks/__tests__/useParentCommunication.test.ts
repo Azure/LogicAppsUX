@@ -42,6 +42,7 @@ describe('useParentCommunication', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -93,6 +94,28 @@ describe('useParentCommunication', () => {
     );
     mockPostMessage.mockClear();
 
+    dispatchMessage({ type: 'SET_AGENT_CARD', agentCard });
+
+    expect(onAgentCardReceived).toHaveBeenCalledWith(agentCard);
+    expect(result.current.isWaitingForAgentCard).toBe(false);
+    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'AGENT_CARD_RECEIVED' }, 'https://parent.example.com');
+  });
+
+  it('accepts a same-origin Standard card but not another App Service tenant', () => {
+    vi.stubGlobal('location', new URL('https://test-app.azurewebsites.net/api/agentsChat/myAgent/IFrame'));
+    const onAgentCardReceived = vi.fn();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { result } = renderHook(() => useParentCommunication({ enabled: true, onAgentCardReceived }));
+    mockPostMessage.mockClear();
+
+    dispatchMessage({ type: 'SET_AGENT_CARD', agentCard: 'https://other-app.azurewebsites.net/card.json' });
+
+    expect(onAgentCardReceived).not.toHaveBeenCalled();
+    expect(result.current.isWaitingForAgentCard).toBe(true);
+    expect(mockPostMessage).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith('Ignoring SET_AGENT_CARD message with an invalid agent card:', expect.any(String));
+
+    const agentCard = { name: 'Test agent', url: 'https://test-app.azurewebsites.net/api/agents/myAgent/.well-known/agent-card.json' };
     dispatchMessage({ type: 'SET_AGENT_CARD', agentCard });
 
     expect(onAgentCardReceived).toHaveBeenCalledWith(agentCard);

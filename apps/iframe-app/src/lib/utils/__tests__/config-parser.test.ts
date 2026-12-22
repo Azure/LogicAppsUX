@@ -2,19 +2,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { parseIframeConfig, parseIdentityProviders } from '../config-parser';
 
 describe('parseIframeConfig', () => {
-  let originalLocation: Location;
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    // Save original location
-    originalLocation = window.location;
-
-    // Mock window.location
-    delete (window as any).location;
-    (window as any).location = {
-      href: 'http://localhost',
-      search: '',
-    };
+    vi.stubGlobal('location', new URL('http://localhost'));
 
     // Clear dataset
     Object.keys(document.documentElement.dataset).forEach((key) => {
@@ -26,8 +17,7 @@ describe('parseIframeConfig', () => {
   });
 
   afterEach(() => {
-    // Restore original location
-    (window as any).location = originalLocation;
+    vi.unstubAllGlobals();
 
     // Clear dataset
     Object.keys(document.documentElement.dataset).forEach((key) => {
@@ -93,7 +83,7 @@ describe('parseIframeConfig', () => {
 
       expect(() => parseIframeConfig()).toThrow(
         `data-agent-card is required or URL must follow below pattern:
- 1. /api/agentsChat/{AgentKind}/IFrame for a standard app
+ 1. /api/agentsChat/{AgentKind}/{IFrame|AgentChatIFrame} for a standard app
  2. /scaleunits/{ScaleUnitId}/flows/{FlowId}/agentChat/IFrame for a consumption app`
       );
     });
