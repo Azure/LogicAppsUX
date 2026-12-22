@@ -6,13 +6,23 @@ import { ext } from '../../../extensionVariables';
 import { localize } from '../../../localize';
 import { isAzureDevOpsFederatedCredentialsConfigured } from '../services/VSCodeAzureSubscriptionProvider';
 
-async function getAuthDataFromSubscriptionProvider(tenantId?: string): Promise<AuthenticationSession | undefined> {
+export interface GetAuthDataOptions {
+  silent?: boolean;
+}
+
+async function getAuthDataFromSubscriptionProvider(
+  tenantId?: string,
+  options: GetAuthDataOptions = {}
+): Promise<AuthenticationSession | undefined> {
   if (!isAzureDevOpsFederatedCredentialsConfigured() || !ext.subscriptionProvider) {
     return undefined;
   }
 
   const isSignedIn = await ext.subscriptionProvider.isSignedIn(tenantId);
   if (!isSignedIn) {
+    if (options.silent) {
+      return undefined;
+    }
     await ext.subscriptionProvider.signIn(tenantId);
   }
 
@@ -21,10 +31,14 @@ async function getAuthDataFromSubscriptionProvider(tenantId?: string): Promise<A
   return subscription?.authentication.getSession();
 }
 
-export async function getAuthData(tenantId?: string): Promise<AuthenticationSession | undefined> {
-  const providerAuthData = await getAuthDataFromSubscriptionProvider(tenantId);
+export async function getAuthData(tenantId?: string, options: GetAuthDataOptions = {}): Promise<AuthenticationSession | undefined> {
+  const providerAuthData = await getAuthDataFromSubscriptionProvider(tenantId, options);
   if (providerAuthData) {
     return providerAuthData;
+  }
+
+  if (options.silent) {
+    return await getSessionFromVSCode(undefined, tenantId, { silent: true });
   }
 
   // When silentAuth is enabled (e.g. in automated test environments),

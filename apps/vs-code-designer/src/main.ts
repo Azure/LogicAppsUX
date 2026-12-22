@@ -38,9 +38,9 @@ import { createAzureSubscriptionProvider } from './app/utils/services/VSCodeAzur
 import { logExtensionSettings, logSubscriptions } from './app/utils/telemetry';
 import { registerAzureUtilsExtensionVariables } from '@microsoft/vscode-azext-azureutils';
 import { getAzExtResourceType, getAzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
-import { startLogicAppsLanguageClient } from './app/languageServer/languageClient';
+import { LogicAppsLanguageClientRegistry } from './app/languageServer/languageClientRegistry';
 import { runPostExtractStepsFromCache } from './app/utils/cloudToLocalUtils';
-import { hasCodefulWorkflowSetting } from './app/utils/codeful';
+import { hasCodefulSdkReference } from './app/utils/codeful';
 import { logicAppDebugConfigProvider, setDebugActivationReady } from './app/utils/debug';
 import { enableLocalManagedIdentityAuth } from './app/utils/managedIdentity';
 import { localize } from './localize';
@@ -74,8 +74,8 @@ interface RuntimeInitializationState {
   cancelled: boolean;
   onboardingStarted: boolean;
   isDevContainer?: boolean;
-  languageClientStarted: boolean;
   scheduledDesignTimeProjects: Set<string>;
+  latestWorkspaceServicesRefreshId: number;
   designTimePrompt?: Promise<boolean> | null;
   resolveDebugActivation: () => void;
   rejectDebugActivation: (reason?: unknown) => void;
@@ -84,6 +84,7 @@ interface RuntimeInitializationState {
 let runtimeInitialization: RuntimeInitializationState | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
+  ext.languageClientRegistry = new LogicAppsLanguageClientRegistry();
   await updateLogicAppsContext();
 
   ext.context = context;
@@ -136,8 +137,19 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.registerUriHandler(new UriHandler());
 
     logExtensionSettings(activateContext);
-  }).catch((error) => {
+  }).catch(async (error) => {
     cancelRuntimeInitialization(initialization);
+    try {
+      await ext.languageClientRegistry.dispose();
+    } catch (cleanupError) {
+      ext.outputChannel?.appendLog(
+        localize(
+          'activationLanguageClientCleanupFailed',
+          'Failed to clean up language clients after activation failure: {0}',
+          String(cleanupError)
+        )
+      );
+    }
     throw error;
   });
 }
@@ -230,8 +242,8 @@ function createRuntimeInitializationState(): RuntimeInitializationState {
   return {
     cancelled: false,
     onboardingStarted: false,
-    languageClientStarted: false,
     scheduledDesignTimeProjects: new Set(),
+    latestWorkspaceServicesRefreshId: 0,
     resolveDebugActivation,
     rejectDebugActivation,
   };
@@ -257,10 +269,11 @@ async function initializeRuntimeForWorkspace(initialization: RuntimeInitializati
     return;
   }
   if (initialization.isDevContainer !== undefined) {
-    await startWorkspaceProjectServices(initialization, initialization.isDevContainer);
+    await refreshWorkspaceServices(initialization, initialization.isDevContainer);
     return;
   }
-  if (initialization.onboardingStarted || !(await getWorkspaceLogicAppRoots()).length) {
+  const projectPaths = await getWorkspaceLogicAppRoots();
+  if (initialization.onboardingStarted || projectPaths.length === 0) {
     return;
   }
   // Discovery yields; another workspace event may have started initialization.
@@ -313,17 +326,41 @@ async function initializeRuntime(runtimeContext: IActionContext, initialization:
   initialization.isDevContainer = isDevContainer;
   initialization.resolveDebugActivation();
 
-  await startWorkspaceProjectServices(initialization, isDevContainer, runtimeContext);
+  await refreshWorkspaceServices(initialization, isDevContainer, runtimeContext);
 }
 
-async function startWorkspaceProjectServices(
+async function refreshWorkspaceServices(
   initialization: RuntimeInitializationState,
   isDevContainer: boolean,
   runtimeContext?: IActionContext
 ): Promise<void> {
-  // Discover again after onboarding so changes that occurred while it was running are included.
-  const projectPaths = [...new Set(await getWorkspaceLogicAppRoots())];
-  if (initialization.cancelled || projectPaths.length === 0) {
+  const refreshId = ++initialization.latestWorkspaceServicesRefreshId;
+  const projectPaths = await getWorkspaceLogicAppRoots();
+  if (initialization.cancelled || refreshId !== initialization.latestWorkspaceServicesRefreshId) {
+    return;
+  }
+
+  await startWorkspaceDesignTimeServices(initialization, isDevContainer, projectPaths, refreshId, runtimeContext);
+
+  if (runtimeContext) {
+    runtimeContext.telemetry.properties.lastStep = 'reconcileLogicAppsLanguageClients';
+  }
+  const codefulProjectChecks = await Promise.all(projectPaths.map(hasCodefulSdkReference));
+  if (initialization.cancelled || refreshId !== initialization.latestWorkspaceServicesRefreshId) {
+    return;
+  }
+  const codefulProjectPaths = projectPaths.filter((_projectPath, index) => codefulProjectChecks[index]);
+  await ext.languageClientRegistry.reconcile(codefulProjectPaths);
+}
+
+async function startWorkspaceDesignTimeServices(
+  initialization: RuntimeInitializationState,
+  isDevContainer: boolean,
+  projectPaths: string[],
+  refreshId: number,
+  runtimeContext?: IActionContext
+): Promise<void> {
+  if (projectPaths.length === 0) {
     return;
   }
 
@@ -332,29 +369,18 @@ async function startWorkspaceProjectServices(
   }
   callWithTelemetryAndErrorHandling('activate.startDesignTime', async (actionContext: IActionContext) => {
     actionContext.telemetry.properties.isActivationEvent = 'true';
-    await startWorkspaceDesignTimeApis(actionContext, initialization, isDevContainer, projectPaths);
+    await startWorkspaceDesignTimeApis(actionContext, initialization, isDevContainer, projectPaths, refreshId);
   });
-
-  if (initialization.languageClientStarted) {
-    return;
-  }
-  if (runtimeContext) {
-    runtimeContext.telemetry.properties.lastStep = 'startLogicAppsLanguageClient';
-  }
-  const codefulProjects = await Promise.all(projectPaths.map(hasCodefulWorkflowSetting));
-  if (codefulProjects.some(Boolean) && !initialization.cancelled && !initialization.languageClientStarted) {
-    initialization.languageClientStarted = true;
-    startLogicAppsLanguageClient();
-  }
 }
 
 async function startWorkspaceDesignTimeApis(
   actionContext: IActionContext,
   initialization: RuntimeInitializationState,
   isDevContainer: boolean,
-  projectPaths: string[]
+  projectPaths: string[],
+  refreshId: number
 ): Promise<void> {
-  if (initialization.cancelled) {
+  if (initialization.cancelled || refreshId !== initialization.latestWorkspaceServicesRefreshId) {
     return;
   }
   const pendingProjects = projectPaths.filter((projectPath) => !initialization.scheduledDesignTimeProjects.has(projectPath));
@@ -371,22 +397,28 @@ async function startWorkspaceDesignTimeApis(
         initialization.designTimePrompt = null;
       });
     }
-    if (!(await initialization.designTimePrompt) || initialization.cancelled) {
+    if (
+      !(await initialization.designTimePrompt) ||
+      initialization.cancelled ||
+      refreshId !== initialization.latestWorkspaceServicesRefreshId
+    ) {
       return;
     }
   }
 
   await Promise.all(
     pendingProjects.map(async (projectPath) => {
-      if (initialization.scheduledDesignTimeProjects.has(projectPath)) {
-        return;
-      }
-      initialization.scheduledDesignTimeProjects.add(projectPath);
       await callWithTelemetryAndErrorHandling('activate.startDesignTimeApi', async (innerActionContext: IActionContext) => {
         innerActionContext.telemetry.properties.isActivationEvent = 'true';
-        if (!initialization.cancelled) {
-          await startDesignTimeApi(innerActionContext, projectPath);
+        if (
+          initialization.cancelled ||
+          refreshId !== initialization.latestWorkspaceServicesRefreshId ||
+          initialization.scheduledDesignTimeProjects.has(projectPath)
+        ) {
+          return;
         }
+        initialization.scheduledDesignTimeProjects.add(projectPath);
+        await startDesignTimeApi(innerActionContext, projectPath);
       });
     })
   );
@@ -546,9 +578,8 @@ export async function deactivate(): Promise<void> {
   runtimeInitialization = undefined;
   await stopAllDesignTimeApis();
   try {
-    await ext.languageClient?.stop();
+    await ext.languageClientRegistry.dispose();
   } finally {
-    ext.languageClient = undefined;
     ext.telemetryReporter.dispose();
   }
 }

@@ -41,9 +41,6 @@ vi.mock('../../../../extensionVariables', () => ({
         update: vi.fn().mockResolvedValue(undefined),
       },
     },
-    languageClient: {
-      sendNotification: vi.fn(),
-    },
   },
 }));
 
@@ -119,7 +116,7 @@ describe('createAzureWizard', () => {
     expect(ext.context.globalState.update).toHaveBeenCalledWith(`azureConnectors.skipped.${projectPath}`, true);
   });
 
-  it('persists Azure connector settings and notifies the language client when enabled', async () => {
+  it('completes first-time enabled setup by persisting Azure connector settings without a language client', async () => {
     Object.assign(context, {
       enabled: true,
       tenantId: 'tenant-id',
@@ -138,10 +135,6 @@ describe('createAzureWizard', () => {
       [workflowLocationKey]: 'westus',
       [workflowManagementBaseURIKey]: 'https://management.azure.com/',
       [workflowsDynamicConnectionDefaultAuthAudienceKey]: defaultMsiAudience,
-    });
-    expect(ext.languageClient.sendNotification).toHaveBeenCalledWith('custom/updateApiConfig', {
-      subscriptionId: 'subscription-id',
-      resourceGroup: 'rg',
     });
   });
 

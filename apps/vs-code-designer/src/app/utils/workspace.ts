@@ -5,7 +5,6 @@
 import { workflowFileName } from '../../constants';
 import { localize } from '../../localize';
 import type { RemoteWorkflowTreeItem } from '../tree/remoteWorkflowsTree/RemoteWorkflowTreeItem';
-import { isPathEqual, isSubpath } from './fs';
 import { isLogicAppProject, promptOpenProjectOrWorkspace, tryGetLogicAppProjectRoot, getFirstLogicAppProjectRoot } from './verifyIsProject';
 import { isNullOrUndefined, isString } from '@microsoft/logic-apps-shared';
 import { UserCancelledError, nonNullValue } from '@microsoft/vscode-azext-utils';
@@ -108,10 +107,7 @@ export const getWorkspaceFileInParentDirectory = async (actionContext: IActionCo
  * @returns {vscode.WorkspaceFolder | undefined} - The workspace folder.
  */
 export function getContainingWorkspaceFolder(fsPath: string): vscode.WorkspaceFolder | undefined {
-  const openFolders = vscode.workspace.workspaceFolders || [];
-  return openFolders.find((folder: vscode.WorkspaceFolder): boolean => {
-    return isPathEqual(folder.uri.fsPath, fsPath) || isSubpath(folder.uri.fsPath, fsPath);
-  });
+  return vscode.workspace.getWorkspaceFolder(vscode.Uri.file(fsPath));
 }
 
 /**
@@ -195,7 +191,9 @@ export async function getWorkspaceCustomCodeFunctionsProjectRoots(): Promise<str
  * @param {vscode.WorkspaceFolder | string | undefined} workspaceFolder - The workspace folder to check.
  * @returns {Promise<string[]>} A promise that resolves to an array of custom code project roots.
  */
-async function tryGetWorkspaceFolderCustomCodeFunctionsProjects(workspaceFolder: vscode.WorkspaceFolder | string | undefined): Promise<string[] | undefined> {
+async function tryGetWorkspaceFolderCustomCodeFunctionsProjects(
+  workspaceFolder: vscode.WorkspaceFolder | string | undefined
+): Promise<string[] | undefined> {
   if (isNullOrUndefined(workspaceFolder)) {
     return [];
   }

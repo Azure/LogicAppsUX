@@ -1,329 +1,348 @@
+import type { AzureConnectorDetails, ConnectionsData } from '@microsoft/vscode-extension-logic-apps';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
-import { callWithTelemetryAndErrorHandling } from '@microsoft/vscode-azext-utils';
-import {
-  autoRuntimeDependenciesPathSettingKey,
-  connectionsFileName,
-  extensionCommand,
-  onStartLanguageClient,
-  workflowAppApiVersion,
-} from '../../constants';
-import { workspace, window, MarkdownString } from 'vscode';
-import type { Executable, ServerOptions, LanguageClientOptions, HoverMiddleware, Middleware } from 'vscode-languageclient/node';
-import { LanguageClient } from 'vscode-languageclient/node';
-import { ext } from '../../extensionVariables';
-import { getWorkspaceFolderPath } from '../commands/workflows/switchDebugMode/switchDebugMode';
-import { tryGetLogicAppProjectRoot } from '../utils/verifyIsProject';
-import path from 'path';
 import * as fse from 'fs-extra';
-import { getGlobalSetting } from '../utils/vsCodeConfig/settings';
-import type { AzureConnectorDetails } from '@microsoft/vscode-extension-logic-apps';
-import { getAzureConnectorDetailsForLocalProject } from '../commands/azureConnectors/azureConnectorDetails';
+import path from 'path';
+import { MarkdownString, RelativePattern, window, workspace } from 'vscode';
+import type { Disposable, WorkspaceFolder } from 'vscode';
 import * as vscode from 'vscode';
-import { filterCompletionResult } from './completionFilter';
-import { getDotNetCommand } from '../utils/dotnet/dotnet';
+import { LanguageClient } from 'vscode-languageclient/node';
+import type { Executable, HoverMiddleware, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
+import { getAzureConnectorDetailsForLocalProjectNonInteractive } from '../commands/azureConnectors/azureConnectorDetails';
+import { autoRuntimeDependenciesPathSettingKey, connectionsFileName, extensionCommand, localSettingsFileName } from '../../constants';
+import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
+import { EncryptedLocalSettingsNotSupportedError } from '../utils/appSettings/localSettings';
+import { readConnectionsFile } from '../utils/codeless/connection';
+import { getDotNetCommand } from '../utils/dotnet/dotnet';
+import { getPathKey } from '../utils/fs';
 import { resolveSdkFromProject, restoreSdkForProject } from '../utils/sdkResolution';
+import { getGlobalSetting } from '../utils/vsCodeConfig/settings';
+import { filterCompletionResult } from './completionFilter';
 
 const trustedHoverCommands = [extensionCommand.sdkLspApplyEdits];
 
-export default class LogicAppsLanguageClientManager {
-  protected lspServerPath: string | undefined;
-  protected sdkNupkgPath: string | undefined;
-  protected apiVersion = workflowAppApiVersion;
-  private projectPath: string | undefined;
-  protected readonly context: IActionContext;
+export type FatalLanguageClientErrorHandler = () => Promise<void>;
 
-  constructor(context: IActionContext) {
-    this.context = context;
+interface DynamicInvokeConfigSnapshot {
+  baseUrl: string;
+  bearerToken: string;
+  resourceGroup: string;
+  subscriptionId: string;
+}
+
+export class LogicAppsLanguageClient extends LanguageClient {
+  private extensionDisposables: Disposable[] = [];
+  private extensionResourcesDisposed = false;
+
+  constructor(
+    public readonly projectRoot: string,
+    id: string,
+    name: string,
+    serverOptions: ServerOptions,
+    clientOptions: LanguageClientOptions
+  ) {
+    super(id, name, serverOptions, clientOptions);
   }
 
-  public async start(): Promise<void> {
-    if (!workspace.workspaceFolders || workspace.workspaceFolders.length === 0) {
-      return;
+  public get isDisposed(): boolean {
+    return this.extensionResourcesDisposed;
+  }
+
+  public registerDisposables(...disposables: Disposable[]): void {
+    this.extensionDisposables.push(...disposables);
+  }
+
+  public override async dispose(timeout?: number): Promise<void> {
+    if (!this.extensionResourcesDisposed) {
+      this.extensionResourcesDisposed = true;
+      const disposables = this.extensionDisposables;
+      this.extensionDisposables = [];
+      for (const disposable of disposables) {
+        try {
+          disposable.dispose();
+        } catch (error) {
+          ext.outputChannel?.appendLog(
+            localize('lspResourceDisposalFailed', 'Failed to dispose a Logic Apps language client resource: {0}', String(error))
+          );
+        }
+      }
     }
+    await super.dispose(timeout);
+  }
+}
 
-    const workspaceFolder = await getWorkspaceFolderPath(this.context);
-    this.projectPath = await tryGetLogicAppProjectRoot(this.context, workspaceFolder, true /* suppressPrompt */);
+export async function createLogicAppsLanguageClient(
+  context: IActionContext,
+  projectRoot: string,
+  workspaceFolder: WorkspaceFolder,
+  onFatalError?: FatalLanguageClientErrorHandler
+): Promise<LogicAppsLanguageClient | undefined> {
+  const normalizedProjectRoot = path.normalize(path.resolve(projectRoot));
+  const { lspServerPath, sdkNupkgPath: resolvedSdkNupkgPath } = await resolveLanguageServerPaths(normalizedProjectRoot);
+  let sdkNupkgPath = resolvedSdkNupkgPath;
 
-    if (!this.projectPath) {
-      return;
-    }
+  if (!lspServerPath) {
+    window.showWarningMessage('Install or repair Logic Apps language server dependencies before starting C# workflow authoring.');
+    return;
+  }
 
-    const { lspServerPath, sdkNupkgPath } = await this.resolveLanguageServerPaths();
-
-    this.lspServerPath = lspServerPath;
-    this.sdkNupkgPath = sdkNupkgPath;
-
-    if (!this.lspServerPath) {
-      window.showWarningMessage('Install or repair Logic Apps language server dependencies before starting C# workflow authoring.');
-      return;
-    }
-
-    if (!this.sdkNupkgPath) {
-      const restoreAction = localize('restoreSdkAndRetry', 'Restore SDK and retry');
-      const selection = await window.showWarningMessage(
-        localize('restoreSdkBeforeAuthoring', 'Restore the Logic App project SDK package before starting C# workflow authoring.'),
-        restoreAction
+  if (!sdkNupkgPath) {
+    try {
+      await restoreSdkForProject(normalizedProjectRoot);
+      sdkNupkgPath = (await resolveSdkFromProject(normalizedProjectRoot))?.sdkNupkgPath;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      ext.outputChannel.appendLog(localize('restoreSdkFailed', '[SDK Resolution] Failed to restore project SDK: {0}', errorMessage));
+      window.showErrorMessage(
+        localize('restoreSdkFailedUser', 'Failed to restore the Logic App project SDK. Check the output window for details.')
       );
-      if (selection !== restoreAction) {
+      return;
+    }
+
+    if (!sdkNupkgPath) {
+      window.showErrorMessage(
+        localize(
+          'resolveSdkAfterRestoreFailed',
+          'The Logic App project SDK could not be resolved after restore. Check the output window for details.'
+        )
+      );
+      return;
+    }
+  }
+
+  const azureDetails = await getAzureConnectorDetailsForLocalProjectNonInteractive(context, normalizedProjectRoot);
+  const serverArgs = [lspServerPath, '--sdk', sdkNupkgPath];
+  let connections: ConnectionsData | null = null;
+  try {
+    connections = await readConnectionsFile(normalizedProjectRoot);
+  } catch (error) {
+    showConnectionsFileError(error);
+  }
+  const dynamicInvokeOptions = getDynamicInvokeConfigSnapshot(azureDetails);
+
+  if (process.env.LSP_WAIT_FOR_DEBUGGER === 'true') {
+    serverArgs.push('--wait-for-debugger');
+    ext.outputChannel.appendLog(localize('lspWaitForDebugger', 'LSP Server starting in debug mode - attach a debugger to continue'));
+  }
+
+  const fileSystemWatcher = workspace.createFileSystemWatcher(new RelativePattern(workspaceFolder, '**/*.cs'));
+  const connectionsWatcher = workspace.createFileSystemWatcher(new RelativePattern(normalizedProjectRoot, connectionsFileName));
+  const localSettingsWatcher = workspace.createFileSystemWatcher(new RelativePattern(normalizedProjectRoot, localSettingsFileName));
+  let languageClient!: LogicAppsLanguageClient;
+  let connectionsUpdateQueue = Promise.resolve();
+  const queueConnectionsUpdate = (allowMissing: boolean) => {
+    connectionsUpdateQueue = connectionsUpdateQueue
+      .then(async () => {
+        let updatedConnections: ConnectionsData | null;
+        try {
+          updatedConnections = await readConnectionsFile(normalizedProjectRoot);
+        } catch (error) {
+          showConnectionsFileError(error);
+          return;
+        }
+
+        if (updatedConnections !== null) {
+          await languageClient.sendNotification('custom/updateConnections', updatedConnections);
+        } else if (allowMissing) {
+          await languageClient.sendNotification('custom/updateConnections', null);
+        }
+      })
+      .catch((error) => {
+        console.error('[LSP] Failed to send connections update:', error);
+      });
+  };
+  let apiConfigUpdateQueue = Promise.resolve();
+  const queueApiConfigUpdate = () => {
+    const previousUpdate = apiConfigUpdateQueue;
+    apiConfigUpdateQueue = (async () => {
+      await previousUpdate;
+      if (languageClient.isDisposed) {
         return;
       }
 
       try {
-        await restoreSdkForProject(this.projectPath);
-        this.sdkNupkgPath = (await resolveSdkFromProject(this.projectPath))?.sdkNupkgPath;
+        const updatedAzureDetails = await getAzureConnectorDetailsForLocalProjectNonInteractive(context, normalizedProjectRoot);
+        if (!languageClient.isDisposed) {
+          await languageClient.sendNotification('custom/updateApiConfig', getDynamicInvokeConfigSnapshot(updatedAzureDetails));
+        }
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        ext.outputChannel.appendLog(localize('restoreSdkFailed', '[SDK Resolution] Failed to restore project SDK: {0}', errorMessage));
-        window.showErrorMessage(
-          localize('restoreSdkFailedUser', 'Failed to restore the Logic App project SDK. Check the output window for details.')
+        ext.outputChannel?.appendLog(
+          localize('lspApiConfigRefreshFailed', 'Failed to refresh the Logic Apps language server API configuration: {0}', String(error))
         );
+        if (error instanceof EncryptedLocalSettingsNotSupportedError) {
+          // Fatal shutdown can wait for the current client start to finish, so awaiting it here would deadlock startup.
+          onFatalError?.();
+          await window.showErrorMessage(error.message);
+        }
+      }
+    })();
+  };
+
+  const hoverMiddleware: HoverMiddleware = {
+    provideHover: async (document, position, token, next) => {
+      const response = await next(document, position, token);
+      if (!response) {
         return;
       }
 
-      if (!this.sdkNupkgPath) {
-        window.showErrorMessage(
-          localize(
-            'resolveSdkAfterRestoreFailed',
-            'The Logic App project SDK could not be resolved after restore. Check the output window for details.'
-          )
-        );
-        return;
-      }
-    }
-
-    const projectMetadata = await this.getProjectMetadata();
-
-    // Build server arguments (removed --connections)
-    const serverArgs = [this.lspServerPath, '--sdk', this.sdkNupkgPath];
-
-    // Load connections from file
-    const connections = await this.loadConnectionsFromFile(projectMetadata.connectionFilePath);
-
-    // Get initial API config from settings or defaults
-    const dynamicInvokeOptions = {
-      baseUrl: 'https://management.azure.com',
-      subscriptionId: projectMetadata.azureDetails.subscriptionId,
-      resourceGroup: projectMetadata.azureDetails.resourceGroupName,
-      bearerToken: projectMetadata.accessToken,
-    };
-
-    // Support for debugger wait mode in development
-    if (process.env.LSP_WAIT_FOR_DEBUGGER === 'true') {
-      serverArgs.push('--wait-for-debugger');
-      ext.outputChannel.appendLog(localize('lspWaitForDebugger', 'LSP Server starting in debug mode - attach a debugger to continue'));
-    }
-
-    const fileSystemWatcher = workspace.createFileSystemWatcher('**/*.cs');
-
-    // Watch connections.json for changes
-    const connectionsWatcher = workspace.createFileSystemWatcher(projectMetadata.connectionFilePath);
-    connectionsWatcher.onDidChange(async () => {
-      const updatedConnections = await this.loadConnectionsFromFile(projectMetadata.connectionFilePath);
-      if (ext.languageClient && updatedConnections) {
-        try {
-          await ext.languageClient.sendNotification('custom/updateConnections', updatedConnections);
-        } catch (error) {
-          console.error('[LSP] Failed to send connections update:', error);
+      response.contents = response.contents.map((content) => {
+        if (content instanceof MarkdownString) {
+          content.supportHtml = true;
+          content.isTrusted = { enabledCommands: trustedHoverCommands };
+          content.supportThemeIcons = true;
+          return content;
         }
-      }
-    });
+        const alteredContent = new MarkdownString(typeof content === 'string' ? content : content.value, true);
 
-    const hoverMiddleware: HoverMiddleware = {
-      provideHover: async (document, position, token, next) => {
-        const response = await next(document, position, token);
-        if (!response) {
-          return;
-        }
+        alteredContent.supportHtml = true;
+        alteredContent.isTrusted = { enabledCommands: trustedHoverCommands };
+        return alteredContent;
+      });
 
-        response.contents = response.contents.map((content) => {
-          if (content instanceof MarkdownString) {
-            content.supportHtml = true;
-            content.isTrusted = { enabledCommands: trustedHoverCommands };
-            content.supportThemeIcons = true;
-            return content;
-          }
-          const alteredContent = new MarkdownString(typeof content === 'string' ? content : content.value, true);
+      return response;
+    },
+  };
 
-          alteredContent.supportHtml = true;
-          alteredContent.isTrusted = { enabledCommands: trustedHoverCommands };
-          return alteredContent;
-        });
-
-        return response;
+  const run: Executable = {
+    command: getDotNetCommand(),
+    args: serverArgs,
+  };
+  const serverOptions: ServerOptions = { run, debug: run };
+  const telemetryConnectionString = getTelemetryConnectionString();
+  const clientOptions: LanguageClientOptions = {
+    documentSelector: [
+      {
+        scheme: 'file',
+        language: 'csharp',
+        pattern: getWorkspaceFolderDocumentPattern(workspaceFolder.uri.fsPath),
       },
-    };
-
-    const generalMiddleware: Middleware = {
-      sendRequest: (type, param, token, next) => {
-        return next(type, param, token);
+    ],
+    workspaceFolder,
+    synchronize: {
+      fileEvents: fileSystemWatcher,
+    },
+    initializationOptions: {
+      projectRoot: normalizedProjectRoot,
+      apiConfig: dynamicInvokeOptions,
+      connections,
+      telemetry: {
+        connectionString: telemetryConnectionString,
+        enabled: Boolean(telemetryConnectionString) && vscode.env.isTelemetryEnabled,
+        samplingRate: 100,
+        sessionId: vscode.env.sessionId,
       },
-      sendNotification: (type, next, params) => {
-        return next(type, params);
+    },
+    middleware: {
+      provideHover: hoverMiddleware.provideHover,
+      provideCompletionItem: async (document, position, completionContext, token, next) => {
+        const result = await next(document, position, completionContext, token);
+        return filterCompletionResult(result);
       },
-    };
+    },
+  };
 
-    const run: Executable = {
-      command: getDotNetCommand(),
-      args: serverArgs,
-    };
-
-    const serverOptions: ServerOptions = { run, debug: run };
-
-    const telemetryConnectionString = this.getTelemetryConnectionString();
-    const clientOptions: LanguageClientOptions = {
-      documentSelector: [{ scheme: 'file', language: 'csharp' }],
-      synchronize: {
-        fileEvents: fileSystemWatcher,
-      },
-      initializationOptions: {
-        apiConfig: dynamicInvokeOptions,
-        connections: connections,
-        telemetry: {
-          connectionString: telemetryConnectionString,
-          enabled: Boolean(telemetryConnectionString) && vscode.env.isTelemetryEnabled,
-          samplingRate: 100,
-          sessionId: vscode.env.sessionId,
-        },
-      },
-      middleware: {
-        provideHover: hoverMiddleware.provideHover,
-        provideCompletionItem: async (document, position, context, token, next) => {
-          const result = await next(document, position, context, token);
-          return filterCompletionResult(result);
-        },
-        sendRequest: generalMiddleware.sendRequest,
-        sendNotification: generalMiddleware.sendNotification,
-      },
-    };
-
-    // Create the language client and start the client.
-    ext.languageClient = new LanguageClient('logicAppsLanguageServer', 'Logic Apps language server', serverOptions, clientOptions);
-    ext.context?.subscriptions.push(ext.languageClient);
-
-    await ext.languageClient.start();
-  }
-
-  private async resolveLanguageServerPaths() {
-    const dependenciesPath = getGlobalSetting<string>(autoRuntimeDependenciesPathSettingKey);
-    if (!dependenciesPath) {
-      return { lspServerPath: undefined, sdkNupkgPath: undefined };
-    }
-
-    // Support for development mode - override with environment variable
-    const devLspServerPath = process.env.LSP_SERVER_DEV_PATH;
-    let lspServerPath: string | undefined;
-
-    if (devLspServerPath && (await fse.pathExists(devLspServerPath))) {
-      lspServerPath = devLspServerPath;
-      console.log(`[LSP] Using development server: ${lspServerPath}`);
-    } else {
-      lspServerPath = path.join(dependenciesPath, 'LSPServer', 'LogicAppsLanguageServer.dll');
-      if (!(await fse.pathExists(lspServerPath))) {
-        lspServerPath = undefined;
-      }
-    }
-
-    const sdkNupkgPath = this.projectPath ? (await resolveSdkFromProject(this.projectPath))?.sdkNupkgPath : undefined;
-
-    return { lspServerPath, sdkNupkgPath };
-  }
-
-  private async getProjectMetadata() {
-    if (!this.projectPath) {
-      throw new Error('Logic Apps language server cannot start without a Logic App project path.');
-    }
-
-    const azureDetails: AzureConnectorDetails = await getAzureConnectorDetailsForLocalProject(this.context, this.projectPath);
-    const connectionFilePath: string = path.join(this.projectPath, connectionsFileName);
-
-    return {
-      connectionFilePath,
-      azureDetails,
-      accessToken: azureDetails.accessToken,
-    };
-  }
-
-  /**
-   * Loads connections from a JSON file.
-   * Returns the parsed connections object or null if the file doesn't exist or can't be parsed.
-   */
-  private async loadConnectionsFromFile(filePath: string): Promise<any | null> {
-    try {
-      if (!(await fse.pathExists(filePath))) {
-        return null;
-      }
-
-      const fileContent = await fse.readFile(filePath, 'utf-8');
-      const connections = JSON.parse(fileContent);
-      return connections;
-    } catch (error) {
-      window.showErrorMessage(`Failed to load connections.json: ${error.message}`);
-      return null;
-    }
-  }
-
-  /**
-   * Gets the Application Insights connection string for telemetry.
-   * Priority: DEBUGTELEMETRY env variable > ext.telemetryString
-   */
-  private getTelemetryConnectionString(): string | undefined {
-    // Check if DEBUGTELEMETRY is set (for local debugging)
-    const debugTelemetry = process?.env?.DEBUGTELEMETRY;
-    if (debugTelemetry === 'v') {
-      console.log('[LSP] Debug telemetry mode enabled - telemetry will be logged locally');
-      return 'debug'; // Special value to indicate debug mode
-    }
-
-    // Use production telemetry string from extension variables
-    if (ext.telemetryString && ext.telemetryString !== 'setInGitHubBuild') {
-      console.log('[LSP] Using production telemetry connection string');
-      return ext.telemetryString;
-    }
-
-    console.log('[LSP] No telemetry connection string configured');
-    return undefined;
-  }
-}
-
-export async function startLogicAppsLanguageClient(): Promise<void> {
-  await callWithTelemetryAndErrorHandling(onStartLanguageClient, async (context: IActionContext) => {
-    const languageClientManager = new LogicAppsLanguageClientManager(context);
-    await languageClientManager.start();
-  });
-}
-
-/**
- * Gets workflow metadata from the LSP server including trigger names.
- * Uses a custom LSP request to query the workflow structure.
- * @param workflowFilePath - The absolute path to the codeful workflow .cs file
- * @param workflowName - The workflow to analyze when the file defines multiple workflows
- * @returns Workflow metadata including workflow name and trigger name, or undefined if not available
- */
-export async function getCodefulWorkflowMetadata(
-  workflowFilePath: string,
-  workflowName?: string
-): Promise<{ workflowName: string; triggerName: string } | undefined> {
-  if (!ext.languageClient) {
-    console.warn('[LSP] Language client not initialized');
-    return undefined;
-  }
+  const workspaceFolderKey = getPathKey(workspaceFolder.uri.fsPath);
+  languageClient = new LogicAppsLanguageClient(
+    normalizedProjectRoot,
+    `logicAppsLanguageServer:${workspaceFolderKey}`,
+    `Logic Apps language server (${workspaceFolder.name})`,
+    serverOptions,
+    clientOptions
+  );
+  languageClient.registerDisposables(
+    fileSystemWatcher,
+    connectionsWatcher,
+    localSettingsWatcher,
+    connectionsWatcher.onDidChange(() => queueConnectionsUpdate(false)),
+    connectionsWatcher.onDidCreate(() => queueConnectionsUpdate(false)),
+    connectionsWatcher.onDidDelete(() => queueConnectionsUpdate(true)),
+    localSettingsWatcher.onDidChange(queueApiConfigUpdate),
+    localSettingsWatcher.onDidCreate(queueApiConfigUpdate),
+    localSettingsWatcher.onDidDelete(queueApiConfigUpdate),
+    vscode.authentication.onDidChangeSessions(queueApiConfigUpdate)
+  );
 
   try {
-    // Use the custom LSP request to get workflow metadata
-    const response = await ext.languageClient.sendRequest<{ workflowName: string; triggerName: string } | null>(
-      'custom/getWorkflowMetadata',
-      { uri: workflowFilePath, workflowName }
-    );
-
-    if (!response) {
-      console.warn('[LSP] No workflow metadata returned from server');
-      return undefined;
-    }
-
-    return response;
+    await languageClient.start();
   } catch (error) {
-    console.error('[LSP] Failed to get workflow metadata:', error);
-    return undefined;
+    await languageClient.dispose().catch(() => undefined);
+    throw error;
   }
+
+  return languageClient;
+}
+
+function getDynamicInvokeConfigSnapshot(azureDetails: AzureConnectorDetails): DynamicInvokeConfigSnapshot {
+  if (!azureDetails.enabled || !azureDetails.subscriptionId) {
+    return {
+      baseUrl: '',
+      bearerToken: '',
+      resourceGroup: '',
+      subscriptionId: '',
+    };
+  }
+
+  const configuredBaseUrl = azureDetails.workflowManagementBaseUrl?.trim();
+  return {
+    baseUrl: (configuredBaseUrl || 'https://management.azure.com').replace(/\/+$/, ''),
+    bearerToken: azureDetails.accessToken ?? '',
+    resourceGroup: azureDetails.resourceGroupName ?? '',
+    subscriptionId: azureDetails.subscriptionId,
+  };
+}
+
+function getWorkspaceFolderDocumentPattern(workspaceFolderPath: string): string {
+  const escapedPath = workspaceFolderPath.replace(/\\/g, '/').replace(/[?*{}[\]]/g, (character) => {
+    if (character === '[') {
+      return '[[]';
+    }
+    if (character === ']') {
+      return '[]]';
+    }
+    return `[${character}]`;
+  });
+  return `${escapedPath.endsWith('/') ? escapedPath : `${escapedPath}/`}**/*.cs`;
+}
+
+async function resolveLanguageServerPaths(projectRoot: string) {
+  const dependenciesPath = getGlobalSetting<string>(autoRuntimeDependenciesPathSettingKey);
+  if (!dependenciesPath) {
+    return { lspServerPath: undefined, sdkNupkgPath: undefined };
+  }
+
+  const devLspServerPath = process.env.LSP_SERVER_DEV_PATH;
+  let lspServerPath: string | undefined;
+  if (devLspServerPath && (await fse.pathExists(devLspServerPath))) {
+    lspServerPath = devLspServerPath;
+    console.log(`[LSP] Using development server: ${lspServerPath}`);
+  } else {
+    lspServerPath = path.join(dependenciesPath, 'LSPServer', 'LogicAppsLanguageServer.dll');
+    if (!(await fse.pathExists(lspServerPath))) {
+      lspServerPath = undefined;
+    }
+  }
+
+  const sdkNupkgPath = (await resolveSdkFromProject(projectRoot))?.sdkNupkgPath;
+  return { lspServerPath, sdkNupkgPath };
+}
+
+function showConnectionsFileError(error: unknown): void {
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  window.showErrorMessage(`Failed to load connections.json: ${errorMessage}`);
+}
+
+function getTelemetryConnectionString(): string | undefined {
+  const debugTelemetry = process?.env?.DEBUGTELEMETRY;
+  if (debugTelemetry === 'v') {
+    console.log('[LSP] Debug telemetry mode enabled - telemetry will be logged locally');
+    return 'debug';
+  }
+
+  if (ext.telemetryString && ext.telemetryString !== 'setInGitHubBuild') {
+    console.log('[LSP] Using production telemetry connection string');
+    return ext.telemetryString;
+  }
+
+  console.log('[LSP] No telemetry connection string configured');
+  return undefined;
 }

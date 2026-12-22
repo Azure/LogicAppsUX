@@ -106,11 +106,6 @@ class SaveAzureContext extends AzureWizardExecuteStep<IAzureConnectorsContext> {
     valuesToUpdateInSettings[workflowManagementBaseURIKey] = environment.resourceManagerEndpointUrl;
     valuesToUpdateInSettings[workflowsDynamicConnectionDefaultAuthAudienceKey] = defaultMsiAudience;
 
-    ext?.languageClient?.sendNotification('custom/updateApiConfig', {
-      subscriptionId: subscriptionId,
-      resourceGroup: resourceGroup?.name || '',
-    });
-
     await addOrUpdateLocalAppSettings(context, this._projectPath, valuesToUpdateInSettings);
   }
 

@@ -95,6 +95,32 @@ describe('getAuthorizationToken', () => {
     expect(getSessionFromVSCode).toHaveBeenCalledWith(undefined, 'silent-tenant-id', { silent: true });
   });
 
+  it('uses explicit silent mode without prompting even when the global setting is disabled', async () => {
+    mocks.getSessionFromVSCode.mockResolvedValue(undefined);
+
+    await getAuthData('explicit-silent-tenant-id', { silent: true });
+
+    expect(getSessionFromVSCode).toHaveBeenCalledWith(undefined, 'explicit-silent-tenant-id', { silent: true });
+  });
+
+  it('does not initiate provider sign-in in explicit silent mode', async () => {
+    process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
+    process.env.FC_SERVICE_CONNECTION_TENANT_ID = 'tenant-id';
+    process.env.FC_SERVICE_CONNECTION_CLIENT_ID = 'client-id';
+    mocks.getSessionFromVSCode.mockResolvedValue(undefined);
+    ext.subscriptionProvider = {
+      isSignedIn: vi.fn().mockResolvedValue(false),
+      signIn: vi.fn(),
+      getSubscriptions: vi.fn(),
+    } as any;
+
+    await expect(getAuthData('tenant-id', { silent: true })).resolves.toBeUndefined();
+
+    expect(ext.subscriptionProvider.signIn).not.toHaveBeenCalled();
+    expect(ext.subscriptionProvider.getSubscriptions).not.toHaveBeenCalled();
+    expect(getSessionFromVSCode).toHaveBeenCalledWith(undefined, 'tenant-id', { silent: true });
+  });
+
   it('should use provider-backed auth when Azure DevOps federated credentials are configured', async () => {
     process.env.FC_SERVICE_CONNECTION_ID = 'service-connection-id';
     process.env.FC_SERVICE_CONNECTION_TENANT_ID = 'tenant-id';
