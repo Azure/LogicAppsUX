@@ -118,6 +118,9 @@ still be edited normally, including intentionally empty values.
 
 ### Replace a source or target schema
 
+The schema dropdown fills its pane. Its open list can expand into the canvas,
+and file paths wrap when they are wider than the editor.
+
 Right-click anywhere in the source or target schema pane and choose **Replace
 Source Schema…** or **Replace Target Schema…**, then select an XSD. The pane's
 **Replace…** button provides the same action using the keyboard. Empty panes
