@@ -4,13 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 import { localize } from '../../../localize';
 import { callWithTelemetryAndErrorHandling, type IActionContext } from '@microsoft/vscode-azext-utils';
-import { ExtensionCommand, ProjectName } from '@microsoft/vscode-extension-logic-apps';
+import { ExtensionCommand, ProjectName, ProjectType } from '@microsoft/vscode-extension-logic-apps';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as os from 'os';
 import { ext } from '../../../extensionVariables';
 import { createLogicAppWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
 import { createWorkspaceWebviewCommandHandler } from '../shared/workspaceWebviewCommandHandler';
+import { packageContainsCodefulProject } from '../../utils/cloudToLocalUtils';
 
 export async function cloudToLocal(_context: IActionContext): Promise<void> {
   await createWorkspaceWebviewCommandHandler({
@@ -20,7 +21,22 @@ export async function cloudToLocal(_context: IActionContext): Promise<void> {
     createCommand: ExtensionCommand.createWorkspaceFromPackage,
     createHandler: async (data: any) => {
       await callWithTelemetryAndErrorHandling(ExtensionCommand.createWorkspaceFromPackage, async (actionContext: IActionContext) => {
-        await createLogicAppWorkspace(actionContext, data, true);
+        actionContext.errorHandling.rethrow = true;
+        const packagePath = data?.packagePath?.fsPath;
+        if (typeof packagePath !== 'string' || !packagePath) {
+          throw new Error('packagePath is required and must have an fsPath property when creating workspace from package');
+        }
+
+        if (await packageContainsCodefulProject(packagePath)) {
+          throw new Error(
+            localize(
+              'codefulPackageImportNotSupported',
+              'Codeful Logic App projects cannot be imported from a package. Open the project folder directly instead.'
+            )
+          );
+        }
+
+        await createLogicAppWorkspace(actionContext, { ...data, logicAppType: ProjectType.logicApp }, true);
       });
     },
     dialogOptions: {

@@ -1,9 +1,10 @@
-import { extractConnectionDetails } from '../cloudToLocalUtils';
+import { extractConnectionDetails, packageEntriesContainCodefulProject } from '../cloudToLocalUtils';
 import type { ConnectionReferenceModel } from '@microsoft/vscode-extension-logic-apps';
 import { describe, it, expect, vi } from 'vitest';
 import { beforeEach } from 'vitest';
 
 vi.mock('fs');
+
 describe('extractConnectionDetails and ChangAuthToRaw are being tested for cloudToLocal.', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -41,6 +42,42 @@ describe('extractConnectionDetails and ChangAuthToRaw are being tested for cloud
       extractConnectionDetails(parsedconnection).then((result) => {
         expect(result).toEqual(expectedDetails);
       });
+    });
+  });
+
+  describe('packageEntriesContainCodefulProject', () => {
+    it('detects a nested project that references the codeful SDK', () => {
+      const zipEntries = [
+        {
+          entryName: 'src/LogicApp/LogicApp.csproj',
+          isDirectory: false,
+          getData: () => Buffer.from('<PackageReference Include="Microsoft.Azure.Workflows.Sdk" />'),
+        },
+      ];
+
+      expect(packageEntriesContainCodefulProject(zipEntries)).toBe(true);
+    });
+
+    it('ignores directories and non-codeful project files', () => {
+      const zipEntries = [
+        {
+          entryName: 'src/Placeholder.csproj',
+          isDirectory: true,
+          getData: () => Buffer.from('<PackageReference Include="Microsoft.Azure.Workflows.Sdk" />'),
+        },
+        {
+          entryName: 'src/Functions.csproj',
+          isDirectory: false,
+          getData: () => Buffer.from('<PackageReference Include="Microsoft.Azure.Functions.Worker" />'),
+        },
+        {
+          entryName: 'src/notes.txt',
+          isDirectory: false,
+          getData: () => Buffer.from('Microsoft.Azure.Workflows.Sdk'),
+        },
+      ];
+
+      expect(packageEntriesContainCodefulProject(zipEntries)).toBe(false);
     });
   });
 });
