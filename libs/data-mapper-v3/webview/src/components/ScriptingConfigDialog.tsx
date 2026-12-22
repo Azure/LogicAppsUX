@@ -107,6 +107,11 @@ const useStyles = makeStyles({
   description: { color: tokens.colorNeutralForeground2, lineHeight: tokens.lineHeightBase300 },
   list: { margin: 0, paddingLeft: tokens.spacingHorizontalL, color: tokens.colorNeutralForeground2 },
   empty: { color: tokens.colorNeutralForeground3 },
+  tabs: {
+    '& [role="tab"][aria-selected="false"]:enabled .fui-Tab__content': {
+      color: tokens.colorNeutralForeground1,
+    },
+  },
   sections: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, paddingTop: tokens.spacingVerticalM },
   codeArea: { fontFamily: tokens.fontFamilyMonospace },
   browseRow: { display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'end' },
@@ -224,7 +229,7 @@ function ScriptingConfigDialogView({
                 </div>
               </div>
               <Divider />
-              <TabList selectedValue={activeTab} onTabSelect={(_event, data) => setActiveTab(data.value as string)}>
+              <TabList className={styles.tabs} selectedValue={activeTab} onTabSelect={(_event, data) => setActiveTab(data.value as string)}>
                 <Tab value="script">Script</Tab>
                 <Tab value="label">Label and Comments</Tab>
               </TabList>
