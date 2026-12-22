@@ -210,14 +210,20 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
         workflowResourceGroupNameKey: 'WORKFLOWS_RESOURCE_GROUP_NAME',
         workflowLocationKey: 'WORKFLOWS_LOCATION_NAME',
         workflowManagementBaseURIKey: 'WORKFLOWS_MANAGEMENT_BASE_URI',
-        azurePublicBaseUrl: 'https://management.azure.com',
       };
+      const managementBaseUrlChecks = [];
       const connector = loadProduct('src/app/commands/azureConnectors/azureConnectorDetails.ts', {
         '../../../constants': constants,
         './azureConnectorWizard': {
           createAzureWizard: () => assert.fail('Contract must not open a wizard'),
         },
         '../../state/connectors': {},
+        '../../utils/azureEnvironment/workflowManagementBaseUrl': {
+          resolveWorkflowManagementBaseUrl: async (_context, projectPath) => {
+            managementBaseUrlChecks.push({ projectPath });
+            return 'https://management.azure.com/';
+          },
+        },
         '../../utils/appSettings/localSettings': {
           getLocalSettingsJson: async () => ({
             Values: {
@@ -248,6 +254,7 @@ test('installed Azure SDK and product auth contract (offline)', async (t) => {
         clientId: client,
         workflowManagementBaseUrl: 'https://management.azure.com/',
       });
+      assert.deepEqual(managementBaseUrlChecks, [{ projectPath: 'synthetic-installed-sdk-project' }]);
       assert.equal(tokenCalls, 1);
       assert.equal(listCalls, 1);
       assert.deepEqual(nativeCalls, []);
