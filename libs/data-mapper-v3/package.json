@@ -240,9 +240,9 @@
   },
   "scripts": {
     "vscode:prepublish": "pnpm run publish:framework-transform && pnpm run publish:worker && pnpm run bundle",
-    "publish:framework-transform": "dotnet build \".\\tools\\compiler-worker\\BizTalk.DataMapper.FrameworkTransform\\BizTalk.DataMapper.FrameworkTransform.csproj\" --configuration Release --output \".\\tools\\compiler-worker\\runtime\\win-x64\\framework-transform\"",
-    "publish:worker": "dotnet publish \".\\tools\\compiler-worker\\BizTalk.DataMapper.Worker\\BizTalk.DataMapper.Worker.csproj\" --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output \".\\tools\\compiler-worker\\runtime\\win-x64\"",
-    "publish:worker:debug": "dotnet publish \".\\tools\\compiler-worker\\BizTalk.DataMapper.Worker\\BizTalk.DataMapper.Worker.csproj\" --configuration Debug --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output \".\\tools\\compiler-worker\\runtime\\win-x64\"",
+    "publish:framework-transform": "dotnet build tools/compiler-worker/BizTalk.DataMapper.FrameworkTransform/BizTalk.DataMapper.FrameworkTransform.csproj --configuration Release --output tools/compiler-worker/runtime/win-x64/framework-transform",
+    "publish:worker": "dotnet publish tools/compiler-worker/BizTalk.DataMapper.Worker/BizTalk.DataMapper.Worker.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output tools/compiler-worker/runtime/win-x64",
+    "publish:worker:debug": "dotnet publish tools/compiler-worker/BizTalk.DataMapper.Worker/BizTalk.DataMapper.Worker.csproj --configuration Debug --runtime win-x64 --self-contained true -p:PublishSingleFile=false --output tools/compiler-worker/runtime/win-x64",
     "bundle": "webpack --mode production --config webpack.extension.config.js && webpack --mode production --config webpack.webview.config.js && webpack --mode production --config webpack.lml.config.js",
     "bundle:dev": "webpack --mode development --config webpack.extension.config.js && webpack --mode development --config webpack.webview.config.js && webpack --mode development --config webpack.lml.config.js",
     "build:extension": "pnpm run bundle",
