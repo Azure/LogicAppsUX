@@ -30,6 +30,7 @@ import { useAppStyles } from './appStyles';
 import { DesignerViewType } from './constants';
 import CodeViewEditor, { type CodeViewEditorRef } from './CodeViewEditor';
 import { createDesignerViewSession, designerViewSessionReducer, type DesignerSessionWorkflow } from './designerViewSession';
+import { RenderedWorkflowHeader } from './RenderedWorkflowHeader';
 
 const getDesignerChangeCount = (designerState: ReturnType<typeof DesignerStore.getState>): number =>
   (designerState.workflow?.changeCount ?? 0) +
@@ -88,6 +89,7 @@ export const DesignerApp = () => {
   const restoreWorkflowDirtyRef = useRef(false);
   const [customCode, setCustomCode] = useState<Record<string, string> | undefined>(panelMetaData?.customCodeData);
   const isCodefulWorkflow = panelMetaData?.localSettings?.WORKFLOW_CODEFUL_ENABLED === 'true';
+  const isRenderedWorkflowView = !!panelMetaData?.renderedWorkflows?.length;
 
   const [designerID, setDesignerID] = useState(guid());
   const [workflowDefinitionId, setWorkflowDefinitionId] = useState<string>(guid());
@@ -136,7 +138,7 @@ export const DesignerApp = () => {
     return getDesignerServices(
       baseUrl,
       workflowRuntimeBaseUrl,
-      true,
+      !isRenderedWorkflowView && isRuntimeAvailable,
       apiVersion,
       apiHubServiceDetails ?? {},
       isLocal,
@@ -153,6 +155,8 @@ export const DesignerApp = () => {
   }, [
     baseUrl,
     workflowRuntimeBaseUrl,
+    isRenderedWorkflowView,
+    isRuntimeAvailable,
     apiVersion,
     apiHubServiceDetails,
     isLocal,
@@ -230,6 +234,13 @@ export const DesignerApp = () => {
       setWorkflowDefinitionId(guid());
     }
   }, [runInstance]);
+
+  useEffect(() => {
+    if (isRenderedWorkflowView) {
+      setDesignerID(guid());
+      setWorkflowDefinitionId(guid());
+    }
+  }, [isRenderedWorkflowView, panelMetaData?.workflowName]);
 
   useEffect(() => {
     if (restoreWorkflowDirtyRef.current) {
@@ -442,7 +453,8 @@ export const DesignerApp = () => {
   }
 
   return (
-    <div key={designerID} style={{ height: '100vh' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      {isRenderedWorkflowView ? <RenderedWorkflowHeader /> : null}
       <DesignerProvider
         id={workflowDefinitionId}
         key={designerID}
@@ -457,6 +469,7 @@ export const DesignerApp = () => {
             displayRuntimeInfo: true,
             enableMultiVariable: isMultiVariableSupportEnabled,
             enableNestedAgentLoops: isNestedAgentLoopsSupportEnabled,
+            skipDynamicDataInitialization: isRenderedWorkflowView,
           },
         }}
       >
@@ -474,34 +487,38 @@ export const DesignerApp = () => {
             runInstance={runInstance as any}
             appSettings={panelMetaData?.localSettings}
           >
-            <DesignerCommandBar
-              isDarkMode={theme === Theme.Dark}
-              isLocal={isLocal}
-              runId={session.runId}
-              saveWorkflow={saveWorkflowFromDesigner}
-              saveWorkflowFromCode={validateAndSaveCodeView}
-              discard={discardAllChanges}
-              isDesignerView={isDesignerView}
-              isCodeView={isCodeView}
-              isMonitoringView={isMonitoringView}
-              switchToDesignerView={switchToDesignerView}
-              switchToCodeView={switchToCodeView}
-              switchToMonitoringView={enterMonitoringView}
-              showRunHistory={!isCodefulWorkflow && isRuntimeAvailable}
-            />
+            {isRenderedWorkflowView ? null : (
+              <DesignerCommandBar
+                isDarkMode={theme === Theme.Dark}
+                isLocal={isLocal}
+                runId={session.runId}
+                saveWorkflow={saveWorkflowFromDesigner}
+                saveWorkflowFromCode={validateAndSaveCodeView}
+                discard={discardAllChanges}
+                isDesignerView={isDesignerView}
+                isCodeView={isCodeView}
+                isMonitoringView={isMonitoringView}
+                switchToDesignerView={switchToDesignerView}
+                switchToCodeView={switchToCodeView}
+                switchToMonitoringView={enterMonitoringView}
+                showRunHistory={!isCodefulWorkflow && isRuntimeAvailable}
+              />
+            )}
 
             {!isCodeView && (
               <div style={{ display: 'flex', flexDirection: 'row', flexGrow: 1, height: '80%', position: 'relative' }}>
                 <Designer />
-                <FloatingRunButton
-                  saveDraftWorkflow={saveWorkflowFromDesigner}
-                  onRun={(newRunId: string) => {
-                    enterMonitoringView(newRunId);
-                  }}
-                  isDarkMode={theme === Theme.Dark}
-                  isDisabled={!isRuntimeAvailable}
-                  tooltipOverride={isRuntimeAvailable ? undefined : commonText.RUNTIME_NOT_AVAILABLE}
-                />
+                {isRenderedWorkflowView ? null : (
+                  <FloatingRunButton
+                    saveDraftWorkflow={saveWorkflowFromDesigner}
+                    onRun={(newRunId: string) => {
+                      enterMonitoringView(newRunId);
+                    }}
+                    isDarkMode={theme === Theme.Dark}
+                    isDisabled={!isRuntimeAvailable}
+                    tooltipOverride={isRuntimeAvailable ? undefined : commonText.RUNTIME_NOT_AVAILABLE}
+                  />
+                )}
               </div>
             )}
             {isCodeView && <CodeViewEditor ref={codeEditorRef} workflowFile={session.code?.seed} readOnly={readOnly} />}

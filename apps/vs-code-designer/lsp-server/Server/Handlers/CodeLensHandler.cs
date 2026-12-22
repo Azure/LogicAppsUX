@@ -1179,6 +1179,15 @@ public class CodeLensHandler(
 
             SemanticModel semanticModel = compilation.GetSemanticModel(tree);
 
+            foreach (ClassDeclarationSyntax classDeclaration in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+            {
+                CodeLens? providerCodeLens = CreateWorkflowProviderCodeLens(classDeclaration, semanticModel, documentUri);
+                if (providerCodeLens is not null)
+                {
+                    codeLenses.Add(providerCodeLens);
+                }
+            }
+
             // Find method invocations that might be SDK-related
             IEnumerable<InvocationExpressionSyntax> invocations = root.DescendantNodes().OfType<InvocationExpressionSyntax>();
             foreach (InvocationExpressionSyntax invocation in invocations)
@@ -1207,6 +1216,83 @@ public class CodeLensHandler(
         }
 
         return codeLenses;
+    }
+
+    private static CodeLens? CreateWorkflowProviderCodeLens(
+        ClassDeclarationSyntax classDeclaration,
+        SemanticModel semanticModel,
+        DocumentUri documentUri)
+    {
+        INamedTypeSymbol? classSymbol = semanticModel.GetDeclaredSymbol(classDeclaration);
+        bool implementsWorkflowProvider = classSymbol?.AllInterfaces.Any(
+            interfaceSymbol => interfaceSymbol.ToDisplayString() == "Microsoft.Azure.Workflows.Sdk.IWorkflowProvider") == true;
+        bool isAbstract = classSymbol?.IsAbstract == true || classDeclaration.Modifiers.Any(SyntaxKind.AbstractKeyword);
+
+        if (!implementsWorkflowProvider && !isAbstract)
+        {
+            implementsWorkflowProvider = classDeclaration.BaseList?.Types.Any(
+                baseType => IsWorkflowProviderTypeName(baseType.Type)) == true;
+        }
+
+        if (!implementsWorkflowProvider || isAbstract)
+        {
+            return null;
+        }
+
+        string providerTypeName = classSymbol is not null
+            ? GetReflectionTypeName(classSymbol)
+            : GetSyntacticTypeName(classDeclaration);
+
+        return new CodeLens
+        {
+            Range = GetRangeFromSyntaxNode(classDeclaration, semanticModel.SyntaxTree),
+            Command = new Command
+            {
+                Title = "View rendered workflows",
+                Name = "azureLogicAppsStandard.viewRenderedWorkflows",
+                Arguments = Newtonsoft.Json.Linq.JArray.FromObject(new object[]
+                {
+                    documentUri.GetFileSystemPath(),
+                    providerTypeName,
+                }),
+            },
+        };
+    }
+
+    private static string GetSyntacticTypeName(ClassDeclarationSyntax classDeclaration)
+    {
+        BaseNamespaceDeclarationSyntax? namespaceDeclaration = classDeclaration.Ancestors()
+            .OfType<BaseNamespaceDeclarationSyntax>()
+            .FirstOrDefault();
+        return namespaceDeclaration is null
+            ? classDeclaration.Identifier.ValueText
+            : $"{namespaceDeclaration.Name}.{classDeclaration.Identifier.ValueText}";
+    }
+
+    private static bool IsWorkflowProviderTypeName(TypeSyntax typeSyntax)
+    {
+        return typeSyntax switch
+        {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText == "IWorkflowProvider",
+            QualifiedNameSyntax qualifiedName => qualifiedName.Right.Identifier.ValueText == "IWorkflowProvider",
+            AliasQualifiedNameSyntax aliasQualifiedName => aliasQualifiedName.Name.Identifier.ValueText == "IWorkflowProvider",
+            _ => false,
+        };
+    }
+
+    private static string GetReflectionTypeName(INamedTypeSymbol typeSymbol)
+    {
+        if (typeSymbol.ContainingType is not null)
+        {
+            return $"{GetReflectionTypeName(typeSymbol.ContainingType)}+{typeSymbol.MetadataName}";
+        }
+
+        string namespaceName = typeSymbol.ContainingNamespace is { IsGlobalNamespace: false } containingNamespace
+            ? containingNamespace.ToDisplayString()
+            : string.Empty;
+        return string.IsNullOrEmpty(namespaceName)
+            ? typeSymbol.MetadataName
+            : $"{namespaceName}.{typeSymbol.MetadataName}";
     }
 
     private async Task<IEnumerable<CodeLens>> CreateCodeLensesForInvocationAsync(

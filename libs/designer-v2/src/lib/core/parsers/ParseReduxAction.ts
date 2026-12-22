@@ -408,7 +408,9 @@ export const initializeGraphState = createAsyncThunk<
             }
             guardedDispatch(setCompareBaselineData(baselineData));
           }
-          await initializeDynamicDataInNodes(hydrationGetState, guardedDispatch);
+          if (!designerOptions.hostOptions?.skipDynamicDataInitialization) {
+            await initializeDynamicDataInNodes(hydrationGetState, guardedDispatch);
+          }
           if (isStaleLoad()) {
             LoggerService().endTrace(traceId, { status: Status.Success });
             return;

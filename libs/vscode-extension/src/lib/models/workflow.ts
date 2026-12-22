@@ -27,6 +27,15 @@ export interface DesignerPanelMetadata {
   schemaArtifacts: FileDetails[];
   mapArtifacts: Record<string, FileDetails[]>;
   extensionBundleVersion?: string;
+  renderedWorkflows?: Array<StandardApp & { name: string }>;
+  renderedWorkflowSource?: RenderedWorkflowSource;
+}
+
+export interface RenderedWorkflowSource {
+  providerTypeName: string;
+  sourceFilePath: string;
+  buildTimeUtc?: string;
+  sourceIsNewerThanBuild: boolean;
 }
 
 export interface CompleteFileSystemConnectionData {

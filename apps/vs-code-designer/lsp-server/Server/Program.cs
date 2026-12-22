@@ -129,6 +129,12 @@ internal static class Program
                          }
                      })
 
+                     .OnRequest("custom/renderWorkflows", async (GetRenderedWorkflowsParams request, CancellationToken ct) =>
+                     {
+                         var handler = new GetRenderedWorkflowsHandler(projectRootService);
+                         return await handler.HandleAsync(request, ct);
+                     })
+
                      // Register custom request handler for workflow metadata using OnRequest pattern
                      .OnRequest("custom/getWorkflowMetadata", async (GetWorkflowMetadataParams request, CancellationToken ct) =>
                      {

@@ -34,6 +34,7 @@ import { Spinner } from '@fluentui/react-components';
 import { useAppStyles } from './appStyles';
 import { useIntlMessages, commonMessages } from '../../intl';
 import { DesignerApp as DesignerAppV2 } from './appV2';
+import { RenderedWorkflowHeader } from './RenderedWorkflowHeader';
 
 const DesignerAppV1 = () => {
   const vscode = useContext(VSCodeContext);
@@ -57,6 +58,7 @@ const DesignerAppV1 = () => {
   const [standardApp, setStandardApp] = useState<StandardApp | undefined>(panelMetaData?.standardApp);
   const [customCode, setCustomCode] = useState<Record<string, string> | undefined>(panelMetaData?.customCodeData);
   const [runInstance, setRunInstance] = useState<LogicAppsV2.RunInstanceDefinition | null>(null);
+  const isRenderedWorkflowView = !!panelMetaData?.renderedWorkflows?.length;
 
   const [theme, setTheme] = useState<Theme>(getTheme(document.body));
   const queryClient = useQueryClient();
@@ -236,6 +238,7 @@ const DesignerAppV1 = () => {
 
   const designerApp = standardApp ? (
     <BJSWorkflowProvider
+      key={panelMetaData?.workflowName}
       workflow={{
         definition: standardApp.definition,
         connectionReferences,
@@ -253,7 +256,8 @@ const DesignerAppV1 = () => {
   );
 
   return (
-    <div style={{ height: '100vh' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      {isRenderedWorkflowView ? <RenderedWorkflowHeader /> : null}
       <DesignerProvider
         locale="en-US"
         options={{
@@ -266,11 +270,14 @@ const DesignerAppV1 = () => {
             displayRuntimeInfo: true,
             enableMultiVariable: isMultiVariableSupportEnabled,
             enableNestedAgentLoops: isNestedAgentLoopsSupportEnabled,
+            skipDynamicDataInitialization: isRenderedWorkflowView,
           },
         }}
       >
-        {designerCommandBar}
-        {isError ? errorApp : isFetching || isLoading ? loadingApp : designerApp}
+        <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
+          {designerCommandBar}
+          {isError ? errorApp : isFetching || isLoading ? loadingApp : designerApp}
+        </div>
       </DesignerProvider>
     </div>
   );

@@ -322,6 +322,9 @@ export const getDesignerServices = (
   const workflowService: IWorkflowService = {
     getCallbackUrl: async (triggerId: string) => {
       if (isLocal) {
+        if (isEmptyString(workflowRuntimeBaseUrl)) {
+          return undefined;
+        }
         try {
           const url = `${workflowRuntimeBaseUrl}/workflows/${workflowName}/triggers/${triggerId}/listCallbackUrl?api-version=${apiVersion}`;
           return (await httpClient.post({ uri: url })) as any;

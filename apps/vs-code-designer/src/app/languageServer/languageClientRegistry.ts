@@ -4,7 +4,7 @@ import type { WorkspaceFolder } from 'vscode';
 import { onStartLanguageClient } from '../../constants';
 import { ext } from '../../extensionVariables';
 import { localize } from '../../localize';
-import { getPathKey } from '../utils/fs';
+import { getPathKey, isSubpath } from '../utils/fs';
 import { getContainingWorkspaceFolder } from '../utils/workspace';
 import { createLogicAppsLanguageClient } from './languageClient';
 import type { LogicAppsLanguageClient } from './languageClient';
@@ -57,6 +57,13 @@ export class LogicAppsLanguageClientRegistry {
     if (failures.length > 0) {
       throw new Error(`Failed to stop ${failures.length} Logic Apps language client(s): ${failures[0].reason}`);
     }
+  }
+
+  public getClientForDocument(documentPath: string): LogicAppsLanguageClient | undefined {
+    const matchingClients = [...this.clients.values()]
+      .filter((client) => isSubpath(client.projectRoot, documentPath))
+      .sort((left, right) => right.projectRoot.length - left.projectRoot.length);
+    return matchingClients[0];
   }
 
   public async dispose(): Promise<void> {
