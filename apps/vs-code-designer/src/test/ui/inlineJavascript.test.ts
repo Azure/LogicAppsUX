@@ -4,8 +4,7 @@
 /**
  * Inline JavaScript E2E Tests
  *
- * ADO Coverage: Test Case #10109800
- *   [Test Case][VS Code Extn] [SQL Storage]Inline JavaScript [VS Code]
+ * Coverage: Inline JavaScript in the VS Code extension
  *
  * Verifies:
  *   1. Create workflow with Request trigger

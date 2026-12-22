@@ -4,7 +4,7 @@
 /**
  * Designer View Extended E2E Tests
  *
- * ADO Coverage: Test Case #10109401 (remaining portions)
+ * Coverage:
  *   - Adding parallel actions
  *   - Run-after settings configuration
  */
