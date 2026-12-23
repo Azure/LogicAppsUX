@@ -71,6 +71,42 @@ test.describe('functoids @p0', () => {
     await expect(dialog.getByRole('heading', { name: /Page 2/ })).toHaveCount(0);
   });
 
+  test('Show Errors sits at the right edge, only while there are errors, and its dialog covers the canvas', async ({ mapper }) => {
+    const map = createMap({
+      pages: [
+        {
+          id: 'page1',
+          name: 'Page 1',
+          links: [createSchemaLink('direct', paths.source.orderId, paths.target.invoiceId)],
+          functoids: [createMapFunctoid('unused', { x: 420, y: 120 })],
+        },
+      ],
+    });
+    await mapper.open({ map, functoids: productionFunctoids });
+    const { ui } = mapper;
+    const showErrors = ui.page.getByRole('button', { name: 'Show Errors', exact: true });
+    const toolbar = ui.page.getByRole('toolbar', { name: 'Map commands' });
+    const buttonBox = (await showErrors.boundingBox())!;
+    const toolbarBox = (await toolbar.boundingBox())!;
+    expect(toolbarBox.x + toolbarBox.width - (buttonBox.x + buttonBox.width)).toBeLessThanOrEqual(16);
+
+    await showErrors.click();
+    const dialog = ui.page.getByRole('dialog', { name: 'Map Errors' });
+    await expect(dialog).toBeVisible();
+    for (const canvasItem of [ui.page.locator('.node-connector').first(), ui.page.locator('.schema-header').first()]) {
+      const isCovered = await canvasItem.evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return !element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(isCovered).toBe(true);
+    }
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+    await ui.page.locator('.functoid-node[data-id="unused"]').click();
+    await ui.page.keyboard.press('Delete');
+    await expect(showErrors).toHaveCount(0);
+  });
+
   for (const category of new Set(productionFunctoids.map((functoid) => functoid.category))) {
     test(`production catalogue renders every ${category} icon and inserts each functoid with its real identity`, async ({ mapper }) => {
       await mapper.open({ functoids: productionFunctoids });

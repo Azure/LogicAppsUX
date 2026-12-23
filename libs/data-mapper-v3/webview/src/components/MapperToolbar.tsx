@@ -34,9 +34,6 @@ interface MapperToolbarViewProps {
 }
 
 const useStyles = makeStyles({
-  provider: {
-    display: 'contents',
-  },
   toolbar: {
     boxSizing: 'border-box',
     display: 'flex',
@@ -72,13 +69,25 @@ const useStyles = makeStyles({
   statusActive: {
     color: 'var(--vscode-textLink-foreground, var(--vscode-foreground))',
   },
+  showErrors: {
+    flexShrink: 0,
+    color: 'var(--vscode-errorForeground, var(--vscode-foreground))',
+  },
   errorList: {
     display: 'grid',
     gap: tokens.spacingVerticalS,
     paddingLeft: tokens.spacingHorizontalL,
     marginBottom: tokens.spacingVerticalM,
   },
-  errorLink: { textAlign: 'left', whiteSpace: 'normal', color: tokens.colorNeutralForeground1 },
+  errorLink: {
+    justifyContent: 'flex-start',
+    minWidth: 0,
+    paddingLeft: 0,
+    textAlign: 'left',
+    whiteSpace: 'normal',
+    color: 'var(--vscode-textLink-foreground, var(--vscode-foreground))',
+    textDecorationLine: 'underline',
+  },
   errorContent: { overflowY: 'auto', minHeight: 0 },
 });
 
@@ -101,7 +110,8 @@ function MapperToolbarView({
   const affectedPages = pageErrors.filter(({ errors }) => errors.length > 0);
 
   return (
-    <FluentProvider className={styles.provider}>
+    // An inline style: Fluent copies provider classes onto its dialog portal, and `display: contents` there drops its z-index.
+    <FluentProvider style={{ display: 'contents' }}>
       <Toolbar className={`mapper-toolbar ${styles.toolbar} ${typographyStyles.base}`} aria-label="Map commands">
         <ToolbarGroup className={styles.group}>
           <ToolbarButton
@@ -112,9 +122,6 @@ function MapperToolbarView({
             onClick={onValidateAndCompile}
           >
             Validate and Compile
-          </ToolbarButton>
-          <ToolbarButton className={styles.command} icon={<ErrorCircle20Regular />} disabled={disabled} onClick={() => setErrorsOpen(true)}>
-            Show Errors
           </ToolbarButton>
           <ToolbarButton id="btn-test-map" className={styles.command} icon={<Beaker20Regular />} disabled={disabled} onClick={onTest}>
             Test Map
@@ -141,6 +148,16 @@ function MapperToolbarView({
         <span className={`${styles.status} ${status ? styles.statusActive : ''}`} id="toolbar-status" role="status">
           {status}
         </span>
+        {affectedPages.length > 0 && (
+          <ToolbarButton
+            className={styles.showErrors}
+            icon={<ErrorCircle20Regular />}
+            disabled={disabled}
+            onClick={() => setErrorsOpen(true)}
+          >
+            Show Errors
+          </ToolbarButton>
+        )}
       </Toolbar>
       <PublishDialog
         open={publishOpen}
@@ -184,7 +201,9 @@ function MapperToolbarView({
               )}
             </DialogContent>
             <DialogActions>
-              <Button onClick={() => setErrorsOpen(false)}>Close</Button>
+              <Button appearance="primary" onClick={() => setErrorsOpen(false)}>
+                Close
+              </Button>
             </DialogActions>
           </DialogBody>
         </MapperDialogSurface>
