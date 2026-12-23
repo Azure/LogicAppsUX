@@ -96,8 +96,9 @@ describe('publish destination defaults', () => {
     view.rerender(React.createElement(PublishDialog, { ...props, open: false }));
     await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).toBeNull());
     view.rerender(React.createElement(PublishDialog, props));
-    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Local Workspace' }).checked).toBe(true));
-    expect((await screen.findByRole<HTMLInputElement>('combobox', { name: 'Logic Apps project' })).value).toBe('Orders');
+    // Fluent can leave a reopened dialog aria-hidden until the previous focus scope is disposed.
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Local Workspace', hidden: true }).checked).toBe(true));
+    expect((await screen.findByRole<HTMLInputElement>('combobox', { name: 'Logic Apps project', hidden: true })).value).toBe('Orders');
   });
 });
 

@@ -3,6 +3,7 @@ import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SchemaLoadError } from '../../../src/protocol/mapEditorProtocol';
 import { VsCodeFluentProvider as FluentProvider } from '../fluentTheme';
+import { schemaPickerPositioning, useSchemaPickerStyles } from './schemaPickerStyles';
 
 export type SchemaSide = 'source' | 'target';
 
@@ -13,7 +14,7 @@ export interface EmptySchemaCallbacks {
 const addNewSchemaValue = '__add_new_schema__';
 
 const useStyles = makeStyles({
-  root: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', padding: '20px' },
+  root: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', padding: '20px 10px' },
   content: { width: '100%', minWidth: 0, textAlign: 'center' },
   icon: { fontSize: '40px', lineHeight: '1', marginBottom: tokens.spacingVerticalXXL },
   error: {
@@ -24,10 +25,6 @@ const useStyles = makeStyles({
     textAlign: 'left',
   },
   errorLink: { display: 'block', marginTop: '6px', fontSize: '12px' },
-  picker: { width: 'min(180px, 90%)', minWidth: 0, maxWidth: '90%' },
-  pickerButton: { minWidth: 0 },
-  pickerText: { display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  option: { fontSize: tokens.fontSizeBase200 },
 });
 
 function EmptySchemaPlaceholderView({
@@ -45,6 +42,7 @@ function EmptySchemaPlaceholderView({
   tutorialMode: boolean;
 } & EmptySchemaCallbacks): React.ReactElement {
   const styles = useStyles();
+  const pickerStyles = useSchemaPickerStyles();
   const [selectedSchema, setSelectedSchema] = React.useState<string>();
   const pickerPlaceholder = `Choose ${side} schema`;
   if (loading) {
@@ -72,13 +70,14 @@ function EmptySchemaPlaceholderView({
             </div>
           )}
           <Dropdown
-            listbox={{ className: `mapper-tutorial-${side}-schemas` }}
+            listbox={{ className: `${pickerStyles.listbox} mapper-tutorial-${side}-schemas` }}
+            positioning={schemaPickerPositioning[side]}
             aria-label={`Choose ${side} schema`}
-            className={styles.picker}
+            className={pickerStyles.picker}
             button={{
-              className: styles.pickerButton,
+              className: pickerStyles.button,
               title: selectedSchema,
-              children: <span className={styles.pickerText}>{selectedSchema ?? pickerPlaceholder}</span>,
+              children: <span className={pickerStyles.text}>{selectedSchema ?? pickerPlaceholder}</span>,
             }}
             placeholder={pickerPlaceholder}
             onOptionSelect={(_event, data) => {
@@ -88,12 +87,12 @@ function EmptySchemaPlaceholderView({
             }}
           >
             {availableSchemas.map((schemaName) => (
-              <Option key={schemaName} value={schemaName} className={styles.option}>
+              <Option key={schemaName} value={schemaName} className={pickerStyles.option}>
                 {schemaName}
               </Option>
             ))}
             {!tutorialMode && (
-              <Option value={addNewSchemaValue} className={styles.option}>
+              <Option value={addNewSchemaValue} className={pickerStyles.option}>
                 Add new schema...
               </Option>
             )}

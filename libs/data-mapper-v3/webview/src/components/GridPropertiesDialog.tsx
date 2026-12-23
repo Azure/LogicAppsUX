@@ -5,7 +5,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Field,
   Input,
@@ -21,7 +20,7 @@ import { ArrowDownRegular, ArrowUpRegular } from '@fluentui/react-icons';
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { type MapDocument, type MapOptions, ScriptType, type ScriptTypePreference } from '../../../src/model/mapModel';
-import { VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
+import { MapperDialogSurface, VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
 
 type GridOptions = MapOptions;
 
@@ -172,7 +171,7 @@ function GridPropertiesDialogView({ model, onSave, onCancel }: { model: MapDocum
           }
         }}
       >
-        <DialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
+        <MapperDialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
           <DialogBody className={styles.body}>
             <DialogTitle>Grid Properties</DialogTitle>
             <DialogContent className={styles.content}>
@@ -422,7 +421,7 @@ function GridPropertiesDialogView({ model, onSave, onCancel }: { model: MapDocum
               </Button>
             </DialogActions>
           </DialogBody>
-        </DialogSurface>
+        </MapperDialogSurface>
       </Dialog>
     </FluentProvider>
   );

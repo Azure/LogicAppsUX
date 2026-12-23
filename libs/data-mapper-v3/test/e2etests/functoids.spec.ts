@@ -17,6 +17,119 @@ const productionFunctoids = FunctoidRegistry.getInstance()
   }));
 
 test.describe('functoids @p0', () => {
+  test('page badges and Show Errors track functoid errors across pages', async ({ mapper }) => {
+    const map = createMap({
+      pages: [
+        {
+          id: 'page1',
+          name: 'Page 1',
+          links: [],
+          functoids: [createMapFunctoid('missing', { functoidId: 99999, name: 'Missing functoid' })],
+        },
+        {
+          id: 'page2',
+          name: 'Page 2',
+          links: [],
+          functoids: [
+            createMapFunctoid('helper', {
+              functoidId: 260,
+              name: 'Scripting',
+              scriptType: 'inlineCSharp',
+              scriptContent: 'public string Helper() { return "value"; }',
+            }),
+            createMapFunctoid('far', { x: 2400, y: 1800 }),
+          ],
+        },
+      ],
+    });
+    await mapper.open({ map, functoids: productionFunctoids });
+    const { ui, host } = mapper;
+    const pageBar = ui.page.getByRole('navigation', { name: 'Map pages' });
+    const showErrors = ui.page.getByRole('button', { name: 'Show Errors', exact: true });
+    await expect(pageBar.getByRole('button', { name: 'Page 1, 2 errors', exact: true })).toHaveAttribute('aria-current', 'page');
+    const pageTwo = pageBar.getByRole('button', { name: 'Page 2, 1 error', exact: true });
+    await expect(pageTwo).toBeVisible();
+    await expect(pageTwo).toHaveText('Page 2');
+    await expect(pageTwo.locator('svg')).toBeVisible();
+    await showErrors.click();
+    const dialog = ui.page.getByRole('dialog', { name: 'Map Errors' });
+    await expect(dialog.getByRole('heading', { name: 'Page 1 (2 errors)' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Page 2 (1 error)' })).toBeVisible();
+    await expect(dialog.getByText('Missing functoid: Functoid not found (FID 99999)')).toBeVisible();
+    const disconnected = dialog.getByRole('button', { name: 'String Concatenate: not connected — no input or output links' });
+    await expect(disconnected.locator('..')).toContainText('Connect the required inputs');
+    await disconnected.click();
+    await expect(dialog).toBeHidden();
+    await expect(pageTwo).toHaveAttribute('aria-current', 'page');
+    const node = ui.page.locator('.functoid-node[data-id="far"]');
+    await expect(node.locator('.functoid-body')).toBeInViewport();
+    await expect(node.locator('.functoid-body')).toHaveAttribute('stroke', 'var(--vscode-focusBorder)');
+    const update = host.waitForNext('update');
+    await ui.page.keyboard.press('Delete');
+    expect((await update).data.pages[1].functoids.map(({ id }) => id)).toEqual(['helper']);
+    await expect(pageBar.getByRole('button', { name: 'Page 2', exact: true })).toBeVisible();
+    await showErrors.click();
+    await expect(dialog.getByRole('heading', { name: 'Page 1 (2 errors)' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: /Page 2/ })).toHaveCount(0);
+  });
+
+  test('Show Errors sits at the right edge, only while there are errors, and its dialog covers the canvas', async ({ mapper }) => {
+    const map = createMap({
+      pages: [
+        {
+          id: 'page1',
+          name: 'Page 1',
+          links: [createSchemaLink('direct', paths.source.orderId, paths.target.invoiceId)],
+          functoids: [createMapFunctoid('unused', { x: 420, y: 120 })],
+        },
+      ],
+    });
+    await mapper.open({ map, functoids: productionFunctoids });
+    const { ui } = mapper;
+    const showErrors = ui.page.getByRole('button', { name: 'Show Errors', exact: true });
+    const toolbar = ui.page.getByRole('toolbar', { name: 'Map commands' });
+    const buttonBox = (await showErrors.boundingBox())!;
+    const toolbarBox = (await toolbar.boundingBox())!;
+    expect(toolbarBox.x + toolbarBox.width - (buttonBox.x + buttonBox.width)).toBeLessThanOrEqual(16);
+
+    // Quiet Light's errorForeground is too pale for text, so the command must not depend on it.
+    const contrast = await showErrors.evaluate(async (button) => {
+      document.body.classList.replace('vscode-dark', 'vscode-light');
+      document.documentElement.style.setProperty('--vscode-errorForeground', '#f1897f');
+      document.documentElement.style.setProperty('--vscode-panel-background', '#f5f5f5');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const luminance = (color: string) =>
+        color
+          .match(/\d+/g)!
+          .slice(0, 3)
+          .reduce((sum, channel, index) => {
+            const value = Number(channel) / 255;
+            const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            return sum + linear * [0.2126, 0.7152, 0.0722][index];
+          }, 0);
+      const text = luminance(getComputedStyle(button).color);
+      const surface = luminance(getComputedStyle(button.closest('[role="toolbar"]')!).backgroundColor);
+      return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+
+    await showErrors.click();
+    const dialog = ui.page.getByRole('dialog', { name: 'Map Errors' });
+    await expect(dialog).toBeVisible();
+    for (const canvasItem of [ui.page.locator('.node-connector').first(), ui.page.locator('.schema-header').first()]) {
+      const isCovered = await canvasItem.evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return !element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(isCovered).toBe(true);
+    }
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+    await ui.page.locator('.functoid-node[data-id="unused"]').click();
+    await ui.page.keyboard.press('Delete');
+    await expect(showErrors).toHaveCount(0);
+  });
+
   for (const category of new Set(productionFunctoids.map((functoid) => functoid.category))) {
     test(`production catalogue renders every ${category} icon and inserts each functoid with its real identity`, async ({ mapper }) => {
       await mapper.open({ functoids: productionFunctoids });
