@@ -148,7 +148,7 @@ test.describe('existing BTM files and schema references @p0', () => {
     await mapper.open(payload);
     const { ui, host } = mapper;
 
-    await expect(ui.pageTabNames).toHaveText(['Looping and Iteration', 'Existence Looping', 'Table Looping and Extractor']);
+    await expect(ui.pageTabs).toHaveText(['Looping and Iteration', 'Existence Looping', 'Table Looping and Extractor']);
     await expect(ui.treeNode('source', '/Root/Items').getByTitle('Repeating', { exact: true })).toBeVisible();
     await expect(ui.links).toHaveCount(5);
     await expect(ui.functoidNodes).toHaveCount(2);

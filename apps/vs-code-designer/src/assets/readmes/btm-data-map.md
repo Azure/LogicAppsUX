@@ -300,7 +300,7 @@ Pages organize portions of a single map; they do not create independent transfor
 
 Review the active page before using Select All, Delete, or Fit. To find a mapping that seems absent, inspect the other page tabs as well as display filters.
 
-A badge on a page tab counts the functoid errors on that page. While any page has errors, **Show Errors** appears at the right end of the main toolbar. Select it to see the errors grouped by page with suggested fixes, then select an error to open its page and functoid. Compiler diagnostics are still reported by **Validate and Compile**.
+An error icon on a page tab marks a page with functoid errors. While any page has errors, **Show Errors** appears at the right end of the main toolbar. Select it to see the errors grouped by page with suggested fixes, then select an error to open its page and functoid. Compiler diagnostics are still reported by **Validate and Compile**.
 
 ## Grid Properties
 

@@ -1,4 +1,5 @@
-import { Badge, makeStyles } from '@fluentui/react-components';
+import { makeStyles, tokens } from '@fluentui/react-components';
+import { ErrorCircle16Filled } from '@fluentui/react-icons';
 // biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React, { useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,7 +39,7 @@ const useStyles = makeStyles({
     fontWeight: 600,
   },
   group: { display: 'inline-flex', alignItems: 'center', borderLeft: '1px solid var(--vscode-panel-border, transparent)' },
-  errorBadge: { marginLeft: '6px' },
+  errorIcon: { marginLeft: '6px', verticalAlign: 'text-bottom', color: tokens.colorStatusDangerForeground1 },
   deleteBtn: {
     width: '20px',
     height: '22px',
@@ -166,12 +167,8 @@ function PageBarView({ pages, activePage, onSelect, onRename, onAdd, onDelete }:
                   onClick={() => handleSelect(index)}
                   onDoubleClick={() => beginRename(index)}
                 >
-                  <span className="page-tab-name">{page.name}</span>
-                  {page.errorCount > 0 && (
-                    <Badge className={styles.errorBadge} color="danger" appearance="filled" size="small" aria-hidden="true">
-                      {page.errorCount}
-                    </Badge>
-                  )}
+                  {page.name}
+                  {page.errorCount > 0 && <ErrorCircle16Filled className={styles.errorIcon} aria-hidden="true" />}
                 </button>
                 <button
                   type="button"

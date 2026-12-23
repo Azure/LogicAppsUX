@@ -71,7 +71,7 @@ const useStyles = makeStyles({
   },
   showErrors: {
     flexShrink: 0,
-    color: 'var(--vscode-errorForeground, var(--vscode-foreground))',
+    color: tokens.colorStatusDangerForeground1,
   },
   errorList: {
     display: 'grid',

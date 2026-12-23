@@ -49,6 +49,8 @@ test.describe('functoids @p0', () => {
     await expect(pageBar.getByRole('button', { name: 'Page 1, 2 errors', exact: true })).toHaveAttribute('aria-current', 'page');
     const pageTwo = pageBar.getByRole('button', { name: 'Page 2, 1 error', exact: true });
     await expect(pageTwo).toBeVisible();
+    await expect(pageTwo).toHaveText('Page 2');
+    await expect(pageTwo.locator('svg')).toBeVisible();
     await showErrors.click();
     const dialog = ui.page.getByRole('dialog', { name: 'Map Errors' });
     await expect(dialog.getByRole('heading', { name: 'Page 1 (2 errors)' })).toBeVisible();
@@ -89,6 +91,27 @@ test.describe('functoids @p0', () => {
     const buttonBox = (await showErrors.boundingBox())!;
     const toolbarBox = (await toolbar.boundingBox())!;
     expect(toolbarBox.x + toolbarBox.width - (buttonBox.x + buttonBox.width)).toBeLessThanOrEqual(16);
+
+    // Quiet Light's errorForeground is too pale for text, so the command must not depend on it.
+    const contrast = await showErrors.evaluate(async (button) => {
+      document.body.classList.replace('vscode-dark', 'vscode-light');
+      document.documentElement.style.setProperty('--vscode-errorForeground', '#f1897f');
+      document.documentElement.style.setProperty('--vscode-panel-background', '#f5f5f5');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const luminance = (color: string) =>
+        color
+          .match(/\d+/g)!
+          .slice(0, 3)
+          .reduce((sum, channel, index) => {
+            const value = Number(channel) / 255;
+            const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            return sum + linear * [0.2126, 0.7152, 0.0722][index];
+          }, 0);
+      const text = luminance(getComputedStyle(button).color);
+      const surface = luminance(getComputedStyle(button.closest('[role="toolbar"]')!).backgroundColor);
+      return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
 
     await showErrors.click();
     const dialog = ui.page.getByRole('dialog', { name: 'Map Errors' });

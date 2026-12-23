@@ -16,7 +16,6 @@ export class MapperPage {
   readonly links = this.page.locator('.mapping-links-overlay [data-link-id]');
   readonly functoidNodes = this.page.locator('.functoid-node');
   readonly pageTabs = this.page.locator('.page-tab');
-  readonly pageTabNames = this.page.locator('.page-tab-name');
   readonly addPageButton = this.page.locator('#btn-add-page');
   readonly bottomPanel = this.page.locator('biztalk-mapper-bottom-panel .bottom-panel');
   readonly instanceEditor = this.page.locator('biztalk-mapper-bottom-panel textarea');
