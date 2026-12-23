@@ -947,10 +947,20 @@ const isErrorResponsePropertySupportedInSecureDataSetting = (isTrigger: boolean,
   const supportedActionTypes = [
     Constants.SERIALIZED_TYPE.HTTP,
     Constants.SERIALIZED_TYPE.HTTP_WEBHOOK,
+    Constants.SERIALIZED_TYPE.API_CONNECTION,
     Constants.SERIALIZED_TYPE.API_CONNECTION_WEBHOOK,
+    Constants.SERIALIZED_TYPE.OPEN_API_CONNECTION,
     Constants.SERIALIZED_TYPE.OPEN_API_CONNECTION_WEBHOOK,
   ];
-  return !isTrigger && supportedActionTypes.some((type) => equals(nodeType, type));
+  const supportedTriggerTypes = [
+    Constants.SERIALIZED_TYPE.HTTP,
+    Constants.SERIALIZED_TYPE.HTTP_WEBHOOK,
+    Constants.SERIALIZED_TYPE.API_CONNECTION,
+    Constants.SERIALIZED_TYPE.API_CONNECTION_WEBHOOK,
+    Constants.SERIALIZED_TYPE.OPEN_API_CONNECTION,
+    Constants.SERIALIZED_TYPE.OPEN_API_CONNECTION_WEBHOOK,
+  ];
+  return (isTrigger ? supportedTriggerTypes : supportedActionTypes).some((type) => equals(nodeType, type));
 };
 
 const isConditionExpressionSupported = (isTrigger: boolean, operation?: LogicAppsV2.OperationDefinition): boolean => {
