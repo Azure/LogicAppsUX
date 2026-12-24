@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import type { IHttpClient } from '../../httpClient';
+import { StandardSearchService } from '../../standard/search';
 
 // Create a concrete implementation for testing
 class TestSearchService {
@@ -199,5 +200,43 @@ describe('BaseSearchService', () => {
 
       expect(result).toHaveLength(0);
     });
+  });
+});
+
+describe('StandardSearchService.getAzureConnectorsByPage', () => {
+  test('preserves top-level connector metadata when general information omits it', async () => {
+    const get = vi.fn().mockResolvedValue({
+      value: [
+        {
+          id: '/managedApis/partially-described',
+          properties: {
+            displayName: 'Project Tracker',
+            iconUri: 'https://example.test/project-tracker.svg',
+            generalInformation: { description: 'Project tracking connector' },
+          },
+        },
+        {
+          id: '/managedApis/fully-described',
+          properties: {
+            displayName: 'Old name',
+            iconUri: 'https://example.test/old.svg',
+            generalInformation: { displayName: 'Preferred name', iconUrl: 'https://example.test/preferred.svg' },
+          },
+        },
+      ],
+    });
+    const service = new StandardSearchService({
+      apiVersion: '2022-09-01',
+      baseUrl: 'https://example.test',
+      apiHubServiceDetails: { apiVersion: '2022-09-01', subscriptionId: 'test-subscription', location: 'westus' },
+      httpClient: { get, post: vi.fn(), put: vi.fn(), delete: vi.fn(), patch: vi.fn(), dispose: vi.fn() },
+    });
+
+    const connectors = await service.getAzureConnectorsByPage(0);
+
+    expect(connectors.map(({ properties }) => [properties.displayName, properties.iconUri])).toEqual([
+      ['Project Tracker', 'https://example.test/project-tracker.svg'],
+      ['Preferred name', 'https://example.test/preferred.svg'],
+    ]);
   });
 });
