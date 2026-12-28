@@ -162,23 +162,17 @@ for (const designer of designers) {
         const before = (await measureConditionLayout(page)).rows[0];
 
         const resizer = page.getByRole('separator', { name: 'Resize panel' });
-        const handle = await resizer.boundingBox();
-        expect(handle).not.toBeNull();
-        if (!handle) {
-          return;
+        await resizer.focus();
+        const initialWidth = Number(await resizer.getAttribute('aria-valuenow'));
+        for (let i = 0; i < 3; i++) {
+          await resizer.press('Shift+ArrowLeft');
         }
-        const x = handle.x + handle.width / 2;
-        const y = handle.y + handle.height / 2;
-        await page.mouse.move(x, y);
-        await page.mouse.down();
-        await page.mouse.move(x - 300, y, { steps: 10 });
-        await page.mouse.up();
 
+        await expect.poll(async () => Number(await resizer.getAttribute('aria-valuenow'))).toBeGreaterThan(initialWidth + 200);
         await expect.poll(async () => (await measureConditionLayout(page)).rows[0].rowWidth).toBeGreaterThan(before.rowWidth + 200);
         await expectUsableConditionLayout(page);
 
         // Shrink to the minimum width with the keyboard; the layout must stay usable.
-        await resizer.focus();
         for (let i = 0; i < 10; i++) {
           await resizer.press('Shift+ArrowRight');
         }

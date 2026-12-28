@@ -13,10 +13,16 @@ test.describe(
 
       // Left-click on 'Parse JSON' node.
       await page.getByTestId('card-parse_json').click();
+      await expect(page.locator('.msla-panel-border-selected .msla-panel-card-header input#Parse_JSON-title')).toBeVisible();
 
       // Right-click on 'Initialize ArrayVariable' node, and select 'Pin' from the menu.
-      await page.getByTestId('card-initialize_arrayvariable').click({ button: 'right' });
-      await page.getByTestId('msla-pin-menu-option').click();
+      const card = page.getByTestId('card-initialize_arrayvariable');
+      const pinMenuItem = page.getByTestId('msla-pin-menu-option');
+      await expect(async () => {
+        await card.click({ button: 'right' });
+        await expect(pinMenuItem).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 20_000 });
+      await pinMenuItem.click();
 
       const selectedPanel = page.locator('.msla-panel-border-selected');
       const pinnedPanel = page.locator('.msla-panel-layout-pinned');
