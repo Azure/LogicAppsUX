@@ -95,10 +95,12 @@ function testCurrentWizardStepFieldContracts(exported: Record<string, any>): voi
   ]);
 }
 
-function workspaceCreationCase(appType: string): Record<string, string> {
+function workspaceCreationCase(appType: string): Record<string, string | undefined> {
   return {
     label: `standard-${appType}`,
     appType,
+    baseWorkflowType: appType === 'codeful' ? 'codeful' : 'codeless',
+    additionalProject: appType === 'customCode' || appType === 'rulesEngine' ? appType : undefined,
     wsName: 'WeatherWorkspace',
     appName: 'WeatherApp',
     wfName: 'WeatherWorkflow',
