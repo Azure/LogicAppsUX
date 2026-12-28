@@ -3342,10 +3342,10 @@ describe('Designer Actions Tests', function () {
       // dotnet build performs an implicit NuGet restore.
       if (entry.ccFolderName) {
         const fnDir = path.join(entry.wsDir, entry.ccFolderName);
-        console.log(`[test2] Running "dotnet build" in ${fnDir}...`);
+        console.log(`[test2] Running "dotnet build -p:UseSharedCompilation=false" in ${fnDir}...`);
         try {
-          const { execSync } = require('child_process');
-          const buildOutput = execSync('dotnet build', {
+          const { execFileSync } = require('child_process');
+          const buildOutput = execFileSync('dotnet', ['build', '-p:UseSharedCompilation=false'], {
             cwd: fnDir,
             encoding: 'utf8',
             timeout: 120_000,

@@ -981,6 +981,51 @@ test('actual observer with admitted current host never verifies historical/forei
   }
 });
 
+test('actual observer treats transient runtime startup failures as samples and ends one gate after success', async () => {
+  const f = fixture();
+  const endpoint = await server200();
+  let runtimeReady = false;
+  const stop = scopedNativeReply(f.launch.directory, (_ids, ports) =>
+    runtimeReady
+      ? {
+          listeners: ports.map((port) => ({
+            port,
+            pid: 802,
+            matchedRoot: 801,
+            ancestry: [nativeRecord(802), nativeRecord(801)],
+          })),
+        }
+      : {}
+  );
+  try {
+    fs.writeFileSync(f.log, productLog(f.workspace, endpoint.port, 801));
+    const harness = observerHarness(f, async () => {});
+    const observer = await harness.install();
+    const poll = [...harness.intervals.values()][0];
+    await poll();
+    runtimeReady = true;
+    await poll();
+    const records = fs.readFileSync(observer.receipt, 'utf8').trim().split('\n').map(JSON.parse);
+    const startupOperations = records.filter((record) => record.operation === 'subsequent-runtime-startup');
+    assert.deepEqual(
+      startupOperations.map((record) => record.status),
+      ['start', 'sample', 'end']
+    );
+    assert.equal(startupOperations[0].operationId, startupOperations[1].parentOperation);
+    assert.equal(startupOperations[0].operationId, startupOperations[2].operationId);
+    assert.equal(
+      startupOperations.some((record) => record.status === 'failure'),
+      false
+    );
+    assert.ok(records.some((record) => record.kind === 'startup' && record.domain === 'design-time' && record.verified));
+    observer.dispose();
+  } finally {
+    stop();
+    await endpoint.close();
+    f.cleanup();
+  }
+});
+
 test('missing real product logger never becomes empty-resource proof, even after actual deactivation', async () => {
   const f = fixture();
   const stop = scopedNativeReply(f.launch.directory, () => ({}));

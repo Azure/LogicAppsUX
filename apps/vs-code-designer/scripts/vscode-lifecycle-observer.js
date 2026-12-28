@@ -10,6 +10,7 @@ const { createDiagnosticProducer, diagnosticBinding } = require('./e2e-cli-diagn
 
 const extensionId = 'ms-azuretools.vscode-azurelogicapps';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const runtimeStartupTimeoutMs = 120_000;
 
 // Supplemental MSN correlation only. Read the two existing complete population
 // receipts; never scan again, admit candidates into ownedProcesses, or terminate.
@@ -441,6 +442,11 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   let stopped = false;
   let logScope;
   let lastStartupError;
+  let startupAttempts = 0;
+  let startupComplete = false;
+  let startupExhausted = false;
+  let startupDeadline;
+  let startupSpan;
   let supplementalShutdownObservation;
   const workspaces = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
   const debugSubscriptions = [];
@@ -464,7 +470,15 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
     });
   }
   const startupPoll = setInterval(async () => {
-    if (polling || stopped) return;
+    if (polling || stopped || startupComplete || startupExhausted) return;
+    if (startupSpan && Date.now() >= startupDeadline) {
+      startupExhausted = true;
+      startupSpan.fail(new Error('Current owned runtime startup deadline exhausted'), {
+        attempts: startupAttempts,
+        timeout: runtimeStartupTimeoutMs,
+      });
+      return;
+    }
     polling = true;
     let resources;
     try {
@@ -482,9 +496,16 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       }
       for (const launch of resources.launches.filter((candidate) => !observedPorts.has(candidate.port))) {
         if (producerBinding.requiredWorkspace) assert.equal(normalize(launch.project), normalize(producerBinding.requiredWorkspace));
-        const runtime = await trace.run('subsequent-runtime-startup', () => observeCurrentRuntime(directory, resources, launch));
+        if (producerBinding.requiredWorkspace && !startupSpan) {
+          startupDeadline = Date.now() + runtimeStartupTimeoutMs;
+          startupSpan = trace.start('subsequent-runtime-startup', { timeout: runtimeStartupTimeoutMs });
+        }
+        startupAttempts++;
+        const runtime = await observeCurrentRuntime(directory, resources, launch);
         if (!stopped) {
           observedPorts.add(launch.port);
+          startupComplete = true;
+          startupSpan?.end({ attempts: startupAttempts });
           append({
             kind: 'startup',
             source: 'logicapps-subsequent-startup',
@@ -503,12 +524,24 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
             parentIdentity,
             vscodeVersion: vscode.version,
           });
+          break;
         }
       }
     } catch (error) {
+      if (startupSpan) {
+        trace.emit('subsequent-runtime-startup', 'sample', {
+          parentOperation: startupSpan.id,
+          state: { attempt: startupAttempts, timeout: runtimeStartupTimeoutMs },
+          error,
+        });
+      }
       if (!stopped && lastStartupError !== error.message) {
         lastStartupError = error.message;
         append({ kind: 'startup-error', observedAt: Date.now(), reason: error.message });
+      }
+      if (!stopped && startupSpan && Date.now() >= startupDeadline) {
+        startupExhausted = true;
+        startupSpan.fail(error, { attempts: startupAttempts, timeout: runtimeStartupTimeoutMs });
       }
     } finally {
       polling = false;
