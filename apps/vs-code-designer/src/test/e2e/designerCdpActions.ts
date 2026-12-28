@@ -637,13 +637,19 @@ export const designerHitTestablePointDom = `
 `;
 
 export const semanticSettingsTabsDom = `
+  const semanticTabTitle = (tab) => {
+    const copy = tab.cloneNode(true);
+    copy.querySelectorAll('[role="img"], [data-testid^="panel-tab-"]').forEach((indicator) => indicator.remove());
+    return normalize(copy.textContent);
+  };
   const semanticSettingsTabs = (root) => {
-    const owners = Array.from(root.querySelectorAll('*'))
+    const owners = Array.from(root.querySelectorAll('[role="tab"]'))
       .filter((element) =>
+        normalize(element.getAttribute('value')).toUpperCase() === 'SETTINGS' ||
         normalize(element.textContent) === 'Settings' ||
-        normalize(element.getAttribute('aria-label')) === 'Settings'
+        normalize(element.getAttribute('aria-label')) === 'Settings' ||
+        semanticTabTitle(element) === 'Settings'
       )
-      .map((element) => element.matches('button, [role="tab"]') ? element : element.closest('button, [role="tab"]'))
       .filter((element) => element instanceof HTMLElement && root.contains(element));
     return owners.filter((element, index) => owners.indexOf(element) === index);
   };

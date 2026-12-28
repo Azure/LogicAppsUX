@@ -345,6 +345,7 @@ async function httpSettingsPanelDomFixture(options: {
   switchReplacementRace?: 'label-after-move' | 'label-after-press' | 'indicator-after-move' | 'indicator-after-press';
   switchPressResponse?: 'reject-once' | 'timeout-once';
   switchTransitionDelayMs?: number;
+  settingsErrorAfterInput?: boolean;
 }) {
   const { JSDOM } = require('jsdom');
   const dom = new JSDOM(
@@ -746,7 +747,7 @@ async function httpSettingsPanelDomFixture(options: {
             ${
               options.includeSettings === false
                 ? ''
-                : '<button id="http-settings" role="tab" aria-selected="false"><span> Settings </span></button>'
+                : '<button id="http-settings" role="tab" value="SETTINGS" aria-selected="false"><span> Settings </span></button>'
             }
             <div class="fui-Field">${semanticLabel('Method', options.methodLabelMode ?? 'visible')}<div id="method-host"></div></div>
             ${options.methodCovered ? '<div id="method-cover">Blocking Method overlay</div>' : ''}
@@ -1204,6 +1205,12 @@ async function httpSettingsPanelDomFixture(options: {
         const active = window.document.activeElement;
         if (active instanceof window.HTMLInputElement) {
           active.value = String(params.text);
+          if (active.id === 'request-timeout' && options.settingsErrorAfterInput) {
+            const settings = window.document.getElementById('http-settings');
+            assert.ok(settings instanceof window.HTMLElement);
+            settings.innerHTML =
+              'Settings<span role="img" aria-label="Has validation errors" data-testid="panel-tab-errors-badge-SETTINGS">!</span>';
+          }
         }
       }
       return {};
@@ -1819,6 +1826,23 @@ export async function runHttpTimeoutComposeDomControls(control: Control): Promis
       assert.strictEqual(asyncPattern.checked, false);
       assert.strictEqual(fixture.switchTransitionObserved(), true, 'Driver must observe the native checked-state transition');
       fixture.assertNativeClickSequences();
+    } finally {
+      fixture.dispose();
+    }
+  });
+  await control('invalid timeout remains observable after Settings gains its validation badge', async () => {
+    const fixture = await httpSettingsPanelDomFixture({
+      panelOpen: true,
+      networkingExpanded: true,
+      requestOptionsTimeoutValue: 'PT24H',
+      settingsErrorAfterInput: true,
+    });
+    try {
+      await fixture.driver().configureHttpRequestSettings('InvalidString');
+      const timeoutInput = fixture.window.document.getElementById('request-timeout');
+      assert.ok(timeoutInput instanceof fixture.window.HTMLInputElement);
+      assert.strictEqual(timeoutInput.value, 'InvalidString');
+      assert.ok(fixture.window.document.querySelector('[data-testid="panel-tab-errors-badge-SETTINGS"]'));
     } finally {
       fixture.dispose();
     }

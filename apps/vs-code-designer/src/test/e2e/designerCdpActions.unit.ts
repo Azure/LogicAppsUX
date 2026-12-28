@@ -1381,7 +1381,10 @@ function testCurrentSettingsDomMapping(): void {
     `<html><body>
       <section class="msla-panel-layout msla-panel-border-selected" id="layout">
         <div id="msla-node-details-panel-Compose_1">
-          <button id="settings" role="tab" aria-selected="false"><span>Settings</span></button>
+          <button id="settings" role="tab" value="SETTINGS" aria-selected="false">
+            Settings
+            <span role="img" aria-label="Has validation errors" data-testid="panel-tab-errors-badge-SETTINGS">!</span>
+          </button>
           <div class="msla-panel-content-container"><div class="msla-setting-section">Run after</div></div>
         </div>
       </section>
@@ -1416,8 +1419,9 @@ function testCurrentSettingsDomMapping(): void {
       ${getStringConstant('designerHitTestablePointDom')}
       const layout = document.getElementById('layout');
       const tab = document.getElementById('settings');
-      return { active: settingsTabActive(layout), point: hitTestablePoint(tab) };
+      return { active: settingsTabActive(layout), tabCount: semanticSettingsTabs(layout).length, point: hitTestablePoint(tab) };
     })()`);
+    assert.strictEqual(state.tabCount, 1, 'Settings remains uniquely identifiable when its validation badge changes the tab text');
     assert.strictEqual(state.active, true, 'Rendered Settings sections are the current active tab surface even when Fluent hides its tab');
     assert.strictEqual(state.point?.x, 130, 'A visible side point must be used when the tab center is covered');
     assert.strictEqual(state.point?.y, 120, 'A visible side point must be used when the tab center is covered');
