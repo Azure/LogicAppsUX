@@ -1,9 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import type { Settings } from '../../../actions/bjsworkflow/settings';
 import { SettingSectionName } from '../../../state/setting/settingInterface';
+import { buildSettingSectionRevertPatch } from '../../../../ui/settings';
 import { areRunAfterMapsEqual, getChangedSettingSections, hasNodeSettingsChanges } from '../settingsDiff';
 
 describe('settingsDiff', () => {
+  it.each([
+    ['operation', 'Removed', "@outputs('Removed')"],
+    ['variable', 'removed', "@{variables('Removed')}"],
+    ['parameter', 'removed', "@concat('prefix', parameters('Removed'))"],
+  ] as const)('does not restore a setting with a missing %s', (kind, name, reference) => {
+    const baseline = { trackedProperties: { isSupported: true, value: { marker: reference } } };
+    const draft = { trackedProperties: { isSupported: true, value: { marker: 'draft' } } };
+    const isMissing = (referenceKind: string, referenceName: string) => referenceKind === kind && referenceName === name;
+
+    expect(buildSettingSectionRevertPatch(SettingSectionName.TRACKING, baseline, draft, isMissing)).toBeUndefined();
+    expect(buildSettingSectionRevertPatch(SettingSectionName.TRACKING, baseline, draft, () => false)).toEqual(baseline);
+  });
+
+  it('does not re-enable Split On with a missing dependency, even if the disabled value was retained', () => {
+    const value = "@parameters('removed')";
+    const baseline = { splitOn: { isSupported: true, value: { enabled: true, value } } };
+    const draft = { splitOn: { isSupported: true, value: { enabled: false, value } } };
+    const isMissing = (kind: string, name: string) => kind === 'parameter' && name === 'removed';
+
+    expect(buildSettingSectionRevertPatch(SettingSectionName.GENERAL, baseline, draft, isMissing)).toBeUndefined();
+    expect(buildSettingSectionRevertPatch(SettingSectionName.GENERAL, draft, baseline, isMissing)).toEqual(draft);
+  });
+
   it('detects changed runAfter and settings sections', () => {
     const beforeSettings: Settings = {
       timeout: { isSupported: true, value: 'PT1M' },

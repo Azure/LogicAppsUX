@@ -60,8 +60,11 @@ export const hasCodefulSdkReference = async (folderPath: string): Promise<boolea
   }
 
   const csprojContent = await fse.readFile(path.join(folderPath, csprojFile), 'utf-8');
-  return csprojContent.toLowerCase().includes(CodefulSdk.WorkflowsSDK.toLowerCase());
+  return containsCodefulSdkReference(csprojContent);
 };
+
+export const containsCodefulSdkReference = (csprojContent: string): boolean =>
+  csprojContent.toLowerCase().includes(CodefulSdk.WorkflowsSDK.toLowerCase());
 
 function stripXmlComments(xml: string): string {
   // This skips XML comments in local project files before regex parsing; it is not HTML output sanitization.

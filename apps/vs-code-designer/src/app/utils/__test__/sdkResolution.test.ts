@@ -194,17 +194,10 @@ describe('restoreSdkForProject', () => {
     mocks.executeCommand.mockResolvedValue('Restore succeeded');
   });
 
-  it('restores the project interactively from its directory', async () => {
+  it('restores the project noninteractively from its directory', async () => {
     await restoreSdkForProject(projectPath);
 
-    expect(mocks.executeCommand).toHaveBeenCalledWith(
-      expect.anything(),
-      projectPath,
-      quotedDotnetCommand,
-      'restore',
-      quotedCsprojPath,
-      '--interactive'
-    );
+    expect(mocks.executeCommand).toHaveBeenCalledWith(expect.anything(), projectPath, quotedDotnetCommand, 'restore', quotedCsprojPath);
   });
 
   it('fails when no project file exists', async () => {

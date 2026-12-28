@@ -14,7 +14,8 @@ import { ChevronLeft16Regular, ChevronRight16Regular, PlugConnected16Regular, Se
 import { removeIdTag } from '@microsoft/logic-apps-shared';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useStore } from 'react-redux';
+import type { RootState } from '../core/store';
 import {
   useCompareLabels,
   useCompareSummary,
@@ -25,7 +26,7 @@ import {
 } from '../core/state/compare';
 import { useCurrentPanelMode, useIsPanelCollapsed, useOperationPanelSelectedNodeId } from '../core/state/panel/panelSelectors';
 import { changePanelNode, openPanel } from '../core/state/panel/panelSlice';
-import { useNodeDisplayName } from '../core/state/workflow/workflowSelectors';
+import { selectEffectiveWorkflowGraph, useNodeDisplayName } from '../core/state/workflow/workflowSelectors';
 import { collapseGraphsToShowNode, setFocusNode } from '../core/state/workflow/workflowSlice';
 import { CompareStatusIcon } from './compare';
 
@@ -214,6 +215,7 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
   const isPanelCollapsed = useIsPanelCollapsed();
   const currentPanelMode = useCurrentPanelMode();
   const dispatch = useDispatch();
+  const store = useStore<RootState>();
   const styles = useCompareDisplayStyles();
   const intl = useIntl();
   const focusTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -243,7 +245,8 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
 
   const focusChangedNode = useCallback(
     (nodeId: string) => {
-      dispatch(collapseGraphsToShowNode(nodeId));
+      const effectiveGraph = selectEffectiveWorkflowGraph(store.getState());
+      dispatch(collapseGraphsToShowNode({ nodeId, graph: effectiveGraph ?? undefined }));
       dispatch(changePanelNode(nodeId));
       if (focusTimeoutRef.current) {
         clearTimeout(focusTimeoutRef.current);
@@ -252,7 +255,7 @@ export const CompareDisplay = ({ actions }: CompareDisplayProps = {}) => {
         dispatch(setFocusNode(nodeId));
       }, 100);
     },
-    [dispatch]
+    [dispatch, store]
   );
 
   const handlePrevious = useCallback(() => {

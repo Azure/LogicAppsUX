@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import React from 'react';
-import { useDebouncedEffect } from '@react-hookz/web';
 import { getViewportForBounds } from '@xyflow/react';
 import { DESIGNER_MIN_ZOOM } from '../designerViewport';
 import { designerUiTokens } from '@microsoft/designer-ui-v2';
@@ -21,6 +20,7 @@ let mockAllAgentIds: string[] = [];
 let mockPanelSelectedNodeIds: string[] = [];
 let mockNodesMetadata: Record<string, any> = {};
 let mockNotes: Record<string, any> = {};
+let mockRemovedNotes: Record<string, any> = {};
 
 const mockDispatch = vi.fn();
 const mockAfterNavigate = vi.fn();
@@ -52,8 +52,8 @@ vi.mock('@xyflow/react', async (importOriginal) => ({
 }));
 
 // ── @react-hookz/web ─────────────────────────────────────────────────────────
-vi.mock('@react-hookz/web', () => ({
-  useDebouncedEffect: vi.fn(),
+vi.mock('@react-hookz/web', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@react-hookz/web')>()),
   useResizeObserver: vi.fn(),
 }));
 
@@ -115,7 +115,8 @@ vi.mock('../../core/utils/designerLayoutHelpers', () => ({
 }));
 
 vi.mock('../../core/state/notes/notesSelectors', () => ({
-  useNotes: () => mockNotes,
+  useNotes: () => ({ ...mockNotes, ...mockRemovedNotes }),
+  useDraftNotes: () => mockNotes,
 }));
 
 vi.mock('../../core/state/notes/notesSlice', () => ({
@@ -188,6 +189,7 @@ describe('DesignerReactFlow (designer-v2)', () => {
     mockPanelSelectedNodeIds = [];
     mockNodesMetadata = {};
     mockNotes = {};
+    mockRemovedNotes = {};
     mockDispatch.mockClear();
     mockAfterNavigate.mockClear();
     capturedReactFlowProps = {};
@@ -676,13 +678,56 @@ describe('DesignerReactFlow (designer-v2)', () => {
       expect(mockDispatch).toHaveBeenCalledWith({ type: 'panel/clearPanel' });
     });
 
+    it('does not reapply the previous drag position after a note is restored', () => {
+      vi.useFakeTimers();
+      const restoredPosition = { x: 1, y: 2 };
+      const draggedPosition = { x: 30, y: 40 };
+      try {
+        mockNotes = { note: { content: 'Draft', metadata: { position: { x: 5, y: 6 } } } };
+        const canvasRef = createCanvasRef();
+        const view = render(<DesignerReactFlow canvasRef={canvasRef} />);
+        act(() => capturedReactFlowProps.onNodesChange([{ id: 'note', type: 'position', position: draggedPosition, dragging: true }]));
+        act(() => capturedReactFlowProps.onNodesChange([{ id: 'note', type: 'position', position: draggedPosition, dragging: false }]));
+        mockDispatch.mockClear();
+
+        mockNotes = { note: { content: 'Baseline', metadata: { position: restoredPosition } } };
+        view.rerender(<DesignerReactFlow canvasRef={canvasRef} />);
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+
+        const renderedNote = capturedReactFlowProps.nodes.find(({ id }: { id: string }) => id === 'note');
+        expect(renderedNote.position).toEqual(restoredPosition);
+        expect(mockDispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'notes/updateNote' }));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not drag or persist canvas changes for an overlay-only note', () => {
+      const position = { x: 1, y: 2 };
+      mockRemovedNotes = { removed: { content: 'Baseline', metadata: { position } } };
+      render(<DesignerReactFlow canvasRef={createCanvasRef()} />);
+      mockDispatch.mockClear();
+
+      act(() =>
+        capturedReactFlowProps.onNodesChange([
+          { id: 'removed', type: 'position', position: { x: 30, y: 40 }, dragging: true },
+          { id: 'removed', type: 'position', position: { x: 30, y: 40 }, dragging: false },
+          { id: 'removed', type: 'dimensions', dimensions: { width: 240, height: 120 } },
+        ])
+      );
+      expect(capturedReactFlowProps.nodes.find(({ id }: { id: string }) => id === 'removed')).toMatchObject({ draggable: false, position });
+      expect(mockDispatch).not.toHaveBeenCalled();
+    });
+
     it('persists note movement and dimensions without accepting invalid values or moving operation nodes', () => {
       mockNotes = { note: { content: 'authored note', metadata: { position: { x: 1, y: 2 } } } };
       render(<DesignerReactFlow canvasRef={createCanvasRef()} />);
       mockDispatch.mockClear();
       act(() =>
         capturedReactFlowProps.onNodesChange([
-          { id: 'note', type: 'position', position: { x: 30, y: 40 } },
+          { id: 'note', type: 'position', position: { x: 30, y: 40 }, dragging: true },
           { id: 'node1', type: 'position', position: { x: 90, y: 80 } },
           { id: 'bad', type: 'position', position: { x: Number.NaN, y: 0 } },
           { id: 'note', type: 'dimensions', dimensions: { width: 240, height: 120 } },
@@ -694,7 +739,8 @@ describe('DesignerReactFlow (designer-v2)', () => {
         type: 'notes/updateNote',
         payload: { id: 'note', note: { metadata: { width: 240, height: 120 } } },
       });
-      act(() => vi.mocked(useDebouncedEffect).mock.calls.at(-1)![0]());
+      expect(mockDispatch).toHaveBeenCalledTimes(1);
+      act(() => capturedReactFlowProps.onNodesChange([{ id: 'note', type: 'position', position: { x: 30, y: 40 }, dragging: false }]));
       expect(mockDispatch).toHaveBeenCalledWith({
         type: 'notes/updateNote',
         payload: { id: 'note', note: { metadata: { position: { x: 30, y: 40 } } } },

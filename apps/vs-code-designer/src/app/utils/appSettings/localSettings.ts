@@ -36,6 +36,24 @@ import { hasJdbcDriverJars } from '../java/jdbcConnector';
 
 const appSettingReferenceRegex = /appsetting\(\s*['"]([^'"]+)['"]\s*\)/g;
 
+export interface GetLocalSettingsJsonOptions {
+  isDesignTime?: boolean;
+  allowEncryptedSettings?: boolean;
+}
+
+export class EncryptedLocalSettingsNotSupportedError extends Error {
+  constructor(localSettingsPath: string) {
+    super(
+      localize(
+        'encryptedLocalSettingsNotSupported',
+        'Encrypted "{0}" is not supported for this operation. Decrypt the file and try again.',
+        localSettingsPath
+      )
+    );
+    this.name = 'EncryptedLocalSettingsNotSupportedError';
+  }
+}
+
 /**
  * Updates local.settings.json file.
  * @param {IActionContext} context - Command context.
@@ -49,7 +67,11 @@ export async function addOrUpdateLocalAppSettings(
   settingsToAdd: Record<string, string>,
   isDesignTime = false
 ): Promise<void> {
-  const result = await readLocalSettings(context, projectPath, isDesignTime, false);
+  const result = await readLocalSettings(context, projectPath, {
+    allowEncryptedSettings: true,
+    isDesignTime,
+    restoreEncryptionAfterRead: false,
+  });
   try {
     result.settings.Values = {
       ...result.settings.Values,
@@ -98,9 +120,15 @@ export async function addCustomCodeDotNetVersionSetting(
 export async function getLocalSettingsJson(
   context: IActionContext,
   projectPath: string,
-  isDesignTime = false
+  options: GetLocalSettingsJsonOptions = {}
 ): Promise<ILocalSettingsJson> {
-  return (await readLocalSettings(context, projectPath, isDesignTime, true)).settings;
+  return (
+    await readLocalSettings(context, projectPath, {
+      allowEncryptedSettings: options.allowEncryptedSettings ?? true,
+      isDesignTime: options.isDesignTime ?? false,
+      restoreEncryptionAfterRead: true,
+    })
+  ).settings;
 }
 
 export async function getLocalSettingsProjectConfig(projectPath: string): Promise<LocalSettingsProjectConfig> {
@@ -166,11 +194,16 @@ interface LocalSettingsReadResult {
   wasEncrypted: boolean;
 }
 
+interface ReadLocalSettingsOptions {
+  allowEncryptedSettings: boolean;
+  isDesignTime: boolean;
+  restoreEncryptionAfterRead: boolean;
+}
+
 async function readLocalSettings(
   context: IActionContext,
   projectPath: string,
-  isDesignTime: boolean,
-  restoreEncryptionAfterRead: boolean
+  options: ReadLocalSettingsOptions
 ): Promise<LocalSettingsReadResult> {
   const localSettingsPath = path.join(projectPath, localSettingsFileName);
   const localSettingsUri = Uri.file(localSettingsPath);
@@ -184,17 +217,23 @@ async function readLocalSettings(
         const localSettings = parseJson(data) as ILocalSettingsJson;
         localSettings.Values = localSettings.Values || {};
         wasEncrypted = Boolean(localSettings.IsEncrypted);
+        if (wasEncrypted && !options.allowEncryptedSettings) {
+          throw new EncryptedLocalSettingsNotSupportedError(localSettingsPath);
+        }
         const resolvedSettings = wasEncrypted
-          ? await readDecryptedLocalSettings(localSettingsUri, localSettingsPath, restoreEncryptionAfterRead)
+          ? await readDecryptedLocalSettings(localSettingsUri, localSettingsPath, options.restoreEncryptionAfterRead)
           : localSettings;
         resolvedSettings.Values ??= {};
 
-        if (isDesignTime) {
+        if (options.isDesignTime) {
           resolvedSettings.Values[azureWebJobsSecretStorageTypeKey] = azureStorageTypeSetting;
           delete resolvedSettings.Values[azureWebJobsStorageKey];
         }
         return { localSettingsPath, localSettingsUri, settings: resolvedSettings, wasEncrypted };
       } catch (error) {
+        if (error instanceof EncryptedLocalSettingsNotSupportedError) {
+          throw error;
+        }
         const message: string = localize('failedToParse', 'Failed to parse "{0}": {1}.', localSettingsFileName, parseError(error).message);
         throw new Error(message);
       }
@@ -203,7 +242,7 @@ async function readLocalSettings(
 
   const config = await getLocalSettingsProjectConfig(projectPath);
   const useNodeWorker = useNodeDesignTimeWorker(projectPath);
-  const settings = isDesignTime
+  const settings = options.isDesignTime
     ? generateDesignTimeLocalSettingsJson(projectPath, config.projectType, useNodeWorker)
     : generateLocalSettingsJson(projectPath, config);
   return { localSettingsPath, localSettingsUri, settings, wasEncrypted };

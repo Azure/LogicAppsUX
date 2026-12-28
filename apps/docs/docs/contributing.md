@@ -91,6 +91,7 @@ Before contributing, ensure you have:
 - Provide explicit types for function parameters and return values
 - Use interfaces over type aliases where possible
 - Document complex types with JSDoc comments
+- Order functions top-down from higher-level orchestration to lower-level helpers; place callers before the helpers they invoke
 
 ### React Best Practices
 

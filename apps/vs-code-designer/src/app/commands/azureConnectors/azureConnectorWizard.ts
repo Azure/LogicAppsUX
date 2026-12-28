@@ -77,7 +77,11 @@ class GetSubscriptionDetailsStep extends AzureWizardPromptStep<IAzureConnectorsC
         azurePromptSteps.push(subscriptionPromptStep);
       }
 
-      azurePromptSteps.push(new ConnectorResourceGroupListStep());
+      const resourceGroupStep = new ResourceGroupListStep<IResourceGroupWizardContext>();
+      resourceGroupStep.configureBeforePrompt = (context) => {
+        requireConnectorArmEndpoint(context.environment?.resourceManagerEndpointUrl);
+      };
+      azurePromptSteps.push(resourceGroupStep);
 
       return { promptSteps: azurePromptSteps };
     }
@@ -96,12 +100,6 @@ function requireConnectorArmEndpoint(value: unknown): string {
     );
   }
   return endpoint;
-}
-
-class ConnectorResourceGroupListStep extends ResourceGroupListStep<IResourceGroupWizardContext> {
-  public override configureBeforePrompt(context: IResourceGroupWizardContext): void {
-    requireConnectorArmEndpoint(context.environment?.resourceManagerEndpointUrl);
-  }
 }
 
 class SaveAzureContext extends AzureWizardExecuteStep<IAzureConnectorsContext> {
@@ -128,11 +126,6 @@ class SaveAzureContext extends AzureWizardExecuteStep<IAzureConnectorsContext> {
     valuesToUpdateInSettings[workflowLocationKey] = resourceGroup?.location || '';
     valuesToUpdateInSettings[workflowManagementBaseURIKey] = endpoint;
     valuesToUpdateInSettings[workflowsDynamicConnectionDefaultAuthAudienceKey] = defaultMsiAudience;
-
-    ext?.languageClient?.sendNotification('custom/updateApiConfig', {
-      subscriptionId: subscriptionId,
-      resourceGroup: resourceGroup?.name || '',
-    });
 
     await addOrUpdateLocalAppSettings(context, this._projectPath, valuesToUpdateInSettings);
   }

@@ -53,6 +53,7 @@ vi.mock('../../../../core/state/staticresultschema/staitcresultsSelector', () =>
   useHasSchema: (...args: any[]) => mocks.useHasSchema(...args),
 }));
 vi.mock('../../../../core/state/workflow/workflowSelectors', () => ({
+  selectEffectiveNodesMetadata: (state: { workflow: { nodesMetadata: object } }) => state.workflow.nodesMetadata,
   useRetryHistory: (...args: any[]) => mocks.useRetryHistory(...args),
 }));
 vi.mock('../../../../core/utils/graph', () => ({

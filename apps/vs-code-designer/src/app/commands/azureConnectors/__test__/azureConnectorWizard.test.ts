@@ -57,9 +57,6 @@ vi.mock('../../../../extensionVariables', () => ({
         update: vi.fn().mockResolvedValue(undefined),
       },
     },
-    languageClient: {
-      sendNotification: vi.fn(),
-    },
   },
 }));
 
@@ -144,7 +141,7 @@ describe('createAzureWizard', () => {
     expect(ext.context.globalState.update).toHaveBeenCalledWith(`azureConnectors.skipped.${projectPath}`, true);
   });
 
-  it('persists Azure connector settings and notifies the language client when enabled', async () => {
+  it('completes first-time enabled setup by persisting Azure connector settings without a language client', async () => {
     Object.assign(context, {
       enabled: true,
       tenantId: 'tenant-id',
@@ -163,10 +160,6 @@ describe('createAzureWizard', () => {
       [workflowLocationKey]: 'westus',
       [workflowManagementBaseURIKey]: 'https://management.azure.com/',
       [workflowsDynamicConnectionDefaultAuthAudienceKey]: defaultMsiAudience,
-    });
-    expect(ext.languageClient.sendNotification).toHaveBeenCalledWith('custom/updateApiConfig', {
-      subscriptionId: 'subscription-id',
-      resourceGroup: 'rg',
     });
   });
 
@@ -204,7 +197,6 @@ describe('createAzureWizard', () => {
     expect(ext.azureAccountTreeItem.getSubscriptionPromptStep).not.toHaveBeenCalled();
     expect(promptForResourceGroup).not.toHaveBeenCalled();
     expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
-    expect(ext.languageClient.sendNotification).not.toHaveBeenCalled();
     expect(ext.context.globalState.update).not.toHaveBeenCalled();
     expect(settings).toStrictEqual(originalSettings);
   });
@@ -257,7 +249,6 @@ describe('createAzureWizard', () => {
       expect(context).toMatchObject(subscription);
       expect(promptForResourceGroup).not.toHaveBeenCalled();
       expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
-      expect(ext.languageClient.sendNotification).not.toHaveBeenCalled();
       expect(ext.context.globalState.update).not.toHaveBeenCalled();
       expect(settings).toStrictEqual(originalSettings);
       expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
@@ -281,7 +272,6 @@ describe('createAzureWizard', () => {
 
     await expect(wizard.options.executeSteps[0].execute(context)).rejects.toThrow(/ARM endpoint/);
     expect(addOrUpdateLocalAppSettings).not.toHaveBeenCalled();
-    expect(ext.languageClient.sendNotification).not.toHaveBeenCalled();
     expect(settings).toStrictEqual(originalSettings);
   });
 

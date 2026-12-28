@@ -2,7 +2,14 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { workflowTenantIdKey, workflowSubscriptionIdKey, workflowResourceGroupNameKey, workflowLocationKey } from '../../../constants';
+import {
+  azurePublicBaseUrl,
+  workflowLocationKey,
+  workflowManagementBaseURIKey,
+  workflowResourceGroupNameKey,
+  workflowSubscriptionIdKey,
+  workflowTenantIdKey,
+} from '../../../constants';
 import { createAzureWizard, type IAzureConnectorsContext } from './azureConnectorWizard';
 import { isConnectorSetupSkipped } from '../../state/connectors';
 import { getLocalSettingsJson } from '../../utils/appSettings/localSettings';
@@ -26,14 +33,49 @@ interface AzureDetailsCacheEntry {
   timestamp: number;
   details: AzureConnectorDetails;
   settings: LocalConnectorSettingsSnapshot;
+  epoch: number;
 }
 
 const azureDetailsCache = new Map<string, AzureDetailsCacheEntry>();
+const azureDetailsCacheEpochs = new Map<string, number>();
 const AZURE_DETAILS_CACHE_TTL = 300000; // 5 minutes
+
+interface AzureConnectorDetailsLoadOptions {
+  allowEncryptedSettings: boolean;
+  allowSetupWizard: boolean;
+  bypassCache: boolean;
+  silentAuth: boolean;
+}
 
 export async function getAzureConnectorDetailsForLocalProject(
   context: IActionContext,
   projectPath: string
+): Promise<AzureConnectorDetails> {
+  return loadAzureConnectorDetails(context, projectPath, {
+    allowEncryptedSettings: true,
+    allowSetupWizard: true,
+    bypassCache: false,
+    silentAuth: false,
+  });
+}
+
+export async function getAzureConnectorDetailsForLocalProjectNonInteractive(
+  context: IActionContext,
+  projectPath: string
+): Promise<AzureConnectorDetails> {
+  invalidateAzureDetailsCache(projectPath);
+  return loadAzureConnectorDetails(context, projectPath, {
+    allowEncryptedSettings: false,
+    allowSetupWizard: false,
+    bypassCache: true,
+    silentAuth: true,
+  });
+}
+
+async function loadAzureConnectorDetails(
+  context: IActionContext,
+  projectPath: string,
+  options: AzureConnectorDetailsLoadOptions
 ): Promise<AzureConnectorDetails> {
   if (!projectPath) {
     context.telemetry.properties.azureConnectorDetailsProjectPathMissing = 'true';
@@ -42,28 +84,26 @@ export async function getAzureConnectorDetailsForLocalProject(
     };
   }
 
-  // Check cache first
-  const cached = azureDetailsCache.get(projectPath);
+  let cacheEpoch = azureDetailsCacheEpochs.get(projectPath) ?? 0;
   const now = Date.now();
-  if (cached && now - cached.timestamp < AZURE_DETAILS_CACHE_TTL) {
-    const localSettings = await getLocalSettingsJson(context, projectPath);
-    const settings = getLocalConnectorSettingsSnapshot(localSettings.Values ?? {});
-    if (hasSameLocalConnectorSettings(settings, cached.settings)) {
+  const localSettings = await getLocalSettingsJson(context, projectPath, {
+    allowEncryptedSettings: options.allowEncryptedSettings,
+  });
+  const values = localSettings.Values ?? {};
+  let settingsSnapshot = getLocalConnectorSettingsSnapshot(values);
+  const cached = options.bypassCache ? undefined : azureDetailsCache.get(projectPath);
+  if (cached && cached.epoch === cacheEpoch && now - cached.timestamp < AZURE_DETAILS_CACHE_TTL) {
+    if (hasSameLocalConnectorSettings(settingsSnapshot, cached.settings)) {
       const workflowManagementBaseUrl = await resolveWorkflowManagementBaseUrl(context, projectPath, {
         connectorsEnabled: cached.details.enabled,
       });
-      if (cached.details.enabled) {
-        cached.details = { ...cached.details, workflowManagementBaseUrl };
-      }
-      return cached.details;
+      return cached.details.enabled ? { ...cached.details, workflowManagementBaseUrl } : cached.details;
     }
-    azureDetailsCache.delete(projectPath);
+    invalidateAzureDetailsCache(projectPath);
+    cacheEpoch = azureDetailsCacheEpochs.get(projectPath) ?? 0;
   }
 
   const connectorsContext = context as IAzureConnectorsContext;
-  const localSettings = await getLocalSettingsJson(context, projectPath);
-  const values = localSettings.Values ?? {};
-  let settingsSnapshot = getLocalConnectorSettingsSnapshot(values);
   let tenantId = values[workflowTenantIdKey];
   let subscriptionId = values[workflowSubscriptionIdKey];
   let resourceGroupName = values[workflowResourceGroupNameKey];
@@ -73,12 +113,20 @@ export async function getAzureConnectorDetailsForLocalProject(
   let workflowManagementBaseUrl: string | undefined;
 
   if (!subscriptionId) {
+    if (!options.allowSetupWizard) {
+      return { enabled: false };
+    }
+
     // Connectors are off: an empty or allowed value is kept; anything else is repaired or blocks before continuing.
     await resolveWorkflowManagementBaseUrl(context, projectPath, { connectorsEnabled: false });
 
     if (isConnectorSetupSkipped(projectPath)) {
       const skippedDetails: AzureConnectorDetails = { enabled: false };
-      azureDetailsCache.set(projectPath, { timestamp: now, details: skippedDetails, settings: settingsSnapshot });
+      cacheAzureConnectorDetails(
+        projectPath,
+        { timestamp: now, details: skippedDetails, settings: settingsSnapshot, epoch: cacheEpoch },
+        options
+      );
       return skippedDetails;
     }
 
@@ -94,7 +142,11 @@ export async function getAzureConnectorDetailsForLocalProject(
       context.telemetry.properties.useDefaultAzureConnectorDetails = 'true';
       connectorsContext.enabled = undefined;
       const defaultDetails = { enabled: false };
-      azureDetailsCache.set(projectPath, { timestamp: now, details: defaultDetails, settings: settingsSnapshot });
+      cacheAzureConnectorDetails(
+        projectPath,
+        { timestamp: now, details: defaultDetails, settings: settingsSnapshot, epoch: cacheEpoch },
+        options
+      );
       return defaultDetails;
     }
 
@@ -106,10 +158,9 @@ export async function getAzureConnectorDetailsForLocalProject(
     location = connectorsContext.resourceGroup?.location || '';
   }
 
-  // Get auth token if we have a valid subscription (whether from wizard or local.settings.json)
   if (subscriptionId) {
-    const authData = await getAuthData(tenantId);
-    accessToken = `Bearer ${authData?.accessToken}`;
+    const authData = options.silentAuth ? await getAuthData(tenantId, { silent: true }) : await getAuthData(tenantId);
+    accessToken = authData?.accessToken ? `Bearer ${authData.accessToken}` : undefined;
     const federatedConfig = getAzureDevOpsFederatedCredentialConfig();
     if (federatedConfig) {
       tenantId ??= federatedConfig.domain;
@@ -118,10 +169,12 @@ export async function getAzureConnectorDetailsForLocalProject(
       [clientId] = authData.account.id.split('.');
     }
 
-    workflowManagementBaseUrl = await resolveWorkflowManagementBaseUrl(context, projectPath);
+    // Keep language-server startup and settings refresh read-only.
+    workflowManagementBaseUrl = options.allowSetupWizard
+      ? await resolveWorkflowManagementBaseUrl(context, projectPath)
+      : normalizeWorkflowManagementBaseUrl(values[workflowManagementBaseURIKey]);
   }
 
-  // Compute enabled AFTER the wizard block — subscriptionId may now have a value
   const enabled = !!subscriptionId;
 
   const details: AzureConnectorDetails = {
@@ -135,8 +188,7 @@ export async function getAzureConnectorDetailsForLocalProject(
     workflowManagementBaseUrl: enabled ? workflowManagementBaseUrl : undefined,
   };
 
-  // Cache the result
-  azureDetailsCache.set(projectPath, { timestamp: now, details, settings: settingsSnapshot });
+  cacheAzureConnectorDetails(projectPath, { timestamp: now, details, settings: settingsSnapshot, epoch: cacheEpoch }, options);
 
   return details;
 }
@@ -159,6 +211,18 @@ function hasSameLocalConnectorSettings(left: LocalConnectorSettingsSnapshot, rig
   );
 }
 
+function cacheAzureConnectorDetails(projectPath: string, entry: AzureDetailsCacheEntry, options: AzureConnectorDetailsLoadOptions): void {
+  if (!options.bypassCache && (azureDetailsCacheEpochs.get(projectPath) ?? 0) === entry.epoch) {
+    azureDetailsCache.set(projectPath, entry);
+  }
+}
+
+function normalizeWorkflowManagementBaseUrl(value: string | undefined): string {
+  const trimmedValue = value?.trim();
+  return trimmedValue ? trimmedValue : `${azurePublicBaseUrl}/`;
+}
+
 export function invalidateAzureDetailsCache(projectPath: string): void {
+  azureDetailsCacheEpochs.set(projectPath, (azureDetailsCacheEpochs.get(projectPath) ?? 0) + 1);
   azureDetailsCache.delete(projectPath);
 }

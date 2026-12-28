@@ -1,9 +1,9 @@
 import constants from '../../common/constants';
-import { useOperationInfo, type AppDispatch } from '../../core';
+import { useOperationInfo, type AppDispatch, type RootState } from '../../core';
 import { initializeSubgraphFromManifest } from '../../core/actions/bjsworkflow/add';
 import { getOperationManifest } from '../../core/queries/operation';
-import { useNodeCompareStatus } from '../../core/state/compare';
-import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeReadOnly, useNodeCompareStatus } from '../../core/state/compare';
+import { useMonitoringView, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { setNodeContextMenuData, setShowDeleteModalNodeId } from '../../core/state/designerView/designerViewSlice';
 import { useIconUri, useOperationErrorInfo, useParameterValidationErrors } from '../../core/state/operation/operationSelector';
@@ -59,7 +59,7 @@ import {
 } from '@microsoft/logic-apps-shared';
 import { memo, useCallback, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import type { NodeProps } from '@xyflow/react';
 import { DefaultHandle } from './components/handles/DefaultHandle';
 import { SubgraphCard } from './components/card/subgraphCard';
@@ -95,10 +95,11 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
   const sharedTool = shared && presentation.family === 'tool';
   const descendantErrorCount = useBranchValidationCount(shared && presentation.family === 'branch' ? subgraphId : undefined);
   const graphId = useMemo(() => metadata?.graphId ?? '', [metadata]);
-  const effectiveReadOnly = useReadOnly();
+  const effectiveReadOnly = useIsNodeReadOnly(subgraphId, graphId);
   const graphNode = useWorkflowNode(graphId);
   const operationInfo = useOperationInfo(graphId);
   const nodesMetadata = useNodesMetadata();
+  const draftNodesMetadata = useSelector((state: RootState) => state.workflow.nodesMetadata);
   const idReplacements = useReplacedIds();
   const isMonitoringView = useMonitoringView();
   const normalizedType = node?.type.toLowerCase();
@@ -357,7 +358,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
       return;
     }
     // Rename only the switch-case node identifier; the runtime match expression and branch children remain untouched.
-    const validation = isOperationNameValid(subgraphId, renameCaseDraft.trim(), false, nodesMetadata, idReplacements, intl);
+    const validation = isOperationNameValid(subgraphId, renameCaseDraft.trim(), false, draftNodesMetadata, idReplacements, intl);
     if (!validation.isValid) {
       setRenameCaseError(validation.message || intlText.renameCaseValidationError);
       return;
@@ -370,7 +371,7 @@ const SubgraphCardNode = ({ id, data }: NodeProps) => {
     metadata?.subgraphType,
     subgraphId,
     renameCaseDraft,
-    nodesMetadata,
+    draftNodesMetadata,
     idReplacements,
     intl,
     intlText.renameCaseValidationError,

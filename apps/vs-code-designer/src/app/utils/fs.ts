@@ -33,6 +33,16 @@ export function isPathEqual(fsPath1: string, fsPath2: string, relativeFunc: path
 }
 
 /**
+ * Gets a stable key for a filesystem path.
+ * @param {string} fsPath - Folder/file path.
+ * @returns {string} Resolved path normalized for platform path comparisons.
+ */
+export function getPathKey(fsPath: string): string {
+  const resolvedPath = path.resolve(fsPath);
+  return process.platform === 'win32' ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
+/**
  * Checks if folder/file is subpath from another one.
  * @param {string} expectedParent - Parent folder/file path.
  * @param {string} expectedChild - Child folder/file path.
@@ -41,7 +51,9 @@ export function isPathEqual(fsPath1: string, fsPath2: string, relativeFunc: path
  */
 export function isSubpath(expectedParent: string, expectedChild: string, relativeFunc: pathRelativeFunc = path.relative): boolean {
   const relativePath: string = relativeFunc(expectedParent, expectedChild);
-  return !isEmptyString(relativePath) && !relativePath.startsWith('..') && relativePath !== expectedChild;
+  return (
+    !isEmptyString(relativePath) && relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath)
+  );
 }
 
 /**

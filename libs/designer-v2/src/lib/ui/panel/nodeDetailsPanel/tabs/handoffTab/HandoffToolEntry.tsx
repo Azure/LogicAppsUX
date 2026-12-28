@@ -28,8 +28,9 @@ import { useOperationParameterByName } from '../../../../../core/state/operation
 import constants from '../../../../../common/constants';
 import { removeAgentHandoff } from '../../../../../core/actions/bjsworkflow/handoff';
 import { ParameterSection } from '../parametersTab';
-import { useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
-import { SUBGRAPH_TYPES, equals } from '@microsoft/logic-apps-shared';
+import { useIsNodeReadOnly } from '../../../../../core/state/compare';
+import { SUBGRAPH_TYPES, equals, labelCase } from '@microsoft/logic-apps-shared';
+import { isNodeRemovedInCompare } from '../../../../../core/utils/compare/compareFilters';
 
 const ExpandIcon = bundleIcon(ChevronRight24Filled, ChevronRight24Regular);
 const CollapseIcon = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
@@ -41,7 +42,7 @@ interface HandoffToolEntryProps {
 }
 
 export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => {
-  const isReadOnly = useReadOnly();
+  const isReadOnly = useIsNodeReadOnly(toolId, agentId);
   const intl = useIntl();
   const dispatch = useDispatch<AppDispatch>();
 
@@ -55,6 +56,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
 
   const defaultToolName = useNodeDisplayName(toolId);
   const targetAgentName = useNodeDisplayName(handoffAction?.targetId ?? '');
+  const isRemovedAgent = useSelector((state: RootState) => isNodeRemovedInCompare(state.compare, agentId));
 
   // Get all workflow operations to check for naming conflicts
   const workflowOperations = useSelector((state: RootState) => state.workflow.operations);
@@ -198,7 +200,9 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
 
   const styles = useHandoffTabStyles();
 
-  const handoffInputs = useSelector((state: RootState) => state.operations.inputParameters[handoffAction?.id]);
+  const handoffInputs = useSelector((state: RootState) =>
+    isRemovedAgent ? state.compare.beforeInputParameters[handoffAction?.id] : state.operations.inputParameters[handoffAction?.id]
+  );
   const { tokenState, workflowParametersState, workflowState } = useSelector((state: RootState) => ({
     tokenState: state.tokens,
     workflowParametersState: state.workflowParameters,
@@ -226,7 +230,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
           aria-expanded={expanded}
           style={{ justifyContent: 'flex-start', flexGrow: 1 }}
         >
-          {targetAgentName}
+          {isRemovedAgent ? labelCase(handoffAction?.targetId ?? '') : targetAgentName}
         </Button>
         <Tooltip relationship="label" content={intlText.deleteLabel}>
           <Button
@@ -249,7 +253,7 @@ export const HandoffToolEntry = ({ agentId, toolId }: HandoffToolEntryProps) => 
                 validationState={toolNameError ? 'error' : 'none'}
               >
                 <Input
-                  value={defaultToolName}
+                  value={isRemovedAgent ? labelCase(toolId) : defaultToolName}
                   onChange={(_e, data) => onToolNameChange(data.value)}
                   disabled={!!isReadOnly}
                   placeholder="Tool name"

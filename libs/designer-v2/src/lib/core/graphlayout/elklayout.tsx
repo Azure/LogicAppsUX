@@ -2,7 +2,7 @@ import type { WorkflowNode } from '../parsers/models/workflowNode';
 import { isWorkflowNode } from '../parsers/models/workflowNode';
 import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../state/designerOptions/designerOptionsSelectors';
 import { getNodePresentation, type NodePresentation } from '../utils/graph';
-import { useRootWorkflowGraphForLayout } from '../state/workflow/workflowSelectors';
+import { useNodesMetadata, useOperationsForLayout, useRootWorkflowGraphForLayout } from '../state/workflow/workflowSelectors';
 import { isSingleHandoffAction } from '../state/workflow/helper';
 import {
   LogEntryLevel,
@@ -569,8 +569,8 @@ export const LayoutProvider = ({ children }: any) => {
   const [size, setSize] = useState<number[]>([0, 0]);
 
   const workflowGraph = useRootWorkflowGraphForLayout();
-  const operations = useSelector((state: RootState) => state.workflow.operations);
-  const nodesMetadata = useSelector((state: RootState) => state.workflow.nodesMetadata);
+  const operations = useOperationsForLayout();
+  const nodesMetadata = useNodesMetadata();
   const workflowIdReplacements = useSelector((state: RootState) => state.workflow.idReplacements);
   const workflowCollapsedGraphIds = useSelector((state: RootState) => state.workflow.collapsedGraphIds);
   const readOnly = useReadOnly();

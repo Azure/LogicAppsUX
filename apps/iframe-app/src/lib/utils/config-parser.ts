@@ -19,7 +19,7 @@ interface PortalValidationResult {
 const ALLOWED_PORTAL_AUTHORITIES = ['df.onecloud.azure-test.net', 'portal.azure.com', 'ms.portal.azure.com', 'rc.portal.azure.com'];
 
 function isIframeRunningLocally(): boolean {
-  return window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  return isLocalhostHostname(window.location.hostname);
 }
 
 function isLocalhostHostname(hostname: string): boolean {
@@ -74,6 +74,12 @@ function validatePortalSecurity(params: URLSearchParams): PortalValidationResult
 }
 
 const ALLOWED_AGENT_CARD_DOMAINS = ['.logic.azure.com', '.logic-apps.azure.com'];
+const STANDARD_CHAT_PATH = /^\/api\/(agentsChat|draftAgentsChat)\/([^/]+)\/(?:AgentChat)?IFrame\/?$/i;
+const CONSUMPTION_CHAT_PATH = /^\/scaleunits\/([^/]+)\/flows\/([^/]+)\/agentChat\/IFrame\/?$/i;
+
+function isLogicAppsHostname(hostname: string): boolean {
+  return ALLOWED_AGENT_CARD_DOMAINS.some((domain) => hostname === domain.slice(1) || hostname.endsWith(domain));
+}
 
 export type AgentCardPayload = ChatWidgetProps['agentCard'];
 
@@ -82,7 +88,7 @@ function isAgentCardObject(value: unknown): value is Exclude<AgentCardPayload, s
 }
 
 /**
- * Validates that an agent card URL uses HTTPS and points to a trusted Microsoft domain.
+ * Validates HTTPS agent card URLs against Logic Apps domains or the current Standard app origin.
  * Blocks arbitrary external URLs to prevent chat hijacking via agentCard parameter injection.
  */
 export function validateAgentCardUrl(url: string): string {
@@ -94,9 +100,8 @@ export function validateAgentCardUrl(url: string): string {
   }
 
   // Allow localhost only when the iframe itself is running locally (development)
-  const isLocalDevelopment = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
-    if (isLocalDevelopment && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+  if (isLocalhostHostname(parsed.hostname)) {
+    if (isIframeRunningLocally() && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
       return url;
     }
     throw new Error('Agent card URLs pointing to localhost are only allowed during local development.');
@@ -106,12 +111,11 @@ export function validateAgentCardUrl(url: string): string {
     throw new Error(`Agent card URL must use HTTPS protocol, got: ${parsed.protocol}`);
   }
 
-  const isTrustedDomain = ALLOWED_AGENT_CARD_DOMAINS.some(
-    (domain) => parsed.hostname === domain.slice(1) || parsed.hostname.endsWith(domain)
-  );
+  // App Service hosts are tenant-controlled; only the app serving this Standard iframe is trusted.
+  const isSameStandardOrigin = parsed.origin === window.location.origin && STANDARD_CHAT_PATH.test(window.location.pathname);
 
-  if (!isTrustedDomain) {
-    throw new Error(`Agent card URL domain is not trusted: ${parsed.hostname}. Allowed domains: ${ALLOWED_AGENT_CARD_DOMAINS.join(', ')}`);
+  if (!isSameStandardOrigin && !isLogicAppsHostname(parsed.hostname)) {
+    throw new Error(`Agent card URL domain is not trusted: ${parsed.hostname}`);
   }
 
   return url;
@@ -135,6 +139,21 @@ export function validateAgentCardPayload(agentCard: unknown): AgentCardPayload {
   throw new Error('Agent card must be a URL string or an object with a URL string.');
 }
 
+function validateAgentPathSegment(segment: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    throw new Error('Invalid agent identifier in chat iframe path.');
+  }
+  // Preserve exactly one path segment, including if the receiving server decodes it.
+  const hasControlCharacter = [...decoded].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+  if (decoded === '.' || decoded === '..' || /[/\\?#%]/.test(decoded) || hasControlCharacter) {
+    throw new Error('Invalid agent identifier in chat iframe path.');
+  }
+  return segment;
+}
+
 function extractAgentCardUrl(params: URLSearchParams, dataset: DOMStringMap): string {
   // Support both 'agent' and 'agentCard' parameters
   const agentCard = dataset.agentCard || params.get('agentCard') || params.get('agent');
@@ -143,33 +162,31 @@ function extractAgentCardUrl(params: URLSearchParams, dataset: DOMStringMap): st
     return validateAgentCardUrl(agentCard);
   }
 
-  // Transform current URL to agent card URL if we're in an iframe context
-  const currentUrl = window.location.href;
-  const currentHost = window.location.host;
-  const standardIframePattern = /\/api\/agentsChat\/([^/]+)\/IFrame/i;
-  const consumptionFramePattern = /\/scaleunits\/([^/]+)\/flows\/([^/]+)\/agentchat\/IFrame/i;
-
-  const standardMatch = currentUrl.match(standardIframePattern);
-  const consumptionMatch = currentUrl.match(consumptionFramePattern);
-
-  if (standardMatch && standardMatch[1]) {
-    const agentKind = standardMatch[1];
-    // Find the base URL by getting everything before the matched pattern
-    const matchIndex = currentUrl.toLowerCase().indexOf('/api/agentschat/');
-    const baseUrl = currentUrl.substring(0, matchIndex);
-    return `${baseUrl}/api/agents/${agentKind}/.well-known/agent-card.json`;
+  const { pathname, origin, hostname, protocol } = window.location;
+  const standardMatch = pathname.match(STANDARD_CHAT_PATH);
+  // Draft agents require an explicit runtime URL with its original query options.
+  if (standardMatch && standardMatch[1].toLowerCase() === 'agentschat') {
+    const agentKind = validateAgentPathSegment(standardMatch[2]);
+    return validateAgentCardUrl(`${origin}/api/agents/${agentKind}/.well-known/agent-card.json`);
   }
-  if (consumptionMatch && consumptionMatch[1] && consumptionMatch[2]) {
-    const scaleunit = consumptionMatch[1];
-    const flowId = consumptionMatch[2];
-    const scaleUnitId = scaleunit.match(/^cu/i) ? scaleunit.substring(2) : scaleunit;
-    const agentCardBackendHost = currentHost.replace(currentHost.split('.')[0], `app-${scaleUnitId}`).split(':')[0]; // Remove port if any
-    return `${window.location.protocol}//${agentCardBackendHost}/api/agents/${flowId}/.well-known/agent-card.json`;
+
+  const consumptionMatch = pathname.match(CONSUMPTION_CHAT_PATH);
+  if (consumptionMatch && isLogicAppsHostname(hostname)) {
+    const [, scaleUnit, flow] = consumptionMatch;
+    const scaleUnitId = scaleUnit.replace(/^cu/i, '').toLowerCase();
+    // The "app-" prefix leaves 59 characters within the backend's single DNS label.
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?$/.test(scaleUnitId)) {
+      throw new Error('Invalid scale unit in chat iframe path.');
+    }
+    const flowId = validateAgentPathSegment(flow);
+    // Replace only the first DNS label; keep the runtime's region and service domain.
+    const backendHost = `app-${scaleUnitId}${hostname.slice(hostname.indexOf('.'))}`;
+    return validateAgentCardUrl(`${protocol}//${backendHost}/api/agents/${flowId}/.well-known/agent-card.json`);
   }
 
   throw new Error(
     `data-agent-card is required or URL must follow below pattern:
- 1. /api/agentsChat/{AgentKind}/IFrame for a standard app
+ 1. /api/agentsChat/{AgentKind}/{IFrame|AgentChatIFrame} for a standard app
  2. /scaleunits/{ScaleUnitId}/flows/{FlowId}/agentChat/IFrame for a consumption app`
   );
 }

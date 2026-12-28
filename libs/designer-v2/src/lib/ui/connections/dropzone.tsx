@@ -28,6 +28,7 @@ import { setEdgeContextMenuData } from '../../core/state/designerView/designerVi
 import { useIsA2AWorkflow } from '../../core/state/designerView/designerViewSelectors';
 import { useIsDraggingNode } from '../../core/hooks/useIsDraggingNode';
 import { DropTarget } from './dropTarget';
+import { useIsNodeOrAncestorRemovedInCompare } from '../../core/state/compare';
 import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { designerUiTokens, EdgePillButton, NodeAddButton, NodeLine } from '@microsoft/designer-ui-v2';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
@@ -73,9 +74,13 @@ export const DropZone: React.FC<DropZoneProps> = memo(
     const horizontal = shared && axis === 'horizontal';
     const readOnly = useReadOnly();
     const monitoring = useMonitoringView();
+    const isGraphRemovedInCompare = useIsNodeOrAncestorRemovedInCompare(graphId);
+    const isParentRemovedInCompare = useIsNodeOrAncestorRemovedInCompare(parentId);
+    const isChildRemovedInCompare = useIsNodeOrAncestorRemovedInCompare(childId);
+    const isCompareRemovedTarget = isGraphRemovedInCompare || isParentRemovedInCompare || isChildRemovedInCompare;
     // Shared presentation treats a monitoring canvas as locked even if a host leaves readOnly false, so the
     // pill, terminal add, paste and drop paths can never mutate a run view. Legacy keeps its readOnly-only gate.
-    const locked = shared && (readOnly || monitoring);
+    const locked = (shared && (readOnly || monitoring)) || isCompareRemovedTarget;
     // Editable shared edges keep the insert '+' on screen at rest, matching the legacy affordance; locked
     // canvases keep the hidden pill so they never advertise an edit they cannot perform.
     const restingVisibility = locked ? 'hidden' : 'visible';
@@ -270,7 +275,7 @@ export const DropZone: React.FC<DropZoneProps> = memo(
 
     const buttonRef = useRef<HTMLDivElement>(null);
 
-    if (shared && monitoring && terminal) {
+    if (isCompareRemovedTarget || (shared && monitoring && terminal)) {
       return null;
     }
 

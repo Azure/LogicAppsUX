@@ -17,7 +17,7 @@ import {
   Dismiss24Filled,
   Dismiss24Regular,
 } from '@fluentui/react-icons';
-import { CompareDiffField, CompareStatusBadge } from '../compare';
+import { CompareDiffField, CompareRevertButton, CompareStatusBadge } from '../compare';
 import {
   MultiSelectSetting,
   MultiAddExpressionEditor,
@@ -62,7 +62,7 @@ import type { FC } from 'react';
 import { useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch, useSelector } from 'react-redux';
-import { useActionMetadata } from '../../core/state/workflow/workflowSelectors';
+import { selectEffectiveNodesMetadata, useActionMetadata } from '../../core/state/workflow/workflowSelectors';
 import constants from '../../common/constants';
 import { AdvancedSettingsMessage } from './advancedSettingsMessage';
 import { updateParameterConditionalVisibilityAndRefreshOutputs } from '../../core/actions/bjsworkflow/initialize';
@@ -77,6 +77,7 @@ export type CompareChangeStatus = Exclude<CompareStatus, 'unchanged'>;
 export interface CompareSettingDiff {
   status: CompareChangeStatus;
   beforeSettingProp?: any;
+  onRevert?: () => void;
 }
 
 type SettingBase = {
@@ -157,6 +158,7 @@ export interface SettingsSectionProps {
   settings: Settings[];
   isReadOnly?: boolean;
   compareStatus?: CompareChangeStatus;
+  onCompareRevert?: () => void;
   onHeaderClick?: HeaderClickHandler;
   validationErrors?: ValidationError[];
   onDismiss?: WarningDismissHandler;
@@ -165,8 +167,30 @@ export interface SettingsSectionProps {
 export const CompareDiffIndicator: FC<{
   status: CompareChangeStatus;
   className?: string;
-}> = ({ status, className }) => {
-  return <CompareStatusBadge status={status} variant="indicator" className={className} data-testid={`compare-diff-indicator-${status}`} />;
+  onRevert?: () => void;
+  revertTestId?: string;
+}> = ({ status, className, onRevert, revertTestId }) => {
+  const styles = useSettingSectionCompareStyles();
+
+  const badge = (
+    <CompareStatusBadge
+      status={status}
+      variant="indicator"
+      className={onRevert ? undefined : className}
+      data-testid={`compare-diff-indicator-${status}`}
+    />
+  );
+
+  if (!onRevert) {
+    return badge;
+  }
+
+  return (
+    <span className={mergeClasses(styles.compareIndicatorGroup, className)}>
+      {badge}
+      <CompareRevertButton onClick={onRevert} data-testid={revertTestId ?? `compare-revert-${status}`} />
+    </span>
+  );
 };
 
 export const SettingsSection: FC<SettingsSectionProps> = ({
@@ -179,6 +203,7 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
   expanded,
   isReadOnly,
   compareStatus,
+  onCompareRevert,
   settings,
   onHeaderClick,
   validationErrors,
@@ -237,17 +262,37 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
   return (
     <div className="msla-setting-section">
       <div className="msla-setting-section-content">
-        <Button
-          className="msla-setting-section-header"
-          onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
-          icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-          appearance={'subtle'}
-          aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
-        >
-          {title}
-          {compareStatus ? <CompareDiffIndicator status={compareStatus} className={compareStyles.sectionHeaderBadge} /> : null}
-          {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
-        </Button>
+        {compareStatus && onCompareRevert ? (
+          <div className={compareStyles.sectionHeaderRow}>
+            <Button
+              className="msla-setting-section-header"
+              onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
+              icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+              appearance={'subtle'}
+              aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
+            >
+              {title}
+              {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
+            </Button>
+            <CompareDiffIndicator
+              status={compareStatus}
+              onRevert={onCompareRevert}
+              revertTestId={sectionName ? `compare-revert-section-${sectionName}` : undefined}
+            />
+          </div>
+        ) : (
+          <Button
+            className="msla-setting-section-header"
+            onClick={() => handleSectionClick(sectionName as SettingSectionName | undefined)}
+            icon={expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            appearance={'subtle'}
+            aria-label={`${expanded ? expandedLabel : collapsedLabel} ${title}, ${expanded ? expandAriaLabel : collapseAriaLabel}`}
+          >
+            {title}
+            {compareStatus ? <CompareDiffIndicator status={compareStatus} className={compareStyles.sectionHeaderBadge} /> : null}
+            {(validationErrors?.length ?? 0) > 0 && <Badge className="error-dot" size="extra-small" color="danger" />}
+          </Button>
+        )}
         {internalSettings}
       </div>
     </div>
@@ -272,7 +317,7 @@ const Setting = ({
   const isAgent = normalizedType === constants.NODE.TYPE.AGENT;
 
   const operationInfo = useOperationInfo(nodeId);
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
 
   const updateHideErrorMessage = (index: number, b: boolean) => {
     setHideErrorMessage([...hideErrorMessage.slice(0, index), b, ...hideErrorMessage.slice(index + 1)]);
@@ -401,7 +446,11 @@ const Setting = ({
                 <div className={compareStyles.labelWithHelp}>
                   {displayLabel ? <Label isRequiredField={tokenProp.required} text={displayLabel} /> : null}
                   {displayHelpText ? <InfoDot title={displayLabel} description={displayHelpText} /> : null}
-                  <CompareDiffIndicator status={compareDiff.status} />
+                  <CompareDiffIndicator
+                    status={compareDiff.status}
+                    onRevert={compareDiff.onRevert}
+                    revertTestId={`compare-revert-param-${baseId}`}
+                  />
                 </div>
               </div>
             ) : null}

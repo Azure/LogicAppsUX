@@ -7,21 +7,25 @@ import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import type { ReactNode } from 'react';
 import commonConstants from '../../../../common/constants';
+import { compareSlice } from '../../compare/compareSlice';
+import { Deserialize } from '../../../parsers/BJSWorkflow/BJSDeserializer';
 import workflowReducer, { initialWorkflowState } from '../workflowSlice';
 import type { Operations } from '../workflowInterfaces';
 import { useIsWorkflowEmpty } from '../workflowSelectors';
 
 const placeholderTriggerId = commonConstants.NODE.TYPE.PLACEHOLDER_TRIGGER;
 
-const createTestStore = (operations: Record<string, unknown>) => {
+const createTestStore = (operations: Record<string, unknown>, baselineDeserialized?: ReturnType<typeof Deserialize>) => {
   return configureStore({
     reducer: {
       workflow: workflowReducer,
+      compare: compareSlice.reducer,
     },
     preloadedState: {
       // Spread the real initial state so the slice shape stays consistent; the selector
       // only inspects operation ids, so the operation values are intentionally minimal.
       workflow: { ...initialWorkflowState, operations: operations as Operations },
+      compare: { ...compareSlice.getInitialState(), isCompareView: Boolean(baselineDeserialized), baselineDeserialized },
     },
   });
 };
@@ -39,6 +43,17 @@ describe('workflowSelectors - useIsWorkflowEmpty', () => {
 
   it('returns true when the only operation is the placeholder trigger', () => {
     const store = createTestStore({ [placeholderTriggerId]: { type: 'placeholder' } });
+    const { result } = renderHook(() => useIsWorkflowEmpty(), { wrapper: createWrapper(store) });
+    expect(result.current).toBe(true);
+  });
+
+  it('still treats Draft as empty when Compare displays a removed Production trigger', () => {
+    const baseline = Deserialize(
+      { $schema: '', contentVersion: '1.0.0.0', triggers: { manual: { type: 'Request', kind: 'Http' } }, actions: {} },
+      null,
+      false
+    );
+    const store = createTestStore({ [placeholderTriggerId]: { type: 'placeholder' } }, baseline);
     const { result } = renderHook(() => useIsWorkflowEmpty(), { wrapper: createWrapper(store) });
     expect(result.current).toBe(true);
   });

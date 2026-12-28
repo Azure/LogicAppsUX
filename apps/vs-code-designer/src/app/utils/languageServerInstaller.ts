@@ -25,10 +25,13 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
   const shouldExtract = await shouldUpdateFromRevision(assetManifest.serverSha256, serverRevisionMarkerFile, lspServerDllPath);
 
   if (shouldExtract) {
-    await stopLanguageClientForUpdate();
-  }
+    try {
+      await ext.languageClientRegistry.stopAll();
+    } catch (error) {
+      await tryRestartLanguageClients();
+      throw new Error(`Error stopping language clients before update: ${error}`);
+    }
 
-  if (shouldExtract) {
     try {
       if (await fse.pathExists(lspServerPath)) {
         await removeWithRetry(lspServerPath);
@@ -46,7 +49,19 @@ export async function installLogicAppsLanguageServerAssets(): Promise<void> {
       await cleanupStaleLspServerFolders(targetDirectory);
     } catch (error) {
       throw new Error(`Error extracting LSP server: ${formatLockedFileError(error)}`);
+    } finally {
+      await tryRestartLanguageClients();
     }
+  }
+}
+
+async function tryRestartLanguageClients(): Promise<void> {
+  try {
+    await ext.languageClientRegistry.startAll();
+  } catch (recoveryError) {
+    ext.outputChannel?.appendLog(
+      `Failed to restore Logic Apps language clients after replacement preparation failed: ${String(recoveryError)}`
+    );
   }
 }
 
@@ -90,22 +105,6 @@ async function cleanupStaleLspServerFolders(targetDirectory: string): Promise<vo
     );
   } catch (error) {
     ext.outputChannel?.appendLog(`Unable to clean stale LSP server folders: ${error}`);
-  }
-}
-
-async function stopLanguageClientForUpdate(): Promise<void> {
-  const languageClient = ext.languageClient;
-  if (!languageClient) {
-    return;
-  }
-
-  try {
-    await languageClient.stop();
-    if (ext.languageClient === languageClient) {
-      ext.languageClient = undefined;
-    }
-  } catch (error) {
-    throw new Error(`Error stopping language client before update: ${error}`);
   }
 }
 

@@ -48,6 +48,7 @@ export {
 export {
   getActiveGraphLoadGeneration,
   isActiveGraphMetadataReady,
+  useIsActiveGraphMetadataReady,
   invalidateGraphLoadGeneration,
 } from './parsers/ParseReduxAction';
 export {
@@ -137,11 +138,20 @@ export { getConsumptionWorkflowPayloadForCreate } from './templates/utils/create
 export * from './state/modal/modalSelectors';
 export * from './state/modal/modalSlice';
 export {
+  REMOVED_WORKFLOW_PARAM_ID_PREFIX,
+  recomputeCompareDiff,
+  revertCompareNode,
+  revertCompareNote,
+  revertCompareRunAfter,
+  revertCompareWorkflowParameter,
+} from './actions/bjsworkflow/compare';
+export {
   clearCompareState,
   setCompareState,
   useCompareLabels,
   useCompareSummary,
   useEdgeCompareStatus,
+  useIsCompareEditable,
   useIsCompareView,
   useNodeCompareData,
   useNodeCompareStatus,
@@ -153,6 +163,8 @@ export {
 export {
   diffNonWorkflowData,
   getEdgeCompareKey,
+  isConnectionReferenceRemovedInCompare,
+  isNodeRemovedInCompare,
   mergeDeserializedWorkflows,
   type CategoryCompareCounts,
   type CompareDiffResult,

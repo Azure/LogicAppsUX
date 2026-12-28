@@ -18,6 +18,9 @@ vi.mock('../../../../core/actions/bjsworkflow/delete', () => ({
   deleteGraphNode: vi.fn(),
   deleteOperations: vi.fn(),
 }));
+vi.mock('../../../../core/state/compare', () => ({
+  useIsNodeOrAncestorRemovedInCompare: () => false,
+}));
 vi.mock('../../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useReadOnly: () => false,
   useMonitoringView: () => state.monitoring,

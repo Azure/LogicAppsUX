@@ -1,7 +1,7 @@
-import { updateFoundryAgentViaProxy, CognitiveServiceService } from '@microsoft/logic-apps-shared';
+import { clone, updateFoundryAgentViaProxy, CognitiveServiceService, getRecordEntry } from '@microsoft/logic-apps-shared';
 import type { UpdateFoundryAgentOptions } from '@microsoft/logic-apps-shared';
 
-interface PendingFoundryUpdate {
+export interface PendingFoundryUpdate {
   projectEndpoint: string;
   agentId: string;
   updates: UpdateFoundryAgentOptions;
@@ -93,4 +93,39 @@ export function hasPendingFoundryUpdates(): boolean {
 /** Retrieve the pending update for a specific node (if any). */
 export function getPendingFoundryUpdate(nodeId: string): PendingFoundryUpdate | undefined {
   return pendingUpdates.get(nodeId);
+}
+
+/** Snapshot all pending Foundry updates as a detached plain record (used by Undo/Redo). */
+export function getAllPendingFoundryUpdates(): Record<string, PendingFoundryUpdate> {
+  const snapshot: Record<string, PendingFoundryUpdate> = {};
+  for (const [nodeId, update] of pendingUpdates.entries()) {
+    snapshot[nodeId] = clone(update);
+  }
+  return snapshot;
+}
+
+/** Replace the pending Foundry updates map from a previously captured Undo/Redo snapshot. */
+export function restorePendingFoundryUpdates(snapshot?: Record<string, PendingFoundryUpdate>): void {
+  pendingUpdates.clear();
+  if (!snapshot) {
+    return;
+  }
+  for (const [nodeId, update] of Object.entries(snapshot)) {
+    pendingUpdates.set(nodeId, clone(update));
+  }
+}
+
+export function reconcilePendingFoundryUpdates(
+  renamedIds: Record<string, string>,
+  liveIds: ReadonlySet<string>,
+  revertedIds?: ReadonlySet<string>
+): void {
+  const entries = Array.from(pendingUpdates.entries());
+  pendingUpdates.clear();
+  for (const [id, update] of entries) {
+    const resolvedId = getRecordEntry(renamedIds, id) ?? id;
+    if (liveIds.has(resolvedId) && !revertedIds?.has(id) && !revertedIds?.has(resolvedId)) {
+      pendingUpdates.set(resolvedId, update);
+    }
+  }
 }

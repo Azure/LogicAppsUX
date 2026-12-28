@@ -186,7 +186,6 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
   );
 
   const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
-  const isCompareUnchanged = compareStatus === 'unchanged';
   const compareStatusLabel = useCompareStatusLabel(activeCompareStatus);
   const accessibleLabel = compareStatusLabel ? `${cardAltText}, ${compareStatusLabel}` : cardAltText;
 
@@ -223,7 +222,6 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
           styles.root,
           styles.scope,
           !active && styles.inactive,
-          isCompareUnchanged && styles.compareUnchanged,
           activeCompareStatus === 'added' && styles.compareAdded,
           activeCompareStatus === 'modified' && styles.compareModified,
           activeCompareStatus === 'removed' && styles.compareRemoved,
@@ -262,7 +260,6 @@ export const SubgraphCard: React.FC<SubgraphCardProps> = ({
           styles.scope,
           styles.small,
           !active && styles.inactive,
-          isCompareUnchanged && styles.compareUnchanged,
           isPinned && styles.pinned,
           isSelected && styles.selected
         )}

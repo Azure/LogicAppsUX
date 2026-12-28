@@ -8,12 +8,6 @@ export const useNoteNodeStyles = makeStyles({
       pointerEvents: 'auto',
     },
   },
-  compareUnchanged: {
-    '& .fui-Card': {
-      border: `1px solid ${tokens.colorNeutralStroke2}`,
-      boxShadow: 'none',
-    },
-  },
   noteCard: {
     position: 'relative',
     boxShadow: '0 0 2px rgba(0,0,0,0.24), 0 2px 4px rgba(0,0,0,0.28)',

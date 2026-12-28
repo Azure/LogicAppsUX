@@ -2,7 +2,8 @@ import { isCustomCodeParameter } from '@microsoft/designer-ui';
 import type { CustomCodeFileNameMapping } from '../../..';
 import Constants from '../../../common/constants';
 import { getServiceProviderConnectionMapping } from '../../utils/connectors/connectionExpression';
-import type { ConnectionReference, ConnectionReferences, WorkflowParameter } from '../../../common/models/workflow';
+import type { ConnectionMapping, ConnectionReference, ConnectionReferences, WorkflowParameter } from '../../../common/models/workflow';
+import type { CompareBaselineOverlayMetadata } from '../../state/compare/compareSlice';
 import type { DeserializedWorkflow } from '../../parsers/BJSWorkflow/BJSDeserializer';
 import type { WorkflowNode } from '../../parsers/models/workflowNode';
 import type { ConnectorWithParsedSwagger } from '../../queries/connections';
@@ -18,6 +19,7 @@ import type {
   NodeOutputs,
 } from '../../state/operation/operationMetadataSlice';
 import operationMetadataReducer, {
+  clearOperationInfo,
   ErrorLevel,
   updateErrorDetails,
   initializeOperationInfo,
@@ -135,6 +137,9 @@ export const initializeOperationMetadata = async (
   dispatch: Dispatch,
   pasteParams?: PasteScopeAdditionalParams
 ): Promise<void> => {
+  if (!pasteParams) {
+    dispatch(clearOperationInfo());
+  }
   initializeConnectorsForReferences(references);
 
   const promises: Promise<NodeDataWithOperationMetadata[] | undefined>[] = [];
@@ -257,6 +262,7 @@ export const initializeOperationMetadata = async (
       outputTokens,
       variables,
       agentParameters,
+      clearExisting: !pasteParams,
     })
   );
 
@@ -273,18 +279,30 @@ export const initializeOperationMetadata = async (
  */
 export const deserializeCompareBaselineMetadata = async (
   prodWorkflow: DeserializedWorkflow,
-  modifiedNodeIds: Set<string>,
+  modifiedNodeIds: ReadonlySet<string>,
   references: ConnectionReferences,
   workflowParameters: Record<string, WorkflowParameter>,
   customCode: CustomCodeFileNameMapping,
-  workflowKind: WorkflowKind
+  workflowKind: WorkflowKind,
+  dynamicHydrateNodeIds?: ReadonlySet<string>
 ): Promise<{
   beforeInputParameters: Record<string, NodeInputs>;
   beforeSettings: Record<string, Settings>;
+  baselineMetadata: CompareBaselineOverlayMetadata;
 }> => {
+  const emptyBaselineMetadata: CompareBaselineOverlayMetadata = {
+    operationInfo: {},
+    operationMetadata: {},
+    outputParameters: {},
+    staticResults: {},
+    dependencies: {},
+    connectionsMapping: {},
+  };
   if (modifiedNodeIds.size === 0) {
-    return { beforeInputParameters: {}, beforeSettings: {} };
+    return { beforeInputParameters: {}, beforeSettings: {}, baselineMetadata: emptyBaselineMetadata };
   }
+
+  await initializeConnectorsForReferences(references);
 
   const capturedActions: Parameters<typeof operationMetadataReducer>[1][] = [];
   const captureDispatch = ((action: Parameters<typeof operationMetadataReducer>[1]) => {
@@ -376,38 +394,55 @@ export const deserializeCompareBaselineMetadata = async (
     isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, action);
   }
   isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, initializeNodes({ nodes: allNodeData }));
+  let connectionsMapping: ConnectionMapping = {};
   try {
-    const connectionsMapping = await getConnectionsMappingForNodes(prodWorkflow).catch(() => ({}));
-    const variables = initializeVariables(operations, allNodeData);
-    const outputTokens = initializeOutputTokensForOperations(allNodeData, operations, prodWorkflow.graph, nodesMetadata);
-    const workflowParameterDefinitions = Object.entries(workflowParameters).reduce<Record<string, WorkflowParameter & { name: string }>>(
-      (acc, [name, param]) => {
-        acc[name] = { ...param, name };
-        return acc;
-      },
-      {}
-    );
-    const getIsolatedState = () =>
-      ({
-        operations: isolatedOperationsState,
-        workflow: { operations, nodesMetadata, workflowKind, idReplacements: {} },
-        connections: { connectionsMapping, connectionReferences: references },
-        tokens: { variables, outputTokens },
-        workflowParameters: { definitions: workflowParameterDefinitions },
-      }) as unknown as RootState;
-    const isolatedDispatch: Dispatch = (action) => {
-      isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, action);
-      return action;
-    };
-    await initializeDynamicDataInNodes(getIsolatedState, isolatedDispatch, Array.from(modifiedNodeIds));
+    connectionsMapping = await getConnectionsMappingForNodes(prodWorkflow).catch(() => ({}));
+    const dynamicIds = dynamicHydrateNodeIds ?? modifiedNodeIds;
+    if (dynamicIds.size > 0) {
+      const variables = initializeVariables(operations, allNodeData);
+      const outputTokens = initializeOutputTokensForOperations(allNodeData, operations, prodWorkflow.graph, nodesMetadata);
+      const workflowParameterDefinitions = Object.entries(workflowParameters).reduce<Record<string, WorkflowParameter & { name: string }>>(
+        (acc, [name, param]) => {
+          acc[name] = { ...param, name };
+          return acc;
+        },
+        {}
+      );
+      const getIsolatedState = () =>
+        ({
+          operations: isolatedOperationsState,
+          workflow: { operations, nodesMetadata, workflowKind, idReplacements: {} },
+          connections: { connectionsMapping, connectionReferences: references },
+          tokens: { variables, outputTokens },
+          workflowParameters: { definitions: workflowParameterDefinitions },
+        }) as unknown as RootState;
+      const isolatedDispatch: Dispatch = (action) => {
+        isolatedOperationsState = operationMetadataReducer(isolatedOperationsState, action);
+        return action;
+      };
+      await initializeDynamicDataInNodes(getIsolatedState, isolatedDispatch, Array.from(dynamicIds));
+    }
   } catch {
     // Fall back to static deserialized inputs when dynamic hydration services are unavailable.
   }
 
+  const getChannelOwnerAgentId = (nodeId: string): string | undefined => {
+    const inputIdx = nodeId.indexOf(Constants.CHANNELS.INPUT);
+    if (inputIdx > 0) {
+      return nodeId.slice(0, inputIdx);
+    }
+    const outputIdx = nodeId.indexOf(Constants.CHANNELS.OUTPUT);
+    if (outputIdx > 0) {
+      return nodeId.slice(0, outputIdx);
+    }
+    return undefined;
+  };
+
   const beforeInputParameters: Record<string, NodeInputs> = {};
   const beforeSettings: Record<string, Settings> = {};
   for (const data of allNodeData) {
-    if (!modifiedNodeIds.has(data.id)) {
+    const channelOwnerAgentId = getChannelOwnerAgentId(data.id);
+    if (!modifiedNodeIds.has(data.id) && (!channelOwnerAgentId || !modifiedNodeIds.has(channelOwnerAgentId))) {
       continue;
     }
     const hydratedInputs = isolatedOperationsState.inputParameters[data.id] ?? data.nodeInputs;
@@ -419,7 +454,16 @@ export const deserializeCompareBaselineMetadata = async (
     }
   }
 
-  return { beforeInputParameters, beforeSettings };
+  const baselineMetadata: CompareBaselineOverlayMetadata = {
+    operationInfo: { ...isolatedOperationsState.operationInfo },
+    operationMetadata: { ...isolatedOperationsState.operationMetadata },
+    outputParameters: { ...isolatedOperationsState.outputParameters },
+    staticResults: { ...isolatedOperationsState.staticResults },
+    dependencies: { ...isolatedOperationsState.dependencies },
+    connectionsMapping,
+  };
+
+  return { beforeInputParameters, beforeSettings, baselineMetadata };
 };
 
 const initializeConnectorsForReferences = async (references: ConnectionReferences): Promise<ConnectorWithParsedSwagger[]> => {

@@ -125,8 +125,18 @@ const useEffectiveConnectionRefs = (nodeId: string): ConnectionReferences => {
   }, [compareConnectionDiff, connectionReferences, isRemoved, rawBaselineRefs]);
 };
 
+const selectEffectiveConnectionMapping = (state: RootState, nodeId: string): ConnectionMapping => {
+  const baselineMapping = state.compare?.baselineMetadata?.connectionsMapping;
+  return isNodeRemovedInCompare(state.compare, nodeId) && baselineMapping && getRecordEntry(baselineMapping, nodeId) !== undefined
+    ? baselineMapping
+    : state.connections.connectionsMapping;
+};
+
+const useEffectiveConnectionMapping = (nodeId: string): ConnectionMapping =>
+  useSelector((state: RootState) => selectEffectiveConnectionMapping(state, nodeId));
+
 export const useNodeConnectionId = (nodeId: string): string => {
-  const connectionsMapping = useConnectionMapping();
+  const connectionsMapping = useEffectiveConnectionMapping(nodeId);
   const connectionReferences = useEffectiveConnectionRefs(nodeId);
   return useMemo(() => {
     const reference = getConnectionReference({ connectionsMapping, connectionReferences }, nodeId);
@@ -144,7 +154,7 @@ export const useConnectionMapping = (): ConnectionMapping => {
 };
 
 export const useNodeConnectionMapping = (nodeId: string): ConnectionMapping[string] | undefined =>
-  useSelector((state: RootState) => getRecordEntry(state.connections.connectionsMapping, nodeId));
+  useSelector((state: RootState) => getRecordEntry(selectEffectiveConnectionMapping(state, nodeId), nodeId));
 
 export const useConnectionRefs = (): ConnectionReferences => {
   return useSelector((state: RootState) => {
@@ -170,7 +180,7 @@ export const useShowIdentitySelectorQuery = (nodeId: string) => {
   const connectionId = useNodeConnectionId(nodeId);
   const { data: connection, isLoading } = useConnectionResource(connectionId);
   const operationInfo = useOperationInfo(nodeId);
-  const connectionsMapping = useConnectionMapping();
+  const connectionsMapping = useEffectiveConnectionMapping(nodeId);
   const connectionReferences = useEffectiveConnectionRefs(nodeId);
   const connectionReference = useMemo(
     () => getConnectionReference({ connectionsMapping, connectionReferences }, nodeId),

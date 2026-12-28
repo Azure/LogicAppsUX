@@ -59,6 +59,7 @@ describe('ensureWorkspace', () => {
   let context: any;
 
   beforeEach(() => {
+    (vscode.workspace as any).getWorkspaceFolder = vi.fn(() => testWorkspaceFolder);
     context = {
       telemetry: {
         properties: {},

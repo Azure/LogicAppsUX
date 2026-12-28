@@ -93,22 +93,6 @@ export async function createLogicAppAndWorkflow(
   }
 }
 
-const legacyAddWorkflowCallRegex = /^[ \t]*[A-Za-z_]\w*\.AddWorkflow\(\);\r?\n?/gm;
-
-/**
- * Removes old static workflow registration calls from Program.cs.
- */
-export const repairCodefulProgramFile = async (programFilePath: string): Promise<void> => {
-  const programContent = await fse.readFile(programFilePath, 'utf-8');
-  const updatedContent = programContent.replace(legacyAddWorkflowCallRegex, '');
-
-  if (updatedContent === programContent) {
-    return;
-  }
-
-  await fse.writeFile(programFilePath, updatedContent);
-};
-
 const getCodefulWorkflowTemplateFileName = (workflowType: WorkflowType | undefined): string => {
   switch (workflowType) {
     case WorkflowType.statefulCodeful:
@@ -144,12 +128,9 @@ export const createCodefulWorkflowFile = async (
   const csFilePath = path.join(logicAppFolderPath, `${workflowName}.cs`);
   await fse.writeFile(csFilePath, templateCSContent);
 
-  // Create or update Program.cs with the shared entry point
+  // Create Program.cs with the shared entry point for the first workflow
   const programFilePath = path.join(logicAppFolderPath, 'Program.cs');
-  if (await fse.pathExists(programFilePath)) {
-    await repairCodefulProgramFile(programFilePath);
-  } else {
-    // Create new Program.cs
+  if (!(await fse.pathExists(programFilePath))) {
     const templateProgramPath = getAssetPath('CodefulProjectTemplate', 'ProgramFile');
     const templateProgramContent = await fse.readFile(templateProgramPath, 'utf-8');
     const programContent = templateProgramContent.replace(/<%= logicAppNamespace %>/g, `${logicAppName}`);

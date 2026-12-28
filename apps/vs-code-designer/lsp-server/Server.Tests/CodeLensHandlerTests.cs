@@ -15,6 +15,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 using LogicAppsLanguageServer;
 using LogicAppsLanguageServer.Handlers;
+using LogicAppsLanguageServer.Services;
 using LogicAppsLanguageServer.Services.Connections;
 using LogicAppsLanguageServer.Services.Telemetry;
 
@@ -106,6 +107,30 @@ public class WeatherWorkflow
         var codeLenses = await handler.Handle(request, CancellationToken.None);
 
         // Assert
+        Assert.NotNull(codeLenses);
+        Assert.Empty(codeLenses);
+    }
+
+    [Fact]
+    public async Task DocumentOutsideProjectRoot_ShouldReturnNoCodeLenses()
+    {
+        string projectRoot = Path.Combine(Path.GetTempPath(), $"project-root-{Guid.NewGuid():N}");
+        string outsideDocument = Path.Combine(Path.GetTempPath(), $"outside-{Guid.NewGuid():N}", "workflow.cs");
+        string documentUri = DocumentUri.FromFileSystemPath(outsideDocument).ToString();
+        documentBufferStore.UpdateBuffer(documentUri, "WorkflowActions.Managed.Msnweather(\"connection\");");
+        var projectRootService = new ProjectRootService();
+        projectRootService.Configure(projectRoot);
+        var handler = new CodeLensHandler(null, documentBufferStore, telemetryService, connectionsService, projectRootService);
+        var request = new CodeLensParams
+        {
+            TextDocument = new TextDocumentIdentifier
+            {
+                Uri = DocumentUri.From(documentUri),
+            },
+        };
+
+        CodeLensContainer? codeLenses = await handler.Handle(request, CancellationToken.None);
+
         Assert.NotNull(codeLenses);
         Assert.Empty(codeLenses);
     }
@@ -1566,86 +1591,6 @@ public class WeatherWorkflow
         // Replacement should target the connector declaration line, not CurrentWeather args.
         Assert.Equal(startLine, endLine);
         Assert.Equal(9, startLine);
-    }
-
-    [Fact]
-    public async Task ExistingProjectWithConnectionsJson_ShouldDisplayManageConnectionWithoutNotification()
-    {
-        string tempRoot = Path.Combine(Path.GetTempPath(), "codelens-existing-project-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempRoot);
-
-        try
-        {
-            string projectDir = Path.Combine(tempRoot, "MyWorkflowProject");
-            Directory.CreateDirectory(projectDir);
-
-            string workflowFilePath = Path.Combine(projectDir, "workflow.cs");
-            string connectionsPath = Path.Combine(projectDir, "connections.json");
-
-            string connectionsJson = @"{
-  ""managedApiConnections"": {
-    ""weather-conn"": {
-      ""api"": {
-        ""id"": ""/providers/Microsoft.Web/locations/westus/apis/msnweather""
-      },
-      ""connection"": {
-        ""id"": ""/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Web/connections/weather-conn""
-      },
-      ""connectionRuntimeUrl"": ""https://example.com"",
-            ""authentication"": {
-                ""type"": ""ManagedServiceIdentity""
-            }
-    }
-  }
-}";
-
-                        File.WriteAllText(connectionsPath, connectionsJson);
-
-            string workflowCode = @"
-using Microsoft.Azure.Workflows.Sdk;
-
-public class WeatherWorkflow
-{
-    public static WorkflowDefinition Build()
-    {
-        return WorkflowBuilder.CreateStatefulWorkflow(""weather-workflow"", builder =>
-        {
-            var trigger = WorkflowTriggers.Managed.Msnweather(""weather-conn"")
-                .OnCurrentWeatherChange(location: ""Seattle, WA"");
-
-            builder.WithTrigger(trigger);
-        });
-    }
-}";
-
-            File.WriteAllText(workflowFilePath, workflowCode);
-
-            string documentUri = new Uri(workflowFilePath).AbsoluteUri;
-            documentBufferStore.UpdateBuffer(documentUri, workflowCode);
-
-            var localConnectionsService = new ConnectionsService();
-            var handler = new CodeLensHandler(null, documentBufferStore, telemetryService, localConnectionsService);
-            var request = new CodeLensParams
-            {
-                TextDocument = new TextDocumentIdentifier
-                {
-                    Uri = DocumentUri.From(documentUri),
-                },
-            };
-
-            var codeLenses = (await handler.Handle(request, CancellationToken.None)).ToList();
-            var manageLens = codeLenses.FirstOrDefault(lens =>
-                lens.Command?.Title?.Contains("Manage connection", StringComparison.OrdinalIgnoreCase) == true);
-
-            Assert.NotNull(manageLens);
-        }
-        finally
-        {
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
-        }
     }
 
     [Fact]

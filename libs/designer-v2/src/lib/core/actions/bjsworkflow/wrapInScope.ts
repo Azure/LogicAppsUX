@@ -58,7 +58,7 @@ export const wrapSelectedNodesInScope = createAsyncThunk(
   async (payload: WrapSelectedNodesPayload, { dispatch, getState }): Promise<string | undefined> => {
     const { nodeIds: rawNodeIds, scopeType } = payload;
     const state = getState() as RootState;
-    if (isWorkflowEditLocked(state.designerOptions, state.compare)) {
+    if (isWorkflowEditLocked(state.designerOptions)) {
       return;
     }
 

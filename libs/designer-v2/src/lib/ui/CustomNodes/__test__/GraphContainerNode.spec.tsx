@@ -3,6 +3,7 @@ import renderer from 'react-test-renderer';
 import GraphContainerNode from '../GraphContainerNode';
 import { vi, beforeEach, describe, Mock, it, expect } from 'vitest';
 import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeOrAncestorRemovedInCompare } from '../../../core/state/compare/compareSelectors';
 import { useIsNodeSelectedInOperationPanel } from '../../../core/state/panel/panelSelectors';
 import { useNodeMetadata } from '../../../core';
 import { useActionMetadata, useIsLeafNode, useParentNodeId, useRunData } from '../../../core/state/workflow/workflowSelectors';
@@ -18,6 +19,10 @@ vi.mock('../../../core/state/designerOptions/designerOptionsSelectors', () => ({
   useReadOnly: vi.fn(),
   useMonitoringView: vi.fn(),
   useSharedNodeUi: vi.fn().mockReturnValue(false),
+}));
+
+vi.mock('../../../core/state/compare/compareSelectors', () => ({
+  useIsNodeOrAncestorRemovedInCompare: vi.fn().mockReturnValue(false),
 }));
 
 vi.mock('../../../core/state/panel/panelSelectors', () => ({
@@ -70,6 +75,7 @@ describe('GraphContainerNode', () => {
   beforeEach(() => {
     (useSharedNodeUi as Mock).mockReturnValue(false);
     (useReadOnly as Mock).mockReturnValue(false);
+    (useIsNodeOrAncestorRemovedInCompare as Mock).mockReturnValue(false);
     (useIsNodeSelectedInOperationPanel as Mock).mockReturnValue(false);
     (useActionMetadata as Mock).mockReturnValue({});
     (useNodeMetadata as Mock).mockReturnValue({});
@@ -369,5 +375,17 @@ describe('GraphContainerNode', () => {
 
     expect(dropZone).toBeFalsy();
     expect(tree).toMatchSnapshot();
+  });
+
+  it('hides DropZone and marks EdgeDrawSourceHandle read-only for removed compare containers', () => {
+    (useIsLeafNode as Mock).mockReturnValue(true);
+    (useReadOnly as Mock).mockReturnValue(false);
+    (useIsNodeOrAncestorRemovedInCompare as Mock).mockReturnValue(true);
+    (useActionMetadata as Mock).mockReturnValue({ type: 'Scope' });
+
+    const tree = renderer.create(<GraphContainerNode {...defaultProps} />);
+    expect(tree.root.findAllByType(DropZone)).toHaveLength(0);
+    expect(tree.root.findByType(EdgeDrawSourceHandle).props.readOnly).toBe(true);
+    tree.unmount();
   });
 });
