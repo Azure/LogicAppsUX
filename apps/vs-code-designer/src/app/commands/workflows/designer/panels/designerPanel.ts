@@ -4,10 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 import { tryGetWebviewPanel } from '../../../../utils/codeless/common';
 import { getWebViewHTML } from '../../../../utils/codeless/getWebViewHTML';
-import { getRecordEntry, isEmptyString, resolveConnectionsReferences } from '@microsoft/logic-apps-shared';
+import { isEmptyString, resolveConnectionsReferences } from '@microsoft/logic-apps-shared';
 import type { IActionContext } from '@microsoft/vscode-azext-utils';
 import type { Artifacts, AzureConnectorDetails, ConnectionsData, FileDetails, Parameter } from '@microsoft/vscode-extension-logic-apps';
-import { azurePublicBaseUrl, workflowManagementBaseURIKey, designerVersionSetting, defaultDesignerVersion } from '../../../../../constants';
+import { azurePublicBaseUrl, designerVersionSetting, defaultDesignerVersion } from '../../../../../constants';
 import { ext } from '../../../../../extensionVariables';
 import { localize } from '../../../../../localize';
 import { isDesignerVersionNotificationSuppressed, suppressDesignerVersionNotification } from '../../../../state/notifications';
@@ -99,7 +99,7 @@ export abstract class DesignerPanel {
       : resolveConnectionsReferences(connectionsData, parametersData, localSettings);
 
     this.connectionData = resolvedConnections;
-    this.apiHubServiceDetails = this.getApiHubServiceDetails(azureDetails, localSettings);
+    this.apiHubServiceDetails = this.getApiHubServiceDetails(azureDetails);
     this.mapArtifacts = mapArtifacts;
     this.schemaArtifacts = artifacts.schemas ?? [];
 
@@ -158,9 +158,9 @@ export abstract class DesignerPanel {
     return str === '@parameters(' || str === '@appsetting(';
   }
 
-  protected getApiHubServiceDetails(azureDetails: AzureConnectorDetails, localSettings: Record<string, any>) {
+  protected getApiHubServiceDetails(azureDetails: AzureConnectorDetails) {
     const isApiHubEnabled = azureDetails.enabled;
-    const workflowManagementBaseUrl = getRecordEntry(localSettings, workflowManagementBaseURIKey) ?? azurePublicBaseUrl;
+    const workflowManagementBaseUrl = azureDetails.workflowManagementBaseUrl ?? azurePublicBaseUrl;
 
     return isApiHubEnabled
       ? {
