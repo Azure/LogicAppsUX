@@ -773,18 +773,40 @@ jobs:
       - name: Install system dependencies for virtual display
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgbm-dev libgtk-3-0 libnss3 libasound2t64 libxss1 libatk-bridge2.0-0 libatk1.0-0
+          sudo apt-get install -y --no-install-recommends \
+            xvfb \
+            libgbm-dev \
+            libgtk-3-0 \
+            libnss3 \
+            libasound2t64 \
+            libxss1 \
+            libatk-bridge2.0-0 \
+            libatk1.0-0 \
+            dbus \
+            gnome-keyring \
+            libglib2.0-bin \
+            libsecret-1-0 \
+            libsecret-tools
 
       - name: Run @vscode/test-cli Create Workspace label (${{ matrix.label }})
         id: run_cli_create_workspace_label
         working-directory: apps/vs-code-designer
         run: |
-          export PATH="$(dirname $(which node)):/usr/local/bin:/usr/bin:/bin:$PATH"
+          export PATH="$(dirname -- "$(command -v node)"):/usr/local/bin:/usr/bin:/bin:$PATH"
           echo "PATH=$PATH"
           mkdir -p .vscode-test/results
+          short_profile_parent="$(mktemp -d "$RUNNER_TEMP/la-gh-cw.XXXXXX")"
+          socket_probe="$short_profile_parent/user-data-${{ matrix.label }}/main.sock"
+          socket_bytes="$(printf '%s' "$socket_probe" | wc -c)"
+          if [ "$socket_bytes" -ge 100 ]; then
+            echo "Short Linux VS Code profile socket path budget exceeded: $socket_bytes bytes ($socket_probe)" >&2
+            exit 1
+          fi
           set +e
-          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" \
-            pnpm exec node scripts/run-e2e-cli.js --label "${{ matrix.label }}" 2>&1 | tee ".vscode-test/results/${{ matrix.label }}.log"
+          LA_E2E_CLI_USER_DATA_PARENT="$short_profile_parent" \
+            bash scripts/run-e2e-cli-linux-secure-session.sh \
+              xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" \
+              pnpm exec node scripts/run-e2e-cli.js --label "${{ matrix.label }}" 2>&1 | tee ".vscode-test/results/${{ matrix.label }}.log"
           status=${PIPESTATUS[0]}
           set -e
           outcome="success"
@@ -840,6 +862,23 @@ jobs:
           name: vscode-e2e-cli-generated-workspaces-${{ matrix.label }}
           path: apps/vs-code-designer/.vscode-test/generated-workspaces/
           if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 30
+
+      - name: Upload workspace Cancel diagnostics (always)
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && matrix.label == 'createWorkspaceCoreMatrix'
+        with:
+          name: vscode-e2e-cli-workspace-cancel-${{ matrix.label }}
+          path: |
+            apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/invocation.json
+            apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/wizard-handoff.json
+            apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/final-result.json
+            apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/code.log
+            apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/cancel.log
+            apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/screenshots/
+            apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/vscode-logs/
+          if-no-files-found: warn
           include-hidden-files: true
           retention-days: 30
 

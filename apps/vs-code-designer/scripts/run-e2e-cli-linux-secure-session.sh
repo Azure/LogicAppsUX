@@ -8,16 +8,30 @@ fail() {
   exit 1
 }
 
-[[ "${TF_BUILD:-}" == "True" || "${TF_BUILD:-}" == "true" ]] ||
-  fail 'This preparation is restricted to the existing isolated Azure Pipelines Linux job.'
-[[ -n "${AGENT_TEMPDIRECTORY:-}" && -d "$AGENT_TEMPDIRECTORY" && "$#" -gt 0 ]] ||
+ado_job=0
+github_job=0
+if [[ "${TF_BUILD:-}" == "True" || "${TF_BUILD:-}" == "true" ]]; then
+  ado_job=1
+fi
+if [[ "${GITHUB_ACTIONS:-}" == "True" || "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  github_job=1
+fi
+[[ "$ado_job" -ne "$github_job" ]] ||
+  fail 'This preparation requires exactly one supported isolated Azure Pipelines or GitHub Actions Linux job.'
+
+if [[ "$ado_job" == 1 ]]; then
+  job_temp="${AGENT_TEMPDIRECTORY:-}"
+else
+  job_temp="${RUNNER_TEMP:-}"
+fi
+[[ -n "$job_temp" && -d "$job_temp" && "$#" -gt 0 ]] ||
   fail 'Existing job temp directory and original test command are required.'
 
 if [[ "${1:-}" != "--inside-dbus" ]]; then
   for tool in dbus-run-session gnome-keyring-daemon gdbus secret-tool timeout node; do
     command -v "$tool" >/dev/null || fail "Required secure OS prerequisite is missing: $tool"
   done
-  session_root="$(mktemp -d "$AGENT_TEMPDIRECTORY/la-keyring.XXXXXX")"
+  session_root="$(mktemp -d "$job_temp/la-keyring.XXXXXX")"
   export XDG_DATA_HOME="$session_root/data"
   export XDG_RUNTIME_DIR="$session_root/runtime"
   export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"

@@ -1296,6 +1296,9 @@ Result artifacts and summaries are intentionally structured so users do not need
 - Each label uploads `vscode-e2e-cli-test-results-<label>` containing `<label>.json`, `<label>.junit.xml`, and `<label>.summary.md`.
 - Each label uploads raw logs as `vscode-e2e-cli-log-<label>`.
 - Each label uploads screenshots as `vscode-e2e-cli-screenshots-<label>` with 30-day retention.
+- The Core Matrix label separately uploads the exact supplementary Cancel diagnostic whitelist as
+  `vscode-e2e-cli-workspace-cancel-createWorkspaceCoreMatrix`: invocation and wizard handoff,
+  final result, Code/Cancel logs, required screenshots, and sanitized VS Code profile logs.
 - A follow-up `vscode-e2e-cli-create-workspace-report` job downloads all label result artifacts and writes an aggregate GitHub Actions dashboard with total passing, failing, pending, failed labels, and pass rate across the whole Create Workspace CLI matrix.
 - The aggregate report uploads `vscode-e2e-cli-test-results-summary`, which contains aggregate JSON, aggregate JUnit XML, a Markdown dashboard, and `vscode-e2e-cli-create-workspace-trend.jsonl` for pass-rate ingestion across workflow runs.
 

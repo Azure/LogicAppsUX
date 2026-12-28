@@ -1580,6 +1580,7 @@ function signalNumber(signal) {
     SIGKILL: 9,
     SIGSEGV: 11,
     SIGTERM: 15,
+    SIGTRAP: 5,
   };
   return signals[signal];
 }

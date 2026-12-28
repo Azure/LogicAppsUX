@@ -14,13 +14,19 @@ const bashPath = process.platform === 'win32' ? path.join(process.env.ProgramFil
 const bash = process.platform === 'win32' && fs.existsSync(bashPath) ? bashPath : 'bash';
 const shellPath = (value) => value.replaceAll('\\', '/');
 
-test('secure OS preparation and original handoff capture are wired into both existing Linux routes', () => {
+test('secure OS preparation and original handoff capture are wired into all existing Linux routes', () => {
   const setup = fs.readFileSync(path.join(repoRoot, '.azure-pipelines', 'templates', 'vscode-e2e-cli-setup.yml'), 'utf8');
   const suites = fs.readFileSync(path.join(repoRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8');
+  const github = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'vscode-e2e.yml'), 'utf8');
   assert.match(setup, /apt-get install -y --no-install-recommends[\s\S]*?gnome-keyring[\s\S]*?libsecret-tools/);
   assert.equal([...suites.matchAll(/bash scripts\/run-e2e-cli-linux-secure-session\.sh/g)].length, 2);
+  assert.equal([...github.matchAll(/bash scripts\/run-e2e-cli-linux-secure-session\.sh/g)].length, 1);
+  assert.match(github, /apt-get install -y --no-install-recommends[\s\S]*?gnome-keyring[\s\S]*?libsecret-tools/);
+  assert.match(github, /LA_E2E_CLI_REQUIRE_WORKSPACE_CANCEL:.*createWorkspaceCoreMatrix/);
   assert.match(suites, /'invocation\.json', 'wizard-handoff\.json', 'final-result\.json'/);
   assert.doesNotMatch(suites, /Copy-Item.*(?:XDG_DATA_HOME|XDG_RUNTIME_DIR|la-keyring)/);
+  assert.match(source, /GITHUB_ACTIONS/);
+  assert.match(source, /RUNNER_TEMP/);
   assert.match(source, /--foreground --unlock --components=secrets/);
   assert.match(source, /exec dbus-run-session -- bash/);
   assert.match(source, /provider_pid=\$!/);
@@ -137,7 +143,7 @@ exit ${exitCode}
   );
   const launch = `
 if command -v cygpath >/dev/null; then
-  for variable in UNIT_ROOT UNIT_BIN UNIT_NODE UNIT_SCRIPT UNIT_COMMAND AGENT_TEMPDIRECTORY; do
+  for variable in UNIT_ROOT UNIT_BIN UNIT_NODE UNIT_SCRIPT UNIT_COMMAND AGENT_TEMPDIRECTORY RUNNER_TEMP; do
     if [[ -n "\${!variable}" ]]; then
       printf -v "$variable" '%s' "$(cygpath -u "\${!variable}")"
       export "$variable"
@@ -154,20 +160,25 @@ fi
 source "$UNIT_SCRIPT" "$UNIT_COMMAND"
 `;
   try {
+    const githubActions = overrides.UNIT_GITHUB_ACTIONS === '1';
+    const fixtureOverrides = { ...overrides };
+    delete fixtureOverrides.UNIT_GITHUB_ACTIONS;
     const result = spawnSync(bash, ['-c', launch], {
       cwd: packageRoot,
       encoding: 'utf8',
       timeout: 20000,
       env: {
         ...process.env,
-        TF_BUILD: 'True',
-        AGENT_TEMPDIRECTORY: shellPath(root),
+        TF_BUILD: githubActions ? '' : 'True',
+        AGENT_TEMPDIRECTORY: githubActions ? '' : shellPath(root),
+        GITHUB_ACTIONS: githubActions ? 'true' : '',
+        RUNNER_TEMP: githubActions ? shellPath(root) : '',
         UNIT_ROOT: shellPath(root),
         UNIT_BIN: shellPath(bin),
         UNIT_NODE: shellPath(process.execPath),
         UNIT_SCRIPT: shellPath(script),
         UNIT_COMMAND: shellPath(command),
-        ...overrides,
+        ...fixtureOverrides,
       },
     });
     assert.equal(result.error, undefined, `Unit-owned shell fixture failed: ${String(result.error)}`);
@@ -187,18 +198,22 @@ source "$UNIT_SCRIPT" "$UNIT_COMMAND"
 
 test('unit-owned command fixtures require unlocked encrypted storage and preserve original exit', () => {
   for (const exitCode of [0, 7]) {
-    const result = runFixture({}, exitCode);
-    assert.equal(result.status, exitCode, result.output);
-    assert.equal(result.commandRan, true);
-    assert.equal(result.providerStarted, true);
-    assert.equal(result.providerStopped, true);
+    for (const overrides of [{}, { UNIT_GITHUB_ACTIONS: '1' }]) {
+      const result = runFixture(overrides, exitCode);
+      assert.equal(result.status, exitCode, result.output);
+      assert.equal(result.commandRan, true);
+      assert.equal(result.providerStarted, true);
+      assert.equal(result.providerStopped, true);
+    }
   }
 });
 
 test('unit-owned missing, locked, plaintext and preparation failures never run the original command', () => {
   for (const [overrides, expected] of [
-    [{ TF_BUILD: '' }, /restricted/],
+    [{ TF_BUILD: '' }, /exactly one supported/],
     [{ AGENT_TEMPDIRECTORY: '' }, /temp directory/],
+    [{ GITHUB_ACTIONS: 'true' }, /exactly one supported/],
+    [{ UNIT_GITHUB_ACTIONS: '1', RUNNER_TEMP: '' }, /temp directory/],
     [{ UNIT_MISSING_TOOL: '1' }, /missing: secret-tool/],
     [{ UNIT_EMPTY_PASSWORD: '1' }, /password generation failed/],
     [{ UNIT_PROVIDER_UNAVAILABLE: '1' }, /original unit provider unavailable/],

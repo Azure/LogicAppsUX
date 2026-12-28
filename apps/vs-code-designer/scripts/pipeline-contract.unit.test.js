@@ -205,6 +205,7 @@ testFullRollupGateScriptRejectsNonExecutedResults();
 testSuiteAttemptPublicationContract();
 testAzureCliIdentityScriptBehavior();
 testPipelineSafetyGuards();
+testGitHubCoreCancelContract();
 testDiagnosticsStagingScriptHandlesDirectSuiteLayout();
 testDiagnosticsStagingScriptHandlesDirectSuiteLayout({ http: true });
 testDiagnosticsStagingScriptHandlesDirectSuiteLayout({ msn: true });
@@ -3361,6 +3362,37 @@ function testGenericEvidencePipelineContract() {
     /workspaceMultiRoot/,
     'workspaceMultiRoot staging must not remain nested under createWorkspaceCoreMatrix'
   );
+}
+
+function testGitHubCoreCancelContract() {
+  const workflow = read('.github/workflows/vscode-e2e.yml');
+  const jobStart = workflow.indexOf('  vscode-e2e-cli-create-workspace:');
+  const jobEnd = workflow.indexOf('\n  vscode-e2e-cli-create-workspace-report:', jobStart);
+  assert.ok(jobStart >= 0 && jobEnd > jobStart, 'GitHub Create Workspace job must be present');
+  const job = workflow.slice(jobStart, jobEnd);
+  assert.match(job, /apt-get install -y --no-install-recommends[\s\S]*?dbus[\s\S]*?gnome-keyring[\s\S]*?libsecret-tools/);
+  assert.match(job, /LA_E2E_CLI_USER_DATA_PARENT="\$short_profile_parent"/);
+  assert.match(job, /bash scripts\/run-e2e-cli-linux-secure-session\.sh[\s\S]*?xvfb-run/);
+  assert.match(job, /LA_E2E_CLI_REQUIRE_WORKSPACE_CANCEL:.*createWorkspaceCoreMatrix/);
+
+  const uploadStart = job.indexOf('- name: Upload workspace Cancel diagnostics (always)');
+  const uploadEnd = job.indexOf('\n      - name:', uploadStart + 1);
+  assert.ok(uploadStart >= 0 && uploadEnd > uploadStart, 'GitHub Cancel diagnostics upload step must be present');
+  const upload = job.slice(uploadStart, uploadEnd);
+  const cancelRoot = 'apps/vs-code-designer/.vscode-test/evidence/createWorkspaceCoreMatrix/workspace-cancel-*/';
+  for (const entry of [
+    'invocation.json',
+    'wizard-handoff.json',
+    'final-result.json',
+    'code.log',
+    'cancel.log',
+    'screenshots/',
+    'vscode-logs/',
+  ]) {
+    assert.ok(upload.includes(cancelRoot + entry), `GitHub Cancel diagnostics upload is missing ${entry}`);
+  }
+  assert.match(upload, /if: always\(\) && matrix\.label == 'createWorkspaceCoreMatrix'/);
+  assert.doesNotMatch(upload, /workspace-cancel-\*\/\s*$/m, 'Cancel upload must remain an exact whitelist');
 }
 
 function testAllPlatformLaneEvidenceStagingFixtures() {

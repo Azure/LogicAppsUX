@@ -166,6 +166,8 @@ static const char *signal_name(int signal_number) {
     return "SIGINT";
   case SIGABRT:
     return "SIGABRT";
+  case SIGTRAP:
+    return "SIGTRAP";
   case SIGSEGV:
     return "SIGSEGV";
   default:

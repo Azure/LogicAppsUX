@@ -1,4 +1,4 @@
-/* global process, require, setTimeout */
+/* global __dirname, process, require, setTimeout */
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -256,6 +256,87 @@ test('regular Cancel launcher exit alone cannot authorize workspace deletion', a
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('SIGTRAP containment receipts retain abnormal exit truth without becoming malformed', () => {
+  const root = fs.mkdtempSync(path.join(controlsRoot, 'sigtrap-contract-'));
+  try {
+    const receipt = path.join(root, 'receipt.json');
+    fs.writeFileSync(
+      receipt,
+      JSON.stringify({
+        schemaVersion: 1,
+        mechanism: process.platform === 'win32' ? 'windows-job-object' : 'linux-subreaper',
+        containmentEstablished: true,
+        ownershipComplete: true,
+        rootPid: 123,
+        rootExitCode: 1,
+        rootSignal: 'SIGTRAP',
+        containmentEmpty: true,
+        retainedOriginalIdentitiesVerified: true,
+        escapedDescendants: [],
+        activeContainedProcesses: [],
+        activeContainedProcessCount: 0,
+        forcedTerminationAttempted: false,
+        forcedTerminationSucceeded: false,
+        postTerminationActiveProcessCount: 0,
+      })
+    );
+    const closure = readContainmentReceipt(receipt, 133, null);
+    assert.equal(closure.rootSignal, 'SIGTRAP');
+    assert.equal(closure.receiptValidated, true);
+    assert.equal(closure.hostOutcomeMatches, true);
+    assert.equal(closure.verified, true);
+    assert.equal(closure.lifecycleAcceptance.accepted, false);
+    assert.equal(closure.lifecycleAcceptance.reason, 'product-shutdown-resource-and-startup-proof-unavailable');
+    assert.match(fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8'), /case SIGTRAP:\s+return "SIGTRAP";/);
+  } finally {
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test(
+  'Linux SIGTRAP closure produces a valid native receipt without weakening lifecycle acceptance',
+  {
+    skip: process.platform !== 'linux',
+    timeout: 30_000,
+  },
+  async () => {
+    const root = fs.mkdtempSync(path.join(controlsRoot, 'sigtrap-receipt-'));
+    const previousArtifacts = process.env.LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT;
+    let launch;
+    try {
+      process.env.LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT = root;
+      const fixture = path.join(root, 'sigtrap.js');
+      fs.writeFileSync(fixture, "process.kill(process.pid, 'SIGTRAP');\n");
+      launch = spawnContainedProcess(process.execPath, [fixture], { env: process.env });
+      launch.child.stdout.resume();
+      launch.child.stderr.resume();
+      const { code, signal, closure } = await new Promise((resolve, reject) => {
+        launch.child.once('error', reject);
+        launch.child.once('close', (code, signal) => resolve({ code, signal, closure: launch.readClosure(code, signal) }));
+      });
+      assert.equal(code, 133);
+      assert.equal(signal, null);
+      assert.equal(closure.rootSignal, 'SIGTRAP');
+      assert.equal(closure.receiptValidated, true);
+      assert.equal(closure.hostOutcomeMatches, true);
+      assert.equal(closure.verified, true);
+      assert.equal(closure.retainedOriginalIdentitiesVerified, true);
+      assert.equal(closure.lifecycleAcceptance.accepted, false);
+      assert.equal(closure.lifecycleAcceptance.reason, 'product-shutdown-resource-and-startup-proof-unavailable');
+    } finally {
+      if (launch?.child.exitCode === null && launch.child.signalCode === null) {
+        launch.child.kill('SIGTERM');
+      }
+      if (previousArtifacts === undefined) {
+        delete process.env.LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT;
+      } else {
+        process.env.LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT = previousArtifacts;
+      }
+      fs.rmSync(root, { force: true, recursive: true });
+    }
+  }
+);
 
 for (const timing of ['during-root', 'during-grace']) {
   for (const signal of ['SIGTERM', 'SIGINT']) {
