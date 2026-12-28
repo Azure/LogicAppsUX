@@ -36,6 +36,7 @@ import {
   getFixtureManifestCreationCases,
   getPreviewCreationCases,
   getReviewBackCases,
+  getWorkflowTemplateContract,
 } from './createWorkspaceCases';
 import {
   functionAppExtensionRecommendations,
@@ -734,7 +735,7 @@ async function fillWorkspaceCreationFields(
   await waitForAsyncValidationToSettle(cdp, contextId);
 
   await setCheckboxOption(cdp, contextId, 'Logic App', true);
-  await setCheckboxOption(cdp, contextId, 'Custom Code', creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine');
+  await setCheckboxOption(cdp, contextId, 'Custom Code', creationCase.additionalProject !== undefined);
   await setCheckboxOption(cdp, contextId, 'Data Map', false);
   await assertNextButtonEnabled(cdp, contextId, `${creationCase.label} workspace selection`);
   await clickWizardButton(cdp, contextId, 'Next: Logic App');
@@ -743,16 +744,16 @@ async function fillWorkspaceCreationFields(
   await enterFieldValue(cdp, contextId, 'Logic App project name', creationCase.appName);
   await waitForFieldVisible(cdp, contextId, 'Workflow name');
   await enterFieldValue(cdp, contextId, 'Workflow name', creationCase.wfName);
-  await selectRadioOption(cdp, contextId, creationCase.appType === 'codeful' ? 'Codeful' : 'Codeless');
+  await selectRadioOption(cdp, contextId, creationCase.baseWorkflowType === 'codeful' ? 'Codeful' : 'Codeless');
   await selectDropdownOption(cdp, contextId, 'Workflow type', creationCase.workflowType);
 
-  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+  if (creationCase.additionalProject) {
     await assertNextButtonEnabled(cdp, contextId, `${creationCase.label} Logic App fields`);
     await clickWizardButton(cdp, contextId, 'Next: Custom Code');
-    await selectRadioOption(cdp, contextId, creationCase.appType === 'rulesEngine' ? 'Rules Engine' : 'Custom Code');
+    await selectRadioOption(cdp, contextId, creationCase.additionalProject === 'rulesEngine' ? 'Rules Engine' : 'Custom Code');
   }
 
-  if (creationCase.appType === 'customCode') {
+  if (creationCase.additionalProject === 'customCode') {
     await waitForFieldVisible(cdp, contextId, ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']);
     await selectDropdownOption(cdp, contextId, '.NET Version', supportedCustomCodeDotNetVersionLabel);
     await enterFieldValue(
@@ -763,7 +764,7 @@ async function fillWorkspaceCreationFields(
     );
     await enterFieldValue(cdp, contextId, ['Function namespace', 'Namespace', 'namespace'], requiredValue(creationCase.functionNamespace));
     await enterFieldValue(cdp, contextId, 'Function name', requiredValue(creationCase.functionName));
-  } else if (creationCase.appType === 'rulesEngine') {
+  } else if (creationCase.additionalProject === 'rulesEngine') {
     await waitForFieldVisible(cdp, contextId, ['Rules engine folder name', 'rules engine folder', 'Folder name']);
     await enterFieldValue(
       cdp,
@@ -786,15 +787,14 @@ async function assertWorkspaceCreationFields(
   creationCase: WorkspaceCreationCase,
   _parentPath: string
 ): Promise<void> {
-  const expectedFields: Array<{ labels: FieldLabels; value: string }> =
-    creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine'
-      ? []
-      : [
-          { labels: ['Logic App project name'], value: creationCase.appName },
-          { labels: 'Workflow name', value: creationCase.wfName },
-        ];
+  const expectedFields: Array<{ labels: FieldLabels; value: string }> = creationCase.additionalProject
+    ? []
+    : [
+        { labels: ['Logic App project name'], value: creationCase.appName },
+        { labels: 'Workflow name', value: creationCase.wfName },
+      ];
 
-  if (creationCase.appType === 'customCode') {
+  if (creationCase.additionalProject === 'customCode') {
     expectedFields.push(
       {
         labels: ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'],
@@ -803,7 +803,7 @@ async function assertWorkspaceCreationFields(
       { labels: ['Function namespace', 'Namespace', 'namespace'], value: requiredValue(creationCase.functionNamespace) },
       { labels: 'Function name', value: requiredValue(creationCase.functionName) }
     );
-  } else if (creationCase.appType === 'rulesEngine') {
+  } else if (creationCase.additionalProject === 'rulesEngine') {
     expectedFields.push(
       {
         labels: ['Rules engine folder name', 'rules engine folder', 'Folder name'],
@@ -823,24 +823,24 @@ async function assertWorkspaceCreationFields(
     );
   }
 
-  if (creationCase.appType === 'standard' || creationCase.appType === 'codeful') {
+  if (!creationCase.additionalProject) {
     assert.ok(
       await isDropdownValueSelected(cdp, contextId, 'Workflow type', creationCase.workflowType),
       `Expected ${creationCase.label} Workflow type dropdown to be ${creationCase.workflowType}`
     );
     assert.ok(
-      await isRadioOptionChecked(cdp, contextId, creationCase.appType === 'codeful' ? 'Codeful' : 'Codeless'),
+      await isRadioOptionChecked(cdp, contextId, creationCase.baseWorkflowType === 'codeful' ? 'Codeful' : 'Codeless'),
       `Expected ${creationCase.label} Logic App type to be checked`
     );
   }
 
-  if (creationCase.appType === 'customCode') {
+  if (creationCase.additionalProject === 'customCode') {
     assert.ok(
       await isDropdownValueSelected(cdp, contextId, '.NET Version', supportedCustomCodeDotNetVersionLabel),
       `Expected custom-code .NET Version to be ${supportedCustomCodeDotNetVersionLabel}`
     );
     assert.ok(await isRadioOptionChecked(cdp, contextId, 'Custom Code'), 'Expected Custom Code subtype to be checked');
-  } else if (creationCase.appType === 'rulesEngine') {
+  } else if (creationCase.additionalProject === 'rulesEngine') {
     assert.ok(await isRadioOptionChecked(cdp, contextId, 'Rules Engine'), 'Expected Rules Engine subtype to be checked');
   }
 }
@@ -852,7 +852,7 @@ async function captureWorkspaceCreationFormScreenshots(
   _parentPath: string,
   stage: string
 ): Promise<void> {
-  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+  if (creationCase.additionalProject) {
     await clickWizardButton(cdp, contextId, 'Back');
   }
   await clickWizardButton(cdp, contextId, 'Back');
@@ -865,10 +865,10 @@ async function captureWorkspaceCreationFormScreenshots(
     fields: [{ labels: ['Logic App project name'], value: creationCase.appName }],
     nextButton: 'enabled',
   });
-  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+  if (creationCase.additionalProject) {
     await clickWizardButton(cdp, contextId, 'Next: Custom Code');
     const folderLabels =
-      creationCase.appType === 'customCode'
+      creationCase.additionalProject === 'customCode'
         ? ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']
         : ['Rules engine folder name', 'rules engine folder', 'Folder name'];
     await captureCreateWorkspaceScreenshot(
@@ -910,7 +910,7 @@ async function captureWorkspaceCreationFormScreenshots(
 }
 
 function getCurrentCreateWorkspaceStepFieldContracts(creationCase: WorkspaceCreationCase): Array<{ labels: string[]; value?: string }> {
-  return creationCase.appType === 'customCode'
+  return creationCase.additionalProject === 'customCode'
     ? [
         {
           labels: ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name'],
@@ -919,7 +919,7 @@ function getCurrentCreateWorkspaceStepFieldContracts(creationCase: WorkspaceCrea
         { labels: ['Function namespace', 'Namespace', 'namespace'], value: creationCase.functionNamespace },
         { labels: ['Function name'], value: creationCase.functionName },
       ]
-    : creationCase.appType === 'rulesEngine'
+    : creationCase.additionalProject === 'rulesEngine'
       ? [
           { labels: ['Rules engine folder name', 'rules engine folder', 'Folder name'], value: creationCase.functionFolderName },
           { labels: ['Function namespace', 'Namespace', 'namespace'], value: creationCase.functionNamespace },
@@ -1078,15 +1078,12 @@ async function goToReviewAndBack(cdp: CdpEvaluator, contextId: number, creationC
 async function waitForFormStep(cdp: CdpEvaluator, contextId: number, creationCase: WorkspaceCreationCase): Promise<void> {
   const deadline = Date.now() + 10000;
   const expectedField =
-    creationCase.appType === 'customCode'
+    creationCase.additionalProject === 'customCode'
       ? ['Custom code folder name', 'custom code folder', 'Code folder name', 'Folder name']
-      : creationCase.appType === 'rulesEngine'
+      : creationCase.additionalProject === 'rulesEngine'
         ? ['Rules engine folder name', 'rules engine folder', 'Folder name']
         : 'Logic App project name';
-  const expectedValue =
-    creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine'
-      ? requiredValue(creationCase.functionFolderName)
-      : creationCase.appName;
+  const expectedValue = creationCase.additionalProject ? requiredValue(creationCase.functionFolderName) : creationCase.appName;
   while (Date.now() < deadline) {
     const fieldState = await getFieldState(cdp, contextId, expectedField).catch(() => undefined);
     if (fieldState?.value === expectedValue) {
@@ -1273,7 +1270,7 @@ async function waitForWorkspaceArtifacts(parentPath: string, creationCase: Works
 
   await waitForPathExists(path.join(appDir, creationCase.wfName, 'workflow.json'), 45000);
 
-  if (creationCase.appType === 'customCode' || creationCase.appType === 'rulesEngine') {
+  if (creationCase.additionalProject) {
     const functionFolderName = requiredValue(creationCase.functionFolderName);
     const functionName = requiredValue(creationCase.functionName);
     const functionDir = path.join(workspaceDir, functionFolderName);
@@ -1282,7 +1279,7 @@ async function waitForWorkspaceArtifacts(parentPath: string, creationCase: Works
     await waitForFunctionVsCodeArtifacts(functionDir);
   }
 
-  if (creationCase.appType === 'rulesEngine') {
+  if (creationCase.additionalProject === 'rulesEngine') {
     await waitForPathExists(path.join(appDir, 'Artifacts', 'Rules', 'SampleRuleSet.xml'), 45000);
     await waitForPathExists(path.join(appDir, 'Artifacts', 'Schemas', 'SchemaUser.xsd'), 45000);
   }
@@ -1322,9 +1319,9 @@ function verifyCreatedWorkspace(parentPath: string, creationCase: WorkspaceCreat
 
   verifyWorkflowDefinitionShape(workflowJson, creationCase);
 
-  if (creationCase.appType === 'customCode') {
+  if (creationCase.additionalProject === 'customCode') {
     verifyFunctionProject(workspaceDir, creationCase, workspaceContent);
-  } else if (creationCase.appType === 'rulesEngine') {
+  } else if (creationCase.additionalProject === 'rulesEngine') {
     verifyFunctionProject(workspaceDir, creationCase, workspaceContent);
     assert.ok(
       fs.existsSync(path.join(appDir, 'Artifacts', 'Rules', 'SampleRuleSet.xml')),
@@ -1779,19 +1776,30 @@ function verifyWorkflowDefinitionShape(workflowJson: WorkflowJson, creationCase:
 
   const actions = workflowJson.definition.actions ?? {};
   const triggers = workflowJson.definition.triggers ?? {};
+  const workflowTemplateContract = getWorkflowTemplateContract(creationCase);
 
-  if (creationCase.appType === 'standard') {
-    verifyStandardWorkflowDefinition(actions, triggers, creationCase);
-    return;
-  }
-
-  if (creationCase.appType === 'customCode') {
-    verifyCustomCodeWorkflowDefinition(actions, triggers, creationCase);
-    return;
-  }
-
-  if (creationCase.appType === 'rulesEngine') {
-    verifyRulesEngineWorkflowDefinition(actions, triggers, creationCase);
+  switch (workflowTemplateContract) {
+    case 'agent':
+    case 'standard': {
+      verifyStandardWorkflowDefinition(actions, triggers, creationCase);
+      return;
+    }
+    case 'customCode': {
+      verifyCustomCodeWorkflowDefinition(actions, triggers, creationCase);
+      return;
+    }
+    case 'rulesEngine': {
+      verifyRulesEngineWorkflowDefinition(actions, triggers, creationCase);
+      return;
+    }
+    case 'codeful': {
+      assert.fail(`${creationCase.label} codeful workflow contract should not include workflow.json`);
+      return;
+    }
+    default: {
+      const exhaustive: never = workflowTemplateContract;
+      assert.fail(`Unsupported workflow template contract: ${exhaustive}`);
+    }
   }
 }
 
@@ -1858,9 +1866,6 @@ function verifyCustomCodeWorkflowDefinition(
   triggers: Record<string, WorkflowTrigger>,
   creationCase: WorkspaceCreationCase
 ): void {
-  // Preview selections for custom-code currently reuse the custom-code starter workflow.
-  // The stable preview distinction for this app type is the top-level workflow kind,
-  // while the action/trigger contract remains the local-function template below.
   const actionName = 'Call_a_local_function_in_this_logic_app';
   const invokeAction = requiredAction(actions, actionName, creationCase);
   assert.strictEqual(invokeAction.type, 'InvokeFunction', `${creationCase.label} should invoke the generated local function`);
@@ -1889,9 +1894,6 @@ function verifyRulesEngineWorkflowDefinition(
   triggers: Record<string, WorkflowTrigger>,
   creationCase: WorkspaceCreationCase
 ): void {
-  // Preview selections for rules-engine currently reuse the rules starter workflow.
-  // The stable preview distinction for this app type is the top-level workflow kind,
-  // while the action/trigger contract remains the local-rules-function template below.
   const actionName = 'Call_a_local_rules_function_in_this_logic_app';
   const invokeAction = requiredAction(actions, actionName, creationCase);
   assert.strictEqual(invokeAction.type, 'InvokeFunction', `${creationCase.label} should invoke the generated local rules function`);
@@ -2096,7 +2098,7 @@ function verifyFunctionProject(workspaceDir: string, creationCase: WorkspaceCrea
   assert.ok(functionSource.includes(functionNamespace), `Function source should include namespace ${functionNamespace}`);
   assert.ok(functionSource.includes(functionName), `Function source should include function name ${functionName}`);
 
-  if (creationCase.appType === 'rulesEngine') {
+  if (creationCase.additionalProject === 'rulesEngine') {
     assert.ok(
       fs.existsSync(path.join(functionDir, 'ContosoPurchase.cs')),
       'Rules engine function folder should include ContosoPurchase.cs'

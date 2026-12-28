@@ -1,4 +1,10 @@
-import type { WorkspaceAppType, WorkspaceCreationCase, WorkflowType } from './createWorkspaceTypes';
+import type {
+  AdditionalProjectType,
+  WorkspaceAppType,
+  WorkspaceCreationCase,
+  WorkflowTemplateContract,
+  WorkflowType,
+} from './createWorkspaceTypes';
 import { uniqueName } from './testUtils';
 
 export function filterCreationCases(cases: WorkspaceCreationCase[], caseFilter: string | undefined): WorkspaceCreationCase[] {
@@ -73,6 +79,8 @@ export function createWorkspaceCase(
   const creationCase: WorkspaceCreationCase = {
     label,
     appType,
+    baseWorkflowType: appType === 'codeful' ? 'codeful' : 'codeless',
+    additionalProject: getAdditionalProject(appType),
     radioLabel,
     wsName: `${baseName}ws`,
     appName: `${baseName}app`,
@@ -87,4 +95,20 @@ export function createWorkspaceCase(
   }
 
   return creationCase;
+}
+
+export function getWorkflowTemplateContract(creationCase: WorkspaceCreationCase): WorkflowTemplateContract {
+  if (creationCase.baseWorkflowType === 'codeful') {
+    return 'codeful';
+  }
+
+  if (creationCase.workflowType === 'Autonomous agents (Preview)' || creationCase.workflowType === 'Conversational agents (Preview)') {
+    return 'agent';
+  }
+
+  return creationCase.additionalProject ?? 'standard';
+}
+
+function getAdditionalProject(appType: WorkspaceAppType): AdditionalProjectType | undefined {
+  return appType === 'customCode' || appType === 'rulesEngine' ? appType : undefined;
 }
