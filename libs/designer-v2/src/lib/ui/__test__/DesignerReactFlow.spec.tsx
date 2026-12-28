@@ -594,6 +594,28 @@ describe('DesignerReactFlow (designer-v2)', () => {
       expect(mockDispatch).not.toHaveBeenCalled();
     });
 
+    it('mirrors controlled React Flow select changes until the marquee is committed', () => {
+      render(<DesignerReactFlow canvasRef={createCanvasRef()} />);
+      mockDispatch.mockClear();
+
+      act(() => capturedReactFlowProps.onSelectionStart());
+      expect(capturedReactFlowProps.nodes.filter((node: any) => node.selected)).toEqual([]);
+
+      act(() =>
+        capturedReactFlowProps.onNodesChange([
+          { id: 'node1', type: 'select', selected: true },
+          { id: 'node2', type: 'select', selected: true },
+        ])
+      );
+      const selectedNodes = capturedReactFlowProps.nodes.filter((node: any) => node.selected);
+      expect(selectedNodes.map((node: any) => node.id)).toEqual(['node1', 'node2']);
+
+      act(() => capturedReactFlowProps.onSelectionChange({ nodes: selectedNodes }));
+      expect(mockDispatch).not.toHaveBeenCalled();
+      act(() => capturedReactFlowProps.onSelectionEnd());
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'panel/setNodeSelection', payload: ['node1', 'node2'] });
+    });
+
     it.each([
       { prior: ['node1'], selected: ['node1'], expected: [] },
       { prior: ['node1'], selected: ['node2'], expected: ['node1', 'node2'] },
