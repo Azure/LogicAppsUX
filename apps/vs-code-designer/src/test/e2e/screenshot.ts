@@ -626,6 +626,7 @@ async function captureCdpScreenshotCore(
   let sampleContextId = options.semanticContextId;
   let latchedContextId: number | undefined;
   let ownerBindingLatch: OwnerBindingInvalidationLatch | undefined;
+  let readinessDeadlineError: ScreenshotDeadlineError | undefined;
   const ensureSemanticLatchInstalled = async (): Promise<void> => {
     if (classification === 'diagnostic' || expectation.kind === 'diagnostic') {
       return;
@@ -684,9 +685,16 @@ async function captureCdpScreenshotCore(
         recordEvent('readiness-wait-start', undefined, { generation });
         sampleContextId = await assertBoundSemanticContext(cdp, sampleCdp, sampleContextId, expectation, options.binding, deadline);
         await ensureSemanticLatchInstalled();
-        stableSample = await waitForStableReadiness(sampleCdp, sampleContextId, expectation, generation, deadline, samples, (sample) =>
-          recordEvent('readiness-sample', sample)
-        );
+        try {
+          stableSample = await waitForStableReadiness(sampleCdp, sampleContextId, expectation, generation, deadline, samples, (sample) =>
+            recordEvent('readiness-sample', sample)
+          );
+        } catch (error) {
+          if (!(error instanceof ScreenshotDeadlineError)) {
+            throw error;
+          }
+          readinessDeadlineError = error;
+        }
         generation = stableSample?.generation ?? generation;
         recordEvent(stableSample?.ready ? 'stable-readiness' : 'readiness-unavailable', stableSample ?? samples.at(-1));
       }
@@ -872,7 +880,10 @@ async function captureCdpScreenshotCore(
       console.warn(`[screenshot] Diagnostic capture unavailable for ${safeName}: ${reasonCodes.join(', ')}`);
       return undefined;
     }
-    throw new Error(`Screenshot readiness failed for ${name}: ${reasonCodes.join(', ')}`);
+    throw new Error(
+      `Screenshot readiness failed for ${name}: ${reasonCodes.join(', ')}`,
+      readinessDeadlineError ? { cause: readinessDeadlineError } : undefined
+    );
   }
 
   if (!immediatePixelsPersisted) {
@@ -1767,6 +1778,9 @@ async function waitForStableReadiness(
     const previous = samples.at(-1);
     samples.push(snapshot);
     onSample(snapshot);
+    if (Date.now() >= deadline) {
+      throw new ScreenshotDeadlineError('Screenshot deadline exceeded');
+    }
     if (previous && isStableScreenshotSample(previous, snapshot)) {
       return snapshot;
     }

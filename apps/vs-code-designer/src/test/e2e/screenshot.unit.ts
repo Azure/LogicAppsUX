@@ -1450,29 +1450,39 @@ async function testReadinessUnavailableRecordsLastSampleDiagnostics(
   captureCdpScreenshot: typeof import('./screenshot').captureCdpScreenshot,
   setScreenshotFileSystemForTests: typeof import('./screenshot').setScreenshotFileSystemForTests
 ): Promise<void> {
+  let now = 100_000;
+  const deadline = now + 1000;
+  const clock = mock.method(Date, 'now', () => now);
   const writes = new Map<string, string>();
-  const cdp = new FakeCaptureCdp([
-    {
-      ready: false,
-      reasonCodes: ['designer-canvas-required-node-missing'],
-      blockers: [],
-      anchors: [{ name: 'body', visible: true, bounds: { left: 0, top: 0, width: 100, height: 100 } }],
-      viewport: { width: 100, height: 100, deviceScaleFactor: 1 },
-      counts: { canvasNodes: 4 },
-      generation: 0,
-      revision: 0,
-      structuralRevision: 0,
-      scrollY: 0,
-      expectationKind: 'designerCanvas',
-      details: {
-        designerCanvas: {
-          missing: ['required-0'],
-          matched: [],
-          covered: ['required-1'],
+  const cdp = new FakeCaptureCdp(
+    [
+      {
+        ready: false,
+        reasonCodes: ['designer-canvas-required-node-missing'],
+        blockers: [],
+        anchors: [{ name: 'body', visible: true, bounds: { left: 0, top: 0, width: 100, height: 100 } }],
+        viewport: { width: 100, height: 100, deviceScaleFactor: 1 },
+        counts: { canvasNodes: 4 },
+        generation: 0,
+        revision: 0,
+        structuralRevision: 0,
+        scrollY: 0,
+        expectationKind: 'designerCanvas',
+        details: {
+          designerCanvas: {
+            missing: ['required-0'],
+            matched: [],
+            covered: ['required-1'],
+          },
         },
       },
-    },
-  ]);
+    ],
+    {
+      onReadinessSample: () => {
+        now = deadline;
+      },
+    }
+  );
   const restore = setScreenshotFileSystemForTests({
     writeFileSync: (filePath, data) => writes.set(filePath, Buffer.isBuffer(data) ? data.toString('utf8') : String(data)),
   });
@@ -1480,12 +1490,20 @@ async function testReadinessUnavailableRecordsLastSampleDiagnostics(
     await assert.rejects(
       captureCdpScreenshot(cdp, 'readiness-unavailable-last-sample', {
         expectation: { kind: 'designerCanvas', label: 'readiness-unavailable-last-sample' },
-        timeoutMs: 25,
+        timeoutMs: 1000,
       }),
-      /Screenshot readiness failed/
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /Screenshot readiness failed/);
+        const cause = (error as Error & { cause?: unknown }).cause;
+        assert.ok(cause instanceof Error);
+        assert.strictEqual(cause.message, 'Screenshot deadline exceeded');
+        return true;
+      }
     );
   } finally {
     restore();
+    clock.mock.restore();
   }
 
   const metadataText = Array.from(writes.entries()).find(([filePath]) => filePath.endsWith('readiness-unavailable-last-sample.json'))?.[1];
@@ -2556,6 +2574,7 @@ class FakeCaptureCdp {
       resolveNodeError?: Error;
       ownerWorkbenchVisible?: boolean;
       onSend?: (method: string) => void;
+      onReadinessSample?: () => void;
     } = {}
   ) {
     this.targetUrl = options.targetUrl;
@@ -2730,6 +2749,7 @@ class FakeCaptureCdp {
     }
     const snapshotValue = this.readinessSnapshots[Math.min(this.readinessIndex, this.readinessSnapshots.length - 1)];
     this.readinessIndex++;
+    this.options.onReadinessSample?.();
     return snapshotValue as T;
   }
 
