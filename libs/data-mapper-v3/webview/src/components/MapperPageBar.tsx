@@ -1,4 +1,5 @@
-import { makeStyles } from '@fluentui/react-components';
+import { makeStyles, tokens } from '@fluentui/react-components';
+import { ErrorCircle16Filled } from '@fluentui/react-icons';
 // biome-ignore lint/style/useImportType: The classic JSX transform requires React at runtime.
 import React, { useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,6 +39,7 @@ const useStyles = makeStyles({
     fontWeight: 600,
   },
   group: { display: 'inline-flex', alignItems: 'center', borderLeft: '1px solid var(--vscode-panel-border, transparent)' },
+  errorIcon: { marginLeft: '6px', verticalAlign: 'text-bottom', color: tokens.colorStatusDangerForeground1 },
   deleteBtn: {
     width: '20px',
     height: '22px',
@@ -82,6 +84,7 @@ const useStyles = makeStyles({
 
 export interface PageBarItem {
   name: string;
+  errorCount: number;
 }
 
 export interface PageBarCallbacks {
@@ -156,11 +159,16 @@ function PageBarView({ pages, activePage, onSelect, onRename, onAdd, onDelete }:
                 <button
                   type="button"
                   className={`page-tab ${styles.tab} ${index === activePage ? styles.tabActive : ''}`}
+                  aria-current={index === activePage ? 'page' : undefined}
+                  aria-label={
+                    page.errorCount ? `${page.name}, ${page.errorCount} ${page.errorCount === 1 ? 'error' : 'errors'}` : undefined
+                  }
                   title="Double-click to rename"
                   onClick={() => handleSelect(index)}
                   onDoubleClick={() => beginRename(index)}
                 >
                   {page.name}
+                  {page.errorCount > 0 && <ErrorCircle16Filled className={styles.errorIcon} aria-hidden="true" />}
                 </button>
                 <button
                   type="button"

@@ -7,7 +7,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Field,
   makeStyles,
@@ -22,7 +21,7 @@ import {
 } from '@fluentui/react-components';
 import { Checkmark20Regular, CloudArrowUp20Regular, Code20Regular, Dismiss20Regular } from '@fluentui/react-icons';
 import type { AzurePublishQuery, PublishContext, PublishDestination, PublishTarget } from '../../../src/protocol/publishProtocol';
-import { VsCodeFluentProvider as FluentProvider } from '../fluentTheme';
+import { MapperDialogSurface, VsCodeFluentProvider as FluentProvider } from '../fluentTheme';
 
 interface PublishDialogProps {
   open: boolean;
@@ -336,7 +335,7 @@ export function PublishDialog({ open, onClose, loadContext, loadAzureResources, 
   return (
     <FluentProvider style={{ display: 'contents' }}>
       <Dialog open={open} onOpenChange={(_event, data) => !data.open && !publishing && onClose()}>
-        <DialogSurface className={styles.surface}>
+        <MapperDialogSurface className={styles.surface}>
           <DialogBody className={styles.body}>
             <div className={styles.header}>
               <DialogTitle className={styles.title} action={null}>
@@ -575,7 +574,7 @@ export function PublishDialog({ open, onClose, loadContext, loadAzureResources, 
               </DialogActions>
             </div>
           </DialogBody>
-        </DialogSurface>
+        </MapperDialogSurface>
       </Dialog>
     </FluentProvider>
   );

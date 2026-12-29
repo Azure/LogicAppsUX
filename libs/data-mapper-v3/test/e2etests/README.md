@@ -28,6 +28,9 @@ Normal runs rebuild a missing or stale webview bundle. Coverage runs always
 rebuild the development bundle and source map together. No development server
 is needed; the fixture serves the bundle through intercepted browser requests.
 
+The scripting dialog tests check that inactive tab labels use the VS Code
+foreground in light and dark themes and that Label and Comments still opens.
+
 ## Unit And Component Tests
 
 The focused suite runs separately from browser coverage:

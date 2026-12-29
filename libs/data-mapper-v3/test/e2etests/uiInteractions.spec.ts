@@ -266,6 +266,24 @@ test.describe('additional UI interactions', () => {
         );
         await ui.functoidNode().dblclick();
         const dialog = ui.page.getByRole('dialog');
+        const boundaryContrast = await dialog.evaluate((element) => {
+          const { borderTopColor, backgroundColor } = getComputedStyle(element);
+          const luminance = (color: string) => {
+            const channels = color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1);
+            if (!channels) {
+              throw new Error(`Expected an opaque dialog color, got ${color}`);
+            }
+            return channels.reduce((sum, channel, index) => {
+              const sRgb = Number(channel) / 255;
+              const linear = sRgb <= 0.04045 ? sRgb / 12.92 : ((sRgb + 0.055) / 1.055) ** 2.4;
+              return sum + linear * [0.2126, 0.7152, 0.0722][index];
+            }, 0);
+          };
+          const border = luminance(borderTopColor);
+          const surface = luminance(backgroundColor);
+          return (Math.max(border, surface) + 0.05) / (Math.min(border, surface) + 0.05);
+        });
+        expect(boundaryContrast).toBeGreaterThanOrEqual(3);
         expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
         await expect(dialog.getByRole('button', { name: 'OK', exact: true })).toBeInViewport();
         await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport();
@@ -288,13 +306,15 @@ test.describe('additional UI interactions', () => {
         expect(colors.background).toBe(colors.expectedBackground);
         expect(colors.foreground).toBe(colors.expectedForeground);
         for (const input of await dialog.getByRole('textbox', { name: /Fallback value for input/ }).all()) {
-          expect(
-            await input.evaluate((element) => {
-              const row = element.closest('li')!.getBoundingClientRect();
-              const field = element.getBoundingClientRect();
-              return field.bottom < row.bottom && field.right <= row.right && field.left >= row.left;
-            })
-          ).toBe(true);
+          await expect
+            .poll(() =>
+              input.evaluate((element) => {
+                const row = element.closest('li')!.getBoundingClientRect();
+                const field = element.getBoundingClientRect();
+                return field.bottom < row.bottom && field.right <= row.right && field.left >= row.left;
+              })
+            )
+            .toBe(true);
         }
         expect(
           await dialog

@@ -10,6 +10,7 @@ import type { ScriptingConfigDialog, ScriptingConfigResult, ScriptingConfigType,
 import type { SchemaNodePropertiesDialog, SchemaNodePropertiesViewModel, SchemaNodePropertyRow } from './SchemaNodePropertiesDialog';
 import { SchemaPathResolver } from '../../../src/schema/schemaPathResolver';
 import { functoidHeight, functoidWidth } from './functoidAutoLayout';
+import { getFunctoidConnectionIssues, getPageErrors, type PageErrors } from './functoidIssues';
 import type { LinkPropertiesDialog } from './LinkPropertiesDialog';
 import type { GridPropertiesDialog } from './GridPropertiesDialog';
 import type { EmptySchemaPlaceholder } from './EmptySchemaPlaceholder';
@@ -1387,13 +1388,20 @@ export class MapperAppController {
     }
   }
 
-  private renderView(): void {
+  private pageErrors: PageErrors[] = [];
+
+  private syncDiagnostics(): void {
+    this.pageErrors = getPageErrors(this.state.map?.pages ?? [], this.state.functoids);
     this.syncToolbar();
+    this.syncPageBar();
+  }
+
+  private renderView(): void {
+    this.syncDiagnostics();
     this.syncCopilot();
     this.syncPalette();
     this.syncSource();
     this.configureCanvas();
-    this.syncPageBar();
     this.syncTarget();
     this.syncBottom();
     this.syncStatus();
@@ -1407,6 +1415,8 @@ export class MapperAppController {
       disabled: !this.state.map,
       status: this.toolbarStatusMessage,
       onValidateAndCompile: () => this.validateAndCompile(),
+      pageErrors: this.pageErrors,
+      onRevealError: (pageId, functoidId) => this.revealFunctoidError(pageId, functoidId),
       onTest: () => this.runTestMap(),
       loadPublishContext: this.loadPublishContext,
       loadAzureResources: this.loadAzureResources,
@@ -1675,20 +1685,10 @@ export class MapperAppController {
 
   private syncPageBar(): void {
     this.pageBarEl.configure(
-      (this.state.map?.pages || []).map((page: any) => ({ name: page.name })),
+      this.pageErrors.map(({ name, errors }) => ({ name, errorCount: errors.length })),
       this.state.activePage,
       {
-        onSelect: (index) => {
-          if (this.tutorialLocked) {
-            return;
-          }
-          this.state.activePage = index;
-          this.setSelection([], []);
-          this.pendingLink = null;
-          this.replacingLink = null;
-          this.canvas.clearLinkPreview();
-          this.renderView();
-        },
+        onSelect: (index) => this.selectPage(index),
         onRename: (index, name) => {
           if (this.tutorialLocked) {
             return;
@@ -1704,6 +1704,31 @@ export class MapperAppController {
         onDelete: (index) => this.deletePage(index),
       }
     );
+  }
+
+  private selectPage(index: number, functoidId?: string): void {
+    if (this.tutorialLocked) {
+      return;
+    }
+    this.state.activePage = index;
+    this.setSelection([], functoidId ? [functoidId] : []);
+    this.pendingLink = null;
+    this.replacingLink = null;
+    this.canvas.clearLinkPreview();
+    this.renderView();
+  }
+
+  private revealFunctoidError(pageId: string, functoidId: string): void {
+    if (this.tutorialLocked) {
+      return;
+    }
+    const pageIndex = this.state.map?.pages.findIndex((page) => page.id === pageId && page.functoids.some(({ id }) => id === functoidId));
+    if (pageIndex === undefined || pageIndex < 0) {
+      this.showNotification('The functoid is no longer on the map.', 'warning');
+      return;
+    }
+    this.canvas.requestFunctoidReveal(pageId, functoidId);
+    this.selectPage(pageIndex, functoidId);
   }
 
   private syncBottom(): void {
@@ -2458,6 +2483,7 @@ export class MapperAppController {
   private updateMap(map: any): void {
     this.state.compilerLinks = undefined;
     this.state.map = map;
+    this.syncDiagnostics();
     this.updateLinkTrace();
     this.vscode.postMessage({ type: 'update', data: map });
     if (this.guidanceTimer !== null) {
@@ -2660,29 +2686,8 @@ export class MapperAppController {
       }
     }
 
-    // Check for dangling functoids
-    for (const functoid of page.functoids || []) {
-      const hasInput = page.links.some((l: any) => l.targetId === functoid.id);
-      const hasOutput = page.links.some((l: any) => l.sourceId === functoid.id);
-
-      if (!hasInput && !hasOutput) {
-        const scriptType = functoid.parameters?.find((parameter) => parameter.type === 'scriptType')?.value || functoid.scriptType;
-        const scriptBody = functoid.parameters?.find((parameter) => parameter.type === 'scriptBody')?.value || functoid.scriptContent || '';
-        const sharedDeclaration =
-          functoid.functoidId === 260 &&
-          (scriptType || 'inlineCSharp') === 'inlineCSharp' &&
-          /\b(?:public|private|protected|internal)\s+[^{}]*\([^)]*\)\s*\{/.test(scriptBody);
-        issues.push(
-          `${sharedDeclaration ? '⚠' : '✗'} Functoid "${functoid.name}" (${functoid.id}): not connected — no input or output links`
-        );
-      } else if (!hasInput) {
-        const noInputOk = ['Date', 'Time', 'Date and Time', 'Iteration', 'Scripting'].includes(functoid.name);
-        if (!noInputOk) {
-          issues.push(`⚠ Functoid "${functoid.name}" (${functoid.id}): no input links`);
-        }
-      } else if (!hasOutput) {
-        issues.push(`⚠ Functoid "${functoid.name}" (${functoid.id}): no output link — result is not connected to target`);
-      }
+    for (const { severity, name, functoidId, message } of getFunctoidConnectionIssues(page)) {
+      issues.push(`${severity === 'error' ? '✗' : '⚠'} Functoid "${name}" (${functoidId}): ${message}`);
     }
 
     // Check for schemas

@@ -604,6 +604,7 @@ function FunctoidNode({
       className={`functoid-node${missing ? ' missing' : ''}${dragging ? ' dragging' : ''}`}
       data-id={functoid.id}
       aria-label={tooltip}
+      tabIndex={-1}
       transform={`translate(${functoid.x * zoom}, ${functoid.y * zoom}) scale(${zoom})`}
       onPointerUp={(event) => {
         if (event.button === 0 && !didDrag.current && !dragTarget.current) {
@@ -866,12 +867,12 @@ function MappingCanvasView({
 
   useLayoutEffect(() => {
     const pending = pendingScroll.current;
-    if (!pending) {
-      return;
+    if (pending) {
+      pendingScroll.current = null;
+      host.scrollLeft = pending.left;
+      host.scrollTop = pending.top;
     }
-    pendingScroll.current = null;
-    host.scrollLeft = pending.left;
-    host.scrollTop = pending.top;
+    host.revealRequestedFunctoid();
   });
   const mappingArea = host.closest('.mapping-area');
   const clampToolsPosition = (position: Point): Point => ({
@@ -1498,6 +1499,7 @@ export class MappingCanvas extends HTMLElement {
   private viewportWidth = 0;
   private zoom = 1;
   private revealedPageId: string | null = null;
+  private requestedReveal: { pageId: string; functoidId: string } | null = null;
   private scrollFrame: number | null = null;
   private readonly previewRef = React.createRef<LinkPreviewHandle>();
   private readonly linksOverlayRef = React.createRef<LinksOverlayHandle>();
@@ -1526,6 +1528,28 @@ export class MappingCanvas extends HTMLElement {
   public updateState(state: MapperViewState): void {
     this.state = state;
     this.renderReact();
+  }
+
+  public requestFunctoidReveal(pageId: string, functoidId: string): void {
+    this.requestedReveal = { pageId, functoidId };
+  }
+
+  public revealRequestedFunctoid(): void {
+    const request = this.requestedReveal;
+    if (!request || this.page?.id !== request.pageId) {
+      return;
+    }
+    const node = this.querySelector<SVGGElement>(`.functoid-node[data-id="${CSS.escape(request.functoidId)}"]`);
+    if (!node) {
+      return;
+    }
+    this.requestedReveal = null;
+    this.revealedPageId = request.pageId;
+    const bounds = node.getBoundingClientRect();
+    const viewport = this.getBoundingClientRect();
+    this.scrollLeft += bounds.left + bounds.width / 2 - viewport.left - this.clientWidth / 2;
+    this.scrollTop += bounds.top + bounds.height / 2 - viewport.top - this.clientHeight / 2;
+    node.focus({ preventScroll: true });
   }
 
   public renderWithPositions(positions: Map<string, Point>, page: MapPage | null, renderFullCanvas = true): void {
@@ -1563,7 +1587,7 @@ export class MappingCanvas extends HTMLElement {
     const pageId = this.page.id;
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        if (!this.isConnected || this.page?.id !== pageId || this.clientWidth === 0) {
+        if (!this.isConnected || this.page?.id !== pageId || this.clientWidth === 0 || this.revealedPageId === pageId) {
           return;
         }
         this.revealedPageId = pageId;
