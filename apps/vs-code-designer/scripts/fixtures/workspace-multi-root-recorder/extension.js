@@ -18,6 +18,7 @@ exports.activate = (context) => {
   const append = (event) => fs.appendFileSync(file, `${JSON.stringify({ ...event, boot })}\n`);
   const controlFile = path.join(path.dirname(file), 'debug-control.json');
   const sessions = new Map();
+  const terminatedSessions = new Set();
   let lastRequestId;
   let controlQueue = Promise.resolve();
   let hostBinding;
@@ -68,11 +69,13 @@ exports.activate = (context) => {
     type: session.type,
   });
   const onStart = (session) => {
+    terminatedSessions.delete(session.id);
     sessions.set(session.id, session);
     append(sessionEvent('started', session));
   };
   const onTerminate = (session) => {
     sessions.delete(session.id);
+    terminatedSessions.add(session.id);
     append(sessionEvent('terminated', session));
   };
   const handleControlRequest = async () => {
@@ -80,6 +83,7 @@ exports.activate = (context) => {
       return;
     }
     const request = JSON.parse(fs.readFileSync(controlFile, 'utf8'));
+    fs.rmSync(controlFile, { force: true });
     if (request?.requestId === lastRequestId) {
       return;
     }
@@ -98,12 +102,21 @@ exports.activate = (context) => {
       return;
     }
     append({ ...sessionEvent('stopRequested', session), requestId: request.requestId });
-    const accepted = await vscode.debug.stopDebugging(session);
-    append({
-      ...sessionEvent(accepted ? 'stopAccepted' : 'stopRejected', session),
-      requestId: request.requestId,
-      ...(accepted ? {} : { reason: 'stop-not-accepted' }),
-    });
+    try {
+      const apiAccepted = await vscode.debug.stopDebugging(session);
+      const terminationObserved = terminatedSessions.has(session.id);
+      if (apiAccepted || terminationObserved) {
+        append({
+          ...sessionEvent('stopAccepted', session),
+          requestId: request.requestId,
+          reason: apiAccepted ? 'stop-api-accepted' : 'termination-observed',
+        });
+      } else {
+        append({ ...sessionEvent('stopRejected', session), requestId: request.requestId, reason: 'stop-not-accepted' });
+      }
+    } catch {
+      append({ ...sessionEvent('stopRejected', session), requestId: request.requestId, reason: 'stop-api-error' });
+    }
   };
   const onControlChange = () => {
     controlQueue = controlQueue.then(handleControlRequest, handleControlRequest).catch(() => undefined);

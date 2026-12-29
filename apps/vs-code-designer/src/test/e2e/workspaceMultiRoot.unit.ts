@@ -1030,20 +1030,22 @@ test('Linux 1.151.1 attach-toolbar replay stops through the exact recorder sessi
   };
   const events: DebugEvent[] = [started];
   let request: Record<string, any> | undefined;
+  let reads = 0;
   try {
     await stopFolderDebugSession(
       f.cdp,
       eventsFile,
       () => {
+        reads++;
         const controlFile = path.join(root, 'debug-control.json');
         if (!request && fs.existsSync(controlFile)) {
-          const observedRequest = JSON.parse(fs.readFileSync(controlFile, 'utf8'));
-          request = observedRequest;
-          events.push(
-            { ...started, kind: 'stopRequested', requestId: observedRequest.requestId },
-            { ...started, kind: 'stopAccepted', requestId: observedRequest.requestId },
-            { ...started, kind: 'terminated' }
-          );
+          request = JSON.parse(fs.readFileSync(controlFile, 'utf8'));
+        } else if (request && reads === 2) {
+          events.push({ ...started, kind: 'stopRequested', requestId: request.requestId });
+        } else if (request && reads === 3) {
+          events.push({ ...started, kind: 'terminated' });
+        } else if (request && reads === 4) {
+          events.push({ ...started, kind: 'stopAccepted', requestId: request.requestId, reason: 'termination-observed' });
           f.document.querySelector('.debug-toolbar').remove();
         }
         return events;
@@ -1090,7 +1092,7 @@ test('multi-root stop rejects toolbar disappearance without the exact recorder t
           const controlFile = path.join(root, 'debug-control.json');
           if (events.length === 1 && fs.existsSync(controlFile)) {
             const request = JSON.parse(fs.readFileSync(controlFile, 'utf8'));
-            events.push({ ...started, kind: 'stopAccepted', requestId: request.requestId });
+            events.push({ ...started, kind: 'stopAccepted', requestId: request.requestId, reason: 'stop-api-accepted' });
             f.document.querySelector('.debug-toolbar').remove();
           }
           return events;
@@ -1165,7 +1167,13 @@ test('multi-root stop rejects accepted recorder evidence from a different extens
             const request = JSON.parse(fs.readFileSync(path.join(root, 'debug-control.json'), 'utf8'));
             events = [
               started,
-              { ...started, kind: 'stopAccepted', requestId: request.requestId, boot: 'replacement-boot' },
+              {
+                ...started,
+                kind: 'stopAccepted',
+                requestId: request.requestId,
+                reason: 'stop-api-accepted',
+                boot: 'replacement-boot',
+              },
               { ...started, kind: 'terminated' },
             ];
             f.document.querySelector('.debug-toolbar').remove();
@@ -1815,7 +1823,8 @@ test('recorder stop control binds vscode.debug.stopDebugging to the exact retain
         },
         stopDebugging: async (target: unknown) => {
           stopped.push(target);
-          return true;
+          terminateListener?.(session);
+          return false;
         },
       },
     },
@@ -1825,6 +1834,9 @@ test('recorder stop control binds vscode.debug.stopDebugging to the exact retain
       readFileSync: (file: string) => {
         assert.equal(file, controlFile);
         return JSON.stringify(request);
+      },
+      rmSync: (file: string) => {
+        assert.equal(file, controlFile);
       },
       watchFile: (file: string, options: { interval: number; persistent: boolean }, listener: () => void) => {
         assert.equal(file, controlFile);
@@ -1869,6 +1881,9 @@ test('recorder stop control binds vscode.debug.stopDebugging to the exact retain
       Date.now() + 2000
     );
     assert.deepEqual(stopped, [session]);
+    assert.ok(
+      events.some((event) => event.kind === 'stopAccepted' && event.requestId === 'request-1' && event.reason === 'termination-observed')
+    );
 
     request = {
       ...request,
@@ -1882,8 +1897,6 @@ test('recorder stop control binds vscode.debug.stopDebugging to the exact retain
       Date.now() + 2000
     );
     assert.deepEqual(stopped, [session], 'A mismatched request must not target any debug session');
-
-    terminateListener(session);
     assert.ok(events.some((event) => event.kind === 'terminated' && event.id === session.id));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

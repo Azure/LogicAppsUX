@@ -106,9 +106,12 @@ all public/private OGF mappings remain parent-owned and unchanged here.
    the recorder rejects any mismatch and calls `vscode.debug.stopDebugging`
    only with that retained session object. Require the matching recorder
    acceptance, actual termination event and toolbar disappearance within the
-   original phase deadline. Command-palette selection and toolbar icon shape
-   are not termination proof: a current Linux attach session renders Disconnect
-   controls and can dismiss `Debug: Stop` without stopping the owned session.
+   original phase deadline. A termination observed while the awaited API call
+   returns `false` is accepted explicitly as `termination-observed`; a false
+   result without that event is rejected. Command-palette selection and toolbar
+   icon shape are not termination proof: a current Linux attach session renders
+   Disconnect controls and can dismiss `Debug: Stop` without stopping the owned
+   session.
 4. Open the actual Azure view, expand Data Mapper if necessary and click its
    **Create data map** action. Select a real workspace folder, enter a map name,
    and require an active, visible, correctly owned webview with loaded

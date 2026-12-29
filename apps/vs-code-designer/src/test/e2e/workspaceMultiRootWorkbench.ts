@@ -147,26 +147,47 @@ export async function stopFolderDebugSession(
   );
   fs.rmSync(controlFile, { force: true });
   fs.renameSync(temporary, controlFile);
-  const stopped = await poll(
+  const acknowledgement = await poll(
     async () => {
       const events = readEvents();
-      const rejected = events.find((event) => event.kind === 'stopRejected' && event.requestId === requestId);
-      assert.ok(!rejected, `Recorder rejected the exact debug stop request: ${rejected?.reason || 'unknown'}`);
       const accepted = events.filter((event) => event.kind === 'stopAccepted' && event.requestId === requestId);
-      const terminations = events.filter((event) => event.kind === 'terminated' && event.id === started.id);
-      return { workbench: await readWorkbench(cdp), accepted, terminations };
+      const rejected = events.filter((event) => event.kind === 'stopRejected' && event.requestId === requestId);
+      return { accepted, rejected };
     },
-    (state) => !state.workbench.debugToolbar && state.accepted.length === 1 && state.terminations.length === 1,
+    (state) => state.accepted.length + state.rejected.length > 0,
+    deadline,
+    { operation: 'multi-root-debug-stop-acknowledgement' }
+  );
+  assert.equal(
+    acknowledgement.rejected.length,
+    0,
+    `Recorder rejected the exact debug stop request: ${acknowledgement.rejected[0]?.reason}`
+  );
+  assert.equal(acknowledgement.accepted.length, 1, 'Recorder must accept the exact debug stop request exactly once');
+  const accepted = acknowledgement.accepted[0];
+  assert.ok(
+    accepted.reason === 'stop-api-accepted' || accepted.reason === 'termination-observed',
+    'Recorder stop acceptance requires an explicit supported reason'
+  );
+  assertStopEventIdentity(accepted, started, 'Stop acceptance');
+
+  const stopped = await poll(
+    async () => {
+      const terminations = readEvents().filter((event) => event.kind === 'terminated' && event.id === started.id);
+      return { workbench: await readWorkbench(cdp), terminations };
+    },
+    (state) => !state.workbench.debugToolbar && state.terminations.length === 1,
     deadline,
     { operation: 'multi-root-debug-stop-postcondition' }
   );
-  const accepted = stopped.accepted[0];
   const terminated = stopped.terminations[0];
-  for (const event of [accepted, terminated]) {
-    assert.equal(event.boot, started.boot, 'Stop evidence came from a different extension host');
-    assert.equal(event.folder, started.folder, 'Stop evidence changed the exact debug workspace folder');
-    assert.equal(event.name, started.name, 'Stop evidence changed the exact debug configuration');
-    assert.equal(event.type, started.type, 'Stop evidence changed the exact debug type');
+  assertStopEventIdentity(terminated, started, 'Termination');
+
+  function assertStopEventIdentity(event: DebugEvent, expected: DebugEvent, label: string) {
+    assert.equal(event.boot, expected.boot, `${label} came from a different extension host`);
+    assert.equal(event.folder, expected.folder, `${label} changed the exact debug workspace folder`);
+    assert.equal(event.name, expected.name, `${label} changed the exact debug configuration`);
+    assert.equal(event.type, expected.type, `${label} changed the exact debug type`);
   }
 }
 
