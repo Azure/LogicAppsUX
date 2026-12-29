@@ -97,9 +97,13 @@ all public/private OGF mappings remain parent-owned and unchanged here.
    the configuration name and workspace description separately. Match both
    exact fields against the generated configuration and persisted physical
    root/display alias, not the toolbar dropdown's parenthesized label. Reject
-   duplicate, disabled, hidden or occluded matches. The family retains bounded
-   hash-only input/focus/candidate receipts; these cannot substitute for real
-   session start, ownership, toolbar and termination evidence.
+   duplicate, disabled, hidden or occluded matches. Activate the exact enabled
+   row by its observed quick-access ordinal (`Home` plus bounded `ArrowDown`,
+   then `Enter`) and verify that row is active before activation; pointer
+   selection can close the picker without starting the third session. The
+   family retains bounded hash-only input/focus/candidate receipts; these
+   cannot substitute for real session start, ownership, toolbar and termination
+   evidence.
    Stop each session through the recorder extension that observed its exact
    native session ID. The harness writes a one-shot request bound to the current
    recorder boot, ID, configuration name, type and physical workspace folder;
@@ -235,6 +239,13 @@ raw-string hashes. Canonicalize diagnostic project identity with
 `fs.realpathSync.native`; retain the original map keys and product behavior.
 Do not fix the ownership join by ignoring hashes, accepting a missing startup,
 or crediting recognized executable paths as ownership.
+
+Nested Linux startup admission requests the exact extension-host and child-root
+PIDs from the retained outer subreaper. If one scoped read fails, repeat that
+same native observation once after a bounded 100 ms pause and require a complete,
+valid identity response. Persistent failure remains an explicit missing parent
+identity and blocks final containment acceptance; empty containment alone never
+supplies the receipt.
 
 After accepting a stock debug configuration, Code can retain the picker and
 its rows during its `quick-input-widget-closing` animation while making the

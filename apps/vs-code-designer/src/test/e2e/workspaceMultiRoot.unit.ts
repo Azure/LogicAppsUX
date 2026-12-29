@@ -76,6 +76,18 @@ import {
   waitForCreatedProjectMaterialization,
 } from './workspaceMultiRootProjectUi';
 
+const lifecycleObserver = require('../../../scripts/vscode-lifecycle-observer') as {
+  observeRetainedParentIdentity: (
+    env: NodeJS.ProcessEnv,
+    binding: { rootPid: number },
+    dependencies: {
+      observeProcesses: (directory: string, pids: number[]) => Promise<any>;
+      readRealJson: (file: string) => any;
+      delay: (ms: number) => Promise<void>;
+    }
+  ) => Promise<any>;
+};
+
 test('E2E design-time diagnostics correlate exact spawn and out-of-order startup events', async () => {
   type Subscribe = Parameters<typeof installDesignTimeDiagnostics>[0];
   type Listener = Parameters<Subscribe>[0];
@@ -190,6 +202,76 @@ test('E2E design-time diagnostics correlate exact spawn and out-of-order startup
 
   disposable.dispose();
   assert.equal(listener, undefined);
+});
+
+test('Linux outer-owner capture retries one failed real observation without accepting missing identity', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-parent-capture-'));
+  const parentBinding = { invocation: 'parent-invocation', rootPid: 700 };
+  const binding = { rootPid: 701 };
+  const identity = (pid: number) => ({
+    pid,
+    startTimeTicks: String(pid),
+    identity:
+      process.platform === 'linux'
+        ? {
+            platform: 'linux',
+            kind: 'linux-proc-start',
+            startTimeTicks: String(pid),
+            bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            clockTicksPerSecond: 100,
+          }
+        : { platform: 'win32', kind: 'windows-filetime', startTimeTicks: String(pid) },
+    metadataStatus: 'captured',
+  });
+  let attempts = 0;
+  const pauses: number[] = [];
+  try {
+    const observed = await lifecycleObserver.observeRetainedParentIdentity(
+      {
+        LA_E2E_LIFECYCLE_PARENT_DIR: parent,
+        LA_E2E_LIFECYCLE_PARENT_INVOCATION: parentBinding.invocation,
+      },
+      binding,
+      {
+        readRealJson: () => parentBinding,
+        delay: async (ms) => {
+          pauses.push(ms);
+        },
+        observeProcesses: async (_directory, pids) => {
+          attempts++;
+          assert.deepEqual(pids, [process.pid, binding.rootPid]);
+          if (attempts === 1) {
+            throw new Error('Retained native owner did not answer the scoped PID request');
+          }
+          return { receipt: path.join(parent, 'response'), ownershipComplete: true, processes: pids.map(identity) };
+        },
+      }
+    );
+    assert.equal(attempts, 2);
+    assert.deepEqual(pauses, [100]);
+    assert.deepEqual(observed.binding, parentBinding);
+    assert.equal(observed.processes.length, 2);
+
+    await assert.rejects(
+      lifecycleObserver.observeRetainedParentIdentity(
+        {
+          LA_E2E_LIFECYCLE_PARENT_DIR: parent,
+          LA_E2E_LIFECYCLE_PARENT_INVOCATION: parentBinding.invocation,
+        },
+        binding,
+        {
+          readRealJson: () => parentBinding,
+          delay: async () => undefined,
+          observeProcesses: async () => {
+            throw new Error('persistent native observation failure');
+          },
+        }
+      ),
+      /persistent native observation failure/
+    );
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
 });
 
 test('E2E design-time diagnostics remain absent without admission and swallow observer failures', () => {
@@ -1012,23 +1094,44 @@ function debugPickerFixture() {
   const widget = fixture.document.querySelector('.quick-input-widget');
   widget.style.display = 'block';
   widget.innerHTML = `<input value="debug ">
-    <div class="quick-input-list">
-      <div class="monaco-list-row" data-box="10,30,300,25">
+    <div class="quick-input-list"><div class="monaco-list" aria-activedescendant="">
+      <div id="other-debug-config" class="monaco-list-row" data-box="10,30,300,25">
         <span class="label-name">Attach to Logic App</span><span class="label-description">Other root</span>
       </div>
       <div id="target-debug-config" class="monaco-list-row" data-box="10,60,300,25">
         <span class="label-name">Attach to Logic App</span><span class="label-description">Root alias</span>
       </div>
-    </div>`;
-  widget.querySelector('input').focus();
+    </div></div>`;
+  const input = widget.querySelector('input');
+  const list = widget.querySelector('.monaco-list');
+  const rows = Array.from(widget.querySelectorAll('.monaco-list-row')) as any[];
+  let activeIndex = -1;
+  const select = (index: number) => {
+    activeIndex = Math.max(0, Math.min(index, rows.length - 1));
+    rows.forEach((row, rowIndex) => {
+      row.classList.toggle('focused', rowIndex === activeIndex);
+      row.setAttribute('aria-selected', rowIndex === activeIndex ? 'true' : 'false');
+    });
+    list.setAttribute('aria-activedescendant', rows[activeIndex].id);
+  };
+  input.addEventListener('keyup', (event: any) => {
+    if (event.key === 'Home') {
+      select(0);
+    } else if (event.key === 'ArrowDown') {
+      select(activeIndex + 1);
+    } else if (event.key === 'Enter' && activeIndex >= 0) {
+      rows[activeIndex].click();
+    }
+  });
+  input.focus();
   return fixture;
 }
 
 test('real debug quick-access DOM binds separate exact configuration label and persisted physical-root description', async () => {
   const f = debugPickerFixture();
-  let clicked = false;
+  let activated = false;
   f.document.querySelector('#target-debug-config').addEventListener('click', () => {
-    clicked = true;
+    activated = true;
   });
   try {
     const state = await readQuickInputState(f.cdp, { name: 'Attach to Logic App', workspace: 'Root alias' });
@@ -1040,10 +1143,14 @@ test('real debug quick-access DOM binds separate exact configuration label and p
       { workspaceFilePath: f.workspaceFilePath, folder: f.folder, name: 'Attach to Logic App' },
       Date.now() + 2000
     );
-    assert.equal(clicked, true);
+    assert.equal(activated, true);
     assert.deepEqual(
-      f.sent.map((s) => s.method),
-      ['Input.dispatchMouseEvent', 'Input.dispatchMouseEvent', 'Input.dispatchMouseEvent']
+      f.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code),
+      ['Home', 'Home', 'ArrowDown', 'ArrowDown', 'Enter', 'Enter']
+    );
+    assert.equal(
+      f.sent.some((entry) => entry.method === 'Input.dispatchMouseEvent'),
+      false
     );
   } finally {
     f.dispose();

@@ -176,6 +176,34 @@ async function observeProcesses(directory, pids, ports = []) {
   return { receipt: response, ...native };
 }
 
+async function observeRetainedParentIdentity(env, binding, dependencies = {}) {
+  if (!env.LA_E2E_LIFECYCLE_PARENT_DIR) {
+    return undefined;
+  }
+  const observe = dependencies.observeProcesses || observeProcesses;
+  const readJson = dependencies.readRealJson || readRealJson;
+  const pause = dependencies.delay || delay;
+  const parentBinding = readJson(path.join(env.LA_E2E_LIFECYCLE_PARENT_DIR, 'binding.json'));
+  assert.equal(parentBinding.invocation, env.LA_E2E_LIFECYCLE_PARENT_INVOCATION);
+  let firstError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const native = await observe(env.LA_E2E_LIFECYCLE_PARENT_DIR, [process.pid, binding.rootPid]);
+      assert.ok(
+        native.processes.every((record) => record.metadataStatus === 'captured' && validOriginalIdentity(record, process.platform)),
+        'Nested host lacks retained outer native ownership'
+      );
+      return { ...native, binding: parentBinding };
+    } catch (error) {
+      firstError ??= error;
+      if (attempt === 0) {
+        await pause(100);
+      }
+    }
+  }
+  throw firstError;
+}
+
 const normalize = (file) => (process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file));
 
 function currentLogScope(context, env, hostPid = process.pid) {
@@ -383,16 +411,7 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           validOriginalIdentity(startupIdentity.processes[0], process.platform),
         'Actual extension host identity was not admitted by the original native owner'
       );
-    if (env.LA_E2E_LIFECYCLE_PARENT_DIR) {
-      const parentBinding = readRealJson(path.join(env.LA_E2E_LIFECYCLE_PARENT_DIR, 'binding.json'));
-      assert.equal(parentBinding.invocation, env.LA_E2E_LIFECYCLE_PARENT_INVOCATION);
-      const native = await observeProcesses(env.LA_E2E_LIFECYCLE_PARENT_DIR, [process.pid, binding.rootPid]);
-      assert.ok(
-        native.processes.every((record) => record.metadataStatus === 'captured' && validOriginalIdentity(record, process.platform)),
-        'Nested host lacks retained outer native ownership'
-      );
-      parentIdentity = { ...native, binding: parentBinding };
-    }
+    parentIdentity = await observeRetainedParentIdentity(env, binding);
   } catch (error) {
     startupIdentity = undefined;
     parentIdentity = undefined;
@@ -728,6 +747,7 @@ module.exports = {
   installLifecycleObserver,
   loggedResources,
   currentLogScope,
+  observeRetainedParentIdentity,
   currentRuntimeProof,
   observeCurrentRuntime,
   observeProcesses,

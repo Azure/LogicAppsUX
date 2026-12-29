@@ -35,6 +35,8 @@ export function readQuickInputState(cdp: CdpEvaluator, expected?: { name: string
     capped: boolean;
     candidates: Array<{ text: string; workspace: string; enabled: boolean; hitTestable: boolean }>;
     matches: number;
+    matchIndex: number;
+    activeMatch: boolean;
     point: Point | null;
   }>(
     undefined,
@@ -54,11 +56,18 @@ export function readQuickInputState(cdp: CdpEvaluator, expected?: { name: string
       const matches=expected ? rows.filter((row,index) =>
         candidates[index].text===expected.name && candidates[index].workspace===expected.workspace &&
         candidates[index].enabled) : [];
+      const enabledRows=rows.filter((row,index) => candidates[index].enabled);
+      const matchIndex=matches.length===1 ? enabledRows.indexOf(matches[0]) : -1;
+      const list=widget?.querySelector('.quick-input-list .monaco-list');
+      const activeRow=rows.find(row => row.classList.contains('focused') || row.getAttribute('aria-selected')==='true' ||
+        (!!list && list.getAttribute('aria-activedescendant')===row.id));
       const active=document.activeElement;
       return {quickInputVisible:!!widget, text:input?.value || '', active:!!input && active===input,
         activeElement:{tag:active?.tagName || '', role:active?.getAttribute('role') || null, className:active?.className || ''},
         count:rows.length, capped:rows.length>12, candidates:candidates.slice(0,12),
-        matches:matches.length, point:matches.length===1 ? point(matches[0]) : null};
+        matches:matches.length, matchIndex,
+        activeMatch:matches.length===1 && activeRow===matches[0],
+        point:matches.length===1 ? point(matches[0]) : null};
     })()`,
     { timeoutMs: 500 }
   );
@@ -117,7 +126,18 @@ export async function selectFolderDebugConfiguration(
     { operation: 'multi-root-debug-pick' }
   );
   assert.ok(state.point);
-  await clickPoint(cdp, state.point);
+  assert.ok(state.matchIndex >= 0);
+  await pressKey(cdp, 'Home', 'Home', 36);
+  for (let index = 0; index < state.matchIndex; index++) {
+    await pressKey(cdp, 'ArrowDown', 'ArrowDown', 40);
+  }
+  await poll(
+    () => readQuickInputState(cdp, { name: expected.name, workspace: matches[0].label }),
+    (value) => value.matches === 1 && value.activeMatch,
+    deadline,
+    { operation: 'multi-root-debug-pick-keyboard-exact' }
+  );
+  await pressKey(cdp, 'Enter', 'Enter', 13);
 }
 
 export async function stopFolderDebugSession(
