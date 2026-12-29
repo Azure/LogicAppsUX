@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 using LogicAppsLanguageServer.Services.Connections;
 
 namespace LogicAppsLanguageServer.Tests;
@@ -7,66 +5,49 @@ namespace LogicAppsLanguageServer.Tests;
 public class ConnectionsServiceTests
 {
     [Fact]
-    public void EnsureConnectionsLoadedForDocument_FileDeletedAndRecreated_FallsBackThenReloads()
+    public void InitializationConfiguration_IsAvailableToHandlers()
     {
-        string testRoot = Path.Combine(Path.GetTempPath(), $"connections-service-{Guid.NewGuid():N}");
-        string workflowPath = Path.Combine(testRoot, "workflow.cs");
-        string connectionsPath = Path.Combine(testRoot, "connections.json");
-        Directory.CreateDirectory(testRoot);
-        File.WriteAllText(workflowPath, string.Empty);
         var service = new ConnectionsService();
-        service.UpdateConnections(CreateConfig("initialized"));
+        ConnectionsConfig initializationConfig = CreateConfig("initialized");
 
-        try
-        {
-            File.WriteAllText(connectionsPath, JsonSerializer.Serialize(CreateConfig("disk-one")));
-            service.EnsureConnectionsLoadedForDocument(workflowPath);
-            Assert.True(service.GetConnections()?.ManagedApiConnections.ContainsKey("disk-one"));
+        service.UpdateConnections(initializationConfig);
 
-            File.Delete(connectionsPath);
-            service.EnsureConnectionsLoadedForDocument(workflowPath);
-            Assert.True(service.GetConnections()?.ManagedApiConnections.ContainsKey("initialized"));
-
-            File.WriteAllText(connectionsPath, JsonSerializer.Serialize(CreateConfig("disk-two")));
-            service.EnsureConnectionsLoadedForDocument(workflowPath);
-            Assert.True(service.GetConnections()?.ManagedApiConnections.ContainsKey("disk-two"));
-        }
-        finally
-        {
-            Directory.Delete(testRoot, recursive: true);
-        }
+        Assert.Same(initializationConfig, service.GetConnections());
+        Assert.Equal(1, service.GetConnectionCount());
     }
 
     [Fact]
-    public void EnsureConnectionsLoadedForDocument_NoDiskFile_PreservesInitializationConfiguration()
+    public void NotificationConfiguration_ReplacesInitializationConfiguration()
     {
-        string testRoot = Path.Combine(Path.GetTempPath(), $"connections-service-{Guid.NewGuid():N}");
-        string workflowPath = Path.Combine(testRoot, "workflow.cs");
-        Directory.CreateDirectory(testRoot);
-        File.WriteAllText(workflowPath, string.Empty);
+        var service = new ConnectionsService();
+        service.UpdateConnections(CreateConfig("initialized"));
+        ConnectionsConfig notificationConfig = CreateConfig("notification-one", "notification-two");
+
+        service.UpdateConnections(notificationConfig);
+
+        Assert.Same(notificationConfig, service.GetConnections());
+        Assert.Equal(2, service.GetConnectionCount());
+    }
+
+    [Fact]
+    public void NullNotification_ClearsConfiguration()
+    {
         var service = new ConnectionsService();
         service.UpdateConnections(CreateConfig("initialized"));
 
-        try
-        {
-            service.EnsureConnectionsLoadedForDocument(workflowPath);
+        service.UpdateConnections(null);
 
-            Assert.True(service.GetConnections()?.ManagedApiConnections.ContainsKey("initialized"));
-        }
-        finally
-        {
-            Directory.Delete(testRoot, recursive: true);
-        }
+        Assert.Null(service.GetConnections());
+        Assert.Equal(0, service.GetConnectionCount());
     }
 
-    private static ConnectionsConfig CreateConfig(string connectionName)
+    private static ConnectionsConfig CreateConfig(params string[] connectionNames)
     {
         return new ConnectionsConfig
         {
-            ManagedApiConnections = new Dictionary<string, ManagedApiConnection>
-            {
-                [connectionName] = new ManagedApiConnection(),
-            },
+            ManagedApiConnections = connectionNames.ToDictionary(
+                connectionName => connectionName,
+                _ => new ManagedApiConnection()),
         };
     }
 }

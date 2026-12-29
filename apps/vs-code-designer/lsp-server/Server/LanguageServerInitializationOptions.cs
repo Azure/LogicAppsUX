@@ -11,6 +11,9 @@ namespace LogicAppsLanguageServer;
 /// </summary>
 public class LanguageServerInitializationOptions
 {
+    [JsonPropertyName("projectRoot")]
+    public string? ProjectRoot { get; set; }
+
     [JsonPropertyName("apiConfig")]
     public DynamicInvokeClientOptions? DynamicInvokeOptions { get; set; }
 

@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { ext } from '../../../extensionVariables';
 import { hasCodefulWorkflowSetting } from '../../utils/codeful';
+import { packageContainsCodefulProject } from '../../utils/cloudToLocalUtils';
 import { getWorkspaceRoot } from '../../utils/workspace';
 import { tryGetLogicAppProjectRoot } from '../../utils/verifyIsProject';
 import { cloudToLocal } from '../cloudToLocal/cloudToLocal';
@@ -53,6 +54,10 @@ vi.mock('../../utils/codeful', () => ({
   hasCodefulWorkflowSetting: vi.fn(),
 }));
 
+vi.mock('../../utils/cloudToLocalUtils', () => ({
+  packageContainsCodefulProject: vi.fn(),
+}));
+
 vi.mock('../../utils/verifyIsProject', () => ({
   tryGetLogicAppProjectRoot: vi.fn(),
 }));
@@ -74,6 +79,7 @@ describe('workspace webview command wrappers', () => {
     (getWorkspaceRoot as Mock).mockResolvedValue(workspaceRoot);
     (tryGetLogicAppProjectRoot as Mock).mockResolvedValue(logicAppRoot);
     (hasCodefulWorkflowSetting as Mock).mockResolvedValue(false);
+    (packageContainsCodefulProject as Mock).mockResolvedValue(false);
   });
 
   it('createWorkspace passes workspace config and invokes createLogicAppWorkspace', async () => {
@@ -110,10 +116,30 @@ describe('workspace webview command wrappers', () => {
       filters: { Packages: ['zip'] },
     });
 
-    const data = { packagePath: 'D:\\downloads\\app.zip' };
+    const data = {
+      packagePath: { fsPath: 'D:\\downloads\\app.zip', path: 'D:\\downloads\\app.zip' },
+      logicAppType: ProjectType.codeful,
+    };
     await config.createHandler(data);
 
-    expect(createLogicAppWorkspace).toHaveBeenCalledWith(expect.any(Object), data, true);
+    expect(packageContainsCodefulProject).toHaveBeenCalledWith('D:\\downloads\\app.zip');
+    expect(createLogicAppWorkspace).toHaveBeenCalledWith(expect.any(Object), { ...data, logicAppType: ProjectType.logicApp }, true);
+  });
+
+  it('cloudToLocal rejects a codeful package before creating workspace files', async () => {
+    (packageContainsCodefulProject as Mock).mockResolvedValue(true);
+    await cloudToLocal(context);
+
+    const config = getLastWebviewConfig();
+    const data = {
+      packagePath: { fsPath: 'D:\\downloads\\codeful.zip', path: 'D:\\downloads\\codeful.zip' },
+      logicAppType: ProjectType.logicApp,
+    };
+
+    await expect(config.createHandler(data)).rejects.toThrow(
+      'Codeful Logic App projects cannot be imported from a package. Open the project folder directly instead.'
+    );
+    expect(createLogicAppWorkspace).not.toHaveBeenCalled();
   });
 
   it('createProject opens the project webview when a workspace is present', async () => {

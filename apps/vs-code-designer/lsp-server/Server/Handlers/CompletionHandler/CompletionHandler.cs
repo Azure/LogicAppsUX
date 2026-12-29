@@ -8,6 +8,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
 using LogicAppsLanguageServer.Handlers.HoverHandler;
+using LogicAppsLanguageServer.Services;
 using LogicAppsLanguageServer.Services.DynamicInvoke;
 using LogicAppsLanguageServer.Services.Connections;
 using LogicAppsLanguageServer.Services.Telemetry;
@@ -21,7 +22,14 @@ namespace LogicAppsLanguageServer.Handlers.CompletionHandler;
 /// (e.g., Msnweather) based on the SDK assemblies loaded via <see cref="WorkflowSdkMetadataIndex"/>.
 /// Can also make dynamic API calls to fetch additional completion suggestions.
 /// </summary>
-public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBufferStore documentBufferStore, ConnectionsService connectionsService, DynamicInvokeClient dynamicInvokeClient, DynamicDataStore dynamicDataStore, ITelemetryService telemetryService) : CompletionHandlerBase
+public class CompletionHandler(
+    WorkflowSdkMetadataIndex? sdkMetadataIndex,
+    DocumentBufferStore documentBufferStore,
+    ConnectionsService connectionsService,
+    DynamicInvokeClient dynamicInvokeClient,
+    DynamicDataStore dynamicDataStore,
+    ITelemetryService telemetryService,
+    ProjectRootService? projectRootService = null) : CompletionHandlerBase
 {
     private readonly WorkflowSdkMetadataIndex? sdkMetadataIndex = sdkMetadataIndex;
     private readonly DocumentBufferStore documentBufferStore = documentBufferStore;
@@ -29,10 +37,8 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
     private readonly DynamicInvokeClient dynamicInvokeClient = dynamicInvokeClient;
     private readonly DynamicDataStore dynamicDataStore = dynamicDataStore;
     private readonly ITelemetryService telemetry = telemetryService;
+    private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private int completionRequestCount = 0;
-
-    public TextDocumentSelector DocumentSelector { get; } = new(
-        new TextDocumentFilter { Pattern = "**/*.cs" });
 
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
@@ -60,6 +66,11 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
     [System.Diagnostics.CodeAnalysis.RequiresAssemblyFiles]
     public override async Task<CompletionList> Handle(CompletionParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return new CompletionList();
+        }
+
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         // Sample completion requests at 25%
@@ -315,7 +326,7 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
 
     /// <summary>
     /// Handles completion when the cursor is inside a string literal that represents a connection parameter.
-    /// Provides a list of available connections from connections.json.
+    /// Provides a list of connections supplied by the language client.
     /// </summary>
     private async Task<List<CompletionItem>?> HandleConnectionCompletionAsync(SyntaxToken stringToken, SyntaxTree tree, CancellationToken cancellationToken)
     {
@@ -600,11 +611,13 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
             bool needsComma = NeedsCommaBeforeComment(argument);
             string commentPrefix = needsComma ? ", // " : " // ";
 
+            DynamicInvokeClientOptionsSnapshot apiConfig = dynamicInvokeClient.Options.CaptureSnapshot();
+
             // 4. Check if values are already in the shared store
-            List<DynamicValueItem>? cachedValues = dynamicDataStore.Get(connectorName, operationName, connectionName);
+            List<DynamicValueItem>? cachedValues = dynamicDataStore.Get(connectorName, operationName, connectionName, apiConfig.SnapshotId);
             if (cachedValues != null)
             {
-                return cachedValues.ConvertAll(v => new CompletionItem
+                List<CompletionItem> cachedItems = cachedValues.ConvertAll(v => new CompletionItem
                 {
                     Label = v.Description,
                     Kind = CompletionItemKind.Value,
@@ -627,10 +640,13 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
                         },
                     },
                 });
+                return dynamicInvokeClient.Options.CaptureSnapshot().SnapshotId == apiConfig.SnapshotId
+                    ? cachedItems
+                    : items;
             }
 
             // 5. Build API URL and payload (same logic as HoverHandler)
-            string? apiUrl = BuildDynamicApiUrl(connectionName);
+            string? apiUrl = BuildDynamicApiUrl(connectionName, apiConfig);
             if (string.IsNullOrEmpty(apiUrl))
             {
                 return items;
@@ -642,45 +658,18 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
                 return items;
             }
 
-            // 6. Make the API call
-            IEnumerable<DynamicValueItem>? dynamicValues = await FetchFromDynamicApiAsync(connectorName, apiUrl, payload, cancellationToken);
-
-            if (dynamicValues?.Any() != true)
-            {
-                return items;
-            }
-
-            // 7. Store in shared store for future use
-            var storeItems = dynamicValues.Select(v => new DynamicValueItem(v.Value, v.Description)).ToList();
-            dynamicDataStore.Set(connectorName, operationName, connectionName, storeItems);
-            await Console.Error.WriteLineAsync($"[CompletionHandler] Stored {storeItems.Count} items in DynamicDataStore");
-
-            // 8. Convert to completion items with additional text edits for comments
-            items = dynamicValues.Select(v => new CompletionItem
-            {
-                Label = v.Description,
-                Kind = CompletionItemKind.Value,
-                Detail = $"{connectorName} - {operationName}",
-                Documentation = $"ID: {v.Value}",
-                InsertText = v.Value.Trim('"'),  // Remove quotes - VSCode will add them
-                FilterText = v.Description,  // Filter by description for better UX
-                SortText = v.Description,   // Sort by description for readability
-                Preselect = false,
-
-                // Add additional edit to insert comment at end of line
-                AdditionalTextEdits = new[]
-                {
-                    new TextEdit
-                    {
-                        Range = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range
-                        {
-                            Start = new Position(commentLine, commentChar),
-                            End = new Position(commentLine, commentChar),
-                        },
-                        NewText = $"{commentPrefix}{v.Description}",
-                    },
-                },
-            }).ToList();
+            items = await FetchAndApplyDynamicValuesAsync(
+                items,
+                connectorName,
+                operationName,
+                connectionName,
+                apiUrl,
+                payload,
+                apiConfig,
+                commentLine,
+                commentChar,
+                commentPrefix,
+                cancellationToken);
         }
         catch (Exception ex)
         {
@@ -688,6 +677,64 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
         }
 
         return items;
+    }
+
+    internal async Task<List<CompletionItem>> FetchAndApplyDynamicValuesAsync(
+        List<CompletionItem> baseItems,
+        string connectorName,
+        string operationName,
+        string connectionName,
+        string apiUrl,
+        HoverHandlerTypes.DynamicInvokePayload payload,
+        DynamicInvokeClientOptionsSnapshot apiConfig,
+        int commentLine,
+        int commentChar,
+        string commentPrefix,
+        CancellationToken cancellationToken)
+    {
+        IEnumerable<DynamicValueItem>? dynamicValues = await FetchFromDynamicApiAsync(
+            connectorName,
+            apiUrl,
+            payload,
+            apiConfig,
+            cancellationToken);
+
+        if (dynamicValues?.Any() != true)
+        {
+            return baseItems;
+        }
+
+        var storeItems = dynamicValues.Select(v => new DynamicValueItem(v.Value, v.Description)).ToList();
+        List<CompletionItem> completionItems = dynamicValues.Select(v => new CompletionItem
+        {
+            Label = v.Description,
+            Kind = CompletionItemKind.Value,
+            Detail = $"{connectorName} - {operationName}",
+            Documentation = $"ID: {v.Value}",
+            InsertText = v.Value.Trim('"'),
+            FilterText = v.Description,
+            SortText = v.Description,
+            Preselect = false,
+            AdditionalTextEdits = new[]
+            {
+                new TextEdit
+                {
+                    Range = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range
+                    {
+                        Start = new Position(commentLine, commentChar),
+                        End = new Position(commentLine, commentChar),
+                    },
+                    NewText = $"{commentPrefix}{v.Description}",
+                },
+            },
+        }).ToList();
+        bool stored = dynamicInvokeClient.Options.TryExecuteForSnapshot(
+            apiConfig.SnapshotId,
+            () => dynamicDataStore.Set(connectorName, operationName, connectionName, storeItems, apiConfig.SnapshotId));
+
+        return stored && dynamicInvokeClient.Options.CaptureSnapshot().SnapshotId == apiConfig.SnapshotId
+            ? completionItems
+            : baseItems;
     }
 
     private List<MetadataReference> BuildMetadataReferences()
@@ -889,16 +936,14 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
     /// Builds the API URL for fetching dynamic values based on connector and connection name.
     /// Uses DynamicInvokeClientOptions for subscription, resource group, and API version.
     /// </summary>
-    private string? BuildDynamicApiUrl(string connectionName)
+    private static string? BuildDynamicApiUrl(string connectionName, DynamicInvokeClientOptionsSnapshot apiConfig)
     {
         if (string.IsNullOrEmpty(connectionName))
         {
             return null;
         }
 
-        DynamicInvokeClientOptions options = dynamicInvokeClient.Options;
-
-        return $"{options.BaseUrl}/subscriptions/{options.SubscriptionId}/resourceGroups/{options.ResourceGroup}/providers/Microsoft.Web/connections/{connectionName}/dynamicInvoke?api-version={options.ApiVersion}";
+        return $"{apiConfig.BaseUrl}/subscriptions/{apiConfig.SubscriptionId}/resourceGroups/{apiConfig.ResourceGroup}/providers/Microsoft.Web/connections/{connectionName}/dynamicInvoke?api-version={apiConfig.ApiVersion}";
     }
 
     private static HoverHandlerTypes.DynamicInvokePayload? BuildDynamicApiPayload(string connectorName, string operationName)
@@ -922,6 +967,7 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
         string connectorName,
         string apiUrl,
         HoverHandlerTypes.DynamicInvokePayload payload,
+        DynamicInvokeClientOptionsSnapshot apiConfig,
         CancellationToken cancellationToken)
     {
         try
@@ -930,6 +976,7 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
             HoverHandlerTypes.DynamicInvokeResponse<List<HoverHandlerTypes.FormItem>>? dynamicResponse = await dynamicInvokeClient.PostJsonAsync<HoverHandlerTypes.DynamicInvokeResponse<List<HoverHandlerTypes.FormItem>>>(
                 apiUrl,
                 payload,
+                apiConfig,
                 cancellationToken);
 
             List<HoverHandlerTypes.FormItem>? forms = dynamicResponse?.Response?.Body;
@@ -956,7 +1003,7 @@ public class CompletionHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Docum
     {
         return new CompletionRegistrationOptions
         {
-            DocumentSelector = DocumentSelector,
+            DocumentSelector = null,
             TriggerCharacters = new Container<string>(".", "\""),  // Trigger on dot and quotes
             ResolveProvider = false,
         };

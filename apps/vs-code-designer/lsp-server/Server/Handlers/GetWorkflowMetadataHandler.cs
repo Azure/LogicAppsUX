@@ -9,6 +9,8 @@ using OmniSharp.Extensions.LanguageServer.Protocol;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 
+using LogicAppsLanguageServer.Services;
+
 namespace LogicAppsLanguageServer.Handlers;
 
 /// <summary>
@@ -16,11 +18,15 @@ namespace LogicAppsLanguageServer.Handlers;
 /// Analyzes workflow code to extract metadata about triggers and actions.
 /// </summary>
 [Method("custom/getWorkflowMetadata")]
-public class GetWorkflowMetadataHandler(DocumentBufferStore documentBufferStore, WorkflowSdkMetadataIndex? sdkMetadataIndex) :
+public class GetWorkflowMetadataHandler(
+    DocumentBufferStore documentBufferStore,
+    WorkflowSdkMetadataIndex? sdkMetadataIndex,
+    ProjectRootService? projectRootService = null) :
     IJsonRpcRequestHandler<GetWorkflowMetadataParams, GetWorkflowMetadataResponse>
 {
     private readonly DocumentBufferStore documentBufferStore = documentBufferStore;
     private readonly WorkflowSdkMetadataIndex? sdkMetadataIndex = sdkMetadataIndex;
+    private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
 
     public void SetParams(GetWorkflowMetadataParams value)
     {
@@ -42,6 +48,14 @@ public class GetWorkflowMetadataHandler(DocumentBufferStore documentBufferStore,
                 return new GetWorkflowMetadataResponse
                 {
                     Error = "No document URI provided",
+                };
+            }
+
+            if (!projectRootService.Contains(documentUri.ToString()))
+            {
+                return new GetWorkflowMetadataResponse
+                {
+                    Error = "Document is outside the configured project root",
                 };
             }
 

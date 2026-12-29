@@ -11,6 +11,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
 using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 
+using LogicAppsLanguageServer.Services;
 using LogicAppsLanguageServer.Services.Connections;
 using LogicAppsLanguageServer.Services.Telemetry;
 
@@ -21,20 +22,19 @@ namespace LogicAppsLanguageServer.Handlers;
 /// for SDK methods and types. CodeLens items appear as clickable text above methods
 /// and provide quick actions like documentation links and usage examples.
 /// </summary>
-public class CodeLensHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, DocumentBufferStore documentBufferStore, ITelemetryService telemetryService, ConnectionsService connectionsService) : CodeLensHandlerBase
+public class CodeLensHandler(
+    WorkflowSdkMetadataIndex? sdkMetadataIndex,
+    DocumentBufferStore documentBufferStore,
+    ITelemetryService telemetryService,
+    ConnectionsService connectionsService,
+    ProjectRootService? projectRootService = null) : CodeLensHandlerBase
 {
     private readonly WorkflowSdkMetadataIndex? sdkMetadataIndex = sdkMetadataIndex;
     private readonly DocumentBufferStore documentBufferStore = documentBufferStore;
     private readonly ITelemetryService telemetry = telemetryService;
     private readonly ConnectionsService connectionsService = connectionsService;
+    private readonly ProjectRootService projectRootService = projectRootService ?? new ProjectRootService();
     private int codeLensRequestCount = 0;
-
-    // Concise short type format (e.g., string, int, List<T>) without namespaces
-    public TextDocumentSelector DocumentSelector { get; } = new(
-    new TextDocumentFilter()
-    {
-        Pattern = "**/*.cs",
-    });
 
     public static TextDocumentAttributes GetTextDocumentAttributes(Uri uri)
     {
@@ -1062,6 +1062,11 @@ public class CodeLensHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Documen
     [RequiresAssemblyFiles]
     public override async Task<CodeLensContainer?> Handle(CodeLensParams request, CancellationToken cancellationToken)
     {
+        if (!projectRootService.Contains(request.TextDocument.Uri.ToString()))
+        {
+            return new CodeLensContainer();
+        }
+
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         // Sample codelens requests at 25%
@@ -1075,18 +1080,6 @@ public class CodeLensHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Documen
         try
         {
             string documentPath = request.TextDocument.Uri.ToString();
-
-            if (request.TextDocument.Uri.Scheme == "file")
-            {
-                try
-                {
-                    connectionsService.EnsureConnectionsLoadedForDocument(request.TextDocument.Uri.GetFileSystemPath());
-                }
-                catch
-                {
-                    // Best-effort lookup from local connections.json.
-                }
-            }
 
             // Get the document content from DocumentBufferStore
             string? documentText = documentBufferStore.GetBuffer(documentPath);
@@ -1149,7 +1142,7 @@ public class CodeLensHandler(WorkflowSdkMetadataIndex? sdkMetadataIndex, Documen
     {
         return new CodeLensRegistrationOptions
         {
-            DocumentSelector = DocumentSelector,
+            DocumentSelector = null,
             ResolveProvider = false, // We provide all data immediately
         };
     }

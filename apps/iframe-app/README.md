@@ -95,6 +95,18 @@ The iframe supports configuration via **URL parameters** or **data attributes**.
 For non-Portal cross-origin postMessage embedding, configure `data-allowed-origins` on the `<html>` element in the served iframe
 document. An `allowedOrigins` query parameter is not trusted and is ignored.
 
+### Agent card URL policy
+
+Agent card URLs must use HTTPS and a `logic.azure.com` or `logic-apps.azure.com` host (including subdomains).
+On Standard `/api/agentsChat/{agent}/{IFrame|AgentChatIFrame}` and `/api/draftAgentsChat/{agent}/{IFrame|AgentChatIFrame}` routes,
+the iframe's exact origin is also allowed, including its port. Other App Service apps are not trusted by their domain suffix.
+Draft chat requires an explicit agent card URL; its query options are preserved.
+
+Published Standard and Consumption chat routes can derive the agent card URL from the pathname.
+Consumption derivation requires a trusted Logic Apps host and a scale unit that forms one DNS label after removing an optional
+`CU` prefix (at most 59 characters, leaving room for `app-`). Derived URLs use the same validation as explicit URLs and
+`SET_AGENT_CARD` payloads. HTTP loopback URLs (`localhost` and `127.0.0.1`) are allowed only when the iframe itself runs locally.
+
 ### Preset Themes
 
 Available preset themes:

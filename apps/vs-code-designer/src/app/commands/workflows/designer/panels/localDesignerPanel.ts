@@ -252,7 +252,7 @@ export default class LocalDesignerPanel extends DesignerPanel {
             this.panelMetadata.azureDetails?.tenantId,
             this.panelMetadata.azureDetails?.workflowManagementBaseUrl
           );
-          // const savedLocalSettingsValues = (await getLocalSettingsJson(activateContext, localSettingsPath, true)).Values || {};
+          // const savedLocalSettingsValues = (await getLocalSettingsJson(activateContext, localSettingsPath, { isDesignTime: true })).Values || {};
           // let savedWorkflow: any;
 
           // try {

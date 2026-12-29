@@ -9,6 +9,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 using LogicAppsLanguageServer.Handlers;
 using LogicAppsLanguageServer.Handlers.CompletionHandler;
 using LogicAppsLanguageServer.Handlers.HoverHandler;
+using LogicAppsLanguageServer.Services;
 using LogicAppsLanguageServer.Services.Connections;
 using LogicAppsLanguageServer.Services.DynamicInvoke;
 using LogicAppsLanguageServer.Services.Telemetry;
@@ -55,16 +56,11 @@ internal static class Program
             // Create dynamic invoke options that will be populated from initializationOptions
             DynamicInvokeClientOptions dynamicInvokeClientOptions = new();
 
+            // Create project root service for document boundary enforcement
+            ProjectRootService projectRootService = new();
+
             // Create connections service for runtime updates
             ConnectionsService connectionsService = new();
-
-            connectionsService.ConnectionsChanged += () =>
-            {
-                if (initializedServer != null)
-                {
-                    CodeLensRefreshService.TryRequest(initializedServer, supportsCodeLensRefresh);
-                }
-            };
 
             // Create the document buffer store (registered as a singleton below)
             DocumentBufferStore documentBufferStore = new();
@@ -91,6 +87,9 @@ internal static class Program
                         // Register ConnectionsService as singleton
                         services.AddSingleton(connectionsService);
 
+                        // Register ProjectRootService as singleton
+                        services.AddSingleton(projectRootService);
+
                         // Register DocumentBufferStore as singleton (override the one from ConfigureServices)
                         services.AddSingleton(documentBufferStore);
 
@@ -116,6 +115,11 @@ internal static class Program
                          try
                          {
                              connectionsService.UpdateConnections(updatedConnections);
+                             if (initializedServer != null)
+                             {
+                                 CodeLensRefreshService.TryRequest(initializedServer, supportsCodeLensRefresh);
+                             }
+
                              int count = connectionsService.GetConnectionCount();
                              await Console.Error.WriteLineAsync($"[LogicAppsLanguageServer] ✅ Connections updated via notification: {count} connection(s)");
                          }
@@ -133,7 +137,7 @@ internal static class Program
 
                          try
                          {
-                             var handler = new GetWorkflowMetadataHandler(documentBufferStore, sdkMetadataIndex);
+                             var handler = new GetWorkflowMetadataHandler(documentBufferStore, sdkMetadataIndex, projectRootService);
                              var response = await handler.Handle(request, ct);
 
                              await Console.Error.WriteLineAsync($"[LogicAppsLanguageServer] ✅ Response: WorkflowName={response.WorkflowName}, TriggerName={response.TriggerName}, Error={response.Error}");
@@ -164,13 +168,12 @@ internal static class Program
                             LanguageServerInitializationOptions? initOptions = System.Text.Json.JsonSerializer.Deserialize<LanguageServerInitializationOptions>(
                                 request.InitializationOptions?.ToString() ?? "{}");
 
+                            projectRootService.Configure(initOptions?.ProjectRoot);
+
                             // Handle API Config
                             if (initOptions?.DynamicInvokeOptions != null)
                             {
-                                dynamicInvokeClientOptions.BaseUrl = initOptions.DynamicInvokeOptions.BaseUrl;
-                                dynamicInvokeClientOptions.SubscriptionId = initOptions.DynamicInvokeOptions.SubscriptionId;
-                                dynamicInvokeClientOptions.ResourceGroup = initOptions.DynamicInvokeOptions.ResourceGroup;
-                                dynamicInvokeClientOptions.BearerToken = initOptions.DynamicInvokeOptions.BearerToken;
+                                dynamicInvokeClientOptions.UpdateFrom(initOptions.DynamicInvokeOptions);
                             }
 
                             // Handle Connections Config
@@ -247,7 +250,7 @@ internal static class Program
                 await Console.Error.WriteLineAsync("[LogicAppsLanguageServer] Attempting to register GetWorkflowMetadataHandler...");
                 server.Register(registry =>
                 {
-                    registry.AddHandler(new GetWorkflowMetadataHandler(documentBufferStore, sdkMetadataIndex));
+                    registry.AddHandler(new GetWorkflowMetadataHandler(documentBufferStore, sdkMetadataIndex, projectRootService));
                     Console.Error.WriteLineAsync("[LogicAppsLanguageServer] ✅ AddHandler called inside Register lambda").Wait();
                 });
                 await Console.Error.WriteLineAsync("[LogicAppsLanguageServer] ✅ GetWorkflowMetadataHandler registered via server.Register()");

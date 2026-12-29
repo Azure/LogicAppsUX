@@ -1,7 +1,7 @@
 import path from 'path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodefulSdk } from '../../../constants';
-import { codefulProjectsExist, hasCodefulSdkReference, parseCsprojCopyToCodefulInfo } from '../codeful';
+import { codefulProjectsExist, containsCodefulSdkReference, hasCodefulSdkReference, parseCsprojCopyToCodefulInfo } from '../codeful';
 
 const mocks = vi.hoisted(() => ({
   pathExists: vi.fn(),
@@ -25,6 +25,16 @@ vi.mock('fs-extra', () => ({
   readFile: mocks.readFile,
   statSync: mocks.statSync,
 }));
+
+describe('containsCodefulSdkReference', () => {
+  it('detects the codeful SDK reference case-insensitively', () => {
+    expect(containsCodefulSdkReference('<PackageReference Include="microsoft.azure.workflows.sdk" />')).toBe(true);
+  });
+
+  it('returns false for a non-codeful project', () => {
+    expect(containsCodefulSdkReference('<PackageReference Include="Microsoft.Azure.Functions.Worker" />')).toBe(false);
+  });
+});
 
 describe('hasCodefulSdkReference', () => {
   beforeEach(() => {
