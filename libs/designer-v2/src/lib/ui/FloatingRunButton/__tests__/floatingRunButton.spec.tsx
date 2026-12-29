@@ -412,6 +412,8 @@ describe('FloatingRunButton', () => {
       // Split button should have multiple button elements
       const buttons = screen.getAllByRole('button');
       expect(buttons.length).toBeGreaterThan(1);
+      const menuButton = screen.getByRole('button', { name: 'Run with payload' });
+      expect(menuButton).toHaveAttribute('title', 'Run with payload');
     });
 
     it('should render split button in draft mode even when canRunBeInvokedWithPayload returns false', () => {
