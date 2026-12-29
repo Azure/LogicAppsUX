@@ -100,12 +100,15 @@ all public/private OGF mappings remain parent-owned and unchanged here.
    duplicate, disabled, hidden or occluded matches. The family retains bounded
    hash-only input/focus/candidate receipts; these cannot substitute for real
    session start, ownership, toolbar and termination evidence.
-   Stop each session through the unique visible, enabled and hit-tested
-   **Stop** action in the active debug toolbar. A command-palette row selection
-   is not termination proof: current Linux workbenches can dismiss that picker
-   without emitting the matching recorder event. Require the exact started
-   session's recorder termination and toolbar disappearance within the original
-   phase deadline before selecting the next root.
+   Stop each session through the recorder extension that observed its exact
+   native session ID. The harness writes a one-shot request bound to the current
+   recorder boot, ID, configuration name, type and physical workspace folder;
+   the recorder rejects any mismatch and calls `vscode.debug.stopDebugging`
+   only with that retained session object. Require the matching recorder
+   acceptance, actual termination event and toolbar disappearance within the
+   original phase deadline. Command-palette selection and toolbar icon shape
+   are not termination proof: a current Linux attach session renders Disconnect
+   controls and can dismiss `Debug: Stop` without stopping the owned session.
 4. Open the actual Azure view, expand Data Mapper if necessary and click its
    **Create data map** action. Select a real workspace folder, enter a map name,
    and require an active, visible, correctly owned webview with loaded

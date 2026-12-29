@@ -47,6 +47,7 @@ import {
   assertMapper,
   assertSequentialDebug,
   folderCreateNewProject,
+  poll,
   readQuickInputState,
   selectFolderDebugConfiguration,
   stopFolderDebugSession,
@@ -1005,21 +1006,20 @@ test('real debug quick-access DOM binds separate exact configuration label and p
   }
 });
 
-test('Linux stop failure artifact replay uses the exact toolbar action and requires the recorder termination', async () => {
+test('Linux 1.151.1 attach-toolbar replay stops through the exact recorder session without toolbar input', async () => {
   const f = workbenchDomFixture(`
     <div class="quick-input-widget" data-box="0,0,320,120">
       <input data-box="0,0,320,20" value="Debug: Stop" />
-      <div class="quick-input-list">
-        <div class="monaco-list-row" data-box="0,20,320,25"><span class="label-name">Debug: Stop</span></div>
-      </div>
     </div>
     <div class="debug-toolbar" data-box="400,0,240,40">
-      <div class="action-item" data-box="560,0,40,40">
-        <a id="toolbar-stop" class="action-label codicon codicon-debug-stop" role="button"
-          aria-label="Stop (Shift+F5)" data-box="560,0,40,40"></a>
-      </div>
+      <a class="action-label codicon codicon-debug-pause" aria-label="Pause" data-box="440,0,30,40"></a>
+      <a class="action-label codicon codicon-debug-restart" aria-label="Restart" data-box="500,0,30,40"></a>
+      <a class="action-label codicon codicon-debug-disconnect" aria-label="Disconnect (Shift+F5)" data-box="560,0,30,40"></a>
     </div>
   `);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-stop-replay-'));
+  const eventsFile = path.join(root, 'debug-events.jsonl');
+  fs.writeFileSync(eventsFile, '');
   const started: DebugEvent = {
     kind: 'started',
     id: 'linux-session',
@@ -1028,33 +1028,50 @@ test('Linux stop failure artifact replay uses the exact toolbar action and requi
     type: 'coreclr',
     boot: 'current-boot',
   };
-  const events = [started];
-  f.document.querySelector('#toolbar-stop').addEventListener('click', () => {
-    events.push({ ...started, kind: 'terminated' });
-    f.document.querySelector('.debug-toolbar').remove();
-  });
+  const events: DebugEvent[] = [started];
+  let request: Record<string, any> | undefined;
   try {
-    await stopFolderDebugSession(f.cdp, () => events, started, Date.now() + 2000);
-    assert.deepEqual(
-      f.sent.filter((entry) => entry.method === 'Input.dispatchMouseEvent').map((entry) => entry.params.type),
-      ['mouseMoved', 'mousePressed', 'mouseReleased']
+    await stopFolderDebugSession(
+      f.cdp,
+      eventsFile,
+      () => {
+        const controlFile = path.join(root, 'debug-control.json');
+        if (!request && fs.existsSync(controlFile)) {
+          const observedRequest = JSON.parse(fs.readFileSync(controlFile, 'utf8'));
+          request = observedRequest;
+          events.push(
+            { ...started, kind: 'stopRequested', requestId: observedRequest.requestId },
+            { ...started, kind: 'stopAccepted', requestId: observedRequest.requestId },
+            { ...started, kind: 'terminated' }
+          );
+          f.document.querySelector('.debug-toolbar').remove();
+        }
+        return events;
+      },
+      started,
+      Date.now() + 2000
     );
+    assert.deepEqual(request?.session, {
+      id: started.id,
+      name: started.name,
+      folder: started.folder,
+      type: started.type,
+    });
+    assert.equal(request?.boot, started.boot);
+    assert.deepEqual(f.sent, [], 'The retained palette and attach-toolbar controls must receive no teardown input');
     assert.equal(f.document.querySelector('.quick-input-widget input').value, 'Debug: Stop');
     assertSequentialDebug(events, ['/unit/root-one']);
   } finally {
     f.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
 test('multi-root stop rejects toolbar disappearance without the exact recorder termination', async () => {
-  const f = workbenchDomFixture(`
-    <div class="debug-toolbar" data-box="400,0,240,40">
-      <div class="action-item" data-box="560,0,40,40">
-        <a id="toolbar-stop" class="action-label codicon codicon-debug-stop" role="button"
-          aria-label="Stop (Shift+F5)" data-box="560,0,40,40"></a>
-      </div>
-    </div>
-  `);
+  const f = workbenchDomFixture('<div class="debug-toolbar" data-box="400,0,240,40"></div>');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-stop-no-termination-'));
+  const eventsFile = path.join(root, 'debug-events.jsonl');
+  fs.writeFileSync(eventsFile, '');
   const started: DebugEvent = {
     kind: 'started',
     id: 'linux-session',
@@ -1063,53 +1080,108 @@ test('multi-root stop rejects toolbar disappearance without the exact recorder t
     type: 'coreclr',
     boot: 'current-boot',
   };
-  f.document.querySelector('#toolbar-stop').addEventListener('click', () => {
-    f.document.querySelector('.debug-toolbar').remove();
-  });
+  const events: DebugEvent[] = [started];
   try {
     await assert.rejects(
-      stopFolderDebugSession(f.cdp, () => [started], started, Date.now() + 80),
+      stopFolderDebugSession(
+        f.cdp,
+        eventsFile,
+        () => {
+          const controlFile = path.join(root, 'debug-control.json');
+          if (events.length === 1 && fs.existsSync(controlFile)) {
+            const request = JSON.parse(fs.readFileSync(controlFile, 'utf8'));
+            events.push({ ...started, kind: 'stopAccepted', requestId: request.requestId });
+            f.document.querySelector('.debug-toolbar').remove();
+          }
+          return events;
+        },
+        started,
+        Date.now() + 80
+      ),
       /deadline exhausted/
     );
-    assert.equal(f.sent.filter((entry) => entry.method === 'Input.dispatchMouseEvent').length, 3);
+    assert.deepEqual(f.sent, []);
   } finally {
     f.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-for (const state of ['missing', 'disabled', 'occluded']) {
-  test(`multi-root stop refuses a ${state} debug toolbar action without weakening recorder proof`, async () => {
-    const disabled = state === 'disabled' ? ' aria-disabled="true"' : '';
-    const hidden = state === 'missing' ? ' style="display:none"' : '';
-    const overlay = state === 'occluded' ? '<div data-box="560,0,40,40">Overlay</div>' : '';
-    const f = workbenchDomFixture(`
-      <div class="debug-toolbar" data-box="400,0,240,40">
-        <div class="action-item" data-box="560,0,40,40"${disabled}${hidden}>
-          <a class="action-label codicon codicon-debug-stop" role="button"
-            aria-label="Stop (Shift+F5)" data-box="560,0,40,40"></a>
-        </div>
-      </div>
-      ${overlay}
-    `);
-    const started: DebugEvent = {
-      kind: 'started',
-      id: 'unit-session',
-      name: 'Run/Debug logic app root-one',
-      folder: '/unit/root-one',
-      type: 'coreclr',
-      boot: 'current-boot',
-    };
-    try {
-      await assert.rejects(
-        stopFolderDebugSession(f.cdp, () => [started], started, Date.now() + 80),
-        /deadline exhausted/
-      );
-      assert.equal(f.sent.filter((entry) => entry.method === 'Input.dispatchMouseEvent').length, 0);
-    } finally {
-      f.dispose();
-    }
-  });
-}
+test('multi-root stop fails immediately when the recorder rejects exact session ownership', async () => {
+  const f = workbenchDomFixture('<div class="debug-toolbar" data-box="400,0,240,40"></div>');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-stop-rejected-'));
+  const eventsFile = path.join(root, 'debug-events.jsonl');
+  fs.writeFileSync(eventsFile, '');
+  const started: DebugEvent = {
+    kind: 'started',
+    id: 'unit-session',
+    name: 'Run/Debug logic app root-one',
+    folder: '/unit/root-one',
+    type: 'coreclr',
+    boot: 'current-boot',
+  };
+  try {
+    await assert.rejects(
+      stopFolderDebugSession(
+        f.cdp,
+        eventsFile,
+        () => {
+          const request = JSON.parse(fs.readFileSync(path.join(root, 'debug-control.json'), 'utf8'));
+          return [started, { ...started, kind: 'stopRejected', requestId: request.requestId, reason: 'session-mismatch' }];
+        },
+        started,
+        Date.now() + 2000
+      ),
+      /Recorder rejected the exact debug stop request: session-mismatch/
+    );
+    assert.deepEqual(f.sent, []);
+  } finally {
+    f.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('multi-root stop rejects accepted recorder evidence from a different extension-host boot', async () => {
+  const f = workbenchDomFixture('<div class="debug-toolbar" data-box="400,0,240,40"></div>');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-stop-wrong-boot-'));
+  const eventsFile = path.join(root, 'debug-events.jsonl');
+  fs.writeFileSync(eventsFile, '');
+  const started: DebugEvent = {
+    kind: 'started',
+    id: 'unit-session',
+    name: 'Run/Debug logic app root-one',
+    folder: '/unit/root-one',
+    type: 'coreclr',
+    boot: 'current-boot',
+  };
+  let events: DebugEvent[] = [started];
+  try {
+    await assert.rejects(
+      stopFolderDebugSession(
+        f.cdp,
+        eventsFile,
+        () => {
+          if (events.length === 1 && fs.existsSync(path.join(root, 'debug-control.json'))) {
+            const request = JSON.parse(fs.readFileSync(path.join(root, 'debug-control.json'), 'utf8'));
+            events = [
+              started,
+              { ...started, kind: 'stopAccepted', requestId: request.requestId, boot: 'replacement-boot' },
+              { ...started, kind: 'terminated' },
+            ];
+            f.document.querySelector('.debug-toolbar').remove();
+          }
+          return events;
+        },
+        started,
+        Date.now() + 2000
+      ),
+      /different extension host/
+    );
+  } finally {
+    f.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 for (const kind of ['wrong-name', 'wrong-root', 'duplicate', 'hidden', 'disabled', 'occluded']) {
   test(`debug quick-access refuses ${kind} configuration instead of selecting by name alone`, async () => {
@@ -1645,7 +1717,13 @@ test('initial Explorer actions wait for same-boot product activation, not just r
         extensions: { getExtension: () => ({ activate: () => activation }) },
         debug: { onDidStartDebugSession: () => ({}), onDidTerminateDebugSession: () => ({}) },
       },
-      'node:fs': { appendFileSync: (_file: string, line: string) => events.push(JSON.parse(line)) },
+      'node:fs': {
+        appendFileSync: (_file: string, line: string) => events.push(JSON.parse(line)),
+        existsSync: () => false,
+        watchFile: () => undefined,
+        unwatchFile: () => undefined,
+      },
+      'node:path': path,
       'node:crypto': { randomUUID: () => 'current-boot' },
       '../../../out/test/e2e/workspaceMultiRootLaunch': { observeFuncRuntime },
     };
@@ -1699,6 +1777,116 @@ test('initial Explorer actions wait for same-boot product activation, not just r
   } finally {
     menu.dispose();
     fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('recorder stop control binds vscode.debug.stopDebugging to the exact retained native session', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-recorder-stop-'));
+  const eventsFile = path.join(root, 'debug-events.jsonl');
+  const controlFile = path.join(root, 'debug-control.json');
+  const events: DebugEvent[] = [];
+  let startListener: ((session: any) => void) | undefined;
+  let terminateListener: ((session: any) => void) | undefined;
+  let controlListener: (() => void) | undefined;
+  let request: Record<string, any> | undefined;
+  const stopped: unknown[] = [];
+  const recorder = { activate: (_context: unknown) => {} };
+  const session = {
+    id: 'owned-session',
+    name: 'Run/Debug logic app owned-root',
+    type: 'coreclr',
+    workspaceFolder: { uri: { fsPath: '/unit/owned-root' } },
+  };
+  const modules: Record<string, unknown> = {
+    vscode: {
+      workspace: {
+        workspaceFolders: [session.workspaceFolder],
+        getConfiguration: () => ({ inspect: () => ({ globalValue: undefined }) }),
+      },
+      extensions: { getExtension: () => ({ activate: async () => undefined }) },
+      debug: {
+        onDidStartDebugSession: (listener: typeof startListener) => {
+          startListener = listener;
+          return {};
+        },
+        onDidTerminateDebugSession: (listener: typeof terminateListener) => {
+          terminateListener = listener;
+          return {};
+        },
+        stopDebugging: async (target: unknown) => {
+          stopped.push(target);
+          return true;
+        },
+      },
+    },
+    'node:fs': {
+      appendFileSync: (_file: string, line: string) => events.push(JSON.parse(line)),
+      existsSync: (file: string) => file === controlFile && request !== undefined,
+      readFileSync: (file: string) => {
+        assert.equal(file, controlFile);
+        return JSON.stringify(request);
+      },
+      watchFile: (file: string, options: { interval: number; persistent: boolean }, listener: () => void) => {
+        assert.equal(file, controlFile);
+        assert.equal(options.interval, 50);
+        assert.equal(options.persistent, false);
+        controlListener = listener;
+      },
+      unwatchFile: () => undefined,
+    },
+    'node:path': path,
+    'node:crypto': { randomUUID: () => 'current-boot' },
+    '../../../out/test/e2e/workspaceMultiRootLaunch': {
+      observeFuncRuntime: () => ({ command: 'func' }),
+    },
+  };
+  try {
+    runInNewContext(
+      fs.readFileSync(path.resolve(__dirname, '../../../scripts/fixtures/workspace-multi-root-recorder/extension.js'), 'utf8'),
+      {
+        exports: recorder,
+        require: (id: string) => {
+          assert.ok(id in modules, `Unexpected recorder dependency ${id}`);
+          return modules[id];
+        },
+        process: { env: { LA_E2E_CLI_MULTI_ROOT_EVENTS: eventsFile } },
+      }
+    );
+    recorder.activate({ subscriptions: [] });
+    assert.ok(startListener && terminateListener && controlListener);
+    startListener(session);
+
+    request = {
+      schemaVersion: 1,
+      requestId: 'request-1',
+      boot: 'current-boot',
+      session: { id: session.id, name: session.name, folder: session.workspaceFolder.uri.fsPath, type: session.type },
+    };
+    controlListener();
+    await poll(
+      async () => events,
+      (value) => value.some((event) => event.kind === 'stopAccepted' && event.requestId === 'request-1'),
+      Date.now() + 2000
+    );
+    assert.deepEqual(stopped, [session]);
+
+    request = {
+      ...request,
+      requestId: 'request-2',
+      session: { ...request.session, folder: '/unit/foreign-root' },
+    };
+    controlListener();
+    await poll(
+      async () => events,
+      (value) => value.some((event) => event.kind === 'stopRejected' && event.requestId === 'request-2'),
+      Date.now() + 2000
+    );
+    assert.deepEqual(stopped, [session], 'A mismatched request must not target any debug session');
+
+    terminateListener(session);
+    assert.ok(events.some((event) => event.kind === 'terminated' && event.id === session.id));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

@@ -1,6 +1,7 @@
 /* global process, exports, require */
 const vscode = require('vscode');
 const fs = require('node:fs');
+const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { observeFuncRuntime } = require('../../../out/test/e2e/workspaceMultiRootLaunch');
 let lifecycle;
@@ -15,6 +16,10 @@ exports.activate = (context) => {
   }
   const boot = randomUUID();
   const append = (event) => fs.appendFileSync(file, `${JSON.stringify({ ...event, boot })}\n`);
+  const controlFile = path.join(path.dirname(file), 'debug-control.json');
+  const sessions = new Map();
+  let lastRequestId;
+  let controlQueue = Promise.resolve();
   let hostBinding;
   try {
     hostBinding = require('../../e2e-cli-diagnostics').readDesignTimeHostBinding();
@@ -55,10 +60,56 @@ exports.activate = (context) => {
     (resolution) => append({ kind: 'runtimeResolution', resolution }),
     (error) => append({ kind: 'runtimeResolution', error: String(error) })
   );
-  const record = (kind, session) =>
-    append({ kind, id: session.id, name: session.name, folder: session.workspaceFolder?.uri.fsPath, type: session.type });
-  context.subscriptions.push(
-    vscode.debug.onDidStartDebugSession((session) => record('started', session)),
-    vscode.debug.onDidTerminateDebugSession((session) => record('terminated', session))
-  );
+  const sessionEvent = (kind, session) => ({
+    kind,
+    id: session.id,
+    name: session.name,
+    folder: session.workspaceFolder?.uri.fsPath,
+    type: session.type,
+  });
+  const onStart = (session) => {
+    sessions.set(session.id, session);
+    append(sessionEvent('started', session));
+  };
+  const onTerminate = (session) => {
+    sessions.delete(session.id);
+    append(sessionEvent('terminated', session));
+  };
+  const handleControlRequest = async () => {
+    if (!fs.existsSync(controlFile)) {
+      return;
+    }
+    const request = JSON.parse(fs.readFileSync(controlFile, 'utf8'));
+    if (request?.requestId === lastRequestId) {
+      return;
+    }
+    lastRequestId = request?.requestId;
+    const session = typeof request?.session?.id === 'string' ? sessions.get(request.session.id) : undefined;
+    const exact =
+      request?.schemaVersion === 1 &&
+      typeof request.requestId === 'string' &&
+      request.boot === boot &&
+      session &&
+      session.name === request.session.name &&
+      session.type === request.session.type &&
+      session.workspaceFolder?.uri.fsPath === request.session.folder;
+    if (!exact) {
+      append({ kind: 'stopRejected', requestId: request?.requestId, reason: 'session-mismatch' });
+      return;
+    }
+    append({ ...sessionEvent('stopRequested', session), requestId: request.requestId });
+    const accepted = await vscode.debug.stopDebugging(session);
+    append({
+      ...sessionEvent(accepted ? 'stopAccepted' : 'stopRejected', session),
+      requestId: request.requestId,
+      ...(accepted ? {} : { reason: 'stop-not-accepted' }),
+    });
+  };
+  const onControlChange = () => {
+    controlQueue = controlQueue.then(handleControlRequest, handleControlRequest).catch(() => undefined);
+  };
+  fs.watchFile(controlFile, { interval: 50, persistent: false }, onControlChange);
+  context.subscriptions.push(vscode.debug.onDidStartDebugSession(onStart), vscode.debug.onDidTerminateDebugSession(onTerminate), {
+    dispose: () => fs.unwatchFile(controlFile, onControlChange),
+  });
 };

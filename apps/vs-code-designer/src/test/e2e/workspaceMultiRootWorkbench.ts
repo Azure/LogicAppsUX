@@ -1,4 +1,5 @@
 import * as assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { connectToVsCodeCdpByText } from './cdpClient';
@@ -120,73 +121,52 @@ export async function selectFolderDebugConfiguration(
 
 export async function stopFolderDebugSession(
   cdp: CdpEvaluator,
+  eventsFile: string,
   readEvents: () => DebugEvent[],
   started: DebugEvent,
   deadline: number
 ): Promise<void> {
-  const control = await poll(
-    readDebugStopControlState,
-    (state) => state.toolbarCount === 1 && state.matches === 1 && state.point !== null,
-    deadline,
-    {
-      operation: 'multi-root-debug-stop-control',
-    }
+  assert.ok(started.id && started.boot && started.name && started.folder && started.type, 'Exact started-session evidence is required');
+  const requestId = randomUUID();
+  const controlFile = path.join(path.dirname(eventsFile), 'debug-control.json');
+  const temporary = `${controlFile}.${requestId}.tmp`;
+  fs.writeFileSync(
+    temporary,
+    JSON.stringify({
+      schemaVersion: 1,
+      requestId,
+      boot: started.boot,
+      session: {
+        id: started.id,
+        name: started.name,
+        folder: started.folder,
+        type: started.type,
+      },
+    }),
+    { flag: 'wx' }
   );
-  assert.ok(control.point, 'The unique visible debug toolbar Stop action is required');
-  await clickPoint(cdp, control.point);
+  fs.rmSync(controlFile, { force: true });
+  fs.renameSync(temporary, controlFile);
   const stopped = await poll(
     async () => {
-      const state = await readDebugStopControlState();
-      const terminations = readEvents().filter((event) => event.kind === 'terminated' && event.id === started.id);
-      return { ...state, terminations };
+      const events = readEvents();
+      const rejected = events.find((event) => event.kind === 'stopRejected' && event.requestId === requestId);
+      assert.ok(!rejected, `Recorder rejected the exact debug stop request: ${rejected?.reason || 'unknown'}`);
+      const accepted = events.filter((event) => event.kind === 'stopAccepted' && event.requestId === requestId);
+      const terminations = events.filter((event) => event.kind === 'terminated' && event.id === started.id);
+      return { workbench: await readWorkbench(cdp), accepted, terminations };
     },
-    (state) => state.toolbarCount === 0 && state.terminations.length === 1,
+    (state) => !state.workbench.debugToolbar && state.accepted.length === 1 && state.terminations.length === 1,
     deadline,
     { operation: 'multi-root-debug-stop-postcondition' }
   );
+  const accepted = stopped.accepted[0];
   const terminated = stopped.terminations[0];
-  assert.equal(terminated.boot, started.boot, 'Termination came from a different extension host');
-  assert.equal(terminated.folder, started.folder, 'Termination changed the exact debug workspace folder');
-  assert.equal(terminated.name, started.name, 'Termination changed the exact debug configuration');
-  assert.equal(terminated.type, started.type, 'Termination changed the exact debug type');
-
-  function readDebugStopControlState() {
-    return cdp.evaluate<{
-      toolbarCount: number;
-      matches: number;
-      point: Point | null;
-      candidates: Array<{ label: string; enabled: boolean; hitTestable: boolean }>;
-    }>(
-      undefined,
-      `(() => { ${visibleScript}
-        const toolbars=Array.from(document.querySelectorAll('.debug-toolbar')).filter(visible);
-        const candidates=toolbars.flatMap(toolbar =>
-          Array.from(toolbar.querySelectorAll('.action-label.codicon-debug-stop')).map(icon => {
-            const owner=icon.closest('.action-item') || icon;
-            const labels=[
-              text(icon),
-              icon.getAttribute('aria-label') || '',
-              icon.getAttribute('title') || '',
-              owner.getAttribute('aria-label') || '',
-              owner.getAttribute('title') || '',
-            ].filter(Boolean);
-            return {
-              element:owner,
-              label:labels[0] || '',
-              exact:labels.some(value => normalized(value)==='stop' || normalized(value).startsWith('stop (')),
-              enabled:!owner.closest('[aria-disabled="true"], .disabled') && !icon.closest('[aria-disabled="true"], .disabled'),
-              point:point(owner) || point(icon),
-            };
-          }));
-        const matches=candidates.filter(entry => entry.exact && entry.enabled && entry.point);
-        return {
-          toolbarCount:toolbars.length,
-          matches:matches.length,
-          point:matches.length===1 ? matches[0].point : null,
-          candidates:candidates.map(entry => ({label:entry.label,enabled:entry.enabled,hitTestable:!!entry.point})),
-        };
-      })()`
-    );
+  for (const event of [accepted, terminated]) {
+    assert.equal(event.boot, started.boot, 'Stop evidence came from a different extension host');
+    assert.equal(event.folder, started.folder, 'Stop evidence changed the exact debug workspace folder');
+    assert.equal(event.name, started.name, 'Stop evidence changed the exact debug configuration');
+    assert.equal(event.type, started.type, 'Stop evidence changed the exact debug type');
   }
 }
 
@@ -574,7 +554,7 @@ export function readLogicAppRoots(workspaceFile: string, expected: string[]): st
 export interface DebugEvent {
   hostPid?: number;
   hostBirthSha256?: string;
-  kind: 'activation' | 'runtimeResolution' | 'started' | 'terminated';
+  kind: 'activation' | 'runtimeResolution' | 'started' | 'terminated' | 'stopRequested' | 'stopAccepted' | 'stopRejected';
   boot: string;
   roots?: string[];
   id?: string;
@@ -583,6 +563,8 @@ export interface DebugEvent {
   type?: string;
   resolution?: FuncRuntimeResolution;
   error?: string;
+  requestId?: string;
+  reason?: string;
 }
 
 export async function waitForActivatedMultiRootRuntime(
@@ -631,6 +613,9 @@ export function assertSequentialDebug(events: DebugEvent[], expectedRoots: strin
       if (debugBoot) {
         assert.equal(event.boot, debugBoot, 'Extension host replaced between sequential debug sessions');
       }
+      continue;
+    }
+    if (event.kind === 'stopRequested' || event.kind === 'stopAccepted' || event.kind === 'stopRejected') {
       continue;
     }
     assert.ok(event.id && event.folder && event.name && event.type, 'Missing folder-qualified native debug evidence');

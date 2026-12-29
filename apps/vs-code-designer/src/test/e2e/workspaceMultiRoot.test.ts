@@ -257,7 +257,7 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
         phase
       );
       screenshots.push(await capture(`workspace-multi-root-debug-root-${String(rootIndex + 1).padStart(2, '0')}`));
-      await stopFolderDebugSession(workbench, () => debugEvents(options.eventsFile), started[0], phase);
+      await stopFolderDebugSession(workbench, options.eventsFile, () => debugEvents(options.eventsFile), started[0], phase);
     }
 
     const events = debugEvents(options.eventsFile);
