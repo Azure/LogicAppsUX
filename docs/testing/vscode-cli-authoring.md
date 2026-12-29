@@ -1204,6 +1204,12 @@ closure admits cleanup; forced recovery without the complete shared-policy
 evidence still fails the phase and retains its workspace diagnostics, even if
 recovery empties the containment. The outer
 family containment remains an additional acceptance gate.
+On Linux, this raw regular-Code launch must preserve `gnome-libsecret` while
+also using the same `--no-sandbox` and `--disable-gpu-sandbox` arguments as the
+official `@vscode/test-electron` host. Hosted-runner archive extraction cannot
+retain root ownership and mode 4755 on the downloaded runtime's
+`chrome-sandbox`; do not `chown` or `chmod` that shared current runtime to make
+the supplement start.
 
 Direct regeneration must also publish available family diagnostics when outer
 closure or staging is rejected. Copy the original partial evidence without

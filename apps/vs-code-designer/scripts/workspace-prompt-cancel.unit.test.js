@@ -21,7 +21,13 @@ const {
 } = require('./workspace-prompt-cancel');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cancel-contract-'));
 try {
-  assert.deepEqual(cancelPlatformLaunchArgs('linux'), ['--password-store=gnome-libsecret']);
+  const testElectronRoot = path.dirname(require.resolve('@vscode/test-electron'));
+  const testElectronLaunchSource = fs.readFileSync(path.join(testElectronRoot, 'runTest.js'), 'utf8');
+  const cancelLaunchSource = fs.readFileSync(path.join(__dirname, 'workspace-prompt-cancel.js'), 'utf8');
+  assert.match(testElectronLaunchSource, /'--no-sandbox'/);
+  assert.match(testElectronLaunchSource, /'--disable-gpu-sandbox'/);
+  assert.doesNotMatch(cancelLaunchSource, /(?:chown|chmod)[^\n]*chrome-sandbox/);
+  assert.deepEqual(cancelPlatformLaunchArgs('linux'), ['--password-store=gnome-libsecret', '--no-sandbox', '--disable-gpu-sandbox']);
   assert.deepEqual(cancelPlatformLaunchArgs('win32'), []);
   const parent = path.join(root, 'wizard');
   const wsDir = path.join(parent, 'workspace');

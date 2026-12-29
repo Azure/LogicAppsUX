@@ -1049,6 +1049,12 @@ terminates its own bus after the original command. Original Xvfb/Node failures
 remain failures, and no Code process is killed or fixture-retention gate changed.
 This is OS prerequisite preparation on the existing isolated pipeline job,
 not a process-owner protocol or permission to start services on a shared host.
+The supplementary regular Linux Code launch also uses the same
+`--no-sandbox` and `--disable-gpu-sandbox` arguments as
+`@vscode/test-electron`. Hosted-runner extraction cannot retain the downloaded
+archive's root-owned mode-4755 `chrome-sandbox`; the harness does not `chown`,
+`chmod`, or otherwise mutate that current runtime. This launch policy does not
+weaken the required `gnome-libsecret` password-store contract above.
 
 The same-job handoff uses the existing verified manifest fields (`wsFilePath`, `wfDir`)
 and rejects stale, wrong-root/job/source, missing or ambiguous Standard Stateful entries.

@@ -17,7 +17,17 @@ const hashFile = (file) => createHash('sha256').update(fs.readFileSync(file)).di
 const required = (env) => /^(1|true)$/i.test(env.LA_E2E_CLI_REQUIRE_WORKSPACE_CANCEL || '');
 const diagnosticRoot = (env) =>
   path.resolve(env.LA_E2E_CLI_CANCEL_DIAGNOSTICS_DIR || path.join(extensionRoot, '.vscode-test', 'workspace-cancel'));
-const cancelPlatformLaunchArgs = (platform) => (platform === 'linux' ? ['--password-store=gnome-libsecret'] : []);
+const cancelPlatformLaunchArgs = (platform) =>
+  platform === 'linux'
+    ? [
+        '--password-store=gnome-libsecret',
+        // Match @vscode/test-electron's Linux test-host policy. The downloaded
+        // archive cannot retain root ownership for its setuid helper on hosted
+        // runners, and this scoped regular Code launch must not mutate it.
+        '--no-sandbox',
+        '--disable-gpu-sandbox',
+      ]
+    : [];
 
 function prepareCancelContext(env, workspaceParent) {
   assert.ok(workspaceParent && fs.statSync(workspaceParent).isDirectory(), 'Current runner-created wizard root is required');
