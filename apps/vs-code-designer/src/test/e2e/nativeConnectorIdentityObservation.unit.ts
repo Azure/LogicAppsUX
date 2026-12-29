@@ -26,7 +26,10 @@ const fixture = {
 };
 
 const source = `
-async function getAuthData(tenantId2) {
+async function getAuthData() {
+  return undefined;
+}
+async function getAuthData2(tenantId2) {
   const providerAuthData = globalThis.${fixtureKey}.providerAvailable ? globalThis.${fixtureKey}.session : undefined;
   if (providerAuthData) {
     return providerAuthData;
@@ -39,22 +42,22 @@ function getAzureDevOpsFederatedCredentialConfig() {
     ? { domain: globalThis.${fixtureKey}.tenant, clientId: globalThis.${fixtureKey}.client }
     : undefined;
 }
-async function getAzureConnectorDetailsForLocalProject(context4, projectPath) {
+async function getAzureConnectorDetailsForLocalProject(context4, projectPath2) {
   let tenantId2 = globalThis.${fixtureKey}.tenant;
   let clientId;
-  const authData = await getAuthData(tenantId2);
-  const federatedConfig = getAzureDevOpsFederatedCredentialConfig();
-  if (federatedConfig) {
-    tenantId2 ??= federatedConfig.domain;
-    clientId = federatedConfig.clientId;
-  } else if (authData?.account?.id) {
-    const [parsedClientId, parsedTenantId] = authData.account.id.split(".");
+  const authData2 = await getAuthData2(tenantId2);
+  const federatedConfig2 = getAzureDevOpsFederatedCredentialConfig();
+  if (federatedConfig2) {
+    tenantId2 ??= federatedConfig2.domain;
+    clientId = federatedConfig2.clientId;
+  } else if (authData2?.account?.id) {
+    const [parsedClientId, parsedTenantId] = authData2.account.id.split(".");
     tenantId2 = parsedTenantId;
     clientId = parsedClientId;
   }
-  const details = { enabled: true, tenantId: tenantId2, clientId, accessToken: authData?.accessToken };
+  const details2 = { enabled: true, tenantId: tenantId2, clientId, accessToken: authData2?.accessToken };
   globalThis.${fixtureKey}.calls++;
-  return details;
+  return details2;
 }
 function invalidateAzureDetailsCache(projectPath) {}
 globalThis.${fixtureKey}.invoke = getAzureConnectorDetailsForLocalProject;
@@ -170,8 +173,48 @@ async function testSyntheticExecutionAndPrivacy(): Promise<void> {
   });
 }
 
+function testCompiledShapeResolution(): void {
+  const conditions = connectorIdentityProbes(source, 'safe').map((probe) => probe.condition);
+  assert.deepStrictEqual(conditions, [
+    '(globalThis["safe"].provider(providerAuthData), false)',
+    '(globalThis["safe"].input(projectPath2, tenantId2, authData2), false)',
+    '(globalThis["safe"].output(projectPath2, details2), false)',
+  ]);
+  assert.deepStrictEqual(
+    connectorIdentityProbes(source.replace('await getAuthData2(tenantId2)', 'await (0, getAuthData2)(tenantId2)'), 'safe').map(
+      (probe) => probe.condition
+    ),
+    conditions,
+    'Bundler call wrappers must still bind to the exact provider-backed function'
+  );
+  const extractedLoaderShape = source
+    .replace(
+      'async function getAzureConnectorDetailsForLocalProject(context4, projectPath2) {',
+      'async function loadAzureConnectorDetails(context4, projectPath2, options) {'
+    )
+    .replace(
+      'const authData2 = await getAuthData2(tenantId2);',
+      'const authData2 = options.silentAuth ? await getAuthData2(tenantId2, { silent: true }) : await getAuthData2(tenantId2);'
+    )
+    .replace('globalThis.__connectorIdentitySyntheticControl.invoke = getAzureConnectorDetailsForLocalProject;', '');
+  assert.deepStrictEqual(
+    connectorIdentityProbes(extractedLoaderShape, 'safe').map((probe) => probe.condition),
+    conditions,
+    'Current-main extracted connector loader must retain the same exact caller evidence'
+  );
+  assert.throws(
+    () =>
+      connectorIdentityProbes(
+        extractedLoaderShape.replace(': await getAuthData2(tenantId2);', ': await getAuthData2(otherTenant);'),
+        'safe'
+      ),
+    /compiled auth call changed/,
+    'Conditional auth branches must use one exact tenant input'
+  );
+}
+
 async function testMissingOrAmbiguousSourceIsRejected(): Promise<void> {
-  assert.throws(() => connectorIdentityProbes(source.replace('if (federatedConfig)', 'if (changedFederatedConfig)'), 'safe'), /anchor/);
+  assert.throws(() => connectorIdentityProbes(source.replace('if (federatedConfig2)', 'if (changedFederatedConfig)'), 'safe'), /anchor/);
   assert.throws(() => connectorIdentityProbes(`${source}\n${source}`, 'safe'), /ambiguous/);
   await withSyntheticBundle(async (bundlePath) => {
     fs.appendFileSync(bundlePath, '\n// changed after load');
@@ -441,6 +484,7 @@ async function main(): Promise<void> {
     }),
     true
   );
+  testCompiledShapeResolution();
   await testSyntheticExecutionAndPrivacy();
   await testFileUrlEscaping();
   await testUncorrelatedSessionIsNotAttributedToWif();

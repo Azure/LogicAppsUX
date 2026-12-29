@@ -25,6 +25,13 @@ interface Probe {
   condition: string;
 }
 
+interface CompiledFunction {
+  name: string;
+  parameters: string[];
+  text: string;
+  offset: number;
+}
+
 const normalize = (value: string): string => {
   const resolved = path.resolve(value);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -64,35 +71,126 @@ function uniqueOffset(source: string, marker: string): number {
   return offset;
 }
 
-function functionSource(source: string, start: string, end: string): { text: string; offset: number } {
-  const offset = uniqueOffset(source, start);
-  const limit = uniqueOffset(source, end);
-  if (limit <= offset) {
-    throw new Error('Connector identity observer: compiled function boundaries changed');
+function closingBraceOffset(source: string, openingOffset: number): number {
+  let depth = 0;
+  let quote: "'" | '"' | '`' | undefined;
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = openingOffset; index < source.length; index++) {
+    const character = source[index];
+    const next = source[index + 1];
+    if (lineComment) {
+      lineComment = character !== '\n';
+      continue;
+    }
+    if (blockComment) {
+      if (character === '*' && next === '/') {
+        blockComment = false;
+        index++;
+      }
+      continue;
+    }
+    if (quote) {
+      if (character === '\\') {
+        index++;
+      } else if (character === quote) {
+        quote = undefined;
+      }
+      continue;
+    }
+    if (character === '/' && next === '/') {
+      lineComment = true;
+      index++;
+    } else if (character === '/' && next === '*') {
+      blockComment = true;
+      index++;
+    } else if (character === "'" || character === '"' || character === '`') {
+      quote = character;
+    } else if (character === '{') {
+      depth++;
+    } else if (character === '}' && --depth === 0) {
+      return index;
+    }
   }
-  return { text: source.slice(offset, limit), offset };
+  throw new Error('Connector identity observer: compiled function boundaries changed');
+}
+
+function compiledFunctionAt(source: string, offset: number): CompiledFunction {
+  const declaration = /^async function ([$\w]+)\(([^)]*)\)\s*\{/.exec(source.slice(offset));
+  if (!declaration) {
+    throw new Error('Connector identity observer: compiled function declaration changed');
+  }
+  const openingOffset = offset + declaration[0].lastIndexOf('{');
+  const closingOffset = closingBraceOffset(source, openingOffset);
+  const parameters = declaration[2].split(',').map((parameter) => parameter.trim().match(/^([$\w]+)/)?.[1] ?? '');
+  if (parameters.some((parameter) => !parameter)) {
+    throw new Error('Connector identity observer: compiled function parameters changed');
+  }
+  return {
+    name: declaration[1],
+    parameters,
+    text: source.slice(offset, closingOffset + 1),
+    offset,
+  };
+}
+
+function functionContainingMarker(source: string, marker: string): CompiledFunction {
+  const markerOffset = uniqueOffset(source, marker);
+  let declarationOffset = source.lastIndexOf('async function ', markerOffset);
+  while (declarationOffset >= 0) {
+    const candidate = compiledFunctionAt(source, declarationOffset);
+    if (markerOffset < candidate.offset + candidate.text.length) {
+      return candidate;
+    }
+    declarationOffset = source.lastIndexOf('async function ', declarationOffset - 1);
+  }
+  throw new Error('Connector identity observer: compiled function owner changed');
 }
 
 export function connectorIdentityProbes(source: string, key: string): Probe[] {
-  const auth = functionSource(source, 'async function getAuthData(', 'async function getAuthorizationToken(');
-  const details = functionSource(
-    source,
-    'async function getAzureConnectorDetailsForLocalProject(',
-    'function invalidateAzureDetailsCache('
-  );
-  const tenant = details.text.match(/const authData = await getAuthData\(([$\w]+)\);/)?.[1];
-  if (!tenant || !details.text.startsWith('async function getAzureConnectorDetailsForLocalProject(')) {
+  // Esbuild can rename top-level functions or extract the connector loader differently across production bundles.
+  const auth = functionContainingMarker(source, 'if (providerAuthData)');
+  const details = functionContainingMarker(source, 'if (federatedConfig');
+  const provider = auth.text.match(/if \(([$\w]+)\) \{\s*return \1;/)?.[1];
+  const escapedAuthName = auth.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const authCallPattern = new RegExp(`await\\s+(?:\\(0,\\s*)?${escapedAuthName}\\)?\\s*\\(`);
+  const authDeclarations = [...details.text.matchAll(/const ([$\w]+)\s*=\s*([^;]+);/g)].filter((match) => authCallPattern.test(match[2]));
+  const authCalls =
+    authDeclarations.length === 1 ? [...authDeclarations[0][2].matchAll(/await (?:\(0,\s*)?([$\w]+)\)?\(\s*([$\w]+)/g)] : [];
+  const authData = authDeclarations[0]?.[1];
+  const tenant = authCalls[0]?.[2];
+  const projectPath = details.parameters[1];
+  const returnedValues = [...details.text.matchAll(/\breturn ([$\w]+);/g)];
+  const detailsValue = returnedValues.at(-1)?.[1];
+  const federatedConfig = details.text.match(/const ([$\w]+) = getAzureDevOpsFederatedCredentialConfig\(\);\s*if \(\1\)/)?.[1];
+  if (
+    !provider ||
+    !authData ||
+    !tenant ||
+    !projectPath ||
+    !detailsValue ||
+    !federatedConfig ||
+    authCalls.length === 0 ||
+    authCalls.length !== (authDeclarations[0][2].match(/\bawait\b/g) ?? []).length ||
+    authCalls.some(([_, callee, argument]) => callee !== auth.name || argument !== tenant) ||
+    !auth.text.includes(`return ${provider};`) ||
+    !details.text.includes(`const ${detailsValue} = {`)
+  ) {
     throw new Error('Connector identity observer: compiled auth call changed');
   }
   const receiver = `globalThis[${JSON.stringify(key)}]`;
   return [
-    { block: auth, marker: 'if (providerAuthData)', call: `${receiver}.provider(providerAuthData)` },
+    { block: auth, marker: `if (${provider})`, call: `${receiver}.provider(${provider})` },
     {
       block: details,
-      marker: 'if (federatedConfig)',
-      call: `${receiver}.input(projectPath, ${tenant}, authData)`,
+      marker: `if (${federatedConfig})`,
+      call: `${receiver}.input(${projectPath}, ${tenant}, ${authData})`,
     },
-    { block: details, marker: 'return details;', call: `${receiver}.output(projectPath, details)` },
+    {
+      block: details,
+      marker: `return ${detailsValue};`,
+      call: `${receiver}.output(${projectPath}, ${detailsValue})`,
+    },
   ].map(({ block, marker, call }) => {
     const offset = block.offset + uniqueOffset(block.text, marker);
     const before = source.slice(0, offset);
