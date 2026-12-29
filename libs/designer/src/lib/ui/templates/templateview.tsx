@@ -62,8 +62,9 @@ const SingleTemplateView = ({
 }: TemplateViewProps) => {
   const dispatch = useDispatch<AppDispatch>();
   useEffect(() => setLayerHostSelector('#msla-layer-host'), []);
-  const { workflows } = useSelector((state: RootState) => ({
+  const { workflows, currentPanelView } = useSelector((state: RootState) => ({
     workflows: state.template.workflows,
+    currentPanelView: state.panel.currentPanelView,
   }));
 
   useEffect(() => {
@@ -79,21 +80,25 @@ const SingleTemplateView = ({
   return (
     <div>
       <div ref={containerRef} style={{ position: 'relative', width: '100%', height: '100%' }}>
-        <QuickViewPanel
-          mountNode={containerRef?.current}
-          showCreate={true}
-          showCloseButton={showCloseButton}
-          onClose={onClose}
-          workflowId={Object.keys(workflows)[0]}
-          panelWidth={panelWidth}
-        />
-        <CreateWorkflowPanel
-          mountNode={containerRef?.current}
-          showCloseButton={showCloseButton}
-          createWorkflow={createWorkflow}
-          panelWidth={panelWidth}
-          onClose={onClose}
-        />
+        {currentPanelView === TemplatePanelView.QuickView ? (
+          <QuickViewPanel
+            mountNode={containerRef?.current}
+            showCreate={true}
+            showCloseButton={showCloseButton}
+            onClose={onClose}
+            workflowId={Object.keys(workflows)[0]}
+            panelWidth={panelWidth}
+          />
+        ) : null}
+        {currentPanelView === TemplatePanelView.CreateWorkflow ? (
+          <CreateWorkflowPanel
+            mountNode={containerRef?.current}
+            showCloseButton={showCloseButton}
+            createWorkflow={createWorkflow}
+            panelWidth={panelWidth}
+            onClose={onClose}
+          />
+        ) : null}
       </div>
       <div
         id={'msla-layer-host'}
