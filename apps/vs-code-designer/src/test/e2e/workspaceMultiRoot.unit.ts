@@ -844,6 +844,8 @@ function folderMenuFixture(
     ignoreFirstClick?: boolean;
     loseFocus?: boolean;
     noMenu?: boolean;
+    ignoreFirstContextMenu?: boolean;
+    ambiguousFirstContextMenu?: boolean;
     delayedProductionSubmenu?: boolean;
     collapseFirstSubmenuHover?: boolean;
     requireSecondCommandActivation?: boolean;
@@ -882,6 +884,7 @@ function folderMenuFixture(
   const list = document.querySelector('.monaco-list');
   const row = list.querySelector('.monaco-list-row');
   let rootClickCount = 0;
+  let contextMenuCount = 0;
   row.addEventListener('mousedown', () => {
     rootClickCount++;
     if (options.ignoreFirstClick && rootClickCount === 1) {
@@ -972,6 +975,10 @@ function folderMenuFixture(
     if (event.key !== 'ContextMenu' || list.getAttribute('aria-activedescendant') !== row.id || options.noMenu) {
       return;
     }
+    contextMenuCount++;
+    if (options.ignoreFirstContextMenu && contextMenuCount === 1) {
+      return;
+    }
     const parentItems = options.delayedProductionSubmenu
       ? [
           'New File...',
@@ -998,6 +1005,9 @@ function folderMenuFixture(
         ].map((label) => ({ label, disabled: label === 'Paste' }))
       : [{ label: 'Create Project (New)' }];
     document.body.insertAdjacentHTML('beforeend', contextMenuDom(parentItems));
+    if (options.ambiguousFirstContextMenu && contextMenuCount === 1) {
+      document.body.insertAdjacentHTML('beforeend', contextMenuDom(parentItems));
+    }
     const item = (Array.from(document.querySelectorAll('.action-menu-item')) as any[]).find(
       (element) => element.querySelector('.action-label')?.textContent === 'Create Project (New)'
     );
@@ -1081,6 +1091,7 @@ function folderMenuFixture(
     writeWorkspace,
     delayedSubmenuReadCount: () => delayedSubmenuReads,
     commandActivationCount: () => commandActivations,
+    contextMenuCount: () => contextMenuCount,
     productionSubmenuStates: () => observedProductionSubmenuStates,
     dispose: () => {
       window.close();
@@ -1491,6 +1502,48 @@ test('root menu uses exact persisted root alias, focused-tree context gesture, o
       'An already exact Explorer needs no palette input; Create Project still uses its real context menu'
     );
     assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Exact root and actual menu item clicks');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('Linux Mapper replay retries one exact-root ContextMenu gesture after the first produces zero candidates', async () => {
+  const fixture = folderMenuFixture({ ignoreFirstContextMenu: true, delayedProductionSubmenu: true });
+  try {
+    await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 5000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      commandLabel: 'Add mapper',
+      checkpoint: async () => undefined,
+    });
+    assert.equal(fixture.contextMenuCount(), 2);
+    assert.equal(fixture.commandActivationCount(), 1);
+    assert.equal(fixture.document.querySelector('[role="tab"][aria-selected="true"]')?.textContent, 'Add mapper');
+    assert.equal(
+      fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent' && entry.params.code === 'ContextMenu').length,
+      4
+    );
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('menu acquisition ambiguity fails closed without redispatch or child activation', async () => {
+  const fixture = folderMenuFixture({ ambiguousFirstContextMenu: true, delayedProductionSubmenu: true });
+  try {
+    await assert.rejects(
+      folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 4000, {
+        workspaceFilePath: fixture.workspaceFilePath,
+        commandLabel: 'Add mapper',
+        checkpoint: async () => undefined,
+      }),
+      /deadline exhausted/
+    );
+    assert.equal(fixture.contextMenuCount(), 1);
+    assert.equal(fixture.commandActivationCount(), 0);
+    assert.equal(
+      fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent' && entry.params.code === 'ContextMenu').length,
+      2
+    );
   } finally {
     fixture.dispose();
   }

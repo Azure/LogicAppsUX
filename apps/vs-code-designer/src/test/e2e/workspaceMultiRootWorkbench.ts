@@ -366,12 +366,41 @@ export async function folderCreateNewProject(
     await poll(rootState, (value) => value.selected && value.focused && exactRoots(value.roots), deadline);
     // Monaco List handles ContextMenu on keyup using its focused element as
     // the anchor. This is native UI input, not a command-service substitute.
-    await trace.run('explorer-context-menu-dispatch', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
-    let submenu = await poll(
-      () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-      (value) => (value.menuCount === 2 && value.commandPoint !== null) || (value.menuCount === 1 && value.submenuPoint !== null),
-      Math.min(deadline, Date.now() + 10000)
-    );
+    const dispatchContextMenu = (operation: string) =>
+      trace.run(operation, () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
+    const acquireContextMenu = (budgetMs: number) =>
+      poll(
+        () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+        (value) => (value.menuCount === 2 && value.commandPoint !== null) || (value.menuCount === 1 && value.submenuPoint !== null),
+        Math.min(deadline, Date.now() + budgetMs),
+        { operation: 'context-submenu-acquisition', parentOperation: menuSpan.id }
+      );
+    await dispatchContextMenu('explorer-context-menu-dispatch');
+    let submenu: Awaited<ReturnType<typeof readContextSubmenuState>>;
+    try {
+      submenu = await acquireContextMenu(2000);
+    } catch (error) {
+      const [currentRoot, currentMenu, currentOwner] = await Promise.all([
+        rootState(),
+        readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+        readCommandOwnerShell(cdp, ownerTab),
+      ]);
+      const unchangedOwner =
+        currentOwner.tabCount === ownerBefore.tabCount &&
+        currentOwner.visibleOwnerUrls.length === ownerBefore.visibleOwnerUrls.length &&
+        currentOwner.visibleOwnerUrls.every((url) => ownerBefore.visibleOwnerUrls.includes(url));
+      if (
+        currentMenu.menuCount !== 0 ||
+        !currentRoot.selected ||
+        !currentRoot.focused ||
+        !exactRoots(currentRoot.roots) ||
+        !unchangedOwner
+      ) {
+        throw error;
+      }
+      await dispatchContextMenu('explorer-context-menu-retry');
+      submenu = await acquireContextMenu(10000);
+    }
     await options.checkpoint('menu-open');
     if (!submenu.commandPoint) {
       assert.ok(submenu.submenuPoint);

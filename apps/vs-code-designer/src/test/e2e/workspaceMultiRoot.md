@@ -137,6 +137,13 @@ focus fail closed. It clicks the root label, observes selection and the tree's
 gesture. Monaco List handles this on keyup using the focused root as its
 anchor; this is UI input, not a programmatic Create Project command.
 
+If that first gesture produces zero visible menus, verify the same physical
+root is still selected/focused, the complete root set is unchanged, and no new
+command tab/webview owner exists, then send the ContextMenu gesture once more.
+Require a unique physical menu owner after that retry. A nonzero ambiguous menu,
+changed focus/root set or new owner fails without redispatch or child
+activation.
+
 If that exact root set is already visible and the requested root is
 hit-testable, the helper goes directly to its real root gesture. It does not
 open a redundant command palette, whose focus can be displaced by a newly
