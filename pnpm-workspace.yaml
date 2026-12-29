@@ -69,6 +69,7 @@ overrides:
   '@azure/core-client': 1.10.0
   '@reduxjs/toolkit': 1.9.7
   immer: 9.0.21
+  '@fluentui/react-tabster@9.22.3>tabster': 8.8.1
   '@fluentui/react-tabster@9.26.7>tabster': 8.8.1
   '@fluentui/react-tabster@9.26.12>tabster': 8.8.1
   '@fluentui/react-checkbox@9.5.7>@fluentui/react-field': 9.4.7

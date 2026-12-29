@@ -57,6 +57,7 @@ overrides:
   '@azure/core-client': 1.10.0
   '@reduxjs/toolkit': 1.9.7
   immer: 9.0.21
+  '@fluentui/react-tabster@9.22.3>tabster': 8.8.1
   '@fluentui/react-tabster@9.26.7>tabster': 8.8.1
   '@fluentui/react-tabster@9.26.12>tabster': 8.8.1
   '@fluentui/react-checkbox@9.5.7>@fluentui/react-field': 9.4.7
@@ -6240,12 +6241,6 @@ packages:
 
   '@rollup/rollup-linux-x64-gnu@4.27.3':
     resolution: {integrity: sha512-/6bn6pp1fsCGEY5n3yajmzZQAh+mW4QPItbiWxs69zskBzJuheb3tNynEjL+mKOsUSFK11X4LYF2BwwXnzWleA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-x64-gnu/-/rollup-linux-x64-gnu-4.27.3.tgz}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@rollup/rollup-linux-x64-gnu@4.40.0':
-    resolution: {integrity: sha1-aLBFpyC9m02QX0YrmXWQwhkKbeA=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@rollup/rollup-linux-x64-gnu/-/rollup-linux-x64-gnu-4.40.0.tgz}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
@@ -14554,9 +14549,6 @@ packages:
   tabster@7.1.2:
     resolution: {integrity: sha1-qy+yvGe3gFnhQGsq/DWuxp64JKU=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/tabster/-/tabster-7.1.2.tgz}
 
-  tabster@8.5.6:
-    resolution: {integrity: sha1-JpkNf0NtFaKkeKjEwIfnWbzfSWM=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/tabster/-/tabster-8.5.6.tgz}
-
   tabster@8.8.1:
     resolution: {integrity: sha1-GNEwslS66xE9A7dgbon6kLdncSI=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/tabster/-/tabster-8.8.1.tgz}
 
@@ -20906,7 +20898,7 @@ snapshots:
       keyborg: 2.6.0
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
-      tabster: 8.5.6
+      tabster: 8.8.1
 
   '@fluentui/react-tabster@9.26.12(@types/react-dom@18.3.0)(@types/react@18.3.0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
@@ -22753,9 +22745,6 @@ snapshots:
     optional: true
 
   '@rollup/rollup-linux-x64-gnu@4.27.3':
-    optional: true
-
-  '@rollup/rollup-linux-x64-gnu@4.40.0':
     optional: true
 
   '@rollup/rollup-linux-x64-gnu@4.52.5':
@@ -33080,13 +33069,6 @@ snapshots:
     dependencies:
       keyborg: 2.6.0
       tslib: 2.8.1
-
-  tabster@8.5.6:
-    dependencies:
-      keyborg: 2.6.0
-      tslib: 2.8.1
-    optionalDependencies:
-      '@rollup/rollup-linux-x64-gnu': 4.40.0
 
   tabster@8.8.1:
     dependencies:
