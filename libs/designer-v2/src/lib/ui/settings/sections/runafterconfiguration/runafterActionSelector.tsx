@@ -4,7 +4,6 @@ import { useOperationVisuals } from '../../../../core/state/operation/operationS
 import { useOperationPanelSelectedNodeId } from '../../../../core/state/panel/panelSelectors';
 import { useAllAgentIds, useNodeDisplayName, useRootTriggerId } from '../../../../core/state/workflow/workflowSelectors';
 import { useIsA2AWorkflow } from '../../../../core/state/designerView/designerViewSelectors';
-import { isNodeRemovedInCompare } from '../../../../core/utils/compare';
 import { Button, Input, Menu, MenuButton, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, Text } from '@fluentui/react-components';
 import { Add20Filled, Add20Regular, DismissRegular, Search24Regular, bundleIcon } from '@fluentui/react-icons';
 import { LogEntryLevel, LoggerService, getRecordEntry, type LogicAppsV2 } from '@microsoft/logic-apps-shared';
@@ -27,7 +26,7 @@ const getSuccessorNodes = (state: RootState, nodeId: string) => {
     }
     processedNodes.push(node);
     const newNodes = Object.entries(wfs.operations)
-      // eslint-disable-next-line no-loop-func
+
       .filter(([, op]: [string, LogicAppsV2.ActionDefinition]) => !!getRecordEntry(op.runAfter, node))
       .map(([key]) => key);
     successors = [...successors, ...newNodes];
@@ -72,7 +71,7 @@ export const RunAfterActionSelector = ({ readOnly }: { readOnly: boolean }) => {
           getRecordEntry(state.workflow.nodesMetadata, currentNodeId)?.graphId ===
           getRecordEntry(state.workflow.nodesMetadata, key)?.graphId
       )
-      .filter(([key]) => !subNodes.includes(key) && key !== currentNodeId && !isNodeRemovedInCompare(state.compare, key));
+      .filter(([key]) => !subNodes.includes(key) && key !== currentNodeId);
 
     if (isA2AWorkflow) {
       // Remove other agent actions from the list

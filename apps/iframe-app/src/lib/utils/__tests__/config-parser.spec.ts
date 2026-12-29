@@ -20,14 +20,8 @@ describe('config-parser', () => {
   });
 
   const mockLocation = (url: string) => {
-    const urlObj = new URL(url);
     Object.defineProperty(window, 'location', {
-      value: {
-        href: url,
-        search: urlObj.search,
-        host: urlObj.host,
-        protocol: urlObj.protocol,
-      },
+      value: new URL(url),
       writable: true,
     });
   };
@@ -87,6 +81,28 @@ describe('config-parser', () => {
   });
 
   describe('agent card URL extraction', () => {
+    it('accepts a same-origin explicit Standard draft card and preserves its query', () => {
+      const origin = 'https://test-app.azurewebsites.net';
+      const card = `${origin}/runtime/webhooks/workflow/scaleUnits/prod-00/agents/myAgent/draft/.well-known/agent-card.json?api-version=test`;
+      mockLocation(`${origin}/api/draftAgentsChat/myAgent/IFrame?agentCard=${encodeURIComponent(card)}`);
+
+      expect(parseIframeConfig().props.agentCard).toBe(card);
+    });
+
+    it('derives a Standard card for the full iframe route name on the same origin and port', () => {
+      mockLocation('https://chat.example.invalid:8443/api/AgentsChat/myAgent/AgentChatIFrame?theme=default#frame');
+
+      expect(parseIframeConfig().props.agentCard).toBe('https://chat.example.invalid:8443/api/agents/myAgent/.well-known/agent-card.json');
+    });
+
+    it('maps a Consumption scale unit onto the Logic Apps backend', () => {
+      mockLocation('https://agents.test.logic.azure.com/scaleUnits/cu07/flows/testFlow/AgentChat/IFrame?singleSession=true');
+
+      expect(parseIframeConfig().props.agentCard).toBe(
+        'https://app-07.test.logic.azure.com/api/agents/testFlow/.well-known/agent-card.json'
+      );
+    });
+
     it('should extract agent card URL from standard iframe pattern', () => {
       mockLocation('https://example.com/api/agentsChat/myAgent/IFrame');
 
@@ -143,6 +159,16 @@ describe('config-parser', () => {
   });
 
   describe('agent card payload validation', () => {
+    it('accepts only the current Standard origin for App Service payloads', () => {
+      const origin = 'https://test-app.azurewebsites.net';
+      mockLocation(`${origin}/api/agentsChat/myAgent/IFrame`);
+      const card = { url: `${origin}/api/agents/myAgent/.well-known/agent-card.json`, name: 'Test agent' };
+
+      expect(() => validateAgentCardPayload('https://other-app.azurewebsites.net/agent-card.json')).toThrow('not trusted');
+      expect(validateAgentCardPayload(card)).toBe(card);
+      expect(validateAgentCardPayload(card.url)).toBe(card.url);
+    });
+
     it('accepts a Microsoft HTTPS agent card URL', () => {
       const agentCardUrl = 'https://agent.logic.azure.com/.well-known/agent-card.json';
 

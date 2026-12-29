@@ -35,6 +35,7 @@ import { callWithTelemetryAndErrorHandling, type IActionContext } from '@microso
 import { getContainingWorkspaceFolder } from './workspace';
 import { getExtensionAssetPath } from './extensionAssets';
 import AdmZip from 'adm-zip';
+import { containsCodefulSdkReference } from './codeful';
 
 export async function extractConnectionDetails(connections: any): Promise<any> {
   const SUBSCRIPTION_INDEX = 2;
@@ -350,7 +351,7 @@ export async function logicAppPackageProcessing(context: IFunctionWizardContext)
     const connectionsString = await getConnectionsJson(context.projectPath);
 
     // merge the app settings from local.settings.json and the settings from the zip file
-    appSettings = await getLocalSettingsJson(context, context.projectPath, false);
+    appSettings = await getLocalSettingsJson(context, context.projectPath);
     const zipEntries = await getPackageEntries(context.packagePath);
     const zipSettingsBuffer = zipEntries.find((entry) => entry.entryName === localSettingsFileName);
     if (zipSettingsBuffer) {
@@ -368,7 +369,7 @@ export async function logicAppPackageProcessing(context: IFunctionWizardContext)
     if (Object.keys(connectionsData).length && connectionsData.managedApiConnections) {
       /** Extract details from connections and add to local.settings.json
        * independent of the parameterizeConnectionsInProject setting */
-      appSettings = await getLocalSettingsJson(context, context.projectPath, false);
+      appSettings = await getLocalSettingsJson(context, context.projectPath);
       await writeFormattedJson(localSettingsPath, extend(appSettings, await extractConnectionSettings(context)));
 
       if (shouldParameterizeConnections()) {
@@ -392,6 +393,22 @@ export async function logicAppPackageProcessing(context: IFunctionWizardContext)
     context.telemetry.properties.result = 'Failed';
     context.telemetry.properties.errorMessage = error.message;
   }
+}
+
+export async function packageContainsCodefulProject(zipFilePath: string): Promise<boolean> {
+  return packageEntriesContainCodefulProject(await getPackageEntries(zipFilePath));
+}
+
+export function packageEntriesContainCodefulProject(
+  zipEntries: Array<{ entryName: string; isDirectory: boolean; getData: () => Buffer }>
+): boolean {
+  return zipEntries.some((entry) => {
+    if (entry.isDirectory || !entry.entryName.toLowerCase().endsWith('.csproj')) {
+      return false;
+    }
+
+    return containsCodefulSdkReference(entry.getData().toString('utf8'));
+  });
 }
 
 export async function getPackageEntries(zipFilePath: string) {

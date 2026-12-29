@@ -100,14 +100,7 @@ export async function restoreSdkForProject(projectPath: string): Promise<void> {
     throw new Error(localize('csprojFileNotFound', 'No .csproj file found in "{0}".', projectPath));
   }
 
-  await executeCommand(
-    ext.outputChannel,
-    projectPath,
-    wrapArgInQuotes(getDotNetCommand()),
-    'restore',
-    wrapArgInQuotes(csprojPath),
-    '--interactive'
-  );
+  await executeCommand(ext.outputChannel, projectPath, wrapArgInQuotes(getDotNetCommand()), 'restore', wrapArgInQuotes(csprojPath));
 }
 
 async function findCsprojFile(folderPath: string): Promise<string | undefined> {

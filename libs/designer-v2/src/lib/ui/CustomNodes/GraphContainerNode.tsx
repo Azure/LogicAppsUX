@@ -1,4 +1,5 @@
 import { useMonitoringView, useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
+import { useIsNodeOrAncestorRemovedInCompare } from '../../core/state/compare';
 import { useIsNodeSelectedInOperationPanel, useIsNodeInMultiSelection } from '../../core/state/panel/panelSelectors';
 import {
   useActionMetadata,
@@ -60,10 +61,12 @@ const GraphContainerNode = ({ id, data }: NodeProps) => {
   const nodeMetadata = useNodeMetadata(id);
   const isLeaf = useIsLeafNode(id);
   const isMonitoringView = useMonitoringView();
-  const showLeafComponents = !readOnly && actionMetadata?.type && isLeaf;
   const isSubgraphContainer = nodeMetadata?.subgraphType !== undefined;
   const hasFooter = nodeMetadata?.subgraphType === SUBGRAPH_TYPES.UNTIL_DO;
   const graphContainerId = isSubgraphContainer ? removeIdTag(id) : id;
+  const isRemovedInCompare = useIsNodeOrAncestorRemovedInCompare(graphContainerId);
+  const effectiveReadOnly = readOnly || isRemovedInCompare;
+  const showLeafComponents = !effectiveReadOnly && actionMetadata?.type && isLeaf;
   const label = useNodeDisplayName(graphContainerId);
   const parentNodeId = useParentNodeId(graphContainerId);
   const runData = useRunData(isSubgraphContainer ? (parentNodeId ?? graphContainerId) : graphContainerId);
@@ -193,7 +196,7 @@ const GraphContainerNode = ({ id, data }: NodeProps) => {
             presentation="merge"
             label={label}
             inactive={inactive}
-            mergeAddSource={!readOnly && !isMonitoringView ? id : undefined}
+            mergeAddSource={!effectiveReadOnly && !isMonitoringView ? id : undefined}
           />
         ) : isSubgraphContainer ? (
           <DefaultHandle axis={handleAxis} type="source" />
@@ -201,6 +204,7 @@ const GraphContainerNode = ({ id, data }: NodeProps) => {
           <EdgeDrawSourceHandle
             axis={handleAxis}
             highlighted={selected || isMultiSelected}
+            readOnly={effectiveReadOnly}
             {...(shared && type === 'agent' && handleAxis === 'vertical' && { contained: true })}
           />
         )}

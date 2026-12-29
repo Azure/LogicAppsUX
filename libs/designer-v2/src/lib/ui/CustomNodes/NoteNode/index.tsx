@@ -3,11 +3,12 @@ import { useDispatch } from 'react-redux';
 import type { NodeProps } from '@xyflow/react';
 import { Button, Card, mergeClasses, Textarea } from '@fluentui/react-components';
 import { useIntl } from 'react-intl';
-import { CompareDiffField } from '../../compare';
+import { CompareDiffField, CompareRevertButton } from '../../compare';
 import { DEFAULT_NOTE_COLOR, DEFAULT_NOTE_SIZE, isUndefinedOrEmptyString } from '@microsoft/logic-apps-shared';
 
 import type { AppDispatch } from '../../../core';
-import { useCompareLabels, useNoteCompareData } from '../../../core/state/compare';
+import { revertCompareNote } from '../../../core/actions/bjsworkflow/compareRevert';
+import { useCompareLabels, useIsCompareEditable, useNoteCompareData } from '../../../core/state/compare';
 import { deleteNote, updateNote } from '../../../core/state/notes/notesSlice';
 import { useReadOnly } from '../../../core/state/designerOptions/designerOptionsSelectors';
 import { useNote } from '../../../core/state/notes/notesSelectors';
@@ -26,12 +27,14 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
   const dispatch = useDispatch<AppDispatch>();
 
   const isReadOnly = useReadOnly();
+  const isCompareEditable = useIsCompareEditable();
 
   const noteData = useNote(id);
   const noteCompare = useNoteCompareData(id);
   const { beforeLabel: compareBeforeLabel, afterLabel: compareAfterLabel } = useCompareLabels();
   const compareStatus = noteCompare?.status;
-  const effectiveReadOnly = isReadOnly;
+  const effectiveReadOnly = isReadOnly || compareStatus === 'removed';
+  const canRevertNote = isCompareEditable && Boolean(compareStatus && compareStatus !== 'unchanged');
 
   const [isEditing, setIsEditing] = useState(false);
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
@@ -42,6 +45,14 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
     }
     dispatch(deleteNote(id));
   }, [dispatch, id, effectiveReadOnly]);
+
+  const revertCallback = useCallback(() => {
+    if (!canRevertNote) {
+      return;
+    }
+    setIsEditing(false);
+    dispatch(revertCompareNote({ noteId: id }));
+  }, [canRevertNote, dispatch, id]);
 
   const placeholderText = intl.formatMessage({
     defaultMessage: 'This is a note. You can use **Markdown** to format the text.',
@@ -167,10 +178,15 @@ const NoteNode = ({ id, dragging }: NodeProps) => {
       </Card>
       {compareStatus && compareStatus !== 'unchanged' && <CardCompareStatusBadge status={compareStatus} />}
       {/* Note Action Buttons */}
-      {!effectiveReadOnly && (
+      {(!effectiveReadOnly || canRevertNote) && (
         <div className={mergeClasses(styles.noteToolbar, isColorPickerOpen && styles.noteToolbarVisible, 'msla-note-toolbar')}>
-          <ColorButton id={id} selectedColor={noteData?.color} onOpenChange={(_, data) => setIsColorPickerOpen(data.open)} />
-          <Button icon={<DeleteIcon />} size="small" appearance="transparent" onClick={deleteCallback} />
+          {!effectiveReadOnly && (
+            <>
+              <ColorButton id={id} selectedColor={noteData?.color} onOpenChange={(_, data) => setIsColorPickerOpen(data.open)} />
+              <Button icon={<DeleteIcon />} size="small" appearance="transparent" onClick={deleteCallback} />
+            </>
+          )}
+          {canRevertNote && <CompareRevertButton onClick={revertCallback} data-testid={`note-compare-revert-${id}`} />}
         </div>
       )}
     </div>

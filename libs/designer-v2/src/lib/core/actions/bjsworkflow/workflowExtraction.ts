@@ -18,13 +18,13 @@ import { initializeStaticResultProperties } from '../../state/staticresultschema
 import { saveStateToHistory } from '../../state/undoRedo/undoRedoSlice';
 import { initWorkflowSpec, setIsWorkflowDirty, setWorkflowKind } from '../../state/workflow/workflowSlice';
 import { createDesignerStore, type AppStore, type RootState } from '../../store';
-import { getCompressedSlicesFromRootState } from '../../utils/undoredo';
 import { getTopLevelSelectedNodes } from '../../utils/multiselect';
 import { parseWorkflowKind } from '../../utils/workflow';
 import { getConnectionsApiAndMapping } from './connections';
 import { updateWorkflowParameters } from './initialize';
 import { initializeDynamicDataInNodes, initializeOperationMetadata } from './operationdeserializer';
 import { serializeWorkflow } from './serializer';
+import { captureUndoRedoCheckpoint } from './undoRedo';
 import { getIntl } from '@microsoft/logic-apps-shared';
 
 export const workflowExtractionFingerprint = (workflow: Workflow): string => JSON.stringify(workflow);
@@ -146,9 +146,7 @@ export async function commitWorkflowExtraction(
     const prepared = await prepareExtractedWorkflow(snapshot, request.plan.source);
     const historyLimit = snapshot.designerOptions.hostOptions.maxStateHistorySize ?? 20;
     const history =
-      historyLimit > 0
-        ? getCompressedSlicesFromRootState({ ...snapshot, workflow: { ...snapshot.workflow, isDirty: true } }, true)
-        : undefined;
+      historyLimit > 0 ? captureUndoRedoCheckpoint({ ...snapshot, workflow: { ...snapshot.workflow, isDirty: true } }, true) : undefined;
     onProgress?.({ step: 'preparing', status: 'completed' });
     onStage('saving');
     let acceptingHostProgress = true;
@@ -180,7 +178,7 @@ export async function commitWorkflowExtraction(
         liveStore.dispatch({ ...setStateAfterUndoRedo(prepared), meta: { workflowExtraction: true } });
         if (history) {
           liveStore.dispatch({
-            ...saveStateToHistory({ stateHistoryItem: { compressedSlices: history }, limit: historyLimit }),
+            ...saveStateToHistory({ stateHistoryItem: history, limit: historyLimit }),
             meta: { workflowExtraction: true },
           });
         }

@@ -329,6 +329,7 @@ a2a-core (standalone SDK)
 - Optimize performance with `useCallback` and `useMemo` where appropriate
 - Use TypeScript interfaces for component props
 - Follow existing patterns in the codebase (find 3 examples before inventing new patterns)
+- Order functions top-down from higher-level orchestration to lower-level helpers; place callers before the helpers they invoke
 - **No stateful logic in the `designer-ui` library** — it must remain purely presentational
 - Write unit tests for new functionality (Vitest with JSDOM)
 

@@ -1,4 +1,5 @@
 import { addForeachToNode } from '../../../core/utils/loops';
+import type { PendingFoundryUpdate } from '../../actions/bjsworkflow/foundryUpdates';
 import type { RootState } from '../../store';
 import { updateParameterAndDependencies } from '../../utils/parameters/helper';
 import { updateStaticResults } from '../operation/operationMetadataSlice';
@@ -45,8 +46,11 @@ export type UndoRedoSliceName = (typeof UNDO_REDO_SLICE_NAMES)[number];
 // Per-slice compressed data. Absent entries mean the slice was unchanged from the previous snapshot.
 export type CompressedSliceMap = Partial<Record<UndoRedoSliceName, Uint8Array>>;
 
+export const HISTORY_TRANSACTION_META = 'historyTransaction';
+
 export interface StateHistoryItem {
   compressedSlices: CompressedSliceMap;
+  pendingFoundryUpdates?: Record<string, PendingFoundryUpdate>;
   // Track which panel triggered the state save to set it back on undo/redo to show users where the change was.
   editedPanelTab?: string;
   editedPanelNode?: string;

@@ -5,7 +5,7 @@ import type { RepetitionContext } from '../../utils/parameters/helper';
 import { createTokenValueSegment, isTokenValueSegment, isValueSegment } from '../../utils/parameters/segment';
 import { getTokenTitle, normalizeKey } from '../../utils/tokens';
 import { resetNodesLoadStatus, resetTemplatesState, resetWorkflowState, setStateAfterUndoRedo } from '../global';
-import { LogEntryLevel, LoggerService, TokenType, filterRecord, getRecordEntry, guid } from '@microsoft/logic-apps-shared';
+import { LogEntryLevel, LoggerService, TokenType, clone, filterRecord, getRecordEntry, guid } from '@microsoft/logic-apps-shared';
 import { ValueSegmentType } from '@microsoft/designer-ui';
 import type { ParameterInfo } from '@microsoft/designer-ui';
 import type {
@@ -266,6 +266,9 @@ export const operationMetadataSlice = createSlice({
     initializeOperationInfo: (state, action: PayloadAction<AddNodeOperationPayload>) => {
       const { id, connectorId, operationId, type, kind, operationPath } = action.payload;
       state.operationInfo[id] = { connectorId, operationId, type, kind, operationPath };
+    },
+    clearOperationInfo: (state) => {
+      state.operationInfo = {};
     },
     initializeNodes: (state, action: PayloadAction<InitializeNodesPayload>) => {
       const { nodes, clearExisting = false } = action.payload;
@@ -720,6 +723,14 @@ export const operationMetadataSlice = createSlice({
       const nodeMetadata = getRecordEntry(state.actionMetadata, id);
       state.actionMetadata[id] = { ...nodeMetadata, ...actionMetadata };
     },
+    replaceActionMetadata: (state, action: PayloadAction<{ id: string; actionMetadata: Record<string, any> | undefined }>) => {
+      const { id, actionMetadata } = action.payload;
+      if (actionMetadata !== undefined) {
+        state.actionMetadata[id] = clone(actionMetadata);
+      } else {
+        delete state.actionMetadata[id];
+      }
+    },
     updateRepetitionContext: (state, action: PayloadAction<{ id: string; repetition: RepetitionContext }>) => {
       const { id, repetition } = action.payload;
       const nodeRepetition = getRecordEntry(state.repetitionInfos, id);
@@ -934,6 +945,7 @@ export const {
   initializeNodes,
   initializeNodeOperationInputsData,
   initializeOperationInfo,
+  clearOperationInfo,
   updateNodeParameters,
   setAgentHarnessSandboxConfigurationId,
   updateNodeParameterGroups,
@@ -950,6 +962,7 @@ export const {
   updateAgentParametersInNode,
   updateOutputs,
   updateActionMetadata,
+  replaceActionMetadata,
   updateRepetitionContext,
   updateErrorDetails,
   clearAllErrors,

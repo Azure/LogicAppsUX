@@ -12,6 +12,7 @@ import { createWorkspaceWebviewCommandHandler } from '../shared/workspaceWebview
 import * as vscode from 'vscode';
 import path from 'path';
 import { addProjectsToWorkspace } from '../createNewCodeProject/CodeProjectBase/CreateLogicAppWorkspace';
+import { isLogicAppProject } from '../../utils/verifyIsProject';
 
 export async function createProject(
   context: IActionContext,
@@ -33,7 +34,14 @@ export async function createProject(
     : firstFolder?.scheme === 'file'
       ? firstFolder.fsPath
       : undefined;
-  const workspaceRootFolder = resource ? clickedFolder && clickedFolder.uri.fsPath : defaultRoot;
+  const clickedRoot = resource ? clickedFolder && clickedFolder.uri.fsPath : undefined;
+  let workspaceRootFolder = resource ? clickedRoot : defaultRoot;
+  if (clickedRoot && (await isLogicAppProject(clickedRoot))) {
+    if (!localWorkspaceFile) {
+      throw new Error('Adding a project beside a Logic App root requires a local .code-workspace file.');
+    }
+    workspaceRootFolder = path.dirname(workspaceFile.fsPath);
+  }
   if (!workspaceRootFolder || (workspaceFile && !localWorkspaceFile && workspaceFile.scheme !== 'untitled')) {
     throw new Error('Add new project requires a local workspace or an open local folder.');
   }

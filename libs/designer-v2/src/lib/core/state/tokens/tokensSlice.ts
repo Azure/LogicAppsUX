@@ -41,6 +41,7 @@ export interface InitializeTokensAndVariablesPayload {
   outputTokens: Record<string, NodeTokens>;
   variables: Record<string, VariableDeclaration[]>;
   agentParameters?: Record<string, AgentParameters>;
+  clearExisting?: boolean;
 }
 
 interface AddDynamicTokensPayload {
@@ -53,7 +54,13 @@ export const tokensSlice = createSlice({
   initialState,
   reducers: {
     initializeTokensAndVariables: (state, action: PayloadAction<InitializeTokensAndVariablesPayload>) => {
-      const { outputTokens, variables, agentParameters } = action.payload;
+      const { outputTokens, variables, agentParameters, clearExisting } = action.payload;
+      if (clearExisting) {
+        state.outputTokens = outputTokens;
+        state.variables = variables;
+        state.agentParameters = agentParameters ?? {};
+        return;
+      }
       state.outputTokens = {
         ...state.outputTokens,
         ...outputTokens,

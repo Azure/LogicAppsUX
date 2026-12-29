@@ -1,4 +1,5 @@
 export * from './Designer';
+export * from './compare';
 export type { CompareDisplayAction, CompareDisplayProps } from './CompareDisplay';
 export * from './ThemeObservable';
 export * from './panel';

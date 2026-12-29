@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { compareSlice, clearCompareState, setCompareBaselineData, setCompareState } from '../compareSlice';
+import {
+  bumpCompareRevertVersion,
+  compareSlice,
+  clearCompareState,
+  mergeCompareBaselineData,
+  setCompareBaselineData,
+  setCompareState,
+} from '../compareSlice';
 import { getEdgeCompareKey } from '../../../utils/compare';
 
 const emptyDiff = {
@@ -77,5 +84,81 @@ describe('compareSlice', () => {
       connectionReferences: {},
       summary: emptyDiff.summary,
     });
+  });
+
+  it('merges baseline data when active, updates baseline overlay node sizes, and increments revertVersion', () => {
+    const active = compareSlice.reducer(
+      undefined,
+      setCompareState({
+        isCompareView: true,
+        diff: {
+          nodes: {
+            Action_1: { nodeId: 'Action_1', status: 'removed', before: { type: 'Compose', inputs: 'a' } },
+            Action_2: { nodeId: 'Action_2', status: 'removed', before: { type: 'Compose', inputs: 'b' } },
+          },
+          edges: {},
+          summary: { added: 0, modified: 0, removed: 2, unchanged: 0, edgeChanges: 0 },
+        },
+        baselineDeserialized: {
+          graph: {
+            id: 'root',
+            type: 'GRAPH_NODE',
+            children: [
+              { id: 'Action_1', type: 'OPERATION_NODE', width: 200, height: 40 },
+              { id: 'Action_2', type: 'OPERATION_NODE', width: 200, height: 40 },
+            ],
+            edges: [],
+          },
+          actionData: {},
+          nodesMetadata: {},
+          staticResults: {},
+        },
+      })
+    );
+
+    const withBaseline = compareSlice.reducer(
+      active,
+      setCompareBaselineData({
+        beforeInputParameters: { Action_1: { parameterGroups: {} } as any },
+        beforeSettings: { Action_1: { timeout: { isSupported: true, value: 'PT1M' } } as any },
+        baselineMetadata: {
+          operationInfo: { Action_1: { connectorId: 'builtin', operationId: 'compose', type: 'Compose' } },
+          operationMetadata: { Action_1: { iconUri: 'icon', brandColor: '#000' } },
+          outputParameters: {},
+          dependencies: {},
+          staticResults: {},
+          connectionsMapping: {},
+        },
+      })
+    );
+    const merged = compareSlice.reducer(
+      withBaseline,
+      mergeCompareBaselineData({
+        beforeInputParameters: { Action_2: { parameterGroups: {} } as any },
+        beforeSettings: { Action_2: { timeout: { isSupported: true, value: 'PT5M' } } as any },
+        baselineMetadata: {
+          operationInfo: { Action_2: { connectorId: 'builtin', operationId: 'compose', type: 'Compose' } },
+          operationMetadata: {},
+          outputParameters: {},
+          dependencies: {},
+          staticResults: {},
+          connectionsMapping: {},
+        },
+      })
+    );
+    expect(merged.beforeInputParameters.Action_1).toBeDefined();
+    expect(merged.beforeInputParameters.Action_2).toBeDefined();
+    expect(merged.beforeSettings.Action_2?.timeout?.value).toBe('PT5M');
+    expect(merged.baselineMetadata.operationInfo.Action_1).toBeDefined();
+    expect(merged.baselineMetadata.operationInfo.Action_2).toBeDefined();
+
+    const ignoredWhenInactive = compareSlice.reducer(
+      undefined,
+      mergeCompareBaselineData({ beforeInputParameters: { Action_2: { parameterGroups: {} } as any } })
+    );
+    expect(ignoredWhenInactive.beforeInputParameters).toEqual({});
+
+    const bumped = compareSlice.reducer(merged, bumpCompareRevertVersion());
+    expect(bumped.revertVersion).toBe(merged.revertVersion + 1);
   });
 });

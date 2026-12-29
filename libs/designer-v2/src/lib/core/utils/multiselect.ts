@@ -1,6 +1,7 @@
 import type { WorkflowNode } from '../parsers/models/workflowNode';
 import type { WorkflowState } from '../state/workflow/workflowInterfaces';
 import { getWorkflowNodeFromGraphState } from '../state/workflow/workflowGraphTraversal';
+import { isNodeOrAncestorRemovedInCompare, type CompareFilterState } from './compare/compareFilters';
 import { getImmediateSourceNodeIds } from './graph';
 import { getRecordEntry } from '@microsoft/logic-apps-shared';
 
@@ -35,8 +36,13 @@ const getChildEdgeTargets = (graph: WorkflowNode, nodeId: string): string[] =>
  * unselected node may sit on a path between two selected nodes (convexity).
  * Returns a topological ordering when valid, otherwise undefined.
  */
-export const getOrderedSelectedChain = (state: WorkflowState, nodeIds: string[]): string[] | undefined => {
+export const getOrderedSelectedChain = (state: WorkflowState, nodeIds: string[], compare?: CompareFilterState): string[] | undefined => {
   if (nodeIds.length === 0) {
+    return undefined;
+  }
+
+  const isCompare = Boolean(compare?.isCompareView);
+  if (isCompare && nodeIds.some((id) => isNodeOrAncestorRemovedInCompare(compare, state.nodesMetadata, id))) {
     return undefined;
   }
 
@@ -67,6 +73,9 @@ export const getOrderedSelectedChain = (state: WorkflowState, nodeIds: string[])
     return undefined;
   }
 
+  const getChildren = (id: string): string[] => getChildEdgeTargets(graph, id);
+  const getParents = (id: string): string[] => getImmediateSourceNodeIds(graph, id);
+
   const selected = new Set(nodeIds);
 
   // Map each selected node to its selected children / parents within the graph.
@@ -75,11 +84,11 @@ export const getOrderedSelectedChain = (state: WorkflowState, nodeIds: string[])
   for (const nodeId of nodeIds) {
     selectedChildren.set(
       nodeId,
-      getChildEdgeTargets(graph, nodeId).filter((target) => selected.has(target))
+      getChildren(nodeId).filter((target) => selected.has(target))
     );
     selectedParents.set(
       nodeId,
-      getImmediateSourceNodeIds(graph, nodeId).filter((source) => selected.has(source))
+      getParents(nodeId).filter((source) => selected.has(source))
     );
   }
 
@@ -120,9 +129,9 @@ export const getOrderedSelectedChain = (state: WorkflowState, nodeIds: string[])
   // For every edge selected -> unselected, that unselected node must not be able
   // to reach back into the selection.
   for (const nodeId of nodeIds) {
-    const unselectedChildren = getChildEdgeTargets(graph, nodeId).filter((target) => !selected.has(target));
+    const unselectedChildren = getChildren(nodeId).filter((target) => !selected.has(target));
     for (const boundary of unselectedChildren) {
-      if (reachesSelection(graph, boundary, selected)) {
+      if (reachesSelection(boundary, selected, getChildren)) {
         return undefined;
       }
     }
@@ -131,7 +140,7 @@ export const getOrderedSelectedChain = (state: WorkflowState, nodeIds: string[])
   return ordered;
 };
 
-const reachesSelection = (graph: WorkflowNode, startId: string, selected: Set<string>): boolean => {
+const reachesSelection = (startId: string, selected: Set<string>, getChildren: (id: string) => string[]): boolean => {
   const stack = [startId];
   const seen = new Set<string>();
   while (stack.length > 0) {
@@ -143,7 +152,7 @@ const reachesSelection = (graph: WorkflowNode, startId: string, selected: Set<st
     if (selected.has(nodeId)) {
       return true;
     }
-    for (const target of getChildEdgeTargets(graph, nodeId)) {
+    for (const target of getChildren(nodeId)) {
       stack.push(target);
     }
   }
@@ -178,7 +187,7 @@ export const getTopLevelSelectedNodes = (state: WorkflowState, nodeIds: string[]
 /**
  * Whether the current selection can be wrapped in a scope-style container.
  */
-export const canWrapSelectedNodes = (state: WorkflowState, nodeIds: string[]): boolean => {
+export const canWrapSelectedNodes = (state: WorkflowState, nodeIds: string[], compare?: CompareFilterState): boolean => {
   const topLevel = getTopLevelSelectedNodes(state, nodeIds);
-  return getOrderedSelectedChain(state, topLevel) !== undefined;
+  return getOrderedSelectedChain(state, topLevel, compare) !== undefined;
 };

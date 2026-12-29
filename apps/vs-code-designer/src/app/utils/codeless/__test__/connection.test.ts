@@ -1,3 +1,4 @@
+import path from 'path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Create mock functions
@@ -42,6 +43,56 @@ vi.mock('../../vsCodeConfig/settings', () => ({
 
 // Import the module after mocks are set up
 const mockModule = await import('../connection');
+
+describe('readConnectionsFile', () => {
+  const projectRoot = path.resolve('test', 'project');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns loaded connections for a valid file', async () => {
+    const connections = {
+      managedApiConnections: {
+        office365: {
+          api: { id: '/subscriptions/test/providers/Microsoft.Web/locations/westus/managedApis/office365' },
+        },
+      },
+    };
+    mockPathExists.mockResolvedValue(true);
+    mockReadFile.mockResolvedValue(JSON.stringify(connections));
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toEqual(connections);
+  });
+
+  it('returns missing when the file does not exist', async () => {
+    mockPathExists.mockResolvedValue(false);
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).resolves.toBeNull();
+    expect(mockReadFile).not.toHaveBeenCalled();
+  });
+
+  it('returns the parsing error for invalid content', async () => {
+    mockPathExists.mockResolvedValue(true);
+    mockReadFile.mockResolvedValue('{ invalid json');
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).rejects.toBeInstanceOf(SyntaxError);
+  });
+
+  it('returns the file access error when existence cannot be checked', async () => {
+    const accessError = new Error('access denied');
+    mockPathExists.mockRejectedValue(accessError);
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).rejects.toBe(accessError);
+  });
+
+  it.each(['null', '[]'])('rejects non-object JSON content: %s', async (fileContent) => {
+    mockPathExists.mockResolvedValue(true);
+    mockReadFile.mockResolvedValue(fileContent);
+
+    await expect(mockModule.readConnectionsFile(projectRoot)).rejects.toThrow('connections.json must contain a JSON object.');
+  });
+});
 
 describe('addConnectionDataInJson', () => {
   const context = {} as any;

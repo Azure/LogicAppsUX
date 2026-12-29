@@ -1,16 +1,23 @@
 import { useOperationVisuals } from '../../../core/state/operation/operationSelector';
 import { changePanelNode } from '../../../core/state/panel/panelSlice';
-import { useActionMetadata, useNodeDisplayName, useNodeMetadata } from '../../../core/state/workflow/workflowSelectors';
+import {
+  selectEffectiveWorkflowGraph,
+  useActionMetadata,
+  useNodeDisplayName,
+  useNodeMetadata,
+} from '../../../core/state/workflow/workflowSelectors';
 import { collapseGraphsToShowNode, setFocusNode } from '../../../core/state/workflow/workflowSlice';
+import type { RootState } from '../../../core/store';
 import { Button, Text } from '@fluentui/react-components';
 
-import { useDispatch } from 'react-redux';
+import { useDispatch, useStore } from 'react-redux';
 import { useNodeSearchPanelStyles } from './nodeSearchPanelStyles';
 import { SUBGRAPH_TYPES } from '@microsoft/logic-apps-shared';
 import { useMemo } from 'react';
 
 export const NodeSearchCard = ({ node }: { node: string }) => {
   const dispatch = useDispatch();
+  const store = useStore<RootState>();
 
   const styles = useNodeSearchPanelStyles();
 
@@ -44,7 +51,8 @@ export const NodeSearchCard = ({ node }: { node: string }) => {
       appearance="subtle"
       className={styles.nodeSearchCard}
       onClick={() => {
-        dispatch(collapseGraphsToShowNode(node));
+        const effectiveGraph = selectEffectiveWorkflowGraph(store.getState());
+        dispatch(collapseGraphsToShowNode({ nodeId: node, graph: effectiveGraph ?? undefined }));
         dispatch(changePanelNode(node));
         // Delay focus to allow graph expansion to complete.
         // 100ms provides enough time for React Flow to re-render expanded nodes

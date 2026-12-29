@@ -1,8 +1,17 @@
 import constants from '../../../../../common/constants';
-import { useBeforeInputParameters, useNodeCompareData } from '../../../../../core/state/compare/compareSelectors';
+import { revertCompareCodeFile, revertCompareVariables } from '../../../../../core/actions/bjsworkflow/compare/revertThunks';
+import { storeStateToUndoRedoHistory } from '../../../../../core/actions/bjsworkflow/undoRedo';
+import { bumpCompareRevertVersion } from '../../../../../core/state/compare/compareSlice';
+import {
+  useBeforeInputParameters,
+  useIsCompareEditable,
+  useIsNodeReadOnly,
+  useNodeCompareData,
+} from '../../../../../core/state/compare/compareSelectors';
 import { useConnectorByNodeId, useShowIdentitySelectorQuery } from '../../../../../core/state/connection/connectionSelector';
-import { addOrUpdateCustomCode, renameCustomCodeFile } from '../../../../../core/state/customcode/customcodeSlice';
-import { useHostOptions, useReadOnly } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
+import { renameWorkflowCustomCode } from '../../../../../core/actions/bjsworkflow/customCode';
+import { addOrUpdateCustomCode } from '../../../../../core/state/customcode/customcodeSlice';
+import { useHostOptions } from '../../../../../core/state/designerOptions/designerOptionsSelectors';
 import type { NodeInputs, ParameterGroup } from '../../../../../core/state/operation/operationMetadataSlice';
 import {
   DynamicLoadStatus,
@@ -11,6 +20,7 @@ import {
   updateNodeParameters,
 } from '../../../../../core/state/operation/operationMetadataSlice';
 import { findMatchingBeforeParameter, getParameterCompareStatus, isParameterEffectivelyEmpty } from '../../../../../core/utils/compare';
+import { restoreParameterValues } from '../../../../../core/utils/compare/revertParameter';
 import { useDependencies, useNodesInitialized, useOperationErrorInfo } from '../../../../../core/state/operation/operationSelector';
 import { useIsPanelInPinnedViewMode, usePanelLocation } from '../../../../../core/state/panel/panelSelectors';
 import {
@@ -22,6 +32,8 @@ import {
 import type { AgentParameterDeclaration, VariableDeclaration } from '../../../../../core/state/tokens/tokensSlice';
 import { addAgentParameterToNode, updateAgentParameter, updateVariableInfo } from '../../../../../core/state/tokens/tokensSlice';
 import {
+  selectEffectiveNodesMetadata,
+  selectEffectiveOperations,
   useGetSwitchOrAgentParentId,
   useIsWithinAgenticLoop,
   useNodeMetadata,
@@ -112,7 +124,7 @@ import { getRoleDefinitionsToAssign } from '../../../../../core/queries/role';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { ConnectionInline } from './connectionInline';
 import { ConnectionsSubMenu } from './connectionsSubMenu';
 import {
@@ -130,14 +142,20 @@ import {
 } from '../../../connectionsPanel/createConnection/custom/useCognitiveService';
 import {
   categorizeConnections,
+  extractSystemInstructionsFromMessages,
+  resolveFoundryVersionDefaults,
   getConnectionToAssign,
   getDeploymentIdParameter,
   agentModelTypeParameterKey,
+  buildDeploymentModelDependencies,
+  deploymentModelPropertyKeys,
+  getBaselineDeploymentModelDependencies,
   getFirstDeploymentInfo,
   isAgentConnectorAndAgentModel,
   isAgentConnectorAndAgentServiceModel,
   isAgentConnectorAndDeploymentId,
   isAgentConnectorAndFoundryAgentName,
+  reconcilePendingFoundryUpdateOnMessagesRevert,
 } from './helpers';
 import type { AnyAction, ThunkDispatch } from '@reduxjs/toolkit';
 import { createAsyncThunk } from '@reduxjs/toolkit';
@@ -175,18 +193,19 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     workflowParametersState: state.workflowParameters,
     workflowState: state.workflow,
   }));
-  const nodeType = useSelector((state: RootState) => state.operations.operationInfo[selectedNodeId]?.type);
-  const readOnly = useReadOnly();
+  const isNodeReadOnly = useIsNodeReadOnly(selectedNodeId);
   const nodesInitialized = useNodesInitialized();
   const nodeCompareData = useNodeCompareData(selectedNodeId);
+  const isCompareEditable = useIsCompareEditable();
   const beforeNodeInputs = useBeforeInputParameters(selectedNodeId);
   const isRemovedInCompare = nodeCompareData?.status === 'removed';
   const effectiveInputs = isRemovedInCompare && beforeNodeInputs ? beforeNodeInputs : inputs;
   const compareBeforeInputs = nodeCompareData?.status === 'modified' ? beforeNodeInputs : undefined;
-  const effectiveReadOnly = Boolean(readOnly || isTabReadOnly);
+  const effectiveReadOnly = Boolean(isNodeReadOnly || isTabReadOnly);
 
   const connectionName = useNodeConnectionName(selectedNodeId);
   const operationInfo = useOperationInfo(selectedNodeId);
+  const nodeType = operationInfo?.type;
   const showConnectionDisplay = useAllowUserToChangeConnection(operationInfo);
   const showIdentitySelector = useShowIdentitySelectorQuery(selectedNodeId);
   const errorInfo = useOperationErrorInfo(selectedNodeId);
@@ -247,7 +266,8 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
     tokenState,
     workflowParametersState,
     workflowState,
-    replacedIds
+    replacedIds,
+    false
   );
   const expressionGroup = getExpressionTokenSections();
 
@@ -284,6 +304,7 @@ export const ParametersTab: React.FC<ParametersTabProps> = (props) => {
             group={effectiveInputs.parameterGroups[sectionName]}
             beforeNodeInputs={compareBeforeInputs}
             readOnly={effectiveReadOnly}
+            isCompareEditable={isCompareEditable}
             tokenGroup={tokenGroup}
             expressionGroup={expressionGroup}
           />
@@ -391,9 +412,9 @@ const updateConnectionAndDeployment = async (
         }
 
         const deploymentModelPropertiesMap: Record<string, string | undefined> = {
-          'inputs.$.agentModelSettings.deploymentModelProperties.name': modelName,
-          'inputs.$.agentModelSettings.deploymentModelProperties.format': modelFormat,
-          'inputs.$.agentModelSettings.deploymentModelProperties.version': modelVersion,
+          [deploymentModelPropertyKeys.name]: modelName,
+          [deploymentModelPropertyKeys.format]: modelFormat,
+          [deploymentModelPropertyKeys.version]: modelVersion,
         };
 
         for (const [key, val] of Object.entries(deploymentModelPropertiesMap)) {
@@ -469,6 +490,7 @@ export const ParameterSection = ({
   group,
   beforeNodeInputs,
   readOnly,
+  isCompareEditable,
   tokenGroup,
   expressionGroup,
 }: {
@@ -476,13 +498,15 @@ export const ParameterSection = ({
   group: ParameterGroup;
   beforeNodeInputs?: NodeInputs;
   readOnly: boolean | undefined;
+  isCompareEditable?: boolean;
   tokenGroup: TokenGroup[];
   expressionGroup: TokenGroup[];
 }) => {
   const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
   const intl = useIntl();
   const [sectionExpanded, setSectionExpanded] = useState<boolean>(false);
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
   const operationInfo = useOperationInfo(nodeId);
   const dependencies = useDependencies(nodeId);
 
@@ -584,11 +608,11 @@ export const ParameterSection = ({
         variables: state.tokens.variables,
         operationDefinition: getRecordEntry(state.workflow.newlyAddedOperations, nodeId)
           ? undefined
-          : getRecordEntry(state.workflow.operations, nodeId),
+          : getRecordEntry(selectEffectiveOperations(state), nodeId),
         connectionReference: getConnectionReference(state.connections, nodeId),
         idReplacements: state.workflow.idReplacements,
         workflowParameters: state.workflowParameters.definitions,
-        nodesMetadata: state.workflow.nodesMetadata,
+        nodesMetadata: selectEffectiveNodesMetadata(state),
       };
     });
   const nodeGraphId = getRecordEntry(nodesMetadata, nodeId)?.graphId;
@@ -670,15 +694,15 @@ export const ParameterSection = ({
     return undefined;
   }, [selectedFoundryVersion, foundryVersions, nodeInputs.parameterGroups, group.id]);
 
-  // Persist the derived version into state AND sync to workflow parameters on initial load
-  // or after an agent switch (hasInitializedVersion is reset when the agent changes).
-  // Skip instructions sync when pending edits exist (restored from module store after panel reopen).
+  // Use version defaults on an agent switch; on remount, keep the workflow values
+  // (including values restored by Revert) and any staged edits.
   const hasInitializedVersion = useRef(false);
   useEffect(() => {
     if (readOnly || !effectiveFoundryVersion || hasInitializedVersion.current) {
       return;
     }
     hasInitializedVersion.current = true;
+    const useWorkflowValues = !agentSwitchPendingRef.current;
     // Clear the agent-switch flag now that we've initialized with the correct version
     agentSwitchPendingRef.current = false;
 
@@ -700,21 +724,26 @@ export const ParameterSection = ({
       existingPendingUpdateRef.current?.updates?.model !== undefined ||
       existingPendingUpdateRef.current?.updates?.instructions !== undefined;
     if (!hasPendingEdits) {
-      const model = selectedVersionData?.definition?.model;
-      const instructions = selectedVersionData?.definition?.instructions ?? selectedFoundryAgent?.instructions;
+      const deploymentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.deploymentId');
+      const messagesParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.messages');
+      const { model, instructions, writeModel, writeInstructions } = resolveFoundryVersionDefaults({
+        deployment: deploymentParam,
+        messages: messagesParam,
+        versionModel: selectedVersionData?.definition?.model,
+        versionInstructions: selectedVersionData?.definition?.instructions ?? selectedFoundryAgent?.instructions ?? undefined,
+        useWorkflowValues,
+      });
 
-      if (model) {
+      if (model !== undefined) {
         setPendingFoundryModel(model);
-        const deploymentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.deploymentId');
-        if (deploymentParam) {
+        if (writeModel && deploymentParam) {
           dispatchParamUpdate(dispatch, nodeId, group.id, deploymentParam, model);
         }
       }
 
-      if (instructions) {
+      if (instructions !== undefined) {
         setPendingFoundryInstructions(instructions);
-        const messagesParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.messages');
-        if (messagesParam) {
+        if (writeInstructions && messagesParam) {
           const currentValue = convertSegmentsToString(messagesParam.value ?? []);
           const newMessagesJson = buildMessagesWithSystemInstructions(currentValue, instructions);
           dispatchParamUpdate(dispatch, nodeId, group.id, messagesParam, newMessagesJson);
@@ -766,6 +795,7 @@ export const ParameterSection = ({
       setPendingFoundryModel(undefined);
       setPendingFoundryInstructions(undefined);
       setSelectedFoundryVersion(undefined);
+      existingPendingUpdateRef.current = undefined;
       clearPendingFoundryUpdate(nodeId);
       // Allow the version-init effect to run again for the new agent's versions
       hasInitializedVersion.current = false;
@@ -862,7 +892,7 @@ export const ParameterSection = ({
     prevFoundryAgentIdRef.current = selectedFoundryAgent.id;
 
     const deploymentParam = findFoundryParam(nodeInputs.parameterGroups, group.id, 'inputs.$.deploymentId');
-    if (deploymentParam) {
+    if (deploymentParam && !deploymentParam.value?.length && !effectiveFoundryVersion) {
       const modelValue = pendingFoundryModel ?? selectedFoundryAgent.model;
       dispatchParamUpdate(dispatch, nodeId, group.id, deploymentParam, modelValue);
     }
@@ -872,7 +902,16 @@ export const ParameterSection = ({
     if (nameParam) {
       dispatchParamUpdate(dispatch, nodeId, group.id, nameParam, selectedFoundryAgent.name ?? selectedFoundryAgent.id);
     }
-  }, [readOnly, selectedFoundryAgent, pendingFoundryModel, nodeInputs.parameterGroups, group.id, nodeId, dispatch]);
+  }, [
+    readOnly,
+    selectedFoundryAgent,
+    pendingFoundryModel,
+    effectiveFoundryVersion,
+    nodeInputs.parameterGroups,
+    group.id,
+    nodeId,
+    dispatch,
+  ]);
 
   // Handle version selection — update model/instructions to match the selected version
   const handleFoundryVersionChange = useCallback(
@@ -1077,26 +1116,6 @@ export const ParameterSection = ({
 
       const isAgentDeployment = isAgentConnectorAndDeploymentId(operationInfo.connectorId ?? '', parameter?.parameterName ?? '');
 
-      // Shared helper for building dependent parameter update entries
-      const buildDependentParam = (key: string, val?: string) => {
-        const targetParam = parameterGroup.parameters.find((param) => equals(key, param.parameterKey, true));
-        const resolvedValue = val ?? targetParam?.schema?.default;
-        if (!resolvedValue) {
-          return undefined;
-        }
-        return {
-          definition: targetParam?.schema,
-          dependencyType: 'AgentSchema' as const,
-          dependentParameters: { [id]: { isValid: true } },
-          parameter: {
-            key,
-            name: targetParam?.parameterName ?? '',
-            type: targetParam?.type ?? '',
-            value: [createLiteralValueSegment(resolvedValue)],
-          },
-        };
-      };
-
       if (isAgentDeployment) {
         const selectedModelId = value?.length ? value[0]?.value : undefined;
 
@@ -1119,29 +1138,16 @@ export const ParameterSection = ({
             }
           }
 
-          updatedDependencies.inputs ??= {};
-
-          const agentDeploymentKeys = [
-            {
-              key: 'inputs.$.agentModelSettings.deploymentModelProperties.name',
-              default: modelName,
-            },
-            {
-              key: 'inputs.$.agentModelSettings.deploymentModelProperties.format',
-              default: modelFormat,
-            },
-            {
-              key: 'inputs.$.agentModelSettings.deploymentModelProperties.version',
-              default: modelVersion,
-            },
-          ];
-
-          for (const { key, default: defaultValue } of agentDeploymentKeys) {
-            const dependency = buildDependentParam(key, defaultValue);
-            if (dependency) {
-              updatedDependencies.inputs[key] = dependency;
-            }
-          }
+          const modelProperties: Record<string, string | undefined> = {
+            [deploymentModelPropertyKeys.name]: modelName,
+            [deploymentModelPropertyKeys.format]: modelFormat,
+            [deploymentModelPropertyKeys.version]: modelVersion,
+          };
+          const modelDependencies = buildDeploymentModelDependencies(parameterGroup.parameters, id, (target) => {
+            const value = modelProperties[target.parameterKey] ?? target.schema?.default;
+            return value ? [createLiteralValueSegment(value)] : undefined;
+          });
+          updatedDependencies.inputs = { ...updatedDependencies.inputs, ...modelDependencies };
         }
       }
 
@@ -1203,14 +1209,9 @@ export const ParameterSection = ({
 
   const fileNameChange = useCallback(
     (originalFileName: string, fileName: string): void => {
-      dispatch(
-        renameCustomCodeFile({
-          newFileName: fileName,
-          oldFileName: originalFileName,
-        })
-      );
+      dispatch(renameWorkflowCustomCode(nodeId, originalFileName, fileName));
     },
-    [dispatch]
+    [dispatch, nodeId]
   );
 
   const getPickerCallbacks = (parameter: ParameterInfo) => ({
@@ -1545,6 +1546,175 @@ export const ParameterSection = ({
     };
   };
 
+  const handleRevertParameter = useCallback(
+    (param: ParameterInfo, beforeParam: ParameterInfo | undefined, diffStatus: 'added' | 'modified' | 'removed') => {
+      if (readOnly || !isCompareEditable) {
+        return;
+      }
+      const beforeCodeFile = beforeParam?.value?.[0]?.value;
+      if (beforeCodeFile && isCustomCodeParameter(param) && equals(param.parameterName, constants.DEFAULT_CUSTOM_CODE_INPUT, true)) {
+        dispatch(revertCompareCodeFile({ nodeId }));
+        return;
+      }
+      if (isInitializeVariableOperation(operationInfo) && param.editor === constants.EDITOR.INITIALIZE_VARIABLE) {
+        dispatch(revertCompareVariables({ nodeId }));
+        return;
+      }
+      const restored = restoreParameterValues(beforeParam, store.getState());
+
+      const propertiesToUpdate: Partial<ParameterInfo> = { ...restored };
+      if (param.conditionalVisibility !== undefined && (beforeParam || diffStatus === 'added')) {
+        propertiesToUpdate.conditionalVisibility = diffStatus === 'added' ? (beforeParam?.conditionalVisibility ?? false) : true;
+      }
+
+      dispatch(storeStateToUndoRedoHistory({ type: updateNodeParameters.type }));
+      if (
+        equals(param.parameterKey, FOUNDRY_AGENT_KEY, true) ||
+        equals(param.parameterName, 'foundryAgentName', true) ||
+        equals(param.parameterKey, agentModelTypeParameterKey, true)
+      ) {
+        clearPendingFoundryUpdate(nodeId);
+        existingPendingUpdateRef.current = undefined;
+        setPendingFoundryModel(undefined);
+        setPendingFoundryInstructions(undefined);
+        setSelectedFoundryVersion(undefined);
+        hasInitializedVersion.current = false;
+        agentSwitchPendingRef.current = true;
+      } else if (
+        (isAgentServiceConnection || Boolean(getPendingFoundryUpdate(nodeId))) &&
+        (equals(param.parameterKey, FOUNDRY_MESSAGES_KEY, true) || equals(param.parameterName, 'messages', true))
+      ) {
+        const currentPending = getPendingFoundryUpdate(nodeId);
+        const activeVersionData = foundryVersions?.find((v) => String(v.version) === effectiveFoundryVersion);
+        const baselineAgentModel = activeVersionData?.definition?.model ?? selectedFoundryAgent?.model;
+        const baselineAgentInstructions = activeVersionData?.definition?.instructions ?? selectedFoundryAgent?.instructions ?? undefined;
+        const latestVersionNumber = foundryVersions?.[0] ? String(foundryVersions[0].version) : undefined;
+        const revertedInstructions = extractSystemInstructionsFromMessages(propertiesToUpdate.value, propertiesToUpdate.preservedValue);
+        const { nextPendingUpdate, nextPendingInstructions } = reconcilePendingFoundryUpdateOnMessagesRevert({
+          currentPending,
+          selectedAgent:
+            foundryProjectEndpoint && selectedFoundryAgent
+              ? { projectEndpoint: foundryProjectEndpoint, agentId: selectedFoundryAgent.id, selectedVersion: effectiveFoundryVersion }
+              : undefined,
+          revertedInstructions,
+          baselineAgentModel,
+          baselineAgentInstructions,
+          latestVersionNumber,
+        });
+        if (nextPendingUpdate) {
+          setPendingFoundryUpdate(nodeId, nextPendingUpdate);
+        } else {
+          clearPendingFoundryUpdate(nodeId);
+        }
+        existingPendingUpdateRef.current = nextPendingUpdate;
+        setPendingFoundryInstructions(nextPendingInstructions);
+      }
+
+      const nodeMetadataInfo = getRecordEntry(nodesMetadata, nodeId);
+      if (nodeMetadataInfo?.subgraphType === SUBGRAPH_TYPES.AGENT_CONDITION && nodeMetadataInfo?.parentNodeId) {
+        const agentParameters = (restored.editorViewModel?.variables ?? []) as InitializeVariableProps[];
+        const agentParameterMap: Record<string, AgentParameterDeclaration> = Object.fromEntries(
+          agentParameters.map(({ name, type, description }) => [
+            name?.[0]?.value,
+            {
+              name: name?.[0]?.value,
+              type: type?.[0]?.value,
+              description: convertSegmentsToString(description ?? []),
+            },
+          ])
+        );
+        dispatch(
+          updateAgentParameter({
+            id: nodeId,
+            agent: nodeMetadataInfo.parentNodeId,
+            agentParameter: agentParameterMap,
+          })
+        );
+        const agentParameterUpdates = agentParameters
+          .map(({ name, type, description }) => {
+            const paramName = name?.[0]?.value;
+            if (!paramName) {
+              return null;
+            }
+            return {
+              name: paramName,
+              type: type?.[0]?.value ?? '',
+              description: convertSegmentsToString(description ?? []),
+            };
+          })
+          .filter((entry): entry is { name: string; type: string; description: string } => entry !== null);
+        if (agentParameterUpdates.length > 0) {
+          dispatch(updateAgentParametersInNode(agentParameterUpdates));
+        }
+      }
+
+      const revertedDependencies = clone(dependencies);
+      if (beforeNodeInputs && isAgentConnectorAndDeploymentId(operationInfo.connectorId ?? '', param.parameterName)) {
+        revertedDependencies.inputs = {
+          ...revertedDependencies.inputs,
+          ...getBaselineDeploymentModelDependencies(group.parameters, param.id, beforeNodeInputs),
+        };
+      }
+
+      dispatch(
+        updateParameterAndDependencies({
+          nodeId,
+          groupId: group.id,
+          parameterId: param.id,
+          properties: propertiesToUpdate,
+          isTrigger,
+          operationInfo,
+          connectionReference,
+          nodeInputs,
+          dependencies: revertedDependencies,
+          operationDefinition,
+          skipStateSave: true,
+        })
+      );
+
+      dispatch(bumpCompareRevertVersion());
+    },
+    [
+      beforeNodeInputs,
+      connectionReference,
+      dependencies,
+      dispatch,
+      effectiveFoundryVersion,
+      foundryProjectEndpoint,
+      foundryVersions,
+      group.id,
+      group.parameters,
+      isAgentServiceConnection,
+      isCompareEditable,
+      isTrigger,
+      nodeId,
+      nodeInputs,
+      nodesMetadata,
+      operationDefinition,
+      operationInfo,
+      readOnly,
+      selectedFoundryAgent,
+      store,
+    ]
+  );
+
+  const getParameterRevert = (
+    param: ParameterInfo,
+    beforeParam: ParameterInfo | undefined,
+    diffStatus: 'added' | 'modified' | 'removed'
+  ) => {
+    if (
+      readOnly ||
+      !isCompareEditable ||
+      (isInitializeVariableOperation(operationInfo) &&
+        param.editor === constants.EDITOR.INITIALIZE_VARIABLE &&
+        beforeParam?.editor !== constants.EDITOR.INITIALIZE_VARIABLE)
+    ) {
+      return undefined;
+    }
+    return () => handleRevertParameter(param, beforeParam, diffStatus);
+  };
+
   const matchedBeforeKeys = new Set<string>();
   const settings: Settings[] = group?.parameters
     .filter((x) => !x.hideInUI && shouldUseParameterInGroup(x, group.parameters))
@@ -1566,6 +1736,7 @@ export const ParameterSection = ({
             compareDiff: {
               status: diffStatus,
               beforeSettingProp,
+              onRevert: getParameterRevert(param, beforeParam, diffStatus),
             },
           };
         }
@@ -1584,12 +1755,16 @@ export const ParameterSection = ({
         continue;
       }
       const beforeSettingProp = buildSettingTokenFieldProp(beforeParam, true, true);
+      const matchingDraftParam = group?.parameters.find((p) =>
+        beforeParam.parameterKey ? p.parameterKey === beforeParam.parameterKey : p.id === beforeParam.id
+      );
       settings.push({
         settingType: 'SettingTokenField',
         settingProp: beforeSettingProp,
         compareDiff: {
           status: 'removed',
           beforeSettingProp,
+          onRevert: matchingDraftParam ? getParameterRevert(matchingDraftParam, beforeParam, 'removed') : undefined,
         },
       });
     }

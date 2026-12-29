@@ -13,7 +13,7 @@ import type TelemetryReporter from '@vscode/extension-telemetry';
 import type * as cp from 'child_process';
 import { window, type ExtensionContext, type WebviewPanel, type MessageOptions } from 'vscode';
 import type { AzureResourcesExtensionApi } from '@microsoft/vscode-azureresources-api';
-import type { LanguageClient } from 'vscode-languageclient/node';
+import type { LogicAppsLanguageClientRegistry } from './app/languageServer/languageClientRegistry';
 
 /**
  * Namespace for common variables used throughout the extension. They must be initialized in the activate() method of extension.ts
@@ -54,6 +54,7 @@ export namespace ext {
 
   // Services
   export let subscriptionProvider: AzureSubscriptionProvider;
+  export let languageClientRegistry: LogicAppsLanguageClientRegistry;
 
   // Tree item view
   export let azureAccountTreeItem: AzureAccountTreeItemWithProjects;
@@ -128,9 +129,6 @@ export namespace ext {
   // Telemetry
   export let telemetryReporter: TelemetryReporter;
   export const telemetryString = 'setInGitHubBuild';
-
-  // Language server protocol
-  export let languageClient: LanguageClient | undefined;
 }
 
 export const ExtensionCommand = {

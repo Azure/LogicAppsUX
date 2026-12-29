@@ -12,6 +12,7 @@ import * as operationInfoHook from '../../../../core/state/selectors/actionMetad
 import { RUN_AFTER_PANEL_TAB } from '../../../../ui/CustomNodes/constants';
 
 const mocks = vi.hoisted(() => ({
+  isCompareView: false,
   isMonitoringView: false,
   dispatch: vi.fn(),
   screenToFlowPosition: vi.fn(({ x, y }: { x: number; y: number }) => ({ x: x / 2, y: y / 2 })),
@@ -33,7 +34,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mocks.dispatch,
-  useSelector: (selector: any) => selector({ workflow: { operations: {} }, designerOptions: { isMonitoringView: mocks.isMonitoringView } }),
+  useSelector: (selector: any) =>
+    selector({
+      workflow: { operations: {} },
+      compare: { isCompareView: mocks.isCompareView },
+      designerOptions: { readOnly: false, isMonitoringView: mocks.isMonitoringView },
+    }),
 }));
 
 vi.mock('@xyflow/react', () => ({
@@ -236,6 +242,7 @@ describe('DesignerContextualMenu', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    mocks.isCompareView = false;
     mocks.isMonitoringView = false;
     mocks.rawInputsOutputs = { data: { inputs: {}, outputs: {} } };
 
@@ -255,6 +262,9 @@ describe('DesignerContextualMenu', () => {
     vi.spyOn(panelSelectors, 'useOperationPanelSelectedNodeIds').mockReturnValue([]);
     vi.spyOn(designerOptionsSelectors, 'useSuppressDefaultNodeSelectFunctionality').mockReturnValue(false);
     vi.spyOn(designerOptionsSelectors, 'useNodeSelectAdditionalCallback').mockReturnValue(undefined);
+    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(false);
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue(undefined);
+    vi.spyOn(compareSelectors, 'useIsNodeOrAncestorRemovedInCompare').mockReturnValue(false);
     vi.spyOn(operationInfoHook, 'useOperationInfo').mockReturnValue({ type: 'action' } as any);
   });
 
@@ -387,6 +397,17 @@ describe('DesignerContextualMenu', () => {
     expect(dispatchedAction('addNote')?.payload).toEqual({ x: 20, y: 30 });
   });
 
+  it('does not open the Add Note menu on the monitoring Compare canvas', () => {
+    mocks.isCompareView = true;
+    mocks.isMonitoringView = true;
+    vi.spyOn(designerViewSelectors, 'useNodeContextMenuData').mockReturnValue({ location: { x: 40, y: 60 } });
+
+    const tree = renderMenu();
+
+    expect(tree.root.findByProps({ 'data-testid': 'card-context-menu' }).props['data-open']).toBe(false);
+    expect(tree.root.findAllByProps({ 'data-testid': 'add-note-menu-item' })).toHaveLength(0);
+  });
+
   it('shows bulk commands, including extraction, only when the clicked node is in the multi-selection', () => {
     const selectedNodeIds = ['test-node', 'second-node'];
     vi.spyOn(panelSelectors, 'useOperationPanelSelectedNodeIds').mockReturnValue(selectedNodeIds);
@@ -499,6 +520,55 @@ describe('DesignerContextualMenu', () => {
 
     expect(tree.root.findAllByProps({ 'data-testid': 'copy-menu-item' })).toHaveLength(1);
     expect(tree.root.findAllByProps({ 'data-testid': 'expand-collapse-menu-item' })).toHaveLength(1);
+  });
+
+  it('shows Revert menu item for changed nodes in editable compare mode and hides Delete for removed ghosts', () => {
+    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('modified');
+
+    const findRevertMenuItems = (tree: ReturnType<typeof renderMenu>) =>
+      tree.root.findAll((node) => typeof node.type === 'string' && node.props['data-automation-id'] === 'msla-revert-menu-option');
+
+    const modifiedTree = renderMenu();
+    const modifiedRevertItems = findRevertMenuItems(modifiedTree);
+    expect(modifiedRevertItems).toHaveLength(1);
+    expect(menuItemText(modifiedRevertItems[0])).toBe('Revert');
+    expect(modifiedTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(1);
+
+    click(modifiedRevertItems[0]);
+    expect(mocks.dispatch).toHaveBeenCalled();
+
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('removed');
+    const removedTree = renderMenu();
+    expect(findRevertMenuItems(removedTree)).toHaveLength(1);
+    expect(removedTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(0);
+
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('unchanged');
+    const unchangedTree = renderMenu();
+    expect(findRevertMenuItems(unchangedTree)).toHaveLength(0);
+  });
+
+  it('exposes Revert for UNTIL_DO and MCP_CLIENT subgraphs, omits it for SWITCH_CASE, and hides Delete/Copy inside removed scopes', () => {
+    vi.spyOn(compareSelectors, 'useIsCompareEditable').mockReturnValue(true);
+    vi.spyOn(compareSelectors, 'useNodeCompareStatus').mockReturnValue('modified');
+
+    const findRevertMenuItems = (tree: ReturnType<typeof renderMenu>) =>
+      tree.root.findAll((node) => typeof node.type === 'string' && node.props['data-automation-id'] === 'msla-revert-menu-option');
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({ subgraphType: SUBGRAPH_TYPES.UNTIL_DO } as any);
+    expect(findRevertMenuItems(renderMenu())).toHaveLength(1);
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({ subgraphType: SUBGRAPH_TYPES.MCP_CLIENT } as any);
+    expect(findRevertMenuItems(renderMenu())).toHaveLength(1);
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({ subgraphType: SUBGRAPH_TYPES.SWITCH_CASE } as any);
+    expect(findRevertMenuItems(renderMenu())).toHaveLength(0);
+
+    vi.spyOn(workflowSelectors, 'useNodeMetadata').mockReturnValue({} as any);
+    vi.spyOn(compareSelectors, 'useIsNodeOrAncestorRemovedInCompare').mockReturnValue(true);
+    const descendantTree = renderMenu();
+    expect(descendantTree.root.findAllByProps({ 'data-testid': 'delete-menu-item' })).toHaveLength(0);
+    expect(descendantTree.root.findAllByProps({ 'data-testid': 'copy-menu-item' })).toHaveLength(0);
   });
 
   it('disables resubmit menu item with stateless tooltip for stateless workflows', () => {

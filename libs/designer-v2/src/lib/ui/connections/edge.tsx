@@ -14,7 +14,7 @@ import {
   useGuid,
 } from '@microsoft/logic-apps-shared';
 
-import { useEdgeCompareStatus, useNodeCompareStatus } from '../../core/state/compare';
+import { useEdgeCompareStatus, useIsNodeOrAncestorRemovedInCompare, useNodeCompareStatus } from '../../core/state/compare';
 import { useReadOnly, useSharedNodeUi } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { getNodeLineStroke, useEdgeActiveState, useNodeLineStyles } from '@microsoft/designer-ui-v2';
 import { nodeMetrics } from '@microsoft/designer-ui-v2/metrics';
@@ -216,10 +216,19 @@ const ButtonEdge: React.FC<EdgeProps<LogicAppsEdgeProps>> = ({
   const compareStatus = useEdgeCompareStatus(source, target);
   const sourceCompareStatus = useNodeCompareStatus(sourceId);
   const targetCompareStatus = useNodeCompareStatus(targetId);
+  const isSourceAncestorRemoved = useIsNodeOrAncestorRemovedInCompare(sourceId);
+  const isTargetAncestorRemoved = useIsNodeOrAncestorRemovedInCompare(targetId);
+  const isGraphAncestorRemoved = useIsNodeOrAncestorRemovedInCompare(graphId);
   const activeCompareStatus = compareStatus && compareStatus !== 'unchanged' ? compareStatus : undefined;
   const compareClass = activeCompareStatus ? `compare-${activeCompareStatus}` : '';
   const hideEdgeButtons =
-    readOnly || activeCompareStatus === 'removed' || sourceCompareStatus === 'removed' || targetCompareStatus === 'removed';
+    readOnly ||
+    activeCompareStatus === 'removed' ||
+    sourceCompareStatus === 'removed' ||
+    targetCompareStatus === 'removed' ||
+    isSourceAncestorRemoved ||
+    isTargetAncestorRemoved ||
+    isGraphAncestorRemoved;
 
   const capGuid = useGuid();
   const variant =

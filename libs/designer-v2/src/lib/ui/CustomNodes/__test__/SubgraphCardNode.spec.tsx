@@ -7,8 +7,11 @@ import { adoptUserNodes, type NodeLookup, type ParentLookup } from '@xyflow/syst
 import { SUBGRAPH_TYPES, WORKFLOW_NODE_TYPES } from '@microsoft/logic-apps-shared';
 import { getPrecomputedHandles } from '../../../core/graphlayout/precomputedHandles';
 import { ErrorLevel } from '../../../core/state/operation/errorLevel';
+import { useSelector } from 'react-redux';
+import type { NodesMetadata } from '../../../core/state/workflow/workflowInterfaces';
 
 const mockDispatch = vi.fn();
+let mockDraftNodesMetadata: NodesMetadata;
 
 vi.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
@@ -226,6 +229,8 @@ describe('SubgraphCardNode (v2)', () => {
     mockUseWorkflowNode.mockReturnValue({ id: 'graph1', children: [] });
     mockUseReplacedIds.mockReturnValue({});
     mockUseNodesMetadata.mockReturnValue({});
+    mockDraftNodesMetadata = {};
+    vi.mocked(useSelector).mockImplementation((select) => select({ workflow: { nodesMetadata: mockDraftNodesMetadata } }));
     mockUseFlowErrorsForNode.mockReturnValue([]);
     mockUseBranchValidationCount.mockReturnValue(0);
     mockUseIconUri.mockReturnValue('test-icon-uri');
@@ -418,6 +423,24 @@ describe('SubgraphCardNode (v2)', () => {
     expect(mockDispatch).toHaveBeenCalledWith({
       type: 'workflow/replaceId',
       payload: { originalId: 'testNode', newId: 'Renamed case key' },
+    });
+  });
+
+  it('allows a Draft case to reuse the name of a removed Compare case', () => {
+    mockUseSharedNodeUi.mockReturnValue(true);
+    mockDraftNodesMetadata = {
+      testNode: { graphId: 'graph1', isRoot: false, subgraphType: SUBGRAPH_TYPES.SWITCH_CASE },
+    };
+    mockUseNodesMetadata.mockReturnValue({ ...mockDraftNodesMetadata, Removed: { graphId: 'graph1', isRoot: false } });
+    render(<SubgraphCardNode {...defaultProps} data={{ presentation: { shared: true, family: 'branch' } }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename case' }));
+    const input = screen.getByRole('textbox', { name: 'Case name' });
+    fireEvent.change(input, { target: { value: 'Removed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'workflow/replaceId',
+      payload: { originalId: 'testNode', newId: 'Removed' },
     });
   });
 

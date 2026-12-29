@@ -1,10 +1,24 @@
-import { Badge, makeStyles, Toolbar, ToolbarButton, ToolbarGroup, tokens } from '@fluentui/react-components';
-import { Beaker20Regular, Bot20Regular, CloudArrowUp20Regular, PlayCircle20Regular } from '@fluentui/react-icons';
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogTitle,
+  makeStyles,
+  Toolbar,
+  ToolbarButton,
+  ToolbarGroup,
+  tokens,
+} from '@fluentui/react-components';
+import { Beaker20Regular, Bot20Regular, CloudArrowUp20Regular, ErrorCircle20Regular, PlayCircle20Regular } from '@fluentui/react-icons';
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
+import { MapperDialogSurface, VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
 import { PublishDialog } from './PublishDialog';
 import type { AzurePublishQuery, PublishContext, PublishDestination, PublishTarget } from '../../../src/protocol/publishProtocol';
+import type { PageErrors } from './functoidIssues';
 
 interface MapperToolbarViewProps {
   disabled: boolean;
@@ -15,12 +29,11 @@ interface MapperToolbarViewProps {
   onPublish(target: PublishTarget): Promise<boolean>;
   onTest(): void;
   onValidateAndCompile(): void;
+  pageErrors: PageErrors[];
+  onRevealError(pageId: string, functoidId: string): void;
 }
 
 const useStyles = makeStyles({
-  provider: {
-    display: 'contents',
-  },
   toolbar: {
     boxSizing: 'border-box',
     display: 'flex',
@@ -56,6 +69,26 @@ const useStyles = makeStyles({
   statusActive: {
     color: 'var(--vscode-textLink-foreground, var(--vscode-foreground))',
   },
+  showErrors: {
+    flexShrink: 0,
+    color: tokens.colorStatusDangerForeground1,
+  },
+  errorList: {
+    display: 'grid',
+    gap: tokens.spacingVerticalS,
+    paddingLeft: tokens.spacingHorizontalL,
+    marginBottom: tokens.spacingVerticalM,
+  },
+  errorLink: {
+    justifyContent: 'flex-start',
+    minWidth: 0,
+    paddingLeft: 0,
+    textAlign: 'left',
+    whiteSpace: 'normal',
+    color: 'var(--vscode-textLink-foreground, var(--vscode-foreground))',
+    textDecorationLine: 'underline',
+  },
+  errorContent: { overflowY: 'auto', minHeight: 0 },
 });
 
 function MapperToolbarView({
@@ -67,13 +100,18 @@ function MapperToolbarView({
   onPublish,
   onTest,
   onValidateAndCompile,
+  pageErrors,
+  onRevealError,
 }: MapperToolbarViewProps): React.ReactElement {
   const styles = useStyles();
   const typographyStyles = useTypographyStyles();
   const [publishOpen, setPublishOpen] = React.useState(false);
+  const [errorsOpen, setErrorsOpen] = React.useState(false);
+  const affectedPages = pageErrors.filter(({ errors }) => errors.length > 0);
 
   return (
-    <FluentProvider className={styles.provider}>
+    // An inline style: Fluent copies provider classes onto its dialog portal, and `display: contents` there drops its z-index.
+    <FluentProvider style={{ display: 'contents' }}>
       <Toolbar className={`mapper-toolbar ${styles.toolbar} ${typographyStyles.base}`} aria-label="Map commands">
         <ToolbarGroup className={styles.group}>
           <ToolbarButton
@@ -110,6 +148,16 @@ function MapperToolbarView({
         <span className={`${styles.status} ${status ? styles.statusActive : ''}`} id="toolbar-status" role="status">
           {status}
         </span>
+        {affectedPages.length > 0 && (
+          <ToolbarButton
+            className={styles.showErrors}
+            icon={<ErrorCircle20Regular />}
+            disabled={disabled}
+            onClick={() => setErrorsOpen(true)}
+          >
+            Show Errors
+          </ToolbarButton>
+        )}
       </Toolbar>
       <PublishDialog
         open={publishOpen}
@@ -118,6 +166,48 @@ function MapperToolbarView({
         loadAzureResources={loadAzureResources}
         onPublish={onPublish}
       />
+      <Dialog open={errorsOpen} onOpenChange={(_event, { open }) => setErrorsOpen(open)}>
+        <MapperDialogSurface>
+          <DialogBody>
+            <DialogTitle>Map Errors</DialogTitle>
+            <DialogContent className={styles.errorContent}>
+              {affectedPages.length === 0 ? (
+                <p>No functoid errors found.</p>
+              ) : (
+                affectedPages.map(({ pageId, name, errors }) => (
+                  <section key={pageId}>
+                    <h3>
+                      {name} ({errors.length} {errors.length === 1 ? 'error' : 'errors'})
+                    </h3>
+                    <ul className={styles.errorList}>
+                      {errors.map(({ functoidId, name, message, guidance }) => (
+                        <li key={`${functoidId}:${message}`}>
+                          <Button
+                            appearance="subtle"
+                            className={styles.errorLink}
+                            onClick={() => {
+                              setErrorsOpen(false);
+                              onRevealError(pageId, functoidId);
+                            }}
+                          >
+                            {name}: {message}
+                          </Button>
+                          {guidance && <p>{guidance}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button appearance="primary" onClick={() => setErrorsOpen(false)}>
+                Close
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </MapperDialogSurface>
+      </Dialog>
     </FluentProvider>
   );
 }
@@ -135,6 +225,8 @@ export class MapperToolbar extends HTMLElement {
     onPublish: async () => false,
     onTest: () => {},
     onValidateAndCompile: () => {},
+    pageErrors: [],
+    onRevealError: () => {},
   };
 
   public configure(props: MapperToolbarViewProps): void {

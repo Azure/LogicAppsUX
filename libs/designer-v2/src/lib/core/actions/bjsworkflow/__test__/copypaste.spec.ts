@@ -284,11 +284,11 @@ describe('copyOperations clipboard payload', () => {
 describe('pasteOperation / pasteScopeOperation compare edit lock', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  const makeCompareState = (isCompareView: boolean): RootState => {
+  const makeCompareState = (isReadOnlyCompare: boolean): RootState => {
     const state = clone(getMockedInitialRootState());
-    state.designerOptions.readOnly = false;
+    state.designerOptions.readOnly = isReadOnlyCompare;
     state.designerOptions.isMonitoringView = false;
-    state.compare = { ...(state.compare ?? {}), isCompareView } as any;
+    state.compare = { ...(state.compare ?? {}), isCompareView: isReadOnlyCompare } as any;
     state.workflow.operations = {};
     state.workflow.nodesMetadata = { manual: { graphId: 'root', isRoot: true, isTrigger: true } } as any;
     return state;

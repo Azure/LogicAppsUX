@@ -34,6 +34,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { SchemaWildcard } from '../../../src/model/schemaModel';
 import { SchemaPathResolver } from '../../../src/schema/schemaPathResolver';
 import { VsCodeFluentProvider as FluentProvider } from '../fluentTheme';
+import { schemaPickerPositioning, useSchemaPickerStyles } from './schemaPickerStyles';
 
 export interface SchemaNodeView {
   name: string;
@@ -119,10 +120,6 @@ interface SchemaTreeViewProps {
 const addNewSchemaValue = '__add_new_schema__';
 
 const useStyles = makeStyles({
-  option: { fontSize: tokens.fontSizeBase200 },
-  picker: { width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' },
-  pickerButton: { minWidth: 0 },
-  pickerText: { display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   rootRow: {
     display: 'flex',
     alignItems: 'baseline',
@@ -199,6 +196,7 @@ function SchemaTreeView({
   onRootSelect,
 }: SchemaTreeViewProps): React.ReactElement {
   const styles = useStyles();
+  const pickerStyles = useSchemaPickerStyles();
   const tutorialNamePath = new SchemaPathResolver(schema).resolve(side === 'source' ? '/TutorialInput/Name' : '/TutorialOutput/Name')?.path;
   const [expandedPaths, setExpandedPaths] = useState(() => new Set(initialExpanded));
   const [query, setQuery] = useState('');
@@ -781,11 +779,13 @@ function SchemaTreeView({
           <div className="schema-actions">
             <Dropdown
               aria-label={`Choose ${side} schema`}
-              className={styles.picker}
+              className={pickerStyles.picker}
+              listbox={{ className: pickerStyles.listbox }}
+              positioning={schemaPickerPositioning[side]}
               button={{
-                className: styles.pickerButton,
+                className: pickerStyles.button,
                 title: filePath,
-                children: <span className={styles.pickerText}>{filePath.split(/[/\\]/).pop() || ''}</span>,
+                children: <span className={pickerStyles.text}>{filePath.split(/[/\\]/).pop() || ''}</span>,
               }}
               size="small"
               value={filePath.split(/[/\\]/).pop() || ''}
@@ -793,11 +793,11 @@ function SchemaTreeView({
               onOptionSelect={(_event, data) => onSchemaSelect(data.optionValue === addNewSchemaValue ? undefined : data.optionValue)}
             >
               {availableSchemas.map((schemaName) => (
-                <Option key={schemaName} value={schemaName} className={styles.option}>
+                <Option key={schemaName} value={schemaName} className={pickerStyles.option}>
                   {schemaName}
                 </Option>
               ))}
-              <Option value={addNewSchemaValue} className={styles.option}>
+              <Option value={addNewSchemaValue} className={pickerStyles.option}>
                 Add new schema...
               </Option>
             </Dropdown>

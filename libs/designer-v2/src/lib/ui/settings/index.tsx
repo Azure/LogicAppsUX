@@ -1,24 +1,39 @@
 import type { PanelTabProps } from '@microsoft/designer-ui';
 import { CompareDiffField } from '../compare';
 import constants from '../../common/constants';
-import { useOperationInfo } from '../../core';
+import { useOperationInfo, storeStateToUndoRedoHistory } from '../../core';
 import { updateOutputsAndTokens } from '../../core/actions/bjsworkflow/initialize';
 import type { Settings } from '../../core/actions/bjsworkflow/settings';
-import { useBeforeSettings, useCompareLabels, useNodeCompareData } from '../../core/state/compare/compareSelectors';
-import { useHostOptions, useReadOnly } from '../../core/state/designerOptions/designerOptionsSelectors';
+import { bumpCompareRevertVersion } from '../../core/state/compare/compareSlice';
+import {
+  useBeforeSettings,
+  useCompareLabels,
+  useIsCompareEditable,
+  useIsNodeReadOnly,
+  useNodeCompareData,
+} from '../../core/state/compare/compareSelectors';
+import { useHostOptions } from '../../core/state/designerOptions/designerOptionsSelectors';
 import { updateNodeSettings } from '../../core/state/operation/operationMetadataSlice';
+import { getEffectiveOperationEntry } from '../../core/state/compare/compareOverlaySelectors';
 import { useRawInputParameters } from '../../core/state/operation/operationSelector';
 import { useOperationDownloadChunkMetadata, useOperationUploadChunkMetadata } from '../../core/state/selectors/actionMetadataSelector';
 import { SettingSectionName } from '../../core/state/setting/settingInterface';
 import { useExpandedSections } from '../../core/state/setting/settingSelector';
 import { setExpandedSections } from '../../core/state/setting/settingSlice';
 import { updateTokenSecureStatus } from '../../core/state/tokens/tokensSlice';
-import { useRootTriggerId } from '../../core/state/workflow/workflowSelectors';
+import { selectEffectiveNodesMetadata, useRootTriggerId } from '../../core/state/workflow/workflowSelectors';
 import type { AppDispatch, RootState } from '../../core/store';
-import { getChangedSettingSections } from '../../core/utils/compare';
+import {
+  cloneCompareValue,
+  collectWorkflowParameterNames,
+  getChangedSettingSections,
+  SETTING_SECTION_KEYS,
+} from '../../core/utils/compare';
+import { introducesMissingReference } from '../../core/utils/compare/referenceExpressions';
 import { isTriggerNode } from '../../core/utils/graph';
 import { isSecureOutputsLinkedToInputs } from '../../core/utils/setting';
-import { Button, Divider } from '@fluentui/react-components';
+import { getAllVariables } from '../../core/utils/variables';
+import { Button, Divider, MessageBar, MessageBarBody } from '@fluentui/react-components';
 import { bundleIcon, ChevronDown24Filled, ChevronDown24Regular, ChevronRight24Filled, ChevronRight24Regular } from '@fluentui/react-icons';
 import { DataHandling } from './sections/datahandling';
 import { General } from './sections/general';
@@ -32,7 +47,14 @@ import { useSettingSectionCompareStyles } from './settingsection.styles';
 import type { ValidationError } from './validation/validation';
 import { ValidationErrorKeys, validateNodeSettings } from './validation/validation';
 import type { IDropdownOption } from '@fluentui/react';
-import { equals, getRecordEntry, isObject, type UploadChunkMetadata, type DownloadChunkMetadata } from '@microsoft/logic-apps-shared';
+import {
+  equals,
+  getRecordEntry,
+  isObject,
+  removeIdTag,
+  type UploadChunkMetadata,
+  type DownloadChunkMetadata,
+} from '@microsoft/logic-apps-shared';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 import { useDispatch, useSelector } from 'react-redux';
@@ -82,6 +104,8 @@ const CompareSettingsDiffSection = ({
   sectionName,
   expanded,
   onHeaderClick,
+  onRevert,
+  revertBlockedMessage,
   beforeContent,
   afterContent,
 }: {
@@ -89,6 +113,8 @@ const CompareSettingsDiffSection = ({
   sectionName: SettingSectionName;
   expanded: boolean;
   onHeaderClick: HeaderClickHandler;
+  onRevert?: () => void;
+  revertBlockedMessage?: string;
   beforeContent: ReactNode;
   afterContent: ReactNode;
 }): JSX.Element | null => {
@@ -111,8 +137,13 @@ const CompareSettingsDiffSection = ({
           >
             {title}
           </Button>
-          <CompareDiffIndicator status="modified" />
+          <CompareDiffIndicator status="modified" onRevert={onRevert} revertTestId={`compare-revert-section-${sectionName}`} />
         </div>
+        {revertBlockedMessage ? (
+          <MessageBar intent="warning">
+            <MessageBarBody>{revertBlockedMessage}</MessageBarBody>
+          </MessageBar>
+        ) : null}
         {expanded ? (
           <div className="msla-setting-section-settings">
             <CompareDiffField
@@ -134,11 +165,51 @@ const CompareSettingsDiffSection = ({
   );
 };
 
+export const buildSettingSectionRevertPatch = (
+  sectionName: SettingSectionName,
+  beforeSettings: Settings,
+  nodeSettings: Settings,
+  isMissing: Parameters<typeof introducesMissingReference>[2]
+): Settings | undefined => {
+  const keys = SETTING_SECTION_KEYS[sectionName];
+  if (!keys || keys.length === 0) {
+    return {};
+  }
+  const revertedPatch: Settings = {};
+  for (const key of keys) {
+    const beforeItem = beforeSettings[key];
+    const afterItem = nodeSettings[key];
+    if (beforeItem !== undefined) {
+      (revertedPatch as any)[key] = cloneCompareValue(beforeItem);
+    } else if (afterItem !== undefined) {
+      if (typeof afterItem === 'object' && afterItem !== null && 'isSupported' in afterItem) {
+        (revertedPatch as any)[key] = { ...(cloneCompareValue(afterItem) as Record<string, unknown>), value: undefined };
+      } else {
+        (revertedPatch as any)[key] = undefined;
+      }
+    }
+  }
+  const isSplitOnEnabled = ('splitOn' in revertedPatch ? revertedPatch.splitOn : nodeSettings.splitOn)?.value?.enabled;
+  const settingValue = (setting: Settings[keyof Settings]) =>
+    typeof setting === 'object' && setting !== null && 'isSupported' in setting ? setting.value : setting;
+  for (const key of keys) {
+    const isSplitOnSetting = key === 'splitOn' || key === 'splitOnConfiguration';
+    if (isSplitOnSetting && !isSplitOnEnabled) {
+      continue;
+    }
+    const previous = isSplitOnSetting && !nodeSettings.splitOn?.value?.enabled ? undefined : settingValue(nodeSettings[key]);
+    if (introducesMissingReference(settingValue(revertedPatch[key]), previous, isMissing)) {
+      return undefined;
+    }
+  }
+  return revertedPatch;
+};
+
 export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const dispatch = useDispatch<AppDispatch>();
   const intl = useIntl();
   const { nodeId: selectedNode } = props;
-  const readOnly = useReadOnly();
+  const isCompareEditable = useIsCompareEditable();
   const expandedSections = useExpandedSections();
   const operationInfo = useOperationInfo(selectedNode);
   const { result: uploadChunkMetadata } = useOperationUploadChunkMetadata(operationInfo);
@@ -146,11 +217,12 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
   const rootState = useSelector((state: RootState) => state);
   const nodeCompareData = useNodeCompareData(selectedNode);
   const beforeSettings = useBeforeSettings(selectedNode);
+  const effectiveReadOnly = useIsNodeReadOnly(selectedNode);
   const [compareToggledSections, setCompareToggledSections] = useState<Record<string, boolean>>({});
 
   const { nodeSettings, nodeSettingValidationErrors } = useSelector((state: RootState) => {
     return {
-      nodeSettings: getRecordEntry(state.operations.settings, selectedNode) ?? {},
+      nodeSettings: getEffectiveOperationEntry(state.compare, selectedNode, state.operations.settings, state.compare?.beforeSettings) ?? {},
       nodeSettingValidationErrors: getRecordEntry(state.settings.validationErrors, selectedNode) ?? [],
     };
   });
@@ -237,7 +309,43 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
     return { isExpanded, validationErrors };
   };
 
-  const baseSettingProps = { nodeId: selectedNode, readOnly, nodeSettings, expandSettingSection, dispatch };
+  const handleRevertSettingSection = (sectionName: SettingSectionName, revertedPatch: Settings) => {
+    dispatch(storeStateToUndoRedoHistory({ type: updateNodeSettings.type }));
+    handleUpdateSettings(revertedPatch, sectionName, true);
+
+    if (
+      sectionName === SettingSectionName.GENERAL &&
+      'splitOn' in revertedPatch &&
+      (Boolean(revertedPatch.splitOn?.value?.enabled) !== Boolean(nodeSettings.splitOn?.value?.enabled) ||
+        revertedPatch.splitOn?.value?.value !== nodeSettings.splitOn?.value?.value)
+    ) {
+      const isTrigger = isTriggerNode(selectedNode, rootState.workflow.nodesMetadata);
+      const nodeInputs = getRecordEntry(rootState.operations.inputParameters, selectedNode);
+      if (operationInfo && nodeInputs) {
+        updateOutputsAndTokens(selectedNode, operationInfo, dispatch, isTrigger, nodeInputs, {
+          ...nodeSettings,
+          ...revertedPatch,
+        });
+      }
+    }
+
+    if (sectionName === SettingSectionName.SECURITY) {
+      if (isSecureOutputsLinkedToInputs(operationInfo?.type)) {
+        if ('secureInputs' in revertedPatch && Boolean(revertedPatch.secureInputs?.value) !== Boolean(nodeSettings.secureInputs?.value)) {
+          dispatch(updateTokenSecureStatus({ id: selectedNode, isSecure: Boolean(revertedPatch.secureInputs?.value) }));
+        }
+      } else if (
+        'secureOutputs' in revertedPatch &&
+        Boolean(revertedPatch.secureOutputs?.value) !== Boolean(nodeSettings.secureOutputs?.value)
+      ) {
+        dispatch(updateTokenSecureStatus({ id: selectedNode, isSecure: Boolean(revertedPatch.secureOutputs?.value) }));
+      }
+    }
+
+    dispatch(bumpCompareRevertVersion());
+  };
+
+  const baseSettingProps = { nodeId: selectedNode, readOnly: effectiveReadOnly, nodeSettings, expandSettingSection, dispatch };
   const compareBeforeBaseProps = beforeSettings
     ? {
         nodeId: selectedNode,
@@ -251,7 +359,7 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
     : undefined;
   const compareAfterBaseProps = {
     nodeId: selectedNode,
-    readOnly,
+    readOnly: effectiveReadOnly,
     nodeSettings,
     expandSettingSection,
     dispatch,
@@ -296,6 +404,40 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
 
   const noopUpdateSettings = () => undefined;
 
+  const baselineWorkflow = rootState.compare.baselineWorkflow;
+  const baselineParameters = useMemo(
+    () => (baselineWorkflow ? collectWorkflowParameterNames(baselineWorkflow) : new Set<string>()),
+    [baselineWorkflow]
+  );
+  const { operations: draftOperations, idReplacements } = rootState.workflow;
+  const draftOperationNames = useMemo(
+    () =>
+      new Set(
+        Object.keys(draftOperations)
+          .filter((id) => id !== constants.NODE.TYPE.PLACEHOLDER_TRIGGER)
+          .map((id) => getRecordEntry(idReplacements, id) ?? removeIdTag(id))
+      ),
+    [draftOperations, idReplacements]
+  );
+  const draftVariableNames = useMemo(
+    () => new Set(getAllVariables(rootState.tokens.variables).map(({ name }) => name?.toLowerCase())),
+    [rootState.tokens.variables]
+  );
+  const draftParameterNames = useMemo(
+    () => new Set(Object.values(rootState.workflowParameters.definitions).map(({ name }) => name.toLowerCase())),
+    [rootState.workflowParameters.definitions]
+  );
+  const isMissing: Parameters<typeof buildSettingSectionRevertPatch>[3] = (kind, name) => {
+    switch (kind) {
+      case 'operation':
+        return !draftOperationNames.has(name);
+      case 'variable':
+        return !draftVariableNames.has(name);
+      case 'parameter':
+        return baselineParameters.has(name) && !draftParameterNames.has(name);
+    }
+  };
+
   const renderCompareAwareSection = (
     sectionName: keyof typeof sectionTitles,
     sectionProps: ReturnType<typeof getPropsBasedOnSection>,
@@ -304,13 +446,27 @@ export const SettingsPanel: React.FC<PanelTabProps> = (props) => {
     const updateSectionSettings: SettingSectionProps['updateSettings'] = (settings, validateSetting) =>
       handleUpdateSettings(settings, sectionName, validateSetting);
 
-    if (changedCompareSections.has(sectionName) && compareBeforeBaseProps) {
+    if (changedCompareSections.has(sectionName) && compareBeforeBaseProps && beforeSettings) {
+      const canRevert = isCompareEditable && !effectiveReadOnly;
+      const revertPatch = canRevert ? buildSettingSectionRevertPatch(sectionName, beforeSettings, nodeSettings, isMissing) : undefined;
+      const revertBlockedMessage =
+        canRevert && !revertPatch
+          ? intl.formatMessage({
+              defaultMessage: 'These settings can’t be reverted because they reference a dependency missing from the draft workflow.',
+              id: 'WmM8Nn',
+              description: 'Warning when reverting a Compare settings section would restore a reference to a missing dependency',
+            })
+          : undefined;
       return (
         <CompareSettingsDiffSection
           title={sectionTitles[sectionName]}
           sectionName={sectionName}
           expanded={sectionProps.isExpanded}
           onHeaderClick={expandSettingSection}
+          onRevert={
+            revertPatch && Object.keys(revertPatch).length > 0 ? () => handleRevertSettingSection(sectionName, revertPatch) : undefined
+          }
+          revertBlockedMessage={revertBlockedMessage}
           beforeContent={renderSection({
             ...compareBeforeBaseProps,
             updateSettings: noopUpdateSettings,
@@ -428,7 +584,7 @@ export function GeneralSettings({
   dispatch,
   updateSettings,
 }: SettingSectionProps): JSX.Element | null {
-  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, state.workflow.nodesMetadata));
+  const isTrigger = useSelector((state: RootState) => isTriggerNode(nodeId, selectEffectiveNodesMetadata(state)));
   const maximumWaitingRunsMetadata = useHostOptions().maxWaitingRuns;
   const operationInfo = useOperationInfo(nodeId) ?? ({} as any);
   const nodeInputs = useRawInputParameters(nodeId) ?? ({} as any);

@@ -16,7 +16,9 @@ A Logic App Data Mapper extension for Visual Studio Code with BizTalk-compatible
 - **Auto-Link by Name** — Automatically link matching source/target nodes
 - **Multi-Page Maps** — Organize complex mappings across multiple pages
 - **Map Testing** — Test maps with sample XML input
-- **Map Validation** — Validate map completeness and correctness
+- **Map Validation** — An error icon marks each page tab with live functoid errors. While there are any, **Show Errors**
+  appears at the right end of the command bar. It opens a page-by-page summary with suggested fixes; select an error to
+  jump to its functoid. Compiler diagnostics remain in **Validate and Compile** results.
 
 ### Data Mapper Assistant layout
 
@@ -117,6 +119,9 @@ with disabled controls and the reason shown. Leaf elements and attributes can
 still be edited normally, including intentionally empty values.
 
 ### Replace a source or target schema
+
+The schema dropdown fills its pane. Its open list can expand into the canvas,
+and file paths wrap when they are wider than the editor.
 
 Right-click anywhere in the source or target schema pane and choose **Replace
 Source Schema…** or **Replace Target Schema…**, then select an XSD. The pane's

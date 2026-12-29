@@ -1,7 +1,11 @@
 import {
+  DialogSurface,
+  type DialogSurfaceProps,
   FluentProvider,
   type FluentProviderProps,
   makeStyles,
+  mergeClasses,
+  shorthands,
   teamsHighContrastTheme,
   tokens,
   webDarkTheme,
@@ -13,6 +17,20 @@ import React from 'react';
 export const useTypographyStyles = makeStyles({
   base: { fontSize: tokens.fontSizeBase200 },
 });
+
+const useDialogStyles = makeStyles({
+  surface: {
+    ...shorthands.borderColor(tokens.colorNeutralStrokeAccessible),
+    '@media (forced-colors: active)': {
+      ...shorthands.borderColor('CanvasText'),
+    },
+  },
+});
+
+export function MapperDialogSurface({ className, ...props }: DialogSurfaceProps) {
+  const styles = useDialogStyles();
+  return React.createElement(DialogSurface, { ...props, className: mergeClasses(styles.surface, className) });
+}
 
 export function getVsCodeFluentTheme(): Theme {
   if (document.body.classList.contains('vscode-high-contrast')) {

@@ -58,6 +58,7 @@ jobs:
           node scripts/check-designer-ui-policy.js "$POLICY_BASE"
           node --test scripts/check-designer-ui-policy.test.js
           node --test scripts/playwright-workflow.test.mjs
+          node --test scripts/pr-ai-validation.test.mjs
           pnpm exec eslint libs/designer-ui-v2/src
       - run: pnpm turbo run build --cache-dir=.turbo
       - run: pnpm turbo run test:lib --cache-dir=.turbo

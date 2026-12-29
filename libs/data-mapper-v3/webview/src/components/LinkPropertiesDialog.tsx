@@ -4,7 +4,6 @@ import {
   DialogActions,
   DialogBody,
   DialogContent,
-  DialogSurface,
   DialogTitle,
   Field,
   Input,
@@ -16,7 +15,7 @@ import {
 import React, { useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SourceLinkOption, TargetLinkOption } from '../../../src/model/mapModel';
-import { VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
+import { MapperDialogSurface, VsCodeFluentProvider as FluentProvider, useTypographyStyles } from '../fluentTheme';
 
 export interface LinkPropertiesResult {
   label?: string;
@@ -78,7 +77,7 @@ function LinkPropertiesDialogView({
           }
         }}
       >
-        <DialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
+        <MapperDialogSurface className={`${styles.surface} ${typographyStyles.base}`}>
           <DialogBody className={styles.body}>
             <DialogTitle>{bulk ? `Link Properties (${model.selectionCount})` : 'Link Properties'}</DialogTitle>
             <DialogContent className={styles.content}>
@@ -153,7 +152,7 @@ function LinkPropertiesDialogView({
               </Button>
             </DialogActions>
           </DialogBody>
-        </DialogSurface>
+        </MapperDialogSurface>
       </Dialog>
     </FluentProvider>
   );

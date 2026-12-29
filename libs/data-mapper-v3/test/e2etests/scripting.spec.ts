@@ -42,6 +42,35 @@ const inlineScripts = [
 ] as const;
 
 test.describe('scripting configuration', () => {
+  for (const { theme, background, foreground, description } of [
+    { theme: 'dark', background: '#1e1e1e', foreground: 'rgb(204, 204, 204)', description: '#9d9d9d' },
+    { theme: 'light', background: '#ffffff', foreground: 'rgb(51, 51, 51)', description: '#717171' },
+  ]) {
+    test(`unselected scripting tabs use readable text in the ${theme} theme`, async ({ mapper }) => {
+      await mapper.open({ map: scriptingMap() });
+      const { ui } = mapper;
+      await ui.page.evaluate(
+        ({ theme, background, foreground, description }) => {
+          document.body.classList.add(`vscode-${theme}`);
+          document.documentElement.style.setProperty('--vscode-editor-background', background);
+          document.documentElement.style.setProperty('--vscode-foreground', foreground);
+          document.documentElement.style.setProperty('--vscode-descriptionForeground', description);
+        },
+        { theme, background, foreground, description }
+      );
+      await ui.functoidNode().dblclick();
+      const dialog = ui.page.getByRole('dialog');
+      const labelTab = dialog.getByRole('tab', { name: 'Label and Comments', exact: true });
+      await expect(labelTab).toHaveAttribute('aria-selected', 'false');
+      await expect(labelTab.locator('.fui-Tab__content')).toHaveCSS('color', foreground);
+      await labelTab.click();
+      await expect(dialog.getByRole('textbox', { name: 'Comments', exact: true })).toBeVisible();
+      const scriptTab = dialog.getByRole('tab', { name: 'Script', exact: true });
+      await expect(scriptTab).toHaveAttribute('aria-selected', 'false');
+      await expect(scriptTab.locator('.fui-Tab__content')).toHaveCSS('color', foreground);
+    });
+  }
+
   for (const script of inlineScripts) {
     test(`${script.label} saves script content and preserves inputs after reopening`, async ({ mapper }) => {
       const map = scriptingMap();

@@ -12,6 +12,7 @@
     "@azure/core-client": "^1.7.3",
     "@azure/core-rest-pipeline": "^1.11.0",
     "@azure/identity": "^4.5.0",
+    "@azure/ms-rest-azure-env": "^2.0.0",
     "@azure/storage-file-share": "^12.16.0",
     "@microsoft/logic-apps-shared": "workspace:*",
     "@microsoft/vscode-azext-azureappservice": "^3.6.6",

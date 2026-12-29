@@ -1,4 +1,4 @@
-import { useNodeIds } from '../../../core/state/workflow/workflowSelectors';
+import { useEffectiveNodeIds } from '../../../core/state/workflow/workflowSelectors';
 import type { InputOnChangeData, SearchBoxChangeEvent } from '@fluentui/react-components';
 import { Text, DialogBody, DialogContent, DialogSurface, DialogTitle, SearchBox } from '@fluentui/react-components';
 import type { CommonPanelProps } from '@microsoft/designer-ui';
@@ -24,7 +24,7 @@ export type NodeSearchDialogProps = {
 } & CommonPanelProps;
 
 export const NodeSearchDialog = (props: NodeSearchDialogProps) => {
-  const allNodeNames = useNodeIds();
+  const allNodeNames = useEffectiveNodeIds();
   const styles = useNodeSearchPanelStyles();
   const [searchTerm, setSearchTerm] = useState<string | null>(null);
   const intl = useIntl();
