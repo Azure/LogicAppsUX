@@ -98,6 +98,7 @@ describe('StaticResultProperty string enum dropdown', () => {
     const { combobox, user } = await openDropdown('Status');
 
     await user.clear(combobox);
+    expect(combobox).toHaveValue('');
     await user.type(combobox, 'auth');
 
     expect(combobox).toHaveValue('auth');
@@ -135,7 +136,7 @@ describe('StaticResultProperty string enum dropdown', () => {
     expect(container.querySelectorAll('label')).toHaveLength(1);
   });
 
-  it('does not accept unmatched text', async () => {
+  it.each(['Tab', 'Escape', 'chevron'])('does not accept unmatched text when dismissed with %s', async (dismissal) => {
     const updateParentProperties = renderProperty({ type: 'string', title: 'Status', enum: ['Alpha', 'Bravo'], default: 'Alpha' }, vi.fn());
     await waitFor(() => expect(updateParentProperties).toHaveBeenCalledWith('Alpha'));
     updateParentProperties.mockClear();
@@ -144,12 +145,20 @@ describe('StaticResultProperty string enum dropdown', () => {
     await user.clear(combobox);
     await user.type(combobox, 'not-an-option');
 
+    expect(combobox).toHaveValue('not-an-option');
     expect(await screen.findByText('No results found')).toBeInTheDocument();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     expect(updateParentProperties).not.toHaveBeenCalled();
 
-    await user.tab();
+    if (dismissal === 'Tab') {
+      await user.tab();
+    } else if (dismissal === 'Escape') {
+      await user.keyboard('{Escape}');
+    } else {
+      await user.click(screen.getByRole('button', { name: 'Open Status' }));
+    }
 
+    expect(combobox).toHaveAttribute('aria-expanded', 'false');
     expect(combobox).toHaveValue('Alpha');
     expect(updateParentProperties).not.toHaveBeenCalled();
   });

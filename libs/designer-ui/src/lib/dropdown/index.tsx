@@ -3,7 +3,9 @@ import type { ValueSegment } from '../editor';
 import { ValueSegmentType } from '../editor';
 import type { ChangeHandler } from '../editor/base';
 import { createLiteralValueSegment } from '../editor/base/utils/helper';
+import type { ComboboxOpenChangeData, ComboboxOpenEvents } from '@fluentui/react-components';
 import { Combobox, mergeClasses, Option } from '@fluentui/react-components';
+import type { FormEvent } from 'react';
 import { useMemo, useState } from 'react';
 import { useDropdownStyles } from './styles';
 import { useIntl } from 'react-intl';
@@ -71,8 +73,8 @@ export const DropdownEditor = ({
   const [selectedKeys, setSelectedKeys] = useState<string[]>(
     multiSelect ? getSelectedKeys(options, initialValue, serialization, isCaseSensitive) : []
   );
-  const [searchValue, setSearchValue] = useState<string>('');
-  const [isEditing, setIsEditing] = useState(false);
+  const [searchValue, setSearchValue] = useState<string>();
+  const [isOpen, setIsOpen] = useState(false);
 
   const filteredOptions = useMemo(() => {
     if (!searchValue) {
@@ -153,8 +155,7 @@ export const DropdownEditor = ({
     : options.find((opt) => opt.key === selectedKey)?.displayName || '';
 
   const resetSearch = (): void => {
-    setSearchValue('');
-    setIsEditing(false);
+    setSearchValue(undefined);
   };
 
   const comboboxStyle = {
@@ -176,7 +177,8 @@ export const DropdownEditor = ({
         id: 'WP8egw',
         description: 'Placeholder text for dropdown editor',
       }),
-    value: isEditing ? searchValue : selectedValue,
+    value: searchValue ?? selectedValue,
+    open: isOpen,
     selectedOptions: multiSelect ? selectedKeys : selectedKey ? [selectedKey] : [],
     multiselect: multiSelect,
     onOptionSelect: (_event: any, data: any) => {
@@ -184,14 +186,17 @@ export const DropdownEditor = ({
         multiSelect ? handleMultiSelect(data.optionValue) : handleOptionSelect(data.optionValue);
       }
     },
-    onInput: (event: any) => {
-      const value = (event.target as HTMLInputElement).value;
-      setIsEditing(true);
-      setSearchValue(value);
+    onInput: (event: FormEvent<HTMLInputElement>) => {
+      setSearchValue(event.currentTarget.value);
     },
     onBlur: resetSearch,
-    onOpenChange: (_event: any, data: { open: boolean }) => {
-      if (!data.open) {
+    onOpenChange: (event: ComboboxOpenEvents, { open }: ComboboxOpenChangeData) => {
+      // Fluent toggles on input clicks; while editing, a click can just move the caret.
+      if (!open && searchValue !== undefined && event.type === 'click' && event.currentTarget instanceof HTMLInputElement) {
+        return;
+      }
+      setIsOpen(open);
+      if (!open) {
         resetSearch();
       }
     },
