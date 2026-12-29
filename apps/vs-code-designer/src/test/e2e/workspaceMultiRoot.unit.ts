@@ -49,6 +49,7 @@ import {
   folderCreateNewProject,
   readQuickInputState,
   selectFolderDebugConfiguration,
+  stopFolderDebugSession,
   command as multiRootCommand,
   type FolderMenuCheckpoint,
   type DebugEvent,
@@ -1003,6 +1004,112 @@ test('real debug quick-access DOM binds separate exact configuration label and p
     f.dispose();
   }
 });
+
+test('Linux stop failure artifact replay uses the exact toolbar action and requires the recorder termination', async () => {
+  const f = workbenchDomFixture(`
+    <div class="quick-input-widget" data-box="0,0,320,120">
+      <input data-box="0,0,320,20" value="Debug: Stop" />
+      <div class="quick-input-list">
+        <div class="monaco-list-row" data-box="0,20,320,25"><span class="label-name">Debug: Stop</span></div>
+      </div>
+    </div>
+    <div class="debug-toolbar" data-box="400,0,240,40">
+      <div class="action-item" data-box="560,0,40,40">
+        <a id="toolbar-stop" class="action-label codicon codicon-debug-stop" role="button"
+          aria-label="Stop (Shift+F5)" data-box="560,0,40,40"></a>
+      </div>
+    </div>
+  `);
+  const started: DebugEvent = {
+    kind: 'started',
+    id: 'linux-session',
+    name: 'Run/Debug logic app root-one',
+    folder: '/unit/root-one',
+    type: 'coreclr',
+    boot: 'current-boot',
+  };
+  const events = [started];
+  f.document.querySelector('#toolbar-stop').addEventListener('click', () => {
+    events.push({ ...started, kind: 'terminated' });
+    f.document.querySelector('.debug-toolbar').remove();
+  });
+  try {
+    await stopFolderDebugSession(f.cdp, () => events, started, Date.now() + 2000);
+    assert.deepEqual(
+      f.sent.filter((entry) => entry.method === 'Input.dispatchMouseEvent').map((entry) => entry.params.type),
+      ['mouseMoved', 'mousePressed', 'mouseReleased']
+    );
+    assert.equal(f.document.querySelector('.quick-input-widget input').value, 'Debug: Stop');
+    assertSequentialDebug(events, ['/unit/root-one']);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('multi-root stop rejects toolbar disappearance without the exact recorder termination', async () => {
+  const f = workbenchDomFixture(`
+    <div class="debug-toolbar" data-box="400,0,240,40">
+      <div class="action-item" data-box="560,0,40,40">
+        <a id="toolbar-stop" class="action-label codicon codicon-debug-stop" role="button"
+          aria-label="Stop (Shift+F5)" data-box="560,0,40,40"></a>
+      </div>
+    </div>
+  `);
+  const started: DebugEvent = {
+    kind: 'started',
+    id: 'linux-session',
+    name: 'Run/Debug logic app root-one',
+    folder: '/unit/root-one',
+    type: 'coreclr',
+    boot: 'current-boot',
+  };
+  f.document.querySelector('#toolbar-stop').addEventListener('click', () => {
+    f.document.querySelector('.debug-toolbar').remove();
+  });
+  try {
+    await assert.rejects(
+      stopFolderDebugSession(f.cdp, () => [started], started, Date.now() + 80),
+      /deadline exhausted/
+    );
+    assert.equal(f.sent.filter((entry) => entry.method === 'Input.dispatchMouseEvent').length, 3);
+  } finally {
+    f.dispose();
+  }
+});
+
+for (const state of ['missing', 'disabled', 'occluded']) {
+  test(`multi-root stop refuses a ${state} debug toolbar action without weakening recorder proof`, async () => {
+    const disabled = state === 'disabled' ? ' aria-disabled="true"' : '';
+    const hidden = state === 'missing' ? ' style="display:none"' : '';
+    const overlay = state === 'occluded' ? '<div data-box="560,0,40,40">Overlay</div>' : '';
+    const f = workbenchDomFixture(`
+      <div class="debug-toolbar" data-box="400,0,240,40">
+        <div class="action-item" data-box="560,0,40,40"${disabled}${hidden}>
+          <a class="action-label codicon codicon-debug-stop" role="button"
+            aria-label="Stop (Shift+F5)" data-box="560,0,40,40"></a>
+        </div>
+      </div>
+      ${overlay}
+    `);
+    const started: DebugEvent = {
+      kind: 'started',
+      id: 'unit-session',
+      name: 'Run/Debug logic app root-one',
+      folder: '/unit/root-one',
+      type: 'coreclr',
+      boot: 'current-boot',
+    };
+    try {
+      await assert.rejects(
+        stopFolderDebugSession(f.cdp, () => [started], started, Date.now() + 80),
+        /deadline exhausted/
+      );
+      assert.equal(f.sent.filter((entry) => entry.method === 'Input.dispatchMouseEvent').length, 0);
+    } finally {
+      f.dispose();
+    }
+  });
+}
 
 for (const kind of ['wrong-name', 'wrong-root', 'duplicate', 'hidden', 'disabled', 'occluded']) {
   test(`debug quick-access refuses ${kind} configuration instead of selecting by name alone`, async () => {

@@ -118,6 +118,78 @@ export async function selectFolderDebugConfiguration(
   await clickPoint(cdp, state.point);
 }
 
+export async function stopFolderDebugSession(
+  cdp: CdpEvaluator,
+  readEvents: () => DebugEvent[],
+  started: DebugEvent,
+  deadline: number
+): Promise<void> {
+  const control = await poll(
+    readDebugStopControlState,
+    (state) => state.toolbarCount === 1 && state.matches === 1 && state.point !== null,
+    deadline,
+    {
+      operation: 'multi-root-debug-stop-control',
+    }
+  );
+  assert.ok(control.point, 'The unique visible debug toolbar Stop action is required');
+  await clickPoint(cdp, control.point);
+  const stopped = await poll(
+    async () => {
+      const state = await readDebugStopControlState();
+      const terminations = readEvents().filter((event) => event.kind === 'terminated' && event.id === started.id);
+      return { ...state, terminations };
+    },
+    (state) => state.toolbarCount === 0 && state.terminations.length === 1,
+    deadline,
+    { operation: 'multi-root-debug-stop-postcondition' }
+  );
+  const terminated = stopped.terminations[0];
+  assert.equal(terminated.boot, started.boot, 'Termination came from a different extension host');
+  assert.equal(terminated.folder, started.folder, 'Termination changed the exact debug workspace folder');
+  assert.equal(terminated.name, started.name, 'Termination changed the exact debug configuration');
+  assert.equal(terminated.type, started.type, 'Termination changed the exact debug type');
+
+  function readDebugStopControlState() {
+    return cdp.evaluate<{
+      toolbarCount: number;
+      matches: number;
+      point: Point | null;
+      candidates: Array<{ label: string; enabled: boolean; hitTestable: boolean }>;
+    }>(
+      undefined,
+      `(() => { ${visibleScript}
+        const toolbars=Array.from(document.querySelectorAll('.debug-toolbar')).filter(visible);
+        const candidates=toolbars.flatMap(toolbar =>
+          Array.from(toolbar.querySelectorAll('.action-label.codicon-debug-stop')).map(icon => {
+            const owner=icon.closest('.action-item') || icon;
+            const labels=[
+              text(icon),
+              icon.getAttribute('aria-label') || '',
+              icon.getAttribute('title') || '',
+              owner.getAttribute('aria-label') || '',
+              owner.getAttribute('title') || '',
+            ].filter(Boolean);
+            return {
+              element:owner,
+              label:labels[0] || '',
+              exact:labels.some(value => normalized(value)==='stop' || normalized(value).startsWith('stop (')),
+              enabled:!owner.closest('[aria-disabled="true"], .disabled') && !icon.closest('[aria-disabled="true"], .disabled'),
+              point:point(owner) || point(icon),
+            };
+          }));
+        const matches=candidates.filter(entry => entry.exact && entry.enabled && entry.point);
+        return {
+          toolbarCount:toolbars.length,
+          matches:matches.length,
+          point:matches.length===1 ? matches[0].point : null,
+          candidates:candidates.map(entry => ({label:entry.label,enabled:entry.enabled,hitTestable:!!entry.point})),
+        };
+      })()`
+    );
+  }
+}
+
 export interface WorkbenchState {
   timeOrigin: number;
   title: string;

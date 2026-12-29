@@ -21,6 +21,7 @@ import {
   readWorkbench,
   readQuickInputState,
   selectFolderDebugConfiguration,
+  stopFolderDebugSession,
   multiRootMapperText,
   waitForActivatedMultiRootRuntime,
   waitForProjectWizardClosed,
@@ -256,17 +257,7 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
         phase
       );
       screenshots.push(await capture(`workspace-multi-root-debug-root-${String(rootIndex + 1).padStart(2, '0')}`));
-      await command(workbench, 'Debug: Stop', phase);
-      await poll(
-        async () => debugEvents(options.eventsFile).some((event) => event.kind === 'terminated' && event.id === started[0].id),
-        Boolean,
-        phase
-      );
-      await poll(
-        () => readWorkbench(workbench),
-        (state) => !state.debugToolbar,
-        phase
-      );
+      await stopFolderDebugSession(workbench, () => debugEvents(options.eventsFile), started[0], phase);
     }
 
     const events = debugEvents(options.eventsFile);
