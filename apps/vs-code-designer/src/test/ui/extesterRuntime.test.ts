@@ -112,6 +112,20 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     assert.ok(!source.includes('.code.getCodeFolder'), 'No private ExTester CodeUtil access');
   });
 
+  it('runs modern and legacy codeful creation in separate retained-lifecycle sessions', () => {
+    const runner = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/run-e2e.ts'), 'utf8');
+    const behavior = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/createWorkspace.behavior.test.ts'), 'utf8');
+    const modernPrep = runner.indexOf('phase10a-modern-create');
+    const modernRun = runner.indexOf('Phase 4.10A-modern: create codeful workspace');
+    const legacyPrep = runner.indexOf('phase10a-legacy-create');
+    const legacyRun = runner.indexOf('Phase 4.10A-legacy: create codeful workspace');
+    assert.ok(modernPrep >= 0 && modernPrep < modernRun);
+    assert.ok(modernRun < legacyPrep && legacyPrep < legacyRun);
+    assert.ok(behavior.includes("process.env.LA_E2E_CODEFUL_CREATE_VARIANT === 'modern' && fs.existsSync(WORKSPACE_MANIFEST_PATH)"));
+    assert.ok(behavior.includes("process.env.LA_E2E_CODEFUL_CREATE_VARIANT !== 'modern'"));
+    assert.ok(behavior.includes("process.env.LA_E2E_CODEFUL_CREATE_VARIANT !== 'legacy'"));
+  });
+
   it('passes the owned cache to the phase worker using only public ExTester methods', async () => {
     const inputPath = path.join(root, 'input.json');
     const input = {

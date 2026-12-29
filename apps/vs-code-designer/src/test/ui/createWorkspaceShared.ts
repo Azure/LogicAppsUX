@@ -272,6 +272,22 @@ type RecorderEvent = {
   exitCode?: number | null;
 };
 
+export function classifyCreateWorkspaceCommandEvent(
+  event: RecorderEvent,
+  requestId: string
+): 'unrelated' | 'pending' | 'invoked' | 'failed' {
+  if (event.taskName !== 'azureLogicAppsStandard.createWorkspace' || event.requestId !== requestId) {
+    return 'unrelated';
+  }
+  if (event.phase === 'commandInvokeFailed') {
+    return 'failed';
+  }
+  if (event.phase === 'commandInvoked' && event.exitCode === 0) {
+    return 'invoked';
+  }
+  return 'pending';
+}
+
 async function invokeCreateWorkspaceCommandByTrigger(): Promise<boolean> {
   const triggerDir = process.env.LA_E2E_TRIGGER_DIR;
   const eventsFile = process.env.LA_E2E_TASK_EVENTS_JSONL || process.env.CODEFUL_TASK_EVENTS_JSONL;
@@ -286,7 +302,7 @@ async function invokeCreateWorkspaceCommandByTrigger(): Promise<boolean> {
     JSON.stringify({ commandId: 'azureLogicAppsStandard.createWorkspace', requestId }),
     'utf8'
   );
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + 125_000;
   let lastEvent = '';
 
   while (Date.now() < deadline) {
@@ -300,19 +316,19 @@ async function invokeCreateWorkspaceCommandByTrigger(): Promise<boolean> {
           } catch {
             continue;
           }
-          if (event.taskName !== 'azureLogicAppsStandard.createWorkspace' || event.requestId !== requestId) {
+          const status = classifyCreateWorkspaceCommandEvent(event, requestId);
+          if (status === 'unrelated') {
             continue;
           }
           lastEvent = line;
           if (event.phase === 'commandInvoke') {
             console.log(`[selectCreateWorkspaceCommand] Test helper started azureLogicAppsStandard.createWorkspace (${requestId})`);
-            return true;
           }
-          if (event.phase === 'commandInvoked' && event.exitCode === 0) {
+          if (status === 'invoked') {
             console.log('[selectCreateWorkspaceCommand] Invoked azureLogicAppsStandard.createWorkspace through test helper trigger');
             return true;
           }
-          if (event.phase === 'commandInvokeFailed') {
+          if (status === 'failed') {
             throw new Error(`Test helper failed to invoke create workspace command. Event: ${line}`);
           }
         }

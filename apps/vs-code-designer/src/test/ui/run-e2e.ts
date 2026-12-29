@@ -943,21 +943,25 @@ async function main(): Promise<void> {
   const earlyMode = (process.env.E2E_MODE || 'full').toLowerCase();
   if (earlyMode === 'bundleintegrityonly' || earlyMode === 'extesterruntimeonly') {
     const outTestDir = path.join(projectDir, 'out', 'test');
-    const file = path
-      .join(outTestDir, earlyMode === 'extesterruntimeonly' ? 'extesterRuntime.test.js' : 'bundleCdnHealth.test.js')
-      .replace(/\\/g, '/');
-    if (!fs.existsSync(file)) {
-      console.error(`\n✖ Compiled test not found: ${file}\n  Run: npx tsup --config tsup.e2e.test.config.ts`);
-      process.exit(2);
-    }
-    try {
-      delete require.cache[require.resolve(file)];
-    } catch {
-      /* ignore */
+    const files = (
+      earlyMode === 'extesterruntimeonly' ? ['extesterRuntime.test.js', 'createWorkspaceShared.test.js'] : ['bundleCdnHealth.test.js']
+    ).map((file) => path.join(outTestDir, file).replace(/\\/g, '/'));
+    for (const file of files) {
+      if (!fs.existsSync(file)) {
+        console.error(`\n✖ Compiled test not found: ${file}\n  Run: npx tsup --config tsup.e2e.test.config.ts`);
+        process.exit(2);
+      }
+      try {
+        delete require.cache[require.resolve(file)];
+      } catch {
+        /* ignore */
+      }
     }
     const Mocha = require('mocha');
     const mocha = new Mocha({ color: true, timeout: 60_000, reporter: 'spec' });
-    mocha.addFile(file);
+    for (const file of files) {
+      mocha.addFile(file);
+    }
     const exit = await new Promise<number>((resolve) => {
       mocha.run((failures: number) => resolve(failures > 0 ? 1 : 0));
     });
@@ -2500,9 +2504,22 @@ namespace ${namespaceName}
   const runCodefulDebugPhases = async (labelPrefix: string): Promise<number> => {
     writeTestSettings({ validateDependencies: true, autoStartDesignTime: true });
     process.env.LA_E2E_CODEFUL_CREATE_ONLY = '1';
-    await prepareFreshSession(`${labelPrefix}-phase10a-create`);
-    const createExit = await runPhase('Phase 4.10A: create codeful workspaces', [testFile('createWorkspace.behavior.test.js')]);
-    delete process.env.LA_E2E_CODEFUL_CREATE_ONLY;
+    let modernCreateExit = 1;
+    let legacyCreateExit = 1;
+    try {
+      process.env.LA_E2E_CODEFUL_CREATE_VARIANT = 'modern';
+      await prepareFreshSession(`${labelPrefix}-phase10a-modern-create`);
+      modernCreateExit = await runPhase('Phase 4.10A-modern: create codeful workspace', [testFile('createWorkspace.behavior.test.js')]);
+      if (modernCreateExit === 0) {
+        process.env.LA_E2E_CODEFUL_CREATE_VARIANT = 'legacy';
+        await prepareFreshSession(`${labelPrefix}-phase10a-legacy-create`);
+        legacyCreateExit = await runPhase('Phase 4.10A-legacy: create codeful workspace', [testFile('createWorkspace.behavior.test.js')]);
+      }
+    } finally {
+      delete process.env.LA_E2E_CODEFUL_CREATE_VARIANT;
+      delete process.env.LA_E2E_CODEFUL_CREATE_ONLY;
+    }
+    const createExit = Math.max(modernCreateExit, legacyCreateExit);
     if (createExit !== 0) {
       console.log(`\n⚠ Phase 4.10A exited with code ${createExit}; skipping Phase 4.10B`);
       return createExit;
