@@ -144,6 +144,8 @@ export default {
         },
         messages: {
           title: 'Instructions for agent',
+          description:
+            'Add instructions so the agent understands its role and tasks. Include helpful information about workflow structure, restrictions, tools, and interactions in specific scenarios.',
           'x-ms-visibility': 'important',
           'x-ms-editor': 'agentinstruction',
           type: 'array',
