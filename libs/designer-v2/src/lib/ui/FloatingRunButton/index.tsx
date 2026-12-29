@@ -433,6 +433,8 @@ export const FloatingRunButton = ({
               onClick: () => setPopoverOpen(true),
               ref: payloadButtonRef,
               disabledFocusable: isDisabled || runIsLoading || !canBeRunWithPayload || !triggerId || isDraftDisabledForStateless,
+              title: strings.RUN_PAYLOAD_TOOLTIP,
+              'aria-label': strings.RUN_PAYLOAD_TOOLTIP,
             }}
           >
             {isDraftMode ? strings.RUN_DRAFT_TEXT : strings.RUN_TEXT}
