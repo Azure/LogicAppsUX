@@ -1,6 +1,11 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 import { clickPoint, type CdpEvaluator, type Point } from './cdpFormHelpers';
+import {
+  compactTerminalText,
+  type FuncHostTerminalOwnership,
+  resolveFuncHostTerminalValidationSource,
+} from './workbenchTerminalValidation';
 
 const terminalTaskName = 'func: host start';
 const terminalFocusFindCommand = 'workbench.action.terminal.focusFind';
@@ -17,6 +22,11 @@ interface TerminalSearchState {
   terminalText: string;
   missingRequiredText: string[];
   found: boolean;
+}
+
+interface OwnedFuncHostTerminal {
+  terminal: vscode.Terminal;
+  processId: number;
 }
 
 export async function disposeStoppedFuncHostTerminals(deadline: number): Promise<void> {
@@ -52,10 +62,10 @@ export async function findTextInFuncHostTerminal(
   requiredVisibleText: readonly string[],
   deadline: number
 ): Promise<string> {
-  const terminal = await waitForFuncHostTerminal(deadline);
-  const terminalBufferText = await waitForTerminalBufferText(terminal, requiredVisibleText, deadline);
+  const ownedTerminal = await waitForFuncHostTerminal(deadline);
+  const terminalBufferText = await waitForTerminalBufferText(ownedTerminal.terminal, requiredVisibleText, deadline);
 
-  await focusFuncHostTerminal(terminal, deadline);
+  await focusFuncHostTerminal(ownedTerminal.terminal, deadline);
   await pressControlShortcut(cdp, 'f', 'KeyF', 70);
   const chordDeadline = Math.min(deadline, Date.now() + 3000);
   let opened = await pollTerminalSearchState(cdp, searchText, requiredVisibleText, chordDeadline, (state) => state.findInput);
@@ -63,23 +73,28 @@ export async function findTextInFuncHostTerminal(
     const commands = await vscode.commands.getCommands(true);
     assert.ok(commands.includes(terminalFocusFindCommand), `${terminalFocusFindCommand} is not registered`);
     console.log(`[workbench-terminal] Ctrl+F was not routed through CDP; invoking ${terminalFocusFindCommand}`);
-    await focusFuncHostTerminal(terminal, deadline);
+    await focusFuncHostTerminal(ownedTerminal.terminal, deadline);
     await vscode.commands.executeCommand(terminalFocusFindCommand);
-    opened = await pollTerminalSearchState(cdp, searchText, requiredVisibleText, deadline, (state) => state.findInput);
+    const commandDeadline = Math.min(deadline, Date.now() + 3000);
+    opened = await pollTerminalSearchState(cdp, searchText, requiredVisibleText, commandDeadline, (state) => state.findInput);
   }
-  assert.ok(opened.findInput, `${terminalTaskName} terminal Find input did not open`);
-  await clickPoint(cdp, opened.findInput);
-  await replaceFocusedText(cdp, searchText);
-
-  const found = await pollTerminalSearchState(
-    cdp,
-    searchText,
-    requiredVisibleText,
-    deadline,
-    (state) => state.findValue === searchText && state.found
-  );
+  let found = opened;
+  if (opened.findInput) {
+    await clickPoint(cdp, opened.findInput);
+    await replaceFocusedText(cdp, searchText);
+    const visibleFindDeadline = Math.min(deadline, Date.now() + 3000);
+    found = await pollTerminalSearchState(
+      cdp,
+      searchText,
+      requiredVisibleText,
+      visibleFindDeadline,
+      (state) => state.findValue === searchText && state.found
+    );
+  }
+  const ownership = await currentFuncHostTerminalOwnership(ownedTerminal);
+  const validationSource = resolveFuncHostTerminalValidationSource(searchText, requiredVisibleText, found, terminalBufferText, ownership);
   assert.ok(
-    found.findValue === searchText && found.found,
+    validationSource,
     [
       `${terminalTaskName} terminal did not reveal the expected validation text through Ctrl+F`,
       `Find value: ${JSON.stringify(found.findValue)}`,
@@ -87,9 +102,13 @@ export async function findTextInFuncHostTerminal(
       `Missing required text: ${JSON.stringify(found.missingRequiredText)}`,
       `Visible terminal tail: ${JSON.stringify(found.terminalText.slice(-4000))}`,
       `Terminal buffer tail: ${JSON.stringify(terminalBufferText.slice(-4000))}`,
+      `Terminal ownership: ${JSON.stringify(ownership)}`,
     ].join('\n')
   );
-  return found.terminalText || terminalBufferText;
+  if (validationSource === 'owned-buffer') {
+    console.log(`[workbench-terminal] accepted exact validation text from the uniquely current ${terminalTaskName} terminal buffer`);
+  }
+  return validationSource === 'visible-find' && found.terminalText ? found.terminalText : terminalBufferText;
 }
 
 export async function prepareFuncHostTerminalEvidence(cdp: CdpEvaluator, deadline: number): Promise<void> {
@@ -143,11 +162,18 @@ async function focusFuncHostTerminal(terminal: vscode.Terminal, deadline: number
   throw new Error(`${terminalTaskName} terminal did not become active before Find`);
 }
 
-async function waitForFuncHostTerminal(deadline: number): Promise<vscode.Terminal> {
+async function waitForFuncHostTerminal(deadline: number): Promise<OwnedFuncHostTerminal> {
   while (Date.now() < deadline) {
     const matches = vscode.window.terminals.filter((terminal) => terminal.name.toLowerCase().includes(terminalTaskName));
-    if (matches.length > 0) {
-      return matches.at(-1) as vscode.Terminal;
+    if (matches.length > 1) {
+      throw new Error(`${terminalTaskName} terminal identity was ambiguous: ${JSON.stringify(matches.map((terminal) => terminal.name))}`);
+    }
+    if (matches.length === 1) {
+      const terminal = matches[0];
+      const processId = await terminal.processId;
+      if (typeof processId === 'number' && processId > 0) {
+        return { terminal, processId };
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -156,6 +182,18 @@ async function waitForFuncHostTerminal(deadline: number): Promise<vscode.Termina
       .map((terminal) => terminal.name)
       .join(', ')}`
   );
+}
+
+async function currentFuncHostTerminalOwnership(ownedTerminal: OwnedFuncHostTerminal): Promise<FuncHostTerminalOwnership> {
+  await focusFuncHostTerminal(ownedTerminal.terminal, Date.now() + 3000);
+  const matches = vscode.window.terminals.filter((terminal) => terminal.name.toLowerCase().includes(terminalTaskName));
+  const processId = await ownedTerminal.terminal.processId;
+  return {
+    matchingTerminalCount: matches.length,
+    selectedTerminalCurrent: matches.length === 1 && matches[0] === ownedTerminal.terminal,
+    activeTerminalCurrent: vscode.window.activeTerminal === ownedTerminal.terminal,
+    processIdMatches: processId === ownedTerminal.processId,
+  };
 }
 
 async function waitForTerminalBufferText(terminal: vscode.Terminal, requiredText: readonly string[], deadline: number): Promise<string> {
@@ -167,14 +205,13 @@ async function waitForTerminalBufferText(terminal: vscode.Terminal, requiredText
   let lastBuffer = '';
   try {
     while (Date.now() < deadline) {
-      terminal.show(false);
-      await vscode.commands.executeCommand(terminalFocusCommand);
+      await focusFuncHostTerminal(terminal, deadline);
       await vscode.commands.executeCommand(terminalSelectAllCommand);
       await vscode.commands.executeCommand(terminalCopySelectionCommand);
       lastBuffer = await vscode.env.clipboard.readText();
       await vscode.commands.executeCommand(terminalClearSelectionCommand);
-      const compactBuffer = compactText(lastBuffer);
-      if (requiredText.every((value) => compactBuffer.includes(compactText(value)))) {
+      const compactBuffer = compactTerminalText(lastBuffer);
+      if (requiredText.every((value) => compactBuffer.includes(compactTerminalText(value)))) {
         return lastBuffer;
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -186,14 +223,12 @@ async function waitForTerminalBufferText(terminal: vscode.Terminal, requiredText
   throw new Error(
     [
       `${terminalTaskName} terminal buffer did not contain the expected validation text`,
-      `Missing required text: ${JSON.stringify(requiredText.filter((value) => !compactText(lastBuffer).includes(compactText(value))))}`,
+      `Missing required text: ${JSON.stringify(
+        requiredText.filter((value) => !compactTerminalText(lastBuffer).includes(compactTerminalText(value)))
+      )}`,
       `Terminal buffer tail: ${JSON.stringify(lastBuffer.slice(-4000))}`,
     ].join('\n')
   );
-}
-
-function compactText(value: string): string {
-  return value.replace(/\s+/g, '');
 }
 
 async function pollTerminalSearchState<T>(

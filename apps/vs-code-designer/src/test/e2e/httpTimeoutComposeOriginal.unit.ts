@@ -21,6 +21,7 @@ import {
   requestLocalWorkflowManagement,
   type LocalWorkflowManagementRequestError,
 } from './localWorkflowManagement';
+import { resolveFuncHostTerminalValidationSource } from './workbenchTerminalValidation';
 let passed = 0;
 
 async function control(name: string, run: () => void | Promise<void>): Promise<void> {
@@ -366,17 +367,24 @@ async function main(): Promise<void> {
     assert.ok(!scenario.includes('showLogicAppsStandardOutput('));
     assert.ok(helper.includes("const terminalTaskName = 'func: host start';"));
     assert.ok(helper.includes("const terminalFocusFindCommand = 'workbench.action.terminal.focusFind';"));
-    assert.ok(helper.includes('await focusFuncHostTerminal(terminal, deadline);'));
-    assert.ok(helper.includes('vscode.window.activeTerminal === terminal'));
+    assert.ok(helper.includes('await focusFuncHostTerminal(ownedTerminal.terminal, deadline);'));
+    assert.ok(helper.includes('vscode.window.activeTerminal === ownedTerminal.terminal'));
     assert.ok(helper.includes("await pressControlShortcut(cdp, 'f', 'KeyF', 70);"));
     assert.ok(helper.includes("document.querySelectorAll('.xterm-rows, .xterm-accessibility-tree')"));
     assert.ok(helper.includes('!/no results/i.test(findWidgetText)'));
     assert.ok(helper.includes('!terminalTextAvailable || missingRequiredText.length === 0'));
-    assert.ok(helper.includes('await waitForTerminalBufferText(terminal, requiredVisibleText, deadline)'));
+    assert.ok(helper.includes('await waitForTerminalBufferText(ownedTerminal.terminal, requiredVisibleText, deadline)'));
+    assert.ok(helper.includes('await focusFuncHostTerminal(terminal, deadline);'));
     assert.ok(helper.includes("const terminalSelectAllCommand = 'workbench.action.terminal.selectAll';"));
     assert.ok(helper.includes("const terminalCopySelectionCommand = 'workbench.action.terminal.copySelection';"));
     assert.ok(helper.includes('await vscode.env.clipboard.readText()'));
     assert.ok(helper.includes('await vscode.env.clipboard.writeText(previousClipboard)'));
+    assert.ok(helper.includes('await terminal.processId'));
+    assert.ok(helper.includes('matchingTerminalCount: matches.length'));
+    assert.ok(helper.includes('selectedTerminalCurrent: matches.length === 1 && matches[0] === ownedTerminal.terminal'));
+    assert.ok(helper.includes('activeTerminalCurrent: vscode.window.activeTerminal === ownedTerminal.terminal'));
+    assert.ok(helper.includes('processIdMatches: processId === ownedTerminal.processId'));
+    assert.ok(helper.includes('resolveFuncHostTerminalValidationSource('));
     assert.ok(helper.includes("const toggleMaximizedPanelCommand = 'workbench.action.toggleMaximizedPanel';"));
     assert.ok(helper.includes("await vscode.commands.executeCommand('notifications.hideToasts');"));
     assert.ok(helper.includes('const chordDeadline = Math.min(deadline, Date.now() + 3000);'));
@@ -389,6 +397,52 @@ async function main(): Promise<void> {
     assert.ok(helper.includes('findInput.value === searchText'));
     assert.ok(helper.includes('state.findValue === searchText && state.found'));
     assert.ok(helper.includes('Refusing to dispose ${terminalTaskName} terminals while matching task executions remain active'));
+  });
+  await control('owned terminal buffer proves exact validation when visible Find and terminal surfaces are empty', () => {
+    const requiredText = ["The provided request options timeout of '1.00:00:00' for action 'HTTP' must be less '00:03:45'"];
+    assert.strictEqual(
+      resolveFuncHostTerminalValidationSource(
+        '1.00:00:00',
+        requiredText,
+        { findValue: '', found: false },
+        `[runtime] ${requiredText[0]}.\nFunctions:\n  WorkflowDispatcher`,
+        {
+          matchingTerminalCount: 1,
+          selectedTerminalCurrent: true,
+          activeTerminalCurrent: true,
+          processIdMatches: true,
+        }
+      ),
+      'owned-buffer'
+    );
+    for (const ownership of [
+      { matchingTerminalCount: 2, selectedTerminalCurrent: true, activeTerminalCurrent: true, processIdMatches: true },
+      { matchingTerminalCount: 1, selectedTerminalCurrent: false, activeTerminalCurrent: true, processIdMatches: true },
+      { matchingTerminalCount: 1, selectedTerminalCurrent: true, activeTerminalCurrent: false, processIdMatches: true },
+      { matchingTerminalCount: 1, selectedTerminalCurrent: true, activeTerminalCurrent: true, processIdMatches: false },
+    ]) {
+      assert.strictEqual(
+        resolveFuncHostTerminalValidationSource('1.00:00:00', requiredText, { findValue: '', found: false }, requiredText[0], ownership),
+        undefined,
+        `Buffer fallback must reject unproven ownership: ${JSON.stringify(ownership)}`
+      );
+    }
+    assert.strictEqual(
+      resolveFuncHostTerminalValidationSource(
+        '1.00:00:00',
+        requiredText,
+        { findValue: '', found: false },
+        'The owned terminal contains a different validation error',
+        {
+          matchingTerminalCount: 1,
+          selectedTerminalCurrent: true,
+          activeTerminalCurrent: true,
+          processIdMatches: true,
+        }
+      ),
+      undefined,
+      'Owned terminal identity must not weaken the exact validation-text requirement'
+    );
   });
   await control('failing HTTP evidence expectations use the shared local screenshot cap instead of the family deadline', () => {
     const lifecycle = fs.readFileSync(path.resolve(__dirname, '../../../src/test/e2e/httpTimeoutComposeOriginal.test.ts'), 'utf8');
