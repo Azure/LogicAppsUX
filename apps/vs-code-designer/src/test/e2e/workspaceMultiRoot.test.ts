@@ -273,7 +273,7 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
       await command(workbench, 'View: Close All Editors', mapperPhase);
       const mapName = 'MultiRootMap';
       const mapperProject = 'data-map';
-      await folderCreateNewProject(workbench, roots[0], mapperPhase, {
+      const mapperInvocation = await folderCreateNewProject(workbench, roots[0], mapperPhase, {
         workspaceFilePath: workspace.wsFilePath,
         commandLabel: 'Add mapper',
         checkpoint: async () => undefined,
@@ -282,7 +282,10 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
         workbench,
         'Add mapper',
         ['Configure your Data Map', 'Project name', 'Map name'],
-        mapperPhase
+        mapperPhase,
+        undefined,
+        undefined,
+        mapperInvocation.ownerHost
       );
       try {
         await enterFieldValue(mapperWizard, wizardContextId, 'Project name', mapperProject);

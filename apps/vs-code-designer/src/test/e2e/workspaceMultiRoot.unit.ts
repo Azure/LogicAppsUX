@@ -763,6 +763,7 @@ function folderMenuFixture(
     loseFocus?: boolean;
     noMenu?: boolean;
     delayedProductionSubmenu?: boolean;
+    collapseFirstSubmenuHover?: boolean;
     requireSecondCommandActivation?: boolean;
     openWizardBeforeMenuCloses?: boolean;
   } = {}
@@ -813,6 +814,7 @@ function folderMenuFixture(
   // Monaco List's production keyboard context-menu route uses keyup and the
   // focused element as its anchor (not the last pointer position).
   let delayedSubmenuReads = 0;
+  let submenuHoverCollapsed = false;
   let commandActivations = 0;
   const observedProductionSubmenuStates: Array<{
     candidateCount: number;
@@ -840,28 +842,42 @@ function folderMenuFixture(
         )
         .join('')
     );
-    const command = (Array.from(list.querySelectorAll('.action-menu-item')) as any[]).find(
-      (element) => element.getAttribute('aria-label') === 'Open wizard'
-    );
-    assert.ok(command);
-    command.closest('.action-item').addEventListener('click', () => {
-      commandActivations++;
-      if (options.openWizardBeforeMenuCloses && commandActivations === 1) {
+    const commands = Array.from(list.querySelectorAll('.action-menu-item')) as any[];
+    for (const [index, command] of commands.entries()) {
+      command.closest('.action-item').addEventListener('click', () => {
+        commandActivations++;
+        if (options.openWizardBeforeMenuCloses && commandActivations === 1) {
+          document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div role="tab" aria-selected="true">Add new project</div><iframe src="vscode-webview://project/index.html"></iframe>'
+          );
+          command.focus();
+          return;
+        }
+        if (options.requireSecondCommandActivation && commandActivations === 1) {
+          command.focus();
+          return;
+        }
+        const label = command.getAttribute('aria-label');
+        const tab = label === 'Open wizard' ? 'Add new project' : label;
         document.body.insertAdjacentHTML(
           'beforeend',
-          '<div role="tab" aria-selected="true">Add new project</div><iframe src="vscode-webview://project/index.html"></iframe>'
+          `<div role="tab" aria-selected="true">${tab}</div><iframe src="vscode-webview://project/index.html"></iframe>`
         );
-        command.focus();
-        return;
-      }
-      if (options.requireSecondCommandActivation && commandActivations === 1) {
-        command.focus();
-        return;
-      }
-      for (const menu of document.querySelectorAll('.context-view')) {
-        menu.remove();
-      }
-    });
+        for (const menu of document.querySelectorAll('.context-view')) {
+          menu.remove();
+        }
+      });
+      command.addEventListener('keyup', (event: any) => {
+        if (event.key === 'Home') {
+          commands[0].focus();
+        } else if (event.key === 'ArrowDown') {
+          commands[Math.min(index + 1, commands.length - 1)].focus();
+        } else if (event.key === 'Enter') {
+          command.click();
+        }
+      });
+    }
     document.addEventListener('keyup', (event: any) => {
       if (event.key === 'Escape') {
         for (const menu of document.querySelectorAll('.context-view')) {
@@ -905,7 +921,7 @@ function folderMenuFixture(
     );
     assert.ok(item);
     item.focus();
-    item.addEventListener('mouseover', () => {
+    const openProductionSubmenu = () => {
       if (document.querySelectorAll('.context-view').length === 1) {
         if (options.delayedProductionSubmenu) {
           document.querySelector('.context-view .monaco-menu')?.insertAdjacentHTML(
@@ -926,8 +942,36 @@ function folderMenuFixture(
           });
         }
       }
+    };
+    item.addEventListener('mouseover', () => {
+      openProductionSubmenu();
+    });
+    item.addEventListener('keyup', (event: any) => {
+      if (event.key === 'ArrowRight') {
+        openProductionSubmenu();
+        appendProductionChildCommands();
+        document.querySelector('#production-create-project-commands .action-menu-item')?.focus();
+      }
     });
   });
+  if (options.collapseFirstSubmenuHover) {
+    const originalSend = fixture.cdp.send.bind(fixture.cdp);
+    fixture.cdp.send = async (method, params = {}, sendOptions) => {
+      if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseMoved' && !submenuHoverCollapsed) {
+        const hit = document.elementFromPoint(Number(params.x), Number(params.y));
+        const label = hit?.closest?.('.action-menu-item')?.querySelector?.('.action-label')?.textContent;
+        if (document.querySelectorAll('.context-view').length === 1 && label === 'Create Project (New)') {
+          submenuHoverCollapsed = true;
+          for (const menu of document.querySelectorAll('.context-view')) {
+            menu.remove();
+          }
+          list.focus();
+          return {};
+        }
+      }
+      return originalSend(method, params, sendOptions);
+    };
+  }
   const originalEvaluate = fixture.cdp.evaluate.bind(fixture.cdp);
   if (options.delayedProductionSubmenu) {
     fixture.cdp.evaluate = async <T>(contextId: number | undefined, expression: string, evaluateOptions?: { timeoutMs?: number }) => {
@@ -1374,6 +1418,36 @@ test('root menu waits for the production child command hit target after its subm
       'The delayed child command must be clicked physically instead of using focus-dependent keyboard fallback'
     );
     assert.equal(fixture.sent.filter((entry) => entry.params.type === 'mousePressed').length, 2, 'Exact root and child command clicks');
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('Windows Mapper replay reopens once and keyboard-activates the exact child after hover collapses the menu', async () => {
+  const fixture = folderMenuFixture({ delayedProductionSubmenu: true, collapseFirstSubmenuHover: true });
+  const checkpoints: FolderMenuCheckpoint[] = [];
+  try {
+    const result = await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 5000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      commandLabel: 'Add mapper',
+      checkpoint: async (stage) => {
+        checkpoints.push(stage);
+      },
+    });
+    assert.deepEqual(checkpoints, ['root-selected', 'menu-open', 'menu-invoked']);
+    assert.equal(result.ownerHost, 'project');
+    assert.equal(fixture.commandActivationCount(), 1, 'Recovery must activate the exact child only once');
+    assert.equal(fixture.document.querySelector('[role="tab"][aria-selected="true"]')?.textContent, 'Add mapper');
+    const keys = fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code);
+    assert.equal(
+      keys.filter((code) => code === 'ContextMenu').length,
+      4,
+      'One original and one recovery context-menu gesture are required'
+    );
+    assert.deepEqual(
+      keys.filter((code) => code !== 'ContextMenu'),
+      ['ArrowRight', 'ArrowRight', 'Home', 'Home', 'Enter', 'Enter']
+    );
   } finally {
     fixture.dispose();
   }

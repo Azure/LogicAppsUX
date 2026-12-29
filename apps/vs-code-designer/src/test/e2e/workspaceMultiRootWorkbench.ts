@@ -14,6 +14,7 @@ import {
   boundedCdp,
   command as workbenchCommand,
   poll,
+  readActiveContextMenuItemState,
   readContextMenuState,
   readContextSubmenuState,
   workbenchVisibleScript as visibleScript,
@@ -228,18 +229,18 @@ export interface FolderCreateResult {
   preexistingProjectTabCount: number;
 }
 
-interface ProjectWizardShellState {
+interface CommandOwnerShellState {
   tabCount: number;
   active: boolean;
   visibleOwnerUrls: string[];
 }
 
-function readProjectWizardShell(cdp: CdpEvaluator): Promise<ProjectWizardShellState> {
-  return cdp.evaluate(
+function readCommandOwnerShell(cdp: CdpEvaluator, tab: string): Promise<CommandOwnerShellState> {
+  return cdp.evaluate<CommandOwnerShellState>(
     undefined,
     `(() => { ${visibleScript}
       const tabs=Array.from(document.querySelectorAll('[role="tab"]'))
-        .filter(e => text(e)==='Add new project' || text(e).startsWith('Add new project '));
+        .filter(e => text(e)===${JSON.stringify(tab)} || text(e).startsWith(${JSON.stringify(`${tab} `)}));
       return {
         tabCount:tabs.length,
         active:tabs.some(e => e.getAttribute('aria-selected')==='true' && visible(e)),
@@ -272,7 +273,8 @@ export async function folderCreateNewProject(
   const label = matches[0].label;
   const commandLabel = options.commandLabel ?? 'Open wizard';
   const projectWizard = commandLabel === 'Open wizard';
-  const wizardBefore = projectWizard ? await readProjectWizardShell(cdp) : undefined;
+  const ownerTab = projectWizard ? 'Add new project' : commandLabel;
+  const ownerBefore = await readCommandOwnerShell(cdp, ownerTab);
   const menuSpan = trace.start('multi-root-folder-create', { text: label, matches: matches.length });
   const expectedLabels = roots.map((root) => root.label).sort();
   const rootState = (reader: CdpEvaluator = cdp) =>
@@ -356,9 +358,46 @@ export async function folderCreateNewProject(
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...submenu.submenuPoint });
       submenu = await poll(
         () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-        (value) => value.menuCount === 2 && value.commandPoint !== null,
-        Math.min(deadline, Date.now() + 10000)
+        (value) => (value.menuCount === 2 && value.commandPoint !== null) || value.menuCount === 0,
+        Math.min(deadline, Date.now() + 10000),
+        { operation: 'context-submenu-pointer-expanded-or-collapsed', parentOperation: menuSpan.id }
       );
+      if (submenu.menuCount === 0) {
+        await poll(rootState, (value) => value.selected && value.focused && exactRoots(value.roots), deadline, {
+          operation: 'context-submenu-keyboard-root-ownership',
+          parentOperation: menuSpan.id,
+        });
+        await trace.run('context-submenu-keyboard-reopen', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
+        await poll(
+          () => readActiveContextMenuItemState(cdp, 'Create Project (New)'),
+          (value) => value.menuCount === 1 && value.activeMenuIndex === 0 && value.exact,
+          Math.min(deadline, Date.now() + 10000),
+          { operation: 'context-submenu-keyboard-parent', parentOperation: menuSpan.id }
+        );
+        await activateExactSubmenuCommandByKeyboard(
+          cdp,
+          'Create Project (New)',
+          commandLabel,
+          Math.min(deadline, Date.now() + 10000),
+          menuSpan.id
+        );
+        const owner = await poll(
+          async () => {
+            const shell = await readCommandOwnerShell(cdp, ownerTab);
+            const newOwnerUrls = shell.visibleOwnerUrls.filter((url) => !ownerBefore.visibleOwnerUrls.includes(url));
+            return { shell, newOwnerUrls };
+          },
+          (value) => value.shell.active && value.shell.tabCount > ownerBefore.tabCount && value.newOwnerUrls.length === 1,
+          deadline,
+          { operation: 'context-submenu-keyboard-owner', parentOperation: menuSpan.id }
+        );
+        await options.checkpoint('menu-invoked');
+        menuSpan.end({ activation: 'keyboard-recovery' });
+        return {
+          ownerHost: new URL(owner.newOwnerUrls[0]).hostname,
+          preexistingProjectTabCount: ownerBefore.tabCount,
+        };
+      }
     }
     assert.equal(submenu.menuCount, 2, 'Create Project must own exactly one parent menu and one child menu');
     assert.ok(submenu.commandPoint, 'Exact child-menu command must be visible, enabled, and hit-testable');
@@ -367,9 +406,9 @@ export async function folderCreateNewProject(
     const readFirstActivation = async () => {
       const [menu, wizard] = await Promise.all([
         readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
-        projectWizard ? readProjectWizardShell(cdp) : Promise.resolve(undefined),
+        readCommandOwnerShell(cdp, ownerTab),
       ]);
-      const newOwnerUrls = wizard?.visibleOwnerUrls.filter((url) => !wizardBefore?.visibleOwnerUrls.includes(url)) ?? [];
+      const newOwnerUrls = wizard.visibleOwnerUrls.filter((url) => !ownerBefore.visibleOwnerUrls.includes(url));
       return { menu, wizard, newOwnerUrls };
     };
     const firstResultDeadline = Math.min(deadline, Date.now() + 2000);
@@ -378,8 +417,7 @@ export async function folderCreateNewProject(
     let focusedActivation: Awaited<ReturnType<typeof readFirstActivation>> | undefined;
     while (Date.now() < firstResultDeadline) {
       const current = await readFirstActivation();
-      const ownerAppeared =
-        current.wizard?.active === true && current.wizard.tabCount > (wizardBefore?.tabCount ?? 0) && current.newOwnerUrls.length === 1;
+      const ownerAppeared = current.wizard.active && current.wizard.tabCount > ownerBefore.tabCount && current.newOwnerUrls.length === 1;
       if (current.menu.menuCount === 0 || ownerAppeared) {
         firstActivation = current;
         break;
@@ -417,7 +455,7 @@ export async function folderCreateNewProject(
     menuSpan.end();
     return {
       ownerHost: ownerUrl ? new URL(ownerUrl).hostname : undefined,
-      preexistingProjectTabCount: wizardBefore?.tabCount ?? 0,
+      preexistingProjectTabCount: ownerBefore.tabCount,
     };
   } catch (error) {
     menuSpan.fail(error);
@@ -441,6 +479,51 @@ export async function folderCreateNewProject(
     }
     throw error;
   }
+}
+
+async function activateExactSubmenuCommandByKeyboard(
+  cdp: CdpEvaluator,
+  submenuLabel: string,
+  commandLabel: string,
+  deadline: number,
+  parentOperation: string
+): Promise<void> {
+  const normalizeMenuLabel = (value: string) =>
+    value
+      .replace(/…/g, '...')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\.\.\.$/, '')
+      .toLowerCase();
+  await pressKey(cdp, 'ArrowRight', 'ArrowRight', 39);
+  const opened = await poll(
+    () => readContextSubmenuState(cdp, submenuLabel, commandLabel),
+    (state) => state.menuCount === 2,
+    deadline,
+    { operation: 'context-submenu-keyboard-opened', parentOperation }
+  );
+  const childCandidates = opened.candidates.filter((candidate) => candidate.menuIndex === 1 && candidate.enabled);
+  const matches = childCandidates
+    .map((candidate, index) => ({ candidate, index }))
+    .filter(({ candidate }) => normalizeMenuLabel(candidate.text) === normalizeMenuLabel(commandLabel));
+  assert.equal(matches.length, 1, 'Keyboard recovery requires one exact enabled child command');
+  await pressKey(cdp, 'Home', 'Home', 36);
+  for (let index = 0; index < matches[0].index; index++) {
+    await pressKey(cdp, 'ArrowDown', 'ArrowDown', 40);
+  }
+  await poll(
+    () => readContextSubmenuState(cdp, submenuLabel, commandLabel),
+    (state) => state.menuCount === 2 && state.activeMenuIndex === 1 && state.activeCommandExact,
+    deadline,
+    { operation: 'context-submenu-keyboard-exact-command', parentOperation }
+  );
+  await pressKey(cdp, 'Enter', 'Enter', 13);
+  await poll(
+    () => readContextSubmenuState(cdp, submenuLabel, commandLabel),
+    (state) => state.menuCount === 0,
+    deadline,
+    { operation: 'context-submenu-keyboard-closed', parentOperation }
+  );
 }
 
 export function assertActiveWebview(state: WorkbenchState, targetUrl: string | undefined, tab: string): void {
