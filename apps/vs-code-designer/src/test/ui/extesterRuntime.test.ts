@@ -126,6 +126,17 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     assert.ok(behavior.includes("process.env.LA_E2E_CODEFUL_CREATE_VARIANT !== 'legacy'"));
   });
 
+  it('passes compiler isolation through the contained phase environment inherited by Code descendants', () => {
+    const runner = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/run-e2e.ts'), 'utf8');
+    const spawn = runner.slice(runner.indexOf('const launch = runner._test.spawnContainedProcess'), runner.indexOf('launch.child.stdout'));
+    assert.ok(spawn.includes('...process.env'));
+    assert.ok(spawn.includes('...lifecycleCompilerIsolationEnvironment'));
+    assert.ok(
+      spawn.indexOf('...lifecycleCompilerIsolationEnvironment') > spawn.indexOf('...process.env'),
+      'Compiler isolation must override ambient ExTester/Code environment values'
+    );
+  });
+
   it('passes the owned cache to the phase worker using only public ExTester methods', async () => {
     const inputPath = path.join(root, 'input.json');
     const input = {

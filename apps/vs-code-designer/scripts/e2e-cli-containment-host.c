@@ -316,6 +316,39 @@ static process_diagnostic *retained(pid_t pid) {
   return NULL;
 }
 
+static process_diagnostic *retained_parent_before(pid_t pid, unsigned long long child_started) {
+  process_diagnostic *match = NULL;
+  for (int i = 0; i < original_count; i++) {
+    process_diagnostic *candidate = &originals[i];
+    if (candidate->pid != pid || !candidate->captured || candidate->started > child_started) continue;
+    if (!match || candidate->started > match->started) match = candidate;
+  }
+  return match;
+}
+
+static int retained_lineage_reaches(process_diagnostic *record, process_diagnostic *root, int *complete) {
+  process_diagnostic *current = record;
+  process_diagnostic *visited[256];
+  int count = 0;
+  while (current && count < 256) {
+    for (int i = 0; i < count; i++) {
+      if (visited[i] == current) { *complete = 0; return 0; }
+    }
+    visited[count++] = current;
+    if (!current->captured) { *complete = 0; return 0; }
+    if (current->pid == root->pid && current->started == root->started) return 1;
+    process_diagnostic *parent = retained_parent_before((pid_t)current->parent, current->started);
+    if (!parent) {
+      if (current->parent != getpid()) *complete = 0;
+      return 0;
+    }
+    if (parent->started > current->started) { *complete = 0; return 0; }
+    current = parent;
+  }
+  if (count == 256) *complete = 0;
+  return 0;
+}
+
 static void visit_owned(pid_t pid, int depth) {
   if (depth > 256) { ownership_failed = 1; return; }
   process_diagnostic *record = retained(pid);
@@ -412,7 +445,9 @@ static void write_process_diagnostic(FILE *stream, process_diagnostic record, in
   fprintf(stream, ",\"commandSummary\":{\"argumentCount\":%d,\"safeMarkers\":[],\"scriptOrModuleBasenames\":[],"
           "\"sha256\":", record.argument_count);
   json_string(stream, record.command_hash);
-  fprintf(stream, ",\"hashEncoding\":\"linux-proc-cmdline-nul-bytes\",\"payloadPaths\":[");
+  fprintf(stream, ",\"hashEncoding\":\"linux-proc-cmdline-nul-bytes\",\"argv0Path\":");
+  json_string(stream, record.payload);
+  fprintf(stream, ",\"payloadPaths\":[");
   if (record.payload[0]) json_string(stream, record.payload);
   fprintf(stream, "]}}");
 }
@@ -516,6 +551,8 @@ static void observe_lifecycle_requests(void) {
     int count = 0, invalid = 0;
     unsigned int ports[64];
     int port_count = 0;
+    pid_t tree_roots[16];
+    int tree_root_count = 0;
     char line[64];
     while (fgets(line, sizeof(line), request)) {
       if (!strncmp(line, "port:", 5)) {
@@ -523,6 +560,16 @@ static void observe_lifecycle_requests(void) {
         long port = strtol(line + 5, &end, 10);
         if (port <= 0 || port > 65535 || (*end && strcmp(end, "\n")) || port_count == 64) { invalid = 1; break; }
         ports[port_count++] = (unsigned int)port;
+        continue;
+      }
+      if (!strncmp(line, "tree:", 5)) {
+        char *end;
+        long root = strtol(line + 5, &end, 10);
+        if (root <= 0 || root > 2147483647 || (*end && strcmp(end, "\n")) || tree_root_count == 16) {
+          invalid = 1;
+          break;
+        }
+        tree_roots[tree_root_count++] = (pid_t)root;
         continue;
       }
       char *end;
@@ -537,11 +584,34 @@ static void observe_lifecycle_requests(void) {
     FILE *stream = fopen(temporary, "wx");
     if (!stream) { ownership_failed = 1; continue; }
     utc_now(timestamp, sizeof(timestamp));
+    process_diagnostic *tree_records[16384];
+    int tree_count = 0;
+    int tree_complete = !invalid && !ownership_failed;
+    for (int root_index = 0; root_index < tree_root_count; root_index++) {
+      process_diagnostic *root = retained(tree_roots[root_index]);
+      if (!root || !root->captured || exited(root)) { tree_complete = 0; continue; }
+      for (int i = 0; i < original_count; i++) {
+        if (!retained_lineage_reaches(&originals[i], root, &tree_complete)) continue;
+        int duplicate = 0;
+        for (int j = 0; j < tree_count; j++) {
+          if (tree_records[j]->pid == originals[i].pid && tree_records[j]->started == originals[i].started) duplicate = 1;
+        }
+        if (!duplicate) tree_records[tree_count++] = &originals[i];
+      }
+    }
     fprintf(stream, "{\"observedAtUtc\":\"%s\",\"ownershipComplete\":%s,\"processes\":[",
             timestamp, !invalid && !ownership_failed ? "true" : "false");
+    int written = 0;
     for (int i = 0; i < count; i++) {
-      if (i) fputc(',', stream);
+      if (written++) fputc(',', stream);
       write_process_diagnostic(stream, read_process_diagnostic(ids[i]), 1);
+    }
+    for (int i = 0; i < tree_count; i++) {
+      int duplicate = 0;
+      for (int j = 0; j < count; j++) if (ids[j] == tree_records[i]->pid) duplicate = 1;
+      if (duplicate) continue;
+      if (written++) fputc(',', stream);
+      write_process_diagnostic(stream, *tree_records[i], 0);
     }
     fprintf(stream, "]");
     if (port_count) {
@@ -549,6 +619,11 @@ static void observe_lifecycle_requests(void) {
       for (int i = 0; i < port_count; i++) { if (i) fputc(',', stream); fprintf(stream, "%u", ports[i]); }
       fprintf(stream, "],\"listeners\":");
       write_listener_diagnostics(stream, ports, port_count, ids, count);
+    }
+    if (tree_root_count) {
+      fprintf(stream, ",\"requestedTrees\":[");
+      for (int i = 0; i < tree_root_count; i++) { if (i) fputc(',', stream); fprintf(stream, "%d", tree_roots[i]); }
+      fprintf(stream, "],\"treeOwnershipComplete\":%s", tree_complete ? "true" : "false");
     }
     fprintf(stream, "}\n");
     int failed = fflush(stream) != 0;

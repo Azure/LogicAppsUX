@@ -150,6 +150,10 @@ jobs:
         working-directory: apps/vs-code-designer
         run: pnpm run test:e2e-cli:compile
 
+      - name: Run focused VS Code lifecycle controls
+        working-directory: apps/vs-code-designer
+        run: pnpm run test:e2e-lifecycle-focused
+
       - name: Run @vscode/test-cli helper unit tests
         working-directory: apps/vs-code-designer
         run: pnpm run test:e2e-cli:unit

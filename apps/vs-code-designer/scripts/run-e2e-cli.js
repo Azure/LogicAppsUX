@@ -1552,6 +1552,8 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         !summary.scriptOrModuleBasenames.every((basename) => typeof basename === 'string' && safeModulePattern.test(basename)) ||
         typeof summary.sha256 !== 'string' ||
         !/^[0-9a-f]{64}$/.test(summary.sha256) ||
+        typeof summary.argv0Path !== 'string' ||
+        (summary.argv0Path !== '' && !safeOwnershipPath(summary.argv0Path)) ||
         (nativePlatform === 'linux' && summary.hashEncoding !== 'linux-proc-cmdline-nul-bytes')
       ) {
         valid = false;
@@ -1561,6 +1563,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         argumentCount: summary.argumentCount,
         safeMarkers: [...summary.safeMarkers],
         scriptOrModuleBasenames: [...summary.scriptOrModuleBasenames],
+        argv0Path: summary.argv0Path,
         sha256: summary.sha256,
         ...(nativePlatform === 'linux' && summary.hashEncoding === 'linux-proc-cmdline-nul-bytes'
           ? { hashEncoding: summary.hashEncoding }

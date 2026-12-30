@@ -503,6 +503,7 @@ public static class E2eCliContainmentHost
             ",\"safeMarkers\":" + JsonStringArray(safeMarkers) +
             ",\"scriptOrModuleBasenames\":" + JsonStringArray(moduleBasenames) +
             ",\"payloadPaths\":" + JsonStringArray(payloadPaths) +
+            ",\"argv0Path\":" + JsonString(arguments.Count > 0 && SafeOwnedPath(arguments[0]) ? arguments[0] : "") +
             ",\"sha256\":" + JsonString(Sha256(commandLine)) + "}";
     }
 
@@ -680,30 +681,46 @@ public static class E2eCliContainmentHost
         }
     }
 
-    private static List<uint> DescendantProcessIds(IntPtr job, List<uint> roots)
+    private static List<uint> DescendantProcessIds(IntPtr job, List<uint> roots, out bool complete)
     {
+        complete = true;
         var active = ActiveProcessIds(job);
         var activeSet = new HashSet<uint>(active);
         var parents = new Dictionary<uint, uint>();
+        var starts = new Dictionary<uint, long>();
         foreach (var processId in active)
         {
             var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
             if (process == IntPtr.Zero)
             {
+                if (Marshal.GetLastWin32Error() != 87) complete = false;
                 continue;
             }
             try
             {
                 bool inJob;
-                if (IsProcessInJob(process, job, out inJob) && inJob)
+                long creationTime;
+                long exitTime;
+                long kernelTime;
+                long userTime;
+                if (!IsProcessInJob(process, job, out inJob) || !inJob ||
+                    !GetProcessTimes(process, out creationTime, out exitTime, out kernelTime, out userTime))
                 {
-                    parents[processId] = ParentProcessId(process);
+                    complete = false;
+                    continue;
                 }
+                if (exitTime > 0) continue;
+                parents[processId] = ParentProcessId(process);
+                starts[processId] = creationTime;
             }
             finally
             {
                 CloseHandle(process);
             }
+        }
+        foreach (var root in roots)
+        {
+            if (!parents.ContainsKey(root) || !starts.ContainsKey(root)) complete = false;
         }
         var descendants = new List<uint>();
         foreach (var processId in active)
@@ -718,8 +735,38 @@ public static class E2eCliContainmentHost
                     break;
                 }
                 uint parent;
-                if (!parents.TryGetValue(current, out parent) || (!activeSet.Contains(parent) && !roots.Contains(parent)))
+                if (!parents.TryGetValue(current, out parent))
                 {
+                    if (descendants.Contains(current)) complete = false;
+                    break;
+                }
+                if (activeSet.Contains(parent) && starts.ContainsKey(parent) && starts.ContainsKey(current) &&
+                    starts[parent] > starts[current])
+                {
+                    complete = false;
+                    break;
+                }
+                if (!activeSet.Contains(parent) && !roots.Contains(parent))
+                {
+                    if (parent == 0) break;
+                    var parentProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, parent);
+                    if (parentProcess == IntPtr.Zero)
+                    {
+                        complete = false;
+                        break;
+                    }
+                    try
+                    {
+                        bool parentInJob;
+                        if (!IsProcessInJob(parentProcess, job, out parentInJob) || parentInJob)
+                        {
+                            complete = false;
+                        }
+                    }
+                    finally
+                    {
+                        CloseHandle(parentProcess);
+                    }
                     break;
                 }
                 current = parent;
@@ -770,7 +817,8 @@ public static class E2eCliContainmentHost
                 }
                 ids.Add(pid);
             }
-            foreach (var processId in DescendantProcessIds(job, treeRoots))
+            bool treeOwnershipComplete;
+            foreach (var processId in DescendantProcessIds(job, treeRoots, out treeOwnershipComplete))
             {
                 if (!ids.Contains(processId))
                 {
@@ -778,12 +826,16 @@ public static class E2eCliContainmentHost
                 }
             }
             var descriptions = DescribeProcesses(job, ids);
+            if (treeRoots.Count > 0 && descriptions.Exists(description => !description.Contains("\"metadataStatus\":\"captured\"")))
+            {
+                treeOwnershipComplete = false;
+            }
             var listeners = ports.Count == 0 ? "" :
                 ",\"requestedPorts\":[" + String.Join(",", ports.ConvertAll(p => p.ToString()).ToArray()) +
                 "],\"listeners\":" + DescribeListeners(job, ports, ids);
             var trees = treeRoots.Count == 0 ? "" :
                 ",\"requestedTrees\":[" + String.Join(",", treeRoots.ConvertAll(p => p.ToString()).ToArray()) +
-                "],\"treeOwnershipComplete\":true";
+                "],\"treeOwnershipComplete\":" + (treeOwnershipComplete ? "true" : "false");
             var response = request + ".response";
             File.WriteAllText(response + ".tmp",
                 "{\"observedAtUtc\":" + JsonString(DateTime.UtcNow.ToString("o")) +

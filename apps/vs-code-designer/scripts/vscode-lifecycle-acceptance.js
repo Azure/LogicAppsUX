@@ -152,6 +152,9 @@ function evaluateLifecycleAcceptance(closure, evidence) {
         return result('blocked', 'incomplete-survivor-parent-lineage');
       }
     }
+    if (owner.processClass === 'csharp-roslyn-language-server' && lineage.processes.length !== 2) {
+      return result('blocked', 'roslyn-not-direct-extension-host-child');
+    }
     if (
       survivor.executablePath !== owner.executable ||
       owner.extensionId !== 'ms-dotnettools.csharp' ||

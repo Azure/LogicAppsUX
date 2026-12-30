@@ -178,46 +178,59 @@ async function observeProcesses(directory, pids, ports = []) {
 
 async function observeProcessTree(directory, rootPid) {
   assert.ok(Number.isSafeInteger(rootPid) && rootPid > 0, 'Invalid scoped process-tree root');
-  const request = path.join(directory, `${crypto.randomUUID()}.request`);
-  fs.writeFileSync(`${request}.tmp`, `tree:${rootPid}`, { flag: 'wx' });
-  fs.renameSync(`${request}.tmp`, request);
-  const response = `${request}.response`;
-  const deadline = Date.now() + 10_000;
-  while (!fs.existsSync(response)) {
-    assert.ok(Date.now() < deadline, 'Retained native owner did not answer the scoped process-tree request');
-    await delay(50);
-  }
-  const native = readRealJson(response);
-  assert.deepEqual(native.requestedTrees, [rootPid], 'Native process-tree root differs');
-  assert.equal(native.treeOwnershipComplete, true, 'Native process-tree ancestry is incomplete');
-  assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native process-tree timestamp unavailable');
-  assert.ok(Array.isArray(native.processes), 'Native process-tree records unavailable');
-  const root = native.processes.find((record) => record.pid === rootPid);
-  assert.ok(
-    root?.metadataStatus === 'captured' && validOriginalIdentity(root, process.platform),
-    'Native process-tree root identity unavailable'
-  );
-  const records = new Map(native.processes.map((record) => [record.pid, record]));
-  for (const record of native.processes) {
-    assert.ok(
-      record.metadataStatus === 'captured' &&
-        validOriginalIdentity(record, process.platform) &&
-        typeof record.executablePath === 'string' &&
-        path.isAbsolute(record.executablePath) &&
-        /^[a-f0-9]{64}$/.test(record.commandSummary?.sha256),
-      'Native process-tree identity incomplete'
-    );
-    if (record.pid === rootPid) continue;
-    const visited = new Set();
-    let current = record;
-    while (current.pid !== rootPid) {
-      assert.ok(!visited.has(current.pid), 'Native process-tree ancestry cycle');
-      visited.add(current.pid);
-      current = records.get(current.parentPid);
-      assert.ok(current, 'Native process-tree intermediate parent unavailable');
+  const deadline = Date.now() + 500;
+  let lastError;
+  for (;;) {
+    const request = path.join(directory, `${crypto.randomUUID()}.request`);
+    fs.writeFileSync(`${request}.tmp`, `tree:${rootPid}`, { flag: 'wx' });
+    fs.renameSync(`${request}.tmp`, request);
+    const response = `${request}.response`;
+    const responseDeadline = Date.now() + 10_000;
+    while (!fs.existsSync(response)) {
+      assert.ok(Date.now() < responseDeadline, 'Retained native owner did not answer the scoped process-tree request');
+      await delay(50);
+    }
+    try {
+      const native = readRealJson(response);
+      assert.deepEqual(native.requestedTrees, [rootPid], 'Native process-tree root differs');
+      assert.equal(native.treeOwnershipComplete, true, 'Native process-tree ancestry is incomplete');
+      assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native process-tree timestamp unavailable');
+      assert.ok(Array.isArray(native.processes), 'Native process-tree records unavailable');
+      const root = native.processes.find((record) => record.pid === rootPid);
+      assert.ok(
+        root?.metadataStatus === 'captured' && validOriginalIdentity(root, process.platform),
+        'Native process-tree root identity unavailable'
+      );
+      const records = new Map(native.processes.map((record) => [record.pid, record]));
+      for (const record of native.processes) {
+        assert.ok(
+          record.metadataStatus === 'captured' &&
+            validOriginalIdentity(record, process.platform) &&
+            typeof record.executablePath === 'string' &&
+            path.isAbsolute(record.executablePath) &&
+            /^[a-f0-9]{64}$/.test(record.commandSummary?.sha256),
+          'Native process-tree identity incomplete'
+        );
+        if (record.pid === rootPid) continue;
+        const visited = new Set();
+        let current = record;
+        while (current.pid !== rootPid) {
+          assert.ok(!visited.has(current.pid), 'Native process-tree ancestry cycle');
+          visited.add(current.pid);
+          const parent = records.get(current.parentPid);
+          assert.ok(parent, 'Native process-tree intermediate parent unavailable');
+          assert.ok(BigInt(parent.startTimeTicks) <= BigInt(current.startTimeTicks), 'Native process-tree parent postdates child identity');
+          current = parent;
+        }
+      }
+      return { receipt: response, ...native };
+    } catch (error) {
+      lastError = error;
+      if (Date.now() >= deadline) throw lastError;
+      fs.rmSync(response, { force: true });
+      await delay(25);
     }
   }
-  return { receipt: response, ...native };
 }
 
 async function observeRetainedParentIdentity(env, binding, dependencies = {}) {
@@ -268,6 +281,8 @@ function exactOwnedRelativePath(file, root, pattern) {
 function classifyWrapperRecords(records, env) {
   const extensionRoot = env.LA_E2E_CLI_EXTENSIONS_DIR;
   const systemRoot = env.SystemRoot || process.env.SystemRoot;
+  const runtimeRoot = env.LA_E2E_RUNTIME_DEPS_ROOT;
+  const programFiles = env.ProgramFiles || process.env.ProgramFiles;
   const probes = new Set(
     records
       .filter(
@@ -283,15 +298,38 @@ function classifyWrapperRecords(records, env) {
       )
       .map((record) => record.pid)
   );
+  const compilers = new Set(
+    records
+      .filter(
+        (record) =>
+          record.commandSummary?.argumentCount === 2 &&
+          (exactOwnedRelativePath(record.executablePath, runtimeRoot, /^DotNetSDK\/sdk\/[^/]+\/Roslyn\/bincore\/VBCSCompiler\.exe$/i) ||
+            exactOwnedRelativePath(record.executablePath, programFiles, /^dotnet\/sdk\/[^/]+\/Roslyn\/bincore\/VBCSCompiler\.exe$/i))
+      )
+      .map((record) => record.pid)
+  );
   const probeParents = new Set(records.filter((record) => probes.has(record.pid)).map((record) => record.parentPid));
   return records.map((record) => ({
     record,
     role: probes.has(record.pid)
       ? 'logicapps-child-process-probe'
-      : probeParents.has(record.parentPid) && exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
-        ? 'console-host-for-logicapps-child-process-probe'
-        : 'extension-host-descendant',
+      : compilers.has(record.pid)
+        ? 'dotnet-shared-compiler'
+        : compilers.has(record.parentPid) && exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
+          ? 'console-host-for-dotnet-shared-compiler'
+          : probeParents.has(record.parentPid) && exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
+            ? 'console-host-for-logicapps-child-process-probe'
+            : 'unrelated-extension-host-descendant',
   }));
+}
+
+function wrapperProcessReleased(original, current) {
+  return (
+    current?.pid === original?.pid &&
+    (current.metadataStatus === 'not-in-job' ||
+      current.metadataStatus === 'not-in-containment' ||
+      originalProcessReleased(original, current))
+  );
 }
 
 function currentLogScope(context, env, hostPid = process.pid) {
@@ -476,7 +514,6 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   const taskCapturePromises = [];
   const taskSubscription = vscode.tasks.onDidStartTaskProcess((event) => {
     const task = event.execution.task;
-    taskPids.add(event.processId);
     const taskLineage = {
       pid: event.processId,
       task: task.name,
@@ -494,6 +531,7 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
         })
     );
     if (task.name === 'func: host start' && task.scope?.uri) {
+      taskPids.add(event.processId);
       taskRecords.push({ pid: event.processId, workspace: task.scope.uri.fsPath, observedAt: Date.now() });
       if (env.LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE === 'msn-weather-run') {
         trace.emit('msn-task-stop', 'sample', {
@@ -593,13 +631,12 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   let startupSpan;
   let supplementalShutdownObservation;
   const descendantLineageObservations = [];
-  let lineagePolling = false;
   let lineageCapturePromise;
   let lastLineageSignature = '';
-  const captureDescendantLineage = async (force = false) => {
-    if (process.platform !== 'win32' || lineagePolling) return;
-    lineagePolling = true;
-    try {
+  const captureDescendantLineage = (force = false) => {
+    if (!['win32', 'linux'].includes(process.platform)) return Promise.resolve();
+    if (lineageCapturePromise) return lineageCapturePromise;
+    lineageCapturePromise = (async () => {
       const observation = await observeProcessTree(directory, process.pid);
       const signature = observation.processes
         .map((record) => `${record.pid}:${record.startTimeTicks}:${record.parentPid}:${record.commandSummary?.sha256}`)
@@ -612,9 +649,10 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       } else {
         fs.rmSync(observation.receipt, { force: true });
       }
-    } finally {
-      lineagePolling = false;
-    }
+    })().finally(() => {
+      lineageCapturePromise = undefined;
+    });
+    return lineageCapturePromise;
   };
   let lineagePoll;
   const workspaces = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
@@ -716,11 +754,9 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       polling = false;
     }
   }, 500);
-  if (process.platform === 'win32') {
+  if (['win32', 'linux'].includes(process.platform)) {
     lineagePoll = setInterval(() => {
-      lineageCapturePromise = captureDescendantLineage().catch((error) =>
-        trace.emit('scoped-descendant-lineage-capture', 'sample-unavailable', { error })
-      );
+      captureDescendantLineage().catch((error) => trace.emit('scoped-descendant-lineage-capture', 'sample-unavailable', { error }));
     }, 500);
   }
   const shutdown = async () => {
@@ -740,10 +776,11 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       resources = loggedResources(logScope.directory, workspaces);
       await Promise.all(taskCapturePromises);
       await lineageCapturePromise;
+      await captureDescendantLineage(true);
       before = await trace.run('scoped-process-capture', () => observeProcesses(directory, [...resources.pids, ...taskPids]));
-      if (process.platform === 'win32') {
-        descendantLineageBefore = await trace.run('scoped-descendant-lineage-capture', () => observeProcessTree(directory, process.pid));
-        descendantLineageObservations.push(descendantLineageBefore);
+      if (['win32', 'linux'].includes(process.platform)) {
+        descendantLineageBefore = descendantLineageObservations.at(-1);
+        assert.ok(descendantLineageBefore, 'Final pre-deactivation descendant lineage unavailable');
       }
       owned = before.processes.filter((record) => record.metadataStatus === 'captured');
       assert.ok(
@@ -833,19 +870,22 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       await trace.run('scoped-socket-bind-release', () => probeReleasedPort(port));
       portProbes.push({ port, observedAt: Date.now(), operation: 'exclusive-loopback-bind-and-release' });
     }
-    const wrapperOriginals = [];
+    const descendantCandidates = [];
     for (const record of descendantLineageObservations.flatMap((observation) => observation.processes)) {
       if (
         record.pid === process.pid ||
         owned.some((candidate) => sameOriginalIdentity(candidate, record, process.platform)) ||
         isPotentialIndependentRoslyn(record, env) ||
-        wrapperOriginals.some((candidate) => sameOriginalIdentity(candidate, record, process.platform))
+        descendantCandidates.some((candidate) => sameOriginalIdentity(candidate, record, process.platform))
       ) {
         continue;
       }
-      wrapperOriginals.push(record);
+      descendantCandidates.push(record);
     }
-    const classifiedWrappers = classifyWrapperRecords(wrapperOriginals, env);
+    const classifiedWrappers = classifyWrapperRecords(descendantCandidates, env).filter(
+      ({ role }) => role !== 'unrelated-extension-host-descendant'
+    );
+    const wrapperOriginals = classifiedWrappers.map(({ record }) => record);
     assert.ok(wrapperOriginals.length <= 64, 'Owned setup/wrapper identity capacity exceeded');
     let wrapperRelease = { processes: [], observedAtUtc: new Date().toISOString() };
     if (wrapperOriginals.length > 0) {
@@ -859,7 +899,7 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           );
           if (
             wrapperRelease.processes.every((record) =>
-              originalProcessReleased(
+              wrapperProcessReleased(
                 wrapperOriginals.find((candidate) => candidate.pid === record.pid),
                 record
               )
@@ -986,4 +1026,6 @@ module.exports = {
   probeReleasedPort,
   readMsnRuntimeCandidates,
   observeMsnRuntimeCandidates,
+  classifyWrapperRecords,
+  wrapperProcessReleased,
 };

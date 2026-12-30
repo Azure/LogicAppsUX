@@ -15,6 +15,11 @@ const read = (file) => {
   assert.ok(fs.lstatSync(file).isFile() && !fs.lstatSync(file).isSymbolicLink(), 'Lifecycle producer receipt must be a real file');
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 };
+const wrapperProcessReleased = (original, current) =>
+  current?.pid === original?.pid &&
+  (current.metadataStatus === 'not-in-job' ||
+    current.metadataStatus === 'not-in-containment' ||
+    originalProcessReleased(original, current));
 
 function resolveTestUserDataDir(projectDirectory, env = process.env, { temporaryDirectory = os.tmpdir(), pid = process.pid } = {}) {
   if (env.LA_E2E_CLI_USER_DATA_DIR?.trim()) return path.resolve(env.LA_E2E_CLI_USER_DATA_DIR);
@@ -221,10 +226,8 @@ function installedPayloadOwners(closure, launch, platform = process.platform) {
       fs.closeSync(fd);
     }
     assert.ok(
-      survivor.commandSummary.payloadPaths?.some(
-        (file) => normalizedPath(file, platform) === normalizedPath(survivor.executablePath, platform)
-      ),
-      'Native full command is not bound to the installed payload'
+      normalizedPath(survivor.commandSummary.argv0Path || '', platform) === normalizedPath(survivor.executablePath, platform),
+      'Native argv[0] is not bound to the installed payload'
     );
     return {
       pid: survivor.pid,
@@ -308,7 +311,8 @@ function retainedSurvivorLineages(survivors, shutdowns, platform = process.platf
       )
       .filter((entry) => entry.survivor);
     assert.ok(matches.length > 0, 'Retained survivor lacks exact pre-deactivation lineage');
-    const { record, observation } = matches.at(-1);
+    const selected = matches.at(-1);
+    const { record, observation } = selected;
     const relativeReceipt = path.relative(record.nativeOwnerDirectory, observation.receipt);
     assert.ok(
       relativeReceipt && !relativeReceipt.startsWith('..') && !path.isAbsolute(relativeReceipt),
@@ -320,7 +324,7 @@ function retainedSurvivorLineages(survivors, shutdowns, platform = process.platf
     assert.deepEqual(lineageReceipt, inlineLineage, 'Retained survivor lineage differs from native receipt');
     const byPid = new Map(observation.processes.map((entry) => [entry.pid, entry]));
     const chain = [];
-    let current = matches[0].survivor;
+    let current = selected.survivor;
     const visited = new Set();
     for (;;) {
       assert.ok(!visited.has(current.pid), 'Retained survivor lineage cycle');
@@ -440,6 +444,15 @@ function produceLifecycleEvidence(closure, launch) {
         const inlineTaskIdentity = { ...task.nativeIdentity };
         delete inlineTaskIdentity.receipt;
         assert.deepEqual(taskReceipt, inlineTaskIdentity, 'Task launch identity differs from native receipt');
+        const taskProcess = task.nativeIdentity.processes.find((candidate) => candidate.pid === task.pid);
+        assert.ok(
+          taskProcess?.metadataStatus === 'captured' &&
+            validOriginalIdentity(taskProcess, process.platform) &&
+            typeof taskProcess.executablePath === 'string' &&
+            path.isAbsolute(taskProcess.executablePath) &&
+            /^[a-f0-9]{64}$/.test(taskProcess.commandSummary?.sha256),
+          'Task startup PID/creation identity unavailable or reused'
+        );
       }
       if (process.platform === 'win32') {
         const lineage = record.resources.descendantLineageBefore;
@@ -495,7 +508,7 @@ function produceLifecycleEvidence(closure, launch) {
           );
           assert.ok(original, 'Setup/wrapper identity lacks exact lineage capture');
           const released = record.resources.wrapperRelease?.processes?.find((candidate) => candidate.pid === wrapper.pid);
-          assert.ok(released && originalProcessReleased(wrapper, released), 'Setup/wrapper natural exit was not observed');
+          assert.ok(released && wrapperProcessReleased(wrapper, released), 'Setup/wrapper natural exit was not observed');
         }
         if ((record.resources.wrapperRecords ?? []).length > 0) {
           const wrapperRelease = scopedReceipt(record.resources.wrapperRelease.receipt);

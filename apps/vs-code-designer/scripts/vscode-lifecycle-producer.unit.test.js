@@ -96,6 +96,7 @@ function payloadFixture(platform = process.platform) {
         metadataStatus: 'captured',
         commandSummary: {
           sha256: 'a'.repeat(64),
+          argv0Path: executable,
           payloadPaths: [executable],
           ...(platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
         },
@@ -145,7 +146,13 @@ test('unknown/Func identity, command mismatch, changed seed and symlink cannot b
       { executablePath: path.join(fixture.seed, 'ms-dotnettools.csharp-1.0.0', '.roslyn', roslynName(process.platform)) },
       { executablePath: path.join(fixture.root, '.roslyn', roslynName(process.platform)) },
       { startTimeTicks: '' },
-      { commandSummary: { sha256: 'a'.repeat(64), payloadPaths: [path.join(fixture.installed, 'other.exe')] } },
+      {
+        commandSummary: {
+          sha256: 'a'.repeat(64),
+          argv0Path: path.join(fixture.installed, 'other.exe'),
+          payloadPaths: [fixture.executable],
+        },
+      },
       { metadataStatus: 'inspection-failed' },
     ]) {
       assert.throws(() => installedPayloadOwners({ activeContainedProcesses: [{ ...processRecord, ...change }] }, fixture.launch));
@@ -215,6 +222,25 @@ test('retained survivor lineage requires every intermediate parent and installed
         { pid: 302, role: 'intermediate-parent' },
         { pid: 303, role: 'extension-host' },
       ]
+    );
+    const latestIntermediate = record(304, 303, '304');
+    const latestSurvivor = { ...survivor, parentPid: 304 };
+    const latestObservation = {
+      receipt: path.join(root, 'lineage-latest.response'),
+      processes: [latestSurvivor, latestIntermediate, host],
+    };
+    fs.writeFileSync(latestObservation.receipt, JSON.stringify({ processes: latestObservation.processes }));
+    const reusedObservation = {
+      receipt: path.join(root, 'lineage-reused.response'),
+      processes: [{ ...latestSurvivor, ...identityFields('999', platform), startTimeTicks: '999' }, latestIntermediate, host],
+    };
+    fs.writeFileSync(reusedObservation.receipt, JSON.stringify({ processes: reusedObservation.processes }));
+    const changing = JSON.parse(JSON.stringify(shutdowns));
+    changing[0].resources.descendantLineageObservations = [lineageObservation, latestObservation, reusedObservation];
+    assert.deepEqual(
+      retainedSurvivorLineages([survivor], changing, platform)[0].processes.map(({ pid }) => pid),
+      [301, 304, 303],
+      'The selected latest matching observation must supply the traversed survivor and reject a reused PID'
     );
     for (const mutate of [
       (copy) => {
@@ -624,11 +650,12 @@ test('Linux exact verified Roslyn inventory binds the extensionless executable, 
       { identity: { ...owner.identity, platform: 'win32' } },
       { executablePath: `${fixture.executable}.exe` },
       { executablePath: path.join(path.dirname(fixture.executable), 'func') },
-      { commandSummary: { sha256: 'a'.repeat(64), payloadPaths: [] } },
+      { commandSummary: { sha256: 'a'.repeat(64), argv0Path: '', payloadPaths: [fixture.executable] } },
       {
         commandSummary: {
           sha256: 'a'.repeat(64),
           hashEncoding: 'linux-proc-cmdline-nul-bytes',
+          argv0Path: fixture.executable.replace('LanguageServer', 'LANGUAGESERVER'),
           payloadPaths: [fixture.executable.replace('LanguageServer', 'LANGUAGESERVER')],
         },
       },
@@ -660,6 +687,7 @@ test('shared runner Linux protocol retains native discriminants and refuses inco
       argumentCount: 2,
       safeMarkers: [],
       scriptOrModuleBasenames: [],
+      argv0Path: executable,
       payloadPaths: [executable],
     },
   };
@@ -685,6 +713,63 @@ test('shared runner Linux protocol retains native discriminants and refuses inco
     'Outside ownership is an explicit refusal, never a captured identity'
   );
 });
+
+test(
+  'Windows sanitizer retains approved ownership paths and removes arbitrary absolute command material',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lineage-sanitizer-'));
+    try {
+      const extensions = path.join(root, 'extensions');
+      const runtime = path.join(root, 'runtime');
+      const systemRoot = path.join(root, 'Windows');
+      const programFiles = path.join(root, 'Program Files');
+      for (const directory of [extensions, runtime, systemRoot, programFiles]) fs.mkdirSync(directory);
+      const executable = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const script = path.join(extensions, 'ms-azuretools.vscode-azurelogicapps-1.0.0', 'assets', 'scripts', 'get-child-processes.ps1');
+      const runtimePayload = path.join(runtime, 'DotNetSDK', 'dotnet.exe');
+      const arbitrary = path.join(root, 'private', 'secret.txt');
+      const record = {
+        pid: 501,
+        ...identityFields('501', 'win32'),
+        metadataStatus: 'captured',
+        executablePath: executable,
+        commandLine: `${executable} -File ${script} ${arbitrary}`,
+        commandSummary: {
+          sha256: '5'.repeat(64),
+          argv0Path: executable,
+          argumentCount: 4,
+          safeMarkers: [],
+          scriptOrModuleBasenames: ['get-child-processes.ps1'],
+          payloadPaths: [executable, script, runtimePayload, arbitrary],
+        },
+      };
+      const sanitized = sanitizeContainedProcessDiagnostics(
+        [record],
+        {
+          LA_E2E_CLI_EXTENSIONS_DIR: extensions,
+          LA_E2E_RUNTIME_DEPS_ROOT: runtime,
+          SystemRoot: systemRoot,
+          ProgramFiles: programFiles,
+        },
+        'win32'
+      );
+      assert.equal(sanitized.valid, true);
+      assert.equal(sanitized.processes[0].executablePath, executable);
+      assert.equal(sanitized.processes[0].commandSummary.argv0Path, executable);
+      assert.deepEqual(sanitized.processes[0].commandSummary.payloadPaths, [executable, script, runtimePayload]);
+      assert.equal('commandLine' in sanitized.processes[0], false);
+      const unsafe = JSON.parse(JSON.stringify(record));
+      unsafe.commandSummary.scriptOrModuleBasenames = ['..\\secret.ps1'];
+      assert.equal(
+        sanitizeContainedProcessDiagnostics([unsafe], { LA_E2E_CLI_EXTENSIONS_DIR: extensions, SystemRoot: systemRoot }, 'win32').valid,
+        false
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
 
 test('Linux original release requires actual exit or a complete different boot/start identity, not inaccessible metadata', () => {
   const original = { pid: 123, ...identityFields('456', 'linux') };

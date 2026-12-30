@@ -34,6 +34,7 @@ export interface NativeObservation {
       argumentCount: number;
       safeMarkers: string[];
       scriptOrModuleBasenames: string[];
+      argv0Path: string;
       payloadPaths: string[];
     };
   }>;

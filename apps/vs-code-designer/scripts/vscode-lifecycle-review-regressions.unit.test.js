@@ -12,8 +12,11 @@ const {
   currentLogScope,
   loggedResources,
   currentRuntimeProof,
+  classifyWrapperRecords,
   observeCurrentRuntime,
   observeProcesses,
+  observeProcessTree,
+  wrapperProcessReleased,
 } = require('./vscode-lifecycle-observer');
 const {
   resolveTestUserDataDir,
@@ -1185,10 +1188,11 @@ test(
     const systemRoot = process.env.SystemRoot || path.join(f.root, 'Windows');
     Object.assign(f.launch.environment, {
       LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot,
+      LA_E2E_RUNTIME_DEPS_ROOT: path.join(f.root, 'runtime-dependencies'),
       SystemRoot: systemRoot,
     });
     const wrapper = {
-      ...nativeRecord(810, '810'),
+      ...nativeRecord(810, '123456790'),
       parentPid: process.pid,
       executablePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       commandSummary: {
@@ -1196,11 +1200,12 @@ test(
         argumentCount: 9,
         safeMarkers: [],
         scriptOrModuleBasenames: ['get-child-processes.ps1'],
+        argv0Path: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
         payloadPaths: [probeScript],
       },
     };
     const consoleHost = {
-      ...nativeRecord(811, '811'),
+      ...nativeRecord(811, '123456791'),
       parentPid: process.pid,
       executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
       commandSummary: {
@@ -1208,21 +1213,65 @@ test(
         argumentCount: 2,
         safeMarkers: [],
         scriptOrModuleBasenames: ['conhost.exe'],
+        argv0Path: path.join(systemRoot, 'System32', 'conhost.exe'),
         payloadPaths: [],
       },
     };
+    const compiler = {
+      ...nativeRecord(812, '123456790'),
+      parentPid: process.pid,
+      executablePath: path.join(
+        f.launch.environment.LA_E2E_RUNTIME_DEPS_ROOT,
+        'DotNetSDK',
+        'sdk',
+        '10.0.100',
+        'Roslyn',
+        'bincore',
+        'VBCSCompiler.exe'
+      ),
+      commandSummary: {
+        sha256: '7'.repeat(64),
+        argumentCount: 2,
+        safeMarkers: [],
+        scriptOrModuleBasenames: ['VBCSCompiler.exe'],
+        argv0Path: path.join(
+          f.launch.environment.LA_E2E_RUNTIME_DEPS_ROOT,
+          'DotNetSDK',
+          'sdk',
+          '10.0.100',
+          'Roslyn',
+          'bincore',
+          'VBCSCompiler.exe'
+        ),
+        payloadPaths: [],
+      },
+    };
+    const compilerConsole = {
+      ...nativeRecord(813, '123456791'),
+      parentPid: compiler.pid,
+      executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
+      commandSummary: {
+        sha256: '6'.repeat(64),
+        argumentCount: 2,
+        safeMarkers: [],
+        scriptOrModuleBasenames: ['conhost.exe'],
+        argv0Path: path.join(systemRoot, 'System32', 'conhost.exe'),
+        payloadPaths: [],
+      },
+    };
+    const originals = new Map([wrapper, consoleHost, compiler, compilerConsole].map((record) => [record.pid, record]));
     let releaseReads = 0;
     const stop = scopedNativeReply(f.launch.directory, (ids, _ports, trees) => {
       if (trees.length) {
         return {
-          processes: [nativeRecord(process.pid), wrapper, consoleHost],
+          processes: [nativeRecord(process.pid), wrapper, consoleHost, compiler, compilerConsole],
         };
       }
-      if (ids.includes(wrapper.pid) || ids.includes(consoleHost.pid)) {
+      if (ids.some((pid) => originals.has(pid))) {
         releaseReads++;
         return {
           processes: ids.map((pid) => {
-            const original = pid === wrapper.pid ? wrapper : consoleHost;
+            const original = originals.get(pid);
             return {
               ...original,
               metadataStatus: 'exited',
@@ -1240,7 +1289,7 @@ test(
       await observer.shutdown();
       const records = fs.readFileSync(observer.receipt, 'utf8').trim().split('\n').map(JSON.parse);
       const shutdown = records.find((record) => record.kind === 'shutdown');
-      assert.ok(shutdown);
+      assert.ok(shutdown, JSON.stringify(records));
       assert.equal(releaseReads, 1);
       assert.deepEqual(
         shutdown.resources.wrapperRecords.map(({ pid, parentPid, executablePath, commandSha256, role }) => ({
@@ -1265,6 +1314,20 @@ test(
             commandSha256: consoleHost.commandSummary.sha256,
             role: 'console-host-for-logicapps-child-process-probe',
           },
+          {
+            pid: compiler.pid,
+            parentPid: process.pid,
+            executablePath: compiler.executablePath,
+            commandSha256: compiler.commandSummary.sha256,
+            role: 'dotnet-shared-compiler',
+          },
+          {
+            pid: compilerConsole.pid,
+            parentPid: compiler.pid,
+            executablePath: compilerConsole.executablePath,
+            commandSha256: compilerConsole.commandSummary.sha256,
+            role: 'console-host-for-dotnet-shared-compiler',
+          },
         ]
       );
       assert.ok(shutdown.resources.wrapperRelease.processes.every((record) => record.metadataStatus === 'exited'));
@@ -1275,6 +1338,90 @@ test(
     }
   }
 );
+
+test('scoped tree observer retries an incomplete native snapshot and accepts only the complete replacement', async () => {
+  const f = fixture();
+  let treeRequests = 0;
+  const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) => {
+    if (trees.length) {
+      treeRequests++;
+      if (treeRequests === 1) return { treeOwnershipComplete: false };
+    }
+    return {};
+  });
+  try {
+    const observation = await observeProcessTree(f.launch.directory, process.pid);
+    assert.equal(treeRequests, 2);
+    assert.equal(observation.treeOwnershipComplete, true);
+    fs.rmSync(observation.receipt, { force: true });
+  } finally {
+    stop();
+    f.cleanup();
+  }
+});
+
+test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost while release accepts exit, reuse, and owner departure', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wrapper-admission-control-'));
+  try {
+    const extensionRoot = path.join(root, 'extensions');
+    const systemRoot = path.join(root, 'Windows');
+    const exactScript = path.join(
+      extensionRoot,
+      'ms-azuretools.vscode-azurelogicapps-1.0.0',
+      'assets',
+      'scripts',
+      'get-child-processes.ps1'
+    );
+    const powershell = {
+      ...nativeRecord(910, '910'),
+      parentPid: 900,
+      executablePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      commandSummary: {
+        sha256: 'a'.repeat(64),
+        argumentCount: 9,
+        payloadPaths: [exactScript],
+      },
+    };
+    const consoleHost = {
+      ...nativeRecord(911, '911'),
+      parentPid: 900,
+      executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
+      commandSummary: { sha256: 'b'.repeat(64), argumentCount: 2, payloadPaths: [] },
+    };
+    const wrongScript = {
+      ...powershell,
+      pid: 912,
+      commandSummary: { ...powershell.commandSummary, payloadPaths: [path.join(extensionRoot, 'other.ps1')] },
+    };
+    const unrelatedConsole = { ...consoleHost, pid: 913, parentPid: 999 };
+    assert.deepEqual(
+      classifyWrapperRecords([powershell, consoleHost, wrongScript, unrelatedConsole], {
+        LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot,
+        SystemRoot: systemRoot,
+      }).map(({ record, role }) => ({ pid: record.pid, role })),
+      [
+        { pid: 910, role: 'logicapps-child-process-probe' },
+        { pid: 911, role: 'console-host-for-logicapps-child-process-probe' },
+        { pid: 912, role: 'unrelated-extension-host-descendant' },
+        { pid: 913, role: 'unrelated-extension-host-descendant' },
+      ]
+    );
+    assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-job' }), true);
+    assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-containment' }), true);
+    assert.equal(
+      wrapperProcessReleased(powershell, {
+        ...powershell,
+        startTimeTicks: '999',
+        identity: { platform: 'win32', kind: 'windows-filetime', startTimeTicks: '999' },
+        metadataStatus: 'captured',
+      }),
+      true
+    );
+    assert.equal(wrapperProcessReleased(powershell, { ...powershell, metadataStatus: 'captured' }), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('actual recorder exported deactivate awaits pending observer on reload and disposes exactly once', async () => {
   const f = fixture();

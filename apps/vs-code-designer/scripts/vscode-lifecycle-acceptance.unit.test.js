@@ -319,6 +319,23 @@ test('dependency exception requires all proofs; Roslyn basename cannot waive blo
       c.lifecycleEvidence.survivorLineages[0].processes[0].parentPid = 999;
     },
     (c) => {
+      const lineage = c.lifecycleEvidence.survivorLineages[0];
+      const host = lineage.processes.at(-1);
+      const startTimeTicks = '12346';
+      lineage.processes[0].parentPid = 105;
+      lineage.processes.splice(1, 0, {
+        ...host,
+        pid: 105,
+        parentPid: host.pid,
+        startTimeTicks,
+        identity: {
+          ...host.identity,
+          startTimeTicks,
+        },
+        role: 'intermediate-parent',
+      });
+    },
+    (c) => {
       c.lifecycleEvidence.survivorOwners = [];
     },
     (c) => {
@@ -501,6 +518,7 @@ test('registered direct runner and outer terminal producer consume the same reta
               argumentCount: 1,
               safeMarkers: [],
               scriptOrModuleBasenames: ['Roslyn.dll'],
+              argv0Path: model.activeContainedProcesses[0].executablePath,
             },
           },
         ],
