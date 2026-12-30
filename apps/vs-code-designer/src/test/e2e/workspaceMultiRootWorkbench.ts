@@ -2,11 +2,13 @@ import * as assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { connectToVsCodeCdpByText } from './cdpClient';
 import { type CdpEvaluator, type Point, clickPoint, pressKey } from './cdpFormHelpers';
 import { remainingBudget } from './workspaceMultiRootCollector';
 import type { MultiRootBootstrapAttestation } from './workspaceMultiRootBootstrap';
 import { assertFuncRuntimeResolution, type FuncRuntimeResolution } from './workspaceMultiRootLaunch';
+import { normalizeExplorerRootAriaLabel } from './physicalWorkspaceIdentity';
 import { normalizeFsPath } from './testUtils';
 import { operationDiagnostics as trace } from './operationDiagnostics';
 import { diagnosticState } from '../../../scripts/e2e-cli-diagnostics';
@@ -44,6 +46,43 @@ export function planContextSubmenuParentKeyboardRecovery(
     .filter(({ candidate }) => normalizeMenuLabel(candidate.text) === normalizeMenuLabel(submenuLabel));
   assert.equal(matches.length, 1, 'Keyboard parent recovery requires one exact enabled parent label');
   return { targetOrdinal: matches[0].index, activeExact: state.activeSubmenuExact };
+}
+
+export interface ExplorerRootBackingIdentity {
+  ariaLabel: string;
+  resourceUri: string;
+  dataIdentity: string;
+}
+
+export function sameExplorerRootBackingIdentity(
+  left: ExplorerRootBackingIdentity | null,
+  right: ExplorerRootBackingIdentity | null
+): boolean {
+  return (
+    left !== null &&
+    right !== null &&
+    left.ariaLabel === right.ariaLabel &&
+    left.resourceUri === right.resourceUri &&
+    left.dataIdentity === right.dataIdentity
+  );
+}
+
+function explorerRootBackingMatchesPhysicalPath(identity: ExplorerRootBackingIdentity | null, expectedPhysical: string): boolean {
+  if (!identity) {
+    return false;
+  }
+  for (const candidate of [identity.ariaLabel, identity.resourceUri, identity.dataIdentity].filter(Boolean)) {
+    try {
+      const physical = candidate.startsWith('file:') ? fileURLToPath(candidate) : candidate;
+      if (path.isAbsolute(physical) && normalizePhysicalPath(physical) === expectedPhysical) {
+        return true;
+      }
+    } catch {
+      // Non-file resource/data attributes are retained in the immutable
+      // composite but cannot independently establish physical ownership.
+    }
+  }
+  return false;
 }
 
 // The debug quick-access producer uses a configuration label and a separate
@@ -321,19 +360,34 @@ export async function folderCreateNewProject(
   const ownerBefore = await readCommandOwnerShell(cdp, ownerTab);
   const menuSpan = trace.start('multi-root-folder-create', { text: label, matches: matches.length });
   const expectedLabels = roots.map((root) => root.label).sort();
+  const expectedPhysicalRoot = matches[0].physical;
   const rootState = (reader: CdpEvaluator = cdp) =>
-    reader.evaluate<{ point: Point | null; selected: boolean; focused: boolean; roots: string[] }>(
+    reader.evaluate<{
+      point: Point | null;
+      selected: boolean;
+      focused: boolean;
+      roots: string[];
+      backing: ExplorerRootBackingIdentity | null;
+    }>(
       undefined,
       `(() => { ${visibleScript}
+        const normalizeExplorerRootAriaLabel=${normalizeExplorerRootAriaLabel.toString()};
         const rows=Array.from(document.querySelectorAll('.explorer-folders-view .monaco-list-row[aria-level="1"]')).filter(visible);
         const roots=rows.map(e=>text(e.querySelector('.label-name') || e));
         const matches=rows.filter(e=>text(e.querySelector('.label-name') || e)===${JSON.stringify(label)});
         const row=matches.length===1 ? matches[0] : null;
         const list=row?.closest('.monaco-list');
+        const resourceOwner=row?.querySelector('.explorer-item[aria-label], .explorer-item, [data-uri], [data-resource-uri]') || row;
+        const readAttribute=(...names) => names.map(name => resourceOwner?.getAttribute?.(name) || row?.getAttribute?.(name) || '').find(Boolean) || '';
         const focused=!!row && (row.contains(document.activeElement) ||
           (!!list && list.contains(document.activeElement) && list.getAttribute('aria-activedescendant')===row.id));
         return {roots, point:row ? point(row.querySelector('.label-name') || row) : null,
-          selected:!!row && row.getAttribute('aria-selected')==='true', focused};
+          selected:!!row && row.getAttribute('aria-selected')==='true', focused,
+          backing:row ? {
+            ariaLabel:normalizeExplorerRootAriaLabel(resourceOwner?.getAttribute?.('aria-label') || row.getAttribute('aria-label') || ''),
+            resourceUri:readAttribute('data-uri','data-resource-uri'),
+            dataIdentity:readAttribute('data-resource','data-id'),
+          } : null};
       })()`
     );
   const exactRoots = (actual: string[]) =>
@@ -382,12 +436,32 @@ export async function folderCreateNewProject(
       assert.ok(fresh.point);
       await clickPoint(cdp, fresh.point);
     }
-    await poll(rootState, (value) => value.selected && value.focused && exactRoots(value.roots), deadline, {
-      operation: 'explorer-root-focus',
-      parentOperation: menuSpan.id,
-    });
+    const pinnedRoot = await poll(
+      rootState,
+      (value) =>
+        value.selected &&
+        value.focused &&
+        exactRoots(value.roots) &&
+        explorerRootBackingMatchesPhysicalPath(value.backing, expectedPhysicalRoot),
+      deadline,
+      {
+        operation: 'explorer-root-focus',
+        parentOperation: menuSpan.id,
+      }
+    );
+    assert.ok(pinnedRoot.backing, 'Explorer root backing identity is required');
+    const pinnedBacking = pinnedRoot.backing;
     await options.checkpoint('root-selected');
-    await poll(rootState, (value) => value.selected && value.focused && exactRoots(value.roots), deadline);
+    await poll(
+      rootState,
+      (value) =>
+        value.selected &&
+        value.focused &&
+        exactRoots(value.roots) &&
+        sameExplorerRootBackingIdentity(value.backing, pinnedBacking) &&
+        explorerRootBackingMatchesPhysicalPath(value.backing, expectedPhysicalRoot),
+      deadline
+    );
     // Monaco List handles ContextMenu on keyup using its focused element as
     // the anchor. This is native UI input, not a command-service substitute.
     const dispatchContextMenu = (operation: string) =>
@@ -418,6 +492,8 @@ export async function folderCreateNewProject(
         !currentRoot.selected ||
         !currentRoot.focused ||
         !exactRoots(currentRoot.roots) ||
+        !sameExplorerRootBackingIdentity(currentRoot.backing, pinnedBacking) ||
+        !explorerRootBackingMatchesPhysicalPath(currentRoot.backing, expectedPhysicalRoot) ||
         !unchangedOwner
       ) {
         throw error;
@@ -436,18 +512,38 @@ export async function folderCreateNewProject(
         { operation: 'context-submenu-pointer-expanded-or-collapsed', parentOperation: menuSpan.id }
       );
       if (submenu.menuCount === 0) {
-        const recoveryRoot = await poll(rootState, (value) => value.selected && !!value.point && exactRoots(value.roots), deadline, {
-          operation: 'context-submenu-keyboard-root-rematch',
-          parentOperation: menuSpan.id,
-        });
+        const recoveryRoot = await poll(
+          rootState,
+          (value) =>
+            value.selected &&
+            !!value.point &&
+            exactRoots(value.roots) &&
+            sameExplorerRootBackingIdentity(value.backing, pinnedBacking) &&
+            explorerRootBackingMatchesPhysicalPath(value.backing, expectedPhysicalRoot),
+          deadline,
+          {
+            operation: 'context-submenu-keyboard-root-rematch',
+            parentOperation: menuSpan.id,
+          }
+        );
         if (!recoveryRoot.focused) {
           assert.ok(recoveryRoot.point);
           await clickPoint(cdp, recoveryRoot.point);
         }
-        await poll(rootState, (value) => value.selected && value.focused && exactRoots(value.roots), deadline, {
-          operation: 'context-submenu-keyboard-root-focus',
-          parentOperation: menuSpan.id,
-        });
+        await poll(
+          rootState,
+          (value) =>
+            value.selected &&
+            value.focused &&
+            exactRoots(value.roots) &&
+            sameExplorerRootBackingIdentity(value.backing, pinnedBacking) &&
+            explorerRootBackingMatchesPhysicalPath(value.backing, expectedPhysicalRoot),
+          deadline,
+          {
+            operation: 'context-submenu-keyboard-root-focus',
+            parentOperation: menuSpan.id,
+          }
+        );
         await trace.run('context-submenu-keyboard-reopen', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
         await poll(
           () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
@@ -467,6 +563,14 @@ export async function folderCreateNewProject(
           ]);
           assert.ok(currentRoot.selected, 'Keyboard parent recovery requires the exact selected physical root');
           assert.ok(exactRoots(currentRoot.roots), 'Keyboard parent recovery observed a changed Explorer root population');
+          assert.ok(
+            sameExplorerRootBackingIdentity(currentRoot.backing, pinnedBacking),
+            'Keyboard parent recovery observed a changed Explorer root backing identity'
+          );
+          assert.ok(
+            explorerRootBackingMatchesPhysicalPath(currentRoot.backing, expectedPhysicalRoot),
+            'Keyboard parent recovery observed a foreign physical Explorer resource'
+          );
           assert.ok(ownerUnchanged(currentOwner), 'Keyboard parent recovery observed a changed Mapper owner population');
           return {
             currentMenu,

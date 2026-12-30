@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { test, mock } from 'node:test';
 import nativeFs from 'node:fs';
@@ -851,6 +852,8 @@ function folderMenuFixture(
     reopenedParentNotActive?: boolean;
     ambiguousReopenedParent?: boolean;
     changeRootAfterReopen?: boolean;
+    swapRootResourceAfterReopen?: boolean;
+    detachRootAfterReopen?: boolean;
     requireSecondCommandActivation?: boolean;
     openWizardBeforeMenuCloses?: boolean;
   } = {}
@@ -870,7 +873,9 @@ function folderMenuFixture(
     </div>
     <div class="explorer-folders-view"><div class="monaco-list" role="tree" tabindex="0">
       <div class="monaco-list-row" id="root-first" role="treeitem" aria-level="1" aria-selected="false">
-        <div class="monaco-icon-label"><span class="label-name" data-box="20,100,180,20">Root alias</span></div>
+        <div class="explorer-item" aria-label="${folder}" data-uri="${pathToFileURL(folder).href}">
+          <div class="monaco-icon-label"><span class="label-name" data-box="20,100,180,20">Root alias</span></div>
+        </div>
       </div>
     </div></div>`);
   const { document, window } = fixture;
@@ -1034,6 +1039,17 @@ function folderMenuFixture(
     }
     if (options.changeRootAfterReopen && contextMenuCount === 2) {
       row.querySelector('.label-name').textContent = 'Changed root';
+    }
+    if (options.swapRootResourceAfterReopen && contextMenuCount === 2) {
+      const replacementRoot = path.join(root, 'physical-replacement');
+      fs.mkdirSync(replacementRoot, { recursive: true });
+      const replacement = row.cloneNode(true) as any;
+      replacement.querySelector('.explorer-item')?.setAttribute('aria-label', replacementRoot);
+      replacement.querySelector('.explorer-item')?.setAttribute('data-uri', pathToFileURL(replacementRoot).href);
+      row.replaceWith(replacement);
+    }
+    if (options.detachRootAfterReopen && contextMenuCount === 2) {
+      row.remove();
     }
     const openProductionSubmenu = () => {
       if (document.querySelectorAll('.context-view').length === 1) {
@@ -1666,12 +1682,17 @@ test('Linux Mapper artifact replay focuses the unique reopened parent by its obs
 });
 
 test('Linux Mapper parent recovery fails closed for ambiguous parent identity or changed physical root', async () => {
-  for (const options of [{ ambiguousReopenedParent: true }, { changeRootAfterReopen: true }]) {
+  for (const control of [
+    { options: { ambiguousReopenedParent: true }, error: /one exact enabled parent label/ },
+    { options: { changeRootAfterReopen: true }, error: /exact selected physical root|changed Explorer root/ },
+    { options: { swapRootResourceAfterReopen: true }, error: /changed Explorer root backing identity|foreign physical Explorer resource/ },
+    { options: { detachRootAfterReopen: true }, error: /exact selected physical root/ },
+  ]) {
     const fixture = folderMenuFixture({
       delayedProductionSubmenu: true,
       collapseFirstSubmenuHover: true,
       reopenedParentNotActive: true,
-      ...options,
+      ...control.options,
     });
     try {
       await assert.rejects(
@@ -1680,7 +1701,7 @@ test('Linux Mapper parent recovery fails closed for ambiguous parent identity or
           commandLabel: 'Add mapper',
           checkpoint: async () => undefined,
         }),
-        options.ambiguousReopenedParent ? /one exact enabled parent label/ : /exact selected physical root|changed Explorer root/
+        control.error
       );
       assert.equal(fixture.contextMenuCount(), 2, 'Failure must not open another parent menu');
       assert.equal(fixture.commandActivationCount(), 0, 'Failure must not activate a child command');
