@@ -1724,6 +1724,28 @@ test('Explorer root admission prefers URI identity and preserves an unambiguous 
       'A foreign authoritative URI cannot be replaced by an expected ARIA label'
     );
     fs.rmSync(literalSuffix, { recursive: true, force: true });
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(plain, literalSuffix, linkType);
+    assert.equal(
+      explorerRootBackingMatchesPhysicalPath({ ariaLabel: emphasized, resourceUri: '', dataIdentity: '' }, expected),
+      true,
+      'Raw and stripped ARIA spellings may resolve to one canonical physical root'
+    );
+    fs.rmSync(literalSuffix, { recursive: true, force: true });
+    fs.symlinkSync(path.join(root, 'missing-target'), literalSuffix, linkType);
+    assert.equal(
+      explorerRootBackingMatchesPhysicalPath({ ariaLabel: emphasized, resourceUri: '', dataIdentity: '' }, expected),
+      false,
+      'A broken raw candidate must fail closed even when the stripped root exists'
+    );
+    fs.rmSync(literalSuffix, { recursive: true, force: true });
+    fs.symlinkSync(literalSuffix, literalSuffix, linkType);
+    assert.equal(
+      explorerRootBackingMatchesPhysicalPath({ ariaLabel: emphasized, resourceUri: '', dataIdentity: '' }, expected),
+      false,
+      'A cyclic raw candidate must fail closed even when the stripped root exists'
+    );
+    fs.rmSync(literalSuffix, { recursive: true, force: true });
     const plainIdentity = { ariaLabel: plain, resourceUri: '', dataIdentity: '' };
     const emphasizedIdentity = { ariaLabel: emphasized, resourceUri: '', dataIdentity: '' };
     assert.equal(explorerRootBackingMatchesPhysicalPath(emphasizedIdentity, expected), true);

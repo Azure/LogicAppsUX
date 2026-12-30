@@ -55,16 +55,38 @@ export interface ExplorerRootBackingIdentity {
 
 const explorerEmphasisSuffix = /\s+\u2022\s+Contains emphasized items$/i;
 
-function existingPhysicalExplorerPath(value: string): string | undefined {
+type ExplorerPathResolution = { status: 'absent' } | { status: 'invalid' } | { status: 'resolved'; canonicalPath: string };
+
+function resolvePhysicalExplorerCandidate(value: string): ExplorerPathResolution {
   if (!value) {
-    return undefined;
+    return { status: 'absent' };
+  }
+  let physical: string;
+  try {
+    physical = value.startsWith('file:') ? fileURLToPath(value) : value;
+  } catch {
+    return { status: 'invalid' };
+  }
+  if (!path.isAbsolute(physical)) {
+    return { status: 'invalid' };
   }
   try {
-    const physical = value.startsWith('file:') ? fileURLToPath(value) : value;
-    return path.isAbsolute(physical) ? normalizePhysicalPath(physical) : undefined;
-  } catch {
-    return undefined;
+    fs.lstatSync(physical);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { status: 'absent' } : { status: 'invalid' };
   }
+  try {
+    return { status: 'resolved', canonicalPath: normalizePhysicalPath(physical) };
+  } catch {
+    // lstat succeeded, so realpath failure is a broken/cyclic link rather than
+    // an absent optional presentation candidate.
+    return { status: 'invalid' };
+  }
+}
+
+function existingPhysicalExplorerPath(value: string): string | undefined {
+  const resolution = resolvePhysicalExplorerCandidate(value);
+  return resolution.status === 'resolved' ? resolution.canonicalPath : undefined;
 }
 
 export function explorerRootBackingMatchesPhysicalPath(identity: ExplorerRootBackingIdentity | null, expectedPhysical: string): boolean {
@@ -83,10 +105,18 @@ export function explorerRootBackingMatchesPhysicalPath(identity: ExplorerRootBac
   const raw = identity.ariaLabel;
   const stripped = raw.replace(explorerEmphasisSuffix, '');
   const ariaCandidates = raw === stripped ? [raw] : [raw, stripped];
-  const resolvedAriaPaths = ariaCandidates.map(existingPhysicalExplorerPath).filter((value): value is string => !!value);
+  const resolutions = ariaCandidates.map(resolvePhysicalExplorerCandidate);
+  if (resolutions.some((resolution) => resolution.status === 'invalid')) {
+    return false;
+  }
+  const resolvedAriaPaths = resolutions
+    .filter((resolution): resolution is Extract<ExplorerPathResolution, { status: 'resolved' }> => resolution.status === 'resolved')
+    .map((resolution) => resolution.canonicalPath);
+  const uniqueAriaPaths = [...new Set(resolvedAriaPaths)];
   // A literal directory may itself end in the VS Code presentation suffix.
-  // When both raw and stripped spellings exist, ARIA alone is ambiguous.
-  return resolvedAriaPaths.length === 1 && resolvedAriaPaths[0] === expectedPhysical;
+  // Distinct canonical roots are ambiguous, while symlink-equivalent spellings
+  // identify the same physical resource.
+  return uniqueAriaPaths.length === 1 && uniqueAriaPaths[0] === expectedPhysical;
 }
 
 export function sameExplorerRootBackingIdentity(
