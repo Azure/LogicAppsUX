@@ -47,10 +47,12 @@ import {
   assertProjectSetupForm,
   assertMapper,
   assertSequentialDebug,
+  explorerRootBackingMatchesPhysicalPath,
   folderCreateNewProject,
   poll,
   readQuickInputState,
   selectFolderDebugConfiguration,
+  sameExplorerRootBackingIdentity,
   stopFolderDebugSession,
   command as multiRootCommand,
   type FolderMenuCheckpoint,
@@ -69,6 +71,7 @@ import { createMultiRootAzureSetup } from './workspaceMultiRootAzure';
 import { workbenchPromptDomScript } from './workbenchPrompts';
 import { setScreenshotFileSystemForTests } from './screenshot';
 import { boundedCdp, type ContextSubmenuState } from './workbenchCdpActions';
+import { normalizeFsPath } from './testUtils';
 import {
   isCreatedProjectMaterialized,
   multiRootProjectWizardText,
@@ -854,6 +857,9 @@ function folderMenuFixture(
     changeRootAfterReopen?: boolean;
     swapRootResourceAfterReopen?: boolean;
     detachRootAfterReopen?: boolean;
+    rootResourceUriAbsent?: boolean;
+    emphasizeAriaAfterReopen?: boolean;
+    ambiguousLiteralSuffixAfterReopen?: boolean;
     requireSecondCommandActivation?: boolean;
     openWizardBeforeMenuCloses?: boolean;
   } = {}
@@ -873,7 +879,7 @@ function folderMenuFixture(
     </div>
     <div class="explorer-folders-view"><div class="monaco-list" role="tree" tabindex="0">
       <div class="monaco-list-row" id="root-first" role="treeitem" aria-level="1" aria-selected="false">
-        <div class="explorer-item" aria-label="${folder}" data-uri="${pathToFileURL(folder).href}">
+        <div class="explorer-item" aria-label="${folder}" ${options.rootResourceUriAbsent ? '' : `data-uri="${pathToFileURL(folder).href}"`}>
           <div class="monaco-icon-label"><span class="label-name" data-box="20,100,180,20">Root alias</span></div>
         </div>
       </div>
@@ -1050,6 +1056,15 @@ function folderMenuFixture(
     }
     if (options.detachRootAfterReopen && contextMenuCount === 2) {
       row.remove();
+    }
+    if (options.emphasizeAriaAfterReopen && contextMenuCount === 2) {
+      row.querySelector('.explorer-item')?.setAttribute('aria-label', `${folder} • Contains emphasized items`);
+    }
+    if (options.ambiguousLiteralSuffixAfterReopen && contextMenuCount === 2) {
+      const literalSuffixRoot = `${folder} • Contains emphasized items`;
+      fs.mkdirSync(literalSuffixRoot, { recursive: true });
+      row.querySelector('.explorer-item')?.setAttribute('aria-label', literalSuffixRoot);
+      row.querySelector('.explorer-item')?.removeAttribute('data-uri');
     }
     const openProductionSubmenu = () => {
       if (document.querySelectorAll('.context-view').length === 1) {
@@ -1681,12 +1696,75 @@ test('Linux Mapper artifact replay focuses the unique reopened parent by its obs
   }
 });
 
+test('Explorer root admission prefers URI identity and preserves an unambiguous emphasized ARIA fallback', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-aria-identity-'));
+  const plain = path.join(root, 'physical-root');
+  const literalSuffix = `${plain} • Contains emphasized items`;
+  fs.mkdirSync(plain);
+  fs.mkdirSync(literalSuffix);
+  try {
+    const expected = normalizeFsPath(fs.realpathSync.native(plain));
+    const emphasized = `${plain} • Contains emphasized items`;
+    assert.equal(
+      explorerRootBackingMatchesPhysicalPath({ ariaLabel: emphasized, resourceUri: pathToFileURL(plain).href, dataIdentity: '' }, expected),
+      true,
+      'An exact resource URI is authoritative over an ambiguous presentation suffix'
+    );
+    assert.equal(
+      explorerRootBackingMatchesPhysicalPath({ ariaLabel: emphasized, resourceUri: '', dataIdentity: '' }, expected),
+      false,
+      'ARIA alone must reject two valid raw/stripped physical paths'
+    );
+    assert.equal(
+      explorerRootBackingMatchesPhysicalPath(
+        { ariaLabel: plain, resourceUri: pathToFileURL(literalSuffix).href, dataIdentity: '' },
+        expected
+      ),
+      false,
+      'A foreign authoritative URI cannot be replaced by an expected ARIA label'
+    );
+    fs.rmSync(literalSuffix, { recursive: true, force: true });
+    const plainIdentity = { ariaLabel: plain, resourceUri: '', dataIdentity: '' };
+    const emphasizedIdentity = { ariaLabel: emphasized, resourceUri: '', dataIdentity: '' };
+    assert.equal(explorerRootBackingMatchesPhysicalPath(emphasizedIdentity, expected), true);
+    assert.equal(sameExplorerRootBackingIdentity(plainIdentity, emphasizedIdentity, expected), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Linux Mapper recovery accepts a unique emphasized ARIA fallback when resource URI is absent', async () => {
+  const fixture = folderMenuFixture({
+    delayedProductionSubmenu: true,
+    collapseFirstSubmenuHover: true,
+    reopenedParentNotActive: true,
+    rootResourceUriAbsent: true,
+    emphasizeAriaAfterReopen: true,
+  });
+  try {
+    const result = await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 5000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      commandLabel: 'Add mapper',
+      checkpoint: async () => undefined,
+    });
+    assert.equal(result.ownerHost, 'project');
+    assert.equal(fixture.contextMenuCount(), 2);
+    assert.equal(fixture.commandActivationCount(), 1);
+  } finally {
+    fixture.dispose();
+  }
+});
+
 test('Linux Mapper parent recovery fails closed for ambiguous parent identity or changed physical root', async () => {
   for (const control of [
     { options: { ambiguousReopenedParent: true }, error: /one exact enabled parent label/ },
     { options: { changeRootAfterReopen: true }, error: /exact selected physical root|changed Explorer root/ },
     { options: { swapRootResourceAfterReopen: true }, error: /changed Explorer root backing identity|foreign physical Explorer resource/ },
     { options: { detachRootAfterReopen: true }, error: /exact selected physical root/ },
+    {
+      options: { rootResourceUriAbsent: true, ambiguousLiteralSuffixAfterReopen: true },
+      error: /changed Explorer root backing identity|foreign physical Explorer resource/,
+    },
   ]) {
     const fixture = folderMenuFixture({
       delayedProductionSubmenu: true,

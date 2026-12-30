@@ -8,7 +8,6 @@ import { type CdpEvaluator, type Point, clickPoint, pressKey } from './cdpFormHe
 import { remainingBudget } from './workspaceMultiRootCollector';
 import type { MultiRootBootstrapAttestation } from './workspaceMultiRootBootstrap';
 import { assertFuncRuntimeResolution, type FuncRuntimeResolution } from './workspaceMultiRootLaunch';
-import { normalizeExplorerRootAriaLabel } from './physicalWorkspaceIdentity';
 import { normalizeFsPath } from './testUtils';
 import { operationDiagnostics as trace } from './operationDiagnostics';
 import { diagnosticState } from '../../../scripts/e2e-cli-diagnostics';
@@ -54,35 +53,55 @@ export interface ExplorerRootBackingIdentity {
   dataIdentity: string;
 }
 
-export function sameExplorerRootBackingIdentity(
-  left: ExplorerRootBackingIdentity | null,
-  right: ExplorerRootBackingIdentity | null
-): boolean {
-  return (
-    left !== null &&
-    right !== null &&
-    left.ariaLabel === right.ariaLabel &&
-    left.resourceUri === right.resourceUri &&
-    left.dataIdentity === right.dataIdentity
-  );
+const explorerEmphasisSuffix = /\s+\u2022\s+Contains emphasized items$/i;
+
+function existingPhysicalExplorerPath(value: string): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  try {
+    const physical = value.startsWith('file:') ? fileURLToPath(value) : value;
+    return path.isAbsolute(physical) ? normalizePhysicalPath(physical) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-function explorerRootBackingMatchesPhysicalPath(identity: ExplorerRootBackingIdentity | null, expectedPhysical: string): boolean {
+export function explorerRootBackingMatchesPhysicalPath(identity: ExplorerRootBackingIdentity | null, expectedPhysical: string): boolean {
   if (!identity) {
     return false;
   }
-  for (const candidate of [identity.ariaLabel, identity.resourceUri, identity.dataIdentity].filter(Boolean)) {
-    try {
-      const physical = candidate.startsWith('file:') ? fileURLToPath(candidate) : candidate;
-      if (path.isAbsolute(physical) && normalizePhysicalPath(physical) === expectedPhysical) {
-        return true;
-      }
-    } catch {
-      // Non-file resource/data attributes are retained in the immutable
-      // composite but cannot independently establish physical ownership.
-    }
+  const authoritativeValues = [identity.resourceUri, identity.dataIdentity].filter(Boolean);
+  const authoritativePaths = authoritativeValues.map(existingPhysicalExplorerPath).filter((value): value is string => !!value);
+  if (identity.resourceUri) {
+    const resourcePath = existingPhysicalExplorerPath(identity.resourceUri);
+    return !!resourcePath && authoritativePaths.length > 0 && new Set(authoritativePaths).size === 1 && resourcePath === expectedPhysical;
   }
-  return false;
+  if (authoritativePaths.length > 0) {
+    return new Set(authoritativePaths).size === 1 && authoritativePaths[0] === expectedPhysical;
+  }
+  const raw = identity.ariaLabel;
+  const stripped = raw.replace(explorerEmphasisSuffix, '');
+  const ariaCandidates = raw === stripped ? [raw] : [raw, stripped];
+  const resolvedAriaPaths = ariaCandidates.map(existingPhysicalExplorerPath).filter((value): value is string => !!value);
+  // A literal directory may itself end in the VS Code presentation suffix.
+  // When both raw and stripped spellings exist, ARIA alone is ambiguous.
+  return resolvedAriaPaths.length === 1 && resolvedAriaPaths[0] === expectedPhysical;
+}
+
+export function sameExplorerRootBackingIdentity(
+  left: ExplorerRootBackingIdentity | null,
+  right: ExplorerRootBackingIdentity | null,
+  expectedPhysical: string
+): boolean {
+  if (!left || !right) {
+    return false;
+  }
+  const hasAuthoritativeIdentity = !!left.resourceUri || !!right.resourceUri || !!left.dataIdentity || !!right.dataIdentity;
+  if (hasAuthoritativeIdentity && (left.resourceUri !== right.resourceUri || left.dataIdentity !== right.dataIdentity)) {
+    return false;
+  }
+  return explorerRootBackingMatchesPhysicalPath(left, expectedPhysical) && explorerRootBackingMatchesPhysicalPath(right, expectedPhysical);
 }
 
 // The debug quick-access producer uses a configuration label and a separate
@@ -371,7 +390,6 @@ export async function folderCreateNewProject(
     }>(
       undefined,
       `(() => { ${visibleScript}
-        const normalizeExplorerRootAriaLabel=${normalizeExplorerRootAriaLabel.toString()};
         const rows=Array.from(document.querySelectorAll('.explorer-folders-view .monaco-list-row[aria-level="1"]')).filter(visible);
         const roots=rows.map(e=>text(e.querySelector('.label-name') || e));
         const matches=rows.filter(e=>text(e.querySelector('.label-name') || e)===${JSON.stringify(label)});
@@ -384,7 +402,7 @@ export async function folderCreateNewProject(
         return {roots, point:row ? point(row.querySelector('.label-name') || row) : null,
           selected:!!row && row.getAttribute('aria-selected')==='true', focused,
           backing:row ? {
-            ariaLabel:normalizeExplorerRootAriaLabel(resourceOwner?.getAttribute?.('aria-label') || row.getAttribute('aria-label') || ''),
+            ariaLabel:resourceOwner?.getAttribute?.('aria-label') || row.getAttribute('aria-label') || '',
             resourceUri:readAttribute('data-uri','data-resource-uri'),
             dataIdentity:readAttribute('data-resource','data-id'),
           } : null};
@@ -458,7 +476,7 @@ export async function folderCreateNewProject(
         value.selected &&
         value.focused &&
         exactRoots(value.roots) &&
-        sameExplorerRootBackingIdentity(value.backing, pinnedBacking) &&
+        sameExplorerRootBackingIdentity(value.backing, pinnedBacking, expectedPhysicalRoot) &&
         explorerRootBackingMatchesPhysicalPath(value.backing, expectedPhysicalRoot),
       deadline
     );
@@ -492,7 +510,7 @@ export async function folderCreateNewProject(
         !currentRoot.selected ||
         !currentRoot.focused ||
         !exactRoots(currentRoot.roots) ||
-        !sameExplorerRootBackingIdentity(currentRoot.backing, pinnedBacking) ||
+        !sameExplorerRootBackingIdentity(currentRoot.backing, pinnedBacking, expectedPhysicalRoot) ||
         !explorerRootBackingMatchesPhysicalPath(currentRoot.backing, expectedPhysicalRoot) ||
         !unchangedOwner
       ) {
@@ -518,7 +536,7 @@ export async function folderCreateNewProject(
             value.selected &&
             !!value.point &&
             exactRoots(value.roots) &&
-            sameExplorerRootBackingIdentity(value.backing, pinnedBacking) &&
+            sameExplorerRootBackingIdentity(value.backing, pinnedBacking, expectedPhysicalRoot) &&
             explorerRootBackingMatchesPhysicalPath(value.backing, expectedPhysicalRoot),
           deadline,
           {
@@ -536,7 +554,7 @@ export async function folderCreateNewProject(
             value.selected &&
             value.focused &&
             exactRoots(value.roots) &&
-            sameExplorerRootBackingIdentity(value.backing, pinnedBacking) &&
+            sameExplorerRootBackingIdentity(value.backing, pinnedBacking, expectedPhysicalRoot) &&
             explorerRootBackingMatchesPhysicalPath(value.backing, expectedPhysicalRoot),
           deadline,
           {
@@ -564,7 +582,7 @@ export async function folderCreateNewProject(
           assert.ok(currentRoot.selected, 'Keyboard parent recovery requires the exact selected physical root');
           assert.ok(exactRoots(currentRoot.roots), 'Keyboard parent recovery observed a changed Explorer root population');
           assert.ok(
-            sameExplorerRootBackingIdentity(currentRoot.backing, pinnedBacking),
+            sameExplorerRootBackingIdentity(currentRoot.backing, pinnedBacking, expectedPhysicalRoot),
             'Keyboard parent recovery observed a changed Explorer root backing identity'
           );
           assert.ok(
