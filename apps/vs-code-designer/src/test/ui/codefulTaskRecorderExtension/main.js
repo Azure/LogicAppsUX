@@ -39,13 +39,14 @@ const vscode = require('vscode');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { watchLifecycleShutdownTrigger } = require('./lifecycleShutdownTrigger');
 let lifecycle;
 let lifecycleShutdown;
-let lifecycleInterval;
+let lifecycleTrigger;
 
 function shutdownLifecycle() {
   if (lifecycleShutdown) return lifecycleShutdown;
-  clearInterval(lifecycleInterval);
+  lifecycleTrigger?.dispose();
   lifecycleShutdown = Promise.resolve(lifecycle).then(async (observer) => {
     try {
       await observer?.shutdown();
@@ -342,17 +343,11 @@ function activate(context) {
     // awaits/propagates the same installation promise.
     lifecycle.catch((error) => console.error('[lifecycle-recorder] observer installation failed', error));
     const shutdownTrigger = path.join(process.env.LA_E2E_LIFECYCLE_DIR, 'shutdown.trigger');
-    lifecycleInterval = setInterval(() => {
-      if (!fs.existsSync(shutdownTrigger)) return;
-      // The lifecycle directory can contain several admitted extension hosts
-      // after a workspace/window handoff. Keep the trigger present so every
-      // host observes the same broadcast; shutdownLifecycle clears this host's
-      // interval and memoizes its one shutdown.
-      shutdownLifecycle().catch((error) => {
-        console.error('[lifecycle-recorder] actual shutdown failed', error);
-      });
-    }, 100);
-    context.subscriptions.push({ dispose: () => clearInterval(lifecycleInterval) });
+    lifecycleTrigger = watchLifecycleShutdownTrigger({
+      triggerPath: shutdownTrigger,
+      shutdown: shutdownLifecycle,
+    });
+    context.subscriptions.push(lifecycleTrigger);
   }
   const eventsFile = resolveEventsFile();
   const triggerDir = resolveTriggerDir();

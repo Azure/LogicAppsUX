@@ -453,6 +453,12 @@ test('retained-handle exit proof requires matching creation and kernel exit; liv
 function recorderHarness(f, install) {
   const intervals = new Map();
   let timerId = 0;
+  const scheduleInterval = (callback, ms) => {
+    const id = ++timerId;
+    intervals.set(id, { callback, ms });
+    return id;
+  };
+  const clearScheduledInterval = (id) => intervals.delete(id);
   const disposable = () => ({ dispose() {} });
   const api = { tasks: new Proxy({}, { get: () => disposable }), commands: { registerCommand: disposable } };
   const module = { exports: {} };
@@ -460,7 +466,32 @@ function recorderHarness(f, install) {
     fs.readFileSync(path.join(__dirname, '../src/test/ui/codefulTaskRecorderExtension/main.js'), 'utf8'),
     {
       module,
-      require: (id) => (id === 'vscode' ? api : id === './vscode-lifecycle-observer' ? { installLifecycleObserver: install } : require(id)),
+      require: (id) =>
+        id === 'vscode'
+          ? api
+          : id === './vscode-lifecycle-observer'
+            ? { installLifecycleObserver: install }
+            : id === './lifecycleShutdownTrigger'
+              ? {
+                  watchLifecycleShutdownTrigger: ({ triggerPath, shutdown }) => {
+                    let stopped = false;
+                    const interval = scheduleInterval(() => {
+                      if (stopped || !fs.existsSync(triggerPath)) return;
+                      stopped = true;
+                      clearScheduledInterval(interval);
+                      Promise.resolve()
+                        .then(shutdown)
+                        .catch(() => {});
+                    }, 100);
+                    return {
+                      dispose() {
+                        stopped = true;
+                        clearScheduledInterval(interval);
+                      },
+                    };
+                  },
+                }
+              : require(id),
       process: {
         env: {
           ...f.launch.environment,
@@ -469,12 +500,8 @@ function recorderHarness(f, install) {
         },
       },
       console: { log() {}, error() {} },
-      setInterval: (callback, ms) => {
-        const id = ++timerId;
-        intervals.set(id, { callback, ms });
-        return id;
-      },
-      clearInterval: (id) => intervals.delete(id),
+      setInterval: scheduleInterval,
+      clearInterval: clearScheduledInterval,
       setTimeout,
       clearTimeout,
     },

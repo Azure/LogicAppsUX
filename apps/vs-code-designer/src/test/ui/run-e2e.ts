@@ -24,7 +24,7 @@ import AdmZip from 'adm-zip';
 import { DEFAULT_STORAGE_FOLDER, ExTester } from 'vscode-extension-tester';
 import { getExTesterCliEnvironment, resolveCachedExTesterRuntime } from './extesterRuntime';
 import { isExecutableFile } from './runtimeBinaryCheck';
-import { disableSharedCompilationForCodefulTasks } from './lifecycleFinalizationShared';
+import { patchCodefulTasksFileForSharedCompilation } from './lifecycleFinalizationShared';
 import {
   type CustomCodeDotNetTarget,
   canonicalizeDotNetBinary,
@@ -946,7 +946,13 @@ async function main(): Promise<void> {
     const outTestDir = path.join(projectDir, 'out', 'test');
     const files = (
       earlyMode === 'extesterruntimeonly'
-        ? ['extesterRuntime.test.js', 'createWorkspaceShared.test.js', 'lifecycleFinalizationShared.test.js']
+        ? [
+            'extesterRuntime.test.js',
+            'createWorkspaceShared.test.js',
+            'lifecycleFinalizationShared.test.js',
+            'codefulTasksFinalization.test.js',
+            'lifecycleRecorderBroadcast.test.js',
+          ]
         : ['bundleCdnHealth.test.js']
     ).map((file) => path.join(outTestDir, file).replace(/\\/g, '/'));
     for (const file of files) {
@@ -2451,8 +2457,7 @@ namespace ${namespaceName}
     }
     fs.writeFileSync(programFile, patchedProgram, 'utf8');
 
-    const patchedTasks = disableSharedCompilationForCodefulTasks(JSON.parse(fs.readFileSync(tasksFile, 'utf8')));
-    fs.writeFileSync(tasksFile, `${JSON.stringify(patchedTasks.tasksJson, null, 2)}\n`, 'utf8');
+    const patchedTaskLabels = patchCodefulTasksFileForSharedCompilation(tasksFile);
 
     for (const connectionArtifact of ['connections.json', 'parameters.json']) {
       const artifactPath = path.join(entry.appDir, connectionArtifact);
@@ -2463,7 +2468,7 @@ namespace ${namespaceName}
     }
 
     console.log(`  Patched ${variant} generated codeful workflow to built-in HTTP trigger + Response: ${workflowFile}`);
-    console.log(`  Disabled shared compilation for ${variant} codeful tasks: ${patchedTasks.patchedLabels.join(', ')}`);
+    console.log(`  Disabled shared compilation for ${variant} codeful tasks: ${patchedTaskLabels.join(', ')}`);
   };
 
   const removeDesignTimeEvidence = async (entry: CodefulWorkspaceEntry, variant: string): Promise<void> => {
