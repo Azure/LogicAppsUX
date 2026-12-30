@@ -1432,15 +1432,17 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
 
 function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePlatform = process.platform) {
   const safeOwnershipPath = (file) => {
-    if (typeof file !== 'string' || file.length > 32768 || !path.isAbsolute(file) || !metadataScope.LA_E2E_CLI_EXTENSIONS_DIR) return false;
-    const relative = path.relative(metadataScope.LA_E2E_CLI_EXTENSIONS_DIR, file).replace(/\\/g, '/');
-    if (nativePlatform === 'win32')
-      return /^ms-dotnettools\.csharp-[^/]+\/\.roslyn\/Microsoft\.CodeAnalysis\.LanguageServer\.exe$/i.test(relative);
-    const prefix = /^ms-dotnettools\.csharp-[^/]+\/\.roslyn\//;
-    return (
-      prefix.test(relative) &&
-      relative.replace(prefix, '') === `Microsoft.CodeAnalysis.LanguageServer${nativePlatform === 'win32' ? '.exe' : ''}`
-    );
+    if (typeof file !== 'string' || file.length > 32768 || !path.isAbsolute(file)) return false;
+    const roots = [
+      metadataScope.LA_E2E_CLI_EXTENSIONS_DIR,
+      metadataScope.LA_E2E_RUNTIME_DEPS_ROOT,
+      nativePlatform === 'win32' ? metadataScope.SystemRoot || process.env.SystemRoot : undefined,
+      nativePlatform === 'win32' ? metadataScope.ProgramFiles || process.env.ProgramFiles : undefined,
+    ].filter((root) => typeof root === 'string' && path.isAbsolute(root));
+    return roots.some((root) => {
+      const relative = path.relative(root, file);
+      return relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+    });
   };
   if (value === undefined) {
     return { processes: [], valid: true };
@@ -1459,7 +1461,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
     'inspection-failed',
   ]);
   const safeMarkerPattern = /^(?:--type|--utility-sub-type)=[A-Za-z0-9._-]{1,128}$/;
-  const safeModulePattern = /^[^\\/:*?"<>|]{1,128}\.(?:c?js|mjs|dll|exe)$/i;
+  const safeModulePattern = /^[^\\/:*?"<>|]{1,128}\.(?:c?js|mjs|dll|exe|ps1)$/i;
   const processes = [];
   let valid = true;
   for (const entry of value) {

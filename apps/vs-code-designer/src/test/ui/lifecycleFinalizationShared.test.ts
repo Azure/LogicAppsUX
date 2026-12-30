@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import {
   disableSharedCompilationForCodefulTasks,
+  lifecycleCompilerIsolationEnvironment,
   lifecycleFinalizationConstants,
   summarizeLifecycleShutdownCoverage,
   type LifecycleBoundaryRecord,
@@ -119,5 +120,13 @@ describe('lifecycle finalization shared controls', () => {
     ];
 
     assert.deepStrictEqual(summarizeLifecycleShutdownCoverage(records).pendingHostKeys, ['101:original']);
+  });
+
+  it('disables shared compiler and MSBuild servers for every contained ExTester process', () => {
+    assert.deepStrictEqual(lifecycleCompilerIsolationEnvironment, {
+      UseSharedCompilation: 'false',
+      DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+      MSBUILDDISABLENODEREUSE: '1',
+    });
   });
 });

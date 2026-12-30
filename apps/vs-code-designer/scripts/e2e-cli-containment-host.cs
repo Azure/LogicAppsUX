@@ -412,6 +412,46 @@ public static class E2eCliContainmentHost
         return result.Append(']').ToString();
     }
 
+    private static bool SafeOwnedPath(string value)
+    {
+        if (String.IsNullOrEmpty(value) || !Path.IsPathRooted(value))
+        {
+            return false;
+        }
+        string full;
+        try
+        {
+            full = Path.GetFullPath(value).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        }
+        catch
+        {
+            return false;
+        }
+        foreach (var rootValue in new[] {
+            Environment.GetEnvironmentVariable("LA_E2E_CLI_EXTENSIONS_DIR"),
+            Environment.GetEnvironmentVariable("LA_E2E_RUNTIME_DEPS_ROOT"),
+            Environment.GetEnvironmentVariable("SystemRoot"),
+            Environment.GetEnvironmentVariable("ProgramFiles")
+        })
+        {
+            if (String.IsNullOrEmpty(rootValue)) continue;
+            string root;
+            try
+            {
+                root = Path.GetFullPath(rootValue).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            }
+            catch
+            {
+                continue;
+            }
+            if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static string SafeCommandSummary(string commandLine)
     {
         var arguments = ParseCommandLine(commandLine);
@@ -445,6 +485,7 @@ public static class E2eCliContainmentHost
                 extension.Equals(".cjs", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".mjs", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
             {
                 var basename = Path.GetFileName(argument);
@@ -453,12 +494,10 @@ public static class E2eCliContainmentHost
                     moduleBasenames.Add(basename);
                 }
             }
-        }
-        // Retain only argv[0], not arbitrary script paths or secret-bearing
-        // command arguments. Consumers publish it only inside the known seed.
-        if (arguments.Count > 0 && Path.IsPathRooted(arguments[0]))
-        {
-            payloadPaths.Add(arguments[0]);
+            if (payloadPaths.Count < 16 && SafeOwnedPath(argument) && !payloadPaths.Contains(argument))
+            {
+                payloadPaths.Add(argument);
+            }
         }
         return "{\"argumentCount\":" + arguments.Count +
             ",\"safeMarkers\":" + JsonStringArray(safeMarkers) +
@@ -641,6 +680,54 @@ public static class E2eCliContainmentHost
         }
     }
 
+    private static List<uint> DescendantProcessIds(IntPtr job, List<uint> roots)
+    {
+        var active = ActiveProcessIds(job);
+        var activeSet = new HashSet<uint>(active);
+        var parents = new Dictionary<uint, uint>();
+        foreach (var processId in active)
+        {
+            var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+            if (process == IntPtr.Zero)
+            {
+                continue;
+            }
+            try
+            {
+                bool inJob;
+                if (IsProcessInJob(process, job, out inJob) && inJob)
+                {
+                    parents[processId] = ParentProcessId(process);
+                }
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
+        }
+        var descendants = new List<uint>();
+        foreach (var processId in active)
+        {
+            var current = processId;
+            var visited = new HashSet<uint>();
+            while (current > 0 && visited.Add(current) && visited.Count <= 64)
+            {
+                if (roots.Contains(current))
+                {
+                    descendants.Add(processId);
+                    break;
+                }
+                uint parent;
+                if (!parents.TryGetValue(current, out parent) || (!activeSet.Contains(parent) && !roots.Contains(parent)))
+                {
+                    break;
+                }
+                current = parent;
+            }
+        }
+        return descendants;
+    }
+
     // Test-only read-only observer. Admission remains the actual retained Job,
     // never a machine-wide process query or a name-based process operation.
     private static void ObserveLifecycleRequests(IntPtr job, string directory)
@@ -657,6 +744,7 @@ public static class E2eCliContainmentHost
             if (!TryReadLifecycleRequest(request, out lines)) { continue; }
             var ids = new List<uint>();
             var ports = new List<uint>();
+            var treeRoots = new List<uint>();
             foreach (var line in lines)
             {
                 if (line.StartsWith("port:", StringComparison.Ordinal))
@@ -667,6 +755,14 @@ public static class E2eCliContainmentHost
                     ports.Add(port);
                     continue;
                 }
+                if (line.StartsWith("tree:", StringComparison.Ordinal))
+                {
+                    uint treeRoot;
+                    if (!uint.TryParse(line.Substring(5), out treeRoot) || treeRoot == 0 || treeRoots.Count >= 16)
+                        throw new InvalidOperationException("Invalid scoped lifecycle tree request");
+                    treeRoots.Add(treeRoot);
+                    continue;
+                }
                 uint pid;
                 if (!uint.TryParse(line, out pid) || pid == 0 || ids.Count >= 64)
                 {
@@ -674,14 +770,24 @@ public static class E2eCliContainmentHost
                 }
                 ids.Add(pid);
             }
+            foreach (var processId in DescendantProcessIds(job, treeRoots))
+            {
+                if (!ids.Contains(processId))
+                {
+                    ids.Add(processId);
+                }
+            }
             var descriptions = DescribeProcesses(job, ids);
             var listeners = ports.Count == 0 ? "" :
                 ",\"requestedPorts\":[" + String.Join(",", ports.ConvertAll(p => p.ToString()).ToArray()) +
                 "],\"listeners\":" + DescribeListeners(job, ports, ids);
+            var trees = treeRoots.Count == 0 ? "" :
+                ",\"requestedTrees\":[" + String.Join(",", treeRoots.ConvertAll(p => p.ToString()).ToArray()) +
+                "],\"treeOwnershipComplete\":true";
             var response = request + ".response";
             File.WriteAllText(response + ".tmp",
                 "{\"observedAtUtc\":" + JsonString(DateTime.UtcNow.ToString("o")) +
-                ",\"processes\":[" + String.Join(",", descriptions.ToArray()) + "]" + listeners + "}");
+                ",\"processes\":[" + String.Join(",", descriptions.ToArray()) + "]" + listeners + trees + "}");
             File.Move(response + ".tmp", response);
             File.Delete(request);
         }

@@ -16,11 +16,12 @@ const TEST_CS_DEV_KIT_VERSION = '3.99.0';
 const {
   installedPayloadOwners,
   prepareLifecycleLaunch,
+  retainedSurvivorLineages,
   resolveSubsequentStartup,
   retainedBoundaryRecords,
   produceLifecycleEvidence,
 } = require('./vscode-lifecycle-producer');
-const { observeProcesses, probeReleasedPort } = require('./vscode-lifecycle-observer');
+const { observeProcesses, observeProcessTree, probeReleasedPort } = require('./vscode-lifecycle-observer');
 const { validOriginalIdentity, sameOriginalIdentity, originalProcessReleased } = require('./vscode-lifecycle-identity');
 const {
   _test: { spawnContainedProcess, sanitizeContainedProcessDiagnostics },
@@ -162,6 +163,85 @@ test('unknown/Func identity, command mismatch, changed seed and symlink cannot b
     assert.throws(() => installedPayloadOwners(fixture.closure, fixture.launch), /manifest/);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('retained survivor lineage requires every intermediate parent and installed executable path', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retained-lineage-control-'));
+  const platform = process.platform;
+  const executable = path.join(
+    os.tmpdir(),
+    platform === 'win32' ? 'Microsoft.CodeAnalysis.LanguageServer.exe' : 'Microsoft.CodeAnalysis.LanguageServer'
+  );
+  const record = (pid, parentPid, startTimeTicks, executablePath = path.join(os.tmpdir(), `process-${pid}`)) => ({
+    pid,
+    parentPid,
+    ...identityFields(startTimeTicks, platform),
+    metadataStatus: 'captured',
+    executablePath,
+    commandSummary: {
+      sha256: String(pid).padStart(64, 'a').slice(-64),
+      ...(platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
+    },
+  });
+  const survivor = record(301, 302, '301', executable);
+  const intermediate = record(302, 303, '302');
+  const host = record(303, 900, '303');
+  const lineageObservation = {
+    receipt: path.join(root, 'lineage.response'),
+    processes: [survivor, intermediate, host],
+  };
+  fs.writeFileSync(
+    lineageObservation.receipt,
+    JSON.stringify({
+      processes: lineageObservation.processes,
+    })
+  );
+  const shutdowns = [
+    {
+      nativeOwnerInvocation: 'lineage-control',
+      nativeOwnerDirectory: root,
+      extensionHostPid: 303,
+      resources: {
+        descendantLineageBefore: lineageObservation,
+      },
+    },
+  ];
+  try {
+    assert.deepEqual(
+      retainedSurvivorLineages([survivor], shutdowns, platform)[0].processes.map(({ pid, role }) => ({ pid, role })),
+      [
+        { pid: 301, role: 'retained-survivor' },
+        { pid: 302, role: 'intermediate-parent' },
+        { pid: 303, role: 'extension-host' },
+      ]
+    );
+    for (const mutate of [
+      (copy) => {
+        delete copy[0].resources.descendantLineageBefore.processes[1].executablePath;
+      },
+      (copy) => {
+        copy[0].resources.descendantLineageBefore.processes[1].parentPid = 999;
+      },
+      (copy) => {
+        copy[0].resources.descendantLineageBefore.processes[0].commandSummary.sha256 = '';
+      },
+    ]) {
+      const copy = JSON.parse(JSON.stringify(shutdowns));
+      mutate(copy);
+      fs.writeFileSync(
+        lineageObservation.receipt,
+        JSON.stringify({
+          processes: copy[0].resources.descendantLineageBefore.processes,
+        })
+      );
+      assert.throws(
+        () => retainedSurvivorLineages([copy[0].resources.descendantLineageBefore.processes[0]], copy, platform),
+        /lineage|identity|parent/
+      );
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -397,7 +477,29 @@ test('product producer correlates capture/release before recovery and does not a
       after,
       JSON.stringify({ observedAtUtc: new Date(25).toISOString(), processes: [{ pid: 901, metadataStatus: 'exited-before-inspection' }] })
     );
-    const host = { processes: [{ pid: 902, ...identityFields('444') }] };
+    const hostRecord = {
+      pid: 902,
+      parentPid: 900,
+      ...identityFields('444'),
+      metadataStatus: 'captured',
+      executablePath: path.join(fixture.root, 'extension-host.exe'),
+      commandSummary: { sha256: 'f'.repeat(64) },
+    };
+    const host = { processes: [hostRecord] };
+    const lineagePath = path.join(directory, 'lineage.response');
+    const lineageNative = {
+      observedAtUtc: new Date(15).toISOString(),
+      requestedTrees: [902],
+      treeOwnershipComplete: true,
+      processes: [
+        {
+          ...fixture.closure.activeContainedProcesses[0],
+          parentPid: 902,
+        },
+        hostRecord,
+      ],
+    };
+    fs.writeFileSync(lineagePath, JSON.stringify(lineageNative));
     const startup = { schemaVersion: 1, ...binding, kind: 'startup', extensionHostPid: 902, nativeIdentity: host };
     const shutdown = {
       schemaVersion: 1,
@@ -423,6 +525,9 @@ test('product producer correlates capture/release before recovery and does not a
         ports: [1234],
         portProbes: [{ port: 1234, observedAt: 26 }],
         checked: ['runtime', 'design-time', 'ports', 'locks'],
+        descendantLineageBefore: { receipt: lineagePath, ...lineageNative },
+        wrapperRecords: [],
+        wrapperRelease: { processes: [], observedAtUtc: new Date(29).toISOString() },
       },
     };
     const file = path.join(directory, 'synthetic.observer.jsonl');
@@ -488,6 +593,11 @@ test(
       assert.ok(owned.startTimeTicks);
       assert.match(owned.commandSummary.sha256, /^[a-f0-9]{64}$/);
       assert.equal(observation.processes.find((record) => record.pid === process.pid).metadataStatus, 'not-in-job');
+      const tree = await observeProcessTree(line.directory, line.pid);
+      assert.deepEqual(tree.requestedTrees, [line.pid]);
+      assert.equal(tree.treeOwnershipComplete, true);
+      assert.equal(tree.processes.length, 1);
+      assert.equal(tree.processes[0].pid, line.pid);
     } finally {
       launch.child.stdin.end('close');
       const { code, signal } = await closed;
@@ -568,7 +678,7 @@ test('shared runner Linux protocol retains native discriminants and refuses inco
     assert.equal(sanitizeContainedProcessDiagnostics([{ ...record, ...change }], scope, 'linux').valid, false);
   }
   const windowsPayload = sanitizeContainedProcessDiagnostics([{ ...record, executablePath: `${executable}.exe` }], scope, 'linux');
-  assert.equal(windowsPayload.processes[0].executablePath, undefined);
+  assert.equal(windowsPayload.processes[0].executablePath, `${executable}.exe`);
   assert.equal(
     sanitizeContainedProcessDiagnostics([{ pid: process.pid, metadataStatus: 'not-in-containment' }], scope, 'linux').valid,
     true,

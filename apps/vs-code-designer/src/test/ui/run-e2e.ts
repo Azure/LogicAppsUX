@@ -24,7 +24,7 @@ import AdmZip from 'adm-zip';
 import { DEFAULT_STORAGE_FOLDER, ExTester } from 'vscode-extension-tester';
 import { getExTesterCliEnvironment, resolveCachedExTesterRuntime } from './extesterRuntime';
 import { isExecutableFile } from './runtimeBinaryCheck';
-import { patchCodefulTasksFileForSharedCompilation } from './lifecycleFinalizationShared';
+import { lifecycleCompilerIsolationEnvironment, patchCodefulTasksFileForSharedCompilation } from './lifecycleFinalizationShared';
 import {
   type CustomCodeDotNetTarget,
   canonicalizeDotNetBinary,
@@ -2210,6 +2210,7 @@ async function main(): Promise<void> {
       {
         env: {
           ...process.env,
+          ...lifecycleCompilerIsolationEnvironment,
           LA_E2E_CLI_EXTENSIONS_DIR: extDir,
           LA_E2E_CLI_VSCODE_VERSION: VSCODE_VERSION,
           LA_E2E_CLI_USER_DATA_DIR: path.join(DEFAULT_STORAGE_FOLDER, 'settings'),

@@ -4,6 +4,8 @@ export interface NativeObservation {
   receipt: string;
   observedAtUtc: string;
   ownershipComplete?: boolean;
+  requestedTrees?: number[];
+  treeOwnershipComplete?: boolean;
   requestedPorts?: number[];
   listeners?: Array<{
     port: number;
@@ -37,6 +39,7 @@ export interface NativeObservation {
   }>;
 }
 export function observeProcesses(directory: string, pids: number[], ports?: number[]): Promise<NativeObservation>;
+export function observeProcessTree(directory: string, rootPid: number): Promise<NativeObservation>;
 export function installLifecycleObserver(
   api: typeof vscode,
   env?: NodeJS.ProcessEnv,

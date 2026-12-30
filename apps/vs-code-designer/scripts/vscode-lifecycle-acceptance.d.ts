@@ -57,6 +57,22 @@ export interface LifecycleEvidence {
     processClass: 'csharp-roslyn-language-server';
     productRole: 'independent-dependency' | 'logicapps' | 'shared-runtime' | 'unknown';
   }>;
+  survivorLineages: Array<{
+    pid: number;
+    startTimeTicks: string;
+    identity?: NativeProcessIdentity;
+    nativeOwnerInvocation: string;
+    extensionHostPid: number;
+    receipt: string;
+    processes: Array<
+      OriginalProcessIdentity & {
+        parentPid?: number;
+        executablePath: string;
+        commandSha256: string;
+        role: 'retained-survivor' | 'intermediate-parent' | 'extension-host';
+      }
+    >;
+  }>;
 }
 
 export interface LifecycleAcceptance {

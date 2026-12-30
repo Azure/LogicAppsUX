@@ -291,6 +291,78 @@ function retainedBoundaryRecords(directory, binding, visited = new Set()) {
   return records;
 }
 
+function retainedSurvivorLineages(survivors, shutdowns, platform = process.platform) {
+  return survivors.map((survivor) => {
+    const matches = shutdowns
+      .flatMap((record) =>
+        (record.resources.descendantLineageObservations ?? [record.resources.descendantLineageBefore])
+          .filter(Boolean)
+          .map((observation) => ({
+            record,
+            observation,
+            survivor: observation.processes.find(
+              (candidate) =>
+                sameOriginalIdentity(candidate, survivor, platform) && candidate.commandSummary?.sha256 === survivor.commandSummary?.sha256
+            ),
+          }))
+      )
+      .filter((entry) => entry.survivor);
+    assert.ok(matches.length > 0, 'Retained survivor lacks exact pre-deactivation lineage');
+    const { record, observation } = matches.at(-1);
+    const relativeReceipt = path.relative(record.nativeOwnerDirectory, observation.receipt);
+    assert.ok(
+      relativeReceipt && !relativeReceipt.startsWith('..') && !path.isAbsolute(relativeReceipt),
+      'Retained survivor lineage receipt escaped native owner'
+    );
+    const lineageReceipt = read(observation.receipt);
+    const inlineLineage = { ...observation };
+    delete inlineLineage.receipt;
+    assert.deepEqual(lineageReceipt, inlineLineage, 'Retained survivor lineage differs from native receipt');
+    const byPid = new Map(observation.processes.map((entry) => [entry.pid, entry]));
+    const chain = [];
+    let current = matches[0].survivor;
+    const visited = new Set();
+    for (;;) {
+      assert.ok(!visited.has(current.pid), 'Retained survivor lineage cycle');
+      visited.add(current.pid);
+      assert.ok(
+        current.metadataStatus === 'captured' &&
+          validOriginalIdentity(current, platform) &&
+          typeof current.executablePath === 'string' &&
+          path.isAbsolute(current.executablePath) &&
+          /^[a-f0-9]{64}$/.test(current.commandSummary?.sha256),
+        'Retained survivor lineage identity incomplete'
+      );
+      chain.push({
+        pid: current.pid,
+        parentPid: current.parentPid,
+        startTimeTicks: current.startTimeTicks,
+        ...(current.identity ? { identity: current.identity } : {}),
+        executablePath: current.executablePath,
+        commandSha256: current.commandSummary.sha256,
+        role:
+          current.pid === survivor.pid
+            ? 'retained-survivor'
+            : current.pid === record.extensionHostPid
+              ? 'extension-host'
+              : 'intermediate-parent',
+      });
+      if (current.pid === record.extensionHostPid) break;
+      current = byPid.get(current.parentPid);
+      assert.ok(current, 'Retained survivor intermediate parent unavailable');
+    }
+    return {
+      pid: survivor.pid,
+      startTimeTicks: survivor.startTimeTicks,
+      ...(survivor.identity ? { identity: survivor.identity } : {}),
+      nativeOwnerInvocation: record.nativeOwnerInvocation,
+      extensionHostPid: record.extensionHostPid,
+      receipt: observation.receipt,
+      processes: chain,
+    };
+  });
+}
+
 function produceLifecycleEvidence(closure, launch) {
   try {
     const binding = read(path.join(launch.directory, 'binding.json'));
@@ -361,10 +433,82 @@ function produceLifecycleEvidence(closure, launch) {
         ),
         'Original product port lacks a real pre-recovery release probe'
       );
+      for (const task of record.resources.taskLineageRecords ?? []) {
+        assert.equal(task.captureError, undefined, 'Task launch identity capture failed');
+        assert.ok(task.nativeIdentity?.receipt, 'Task launch identity receipt unavailable');
+        const taskReceipt = scopedReceipt(task.nativeIdentity.receipt);
+        const inlineTaskIdentity = { ...task.nativeIdentity };
+        delete inlineTaskIdentity.receipt;
+        assert.deepEqual(taskReceipt, inlineTaskIdentity, 'Task launch identity differs from native receipt');
+      }
+      if (process.platform === 'win32') {
+        const lineage = record.resources.descendantLineageBefore;
+        assert.ok(lineage?.receipt, 'Windows descendant lineage receipt unavailable');
+        const lineageReceipt = scopedReceipt(lineage.receipt);
+        const inlineLineage = { ...lineage };
+        delete inlineLineage.receipt;
+        assert.deepEqual(lineageReceipt, inlineLineage, 'Windows descendant lineage differs from native receipt');
+        assert.deepEqual(lineage.requestedTrees, [record.extensionHostPid]);
+        assert.equal(lineage.treeOwnershipComplete, true);
+        const probeParents = new Set(
+          (record.resources.wrapperRecords ?? [])
+            .filter((wrapper) => wrapper.role === 'logicapps-child-process-probe')
+            .map((wrapper) => wrapper.parentPid)
+        );
+        for (const wrapper of record.resources.wrapperRecords ?? []) {
+          assert.ok(
+            ['logicapps-child-process-probe', 'console-host-for-logicapps-child-process-probe', 'extension-host-descendant'].includes(
+              wrapper.role
+            ),
+            'Setup/wrapper command role unavailable'
+          );
+          assert.ok(
+            typeof wrapper.executablePath === 'string' &&
+              path.isAbsolute(wrapper.executablePath) &&
+              /^[a-f0-9]{64}$/.test(wrapper.commandSha256),
+            'Setup/wrapper executable or command identity unavailable'
+          );
+          if (wrapper.role === 'console-host-for-logicapps-child-process-probe') {
+            assert.ok(probeParents.has(wrapper.parentPid), 'Console wrapper lacks its exact setup-probe parent binding');
+          }
+          const wrapperLineages = (record.resources.descendantLineageObservations ?? [lineage])
+            .filter(Boolean)
+            .filter((observation) =>
+              observation.processes.some(
+                (candidate) =>
+                  sameOriginalIdentity(candidate, wrapper, process.platform) &&
+                  candidate.commandSummary?.sha256 === wrapper.commandSha256 &&
+                  candidate.executablePath === wrapper.executablePath
+              )
+            );
+          assert.ok(wrapperLineages.length > 0, 'Setup/wrapper identity lacks exact lineage capture');
+          const wrapperLineage = wrapperLineages.at(-1);
+          const wrapperLineageReceipt = scopedReceipt(wrapperLineage.receipt);
+          const inlineWrapperLineage = { ...wrapperLineage };
+          delete inlineWrapperLineage.receipt;
+          assert.deepEqual(wrapperLineageReceipt, inlineWrapperLineage, 'Setup/wrapper lineage differs from native receipt');
+          const original = wrapperLineage.processes.find(
+            (candidate) =>
+              sameOriginalIdentity(candidate, wrapper, process.platform) &&
+              candidate.commandSummary?.sha256 === wrapper.commandSha256 &&
+              candidate.executablePath === wrapper.executablePath
+          );
+          assert.ok(original, 'Setup/wrapper identity lacks exact lineage capture');
+          const released = record.resources.wrapperRelease?.processes?.find((candidate) => candidate.pid === wrapper.pid);
+          assert.ok(released && originalProcessReleased(wrapper, released), 'Setup/wrapper natural exit was not observed');
+        }
+        if ((record.resources.wrapperRecords ?? []).length > 0) {
+          const wrapperRelease = scopedReceipt(record.resources.wrapperRelease.receipt);
+          const inlineWrapperRelease = { ...record.resources.wrapperRelease };
+          delete inlineWrapperRelease.receipt;
+          assert.deepEqual(wrapperRelease, inlineWrapperRelease, 'Setup/wrapper release differs from native receipt');
+        }
+      }
     }
     const last = shutdowns.reduce((a, b) => (a.resources.observedAt > b.resources.observedAt ? a : b));
     const ownedProcesses = shutdowns.flatMap((record) => record.shutdown.ownedProcesses);
     const survivorOwners = installedPayloadOwners(closure, launch);
+    const survivorLineages = retainedSurvivorLineages(closure.activeContainedProcesses, shutdowns);
     return {
       schemaVersion: 1,
       invocation: launch.invocation,
@@ -389,6 +533,7 @@ function produceLifecycleEvidence(closure, launch) {
         workspaceResources: [...new Set(shutdowns.flatMap((record) => record.resources.workspaceResources ?? []))],
       },
       survivorOwners,
+      survivorLineages,
       nextStartupLink: launch.nextStartupLink,
       requiredStartupDomain: shutdowns.some(
         (record) =>
@@ -595,6 +740,7 @@ module.exports = {
   produceLifecycleEvidence,
   resolveSubsequentStartup,
   installedPayloadOwners,
+  retainedSurvivorLineages,
   observerRecords,
   retainedBoundaryRecords,
 };

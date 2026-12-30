@@ -177,3 +177,9 @@ export const lifecycleFinalizationConstants = {
   dotnetTaskCommand,
   sharedCompilationArgument,
 } as const;
+
+export const lifecycleCompilerIsolationEnvironment = Object.freeze({
+  UseSharedCompilation: 'false',
+  DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+  MSBUILDDISABLENODEREUSE: '1',
+});

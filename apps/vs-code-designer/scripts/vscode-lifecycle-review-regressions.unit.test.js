@@ -118,7 +118,8 @@ function exceptionFixture(evidence) {
     '.roslyn',
     `Microsoft.CodeAnalysis.LanguageServer${process.platform === 'win32' ? '.exe' : ''}`
   );
-  const survivor = { ...nativeRecord(900), executablePath: executable };
+  const survivor = { ...nativeRecord(900), parentPid: 901, executablePath: executable };
+  const host = { ...nativeRecord(901, '123456790'), parentPid: 10, executablePath: path.join(os.tmpdir(), 'extension-host.exe') };
   const proof = (source, observedAt) => ({
     source,
     observedAt,
@@ -166,6 +167,26 @@ function exceptionFixture(evidence) {
           productRole: 'independent-dependency',
         },
       ],
+      survivorLineages: [
+        {
+          ...survivor,
+          extensionHostPid: 901,
+          receipt: 'synthetic-survivor-lineage',
+          nativeOwnerInvocation: evidence.invocation,
+          processes: [
+            {
+              ...survivor,
+              commandSha256: survivor.commandSummary.sha256,
+              role: 'retained-survivor',
+            },
+            {
+              ...host,
+              commandSha256: host.commandSummary.sha256,
+              role: 'extension-host',
+            },
+          ],
+        },
+      ],
     },
   };
 }
@@ -176,14 +197,16 @@ function scopedNativeReply(directory, responder) {
     for (const entry of fs.readdirSync(directory).filter((file) => file.endsWith('.request'))) {
       const request = path.join(directory, entry);
       const lines = fs.readFileSync(request, 'utf8').split('\n').filter(Boolean);
-      const ids = lines.filter((line) => !line.startsWith('port:')).map(Number);
+      const ids = lines.filter((line) => !line.startsWith('port:') && !line.startsWith('tree:')).map(Number);
       const ports = lines.filter((line) => line.startsWith('port:')).map((line) => Number(line.slice(5)));
+      const trees = lines.filter((line) => line.startsWith('tree:')).map((line) => Number(line.slice(5)));
       const reply = {
         observedAtUtc: new Date().toISOString(),
         ownershipComplete: true,
-        processes: ids.map((pid) => nativeRecord(pid)),
+        processes: [...new Set([...ids, ...trees])].map((pid) => nativeRecord(pid)),
         ...(ports.length ? { requestedPorts: ports, listeners: [] } : {}),
-        ...responder(ids, ports),
+        ...(trees.length ? { requestedTrees: trees, treeOwnershipComplete: true } : {}),
+        ...responder(ids, ports, trees),
       };
       fs.writeFileSync(`${request}.response`, JSON.stringify(reply));
       fs.unlinkSync(request);
@@ -646,8 +669,9 @@ function shutdownBudgetControl(f, { msn, releaseAt, telemetryFailure = false, pr
           fs.renameSync(from, to);
           if (!to.endsWith('.request')) return;
           const lines = fs.readFileSync(to, 'utf8').split('\n').filter(Boolean);
-          const pids = lines.filter((line) => !line.startsWith('port:')).map(Number);
+          const pids = lines.filter((line) => !line.startsWith('port:') && !line.startsWith('tree:')).map(Number);
           const ports = lines.filter((line) => line.startsWith('port:')).map((line) => Number(line.slice(5)));
+          const trees = lines.filter((line) => line.startsWith('tree:')).map((line) => Number(line.slice(5)));
           if (ports.length) {
             assert.deepEqual(ports, [7071]);
             assert.deepEqual(pids, [901, 902], 'Supplemental population must not change the authoritative owned set');
@@ -663,13 +687,14 @@ function shutdownBudgetControl(f, { msn, releaseAt, telemetryFailure = false, pr
             JSON.stringify({
               observedAtUtc: new Date(now).toISOString(),
               ownershipComplete: true,
-              processes: pids.map((pid) => ({
+              processes: [...new Set([...pids, ...trees])].map((pid) => ({
                 ...nativeRecord(pid),
                 ...(pid === 801 && productCalls && now >= releaseAt
                   ? { metadataStatus: 'exited', exitProof: { source: 'GetProcessTimes', exitTimeTicks: '123456790' } }
                   : {}),
               })),
               ...(ports.length ? { requestedPorts: ports, listeners: [] } : {}),
+              ...(trees.length ? { requestedTrees: trees, treeOwnershipComplete: true } : {}),
             })
           );
           fs.unlinkSync(to);
@@ -1141,6 +1166,115 @@ test('actual observer serializes concurrent and repeated shutdown into one origi
     }
   }
 });
+
+test(
+  'actual observer retains exact setup-wrapper lineage and awaits natural exit before shutdown proof',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const f = fixture();
+    const extensionRoot = path.join(f.root, 'extensions');
+    const probeScript = path.join(
+      extensionRoot,
+      'ms-azuretools.vscode-azurelogicapps-1.0.0',
+      'assets',
+      'scripts',
+      'get-child-processes.ps1'
+    );
+    fs.mkdirSync(path.dirname(probeScript), { recursive: true });
+    fs.writeFileSync(probeScript, '# synthetic path identity only');
+    const systemRoot = process.env.SystemRoot || path.join(f.root, 'Windows');
+    Object.assign(f.launch.environment, {
+      LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot,
+      SystemRoot: systemRoot,
+    });
+    const wrapper = {
+      ...nativeRecord(810, '810'),
+      parentPid: process.pid,
+      executablePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      commandSummary: {
+        sha256: '8'.repeat(64),
+        argumentCount: 9,
+        safeMarkers: [],
+        scriptOrModuleBasenames: ['get-child-processes.ps1'],
+        payloadPaths: [probeScript],
+      },
+    };
+    const consoleHost = {
+      ...nativeRecord(811, '811'),
+      parentPid: process.pid,
+      executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
+      commandSummary: {
+        sha256: '9'.repeat(64),
+        argumentCount: 2,
+        safeMarkers: [],
+        scriptOrModuleBasenames: ['conhost.exe'],
+        payloadPaths: [],
+      },
+    };
+    let releaseReads = 0;
+    const stop = scopedNativeReply(f.launch.directory, (ids, _ports, trees) => {
+      if (trees.length) {
+        return {
+          processes: [nativeRecord(process.pid), wrapper, consoleHost],
+        };
+      }
+      if (ids.includes(wrapper.pid) || ids.includes(consoleHost.pid)) {
+        releaseReads++;
+        return {
+          processes: ids.map((pid) => {
+            const original = pid === wrapper.pid ? wrapper : consoleHost;
+            return {
+              ...original,
+              metadataStatus: 'exited',
+              exitProof: { source: 'GetProcessTimes', exitTimeTicks: String(BigInt(original.startTimeTicks) + 1n) },
+            };
+          }),
+        };
+      }
+      return {};
+    });
+    let observer;
+    try {
+      const harness = observerHarness(f, async () => {});
+      observer = await harness.install();
+      await observer.shutdown();
+      const records = fs.readFileSync(observer.receipt, 'utf8').trim().split('\n').map(JSON.parse);
+      const shutdown = records.find((record) => record.kind === 'shutdown');
+      assert.ok(shutdown);
+      assert.equal(releaseReads, 1);
+      assert.deepEqual(
+        shutdown.resources.wrapperRecords.map(({ pid, parentPid, executablePath, commandSha256, role }) => ({
+          pid,
+          parentPid,
+          executablePath,
+          commandSha256,
+          role,
+        })),
+        [
+          {
+            pid: wrapper.pid,
+            parentPid: process.pid,
+            executablePath: wrapper.executablePath,
+            commandSha256: wrapper.commandSummary.sha256,
+            role: 'logicapps-child-process-probe',
+          },
+          {
+            pid: consoleHost.pid,
+            parentPid: process.pid,
+            executablePath: consoleHost.executablePath,
+            commandSha256: consoleHost.commandSummary.sha256,
+            role: 'console-host-for-logicapps-child-process-probe',
+          },
+        ]
+      );
+      assert.ok(shutdown.resources.wrapperRelease.processes.every((record) => record.metadataStatus === 'exited'));
+    } finally {
+      observer?.dispose();
+      stop();
+      f.cleanup();
+    }
+  }
+);
 
 test('actual recorder exported deactivate awaits pending observer on reload and disposes exactly once', async () => {
   const f = fixture();

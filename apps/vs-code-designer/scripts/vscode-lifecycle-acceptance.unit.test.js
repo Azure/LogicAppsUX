@@ -61,6 +61,33 @@ function fixture(platform = 'win32') {
         productRole: 'independent-dependency',
       },
     ],
+    survivorLineages: [
+      {
+        pid: 102,
+        startTimeTicks: '12345',
+        nativeOwnerInvocation: invocation,
+        extensionHostPid: 104,
+        receipt: 'original-survivor-lineage-receipt',
+        processes: [
+          {
+            pid: 102,
+            parentPid: 104,
+            startTimeTicks: '12345',
+            executablePath: path.join(installationRoot, '.roslyn', 'Microsoft.CodeAnalysis.LanguageServer.exe'),
+            commandSha256: 'a'.repeat(64),
+            role: 'retained-survivor',
+          },
+          {
+            pid: 104,
+            parentPid: 101,
+            startTimeTicks: '12347',
+            executablePath: path.join(__dirname, 'fixtures', 'extension-host.exe'),
+            commandSha256: 'f'.repeat(64),
+            role: 'extension-host',
+          },
+        ],
+      },
+    ],
   };
   const closure = {
     mechanism: platform === 'linux' ? 'linux-subreaper' : 'windows-job-object',
@@ -97,6 +124,8 @@ function fixture(platform = 'win32') {
   for (const record of [
     ...lifecycleEvidence.shutdown.ownedProcesses,
     ...lifecycleEvidence.survivorOwners,
+    ...lifecycleEvidence.survivorLineages,
+    ...lifecycleEvidence.survivorLineages.flatMap((lineage) => lineage.processes),
     ...lifecycleEvidence.startup.nativeIdentity.processes,
     ...closure.activeContainedProcesses,
   ]) {
@@ -113,6 +142,8 @@ function fixture(platform = 'win32') {
     lifecycleEvidence.startup.nativeIdentity.processes[0].commandSummary.hashEncoding = 'linux-proc-cmdline-nul-bytes';
     lifecycleEvidence.shutdown.ownedProcesses[0].commandSha256 = 'e'.repeat(64);
     lifecycleEvidence.survivorOwners[0].executable = lifecycleEvidence.survivorOwners[0].executable.replace(/\.exe$/, '');
+    lifecycleEvidence.survivorLineages[0].processes[0].executablePath =
+      lifecycleEvidence.survivorLineages[0].processes[0].executablePath.replace(/\.exe$/, '');
   }
   return closure;
 }
@@ -277,6 +308,15 @@ test('dependency exception requires all proofs; Roslyn basename cannot waive blo
     },
     (c) => {
       c.lifecycleEvidence.survivorOwners[0].source = 'basename-guess';
+    },
+    (c) => {
+      delete c.lifecycleEvidence.survivorLineages;
+    },
+    (c) => {
+      delete c.lifecycleEvidence.survivorLineages[0].processes[1].executablePath;
+    },
+    (c) => {
+      c.lifecycleEvidence.survivorLineages[0].processes[0].parentPid = 999;
     },
     (c) => {
       c.lifecycleEvidence.survivorOwners = [];

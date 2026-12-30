@@ -79,6 +79,7 @@ function evaluateLifecycleAcceptance(closure, evidence) {
   }
   const survivors = closure.activeContainedProcesses;
   const owners = evidence.survivorOwners;
+  const lineages = evidence.survivorLineages;
   if (
     !Array.isArray(survivors) ||
     closure.activeContainedProcessesDiagnosticsValid !== true ||
@@ -86,7 +87,10 @@ function evaluateLifecycleAcceptance(closure, evidence) {
     closure.activeContainedProcessCount !== survivors.length ||
     !Array.isArray(owners) ||
     owners.length !== survivors.length ||
-    new Set(owners.map((owner) => owner.pid)).size !== owners.length
+    new Set(owners.map((owner) => owner.pid)).size !== owners.length ||
+    !Array.isArray(lineages) ||
+    lineages.length !== survivors.length ||
+    new Set(lineages.map((lineage) => lineage.pid)).size !== lineages.length
   ) {
     return result('blocked', 'incomplete-original-survivor-identities');
   }
@@ -95,6 +99,7 @@ function evaluateLifecycleAcceptance(closure, evidence) {
       return result('failed', 'logicapps-owned-or-shared-runtime-survived');
     }
     const owner = owners.find((entry) => entry.pid === survivor.pid);
+    const lineage = lineages.find((entry) => entry.pid === survivor.pid);
     // Pin PID + creation identity + full launch command hash. Installation
     // provenance is mandatory; Roslyn.exe/func.exe and dll basenames prove nothing.
     if (
@@ -103,7 +108,9 @@ function evaluateLifecycleAcceptance(closure, evidence) {
       !survivor.commandSummary?.sha256 ||
       (platform === 'linux' && survivor.commandSummary.hashEncoding !== 'linux-proc-cmdline-nul-bytes') ||
       !owner ||
+      !lineage ||
       !sameOriginalIdentity(owner, survivor, platform) ||
+      !sameOriginalIdentity(lineage, survivor, platform) ||
       owner.commandSha256 !== survivor.commandSummary.sha256 ||
       owner.source !== 'validated-installed-payload' ||
       owner.invocation !== evidence.invocation ||
@@ -117,6 +124,33 @@ function evaluateLifecycleAcceptance(closure, evidence) {
       !path.isAbsolute(owner.executable)
     ) {
       return result('blocked', 'unknown-or-ambiguous-survivor-ownership');
+    }
+    if (
+      typeof lineage.receipt !== 'string' ||
+      !lineage.receipt ||
+      lineage.nativeOwnerInvocation !== evidence.invocation ||
+      !Number.isSafeInteger(lineage.extensionHostPid) ||
+      lineage.extensionHostPid <= 0 ||
+      !Array.isArray(lineage.processes) ||
+      lineage.processes.length < 2 ||
+      lineage.processes[0].pid !== survivor.pid ||
+      lineage.processes.at(-1).pid !== lineage.extensionHostPid
+    ) {
+      return result('blocked', 'incomplete-survivor-parent-lineage');
+    }
+    for (let index = 0; index < lineage.processes.length; index++) {
+      const process = lineage.processes[index];
+      if (
+        !validOriginalIdentity(process, platform) ||
+        typeof process.executablePath !== 'string' ||
+        !path.isAbsolute(process.executablePath) ||
+        !/^[a-f0-9]{64}$/.test(process.commandSha256) ||
+        process.role !==
+          (index === 0 ? 'retained-survivor' : index === lineage.processes.length - 1 ? 'extension-host' : 'intermediate-parent') ||
+        (index + 1 < lineage.processes.length && process.parentPid !== lineage.processes[index + 1].pid)
+      ) {
+        return result('blocked', 'incomplete-survivor-parent-lineage');
+      }
     }
     if (
       survivor.executablePath !== owner.executable ||
