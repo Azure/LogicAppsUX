@@ -1,4 +1,10 @@
 steps:
+  - task: UseDotNet@2
+    displayName: "Set up .NET SDK for Data Mapper"
+    inputs:
+      packageType: sdk
+      version: '10.0.x'
+
   - script: pnpm run build:extension
     displayName: "Build with pnpm"
     workingDirectory: $(working_directory)

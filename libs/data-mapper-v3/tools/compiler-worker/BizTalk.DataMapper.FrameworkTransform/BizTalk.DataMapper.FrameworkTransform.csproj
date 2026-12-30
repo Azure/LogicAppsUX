@@ -7,11 +7,13 @@
     <AssemblyName>BizTalk.DataMapper.FrameworkTransform</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Saxon-HE" Version="9.9.1.2" />
-    <None Include="$(NuGetPackageRoot)saxon-he\9.9.1.2\lib\net40\*.dll"
+    <PackageReference Include="Saxon-HE" Version="9.9.1.2" GeneratePathProperty="true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PkgSaxon-HE)' != ''">
+    <None Include="$(PkgSaxon-HE)\lib\net40\*.dll"
           Link="%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(NuGetPackageRoot)saxon-he\9.9.1.2\notices\*.txt"
+    <None Include="$(PkgSaxon-HE)\notices\*.txt"
           Link="notices\Saxon-HE\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
