@@ -1708,17 +1708,67 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
     );
     assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-job' }), true);
     assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-containment' }), true);
-    assert.equal(
-      wrapperProcessReleased(powershell, {
-        ...powershell,
-        startTimeTicks: '999',
-        identity: { platform: 'win32', kind: 'windows-filetime', startTimeTicks: '999' },
-        metadataStatus: 'captured',
-      }),
-      true
-    );
-    assert.equal(wrapperProcessReleased(powershell, { ...powershell, metadataStatus: 'captured' }), false);
-    assert.equal(wrapperProcessReleased(powershell, { ...powershell, metadataStatus: 'inspection-failed' }), false);
+    const reuseCases = [
+      {
+        original: {
+          pid: 920,
+          startTimeTicks: '920',
+          identity: { platform: 'win32', kind: 'windows-filetime', startTimeTicks: '920' },
+          metadataStatus: 'captured',
+          executablePath: path.win32.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+          commandSummary: {
+            sha256: 'c'.repeat(64),
+            argv0Path: path.win32.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+          },
+        },
+        reusedIdentity: { platform: 'win32', kind: 'windows-filetime', startTimeTicks: '999' },
+      },
+      {
+        original: {
+          pid: 921,
+          startTimeTicks: '921',
+          identity: {
+            platform: 'linux',
+            kind: 'linux-proc-start',
+            startTimeTicks: '921',
+            bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            clockTicksPerSecond: 100,
+          },
+          metadataStatus: 'captured',
+          executablePath: '/usr/bin/pwsh',
+          commandSummary: {
+            sha256: 'd'.repeat(64),
+            hashEncoding: 'linux-proc-cmdline-nul-bytes',
+            argv0Path: '/usr/bin/pwsh',
+          },
+        },
+        reusedIdentity: {
+          platform: 'linux',
+          kind: 'linux-proc-start',
+          startTimeTicks: '999',
+          bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+          clockTicksPerSecond: 100,
+        },
+      },
+    ];
+    for (const { original, reusedIdentity } of reuseCases) {
+      assert.equal(
+        wrapperProcessReleased(original, {
+          ...original,
+          startTimeTicks: '999',
+          identity: reusedIdentity,
+          metadataStatus: 'captured',
+        }),
+        true,
+        original.identity.platform
+      );
+      assert.equal(wrapperProcessReleased(original, { ...original }), false, original.identity.platform);
+      assert.equal(
+        wrapperProcessReleased(original, { ...original, metadataStatus: 'inspection-failed' }),
+        false,
+        original.identity.platform
+      );
+    }
     assert.deepEqual(
       compilerIsolationProof({
         UseSharedCompilation: 'false',
