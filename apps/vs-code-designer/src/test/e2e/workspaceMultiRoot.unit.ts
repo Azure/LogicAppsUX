@@ -860,6 +860,7 @@ function folderMenuFixture(
     rootResourceUriAbsent?: boolean;
     emphasizeAriaAfterReopen?: boolean;
     ambiguousLiteralSuffixAfterReopen?: boolean;
+    missingAriaCandidatesAfterReopen?: boolean;
     requireSecondCommandActivation?: boolean;
     openWizardBeforeMenuCloses?: boolean;
   } = {}
@@ -1064,6 +1065,12 @@ function folderMenuFixture(
       const literalSuffixRoot = `${folder} • Contains emphasized items`;
       fs.mkdirSync(literalSuffixRoot, { recursive: true });
       row.querySelector('.explorer-item')?.setAttribute('aria-label', literalSuffixRoot);
+      row.querySelector('.explorer-item')?.removeAttribute('data-uri');
+    }
+    if (options.missingAriaCandidatesAfterReopen && contextMenuCount === 2) {
+      row
+        .querySelector('.explorer-item')
+        ?.setAttribute('aria-label', `${path.join(root, 'missing-physical-root')} • Contains emphasized items`);
       row.querySelector('.explorer-item')?.removeAttribute('data-uri');
     }
     const openProductionSubmenu = () => {
@@ -1746,6 +1753,12 @@ test('Explorer root admission prefers URI identity and preserves an unambiguous 
       'A cyclic raw candidate must fail closed even when the stripped root exists'
     );
     fs.rmSync(literalSuffix, { recursive: true, force: true });
+    const absentEmphasized = `${path.join(root, 'missing-physical-root')} • Contains emphasized items`;
+    assert.equal(
+      explorerRootBackingMatchesPhysicalPath({ ariaLabel: absentEmphasized, resourceUri: '', dataIdentity: '' }, expected),
+      false,
+      'ARIA admission must reject zero resolved raw/stripped candidates'
+    );
     const plainIdentity = { ariaLabel: plain, resourceUri: '', dataIdentity: '' };
     const emphasizedIdentity = { ariaLabel: emphasized, resourceUri: '', dataIdentity: '' };
     assert.equal(explorerRootBackingMatchesPhysicalPath(emphasizedIdentity, expected), true);
@@ -1785,6 +1798,10 @@ test('Linux Mapper parent recovery fails closed for ambiguous parent identity or
     { options: { detachRootAfterReopen: true }, error: /exact selected physical root/ },
     {
       options: { rootResourceUriAbsent: true, ambiguousLiteralSuffixAfterReopen: true },
+      error: /changed Explorer root backing identity|foreign physical Explorer resource/,
+    },
+    {
+      options: { rootResourceUriAbsent: true, missingAriaCandidatesAfterReopen: true },
       error: /changed Explorer root backing identity|foreign physical Explorer resource/,
     },
   ]) {
