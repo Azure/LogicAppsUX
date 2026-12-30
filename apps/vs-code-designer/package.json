@@ -112,6 +112,7 @@
     "build:e2e-cli:extension-staging": "tsup --entry.main src/e2eMain.ts --no-config --format cjs --target es2020 --sourcemap --clean --external vscode --external @microsoft/vscode-azext-utils --keep-names --out-dir e2e-dist && node extension-copy-svgs.js e2e-dist && node scripts/install-dist-dependencies.js --dist-dir e2e-dist --ignore-scripts",
     "test:e2e-cli:compile": "tsc -p ./tsconfig.e2e.json",
     "test:e2e-lifecycle-focused": "node -e \"process.env.E2E_MODE='extesterruntimeonly'; require('./out/test/run-e2e.js')\" && node --test scripts/vscode-lifecycle-acceptance.unit.test.js scripts/vscode-lifecycle-producer.unit.test.js scripts/vscode-lifecycle-review-regressions.unit.test.js",
+    "test:e2e-lifecycle-windows": "node --test --test-name-pattern \"real Windows Job observer|real Windows tree fails|Windows Job proves|Windows sanitizer|actual observer retains exact setup-wrapper|VBCSCompiler reaches|wrapper admission rejects|wrapper release polls|scoped tree observer retries\" scripts/vscode-lifecycle-producer.unit.test.js scripts/vscode-lifecycle-review-regressions.unit.test.js",
     "test:e2e-cli:workspace-prompt-cancel": "node scripts/run-e2e-cli.js --workspace-prompt-cancel",
     "test:e2e-cli:workspace-prompt-cancel:ui": "pnpm run test:e2e-cli:workspace-prompt-cancel",
     "test:e2e-cli:workspace-prompt-cancel:unit": "node scripts/workspace-prompt-cancel.unit.test.js && node out/test/e2e/workspacePromptCancel.unit.js",

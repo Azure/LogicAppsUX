@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 import * as vm from 'vm';
 import { getExTesterCliEnvironment, resolveCachedExTesterRuntime } from './extesterRuntime';
 
@@ -137,6 +138,30 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     );
   });
 
+  it('proves the real ExTester phase worker observes the exact compiler-isolation environment at runtime', () => {
+    const proofRoot = fs.mkdtempSync(path.join(root, 'compiler-isolation-proof-'));
+    const inputPath = path.join(proofRoot, 'input.json');
+    const resultPath = path.join(proofRoot, 'result.json');
+    fs.writeFileSync(inputPath, JSON.stringify({ resultPath }));
+    execFileSync(process.execPath, [path.resolve(__dirname, '../../scripts/vscode-extester-phase.js'), inputPath], {
+      env: {
+        ...process.env,
+        LA_E2E_COMPILER_ISOLATION_PROOF_ONLY: '1',
+        UseSharedCompilation: 'false',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        MSBUILDDISABLENODEREUSE: '1',
+      },
+    });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(resultPath, 'utf8')), {
+      compilerIsolationEnvironment: {
+        UseSharedCompilation: 'false',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        MSBUILDDISABLENODEREUSE: '1',
+      },
+      compilerIsolationVerified: true,
+    });
+  });
+
   it('passes the owned cache to the phase worker using only public ExTester methods', async () => {
     const inputPath = path.join(root, 'input.json');
     const input = {
@@ -158,7 +183,14 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
         return 0;
       }
     }
-    const workerProcess: { argv: string[]; exitCode?: number } = { argv: ['node', 'worker', inputPath] };
+    const workerProcess: { argv: string[]; env: NodeJS.ProcessEnv; exitCode?: number } = {
+      argv: ['node', 'worker', inputPath],
+      env: {
+        UseSharedCompilation: 'false',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        MSBUILDDISABLENODEREUSE: '1',
+      },
+    };
     vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../scripts/vscode-extester-phase.js'), 'utf8'), {
       process: workerProcess,
       console,
@@ -176,6 +208,14 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     // not the prototypes of otherwise identical arrays and option objects.
     assert.strictEqual(JSON.stringify(calls[1]), JSON.stringify([input.files, input.options]));
     assert.strictEqual(workerProcess.exitCode, 0);
-    assert.deepStrictEqual(JSON.parse(fs.readFileSync(input.resultPath, 'utf8')), { functionalExitCode: 0 });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(input.resultPath, 'utf8')), {
+      functionalExitCode: 0,
+      compilerIsolationEnvironment: {
+        UseSharedCompilation: 'false',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        MSBUILDDISABLENODEREUSE: '1',
+      },
+      compilerIsolationVerified: true,
+    });
   });
 });

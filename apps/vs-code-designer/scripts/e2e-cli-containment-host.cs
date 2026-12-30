@@ -681,9 +681,30 @@ public static class E2eCliContainmentHost
         }
     }
 
-    private static List<uint> DescendantProcessIds(IntPtr job, List<uint> roots, out bool complete)
+    private sealed class TreeSnapshot
     {
-        complete = true;
+        public readonly List<uint> ProcessIds = new List<uint>();
+        public readonly List<string> Orphans = new List<string>();
+        public bool Complete = true;
+        public bool OrphansTruncated = false;
+    }
+
+    private static void AddTreeGap(TreeSnapshot snapshot, uint pid, uint parentPid, string reason, bool incomplete)
+    {
+        if (snapshot.Orphans.Count < 256)
+        {
+            snapshot.Orphans.Add("{\"pid\":" + pid + ",\"parentPid\":" + parentPid + ",\"reason\":" + JsonString(reason) + "}");
+        }
+        else
+        {
+            snapshot.OrphansTruncated = true;
+        }
+        if (incomplete) snapshot.Complete = false;
+    }
+
+    private static TreeSnapshot DescendantProcessIds(IntPtr job, List<uint> roots)
+    {
+        var snapshot = new TreeSnapshot();
         var active = ActiveProcessIds(job);
         var activeSet = new HashSet<uint>(active);
         var parents = new Dictionary<uint, uint>();
@@ -693,7 +714,7 @@ public static class E2eCliContainmentHost
             var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
             if (process == IntPtr.Zero)
             {
-                if (Marshal.GetLastWin32Error() != 87) complete = false;
+                if (Marshal.GetLastWin32Error() != 87) snapshot.Complete = false;
                 continue;
             }
             try
@@ -706,7 +727,7 @@ public static class E2eCliContainmentHost
                 if (!IsProcessInJob(process, job, out inJob) || !inJob ||
                     !GetProcessTimes(process, out creationTime, out exitTime, out kernelTime, out userTime))
                 {
-                    complete = false;
+                    snapshot.Complete = false;
                     continue;
                 }
                 if (exitTime > 0) continue;
@@ -720,47 +741,80 @@ public static class E2eCliContainmentHost
         }
         foreach (var root in roots)
         {
-            if (!parents.ContainsKey(root) || !starts.ContainsKey(root)) complete = false;
+            if (!parents.ContainsKey(root) || !starts.ContainsKey(root)) snapshot.Complete = false;
         }
-        var descendants = new List<uint>();
         foreach (var processId in active)
         {
             var current = processId;
             var visited = new HashSet<uint>();
-            while (current > 0 && visited.Add(current) && visited.Count <= 64)
+            var chain = new List<uint>();
+            var matched = false;
+            while (current > 0)
             {
+                if (visited.Count >= 64)
+                {
+                    AddTreeGap(snapshot, processId, current, "ancestry-depth-exceeded", true);
+                    break;
+                }
+                if (!visited.Add(current))
+                {
+                    AddTreeGap(snapshot, processId, current, "ancestry-cycle", true);
+                    break;
+                }
+                chain.Add(current);
                 if (roots.Contains(current))
                 {
-                    descendants.Add(processId);
+                    matched = true;
                     break;
                 }
                 uint parent;
                 if (!parents.TryGetValue(current, out parent))
                 {
-                    if (descendants.Contains(current)) complete = false;
+                    AddTreeGap(snapshot, processId, current, "active-chain-record-unavailable", true);
                     break;
                 }
                 if (activeSet.Contains(parent) && starts.ContainsKey(parent) && starts.ContainsKey(current) &&
                     starts[parent] > starts[current])
                 {
-                    complete = false;
+                    AddTreeGap(snapshot, processId, parent, "parent-creation-postdates-child", true);
                     break;
                 }
                 if (!activeSet.Contains(parent) && !roots.Contains(parent))
                 {
-                    if (parent == 0) break;
+                    if (parent == 0)
+                    {
+                        AddTreeGap(snapshot, processId, parent, "positive-outside-job-root", false);
+                        break;
+                    }
                     var parentProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, parent);
                     if (parentProcess == IntPtr.Zero)
                     {
-                        complete = false;
+                        AddTreeGap(snapshot, processId, parent, "missing-or-exited-intermediate-parent", true);
                         break;
                     }
                     try
                     {
                         bool parentInJob;
-                        if (!IsProcessInJob(parentProcess, job, out parentInJob) || parentInJob)
+                        long parentCreation;
+                        long parentExit;
+                        long parentKernel;
+                        long parentUser;
+                        if (!IsProcessInJob(parentProcess, job, out parentInJob) ||
+                            !GetProcessTimes(parentProcess, out parentCreation, out parentExit, out parentKernel, out parentUser))
                         {
-                            complete = false;
+                            AddTreeGap(snapshot, processId, parent, "parent-membership-or-identity-query-failed", true);
+                        }
+                        else if (parentCreation > starts[current])
+                        {
+                            AddTreeGap(snapshot, processId, parent, "outside-parent-pid-reused-after-child", true);
+                        }
+                        else if (parentInJob)
+                        {
+                            AddTreeGap(snapshot, processId, parent, "job-intermediate-parent-missing-from-snapshot", true);
+                        }
+                        else
+                        {
+                            AddTreeGap(snapshot, processId, parent, "positive-outside-job-parent", false);
                         }
                     }
                     finally
@@ -771,8 +825,21 @@ public static class E2eCliContainmentHost
                 }
                 current = parent;
             }
+            if (matched)
+            {
+                foreach (var member in chain)
+                {
+                    if (snapshot.ProcessIds.Contains(member)) continue;
+                    if (snapshot.ProcessIds.Count >= 1024)
+                    {
+                        snapshot.Complete = false;
+                        break;
+                    }
+                    snapshot.ProcessIds.Add(member);
+                }
+            }
         }
-        return descendants;
+        return snapshot;
     }
 
     // Test-only read-only observer. Admission remains the actual retained Job,
@@ -817,8 +884,8 @@ public static class E2eCliContainmentHost
                 }
                 ids.Add(pid);
             }
-            bool treeOwnershipComplete;
-            foreach (var processId in DescendantProcessIds(job, treeRoots, out treeOwnershipComplete))
+            var treeSnapshot = DescendantProcessIds(job, treeRoots);
+            foreach (var processId in treeSnapshot.ProcessIds)
             {
                 if (!ids.Contains(processId))
                 {
@@ -828,14 +895,16 @@ public static class E2eCliContainmentHost
             var descriptions = DescribeProcesses(job, ids);
             if (treeRoots.Count > 0 && descriptions.Exists(description => !description.Contains("\"metadataStatus\":\"captured\"")))
             {
-                treeOwnershipComplete = false;
+                treeSnapshot.Complete = false;
             }
             var listeners = ports.Count == 0 ? "" :
                 ",\"requestedPorts\":[" + String.Join(",", ports.ConvertAll(p => p.ToString()).ToArray()) +
                 "],\"listeners\":" + DescribeListeners(job, ports, ids);
             var trees = treeRoots.Count == 0 ? "" :
                 ",\"requestedTrees\":[" + String.Join(",", treeRoots.ConvertAll(p => p.ToString()).ToArray()) +
-                "],\"treeOwnershipComplete\":" + (treeOwnershipComplete ? "true" : "false");
+                "],\"treeOwnershipComplete\":" + (treeSnapshot.Complete ? "true" : "false") +
+                ",\"treeOrphans\":[" + String.Join(",", treeSnapshot.Orphans.ToArray()) + "]" +
+                ",\"treeOrphansTruncated\":" + (treeSnapshot.OrphansTruncated ? "true" : "false");
             var response = request + ".response";
             File.WriteAllText(response + ".tmp",
                 "{\"observedAtUtc\":" + JsonString(DateTime.UtcNow.ToString("o")) +

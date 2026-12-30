@@ -445,55 +445,100 @@ function produceLifecycleEvidence(closure, launch) {
         delete inlineTaskIdentity.receipt;
         assert.deepEqual(taskReceipt, inlineTaskIdentity, 'Task launch identity differs from native receipt');
         const taskProcess = task.nativeIdentity.processes.find((candidate) => candidate.pid === task.pid);
-        assert.ok(
-          taskProcess?.metadataStatus === 'captured' &&
-            validOriginalIdentity(taskProcess, process.platform) &&
-            typeof taskProcess.executablePath === 'string' &&
-            path.isAbsolute(taskProcess.executablePath) &&
-            /^[a-f0-9]{64}$/.test(taskProcess.commandSummary?.sha256),
-          'Task startup PID/creation identity unavailable or reused'
-        );
+        if (task.task === 'func: host start' || taskProcess?.metadataStatus === 'captured') {
+          assert.ok(
+            taskProcess?.metadataStatus === 'captured' &&
+              validOriginalIdentity(taskProcess, process.platform) &&
+              typeof taskProcess.executablePath === 'string' &&
+              path.isAbsolute(taskProcess.executablePath) &&
+              /^[a-f0-9]{64}$/.test(taskProcess.commandSummary?.sha256),
+            'Task startup PID/creation identity unavailable or reused'
+          );
+          if (task.task === 'func: host start') {
+            const ownedTask = record.shutdown.ownedProcesses.find((candidate) => candidate.pid === task.pid);
+            assert.ok(
+              ownedTask && sameOriginalIdentity(taskProcess, ownedTask, process.platform),
+              'Func task startup identity differs from final owned-process identity'
+            );
+          }
+        } else {
+          assert.ok(
+            ['exited', 'exited-before-inspection'].includes(taskProcess?.metadataStatus),
+            'Diagnostic task identity is neither captured nor proven exited'
+          );
+        }
       }
-      if (process.platform === 'win32') {
+      assert.deepEqual(
+        record.resources.compilerIsolation,
+        {
+          source: 'contained-extension-host-environment',
+          values: {
+            UseSharedCompilation: 'false',
+            DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+            MSBUILDDISABLENODEREUSE: '1',
+          },
+          verified: true,
+        },
+        'Contained extension host compiler-isolation proof unavailable'
+      );
+      if (['win32', 'linux'].includes(process.platform)) {
         const lineage = record.resources.descendantLineageBefore;
-        assert.ok(lineage?.receipt, 'Windows descendant lineage receipt unavailable');
+        assert.ok(lineage?.receipt, 'Descendant lineage receipt unavailable');
         const lineageReceipt = scopedReceipt(lineage.receipt);
         const inlineLineage = { ...lineage };
         delete inlineLineage.receipt;
-        assert.deepEqual(lineageReceipt, inlineLineage, 'Windows descendant lineage differs from native receipt');
+        assert.deepEqual(lineageReceipt, inlineLineage, 'Descendant lineage differs from native receipt');
         assert.deepEqual(lineage.requestedTrees, [record.extensionHostPid]);
         assert.equal(lineage.treeOwnershipComplete, true);
-        const probeParents = new Set(
-          (record.resources.wrapperRecords ?? [])
-            .filter((wrapper) => wrapper.role === 'logicapps-child-process-probe')
-            .map((wrapper) => wrapper.parentPid)
+        const wrappers = record.resources.wrapperRecords ?? [];
+        const probes = wrappers.filter((wrapper) => wrapper.role === 'logicapps-child-process-probe');
+        const compilers = wrappers.filter((wrapper) => wrapper.role === 'dotnet-shared-compiler');
+        const compilerConsoles = wrappers.filter((wrapper) => wrapper.role === 'console-host-for-dotnet-shared-compiler');
+        for (const consoleHost of compilerConsoles) {
+          assert.equal(
+            compilers.filter((compiler) => compiler.pid === consoleHost.parentPid).length,
+            1,
+            'Compiler console host lacks one exact VBCS parent identity'
+          );
+        }
+        assert.equal(
+          compilers.length + compilerConsoles.length,
+          0,
+          'Compiler isolation failed: VBCSCompiler/conhost reached lifecycle finalization'
         );
-        for (const wrapper of record.resources.wrapperRecords ?? []) {
+        for (const wrapper of wrappers) {
           assert.ok(
-            ['logicapps-child-process-probe', 'console-host-for-logicapps-child-process-probe', 'extension-host-descendant'].includes(
-              wrapper.role
-            ),
+            [
+              'logicapps-child-process-probe',
+              'console-host-for-logicapps-child-process-probe',
+              'dotnet-shared-compiler',
+              'console-host-for-dotnet-shared-compiler',
+            ].includes(wrapper.role),
             'Setup/wrapper command role unavailable'
           );
           assert.ok(
             typeof wrapper.executablePath === 'string' &&
               path.isAbsolute(wrapper.executablePath) &&
-              /^[a-f0-9]{64}$/.test(wrapper.commandSha256),
+              /^[a-f0-9]{64}$/.test(wrapper.commandSha256) &&
+              wrapper.argv0Path === wrapper.executablePath,
             'Setup/wrapper executable or command identity unavailable'
           );
           if (wrapper.role === 'console-host-for-logicapps-child-process-probe') {
-            assert.ok(probeParents.has(wrapper.parentPid), 'Console wrapper lacks its exact setup-probe parent binding');
-          }
-          const wrapperLineages = (record.resources.descendantLineageObservations ?? [lineage])
-            .filter(Boolean)
-            .filter((observation) =>
-              observation.processes.some(
-                (candidate) =>
-                  sameOriginalIdentity(candidate, wrapper, process.platform) &&
-                  candidate.commandSummary?.sha256 === wrapper.commandSha256 &&
-                  candidate.executablePath === wrapper.executablePath
-              )
+            assert.equal(
+              probes.filter((probe) => probe.parentPid === wrapper.parentPid).length,
+              1,
+              'Console wrapper lacks one exact setup-probe pairing'
             );
+          }
+          const wrapperLineages = [lineage].filter((observation) =>
+            observation.processes.some(
+              (candidate) =>
+                sameOriginalIdentity(candidate, wrapper, process.platform) &&
+                candidate.commandSummary?.sha256 === wrapper.commandSha256 &&
+                candidate.commandSummary?.argv0Path === wrapper.argv0Path &&
+                candidate.executablePath === wrapper.executablePath
+            )
+          );
           assert.ok(wrapperLineages.length > 0, 'Setup/wrapper identity lacks exact lineage capture');
           const wrapperLineage = wrapperLineages.at(-1);
           const wrapperLineageReceipt = scopedReceipt(wrapperLineage.receipt);
@@ -504,6 +549,7 @@ function produceLifecycleEvidence(closure, launch) {
             (candidate) =>
               sameOriginalIdentity(candidate, wrapper, process.platform) &&
               candidate.commandSummary?.sha256 === wrapper.commandSha256 &&
+              candidate.commandSummary?.argv0Path === wrapper.argv0Path &&
               candidate.executablePath === wrapper.executablePath
           );
           assert.ok(original, 'Setup/wrapper identity lacks exact lineage capture');

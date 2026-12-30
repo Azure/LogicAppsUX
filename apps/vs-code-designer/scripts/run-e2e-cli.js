@@ -42,6 +42,11 @@ const { getOgfScenariosForPhase } = require('./ogf-e2e-registry');
 const cancelCheck = require('./workspace-prompt-cancel');
 const { getEvidenceManifestPath, initializeSuiteEvidenceManifest } = require('./vscode-e2e-evidence-manifest');
 const { publishProductDiagnostics, regenerationDiagnosticIdentity } = require('./regeneration-diagnostic-publication');
+const compilerIsolationEnvironment = Object.freeze({
+  UseSharedCompilation: 'false',
+  DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+  MSBUILDDISABLENODEREUSE: '1',
+});
 
 const forbiddenOutputPatterns = [
   {
@@ -1226,18 +1231,19 @@ function getContainmentHost() {
 }
 
 function spawnContainedSuiteProcess({ childArgs, cwd, env, reportsRoot, executable = process.execPath }) {
-  require('./vscode-lifecycle-producer').assertLaunchProfile(env, childArgs);
+  const isolatedEnv = { ...env, ...compilerIsolationEnvironment };
+  require('./vscode-lifecycle-producer').assertLaunchProfile(isolatedEnv, childArgs);
   const hostPath = getContainmentHost();
   const containmentReceiptPath = path.join(reportsRoot, `.containment-${process.pid}-${randomUUID()}.json`);
   fs.mkdirSync(path.dirname(containmentReceiptPath), { recursive: true });
-  const lifecycleLaunch = prepareLifecycleLaunch(reportsRoot, env);
+  const lifecycleLaunch = prepareLifecycleLaunch(reportsRoot, isolatedEnv);
   const child = spawn(hostPath, [containmentReceiptPath, executable, ...childArgs], {
     env: lifecycleLaunch.environment,
     cwd,
   });
   const trace = createDiagnosticProducer({
     producer: 'native-containment-launch',
-    binding: { ...diagnosticBinding(env), nativeInvocation: lifecycleLaunch.invocation },
+    binding: { ...diagnosticBinding(isolatedEnv), nativeInvocation: lifecycleLaunch.invocation },
     sink: (line) => console.log(`[e2e-operation] ${line.trim()}`),
   });
   const span = trace.start('native-invocation', { argvCount: childArgs.length, pid: child.pid });
@@ -1283,7 +1289,7 @@ function spawnContainedProcess(executable, args, options) {
     diagnosticDirectory: lifecycleLaunch.directory,
     diagnosticInvocation: lifecycleLaunch.invocation,
     verifyStartup(closure) {
-      return verifySubsequentLifecycleStartup(closure, { env: options.env });
+      return verifySubsequentLifecycleStartup(closure, { env: lifecycleLaunch.env });
     },
     readClosure(code, signal) {
       const closure = readContainmentReceipt(containmentReceiptPath, code, signal, undefined, lifecycleLaunch.env);
@@ -1533,6 +1539,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
     }
     if (entry.metadataStatus === 'captured') {
       const summary = entry.commandSummary;
+      const sanitizedArgv0Path = safeOwnershipPath(summary?.argv0Path) ? summary.argv0Path : '';
       if (
         !summary ||
         typeof summary !== 'object' ||
@@ -1553,7 +1560,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         typeof summary.sha256 !== 'string' ||
         !/^[0-9a-f]{64}$/.test(summary.sha256) ||
         typeof summary.argv0Path !== 'string' ||
-        (summary.argv0Path !== '' && !safeOwnershipPath(summary.argv0Path)) ||
+        (nativePlatform !== 'linux' && summary.argv0Path !== '' && !safeOwnershipPath(summary.argv0Path)) ||
         (nativePlatform === 'linux' && summary.hashEncoding !== 'linux-proc-cmdline-nul-bytes')
       ) {
         valid = false;
@@ -1563,7 +1570,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         argumentCount: summary.argumentCount,
         safeMarkers: [...summary.safeMarkers],
         scriptOrModuleBasenames: [...summary.scriptOrModuleBasenames],
-        argv0Path: summary.argv0Path,
+        argv0Path: sanitizedArgv0Path,
         sha256: summary.sha256,
         ...(nativePlatform === 'linux' && summary.hashEncoding === 'linux-proc-cmdline-nul-bytes'
           ? { hashEncoding: summary.hashEncoding }

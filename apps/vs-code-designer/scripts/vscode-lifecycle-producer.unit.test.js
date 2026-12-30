@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
 const {
   CONTENT_MANIFEST_NAME,
@@ -526,6 +527,13 @@ test('product producer correlates capture/release before recovery and does not a
       ],
     };
     fs.writeFileSync(lineagePath, JSON.stringify(lineageNative));
+    const taskPath = path.join(directory, 'diagnostic-task.response');
+    const taskNative = {
+      observedAtUtc: new Date(12).toISOString(),
+      ownershipComplete: true,
+      processes: [{ pid: 904, metadataStatus: 'exited-before-inspection' }],
+    };
+    fs.writeFileSync(taskPath, JSON.stringify(taskNative));
     const startup = { schemaVersion: 1, ...binding, kind: 'startup', extensionHostPid: 902, nativeIdentity: host };
     const shutdown = {
       schemaVersion: 1,
@@ -551,7 +559,25 @@ test('product producer correlates capture/release before recovery and does not a
         ports: [1234],
         portProbes: [{ port: 1234, observedAt: 26 }],
         checked: ['runtime', 'design-time', 'ports', 'locks'],
+        compilerIsolation: {
+          source: 'contained-extension-host-environment',
+          values: {
+            UseSharedCompilation: 'false',
+            DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+            MSBUILDDISABLENODEREUSE: '1',
+          },
+          verified: true,
+        },
         descendantLineageBefore: { receipt: lineagePath, ...lineageNative },
+        taskLineageRecords: [
+          {
+            pid: 904,
+            task: 'diagnostic build',
+            workspace: fixture.root,
+            observedAt: 12,
+            nativeIdentity: { receipt: taskPath, ...taskNative },
+          },
+        ],
         wrapperRecords: [],
         wrapperRelease: { processes: [], observedAtUtc: new Date(29).toISOString() },
       },
@@ -561,6 +587,82 @@ test('product producer correlates capture/release before recovery and does not a
     write();
     const closure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
     assert.equal(produceLifecycleEvidence(closure, fixture.launch).requiredStartupDomain, 'design-time');
+    shutdown.resources.taskLineageRecords[0].task = 'func: host start';
+    write();
+    const invalidTaskClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
+    assert.equal(produceLifecycleEvidence(invalidTaskClosure, fixture.launch), undefined);
+    assert.match(invalidTaskClosure.lifecycleProducerError, /Task startup PID\/creation identity unavailable or reused/);
+    shutdown.resources.taskLineageRecords[0].task = 'diagnostic build';
+    write();
+    const capturedTask = {
+      pid: 901,
+      ...identityFields('666'),
+      metadataStatus: 'captured',
+      executablePath: path.join(fixture.root, 'task.exe'),
+      commandSummary: { sha256: '6'.repeat(64) },
+    };
+    taskNative.processes = [capturedTask];
+    fs.writeFileSync(taskPath, JSON.stringify(taskNative));
+    shutdown.resources.taskLineageRecords[0].nativeIdentity = { receipt: taskPath, ...taskNative };
+    shutdown.resources.taskLineageRecords[0].pid = 901;
+    shutdown.resources.taskLineageRecords[0].task = 'func: host start';
+    write();
+    const reusedTaskClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
+    assert.equal(produceLifecycleEvidence(reusedTaskClosure, fixture.launch), undefined);
+    assert.match(reusedTaskClosure.lifecycleProducerError, /Func task startup identity differs from final owned-process identity/);
+    taskNative.processes = [{ pid: 904, metadataStatus: 'exited-before-inspection' }];
+    fs.writeFileSync(taskPath, JSON.stringify(taskNative));
+    shutdown.resources.taskLineageRecords[0].nativeIdentity = { receipt: taskPath, ...taskNative };
+    shutdown.resources.taskLineageRecords[0].pid = 904;
+    shutdown.resources.taskLineageRecords[0].task = 'diagnostic build';
+    write();
+    const compilerPath = path.join(fixture.root, 'runtime', 'DotNetSDK', 'sdk', '10.0.100', 'Roslyn', 'bincore', 'VBCSCompiler.exe');
+    const compiler = {
+      pid: 905,
+      parentPid: 902,
+      ...identityFields('555'),
+      metadataStatus: 'captured',
+      executablePath: compilerPath,
+      commandSummary: { sha256: '7'.repeat(64), argv0Path: compilerPath },
+    };
+    const compilerConsolePath = path.join(fixture.root, 'Windows', 'System32', 'conhost.exe');
+    const compilerConsole = {
+      pid: 906,
+      parentPid: 905,
+      ...identityFields('556'),
+      metadataStatus: 'captured',
+      executablePath: compilerConsolePath,
+      commandSummary: { sha256: '6'.repeat(64), argv0Path: compilerConsolePath },
+    };
+    lineageNative.processes.push(compiler, compilerConsole);
+    shutdown.resources.wrapperRecords = [
+      {
+        ...compiler,
+        commandSha256: compiler.commandSummary.sha256,
+        argv0Path: compiler.commandSummary.argv0Path,
+        role: 'dotnet-shared-compiler',
+      },
+      {
+        ...compilerConsole,
+        commandSha256: compilerConsole.commandSummary.sha256,
+        argv0Path: compilerConsole.commandSummary.argv0Path,
+        role: 'console-host-for-dotnet-shared-compiler',
+      },
+    ];
+    fs.writeFileSync(lineagePath, JSON.stringify(lineageNative));
+    write();
+    const compilerClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
+    assert.equal(produceLifecycleEvidence(compilerClosure, fixture.launch), undefined);
+    assert.match(compilerClosure.lifecycleProducerError, /Compiler isolation failed: VBCSCompiler\/conhost/);
+    shutdown.resources.wrapperRecords[1].parentPid = 999;
+    write();
+    const unpairedCompilerClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
+    assert.equal(produceLifecycleEvidence(unpairedCompilerClosure, fixture.launch), undefined);
+    assert.match(unpairedCompilerClosure.lifecycleProducerError, /Compiler console host lacks one exact VBCS parent identity/);
+    lineageNative.processes.splice(-2);
+    shutdown.resources.wrapperRecords = [];
+    fs.writeFileSync(lineagePath, JSON.stringify(lineageNative));
+    write();
     fs.appendFileSync(
       file,
       `${JSON.stringify({
@@ -624,6 +726,81 @@ test(
       assert.equal(tree.treeOwnershipComplete, true);
       assert.equal(tree.processes.length, 1);
       assert.equal(tree.processes[0].pid, line.pid);
+    } finally {
+      launch.child.stdin.end('close');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+    }
+  }
+);
+
+test('contained run-e2e-cli launch overrides hostile compiler-server environment values at runtime', async () => {
+  const launch = spawnContainedProcess(
+    process.execPath,
+    [
+      '-e',
+      'console.log(JSON.stringify({UseSharedCompilation:process.env.UseSharedCompilation,DOTNET_CLI_USE_MSBUILD_SERVER:process.env.DOTNET_CLI_USE_MSBUILD_SERVER,MSBUILDDISABLENODEREUSE:process.env.MSBUILDDISABLENODEREUSE}));',
+    ],
+    {
+      env: {
+        ...process.env,
+        UseSharedCompilation: 'true',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '1',
+        MSBUILDDISABLENODEREUSE: '0',
+      },
+    }
+  );
+  let output = '';
+  launch.child.stdout.on('data', (chunk) => {
+    output += chunk;
+  });
+  const { code, signal } = await new Promise((resolve) =>
+    launch.child.once('close', (childCode, childSignal) => resolve({ code: childCode, signal: childSignal }))
+  );
+  assert.deepEqual(JSON.parse(output.trim()), {
+    UseSharedCompilation: 'false',
+    DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+    MSBUILDDISABLENODEREUSE: '1',
+  });
+  assert.equal(launch.readClosure(code, signal).verified, true);
+});
+
+test(
+  'real Windows tree fails closed when an intermediate in the requested-root chain exits',
+  { skip: process.platform !== 'win32', timeout: 30_000 },
+  async () => {
+    const intermediateScript = [
+      "const {spawn}=require('node:child_process');",
+      "const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});",
+      'child.unref();',
+      'console.log(child.pid);',
+      'setTimeout(()=>process.exit(0),25);',
+    ].join('');
+    const rootScript = [
+      "const {spawn}=require('node:child_process');",
+      `const middle=spawn(process.execPath,['-e',${JSON.stringify(intermediateScript)}],{stdio:['ignore','pipe','ignore']});`,
+      'let childPid=0;',
+      'middle.stdout.once("data",data=>{childPid=Number(String(data).trim());middle.once("exit",()=>console.log(JSON.stringify({pid:process.pid,childPid,directory:process.env.LA_E2E_LIFECYCLE_DIR})));});',
+      'process.stdin.once("data",()=>{try{process.kill(childPid);}catch{}setTimeout(()=>process.exit(0),100);});',
+      'process.stdin.resume();',
+    ].join('');
+    const launch = spawnContainedProcess(process.execPath, ['-e', rootScript], { env: { ...process.env } });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    try {
+      const line = await new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error('Windows intermediate-exit control did not start')), 10_000);
+        launch.child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('\n')) {
+            clearTimeout(timer);
+            resolve(JSON.parse(output.split('\n')[0]));
+          }
+        });
+      });
+      const childObservation = await observeProcesses(line.directory, [line.childPid]);
+      assert.equal(childObservation.processes[0].metadataStatus, 'captured');
+      await assert.rejects(observeProcessTree(line.directory, line.pid), /ancestry is incomplete/);
     } finally {
       launch.child.stdin.end('close');
       const { code, signal } = await closed;
@@ -714,6 +891,32 @@ test('shared runner Linux protocol retains native discriminants and refuses inco
   );
 });
 
+test('Linux sanitizer blanks out-of-root argv0 while retaining the diagnostic record and removing raw command material', () => {
+  const record = {
+    pid: 777,
+    ...identityFields('777', 'linux'),
+    metadataStatus: 'captured',
+    executablePath: '/private/customer/runtime',
+    commandLine: '/private/customer/runtime --secret value',
+    commandSummary: {
+      sha256: '7'.repeat(64),
+      hashEncoding: 'linux-proc-cmdline-nul-bytes',
+      argv0Path: '/private/customer/runtime',
+      argumentCount: 3,
+      safeMarkers: [],
+      scriptOrModuleBasenames: [],
+      payloadPaths: ['/private/customer/runtime', '/private/customer/secret'],
+    },
+  };
+  const sanitized = sanitizeContainedProcessDiagnostics([record], {}, 'linux');
+  assert.equal(sanitized.valid, true);
+  assert.equal(sanitized.processes.length, 1);
+  assert.equal(sanitized.processes[0].commandSummary.argv0Path, '');
+  assert.deepEqual(sanitized.processes[0].commandSummary.payloadPaths, []);
+  assert.equal('executablePath' in sanitized.processes[0], false);
+  assert.equal('commandLine' in sanitized.processes[0], false);
+});
+
 test(
   'Windows sanitizer retains approved ownership paths and removes arbitrary absolute command material',
   { skip: process.platform !== 'win32' },
@@ -785,6 +988,62 @@ test('Linux original release requires actual exit or a complete different boot/s
 });
 
 test(
+  'Linux native tree ignores an uncaptured zombie without poisoning the requested live root',
+  { skip: process.platform !== 'linux', timeout: 30_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linux-tree-zombie-'));
+    const source = path.join(root, 'zombie.c');
+    const executable = path.join(root, 'zombie');
+    fs.writeFileSync(
+      source,
+      [
+        '#include <stdio.h>',
+        '#include <stdlib.h>',
+        '#include <unistd.h>',
+        'int main(void) {',
+        '  pid_t child = fork();',
+        '  if (child < 0) return 2;',
+        '  if (child == 0) _exit(0);',
+        '  printf("{\\"pid\\":%d,\\"childPid\\":%d,\\"directory\\":\\"%s\\"}\\n", getpid(), child, getenv("LA_E2E_LIFECYCLE_DIR"));',
+        '  fflush(stdout);',
+        '  getchar();',
+        '  return 0;',
+        '}',
+      ].join('\n')
+    );
+    execFileSync(process.env.CC || 'cc', ['-O2', '-Wall', '-Wextra', source, '-o', executable]);
+    const launch = spawnContainedProcess(executable, [], { env: { ...process.env } });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    try {
+      const line = await new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error('Linux zombie control startup unavailable')), 10_000);
+        launch.child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('\n')) {
+            clearTimeout(timer);
+            resolve(JSON.parse(output.split('\n')[0]));
+          }
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const tree = await observeProcessTree(line.directory, line.pid);
+      assert.equal(tree.treeOwnershipComplete, true);
+      assert.ok(tree.processes.some((record) => record.pid === line.pid && record.metadataStatus === 'captured'));
+      assert.ok(
+        !tree.processes.some((record) => record.pid === line.childPid && record.metadataStatus === 'inspection-failed'),
+        'Uncaptured zombie history must not poison or enter the live requested tree'
+      );
+    } finally {
+      launch.child.stdin.end('\n');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
   'Linux native owner retains original descendant identity across parent exit and rejects an outside PID without command data',
   { skip: process.platform !== 'linux', timeout: 30_000 },
   async () => {
@@ -830,6 +1089,9 @@ test(
       );
       const outside = before.processes.find((record) => record.pid === process.pid);
       assert.deepEqual(outside, { pid: process.pid, metadataStatus: 'not-in-containment' });
+      const liveTree = await observeProcessTree(line.directory, line.pid);
+      assert.equal(liveTree.treeOwnershipComplete, true);
+      assert.ok(liveTree.processes.some((record) => sameOriginalIdentity(original, record, 'linux')));
       launch.child.stdin.end('exit-parent');
       const deadline = Date.now() + 10_000;
       while (fs.existsSync(`/proc/${line.pid}`)) {

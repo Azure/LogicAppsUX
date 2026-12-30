@@ -17,6 +17,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as crypto from 'crypto';
+import * as assert from 'assert';
 import { exec, execFileSync, execSync, type ChildProcessByStdio } from 'child_process';
 import type { Readable } from 'stream';
 import type { LifecycleEvidence } from '../../../scripts/vscode-lifecycle-acceptance';
@@ -2224,9 +2225,13 @@ async function main(): Promise<void> {
       launch.child.once('error', reject);
       launch.child.once('close', (code: number | null, signal: string | null) => resolve(launch.readClosure(code, signal)));
     });
-    const functional: { functionalExitCode?: number | null } = fs.existsSync(resultPath)
-      ? JSON.parse(fs.readFileSync(resultPath, 'utf8'))
-      : {};
+    const functional: {
+      functionalExitCode?: number | null;
+      compilerIsolationEnvironment?: Record<string, string>;
+      compilerIsolationVerified?: boolean;
+    } = fs.existsSync(resultPath) ? JSON.parse(fs.readFileSync(resultPath, 'utf8')) : {};
+    assert.deepStrictEqual(functional.compilerIsolationEnvironment, lifecycleCompilerIsolationEnvironment);
+    assert.strictEqual(functional.compilerIsolationVerified, true, 'Contained ExTester worker did not inherit compiler isolation');
     await launch.verifyStartup(closure);
     const code = policy.canContinueAfterProcessCleanup(closure) && functional.functionalExitCode === 0 ? 0 : 1;
     fs.writeFileSync(

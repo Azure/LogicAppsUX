@@ -1666,6 +1666,14 @@ jobs:
             echo "deps dir MISSING (cold): $DEPS_DIR"
           fi
 
+      - name: Run focused VS Code lifecycle controls
+        working-directory: apps/vs-code-designer
+        run: pnpm run test:e2e-lifecycle-focused
+
+      - name: Run Windows protocol, wrapper, and sanitizer controls
+        working-directory: apps/vs-code-designer
+        run: pnpm run test:e2e-lifecycle-windows
+
       - name: Run codeful debug
         run: |
           echo "PATH=$PATH"
@@ -1836,6 +1844,14 @@ jobs:
           else
             echo "deps dir MISSING (cold): $DEPS_DIR"
           fi
+
+      - name: Run focused VS Code lifecycle controls
+        working-directory: apps/vs-code-designer
+        run: pnpm run test:e2e-lifecycle-focused
+
+      - name: Run Windows protocol, wrapper, and sanitizer controls
+        working-directory: apps/vs-code-designer
+        run: pnpm run test:e2e-lifecycle-windows
 
       - name: Run Azurite readiness E2E
         run: |

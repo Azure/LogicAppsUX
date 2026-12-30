@@ -17,6 +17,9 @@ const {
   observeProcesses,
   observeProcessTree,
   wrapperProcessReleased,
+  waitForWrapperRelease,
+  compilerIsolationProof,
+  retainLineageObservation,
 } = require('./vscode-lifecycle-observer');
 const {
   resolveTestUserDataDir,
@@ -101,6 +104,9 @@ function fixture() {
   const launch = prepareLifecycleLaunch(root, {
     LA_E2E_CLI_USER_DATA_DIR: profile,
     LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: workspace,
+    UseSharedCompilation: 'false',
+    DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+    MSBUILDDISABLENODEREUSE: '1',
   });
   fs.writeFileSync(path.join(launch.directory, 'binding.json'), JSON.stringify({ invocation: launch.invocation, rootPid: 10 }));
   const context = { logUri: { scheme: 'file', fsPath: path.join(host, 'recorder') }, subscriptions: [] };
@@ -555,7 +561,11 @@ function observerHarness(f, deactivate, appendFileSync, controls = {}) {
     tasks: {
       onDidStartTaskProcess: (callback) => {
         taskStarted = callback;
-        return { dispose() {} };
+        return {
+          dispose() {
+            taskStarted = undefined;
+          },
+        };
       },
       taskExecutions: [],
     },
@@ -598,8 +608,8 @@ function observerHarness(f, deactivate, appendFileSync, controls = {}) {
     install: () => module.exports.installLifecycleObserver(api, f.launch.environment, f.context),
     intervals,
     debugEvents,
-    startTask: (pid) =>
-      taskStarted({ processId: pid, execution: { task: { name: 'func: host start', scope: { uri: { fsPath: f.workspace } } } } }),
+    startTask: (pid, name = 'func: host start') =>
+      taskStarted?.({ processId: pid, execution: { task: { name, scope: { uri: { fsPath: f.workspace } } } } }),
   };
 }
 
@@ -1217,54 +1227,12 @@ test(
         payloadPaths: [],
       },
     };
-    const compiler = {
-      ...nativeRecord(812, '123456790'),
-      parentPid: process.pid,
-      executablePath: path.join(
-        f.launch.environment.LA_E2E_RUNTIME_DEPS_ROOT,
-        'DotNetSDK',
-        'sdk',
-        '10.0.100',
-        'Roslyn',
-        'bincore',
-        'VBCSCompiler.exe'
-      ),
-      commandSummary: {
-        sha256: '7'.repeat(64),
-        argumentCount: 2,
-        safeMarkers: [],
-        scriptOrModuleBasenames: ['VBCSCompiler.exe'],
-        argv0Path: path.join(
-          f.launch.environment.LA_E2E_RUNTIME_DEPS_ROOT,
-          'DotNetSDK',
-          'sdk',
-          '10.0.100',
-          'Roslyn',
-          'bincore',
-          'VBCSCompiler.exe'
-        ),
-        payloadPaths: [],
-      },
-    };
-    const compilerConsole = {
-      ...nativeRecord(813, '123456791'),
-      parentPid: compiler.pid,
-      executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
-      commandSummary: {
-        sha256: '6'.repeat(64),
-        argumentCount: 2,
-        safeMarkers: [],
-        scriptOrModuleBasenames: ['conhost.exe'],
-        argv0Path: path.join(systemRoot, 'System32', 'conhost.exe'),
-        payloadPaths: [],
-      },
-    };
-    const originals = new Map([wrapper, consoleHost, compiler, compilerConsole].map((record) => [record.pid, record]));
+    const originals = new Map([wrapper, consoleHost].map((record) => [record.pid, record]));
     let releaseReads = 0;
     const stop = scopedNativeReply(f.launch.directory, (ids, _ports, trees) => {
       if (trees.length) {
         return {
-          processes: [nativeRecord(process.pid), wrapper, consoleHost, compiler, compilerConsole],
+          processes: [nativeRecord(process.pid), wrapper, consoleHost],
         };
       }
       if (ids.some((pid) => originals.has(pid))) {
@@ -1314,23 +1282,74 @@ test(
             commandSha256: consoleHost.commandSummary.sha256,
             role: 'console-host-for-logicapps-child-process-probe',
           },
-          {
-            pid: compiler.pid,
-            parentPid: process.pid,
-            executablePath: compiler.executablePath,
-            commandSha256: compiler.commandSummary.sha256,
-            role: 'dotnet-shared-compiler',
-          },
-          {
-            pid: compilerConsole.pid,
-            parentPid: compiler.pid,
-            executablePath: compilerConsole.executablePath,
-            commandSha256: compilerConsole.commandSummary.sha256,
-            role: 'console-host-for-dotnet-shared-compiler',
-          },
         ]
       );
       assert.ok(shutdown.resources.wrapperRelease.processes.every((record) => record.metadataStatus === 'exited'));
+    } finally {
+      observer?.dispose();
+      stop();
+      f.cleanup();
+    }
+  }
+);
+
+test(
+  'actual observer fails immediately when VBCSCompiler reaches final pre-deactivation lineage',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const f = fixture();
+    const runtimeRoot = path.join(f.root, 'runtime-dependencies');
+    const systemRoot = process.env.SystemRoot || path.join(f.root, 'Windows');
+    Object.assign(f.launch.environment, { LA_E2E_RUNTIME_DEPS_ROOT: runtimeRoot, SystemRoot: systemRoot });
+    const executablePath = path.join(runtimeRoot, 'DotNetSDK', 'sdk', '10.0.100', 'Roslyn', 'bincore', 'VBCSCompiler.exe');
+    const compiler = {
+      ...nativeRecord(812, '123456790'),
+      parentPid: process.pid,
+      executablePath,
+      commandSummary: {
+        sha256: '7'.repeat(64),
+        argumentCount: 2,
+        safeMarkers: [],
+        scriptOrModuleBasenames: ['VBCSCompiler.exe'],
+        argv0Path: executablePath,
+        payloadPaths: [],
+      },
+    };
+    const compilerConsole = {
+      ...nativeRecord(813, '123456791'),
+      parentPid: compiler.pid,
+      executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
+      commandSummary: {
+        sha256: '6'.repeat(64),
+        argumentCount: 2,
+        safeMarkers: [],
+        scriptOrModuleBasenames: ['conhost.exe'],
+        argv0Path: path.join(systemRoot, 'System32', 'conhost.exe'),
+        payloadPaths: [],
+      },
+    };
+    let compilerReleaseReads = 0;
+    const stop = scopedNativeReply(f.launch.directory, (ids, _ports, trees) => {
+      if (trees.length) return { processes: [nativeRecord(process.pid), compiler, compilerConsole] };
+      if (ids.includes(compiler.pid) || ids.includes(compilerConsole.pid)) compilerReleaseReads++;
+      return {};
+    });
+    let observer;
+    let productCalls = 0;
+    try {
+      const harness = observerHarness(f, async () => {
+        productCalls++;
+      });
+      observer = await harness.install();
+      await observer.shutdown();
+      const records = fs.readFileSync(observer.receipt, 'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(productCalls, 1);
+      assert.equal(compilerReleaseReads, 0);
+      assert.equal(
+        records.some((record) => record.kind === 'shutdown'),
+        false
+      );
+      assert.match(records.find((record) => record.kind === 'error')?.reason || '', /Compiler isolation failed: VBCSCompiler\/conhost/);
     } finally {
       observer?.dispose();
       stop();
@@ -1360,6 +1379,108 @@ test('scoped tree observer retries an incomplete native snapshot and accepts onl
   }
 });
 
+test('lineage observation ring drops oldest samples while always retaining the forced final capture', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lineage-ring-control-'));
+  try {
+    const observations = [];
+    let signature = '';
+    for (let index = 0; index < 70; index++) {
+      const receipt = path.join(root, `${index}.response`);
+      fs.writeFileSync(receipt, '{}');
+      signature = retainLineageObservation(observations, { receipt, index }, `signature-${index}`, signature);
+    }
+    const finalReceipt = path.join(root, 'final.response');
+    fs.writeFileSync(finalReceipt, '{}');
+    retainLineageObservation(observations, { receipt: finalReceipt, final: true }, signature, signature, true);
+    assert.equal(observations.length, 64);
+    assert.equal(observations.at(-1).receipt, finalReceipt);
+    assert.equal(fs.existsSync(finalReceipt), true);
+    assert.equal(fs.existsSync(path.join(root, '0.response')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows codeful and Azurite jobs run the canonical focused and native lifecycle controls', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/vscode-e2e.yml'), 'utf8');
+  const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+  const job = (id, nextId) => workflow.slice(workflow.indexOf(`  ${id}:`), workflow.indexOf(`  ${nextId}:`));
+  for (const section of [
+    job('vscode-e2e-codeful-windows', 'vscode-e2e-azurite-windows'),
+    job('vscode-e2e-azurite-windows', 'vscode-e2e-summary'),
+  ]) {
+    assert.equal((section.match(/Run focused VS Code lifecycle controls/g) ?? []).length, 1);
+    assert.equal((section.match(/Run Windows protocol, wrapper, and sanitizer controls/g) ?? []).length, 1);
+    assert.ok(section.includes('pnpm run test:e2e-lifecycle-focused'));
+    assert.ok(section.includes('pnpm run test:e2e-lifecycle-windows'));
+  }
+  assert.ok(packageJson.scripts['test:e2e-lifecycle-windows'].includes('real Windows tree fails'));
+  assert.equal(
+    job('vscode-e2e-codeful-ubuntu', 'vscode-e2e-azurite').includes('Run Windows protocol, wrapper, and sanitizer controls'),
+    false
+  );
+});
+
+test('poll lineage rejection remains diagnostic and a later forced pre-deactivation capture succeeds', async () => {
+  const f = fixture();
+  let allowComplete = false;
+  const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) =>
+    trees.length && !allowComplete ? { treeOwnershipComplete: false } : {}
+  );
+  let observer;
+  try {
+    const harness = observerHarness(f, async () => {});
+    observer = await harness.install();
+    for (const interval of harness.intervals.values()) interval();
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    allowComplete = true;
+    await observer.shutdown();
+    const records = fs.readFileSync(observer.receipt, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.ok(records.some((record) => record.operation === 'scoped-descendant-lineage-capture' && record.status === 'sample-unavailable'));
+    assert.ok(records.some((record) => record.kind === 'shutdown'));
+  } finally {
+    observer?.dispose();
+    stop();
+    f.cleanup();
+  }
+});
+
+test('shutdown closes task admission before draining every already-admitted task capture', async () => {
+  const f = fixture();
+  const admittedPid = 880;
+  const latePid = 881;
+  const stop = scopedNativeReply(f.launch.directory, (ids) =>
+    ids.includes(admittedPid) ? { processes: [{ pid: admittedPid, metadataStatus: 'exited-before-inspection' }] } : {}
+  );
+  let observer;
+  try {
+    const harness = observerHarness(f, async () => {});
+    observer = await harness.install();
+    harness.startTask(admittedPid, 'diagnostic build');
+    const finishing = observer.shutdown();
+    harness.startTask(latePid, 'late diagnostic build');
+    await finishing;
+    const shutdown = fs
+      .readFileSync(observer.receipt, 'utf8')
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+      .find((record) => record.kind === 'shutdown');
+    assert.deepEqual(
+      shutdown.resources.taskLineageRecords.map(({ pid, task, nativeIdentity }) => ({
+        pid,
+        task,
+        status: nativeIdentity.processes[0].metadataStatus,
+      })),
+      [{ pid: admittedPid, task: 'diagnostic build', status: 'exited-before-inspection' }]
+    );
+  } finally {
+    observer?.dispose();
+    stop();
+    f.cleanup();
+  }
+});
+
 test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost while release accepts exit, reuse, and owner departure', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wrapper-admission-control-'));
   try {
@@ -1379,6 +1500,7 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
       commandSummary: {
         sha256: 'a'.repeat(64),
         argumentCount: 9,
+        argv0Path: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
         payloadPaths: [exactScript],
       },
     };
@@ -1386,16 +1508,31 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
       ...nativeRecord(911, '911'),
       parentPid: 900,
       executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
-      commandSummary: { sha256: 'b'.repeat(64), argumentCount: 2, payloadPaths: [] },
+      commandSummary: {
+        sha256: 'b'.repeat(64),
+        argumentCount: 2,
+        argv0Path: path.join(systemRoot, 'System32', 'conhost.exe'),
+        payloadPaths: [],
+      },
     };
     const wrongScript = {
       ...powershell,
       pid: 912,
       commandSummary: { ...powershell.commandSummary, payloadPaths: [path.join(extensionRoot, 'other.ps1')] },
     };
+    const wrongHash = {
+      ...powershell,
+      pid: 914,
+      commandSummary: { ...powershell.commandSummary, sha256: 'not-a-command-hash' },
+    };
+    const wrongArgv0 = {
+      ...powershell,
+      pid: 915,
+      commandSummary: { ...powershell.commandSummary, argv0Path: path.join(systemRoot, 'System32', 'cmd.exe') },
+    };
     const unrelatedConsole = { ...consoleHost, pid: 913, parentPid: 999 };
     assert.deepEqual(
-      classifyWrapperRecords([powershell, consoleHost, wrongScript, unrelatedConsole], {
+      classifyWrapperRecords([powershell, consoleHost, wrongScript, unrelatedConsole, wrongHash, wrongArgv0], {
         LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot,
         SystemRoot: systemRoot,
       }).map(({ record, role }) => ({ pid: record.pid, role })),
@@ -1404,6 +1541,8 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
         { pid: 911, role: 'console-host-for-logicapps-child-process-probe' },
         { pid: 912, role: 'unrelated-extension-host-descendant' },
         { pid: 913, role: 'unrelated-extension-host-descendant' },
+        { pid: 914, role: 'unrelated-extension-host-descendant' },
+        { pid: 915, role: 'unrelated-extension-host-descendant' },
       ]
     );
     assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-job' }), true);
@@ -1418,10 +1557,76 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
       true
     );
     assert.equal(wrapperProcessReleased(powershell, { ...powershell, metadataStatus: 'captured' }), false);
+    assert.equal(wrapperProcessReleased(powershell, { ...powershell, metadataStatus: 'inspection-failed' }), false);
+    assert.deepEqual(
+      compilerIsolationProof({
+        UseSharedCompilation: 'false',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        MSBUILDDISABLENODEREUSE: '1',
+      }),
+      {
+        source: 'contained-extension-host-environment',
+        values: {
+          UseSharedCompilation: 'false',
+          DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+          MSBUILDDISABLENODEREUSE: '1',
+        },
+        verified: true,
+      }
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'wrapper release polls live identity to exit and fails closed when the same protected identity never exits',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const original = {
+      ...nativeRecord(920, '123456790'),
+      metadataStatus: 'captured',
+    };
+    let reads = 0;
+    const released = await waitForWrapperRelease({
+      directory: 'synthetic',
+      originals: [original],
+      observe: async () => {
+        reads++;
+        return {
+          processes:
+            reads === 1
+              ? [{ ...original }]
+              : [
+                  {
+                    ...original,
+                    metadataStatus: 'exited',
+                    exitProof: { source: 'GetProcessTimes', exitTimeTicks: '123456791' },
+                  },
+                ],
+        };
+      },
+      pause: async () => {},
+    });
+    assert.equal(reads, 2);
+    assert.equal(released.processes[0].metadataStatus, 'exited');
+
+    let now = 0;
+    await assert.rejects(
+      waitForWrapperRelease({
+        directory: 'synthetic',
+        originals: [original],
+        observe: async () => ({ processes: [{ ...original, metadataStatus: 'inspection-failed' }] }),
+        now: () => now,
+        pause: async (ms) => {
+          now += ms;
+        },
+        timeoutMs: 100,
+      }),
+      /Owned setup\/wrapper process identities did not exit/
+    );
+  }
+);
 
 test('actual recorder exported deactivate awaits pending observer on reload and disposes exactly once', async () => {
   const f = fixture();
