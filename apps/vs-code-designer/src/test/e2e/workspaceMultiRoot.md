@@ -172,11 +172,12 @@ CDP pointer input. Item enablement comes from the menu item/container, not its
 label span; keyboard-shortcut text is excluded from label matching. Require
 one visible, enabled, hit-tested match and menu closure after the click. If the
 first submenu hover closes the parent before the child materializes, revalidate
-the same focused physical root, reopen the context menu once, require the exact
-active parent, and keyboard-activate the exact enabled child by its observed
-child-menu ordinal. Require one new active tab/webview owner from that
-activation. There is no command-service fallback, blind click replay, extra
-fixed wait, or suppressed assertion.
+the same selected physical root and complete root set. If focus was displaced
+by the collapsed menu, click that exact root once and reprove focus, then reopen
+the context menu once, require the exact active parent, and keyboard-activate
+the exact enabled child by its observed child-menu ordinal. Require one new
+active tab/webview owner from that activation. There is no command-service
+fallback, blind child click replay, extra fixed wait, or suppressed assertion.
 
 The product contributes this command directly to `explorer/context` under
 `azureLogicAppsStandard.hasProject && explorerResourceIsRoot == true`, not an

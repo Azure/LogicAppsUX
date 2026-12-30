@@ -1057,7 +1057,8 @@ function folderMenuFixture(
           for (const menu of document.querySelectorAll('.context-view')) {
             menu.remove();
           }
-          list.focus();
+          document.body.tabIndex = -1;
+          document.body.focus();
           return {};
         }
       }
@@ -1092,6 +1093,7 @@ function folderMenuFixture(
     delayedSubmenuReadCount: () => delayedSubmenuReads,
     commandActivationCount: () => commandActivations,
     contextMenuCount: () => contextMenuCount,
+    rootClickCount: () => rootClickCount,
     productionSubmenuStates: () => observedProductionSubmenuStates,
     dispose: () => {
       window.close();
@@ -1597,6 +1599,7 @@ test('Windows Mapper replay reopens once and keyboard-activates the exact child 
     assert.deepEqual(checkpoints, ['root-selected', 'menu-open', 'menu-invoked']);
     assert.equal(result.ownerHost, 'project');
     assert.equal(fixture.commandActivationCount(), 1, 'Recovery must activate the exact child only once');
+    assert.equal(fixture.rootClickCount(), 2, 'Recovery must refocus the same exact root once after menu collapse');
     assert.equal(fixture.document.querySelector('[role="tab"][aria-selected="true"]')?.textContent, 'Add mapper');
     const keys = fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code);
     assert.equal(

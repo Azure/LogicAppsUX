@@ -412,8 +412,16 @@ export async function folderCreateNewProject(
         { operation: 'context-submenu-pointer-expanded-or-collapsed', parentOperation: menuSpan.id }
       );
       if (submenu.menuCount === 0) {
+        const recoveryRoot = await poll(rootState, (value) => value.selected && !!value.point && exactRoots(value.roots), deadline, {
+          operation: 'context-submenu-keyboard-root-rematch',
+          parentOperation: menuSpan.id,
+        });
+        if (!recoveryRoot.focused) {
+          assert.ok(recoveryRoot.point);
+          await clickPoint(cdp, recoveryRoot.point);
+        }
         await poll(rootState, (value) => value.selected && value.focused && exactRoots(value.roots), deadline, {
-          operation: 'context-submenu-keyboard-root-ownership',
+          operation: 'context-submenu-keyboard-root-focus',
           parentOperation: menuSpan.id,
         });
         await trace.run('context-submenu-keyboard-reopen', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
