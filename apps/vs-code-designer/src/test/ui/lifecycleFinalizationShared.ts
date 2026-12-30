@@ -34,6 +34,24 @@ export type LifecycleShutdownCoverage = {
   pendingHostKeys: string[];
 };
 
+export type LifecyclePhaseRollupResult = {
+  functionalExitCode: number | null;
+  acceptanceVerified: boolean;
+  compilerIsolationVerified?: boolean;
+  startupVerificationError?: unknown;
+  workerError?: unknown;
+};
+
+export function isLifecyclePhaseRollupAccepted(result: LifecyclePhaseRollupResult): boolean {
+  return (
+    result.functionalExitCode === 0 &&
+    result.acceptanceVerified === true &&
+    result.compilerIsolationVerified === true &&
+    result.startupVerificationError === '' &&
+    result.workerError === ''
+  );
+}
+
 const dotnetTaskCommand = '${config:azureLogicAppsStandard.dotnetBinaryPath}';
 const sharedCompilationArgument = '-p:UseSharedCompilation=false';
 

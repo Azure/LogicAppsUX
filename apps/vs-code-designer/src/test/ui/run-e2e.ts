@@ -24,7 +24,11 @@ import AdmZip from 'adm-zip';
 import { DEFAULT_STORAGE_FOLDER, ExTester } from 'vscode-extension-tester';
 import { getExTesterCliEnvironment, resolveCachedExTesterRuntime } from './extesterRuntime';
 import { isExecutableFile } from './runtimeBinaryCheck';
-import { lifecycleCompilerIsolationEnvironment, patchCodefulTasksFileForSharedCompilation } from './lifecycleFinalizationShared';
+import {
+  isLifecyclePhaseRollupAccepted,
+  lifecycleCompilerIsolationEnvironment,
+  patchCodefulTasksFileForSharedCompilation,
+} from './lifecycleFinalizationShared';
 import {
   type CustomCodeDotNetTarget,
   canonicalizeDotNetBinary,
@@ -247,7 +251,7 @@ process.on('exit', () => {
     fs.writeFileSync(phase.file, JSON.stringify(result, null, 2));
     return result;
   });
-  const accepted = results.every((result) => result.functionalExitCode === 0 && result.acceptanceVerified);
+  const accepted = results.every(isLifecyclePhaseRollupAccepted);
   fs.writeFileSync(path.join(projectDir, '.vscode-test', 'extester-lifecycle-rollup.json'), JSON.stringify({ accepted, results }, null, 2));
   if (!accepted) {
     console.error(

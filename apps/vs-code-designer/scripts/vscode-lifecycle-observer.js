@@ -225,6 +225,7 @@ async function observeProcessTree(directory, rootPid, platform = process.platfor
         assert.equal(native.ownershipComplete, true, 'Native process-tree inventory is globally incomplete');
       }
       assert.equal(native.treeOwnershipComplete, true, 'Native process-tree ancestry is incomplete');
+      assert.notEqual(native.treeCompleteness, 'unknown', 'Native process-tree completeness remains best-effort/unknown');
       assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native process-tree timestamp unavailable');
       assert.ok(Array.isArray(native.processes), 'Native process-tree records unavailable');
       const root = native.processes.find((record) => record.pid === rootPid);
@@ -896,6 +897,9 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           (record) =>
             record.metadataStatus === 'exited-before-inspection' ||
             (record.metadataStatus === 'exited' && originalProcessReleased(record, record)) ||
+            (!loggedPids.has(record.pid) &&
+              taskPids.has(record.pid) &&
+              ['not-in-job', 'not-in-containment'].includes(record.metadataStatus)) ||
             (record.metadataStatus === 'captured' &&
               validOriginalIdentity(record, process.platform) &&
               /^[a-f0-9]{64}$/.test(record.commandSummary?.sha256))

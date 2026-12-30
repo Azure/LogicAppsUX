@@ -884,7 +884,8 @@ test(
         tree.processes.some((record) => record.pid === line.orphanPid),
         false
       );
-      assert.ok(tree.treeOrphans.some((orphan) => orphan.pid === line.orphanPid));
+      assert.equal(tree.treeCompleteness, 'complete');
+      assert.ok(tree.treeOrphans.some((orphan) => orphan.pid === line.orphanPid && orphan.state === 'unrelated'));
     } finally {
       launch.child.stdin.end('close');
       const { code, signal } = await closed;

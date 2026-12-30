@@ -1364,7 +1364,13 @@ test('scoped tree observer retries an incomplete native snapshot and accepts onl
   const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) => {
     if (trees.length) {
       treeRequests++;
-      if (treeRequests === 1) return { treeOwnershipComplete: false };
+      if (treeRequests === 1) {
+        return {
+          treeOwnershipComplete: false,
+          treeCompleteness: 'unknown',
+          treeOrphans: [{ pid: 999, parentPid: 998, state: 'unknown', reason: 'historical-parent-query-unavailable' }],
+        };
+      }
     }
     return {};
   });
@@ -1469,6 +1475,35 @@ test('Windows codeful and Azurite jobs run the canonical focused and native life
   );
 });
 
+test('Windows native ancestry distinguishes requested, unrelated, and every unknown historical outcome', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.cs'), 'utf8');
+  const historical = source.slice(
+    source.indexOf('private static HistoricalChainResult HistoricalChainReachesRoot'),
+    source.indexOf('private static TreeSnapshot DescendantProcessIds')
+  );
+  assert.ok(historical.includes('HistoricalChainResult.ReachesRequestedRoot'));
+  assert.ok(historical.includes('HistoricalChainResult.ProvenUnrelated'));
+  for (const reason of [
+    'requested-root-identity-unavailable',
+    'requested-root-pid-reused-after-child',
+    'historical-parent-query-unavailable',
+    'historical-parent-membership-or-identity-query-failed',
+    'historical-parent-pid-reuse-ambiguous',
+    'historical-chain-cycle-or-depth-exceeded',
+  ]) {
+    const position = historical.indexOf(`reason = "${reason}"`);
+    assert.ok(position >= 0, `Missing ${reason}`);
+    assert.ok(historical.slice(position, position + 180).includes('HistoricalChainResult.Unknown'), `${reason} must remain unknown`);
+  }
+  const descendants = source.slice(
+    source.indexOf('private static TreeSnapshot DescendantProcessIds'),
+    source.indexOf('// Test-only read-only observer')
+  );
+  assert.ok(descendants.includes('starts[parent] > starts[current]'));
+  assert.ok(descendants.includes('HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason)'));
+  assert.ok(source.includes('treeCompleteness'));
+});
+
 test('poll lineage rejection remains diagnostic and a later forced pre-deactivation capture succeeds', async () => {
   const f = fixture();
   let allowComplete = false;
@@ -1562,6 +1597,48 @@ test('observer excludes a reused Func task PID from final owned identities while
     observer?.dispose();
     stop();
     f.cleanup();
+  }
+});
+
+test('observer releases stale Func task admission refusals but fails closed on protected inspection failure', async () => {
+  for (const [finalStatus, expectShutdown] of [
+    ['not-in-job', true],
+    ['not-in-containment', true],
+    ['inspection-failed', false],
+  ]) {
+    const f = fixture();
+    const taskPid = 883;
+    let taskReads = 0;
+    const stop = scopedNativeReply(f.launch.directory, (ids, _ports, trees) => {
+      if (trees.length) return {};
+      if (ids.includes(taskPid)) {
+        taskReads++;
+        return {
+          processes: taskReads === 1 ? [nativeRecord(taskPid, '123456790')] : [{ pid: taskPid, metadataStatus: finalStatus }],
+        };
+      }
+      return {};
+    });
+    let observer;
+    try {
+      const harness = observerHarness(f, async () => {});
+      observer = await harness.install();
+      harness.startTask(taskPid);
+      await observer.shutdown();
+      const records = fs.readFileSync(observer.receipt, 'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(
+        records.some((record) => record.kind === 'shutdown'),
+        expectShutdown,
+        finalStatus
+      );
+      if (!expectShutdown) {
+        assert.match(records.find((record) => record.kind === 'error')?.reason || '', /not admitted by the retained native owner/);
+      }
+    } finally {
+      observer?.dispose();
+      stop();
+      f.cleanup();
+    }
   }
 });
 
@@ -1724,8 +1801,8 @@ test(
     const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}"`;
     const childScript = [
       "const {exec}=require('node:child_process');",
-      `const child=exec(${JSON.stringify(command)});`,
-      'console.log(JSON.stringify({pid:process.pid,commandPid:child.pid,directory:process.env.LA_E2E_LIFECYCLE_DIR}));',
+      `setTimeout(()=>exec(${JSON.stringify(command)}),300);`,
+      'console.log(JSON.stringify({pid:process.pid,directory:process.env.LA_E2E_LIFECYCLE_DIR}));',
       'process.stdin.once("data",()=>process.exit(0));',
       'process.stdin.resume();',
     ].join('');
@@ -1748,9 +1825,13 @@ test(
           }
         });
       });
-      const tree = await observeProcessTree(line.directory, line.pid);
-      const classified = classifyWrapperRecords(tree.processes, environment);
-      const probe = classified.find(({ role }) => role === 'logicapps-child-process-probe');
+      const classificationDeadline = Date.now() + 2_000;
+      let probe;
+      do {
+        const tree = await observeProcessTree(line.directory, line.pid);
+        probe = classifyWrapperRecords(tree.processes, environment).find(({ role }) => role === 'logicapps-child-process-probe');
+        if (!probe) await new Promise((resolve) => setTimeout(resolve, 50));
+      } while (!probe && Date.now() < classificationDeadline);
       assert.ok(probe, 'Real cp.exec PowerShell probe was not classified');
       assert.match(probe.record.commandSummary.sha256, /^[a-f0-9]{64}$/);
       assert.ok(probe.record.commandSummary.payloadPaths.includes(script));

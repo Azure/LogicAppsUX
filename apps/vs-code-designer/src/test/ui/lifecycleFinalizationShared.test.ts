@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import {
   disableSharedCompilationForCodefulTasks,
+  isLifecyclePhaseRollupAccepted,
   lifecycleCompilerIsolationEnvironment,
   lifecycleFinalizationConstants,
   summarizeLifecycleShutdownCoverage,
@@ -128,5 +129,25 @@ describe('lifecycle finalization shared controls', () => {
       DOTNET_CLI_USE_MSBUILD_SERVER: '0',
       MSBUILDDISABLENODEREUSE: '1',
     });
+  });
+
+  it('blocks lifecycle rollup for every preserved phase diagnostic error', () => {
+    const accepted = {
+      functionalExitCode: 0,
+      acceptanceVerified: true,
+      compilerIsolationVerified: true,
+      startupVerificationError: '',
+      workerError: '',
+    };
+    assert.strictEqual(isLifecyclePhaseRollupAccepted(accepted), true);
+    for (const change of [
+      { functionalExitCode: 1 },
+      { acceptanceVerified: false },
+      { compilerIsolationVerified: false },
+      { startupVerificationError: 'startup-unavailable' },
+      { workerError: 'phase-worker-result-unavailable' },
+    ]) {
+      assert.strictEqual(isLifecyclePhaseRollupAccepted({ ...accepted, ...change }), false);
+    }
   });
 });

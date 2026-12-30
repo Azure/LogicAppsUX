@@ -745,11 +745,22 @@ public static class E2eCliContainmentHost
         public bool OrphansTruncated = false;
     }
 
-    private static void AddTreeGap(TreeSnapshot snapshot, uint pid, uint parentPid, string reason, bool incomplete)
+    private enum HistoricalChainResult
+    {
+        ReachesRequestedRoot,
+        ProvenUnrelated,
+        Unknown,
+    }
+
+    private static void AddTreeGap(TreeSnapshot snapshot, uint pid, uint parentPid, string state, string reason, bool incomplete)
     {
         if (snapshot.Orphans.Count < 256)
         {
-            snapshot.Orphans.Add("{\"pid\":" + pid + ",\"parentPid\":" + parentPid + ",\"reason\":" + JsonString(reason) + "}");
+            snapshot.Orphans.Add(
+                "{\"pid\":" + pid +
+                ",\"parentPid\":" + parentPid +
+                ",\"state\":" + JsonString(state) +
+                ",\"reason\":" + JsonString(reason) + "}");
         }
         else
         {
@@ -758,7 +769,7 @@ public static class E2eCliContainmentHost
         if (incomplete) snapshot.Complete = false;
     }
 
-    private static bool HistoricalChainReachesRoot(
+    private static HistoricalChainResult HistoricalChainReachesRoot(
         IntPtr job,
         uint current,
         long childCreation,
@@ -772,13 +783,25 @@ public static class E2eCliContainmentHost
             long rootCreation;
             if (roots.Contains(current))
             {
-                if (!activeStarts.TryGetValue(current, out rootCreation) || rootCreation > childCreation)
+                if (!activeStarts.TryGetValue(current, out rootCreation))
                 {
-                    reason = "requested-root-pid-reused-after-child";
-                    return false;
+                    reason = "requested-root-identity-unavailable";
+                    return HistoricalChainResult.Unknown;
+                }
+                if (rootCreation > childCreation)
+                {
+                    var historical = HistoricalParentBefore(current, childCreation);
+                    if (historical == null)
+                    {
+                        reason = "requested-root-pid-reused-after-child";
+                        return HistoricalChainResult.Unknown;
+                    }
+                    childCreation = historical.CreationTime;
+                    current = historical.ParentPid;
+                    continue;
                 }
                 reason = "historical-chain-reaches-requested-root";
-                return true;
+                return HistoricalChainResult.ReachesRequestedRoot;
             }
             var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, current);
             if (process == IntPtr.Zero)
@@ -787,7 +810,7 @@ public static class E2eCliContainmentHost
                 if (historical == null)
                 {
                     reason = "historical-parent-query-unavailable";
-                    return false;
+                    return HistoricalChainResult.Unknown;
                 }
                 childCreation = historical.CreationTime;
                 current = historical.ParentPid;
@@ -804,17 +827,24 @@ public static class E2eCliContainmentHost
                     !GetProcessTimes(process, out creation, out exit, out kernel, out user))
                 {
                     reason = "historical-parent-membership-or-identity-query-failed";
-                    return false;
+                    return HistoricalChainResult.Unknown;
                 }
                 if (creation > childCreation)
                 {
-                    reason = "historical-parent-pid-reused-after-child";
-                    return false;
+                    var historical = HistoricalParentBefore(current, childCreation);
+                    if (historical == null)
+                    {
+                        reason = "historical-parent-pid-reuse-ambiguous";
+                        return HistoricalChainResult.Unknown;
+                    }
+                    childCreation = historical.CreationTime;
+                    current = historical.ParentPid;
+                    continue;
                 }
                 if (!inJob)
                 {
                     reason = "positive-unrelated-outside-job-chain";
-                    return false;
+                    return HistoricalChainResult.ProvenUnrelated;
                 }
                 childCreation = creation;
                 current = ParentProcessId(process);
@@ -824,8 +854,13 @@ public static class E2eCliContainmentHost
                 CloseHandle(process);
             }
         }
+        if (current == 0)
+        {
+            reason = "positive-unrelated-zero-root-chain";
+            return HistoricalChainResult.ProvenUnrelated;
+        }
         reason = "historical-chain-cycle-or-depth-exceeded";
-        return false;
+        return HistoricalChainResult.Unknown;
     }
 
     private static TreeSnapshot DescendantProcessIds(IntPtr job, List<uint> roots)
@@ -880,12 +915,12 @@ public static class E2eCliContainmentHost
             {
                 if (visited.Count >= 64)
                 {
-                    AddTreeGap(snapshot, processId, current, "ancestry-depth-exceeded", false);
+                    AddTreeGap(snapshot, processId, current, "unknown", "ancestry-depth-exceeded", true);
                     break;
                 }
                 if (!visited.Add(current))
                 {
-                    AddTreeGap(snapshot, processId, current, "ancestry-cycle", false);
+                    AddTreeGap(snapshot, processId, current, "unknown", "ancestry-cycle", true);
                     break;
                 }
                 chain.Add(current);
@@ -897,25 +932,43 @@ public static class E2eCliContainmentHost
                 uint parent;
                 if (!parents.TryGetValue(current, out parent))
                 {
-                    AddTreeGap(snapshot, processId, current, "active-chain-record-unavailable", false);
+                    AddTreeGap(snapshot, processId, current, "unknown", "active-chain-record-unavailable", true);
                     break;
                 }
                 if (activeSet.Contains(parent) && starts.ContainsKey(parent) && starts.ContainsKey(current) &&
                     starts[parent] > starts[current])
                 {
-                    AddTreeGap(snapshot, processId, parent, "parent-creation-postdates-child", false);
+                    string reason;
+                    var result = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason);
+                    AddTreeGap(
+                        snapshot,
+                        processId,
+                        parent,
+                        result == HistoricalChainResult.ProvenUnrelated
+                            ? "unrelated"
+                            : result == HistoricalChainResult.ReachesRequestedRoot ? "orphan-in-requested-subtree" : "unknown",
+                        reason,
+                        result != HistoricalChainResult.ProvenUnrelated);
                     break;
                 }
                 if (!activeSet.Contains(parent) && !roots.Contains(parent))
                 {
                     if (parent == 0)
                     {
-                        AddTreeGap(snapshot, processId, parent, "positive-outside-job-root", false);
+                        AddTreeGap(snapshot, processId, parent, "unrelated", "positive-outside-job-root", false);
                         break;
                     }
                     string reason;
-                    var reachesRoot = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason);
-                    AddTreeGap(snapshot, processId, parent, reason, reachesRoot);
+                    var result = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason);
+                    AddTreeGap(
+                        snapshot,
+                        processId,
+                        parent,
+                        result == HistoricalChainResult.ProvenUnrelated
+                            ? "unrelated"
+                            : result == HistoricalChainResult.ReachesRequestedRoot ? "orphan-in-requested-subtree" : "unknown",
+                        reason,
+                        result != HistoricalChainResult.ProvenUnrelated);
                     break;
                 }
                 current = parent;
@@ -999,6 +1052,7 @@ public static class E2eCliContainmentHost
             var trees = treeRoots.Count == 0 ? "" :
                 ",\"requestedTrees\":[" + String.Join(",", treeRoots.ConvertAll(p => p.ToString()).ToArray()) +
                 "],\"treeOwnershipComplete\":" + (treeSnapshot.Complete ? "true" : "false") +
+                ",\"treeCompleteness\":" + JsonString(treeSnapshot.Complete ? "complete" : "unknown") +
                 ",\"treeOrphans\":[" + String.Join(",", treeSnapshot.Orphans.ToArray()) + "]" +
                 ",\"treeOrphansTruncated\":" + (treeSnapshot.OrphansTruncated ? "true" : "false");
             var response = request + ".response";

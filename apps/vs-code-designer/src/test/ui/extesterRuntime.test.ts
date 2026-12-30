@@ -242,6 +242,7 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     assert.ok(phase.includes('workerError'));
     assert.ok(phase.indexOf('fs.writeFileSync') > phase.indexOf('compilerIsolationError'));
     assert.ok(!phase.includes('assert.deepStrictEqual(functional.compilerIsolationEnvironment'));
+    assert.ok(runner.includes('const accepted = results.every(isLifecyclePhaseRollupAccepted);'));
   });
 
   it('passes the owned cache to the phase worker using only public ExTester methods', async () => {
