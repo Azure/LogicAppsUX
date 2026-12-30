@@ -16,7 +16,12 @@ import { binariesExistSync } from '../../utils/binaries';
 import { detectCustomCodeTargetFramework } from '../../utils/customCodeUtils';
 import { isSubpath, writeFormattedJson } from '../../utils/fs';
 import { removeFromGitIgnore } from '../../utils/git';
-import { generateTasksJson, generateLaunchJson, generateSettingsJson, generateExtensionsJson } from '../../projectConsistency/fileGenerators';
+import {
+  generateTasksJson,
+  generateLaunchJson,
+  generateSettingsJson,
+  generateExtensionsJson,
+} from '../../projectConsistency/fileGenerators';
 import type { VSCodeProjectConfig } from '../../projectConsistency/fileGenerators';
 import { AzureWizardExecuteStep, DialogResponses, nonNullProp } from '@microsoft/vscode-azext-utils';
 import type { IProjectWizardContext, ProjectLanguage, FuncVersion } from '@microsoft/vscode-extension-logic-apps';
@@ -99,9 +104,15 @@ export class InitProjectStep extends AzureWizardExecuteStep<IProjectWizardContex
     const settingsContent = generateSettingsJson(projectConfig);
     const extensionsContent = generateExtensionsJson();
 
-    await writeFormattedJson(tasksJsonPath, tasksContent);
-    await writeFormattedJson(launchJsonPath, launchContent);
-    await writeFormattedJson(settingsJsonPath, settingsContent);
-    await writeFormattedJson(extensionsJsonPath, extensionsContent);
+    await writeMissingJson(tasksJsonPath, tasksContent);
+    await writeMissingJson(launchJsonPath, launchContent);
+    await writeMissingJson(settingsJsonPath, settingsContent);
+    await writeMissingJson(extensionsJsonPath, extensionsContent);
+  }
+}
+
+async function writeMissingJson(filePath: string, content: object): Promise<void> {
+  if (!(await fse.pathExists(filePath))) {
+    await writeFormattedJson(filePath, content);
   }
 }

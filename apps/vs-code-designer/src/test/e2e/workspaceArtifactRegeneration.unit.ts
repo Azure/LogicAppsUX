@@ -571,6 +571,17 @@ async function main(): Promise<void> {
     assertRegenerationNonTargets(baseline, baseline, workspaceDir, appDir, [target], true);
     checks++;
 
+    const settingsPath = path.join(appDir, '.vscode', 'settings.json');
+    const originalSettings = fs.readFileSync(settingsPath);
+    fs.writeFileSync(settingsPath, '');
+    assert.throws(
+      () => assertRegenerationNonTargets(baseline, captureRegenerationSnapshot(root, workspaceDir), workspaceDir, appDir, [target], true),
+      /Every non-target file/
+    );
+    fs.writeFileSync(settingsPath, originalSettings);
+    assert.deepStrictEqual(captureRegenerationSnapshot(root, workspaceDir), baseline);
+    checks++;
+
     deleteRegenerationTargets(root, workspaceDir, appDir, [target], baseline);
     const initializationDir = path.join(appDir, 'workflow-designtime');
     fs.mkdirSync(initializationDir);
