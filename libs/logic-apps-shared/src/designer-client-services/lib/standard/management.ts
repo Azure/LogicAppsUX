@@ -610,7 +610,8 @@ function getTarget(
     url.username ||
     url.password ||
     url.hash ||
-    (direct && !options.uri.startsWith(`${context.runtimeOrigin}/`)) ||
+    // The runtime may return paging links with the explicit default HTTPS port.
+    (direct && ![`${context.runtimeOrigin}/`, `${context.runtimeOrigin}:443/`].some((prefix) => options.uri.startsWith(prefix))) ||
     (options.type && options.type !== method)
   ) {
     throw new StandardManagementError('InvalidManagementRequest', 'The management request URL or method is unsafe.');
