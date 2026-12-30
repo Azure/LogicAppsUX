@@ -451,6 +451,7 @@ export interface ContextSubmenuState {
   commandPoint: Point | null;
   activeElement: { tag: string; role: string | null; className: string } | null;
   activeMenuIndex: number;
+  activeSubmenuExact: boolean;
   activeCommandExact: boolean;
   quickInputVisible: boolean;
 }
@@ -553,6 +554,8 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
         commandPoint:menus.length === 2 ? exactPoint(${JSON.stringify(commandLabel)},1) : null,
         activeElement:active ? {tag:active.tagName,role:active.getAttribute('role'),className:active.className} : null,
         activeMenuIndex:activeMenu ? menus.indexOf(activeMenu) : -1,
+        activeSubmenuExact:activeLabels.some(value =>
+          menuLabel(value)===menuLabel(${JSON.stringify(submenuLabel.replace(/…/g, '...'))})),
         activeCommandExact:activeLabels.some(value =>
           menuLabel(value)===menuLabel(${JSON.stringify(commandLabel.replace(/…/g, '...'))})),
         quickInputVisible:Array.from(document.querySelectorAll('.quick-input-widget input')).some(visible),

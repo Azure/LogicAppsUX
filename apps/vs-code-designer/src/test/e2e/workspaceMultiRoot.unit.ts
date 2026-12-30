@@ -848,6 +848,9 @@ function folderMenuFixture(
     ambiguousFirstContextMenu?: boolean;
     delayedProductionSubmenu?: boolean;
     collapseFirstSubmenuHover?: boolean;
+    reopenedParentNotActive?: boolean;
+    ambiguousReopenedParent?: boolean;
+    changeRootAfterReopen?: boolean;
     requireSecondCommandActivation?: boolean;
     openWizardBeforeMenuCloses?: boolean;
   } = {}
@@ -1004,15 +1007,34 @@ function folderMenuFixture(
           'Create Project (New)',
         ].map((label) => ({ label, disabled: label === 'Paste' }))
       : [{ label: 'Create Project (New)' }];
+    if (options.ambiguousReopenedParent && contextMenuCount === 2) {
+      parentItems.push({ label: 'Create Project (New)', disabled: false });
+    }
     document.body.insertAdjacentHTML('beforeend', contextMenuDom(parentItems));
     if (options.ambiguousFirstContextMenu && contextMenuCount === 1) {
       document.body.insertAdjacentHTML('beforeend', contextMenuDom(parentItems));
     }
-    const item = (Array.from(document.querySelectorAll('.action-menu-item')) as any[]).find(
-      (element) => element.querySelector('.action-label')?.textContent === 'Create Project (New)'
-    );
+    const parentCommands = Array.from(document.querySelectorAll('.context-view:last-of-type .action-menu-item')) as any[];
+    const enabledParentCommands = parentCommands.filter((element) => !element.closest('[aria-disabled="true"], .disabled'));
+    for (const [index, command] of enabledParentCommands.entries()) {
+      command.addEventListener('keyup', (event: any) => {
+        if (event.key === 'Home') {
+          enabledParentCommands[0].focus();
+        } else if (event.key === 'ArrowDown') {
+          enabledParentCommands[Math.min(index + 1, enabledParentCommands.length - 1)].focus();
+        }
+      });
+    }
+    const item = parentCommands.find((element) => element.querySelector('.action-label')?.textContent === 'Create Project (New)');
     assert.ok(item);
-    item.focus();
+    if (options.reopenedParentNotActive && contextMenuCount === 2) {
+      enabledParentCommands[0].focus();
+    } else {
+      item.focus();
+    }
+    if (options.changeRootAfterReopen && contextMenuCount === 2) {
+      row.querySelector('.label-name').textContent = 'Changed root';
+    }
     const openProductionSubmenu = () => {
       if (document.querySelectorAll('.context-view').length === 1) {
         if (options.delayedProductionSubmenu) {
@@ -1613,6 +1635,58 @@ test('Windows Mapper replay reopens once and keyboard-activates the exact child 
     );
   } finally {
     fixture.dispose();
+  }
+});
+
+test('Linux Mapper artifact replay focuses the unique reopened parent by its observed ordinal before one child activation', async () => {
+  const fixture = folderMenuFixture({
+    delayedProductionSubmenu: true,
+    collapseFirstSubmenuHover: true,
+    reopenedParentNotActive: true,
+  });
+  try {
+    const result = await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 5000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      commandLabel: 'Add mapper',
+      checkpoint: async () => undefined,
+    });
+    assert.equal(result.ownerHost, 'project', 'The activation must produce one new Mapper owner');
+    assert.equal(fixture.contextMenuCount(), 2, 'The artifact state permits exactly one recovery reopen');
+    assert.equal(fixture.commandActivationCount(), 1, 'The exact child command must activate once');
+    const keys = fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code);
+    assert.equal(keys.filter((code) => code === 'ContextMenu').length, 4);
+    assert.equal(keys.filter((code) => code === 'ArrowDown').length, 38, 'The parent is the twentieth enabled row after Home');
+    assert.deepEqual(
+      keys.filter((code) => code !== 'ContextMenu' && code !== 'ArrowDown'),
+      ['Home', 'Home', 'ArrowRight', 'ArrowRight', 'Home', 'Home', 'Enter', 'Enter']
+    );
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('Linux Mapper parent recovery fails closed for ambiguous parent identity or changed physical root', async () => {
+  for (const options of [{ ambiguousReopenedParent: true }, { changeRootAfterReopen: true }]) {
+    const fixture = folderMenuFixture({
+      delayedProductionSubmenu: true,
+      collapseFirstSubmenuHover: true,
+      reopenedParentNotActive: true,
+      ...options,
+    });
+    try {
+      await assert.rejects(
+        folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 5000, {
+          workspaceFilePath: fixture.workspaceFilePath,
+          commandLabel: 'Add mapper',
+          checkpoint: async () => undefined,
+        }),
+        options.ambiguousReopenedParent ? /one exact enabled parent label/ : /exact selected physical root|changed Explorer root/
+      );
+      assert.equal(fixture.contextMenuCount(), 2, 'Failure must not open another parent menu');
+      assert.equal(fixture.commandActivationCount(), 0, 'Failure must not activate a child command');
+    } finally {
+      fixture.dispose();
+    }
   }
 });
 

@@ -13,6 +13,7 @@ import { diagnosticState } from '../../../scripts/e2e-cli-diagnostics';
 import {
   boundedCdp,
   command as workbenchCommand,
+  type ContextSubmenuState,
   poll,
   readActiveContextMenuItemState,
   readContextMenuState,
@@ -21,6 +22,29 @@ import {
 } from './workbenchCdpActions';
 
 export { boundedCdp, clickText, poll } from './workbenchCdpActions';
+
+const normalizeMenuLabel = (value: string) =>
+  value
+    .replace(/…/g, '...')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.\.\.$/, '')
+    .toLowerCase();
+
+export function planContextSubmenuParentKeyboardRecovery(
+  state: ContextSubmenuState,
+  submenuLabel: string
+): { targetOrdinal: number; activeExact: boolean } {
+  assert.equal(state.menuCount, 1, 'Keyboard parent recovery requires one unique context menu owner');
+  assert.equal(state.quickInputVisible, false, 'Keyboard parent recovery cannot run while Quick Input is visible');
+  assert.equal(state.activeMenuIndex, 0, 'Keyboard parent recovery requires focus inside the unique parent menu');
+  const enabledParents = state.candidates.filter((candidate) => candidate.menuIndex === 0 && candidate.enabled);
+  const matches = enabledParents
+    .map((candidate, index) => ({ candidate, index }))
+    .filter(({ candidate }) => normalizeMenuLabel(candidate.text) === normalizeMenuLabel(submenuLabel));
+  assert.equal(matches.length, 1, 'Keyboard parent recovery requires one exact enabled parent label');
+  return { targetOrdinal: matches[0].index, activeExact: state.activeSubmenuExact };
+}
 
 // The debug quick-access producer uses a configuration label and a separate
 // workspace description. The parenthesized label belongs to the debug toolbar
@@ -426,11 +450,50 @@ export async function folderCreateNewProject(
         });
         await trace.run('context-submenu-keyboard-reopen', () => pressKey(cdp, 'ContextMenu', 'ContextMenu', 93), undefined, menuSpan.id);
         await poll(
+          () => readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+          (value) => value.menuCount > 0,
+          Math.min(deadline, Date.now() + 10000),
+          { operation: 'context-submenu-keyboard-parent-shell', parentOperation: menuSpan.id }
+        );
+        const ownerUnchanged = (shell: Awaited<ReturnType<typeof readCommandOwnerShell>>) =>
+          shell.tabCount === ownerBefore.tabCount &&
+          shell.visibleOwnerUrls.length === ownerBefore.visibleOwnerUrls.length &&
+          shell.visibleOwnerUrls.every((url) => ownerBefore.visibleOwnerUrls.includes(url));
+        const readParentRecoveryEnvelope = async () => {
+          const [currentRoot, currentMenu, currentOwner] = await Promise.all([
+            rootState(),
+            readContextSubmenuState(cdp, 'Create Project (New)', commandLabel),
+            readCommandOwnerShell(cdp, ownerTab),
+          ]);
+          assert.ok(currentRoot.selected, 'Keyboard parent recovery requires the exact selected physical root');
+          assert.ok(exactRoots(currentRoot.roots), 'Keyboard parent recovery observed a changed Explorer root population');
+          assert.ok(ownerUnchanged(currentOwner), 'Keyboard parent recovery observed a changed Mapper owner population');
+          return {
+            currentMenu,
+            plan: planContextSubmenuParentKeyboardRecovery(currentMenu, 'Create Project (New)'),
+          };
+        };
+        const parentRecovery = await trace.run('context-submenu-keyboard-parent', readParentRecoveryEnvelope, undefined, menuSpan.id);
+        if (!parentRecovery.plan.activeExact) {
+          const targetOrdinal = parentRecovery.plan.targetOrdinal;
+          await pressKey(cdp, 'Home', 'Home', 36);
+          for (let index = 0; index < targetOrdinal; index++) {
+            await pressKey(cdp, 'ArrowDown', 'ArrowDown', 40);
+          }
+        }
+        await poll(
           () => readActiveContextMenuItemState(cdp, 'Create Project (New)'),
           (value) => value.menuCount === 1 && value.activeMenuIndex === 0 && value.exact,
           Math.min(deadline, Date.now() + 10000),
-          { operation: 'context-submenu-keyboard-parent', parentOperation: menuSpan.id }
+          { operation: 'context-submenu-keyboard-parent-focused', parentOperation: menuSpan.id }
         );
+        const focusedParent = await readParentRecoveryEnvelope();
+        assert.equal(
+          focusedParent.plan.targetOrdinal,
+          parentRecovery.plan.targetOrdinal,
+          'Keyboard parent ordinal changed before activation'
+        );
+        assert.equal(focusedParent.plan.activeExact, true, 'Keyboard parent focus did not retain the exact parent label');
         await activateExactSubmenuCommandByKeyboard(
           cdp,
           'Create Project (New)',
@@ -545,13 +608,6 @@ async function activateExactSubmenuCommandByKeyboard(
   deadline: number,
   parentOperation: string
 ): Promise<void> {
-  const normalizeMenuLabel = (value: string) =>
-    value
-      .replace(/…/g, '...')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/\.\.\.$/, '')
-      .toLowerCase();
   await pressKey(cdp, 'ArrowRight', 'ArrowRight', 39);
   const opened = await poll(
     () => readContextSubmenuState(cdp, submenuLabel, commandLabel),
