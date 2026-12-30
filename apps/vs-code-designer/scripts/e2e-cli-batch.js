@@ -23,6 +23,10 @@ const SUITE_REGISTRY = Object.freeze({
     args: Object.freeze(['--label', 'unitTests']),
     platforms: Object.freeze(['linux', 'win32']),
     expectedPhases: Object.freeze(['unitTests']),
+    consumerControlScripts: Object.freeze({
+      linux: 'test:e2e-lifecycle-unit-linux',
+      win32: 'test:e2e-lifecycle-unit-windows',
+    }),
   }),
   createWorkspaceBehavior: Object.freeze({
     id: 'createWorkspaceBehavior',

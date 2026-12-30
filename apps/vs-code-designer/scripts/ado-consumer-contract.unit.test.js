@@ -8,14 +8,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { parse } = require('yaml');
+const { SUITE_REGISTRY } = require('./e2e-cli-batch');
 
 const repositoryRoot = path.resolve(__dirname, '..', '..', '..');
 const consumer = parse(fs.readFileSync(path.join(repositoryRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8'));
 const pipeline = parse(fs.readFileSync(path.join(repositoryRoot, '.config', 'vscode-e2e-cli.1es.yml'), 'utf8'));
 const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 const branchName = "${{ if eq(parameters.suiteId, 'unitTests') }}";
-const displayName = 'Run registered E2E contracts on consumer OS';
-const command = 'pnpm --dir apps/vs-code-designer run test:e2e-cli:unit';
+const displayName = 'Run registered focused lifecycle controls on consumer OS';
+const linuxScript = 'test:e2e-lifecycle-unit-linux';
+const windowsScript = 'test:e2e-lifecycle-unit-windows';
 
 function collect(value, predicate, result = []) {
   if (value && typeof value === 'object') {
@@ -42,8 +44,10 @@ function assertMandatoryConsumerContract(template, entry, packageManifest) {
   assert.deepEqual(Object.keys(step).sort(), ['pwsh', 'displayName', 'workingDirectory'].sort());
   assert.equal(step.displayName, displayName);
   assert.equal(step.workingDirectory, '$(Build.SourcesDirectory)');
-  assert.equal(step.pwsh.split(command).length - 1, 1, 'Exact registered package alias must run once');
-  assert.match(step.pwsh, /test:e2e-cli:unit \*>&1 \| Tee-Object -FilePath \$contractLog/);
+  assert.equal(step.pwsh.split(`'${linuxScript}'`).length - 1, 1, 'Linux focused package alias must be selected exactly once');
+  assert.equal(step.pwsh.split(`'${windowsScript}'`).length - 1, 1, 'Windows focused package alias must be selected exactly once');
+  assert.match(step.pwsh, /pnpm --dir apps\/vs-code-designer run \$contractScript \*>&1 \| Tee-Object -FilePath \$contractLog/);
+  assert.ok(!step.pwsh.includes('test:e2e-cli:unit'), 'Consumer unitTests must not duplicate the heavy bootstrap unit chain');
   assert.match(step.pwsh, /\$contractExitCode = \$LASTEXITCODE\s+if \(\$contractExitCode -ne 0\) \{\s+exit \$contractExitCode\s+\}/);
   assert.match(step.pwsh, /Join-Path '\$\(Build\.ArtifactStagingDirectory\)' 'vscode-e2e-cli\/\$\{\{ parameters\.artifactName \}\}'/);
   assert.match(step.pwsh, /Join-Path \$diagnosticsRoot 'registered-contract-chain\.log'/);
@@ -81,6 +85,9 @@ function assertMandatoryConsumerContract(template, entry, packageManifest) {
     assert.equal(parameters.cliArguments, '--label unitTests');
     assert.match(parameters.selected, new RegExp(`${parameters.platform}_unitTests`));
     assert.ok(parameters.dependsOn.includes('build_current_run_e2e_artifact'));
+    const registryPlatform = parameters.platform === 'windows' ? 'win32' : 'linux';
+    const expectedScript = parameters.platform === 'windows' ? windowsScript : linuxScript;
+    assert.equal(SUITE_REGISTRY.unitTests.consumerControlScripts[registryPlatform], expectedScript);
   }
   assert.ok(packageManifest.scripts['test:e2e-cli:unit'].startsWith('node --test scripts/ado-consumer-contract.unit.test.js && '));
   assert.equal(
@@ -91,6 +98,8 @@ function assertMandatoryConsumerContract(template, entry, packageManifest) {
     'Diagnostic owning-writer controls must run exactly once in the bootstrap/consumer chain'
   );
   assert.ok(packageManifest.scripts['test:e2e-cli:build'].endsWith('pnpm run test:e2e-cli:unit'));
+  assert.equal(packageManifest.scripts[linuxScript], 'pnpm run test:e2e-lifecycle-focused');
+  assert.equal(packageManifest.scripts[windowsScript], 'pnpm run test:e2e-lifecycle-focused && pnpm run test:e2e-lifecycle-windows');
 }
 
 test('same registered contracts gate both existing OS consumers after exact-run dependency restore without changing native labels', () => {
@@ -164,7 +173,7 @@ const controls = [
   [
     'different-registered-command',
     (template, _entry, _manifest, step) => {
-      step.pwsh = step.pwsh.replace(command, 'node scripts/private-unregistered-controls.js');
+      step.pwsh = step.pwsh.replace(`'${linuxScript}'`, "'private-unregistered-controls'");
     },
   ],
   [

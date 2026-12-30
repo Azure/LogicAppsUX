@@ -192,6 +192,7 @@ testPackageLocalLintStagedRoutingContract();
 testRootNpmrcSourceGuardAllowsGeneratedRuntimeFile();
 testLocalAzureToolsWrapperContractIfAvailable();
 testConsumerAdmissionContract();
+testAdoUnitLifecycleControlContract();
 testVSStablePoolContract();
 testFullRollupNodeProvisioningContract();
 testDownloadedVSCodeRuntimeCleanupContract();
@@ -1388,6 +1389,38 @@ function testLocalAzureToolsWrapperContractIfAvailable() {
   assert.match(stageArtifacts, /\*\*\/\*\.extension\.signature\.p7s/);
 }
 
+function testAdoUnitLifecycleControlContract() {
+  const pipeline = parseYaml('.config/vscode-e2e-cli.1es.yml');
+  const template = parseYaml('.config/templates/vscode-e2e-cli-run-suite.yml');
+  const packageManifest = JSON.parse(read('apps/vs-code-designer/package.json'));
+  const unitSuite = SUITE_REGISTRY.unitTests;
+  assert.deepStrictEqual(unitSuite.consumerControlScripts, {
+    linux: 'test:e2e-lifecycle-unit-linux',
+    win32: 'test:e2e-lifecycle-unit-windows',
+  });
+  assert.strictEqual(packageManifest.scripts['test:e2e-lifecycle-unit-linux'], 'pnpm run test:e2e-lifecycle-focused');
+  assert.strictEqual(
+    packageManifest.scripts['test:e2e-lifecycle-unit-windows'],
+    'pnpm run test:e2e-lifecycle-focused && pnpm run test:e2e-lifecycle-windows'
+  );
+  const unitBranch = template.jobs[0].steps.find((step) => Object.hasOwn(step, "${{ if eq(parameters.suiteId, 'unitTests') }}"));
+  assert.ok(unitBranch);
+  const contractStep = unitBranch["${{ if eq(parameters.suiteId, 'unitTests') }}"][0];
+  assert.strictEqual(contractStep.displayName, 'Run registered focused lifecycle controls on consumer OS');
+  assert.strictEqual((contractStep.pwsh.match(/'test:e2e-lifecycle-unit-linux'/g) ?? []).length, 1);
+  assert.strictEqual((contractStep.pwsh.match(/'test:e2e-lifecycle-unit-windows'/g) ?? []).length, 1);
+  assert.strictEqual((contractStep.pwsh.match(/run \$contractScript/g) ?? []).length, 1);
+  assert.ok(!contractStep.pwsh.includes('test:e2e-cli:unit'));
+  const unitConsumers = collectTemplateInvocations(pipeline)
+    .filter((entry) => entry.template === '/.config/templates/vscode-e2e-cli-run-suite.yml@self')
+    .filter((entry) => entry.parameters.suiteId === 'unitTests');
+  assert.deepStrictEqual(unitConsumers.map((entry) => entry.parameters.platform).sort(), ['linux', 'windows']);
+  const artifactTemplate = read('.azure-pipelines/templates/vscode-e2e-cli-build-artifacts.yml');
+  assert.strictEqual((artifactTemplate.match(/run build:ui/g) ?? []).length, 1);
+  assert.strictEqual((artifactTemplate.match(/apps\/vs-code-designer\/out\/test\/run-e2e\.js/g) ?? []).length, 1);
+  assert.ok(packageManifest.scripts['test:e2e-cli:build'].endsWith('pnpm run test:e2e-cli:unit'));
+}
+
 function testConsumerAdmissionContract() {
   const consumerEntry = read('.config/vscode-e2e-cli.1es.yml');
   const runSuitesTemplate = read('.config/templates/vscode-e2e-cli-run-suite.yml');
@@ -1427,6 +1460,7 @@ function testConsumerAdmissionContract() {
     assert.doesNotMatch(consumerText, /vsce\s+package/);
     assert.doesNotMatch(consumerText, /1es-mb-release-extension/);
   }
+
   assertConsumerJobRoutingContract(consumer, runSuites);
   assertConsumerJobRoutingGuardRejectsMutations(consumer, runSuites);
   assertConsumerHasNoNetworkIsolationPolicyOverride(consumer, runSuites);
@@ -1446,7 +1480,7 @@ function testConsumerAdmissionContract() {
   assert.match(cliBuildArtifactsTemplate, /NODE_OPTIONS: --max-old-space-size=6144/);
   assert.match(cliBuildArtifactsTemplate, /Missing required E2E artifact payload path before archive staging/);
   assert.match(cliBuildArtifactsTemplate, /apps\/vs-code-designer\/out\/test\/e2e\/createWorkspace\.test\.js/);
-  assert.doesNotMatch(cliBuildArtifactsTemplate, /apps\/vs-code-designer\/out\/test\/run-e2e\.js/);
+  assert.match(cliBuildArtifactsTemplate, /apps\/vs-code-designer\/out\/test\/run-e2e\.js/);
   assert.match(cliBuildArtifactsTemplate, /apps\/vs-code-designer\/dist/);
   assert.match(runSuitesTemplate, /--privileged-admission/);
   assert.doesNotMatch(runSuitesTemplate, /download:[\s\S]*\n\s+path:/);

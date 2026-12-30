@@ -11,6 +11,13 @@ steps:
       NPM_CONFIG_USERCONFIG: $(npmrcFile)
       NODE_OPTIONS: --max-old-space-size=6144
 
+  - script: pnpm --dir apps/vs-code-designer run build:ui
+    displayName: Compile focused ExTester lifecycle controls once
+    workingDirectory: $(working_directory)
+    env:
+      NPM_CONFIG_USERCONFIG: $(npmrcFile)
+      NODE_OPTIONS: --max-old-space-size=6144
+
   - bash: |
       set -euo pipefail
       staging='${{ parameters.artifactStagingPath }}'
@@ -24,6 +31,7 @@ steps:
       required_paths=(
         apps/vs-code-designer/out/test/e2e/createWorkspace.test.js
         apps/vs-code-designer/out/test/e2e/workspacePromptCancel.js
+        apps/vs-code-designer/out/test/run-e2e.js
         apps/vs-code-designer/dist
       )
       for required_path in "${required_paths[@]}"; do

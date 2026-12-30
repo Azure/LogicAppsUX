@@ -328,12 +328,17 @@ jobs:
               $diagnosticsRoot = Join-Path '$(Build.ArtifactStagingDirectory)' 'vscode-e2e-cli/${{ parameters.artifactName }}'
               New-Item -ItemType Directory -Force -Path $diagnosticsRoot | Out-Null
               $contractLog = Join-Path $diagnosticsRoot 'registered-contract-chain.log'
-              pnpm --dir apps/vs-code-designer run test:e2e-cli:unit *>&1 | Tee-Object -FilePath $contractLog
+              $contractScript = if ('${{ parameters.platform }}' -eq 'windows') {
+                'test:e2e-lifecycle-unit-windows'
+              } else {
+                'test:e2e-lifecycle-unit-linux'
+              }
+              pnpm --dir apps/vs-code-designer run $contractScript *>&1 | Tee-Object -FilePath $contractLog
               $contractExitCode = $LASTEXITCODE
               if ($contractExitCode -ne 0) {
                 exit $contractExitCode
               }
-            displayName: Run registered E2E contracts on consumer OS
+            displayName: Run registered focused lifecycle controls on consumer OS
             workingDirectory: $(Build.SourcesDirectory)
 
       - pwsh: |
