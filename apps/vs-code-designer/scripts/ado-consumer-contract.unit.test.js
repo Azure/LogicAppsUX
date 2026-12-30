@@ -46,6 +46,11 @@ function assertMandatoryConsumerContract(template, entry, packageManifest) {
   assert.equal(step.workingDirectory, '$(Build.SourcesDirectory)');
   assert.equal(step.pwsh.split(`'${linuxScript}'`).length - 1, 1, 'Linux focused package alias must be selected exactly once');
   assert.equal(step.pwsh.split(`'${windowsScript}'`).length - 1, 1, 'Windows focused package alias must be selected exactly once');
+  assert.match(
+    step.pwsh,
+    /\$contractScript = if \('\$\{\{ parameters\.platform \}\}' -eq 'windows'\) \{\s*'test:e2e-lifecycle-unit-windows'\s*\} else \{\s*'test:e2e-lifecycle-unit-linux'\s*\}/,
+    'OS predicate must map only Windows to focused+Windows controls and Linux to focused-only controls'
+  );
   assert.match(step.pwsh, /pnpm --dir apps\/vs-code-designer run \$contractScript \*>&1 \| Tee-Object -FilePath \$contractLog/);
   assert.ok(!step.pwsh.includes('test:e2e-cli:unit'), 'Consumer unitTests must not duplicate the heavy bootstrap unit chain');
   assert.match(step.pwsh, /\$contractExitCode = \$LASTEXITCODE\s+if \(\$contractExitCode -ne 0\) \{\s+exit \$contractExitCode\s+\}/);
@@ -174,6 +179,12 @@ const controls = [
     'different-registered-command',
     (template, _entry, _manifest, step) => {
       step.pwsh = step.pwsh.replace(`'${linuxScript}'`, "'private-unregistered-controls'");
+    },
+  ],
+  [
+    'reversed-OS-focused-control-predicate',
+    (template, _entry, _manifest, step) => {
+      step.pwsh = step.pwsh.replace("-eq 'windows'", "-eq 'linux'");
     },
   ],
   [

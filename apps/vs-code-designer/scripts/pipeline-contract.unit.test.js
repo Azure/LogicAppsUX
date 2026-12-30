@@ -1410,6 +1410,13 @@ function testAdoUnitLifecycleControlContract() {
   assert.strictEqual((contractStep.pwsh.match(/'test:e2e-lifecycle-unit-linux'/g) ?? []).length, 1);
   assert.strictEqual((contractStep.pwsh.match(/'test:e2e-lifecycle-unit-windows'/g) ?? []).length, 1);
   assert.strictEqual((contractStep.pwsh.match(/run \$contractScript/g) ?? []).length, 1);
+  const assertOsPredicate = (script) =>
+    assert.match(
+      script,
+      /\$contractScript = if \('\$\{\{ parameters\.platform \}\}' -eq 'windows'\) \{\s*'test:e2e-lifecycle-unit-windows'\s*\} else \{\s*'test:e2e-lifecycle-unit-linux'\s*\}/
+    );
+  assertOsPredicate(contractStep.pwsh);
+  assert.throws(() => assertOsPredicate(contractStep.pwsh.replace("-eq 'windows'", "-eq 'linux'")));
   assert.ok(!contractStep.pwsh.includes('test:e2e-cli:unit'));
   const unitConsumers = collectTemplateInvocations(pipeline)
     .filter((entry) => entry.template === '/.config/templates/vscode-e2e-cli-run-suite.yml@self')
