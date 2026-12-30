@@ -1316,6 +1316,7 @@ function reportOwnedProcessClosure(closure) {
         postTerminationActiveProcessCount: closure.postTerminationActiveProcessCount,
         activeContainedProcesses: closure.activeContainedProcesses,
         activeContainedProcessesTruncated: closure.activeContainedProcessesTruncated,
+        lifecycleProducerError: closure.lifecycleProducerError,
         error: closure.error,
       })}`
     );

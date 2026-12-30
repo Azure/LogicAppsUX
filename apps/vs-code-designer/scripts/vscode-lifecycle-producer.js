@@ -161,19 +161,19 @@ function installedPayloadOwners(closure, launch, platform = process.platform) {
   assert.ok(physicalInstalledPath(installed, platform).isDirectory(), 'Installed extensions root must be a directory');
   const root = path.join(installed, installation.relativeLocation);
   assert.ok(physicalInstalledPath(root, platform).isDirectory(), 'Installed C# root must be a directory');
-  return closure.activeContainedProcesses.map((process) => {
-    assert.equal(process.metadataStatus, 'captured', 'Survivor metadata was not captured');
+  return closure.activeContainedProcesses.map((survivor) => {
+    assert.equal(survivor.metadataStatus, 'captured', 'Survivor metadata was not captured');
     assert.ok(
-      validOriginalIdentity(process, platform) && /^[a-f0-9]{64}$/.test(process.commandSummary?.sha256),
+      validOriginalIdentity(survivor, platform) && /^[a-f0-9]{64}$/.test(survivor.commandSummary?.sha256),
       'Original native survivor identity incomplete'
     );
     if (platform === 'linux')
-      assert.equal(process.commandSummary.hashEncoding, 'linux-proc-cmdline-nul-bytes', 'Linux full raw command hash unavailable');
+      assert.equal(survivor.commandSummary.hashEncoding, 'linux-proc-cmdline-nul-bytes', 'Linux full raw command hash unavailable');
     assert.ok(
-      typeof process.executablePath === 'string' && path.isAbsolute(process.executablePath),
+      typeof survivor.executablePath === 'string' && path.isAbsolute(survivor.executablePath),
       'Survivor installed executable path unavailable'
     );
-    const relative = path.relative(root, process.executablePath).replace(/\\/g, '/');
+    const relative = path.relative(root, survivor.executablePath).replace(/\\/g, '/');
     // Only the C# Roslyn payload, not every program installed under C#, has an
     // independent role. A shared Func host cannot be admitted by extension name.
     const payload = installation.files.find((file) => file.path === relative);
@@ -186,42 +186,57 @@ function installedPayloadOwners(closure, launch, platform = process.platform) {
     const executable = path.join(root, payload.path);
     const before = physicalInstalledPath(executable, platform);
     assert.ok(before.isFile(), 'Installed executable must be a real file');
-    const unchanged = (actual, expected, reason) => {
-      for (const field of ['dev', 'ino', 'mode', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs']) {
+    const unchanged = (actual, expected, reason, fields = ['dev', 'ino', 'mode', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs']) => {
+      for (const field of fields) {
         assert.equal(actual[field], expected[field], reason);
       }
     };
     const fd = fs.openSync(executable, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     try {
       const opened = fs.fstatSync(fd, { bigint: true });
-      unchanged(opened, before, 'Installed executable changed while opening');
+      // On Windows, path stat can report dev/ino differently from an open
+      // handle for the same file. Compare portable metadata across that
+      // boundary, then compare two open handles (including dev/ino) after
+      // hashing to retain replacement-race detection.
+      unchanged(
+        opened,
+        before,
+        'Installed executable changed while opening',
+        process.platform === 'win32' ? ['mode', 'size', 'mtimeNs', 'ctimeNs', 'birthtimeNs'] : undefined
+      );
       const hash = crypto.createHash('sha256').update(fs.readFileSync(fd)).digest('hex');
       assert.equal(hash, payload.sha256, 'Installed executable hash differs from the validated prepared seed');
       assert.equal(opened.size, BigInt(payload.size), 'Installed executable size differs');
       if (manifest.fileModePolicy === 'posix-0777') assert.equal(Number(opened.mode & 0o777n), payload.mode);
       const after = physicalInstalledPath(executable, platform);
       unchanged(fs.fstatSync(fd, { bigint: true }), opened, 'Installed executable changed during hashing');
-      unchanged(after, opened, 'Installed executable path changed during hashing');
+      unchanged(after, before, 'Installed executable path changed during hashing');
+      const confirmationFd = fs.openSync(executable, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+      try {
+        unchanged(fs.fstatSync(confirmationFd, { bigint: true }), opened, 'Installed executable identity changed during hashing');
+      } finally {
+        fs.closeSync(confirmationFd);
+      }
     } finally {
       fs.closeSync(fd);
     }
     assert.ok(
-      process.commandSummary.payloadPaths?.some(
-        (file) => normalizedPath(file, platform) === normalizedPath(process.executablePath, platform)
+      survivor.commandSummary.payloadPaths?.some(
+        (file) => normalizedPath(file, platform) === normalizedPath(survivor.executablePath, platform)
       ),
       'Native full command is not bound to the installed payload'
     );
     return {
-      pid: process.pid,
-      startTimeTicks: process.startTimeTicks,
-      ...(process.identity ? { identity: process.identity } : {}),
-      commandSha256: process.commandSummary.sha256,
+      pid: survivor.pid,
+      startTimeTicks: survivor.startTimeTicks,
+      ...(survivor.identity ? { identity: survivor.identity } : {}),
+      commandSha256: survivor.commandSummary.sha256,
       source: 'validated-installed-payload',
       invocation: launch.invocation,
       receipt: manifestPath,
       extensionId: installation.id,
       installationRoot: root,
-      executable: process.executablePath,
+      executable: survivor.executablePath,
       installationSHA256: installation.contentSHA256,
       payloadSHA256: payload.sha256,
       productRole: 'independent-dependency',

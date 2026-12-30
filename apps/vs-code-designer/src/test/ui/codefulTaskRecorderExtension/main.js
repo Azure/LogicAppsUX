@@ -344,7 +344,10 @@ function activate(context) {
     const shutdownTrigger = path.join(process.env.LA_E2E_LIFECYCLE_DIR, 'shutdown.trigger');
     lifecycleInterval = setInterval(() => {
       if (!fs.existsSync(shutdownTrigger)) return;
-      fs.unlinkSync(shutdownTrigger);
+      // The lifecycle directory can contain several admitted extension hosts
+      // after a workspace/window handoff. Keep the trigger present so every
+      // host observes the same broadcast; shutdownLifecycle clears this host's
+      // interval and memoizes its one shutdown.
       shutdownLifecycle().catch((error) => {
         console.error('[lifecycle-recorder] actual shutdown failed', error);
       });

@@ -415,7 +415,13 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   } catch (error) {
     startupIdentity = undefined;
     parentIdentity = undefined;
-    append({ kind: 'error', observedAt: Date.now(), reason: `native-startup-observation-failed: ${error.message}` });
+    append({
+      kind: 'error',
+      extensionHostPid: process.pid,
+      nativeIdentity: startupIdentity,
+      observedAt: Date.now(),
+      reason: `native-startup-observation-failed: ${error.message}`,
+    });
   }
   append({
     kind: 'startup',
@@ -444,10 +450,23 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       'Original loaded deactivation export unavailable'
     );
   } catch (error) {
-    append({ kind: 'error', observedAt: Date.now(), reason: `original-deactivation-observation-unavailable: ${error.message}` });
+    append({
+      kind: 'error',
+      extensionHostPid: process.pid,
+      nativeIdentity: startupIdentity,
+      observedAt: Date.now(),
+      reason: `original-deactivation-observation-unavailable: ${error.message}`,
+    });
     return {
       receipt: output,
-      shutdown: async () => append({ kind: 'error', observedAt: Date.now(), reason: 'original-deactivation-export-unavailable' }),
+      shutdown: async () =>
+        append({
+          kind: 'error',
+          extensionHostPid: process.pid,
+          nativeIdentity: startupIdentity,
+          observedAt: Date.now(),
+          reason: 'original-deactivation-export-unavailable',
+        }),
       dispose: () => taskSubscription.dispose(),
     };
   }
@@ -623,7 +642,13 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
         capturedPids: owned.map(({ pid }) => pid),
       });
     if (captureError) {
-      append({ kind: 'error', observedAt: shutdownAt, reason: captureError.message });
+      append({
+        kind: 'error',
+        extensionHostPid: process.pid,
+        nativeIdentity: startupIdentity,
+        observedAt: shutdownAt,
+        reason: captureError.message,
+      });
       return;
     }
     let after;
@@ -709,6 +734,8 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
         try {
           append({
             kind: 'error',
+            extensionHostPid: process.pid,
+            nativeIdentity: startupIdentity,
             observedAt: Date.now(),
             reason: 'deactivation-or-original-resource-release-failed',
             productDeactivationFailed: productFailure,

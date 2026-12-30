@@ -310,6 +310,40 @@ test('dependency exception requires all proofs; Roslyn basename cannot waive blo
   assert.equal(evaluateLifecycleAcceptance(retainedMsnFunc, retainedMsnFunc.lifecycleEvidence).product, 'failed');
 });
 
+test('VBCSCompiler and conhost wrappers remain outside the independent Roslyn exception', () => {
+  for (const survivor of [
+    {
+      pid: 301,
+      startTimeTicks: 'compiler',
+      identity: { platform: 'win32', kind: 'windows-filetime', startTimeTicks: 'compiler' },
+      metadataStatus: 'captured',
+      imageName: 'VBCSCompiler.exe',
+      executablePath: path.join(__dirname, 'fixtures', 'dotnet', 'VBCSCompiler.exe'),
+      commandSummary: { sha256: 'e'.repeat(64) },
+    },
+    {
+      pid: 302,
+      parentPid: 102,
+      startTimeTicks: 'console-wrapper',
+      identity: { platform: 'win32', kind: 'windows-filetime', startTimeTicks: 'console-wrapper' },
+      metadataStatus: 'captured',
+      imageName: 'conhost.exe',
+      executablePath: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe'),
+      commandSummary: { sha256: 'f'.repeat(64) },
+    },
+  ]) {
+    const closure = fixture();
+    closure.activeContainedProcesses.push(survivor);
+    closure.activeContainedProcessCount = closure.activeContainedProcesses.length;
+    assert.equal(isProcessCleanupAccepted(closure), false);
+    assert.equal(
+      evaluateLifecycleAcceptance(closure, closure.lifecycleEvidence).reason,
+      'incomplete-original-survivor-identities',
+      'An unowned compiler/wrapper cannot be inferred from its basename or parent'
+    );
+  }
+});
+
 test('containment failure stays separate even when actual product startup passed', () => {
   const closure = fixture();
   closure.infrastructureCleanupVerified = false;
