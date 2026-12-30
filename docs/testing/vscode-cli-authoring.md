@@ -1204,6 +1204,14 @@ closure admits cleanup; forced recovery without the complete shared-policy
 evidence still fails the phase and retains its workspace diagnostics, even if
 recovery empties the containment. The outer
 family containment remains an additional acceptance gate.
+The regular Code startup/CDP admission has its own 30-second clock. Initial and
+explicit folder-navigation workbench admissions may spend at most ten seconds
+on one CDP observation, still bounded by the active admission/behavior phase.
+Ordinary stable-state reads retain the stricter short RPC cap. The real No and
+Cancel behavior each retain their separate original 30-second clocks, which
+begin only after admission and after the preceding No phase respectively. Do
+not charge initial startup to a behavior clock or broaden the per-RPC timeout
+globally.
 On Linux, this raw regular-Code launch must preserve `gnome-libsecret` while
 also using the same `--no-sandbox` and `--disable-gpu-sandbox` arguments as the
 official `@vscode/test-electron` host. Hosted-runner archive extraction cannot

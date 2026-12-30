@@ -1085,7 +1085,12 @@ path must settle and remain unchanged through capture before submission. Require
 captures reuse the current workbench CDP connection and its real generation, with
 stable workbench-shell readiness within the original case deadline; they do not
 reattach a fresh screenshot session or treat diagnostic-only captures as evidence.
-The preceding real-No setup has its own bounded 30-second phase. Cancel retains its
+Regular Code startup and initial CDP admission have a separate bounded 30-second
+preflight clock. Initial and explicit folder-navigation workbench admissions may
+use at most ten seconds for one CDP observation, bounded by the active phase clock;
+ordinary stable-state reads keep the stricter short RPC cap. Only after a real
+workbench observation succeeds does the preceding real-No setup receive its own
+bounded 30-second phase. Cancel retains its
 original 30-second observation budget beginning **before repeated Open Folder**, after
 Close Folder reaches the empty workbench; clicking Cancel never resets that clock.
 Captures use at most five seconds and the remaining phase budget. Phase timing and

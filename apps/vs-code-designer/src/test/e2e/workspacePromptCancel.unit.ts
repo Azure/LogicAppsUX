@@ -14,12 +14,16 @@ async function main(): Promise<void> {
     assertExistingAppView,
     captureWorkspacePromptCancelBaseline,
     captureRequiredCancelScreenshot,
+    assertWorkspacePromptCancelAdmissionBudget,
+    createWorkspacePromptCancelAdmission,
     createWorkspacePromptCancelPhase,
     assertWorkspacePromptCancelPhaseBudget,
     assertWorkspacePromptCancelSettled,
     isOpenFolderPickerReady,
     isWorkspacePromptNavigationError,
     waitForWorkspacePromptNavigation,
+    workspacePromptCancelAdmissionTimeout,
+    workspacePromptCancelNavigationTimeout,
     workspacePromptCancelScreenshotOptions,
   } = await import('./workspacePromptCancel');
   try {
@@ -106,6 +110,10 @@ async function main(): Promise<void> {
     };
     assert.deepStrictEqual(await waitForWorkspacePromptNavigation(navigation, navigationOptions), appObservation);
     assert.strictEqual(navigation.evaluateCalls, 6, 'Old documents, loading shells and wrong folders cannot satisfy navigation');
+    assert.ok(
+      navigation.evaluateTimeouts.every((timeout) => timeout !== undefined && timeout > 1500 && timeout <= 10000),
+      'Navigation admission receives a bounded phase-owned RPC budget instead of the ordinary 1500ms read cap'
+    );
     assert.strictEqual(navigation.sendCalls, 0, 'Navigation readiness must not replay any user input');
     const emptyObservation = { ...appObservation, timeOrigin: 3, title: '[Extension Development Host]', folderNames: [] };
     const closeFolder = new NavigationFixture([appObservation, emptyObservation]);
@@ -146,6 +154,10 @@ async function main(): Promise<void> {
         'Neither a stale document nor a competing app can extend the phase deadline or satisfy readiness'
       );
       assert.strictEqual(fixedPhase.deadline - fixedPhase.startedAt, 30000);
+      assert.ok(
+        timeoutNavigation.evaluateTimeouts.every((timeout) => timeout !== undefined && timeout > 0 && timeout <= 30),
+        'Late navigation admission cannot extend the original phase deadline'
+      );
     }
     const lateNavigation = new NavigationFixture([appObservation], 40);
     await assert.rejects(
@@ -181,18 +193,26 @@ async function main(): Promise<void> {
     assert.ok(screenshot.timeoutMs > 0 && screenshot.timeoutMs <= 5000);
     assert.ok(screenshot.deadlineMs <= deadline, 'Capture cannot extend the existing case deadline');
     assert.throws(() => workspacePromptCancelScreenshotOptions('expired', Date.now() - 1), /original case deadline/);
-    const setupPhase = createWorkspacePromptCancelPhase('preceding-no-setup', 1000);
-    const cancelPhase = createWorkspacePromptCancelPhase('cancel', 31000);
-    assert.strictEqual(setupPhase.deadline, 31000);
-    assert.strictEqual(cancelPhase.deadline, 61000, 'The original Cancel budget begins before repeated Open Folder, not after Cancel');
-    assert.throws(() => assertWorkspacePromptCancelPhaseBudget(setupPhase, 31000), /deadline expired/);
-    assert.throws(() => assertWorkspacePromptCancelPhaseBudget(cancelPhase, 61000), /deadline expired/);
-    assert.throws(() => assertWorkspacePromptCancelSettled(60000, cancelPhase, 61500), /deadline expired/);
-    assert.throws(() => assertWorkspacePromptCancelSettled(59000, cancelPhase, 60000), /stable unchanged/);
-    assert.throws(() => assertWorkspacePromptCancelSettled(undefined, cancelPhase, 60000), /stable unchanged/);
-    assert.throws(() => assertWorkspacePromptCancelSettled(1000, setupPhase, 3000), /stable unchanged/);
-    assertWorkspacePromptCancelSettled(58000, cancelPhase, 60000);
-    assert.strictEqual(cancelPhase.deadline, 61000, 'Settlement never resets or extends the original phase clock');
+    const admission = createWorkspacePromptCancelAdmission(1000);
+    const setupPhase = createWorkspacePromptCancelPhase('preceding-no-setup', admission.deadline);
+    const cancelPhase = createWorkspacePromptCancelPhase('cancel', setupPhase.deadline);
+    assert.strictEqual(admission.deadline, 31000);
+    assert.strictEqual(assertWorkspacePromptCancelAdmissionBudget(admission, 1000), 30000);
+    assert.strictEqual(workspacePromptCancelAdmissionTimeout(admission, 1000), 10000);
+    assert.strictEqual(workspacePromptCancelAdmissionTimeout(admission, 26000), 5000);
+    assert.throws(() => workspacePromptCancelAdmissionTimeout(admission, 31000), /admission deadline expired/);
+    assert.strictEqual(setupPhase.deadline, 61000, 'No setup receives a fresh budget only after startup/CDP admission succeeds');
+    assert.strictEqual(cancelPhase.deadline, 91000, 'The original Cancel budget begins before repeated Open Folder, not after Cancel');
+    assert.strictEqual(workspacePromptCancelNavigationTimeout(setupPhase, 31000), 10000);
+    assert.strictEqual(workspacePromptCancelNavigationTimeout(setupPhase, 56000), 5000);
+    assert.throws(() => assertWorkspacePromptCancelPhaseBudget(setupPhase, 61000), /deadline expired/);
+    assert.throws(() => assertWorkspacePromptCancelPhaseBudget(cancelPhase, 91000), /deadline expired/);
+    assert.throws(() => assertWorkspacePromptCancelSettled(90000, cancelPhase, 91500), /deadline expired/);
+    assert.throws(() => assertWorkspacePromptCancelSettled(89000, cancelPhase, 90000), /stable unchanged/);
+    assert.throws(() => assertWorkspacePromptCancelSettled(undefined, cancelPhase, 90000), /stable unchanged/);
+    assert.throws(() => assertWorkspacePromptCancelSettled(31000, setupPhase, 33000), /stable unchanged/);
+    assertWorkspacePromptCancelSettled(88000, cancelPhase, 90000);
+    assert.strictEqual(cancelPhase.deadline, 91000, 'Settlement never resets or extends the original phase clock');
     const recovered = new CancelCaptureFixture('warmup-once');
     await captureRequiredCancelScreenshot(recovered, 'cancel-generation-recovered', Date.now() + 2500);
     const metadata = JSON.parse(
@@ -248,6 +268,7 @@ class NavigationFixture implements CdpEvaluator {
   readonly targetId = 'unit-original-workbench';
   readonly contextGeneration = 0;
   evaluateCalls = 0;
+  evaluateTimeouts: Array<number | undefined> = [];
   sendCalls = 0;
 
   constructor(
@@ -255,7 +276,8 @@ class NavigationFixture implements CdpEvaluator {
     private readonly readDelayMs = 0
   ) {}
 
-  async evaluate<T>(): Promise<T> {
+  async evaluate<T>(_context?: number, _expression?: string, options?: { timeoutMs?: number }): Promise<T> {
+    this.evaluateTimeouts.push(options?.timeoutMs);
     if (this.readDelayMs) {
       await new Promise((resolve) => setTimeout(resolve, this.readDelayMs));
     }

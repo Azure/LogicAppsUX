@@ -52,8 +52,34 @@ export interface WorkspacePromptCancelPhase {
   deadline: number;
 }
 
+export interface WorkspacePromptCancelAdmission {
+  name: 'admission';
+  startedAt: number;
+  deadline: number;
+}
+
+type WorkspacePromptCancelTiming = WorkspacePromptCancelPhase | WorkspacePromptCancelAdmission;
+
 export function createWorkspacePromptCancelPhase(name: WorkspacePromptCancelPhase['name'], startedAt = Date.now()) {
   return { name, startedAt, deadline: startedAt + 30000 };
+}
+
+export function createWorkspacePromptCancelAdmission(startedAt = Date.now()): WorkspacePromptCancelAdmission {
+  return { name: 'admission', startedAt, deadline: startedAt + 30000 };
+}
+
+export function assertWorkspacePromptCancelAdmissionBudget(admission: WorkspacePromptCancelAdmission, now = Date.now()): number {
+  const remaining = admission.deadline - now;
+  assert.ok(remaining > 0, 'Actual workspace Cancel startup/CDP admission deadline expired');
+  return remaining;
+}
+
+export function workspacePromptCancelAdmissionTimeout(admission: WorkspacePromptCancelAdmission, now = Date.now()): number {
+  return Math.min(10000, assertWorkspacePromptCancelAdmissionBudget(admission, now));
+}
+
+export function workspacePromptCancelNavigationTimeout(phase: WorkspacePromptCancelPhase, now = Date.now()): number {
+  return Math.min(10000, assertWorkspacePromptCancelPhaseBudget(phase, now));
 }
 
 export function assertWorkspacePromptCancelPhaseBudget(phase: WorkspacePromptCancelPhase, now = Date.now()): number {
@@ -74,7 +100,7 @@ export function assertWorkspacePromptCancelSettled(
   );
 }
 
-export async function readWorkspacePromptObservation(cdp: CdpEvaluator): Promise<WorkspacePromptObservation> {
+export async function readWorkspacePromptObservation(cdp: CdpEvaluator, timeoutMs?: number): Promise<WorkspacePromptObservation> {
   return cdp.evaluate(
     undefined,
     `(() => {
@@ -104,7 +130,8 @@ export async function readWorkspacePromptObservation(cdp: CdpEvaluator): Promise
       return { containers, refusal, title: document.title, timeOrigin: performance.timeOrigin,
         readyState: document.readyState, workbenchVisible: !!Array.from(document.querySelectorAll('.monaco-workbench')).find(visible), folderNames,
         tabs: Array.from(document.querySelectorAll('[role="tab"]')).filter(visible).map(text) };
-    })()`
+    })()`,
+    timeoutMs === undefined ? undefined : { timeoutMs }
   );
 }
 
@@ -148,7 +175,7 @@ export async function waitForWorkspacePromptNavigation(
   while (Date.now() < phase.deadline) {
     let observation: WorkspacePromptObservation | undefined;
     try {
-      observation = await readWorkspacePromptObservation(cdp);
+      observation = await readWorkspacePromptObservation(cdp, workspacePromptCancelNavigationTimeout(phase));
     } catch (error) {
       if (!isWorkspacePromptNavigationError(error)) {
         throw error;
@@ -346,24 +373,32 @@ export async function runWorkspacePromptCancelUi(
   initialFiles: ReturnType<typeof captureWorkspacePromptCancelBaseline>['files'];
   initialDirectories: ReturnType<typeof captureWorkspacePromptCancelBaseline>['entries'];
   postNoDirectories: ReturnType<typeof captureWorkspacePromptCancelBaseline>['entries'];
-  phaseTimings: Array<{ phase: WorkspacePromptCancelPhase['name']; event: string; elapsedMs: number; remainingMs: number }>;
+  phaseTimings: Array<{ phase: WorkspacePromptCancelTiming['name']; event: string; elapsedMs: number; remainingMs: number }>;
 }> {
-  let phase = createWorkspacePromptCancelPhase('preceding-no-setup');
-  let deadline = phase.deadline;
+  const admission = createWorkspacePromptCancelAdmission();
+  let timing: WorkspacePromptCancelTiming = admission;
+  let phase: WorkspacePromptCancelPhase;
+  let deadline = admission.deadline;
   const remaining = () => Math.min(1500, assertWorkspacePromptCancelPhaseBudget(phase));
-  const phaseTimings: Array<{ phase: WorkspacePromptCancelPhase['name']; event: string; elapsedMs: number; remainingMs: number }> = [];
+  const admissionRemaining = () => workspacePromptCancelAdmissionTimeout(admission);
+  const phaseTimings: Array<{ phase: WorkspacePromptCancelTiming['name']; event: string; elapsedMs: number; remainingMs: number }> = [];
   const recordPhase = (event: string) => {
     const now = Date.now();
-    const timing = { phase: phase.name, event, elapsedMs: now - phase.startedAt, remainingMs: phase.deadline - now };
-    phaseTimings.push(timing);
-    console.log(`[workspacePromptCancelUI] Phase timing: ${JSON.stringify(timing)}`);
+    const record = { phase: timing.name, event, elapsedMs: now - timing.startedAt, remainingMs: timing.deadline - now };
+    phaseTimings.push(record);
+    console.log(`[workspacePromptCancelUI] Phase timing: ${JSON.stringify(record)}`);
   };
   recordPhase('started');
   const cdp = await connectToVsCodeWorkbenchCdp({
     activate: false,
     waitForServer: true,
-    timeoutMs: Math.min(15000, deadline - Date.now()),
+    timeoutMs: Math.min(15000, assertWorkspacePromptCancelAdmissionBudget(admission)),
   });
+  const admissionCdp = {
+    evaluate: <T>(context: number | undefined, expression: string) =>
+      cdp.evaluate<T>(context, expression, { timeoutMs: admissionRemaining() }),
+    send: (method: string, params?: Record<string, unknown>) => cdp.send(method, params, { timeoutMs: admissionRemaining() }),
+  };
   const boundedCdp = {
     get targetId() {
       return cdp.targetId;
@@ -380,22 +415,28 @@ export async function runWorkspacePromptCancelUi(
   let cancelBaseline = baseline;
   let precedingNoObserved = false;
   let postNoDirectories = baseline.entries;
+  let initialObservation: WorkspacePromptObservation;
   try {
     cdp.onLifecycleEvent((event) =>
       console.log(
         `[workspacePromptCancelUI] CDP lifecycle: ${JSON.stringify({
-          phase: phase.name,
+          phase: timing.name,
           event: event.method,
           targetId: cdp.targetId,
           generation: cdp.contextGeneration,
-          elapsedMs: Date.now() - phase.startedAt,
+          elapsedMs: Date.now() - timing.startedAt,
         })}`
       )
     );
-    await boundedCdp.send('Page.enable');
-    await boundedCdp.send('Runtime.enable');
-    await boundedCdp.send('Page.bringToFront');
-    const initialObservation = await readWorkspacePromptObservation(boundedCdp);
+    await admissionCdp.send('Page.enable');
+    await admissionCdp.send('Runtime.enable');
+    await admissionCdp.send('Page.bringToFront');
+    initialObservation = await readWorkspacePromptObservation(admissionCdp);
+    recordPhase('completed');
+    phase = createWorkspacePromptCancelPhase('preceding-no-setup');
+    timing = phase;
+    deadline = phase.deadline;
+    recordPhase('started');
     await openExistingAppThroughFileMenu(boundedCdp, workspace.appDir, deadline, captureScreenshot);
     await waitForWorkspacePromptNavigation(boundedCdp, {
       workspace,
@@ -463,6 +504,7 @@ export async function runWorkspacePromptCancelUi(
           remaining();
           recordPhase('completed');
           phase = createWorkspacePromptCancelPhase('cancel');
+          timing = phase;
           deadline = phase.deadline;
           recordPhase('started');
           await openExistingAppThroughFileMenu(boundedCdp, workspace.appDir, deadline, captureScreenshot);
