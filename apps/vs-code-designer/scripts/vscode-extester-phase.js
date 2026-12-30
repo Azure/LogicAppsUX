@@ -18,25 +18,27 @@ if (process.env.LA_E2E_COMPILER_ISOLATION_PROOF_ONLY === '1') {
 }
 const { ExTester } = require('vscode-extension-tester');
 const tester = new ExTester(input.storageFolder, undefined, input.extensionsDir);
-tester.runTests(input.files, input.options).then(
-  (code) => {
-    fs.writeFileSync(
-      input.resultPath,
-      JSON.stringify({ functionalExitCode: code, compilerIsolationEnvironment, compilerIsolationVerified })
-    );
-    process.exitCode = code;
-  },
-  (error) => {
-    console.error(error);
-    fs.writeFileSync(
-      input.resultPath,
-      JSON.stringify({
-        functionalExitCode: null,
-        error: 'extester-phase-execution-failed',
-        compilerIsolationEnvironment,
-        compilerIsolationVerified,
-      })
-    );
-    process.exitCode = 1;
-  }
-);
+Promise.resolve()
+  .then(() => tester.runTests(input.files, input.options))
+  .then(
+    (code) => {
+      fs.writeFileSync(
+        input.resultPath,
+        JSON.stringify({ functionalExitCode: code, compilerIsolationEnvironment, compilerIsolationVerified })
+      );
+      process.exitCode = code;
+    },
+    (error) => {
+      console.error(error);
+      fs.writeFileSync(
+        input.resultPath,
+        JSON.stringify({
+          functionalExitCode: null,
+          error: 'extester-phase-execution-failed',
+          compilerIsolationEnvironment,
+          compilerIsolationVerified,
+        })
+      );
+      process.exitCode = 1;
+    }
+  );

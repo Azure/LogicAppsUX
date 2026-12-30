@@ -21,6 +21,7 @@ const {
   resolveSubsequentStartup,
   retainedBoundaryRecords,
   produceLifecycleEvidence,
+  assertTaskLifecycle,
 } = require('./vscode-lifecycle-producer');
 const { observeProcesses, observeProcessTree, probeReleasedPort } = require('./vscode-lifecycle-observer');
 const { validOriginalIdentity, sameOriginalIdentity, originalProcessReleased } = require('./vscode-lifecycle-identity');
@@ -36,6 +37,39 @@ const identityFields = (startTimeTicks, platform = process.platform) => ({
     platform === 'linux'
       ? { platform, kind: 'linux-proc-start', startTimeTicks, bootId, clockTicksPerSecond: 100 }
       : { platform, kind: 'windows-filetime', startTimeTicks },
+});
+
+test('Func task history accepts stopped/retried/reused hosts and requires ownership only for the same live identity', () => {
+  const platform = process.platform;
+  const captured = (pid, startTimeTicks) => ({
+    pid,
+    ...identityFields(startTimeTicks, platform),
+    metadataStatus: 'captured',
+    executablePath: path.join(os.tmpdir(), process.platform === 'win32' ? 'func.exe' : 'func'),
+    commandSummary: {
+      sha256: 'a'.repeat(64),
+      ...(platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
+    },
+  });
+  const task = { pid: 700, task: 'func: host start' };
+  for (const metadataStatus of ['exited', 'exited-before-inspection', 'not-in-job', 'not-in-containment']) {
+    assert.doesNotThrow(() => assertTaskLifecycle(task, { pid: 700, metadataStatus }, { processes: [] }, [], platform));
+  }
+  const startup = captured(700, '700');
+  for (const metadataStatus of ['exited', 'exited-before-inspection', 'not-in-job', 'not-in-containment']) {
+    assert.doesNotThrow(() => assertTaskLifecycle(task, startup, { processes: [{ pid: 700, metadataStatus }] }, [], platform));
+  }
+  const restarted = captured(700, '701');
+  assert.doesNotThrow(() => assertTaskLifecycle(task, startup, { processes: [restarted] }, [], platform));
+  assert.doesNotThrow(() => assertTaskLifecycle(task, startup, { processes: [startup] }, [startup], platform));
+  assert.throws(
+    () => assertTaskLifecycle(task, startup, { processes: [startup] }, [], platform),
+    /Live Func task startup identity differs from final owned-process identity/
+  );
+  assert.throws(
+    () => assertTaskLifecycle(task, startup, { processes: [{ pid: 700, metadataStatus: 'inspection-failed' }] }, [], platform),
+    /Task startup PID\/creation identity unavailable or reused/
+  );
 });
 const roslynName = (platform) => `Microsoft.CodeAnalysis.LanguageServer${platform === 'win32' ? '.exe' : ''}`;
 
@@ -494,6 +528,7 @@ test('product producer correlates capture/release before recovery and does not a
       pid: 901,
       ...identityFields('333'),
       metadataStatus: 'captured',
+      executablePath: path.join(fixture.root, 'func.exe'),
       commandSha256: 'e'.repeat(64),
       commandSummary: { sha256: 'e'.repeat(64) },
     };
@@ -589,9 +624,8 @@ test('product producer correlates capture/release before recovery and does not a
     assert.equal(produceLifecycleEvidence(closure, fixture.launch).requiredStartupDomain, 'design-time');
     shutdown.resources.taskLineageRecords[0].task = 'func: host start';
     write();
-    const invalidTaskClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
-    assert.equal(produceLifecycleEvidence(invalidTaskClosure, fixture.launch), undefined);
-    assert.match(invalidTaskClosure.lifecycleProducerError, /Task startup PID\/creation identity unavailable or reused/);
+    const stoppedTaskClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
+    assert.ok(produceLifecycleEvidence(stoppedTaskClosure, fixture.launch));
     shutdown.resources.taskLineageRecords[0].task = 'diagnostic build';
     write();
     const capturedTask = {
@@ -608,8 +642,7 @@ test('product producer correlates capture/release before recovery and does not a
     shutdown.resources.taskLineageRecords[0].task = 'func: host start';
     write();
     const reusedTaskClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
-    assert.equal(produceLifecycleEvidence(reusedTaskClosure, fixture.launch), undefined);
-    assert.match(reusedTaskClosure.lifecycleProducerError, /Func task startup identity differs from final owned-process identity/);
+    assert.ok(produceLifecycleEvidence(reusedTaskClosure, fixture.launch), reusedTaskClosure.lifecycleProducerError);
     taskNative.processes = [{ pid: 904, metadataStatus: 'exited-before-inspection' }];
     fs.writeFileSync(taskPath, JSON.stringify(taskNative));
     shutdown.resources.taskLineageRecords[0].nativeIdentity = { receipt: taskPath, ...taskNative };
@@ -774,7 +807,7 @@ test(
       "const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});",
       'child.unref();',
       'console.log(child.pid);',
-      'setTimeout(()=>process.exit(0),25);',
+      'setTimeout(()=>process.exit(0),250);',
     ].join('');
     const rootScript = [
       "const {spawn}=require('node:child_process');",
@@ -801,6 +834,57 @@ test(
       const childObservation = await observeProcesses(line.directory, [line.childPid]);
       assert.equal(childObservation.processes[0].metadataStatus, 'captured');
       await assert.rejects(observeProcessTree(line.directory, line.pid), /ancestry is incomplete/);
+    } finally {
+      launch.child.stdin.end('close');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+    }
+  }
+);
+
+test(
+  'real Windows tree reports cp.exec-style orphan outside requested subtree without poisoning completeness',
+  { skip: process.platform !== 'win32', timeout: 30_000 },
+  async () => {
+    const intermediateScript = [
+      "const {spawn}=require('node:child_process');",
+      "const orphan=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});",
+      'orphan.unref();',
+      'console.log(orphan.pid);',
+      'setTimeout(()=>process.exit(0),250);',
+    ].join('');
+    const rootScript = [
+      "const {spawn}=require('node:child_process');",
+      "const requested=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});",
+      'requested.unref();',
+      `const middle=spawn(process.execPath,['-e',${JSON.stringify(intermediateScript)}],{stdio:['ignore','pipe','ignore']});`,
+      'let orphanPid=0;',
+      'middle.stdout.once("data",data=>{orphanPid=Number(String(data).trim());middle.once("exit",()=>console.log(JSON.stringify({pid:process.pid,requestedPid:requested.pid,orphanPid,directory:process.env.LA_E2E_LIFECYCLE_DIR})));});',
+      'process.stdin.once("data",()=>{for(const pid of [requested.pid,orphanPid]){try{process.kill(pid);}catch{}}setTimeout(()=>process.exit(0),100);});',
+      'process.stdin.resume();',
+    ].join('');
+    const launch = spawnContainedProcess(process.execPath, ['-e', rootScript], { env: { ...process.env } });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    try {
+      const line = await new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error('Windows unrelated-orphan control did not start')), 10_000);
+        launch.child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('\n')) {
+            clearTimeout(timer);
+            resolve(JSON.parse(output.split('\n')[0]));
+          }
+        });
+      });
+      const tree = await observeProcessTree(line.directory, line.requestedPid);
+      assert.equal(tree.treeOwnershipComplete, true);
+      assert.ok(tree.processes.some((record) => record.pid === line.requestedPid));
+      assert.equal(
+        tree.processes.some((record) => record.pid === line.orphanPid),
+        false
+      );
+      assert.ok(tree.treeOrphans.some((orphan) => orphan.pid === line.orphanPid));
     } finally {
       launch.child.stdin.end('close');
       const { code, signal } = await closed;
@@ -851,8 +935,8 @@ test('Linux exact verified Roslyn inventory binds the extensionless executable, 
 });
 
 test('shared runner Linux protocol retains native discriminants and refuses incomplete or cross-platform capture', () => {
-  const executable = path.join(__dirname, 'fixtures', 'ms-dotnettools.csharp-1.0.0', '.roslyn', roslynName('linux'));
-  const scope = { LA_E2E_CLI_EXTENSIONS_DIR: path.join(__dirname, 'fixtures') };
+  const executable = `/fixtures/ms-dotnettools.csharp-1.0.0/.roslyn/${roslynName('linux')}`;
+  const scope = { LA_E2E_CLI_EXTENSIONS_DIR: '/fixtures' };
   const record = {
     pid: 123,
     ...identityFields('456', 'linux'),
@@ -892,6 +976,7 @@ test('shared runner Linux protocol retains native discriminants and refuses inco
 });
 
 test('Linux sanitizer blanks out-of-root argv0 while retaining the diagnostic record and removing raw command material', () => {
+  const extensionRoot = '/approved/extensions';
   const record = {
     pid: 777,
     ...identityFields('777', 'linux'),
@@ -908,13 +993,47 @@ test('Linux sanitizer blanks out-of-root argv0 while retaining the diagnostic re
       payloadPaths: ['/private/customer/runtime', '/private/customer/secret'],
     },
   };
-  const sanitized = sanitizeContainedProcessDiagnostics([record], {}, 'linux');
+  const sanitized = sanitizeContainedProcessDiagnostics([record], { LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot }, 'linux');
   assert.equal(sanitized.valid, true);
   assert.equal(sanitized.processes.length, 1);
   assert.equal(sanitized.processes[0].commandSummary.argv0Path, '');
   assert.deepEqual(sanitized.processes[0].commandSummary.payloadPaths, []);
   assert.equal('executablePath' in sanitized.processes[0], false);
   assert.equal('commandLine' in sanitized.processes[0], false);
+  const approved = {
+    ...record,
+    executablePath: `${extensionRoot}/tool`,
+    commandSummary: {
+      ...record.commandSummary,
+      argv0Path: `${extensionRoot}/tool`,
+      payloadPaths: [`${extensionRoot}/tool`],
+    },
+  };
+  assert.equal(
+    sanitizeContainedProcessDiagnostics([approved], { LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot }, 'linux').processes[0].commandSummary
+      .argv0Path,
+    `${extensionRoot}/tool`
+  );
+  for (const unsafeArgv0 of [
+    `${extensionRoot}/../../private-token`,
+    `${extensionRoot}//tool`,
+    `${extensionRoot}/%2e%2e/private-token`,
+    `${extensionRoot}\\..\\private-token`,
+    '/approved/extensions-sibling/private-token',
+  ]) {
+    const unsafe = {
+      ...approved,
+      commandSummary: { ...approved.commandSummary, argv0Path: unsafeArgv0, payloadPaths: [unsafeArgv0] },
+    };
+    const result = sanitizeContainedProcessDiagnostics([unsafe], { LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot }, 'linux');
+    assert.equal(result.valid, true);
+    assert.equal(result.processes[0].commandSummary.argv0Path, '');
+    assert.deepEqual(result.processes[0].commandSummary.payloadPaths, []);
+  }
+  const nativeSource = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  assert.ok(nativeSource.includes('realpath(file, resolved_file)'));
+  assert.ok(nativeSource.includes('strstr(file, "/../")'));
+  assert.ok(nativeSource.includes('strstr(file, "%2e")'));
 });
 
 test(
@@ -986,6 +1105,52 @@ test('Linux original release requires actual exit or a complete different boot/s
   assert.equal(originalProcessReleased(original, { pid: 123, ...identityFields('999', 'linux'), metadataStatus: 'captured' }), true);
   assert.equal(originalProcessReleased(original, { pid: 123, startTimeTicks: '999', metadataStatus: 'captured' }), false);
 });
+
+test(
+  'Linux native raw receipts blank traversal, encoded, repeated-separator, and sibling-prefix argv0 values',
+  { skip: process.platform !== 'linux', timeout: 60_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linux-argv0-privacy-'));
+    const extensionRoot = path.join(root, 'approved', 'extensions');
+    fs.mkdirSync(extensionRoot, { recursive: true });
+    try {
+      for (const unsafeArgv0 of [
+        `${extensionRoot}/../../private-token`,
+        `${extensionRoot}//tool`,
+        `${extensionRoot}/%2e%2e/private-token`,
+        `${extensionRoot}\\..\\private-token`,
+        `${extensionRoot}-sibling/private-token`,
+      ]) {
+        const nodeScript =
+          'console.log(JSON.stringify({pid:process.pid,directory:process.env.LA_E2E_LIFECYCLE_DIR}));process.stdin.once("data",()=>process.exit(0));process.stdin.resume();';
+        const launch = spawnContainedProcess(
+          '/bin/bash',
+          ['-c', `exec -a ${JSON.stringify(unsafeArgv0)} ${JSON.stringify(process.execPath)} -e ${JSON.stringify(nodeScript)}`],
+          { env: { ...process.env, LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot } }
+        );
+        const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+        const line = await new Promise((resolve, reject) => {
+          let output = '';
+          const timer = setTimeout(() => reject(new Error('Linux argv0 privacy control did not start')), 10_000);
+          launch.child.stdout.on('data', (chunk) => {
+            output += chunk;
+            if (output.includes('\n')) {
+              clearTimeout(timer);
+              resolve(JSON.parse(output.split('\n')[0]));
+            }
+          });
+        });
+        const observation = await observeProcesses(line.directory, [line.pid]);
+        assert.equal(observation.processes[0].commandSummary.argv0Path, '');
+        launch.child.stdin.end('close');
+        const { code, signal } = await closed;
+        assert.equal(launch.readClosure(code, signal).verified, true);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
 
 test(
   'Linux native tree ignores an uncaptured zombie without poisoning the requested live root',

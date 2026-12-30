@@ -1379,6 +1379,53 @@ test('scoped tree observer retries an incomplete native snapshot and accepts onl
   }
 });
 
+test('Linux scoped tree refuses globally incomplete native inventory even when the requested subtree claims completeness', async () => {
+  const f = fixture();
+  const linuxRecord = {
+    pid: process.pid,
+    parentPid: 1,
+    startTimeTicks: '123456789',
+    identity: {
+      platform: 'linux',
+      kind: 'linux-proc-start',
+      startTimeTicks: '123456789',
+      bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      clockTicksPerSecond: 100,
+    },
+    metadataStatus: 'captured',
+    executablePath: '/usr/bin/node',
+    commandSummary: {
+      sha256: 'a'.repeat(64),
+      hashEncoding: 'linux-proc-cmdline-nul-bytes',
+      argv0Path: '',
+    },
+  };
+  const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) =>
+    trees.length
+      ? {
+          ownershipComplete: false,
+          treeOwnershipComplete: true,
+          processes: [linuxRecord],
+        }
+      : {}
+  );
+  try {
+    await assert.rejects(observeProcessTree(f.launch.directory, process.pid, 'linux'), /globally incomplete/);
+  } finally {
+    stop();
+    f.cleanup();
+  }
+});
+
+test('Linux containment source fails tree completeness on global overflow, traversal, and query failures', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  assert.ok(source.includes('int tree_complete = !invalid && !ownership_failed;'));
+  assert.ok(source.includes('if (original_count == 16384) { ownership_failed = 1; return; }'));
+  assert.ok(source.includes('if (depth > 256) { ownership_failed = 1; return; }'));
+  assert.ok(source.includes('if (count < 0) { ownership_failed = 1; return; }'));
+  assert.ok(source.includes('if (tree_count == TREE_RESPONSE_CAPACITY) { tree_complete = 0; break; }'));
+});
+
 test('lineage observation ring drops oldest samples while always retaining the forced final capture', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lineage-ring-control-'));
   try {
@@ -1414,7 +1461,8 @@ test('Windows codeful and Azurite jobs run the canonical focused and native life
     assert.ok(section.includes('pnpm run test:e2e-lifecycle-focused'));
     assert.ok(section.includes('pnpm run test:e2e-lifecycle-windows'));
   }
-  assert.ok(packageJson.scripts['test:e2e-lifecycle-windows'].includes('real Windows tree fails'));
+  assert.ok(packageJson.scripts['test:e2e-lifecycle-windows'].includes('real Windows tree'));
+  assert.ok(packageJson.scripts['test:e2e-lifecycle-windows'].includes('real cp.exec'));
   assert.equal(
     job('vscode-e2e-codeful-ubuntu', 'vscode-e2e-azurite').includes('Run Windows protocol, wrapper, and sanitizer controls'),
     false
@@ -1481,6 +1529,42 @@ test('shutdown closes task admission before draining every already-admitted task
   }
 });
 
+test('observer excludes a reused Func task PID from final owned identities while retaining both task observations', async () => {
+  const f = fixture();
+  const taskPid = 882;
+  let taskReads = 0;
+  const stop = scopedNativeReply(f.launch.directory, (ids, _ports, trees) => {
+    if (trees.length) return {};
+    if (ids.includes(taskPid)) {
+      taskReads++;
+      return { processes: [nativeRecord(taskPid, taskReads === 1 ? '123456790' : '123456799')] };
+    }
+    return {};
+  });
+  let observer;
+  try {
+    const harness = observerHarness(f, async () => {});
+    observer = await harness.install();
+    harness.startTask(taskPid);
+    await observer.shutdown();
+    const shutdown = fs
+      .readFileSync(observer.receipt, 'utf8')
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+      .find((record) => record.kind === 'shutdown');
+    assert.equal(shutdown.resources.taskLineageRecords[0].nativeIdentity.processes[0].startTimeTicks, '123456790');
+    assert.equal(
+      shutdown.shutdown.ownedProcesses.some((record) => record.pid === taskPid),
+      false
+    );
+  } finally {
+    observer?.dispose();
+    stop();
+    f.cleanup();
+  }
+});
+
 test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost while release accepts exit, reuse, and owner departure', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wrapper-admission-control-'));
   try {
@@ -1511,7 +1595,7 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
       commandSummary: {
         sha256: 'b'.repeat(64),
         argumentCount: 2,
-        argv0Path: path.join(systemRoot, 'System32', 'conhost.exe'),
+        argv0Path: `\\??\\${path.join(systemRoot, 'System32', 'conhost.exe')}`,
         payloadPaths: [],
       },
     };
@@ -1525,14 +1609,14 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
       pid: 914,
       commandSummary: { ...powershell.commandSummary, sha256: 'not-a-command-hash' },
     };
-    const wrongArgv0 = {
+    const bareArgv0 = {
       ...powershell,
       pid: 915,
-      commandSummary: { ...powershell.commandSummary, argv0Path: path.join(systemRoot, 'System32', 'cmd.exe') },
+      commandSummary: { ...powershell.commandSummary, argv0Path: 'powershell.exe' },
     };
     const unrelatedConsole = { ...consoleHost, pid: 913, parentPid: 999 };
     assert.deepEqual(
-      classifyWrapperRecords([powershell, consoleHost, wrongScript, unrelatedConsole, wrongHash, wrongArgv0], {
+      classifyWrapperRecords([powershell, consoleHost, wrongScript, unrelatedConsole, wrongHash, bareArgv0], {
         LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot,
         SystemRoot: systemRoot,
       }).map(({ record, role }) => ({ pid: record.pid, role })),
@@ -1542,7 +1626,7 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
         { pid: 912, role: 'unrelated-extension-host-descendant' },
         { pid: 913, role: 'unrelated-extension-host-descendant' },
         { pid: 914, role: 'unrelated-extension-host-descendant' },
-        { pid: 915, role: 'unrelated-extension-host-descendant' },
+        { pid: 915, role: 'logicapps-child-process-probe' },
       ]
     );
     assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-job' }), true);
@@ -1625,6 +1709,59 @@ test(
       }),
       /Owned setup\/wrapper process identities did not exit/
     );
+  }
+);
+
+test(
+  'real cp.exec PowerShell probe is classified by installed script, executable, and command hash and releases naturally',
+  { skip: process.platform !== 'win32', timeout: 30_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-exec-probe-control-'));
+    const extensionRoot = path.join(root, 'extensions');
+    const script = path.join(extensionRoot, 'ms-azuretools.vscode-azurelogicapps-1.0.0', 'assets', 'scripts', 'get-child-processes.ps1');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(script, 'Start-Sleep -Milliseconds 1200');
+    const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}"`;
+    const childScript = [
+      "const {exec}=require('node:child_process');",
+      `const child=exec(${JSON.stringify(command)});`,
+      'console.log(JSON.stringify({pid:process.pid,commandPid:child.pid,directory:process.env.LA_E2E_LIFECYCLE_DIR}));',
+      'process.stdin.once("data",()=>process.exit(0));',
+      'process.stdin.resume();',
+    ].join('');
+    const environment = {
+      ...process.env,
+      LA_E2E_CLI_EXTENSIONS_DIR: extensionRoot,
+      SystemRoot: process.env.SystemRoot,
+    };
+    const launch = spawnContainedProcess(process.execPath, ['-e', childScript], { env: environment });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    try {
+      const line = await new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error('cp.exec probe control did not start')), 10_000);
+        launch.child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('\n')) {
+            clearTimeout(timer);
+            resolve(JSON.parse(output.split('\n')[0]));
+          }
+        });
+      });
+      const tree = await observeProcessTree(line.directory, line.pid);
+      const classified = classifyWrapperRecords(tree.processes, environment);
+      const probe = classified.find(({ role }) => role === 'logicapps-child-process-probe');
+      assert.ok(probe, 'Real cp.exec PowerShell probe was not classified');
+      assert.match(probe.record.commandSummary.sha256, /^[a-f0-9]{64}$/);
+      assert.ok(probe.record.commandSummary.payloadPaths.includes(script));
+      const released = await waitForWrapperRelease({ directory: line.directory, originals: [probe.record] });
+      assert.ok(wrapperProcessReleased(probe.record, released.processes[0]));
+    } finally {
+      launch.child.stdin.end('close');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }
 );
 

@@ -1438,16 +1438,27 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
 
 function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePlatform = process.platform) {
   const safeOwnershipPath = (file) => {
-    if (typeof file !== 'string' || file.length > 32768 || !path.isAbsolute(file)) return false;
+    const pathApi = nativePlatform === 'linux' ? path.posix : path;
+    if (typeof file !== 'string' || file.length > 32768 || !pathApi.isAbsolute(file)) return false;
+    if (
+      nativePlatform === 'linux' &&
+      (file.includes('\\') ||
+        /%[0-9a-f]{2}/i.test(file) ||
+        /\/{2,}/.test(file) ||
+        file.split('/').some((segment) => segment === '.' || segment === '..') ||
+        path.posix.normalize(file) !== file)
+    ) {
+      return false;
+    }
     const roots = [
       metadataScope.LA_E2E_CLI_EXTENSIONS_DIR,
       metadataScope.LA_E2E_RUNTIME_DEPS_ROOT,
       nativePlatform === 'win32' ? metadataScope.SystemRoot || process.env.SystemRoot : undefined,
       nativePlatform === 'win32' ? metadataScope.ProgramFiles || process.env.ProgramFiles : undefined,
-    ].filter((root) => typeof root === 'string' && path.isAbsolute(root));
+    ].filter((root) => typeof root === 'string' && pathApi.isAbsolute(root));
     return roots.some((root) => {
-      const relative = path.relative(root, file);
-      return relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+      const relative = pathApi.relative(pathApi.normalize(root), file);
+      return relative && relative !== '..' && !relative.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(relative);
     });
   };
   if (value === undefined) {

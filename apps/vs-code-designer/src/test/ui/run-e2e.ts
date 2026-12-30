@@ -17,7 +17,6 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as crypto from 'crypto';
-import * as assert from 'assert';
 import { exec, execFileSync, execSync, type ChildProcessByStdio } from 'child_process';
 import type { Readable } from 'stream';
 import type { LifecycleEvidence } from '../../../scripts/vscode-lifecycle-acceptance';
@@ -221,7 +220,12 @@ const extDir = explicitPreparedSeed
     : path.join(os.tmpdir(), `la-extester-deps-${crypto.randomUUID()}`)
   : sharedExtensionsDir;
 const testGlob = path.resolve(projectDir, 'out', 'test', '*.js').replace(/\\/g, '/');
-const lifecyclePhaseResults: Array<{ file: string; closure: ProcessClosure; functionalExitCode: number | null }> = [];
+const lifecyclePhaseResults: Array<{
+  file: string;
+  closure: ProcessClosure;
+  functionalExitCode: number | null;
+  diagnostics: Record<string, unknown>;
+}> = [];
 process.on('exit', () => {
   if (lifecyclePhaseResults.length === 0) {
     return;
@@ -233,6 +237,7 @@ process.on('exit', () => {
     const acceptance = policy.evaluateLifecycleAcceptance(phase.closure, phase.closure.lifecycleEvidence);
     const accepted = policy.isProcessCleanupAccepted(phase.closure);
     const result = {
+      ...phase.diagnostics,
       functionalExitCode: phase.functionalExitCode,
       nativeHostExitCode: phase.closure.nativeHostExitCode,
       processCleanup: phase.closure,
@@ -2227,18 +2232,41 @@ async function main(): Promise<void> {
     });
     const functional: {
       functionalExitCode?: number | null;
+      error?: string;
       compilerIsolationEnvironment?: Record<string, string>;
       compilerIsolationVerified?: boolean;
     } = fs.existsSync(resultPath) ? JSON.parse(fs.readFileSync(resultPath, 'utf8')) : {};
-    assert.deepStrictEqual(functional.compilerIsolationEnvironment, lifecycleCompilerIsolationEnvironment);
-    assert.strictEqual(functional.compilerIsolationVerified, true, 'Contained ExTester worker did not inherit compiler isolation');
-    await launch.verifyStartup(closure);
-    const code = policy.canContinueAfterProcessCleanup(closure) && functional.functionalExitCode === 0 ? 0 : 1;
+    const compilerIsolationVerified =
+      functional.compilerIsolationVerified === true &&
+      JSON.stringify(functional.compilerIsolationEnvironment) === JSON.stringify(lifecycleCompilerIsolationEnvironment);
+    const compilerIsolationError = compilerIsolationVerified ? '' : 'contained-extester-worker-compiler-isolation-unverified';
+    let startupVerificationError = '';
+    try {
+      await launch.verifyStartup(closure);
+    } catch (error) {
+      startupVerificationError = error instanceof Error ? error.message : String(error);
+    }
+    const diagnostics = {
+      phaseName,
+      workerError: functional.error ?? (fs.existsSync(resultPath) ? '' : 'phase-worker-result-unavailable'),
+      compilerIsolationEnvironment: functional.compilerIsolationEnvironment ?? null,
+      compilerIsolationVerified,
+      compilerIsolationError,
+      startupVerificationError,
+    };
+    const code =
+      policy.canContinueAfterProcessCleanup(closure) &&
+      functional.functionalExitCode === 0 &&
+      compilerIsolationVerified &&
+      !startupVerificationError
+        ? 0
+        : 1;
+    const phaseResultPath = path.join(phaseRoot, 'phase-result.json');
     fs.writeFileSync(
-      path.join(phaseRoot, 'phase-result.json'),
+      phaseResultPath,
       JSON.stringify(
         {
-          phaseName,
+          ...diagnostics,
           functionalExitCode: functional.functionalExitCode ?? null,
           nativeHostExitCode: closure.nativeHostExitCode,
           processCleanup: closure,
@@ -2250,9 +2278,10 @@ async function main(): Promise<void> {
       )
     );
     lifecyclePhaseResults.push({
-      file: path.join(phaseRoot, 'phase-result.json'),
+      file: phaseResultPath,
       closure,
       functionalExitCode: functional.functionalExitCode ?? null,
+      diagnostics,
     });
     console.log(`  ${phaseName} exit code: ${code}`);
     return code;

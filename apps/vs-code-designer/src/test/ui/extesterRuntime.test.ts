@@ -162,6 +162,88 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     });
   });
 
+  it('writes compiler-isolation failure evidence before exiting the phase worker', () => {
+    const proofRoot = fs.mkdtempSync(path.join(root, 'compiler-isolation-failure-'));
+    const inputPath = path.join(proofRoot, 'input.json');
+    const resultPath = path.join(proofRoot, 'result.json');
+    fs.writeFileSync(inputPath, JSON.stringify({ resultPath }));
+    assert.throws(() =>
+      execFileSync(process.execPath, [path.resolve(__dirname, '../../scripts/vscode-extester-phase.js'), inputPath], {
+        env: {
+          ...process.env,
+          LA_E2E_COMPILER_ISOLATION_PROOF_ONLY: '1',
+          UseSharedCompilation: 'true',
+          DOTNET_CLI_USE_MSBUILD_SERVER: '1',
+          MSBUILDDISABLENODEREUSE: '0',
+        },
+      })
+    );
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(resultPath, 'utf8')), {
+      compilerIsolationEnvironment: {
+        UseSharedCompilation: 'true',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '1',
+        MSBUILDDISABLENODEREUSE: '0',
+      },
+      compilerIsolationVerified: false,
+    });
+  });
+
+  it('preserves worker-crash and isolation diagnostics in the phase result path', async () => {
+    const inputPath = path.join(root, 'failure-input.json');
+    const resultPath = path.join(root, 'failure-result.json');
+    fs.writeFileSync(
+      inputPath,
+      JSON.stringify({
+        storageFolder: path.join(root, 'owned cache'),
+        extensionsDir: path.join(root, 'extensions'),
+        files: ['suite-owned-test.js'],
+        options: {},
+        resultPath,
+      })
+    );
+    class FailingExTester {
+      runTests(): Promise<number> {
+        throw new Error('synthetic-worker-crash');
+      }
+    }
+    const workerProcess: { argv: string[]; env: NodeJS.ProcessEnv; exitCode?: number } = {
+      argv: ['node', 'worker', inputPath],
+      env: {
+        UseSharedCompilation: 'false',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        MSBUILDDISABLENODEREUSE: '1',
+      },
+    };
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../scripts/vscode-extester-phase.js'), 'utf8'), {
+      process: workerProcess,
+      console: { error() {} },
+      require(id: string): unknown {
+        if (id === 'node:fs') {
+          return fs;
+        }
+        return { ExTester: FailingExTester };
+      },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(workerProcess.exitCode, 1);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(resultPath, 'utf8')), {
+      functionalExitCode: null,
+      error: 'extester-phase-execution-failed',
+      compilerIsolationEnvironment: {
+        UseSharedCompilation: 'false',
+        DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+        MSBUILDDISABLENODEREUSE: '1',
+      },
+      compilerIsolationVerified: true,
+    });
+    const runner = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/run-e2e.ts'), 'utf8');
+    const phase = runner.slice(runner.indexOf('const functional:'), runner.indexOf('console.log(`  ${phaseName} exit code: ${code}`)'));
+    assert.ok(phase.includes('compilerIsolationError'));
+    assert.ok(phase.includes('workerError'));
+    assert.ok(phase.indexOf('fs.writeFileSync') > phase.indexOf('compilerIsolationError'));
+    assert.ok(!phase.includes('assert.deepStrictEqual(functional.compilerIsolationEnvironment'));
+  });
+
   it('passes the owned cache to the phase worker using only public ExTester methods', async () => {
     const inputPath = path.join(root, 'input.json');
     const input = {
@@ -202,7 +284,7 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
         return { ExTester: PublicExTester };
       },
     });
-    await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepStrictEqual(calls[0], [input.storageFolder, undefined, input.extensionsDir]);
     // Worker JSON is parsed in another VM realm; compare its serialized value,
     // not the prototypes of otherwise identical arrays and option objects.

@@ -230,9 +230,20 @@ static int exited(process_diagnostic *record) {
 
 static int under_approved_root(const char *file, const char *root) {
   if (!file || file[0] != '/' || !root || root[0] != '/') return 0;
-  size_t length = strlen(root);
-  while (length > 1 && root[length - 1] == '/') length--;
-  return !strncmp(file, root, length) && (file[length] == '\0' || file[length] == '/');
+  size_t file_length = strlen(file);
+  if (strstr(file, "//") || strstr(file, "/./") || strstr(file, "/../") ||
+      (file_length >= 2 && !strcmp(file + file_length - 2, "/.")) ||
+      (file_length >= 3 && !strcmp(file + file_length - 3, "/..")) ||
+      strstr(file, "%2e") || strstr(file, "%2E") || strstr(file, "%2f") ||
+      strstr(file, "%2F") || strstr(file, "%5c") || strstr(file, "%5C") ||
+      strchr(file, '\\')) return 0;
+  char resolved_file[PATH_MAX];
+  char resolved_root[PATH_MAX];
+  if (!realpath(file, resolved_file) || !realpath(root, resolved_root)) return 0;
+  size_t length = strlen(resolved_root);
+  while (length > 1 && resolved_root[length - 1] == '/') length--;
+  return !strncmp(resolved_file, resolved_root, length) &&
+         (resolved_file[length] == '\0' || resolved_file[length] == '/');
 }
 
 static int approved_command_path(const char *file) {
@@ -609,7 +620,7 @@ static void observe_lifecycle_requests(void) {
     unsigned char selected[16384] = {0};
     int tree_records[TREE_RESPONSE_CAPACITY];
     int tree_count = 0;
-    int tree_complete = !invalid;
+    int tree_complete = !invalid && !ownership_failed;
     for (int i = 0; i < HISTORY_BUCKETS; i++) heads[i] = -1;
     for (int i = 0; i < original_count; i++) {
       unsigned int bucket = history_bucket(originals[i].pid);

@@ -681,6 +681,62 @@ public static class E2eCliContainmentHost
         }
     }
 
+    private sealed class HistoricalProcess
+    {
+        public uint Pid;
+        public uint ParentPid;
+        public long CreationTime;
+    }
+
+    private static readonly List<HistoricalProcess> ProcessHistory = new List<HistoricalProcess>();
+    private static bool ProcessHistoryOverflow;
+
+    private static void UpdateProcessHistory(IntPtr job)
+    {
+        foreach (var processId in ActiveProcessIds(job))
+        {
+            var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+            if (process == IntPtr.Zero) continue;
+            try
+            {
+                bool inJob;
+                long creation;
+                long exit;
+                long kernel;
+                long user;
+                if (!IsProcessInJob(process, job, out inJob) || !inJob ||
+                    !GetProcessTimes(process, out creation, out exit, out kernel, out user) || exit > 0) continue;
+                if (ProcessHistory.Exists(record => record.Pid == processId && record.CreationTime == creation)) continue;
+                if (ProcessHistory.Count >= 16384)
+                {
+                    ProcessHistoryOverflow = true;
+                    continue;
+                }
+                ProcessHistory.Add(new HistoricalProcess
+                {
+                    Pid = processId,
+                    ParentPid = ParentProcessId(process),
+                    CreationTime = creation,
+                });
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
+        }
+    }
+
+    private static HistoricalProcess HistoricalParentBefore(uint pid, long childCreation)
+    {
+        HistoricalProcess match = null;
+        foreach (var candidate in ProcessHistory)
+        {
+            if (candidate.Pid != pid || candidate.CreationTime > childCreation) continue;
+            if (match == null || candidate.CreationTime > match.CreationTime) match = candidate;
+        }
+        return match;
+    }
+
     private sealed class TreeSnapshot
     {
         public readonly List<uint> ProcessIds = new List<uint>();
@@ -702,9 +758,80 @@ public static class E2eCliContainmentHost
         if (incomplete) snapshot.Complete = false;
     }
 
+    private static bool HistoricalChainReachesRoot(
+        IntPtr job,
+        uint current,
+        long childCreation,
+        List<uint> roots,
+        Dictionary<uint, long> activeStarts,
+        out string reason)
+    {
+        var visited = new HashSet<uint>();
+        for (var depth = 0; current > 0 && depth < 64 && visited.Add(current); depth++)
+        {
+            long rootCreation;
+            if (roots.Contains(current))
+            {
+                if (!activeStarts.TryGetValue(current, out rootCreation) || rootCreation > childCreation)
+                {
+                    reason = "requested-root-pid-reused-after-child";
+                    return false;
+                }
+                reason = "historical-chain-reaches-requested-root";
+                return true;
+            }
+            var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, current);
+            if (process == IntPtr.Zero)
+            {
+                var historical = HistoricalParentBefore(current, childCreation);
+                if (historical == null)
+                {
+                    reason = "historical-parent-query-unavailable";
+                    return false;
+                }
+                childCreation = historical.CreationTime;
+                current = historical.ParentPid;
+                continue;
+            }
+            try
+            {
+                bool inJob;
+                long creation;
+                long exit;
+                long kernel;
+                long user;
+                if (!IsProcessInJob(process, job, out inJob) ||
+                    !GetProcessTimes(process, out creation, out exit, out kernel, out user))
+                {
+                    reason = "historical-parent-membership-or-identity-query-failed";
+                    return false;
+                }
+                if (creation > childCreation)
+                {
+                    reason = "historical-parent-pid-reused-after-child";
+                    return false;
+                }
+                if (!inJob)
+                {
+                    reason = "positive-unrelated-outside-job-chain";
+                    return false;
+                }
+                childCreation = creation;
+                current = ParentProcessId(process);
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
+        }
+        reason = "historical-chain-cycle-or-depth-exceeded";
+        return false;
+    }
+
     private static TreeSnapshot DescendantProcessIds(IntPtr job, List<uint> roots)
     {
         var snapshot = new TreeSnapshot();
+        if (ProcessHistoryOverflow) snapshot.Complete = false;
         var active = ActiveProcessIds(job);
         var activeSet = new HashSet<uint>(active);
         var parents = new Dictionary<uint, uint>();
@@ -753,12 +880,12 @@ public static class E2eCliContainmentHost
             {
                 if (visited.Count >= 64)
                 {
-                    AddTreeGap(snapshot, processId, current, "ancestry-depth-exceeded", true);
+                    AddTreeGap(snapshot, processId, current, "ancestry-depth-exceeded", false);
                     break;
                 }
                 if (!visited.Add(current))
                 {
-                    AddTreeGap(snapshot, processId, current, "ancestry-cycle", true);
+                    AddTreeGap(snapshot, processId, current, "ancestry-cycle", false);
                     break;
                 }
                 chain.Add(current);
@@ -770,13 +897,13 @@ public static class E2eCliContainmentHost
                 uint parent;
                 if (!parents.TryGetValue(current, out parent))
                 {
-                    AddTreeGap(snapshot, processId, current, "active-chain-record-unavailable", true);
+                    AddTreeGap(snapshot, processId, current, "active-chain-record-unavailable", false);
                     break;
                 }
                 if (activeSet.Contains(parent) && starts.ContainsKey(parent) && starts.ContainsKey(current) &&
                     starts[parent] > starts[current])
                 {
-                    AddTreeGap(snapshot, processId, parent, "parent-creation-postdates-child", true);
+                    AddTreeGap(snapshot, processId, parent, "parent-creation-postdates-child", false);
                     break;
                 }
                 if (!activeSet.Contains(parent) && !roots.Contains(parent))
@@ -786,41 +913,9 @@ public static class E2eCliContainmentHost
                         AddTreeGap(snapshot, processId, parent, "positive-outside-job-root", false);
                         break;
                     }
-                    var parentProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, parent);
-                    if (parentProcess == IntPtr.Zero)
-                    {
-                        AddTreeGap(snapshot, processId, parent, "missing-or-exited-intermediate-parent", true);
-                        break;
-                    }
-                    try
-                    {
-                        bool parentInJob;
-                        long parentCreation;
-                        long parentExit;
-                        long parentKernel;
-                        long parentUser;
-                        if (!IsProcessInJob(parentProcess, job, out parentInJob) ||
-                            !GetProcessTimes(parentProcess, out parentCreation, out parentExit, out parentKernel, out parentUser))
-                        {
-                            AddTreeGap(snapshot, processId, parent, "parent-membership-or-identity-query-failed", true);
-                        }
-                        else if (parentCreation > starts[current])
-                        {
-                            AddTreeGap(snapshot, processId, parent, "outside-parent-pid-reused-after-child", true);
-                        }
-                        else if (parentInJob)
-                        {
-                            AddTreeGap(snapshot, processId, parent, "job-intermediate-parent-missing-from-snapshot", true);
-                        }
-                        else
-                        {
-                            AddTreeGap(snapshot, processId, parent, "positive-outside-job-parent", false);
-                        }
-                    }
-                    finally
-                    {
-                        CloseHandle(parentProcess);
-                    }
+                    string reason;
+                    var reachesRoot = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason);
+                    AddTreeGap(snapshot, processId, parent, reason, reachesRoot);
                     break;
                 }
                 current = parent;
@@ -850,6 +945,7 @@ public static class E2eCliContainmentHost
         {
             return;
         }
+        UpdateProcessHistory(job);
         foreach (var request in Directory.GetFiles(directory, "*.request"))
         {
             string[] lines;

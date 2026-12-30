@@ -204,7 +204,7 @@ async function observeProcesses(directory, pids, ports = []) {
   return { receipt: response, ...native };
 }
 
-async function observeProcessTree(directory, rootPid) {
+async function observeProcessTree(directory, rootPid, platform = process.platform) {
   assert.ok(Number.isSafeInteger(rootPid) && rootPid > 0, 'Invalid scoped process-tree root');
   const deadline = Date.now() + 500;
   let lastError;
@@ -221,19 +221,22 @@ async function observeProcessTree(directory, rootPid) {
     try {
       const native = readRealJson(response);
       assert.deepEqual(native.requestedTrees, [rootPid], 'Native process-tree root differs');
+      if (platform === 'linux') {
+        assert.equal(native.ownershipComplete, true, 'Native process-tree inventory is globally incomplete');
+      }
       assert.equal(native.treeOwnershipComplete, true, 'Native process-tree ancestry is incomplete');
       assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native process-tree timestamp unavailable');
       assert.ok(Array.isArray(native.processes), 'Native process-tree records unavailable');
       const root = native.processes.find((record) => record.pid === rootPid);
       assert.ok(
-        root?.metadataStatus === 'captured' && validOriginalIdentity(root, process.platform),
+        root?.metadataStatus === 'captured' && validOriginalIdentity(root, platform),
         'Native process-tree root identity unavailable'
       );
       const records = new Map(native.processes.map((record) => [record.pid, record]));
       for (const record of native.processes) {
         assert.ok(
           ['captured', 'exited'].includes(record.metadataStatus) &&
-            validOriginalIdentity(record, process.platform) &&
+            validOriginalIdentity(record, platform) &&
             typeof record.executablePath === 'string' &&
             path.isAbsolute(record.executablePath) &&
             /^[a-f0-9]{64}$/.test(record.commandSummary?.sha256),
@@ -316,6 +319,14 @@ function exactCommandIdentity(record) {
   );
 }
 
+function trustedCommandIdentity(record) {
+  return (
+    typeof record.executablePath === 'string' &&
+    path.isAbsolute(record.executablePath) &&
+    /^[a-f0-9]{64}$/.test(record.commandSummary?.sha256 || '')
+  );
+}
+
 function classifyWrapperRecords(records, env) {
   const extensionRoot = env.LA_E2E_CLI_EXTENSIONS_DIR;
   const systemRoot = env.SystemRoot || process.env.SystemRoot;
@@ -325,7 +336,7 @@ function classifyWrapperRecords(records, env) {
     records
       .filter(
         (record) =>
-          exactCommandIdentity(record) &&
+          trustedCommandIdentity(record) &&
           exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/WindowsPowerShell\/v1\.0\/powershell\.exe$/i) &&
           record.commandSummary?.payloadPaths?.some((file) =>
             exactOwnedRelativePath(
@@ -355,11 +366,11 @@ function classifyWrapperRecords(records, env) {
       ? 'logicapps-child-process-probe'
       : compilers.has(record.pid)
         ? 'dotnet-shared-compiler'
-        : exactCommandIdentity(record) &&
+        : trustedCommandIdentity(record) &&
             compilers.has(record.parentPid) &&
             exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
           ? 'console-host-for-dotnet-shared-compiler'
-          : exactCommandIdentity(record) &&
+          : trustedCommandIdentity(record) &&
               probeParents.has(record.parentPid) &&
               exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
             ? 'console-host-for-logicapps-child-process-probe'
@@ -869,7 +880,17 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           'Compiler isolation failed: VBCSCompiler/conhost remained in the final pre-deactivation lineage'
         );
       }
-      owned = before.processes.filter((record) => record.metadataStatus === 'captured');
+      const loggedPids = new Set(resources.pids);
+      const capturedFuncTaskStarts = taskLineageRecords
+        .filter((task) => task.task === 'func: host start')
+        .flatMap((task) => task.nativeIdentity?.processes ?? [])
+        .filter((record) => record.metadataStatus === 'captured' && validOriginalIdentity(record, process.platform));
+      owned = before.processes.filter(
+        (record) =>
+          record.metadataStatus === 'captured' &&
+          (loggedPids.has(record.pid) ||
+            capturedFuncTaskStarts.some((original) => sameOriginalIdentity(original, record, process.platform)))
+      );
       assert.ok(
         before.processes.every(
           (record) =>

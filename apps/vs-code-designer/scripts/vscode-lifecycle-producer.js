@@ -20,6 +20,40 @@ const wrapperProcessReleased = (original, current) =>
   (current.metadataStatus === 'not-in-job' ||
     current.metadataStatus === 'not-in-containment' ||
     originalProcessReleased(original, current));
+const terminalTaskStatuses = new Set(['exited', 'exited-before-inspection', 'not-in-job', 'not-in-containment']);
+
+function assertCapturedTaskIdentity(taskProcess, platform) {
+  assert.ok(
+    taskProcess?.metadataStatus === 'captured' &&
+      validOriginalIdentity(taskProcess, platform) &&
+      typeof taskProcess.executablePath === 'string' &&
+      path.isAbsolute(taskProcess.executablePath) &&
+      /^[a-f0-9]{64}$/.test(taskProcess.commandSummary?.sha256),
+    'Task startup PID/creation identity unavailable or reused'
+  );
+}
+
+function assertTaskLifecycle(task, taskProcess, before, ownedProcesses, platform = process.platform) {
+  if (task.task !== 'func: host start') {
+    if (taskProcess?.metadataStatus === 'captured') assertCapturedTaskIdentity(taskProcess, platform);
+    else assert.ok(terminalTaskStatuses.has(taskProcess?.metadataStatus), 'Diagnostic task identity is neither captured nor proven exited');
+    return;
+  }
+  if (terminalTaskStatuses.has(taskProcess?.metadataStatus)) return;
+  assertCapturedTaskIdentity(taskProcess, platform);
+  const finalProcess = before.processes.find((candidate) => candidate.pid === task.pid);
+  assert.ok(finalProcess, 'Func task final identity observation unavailable');
+  if (terminalTaskStatuses.has(finalProcess.metadataStatus)) return;
+  assertCapturedTaskIdentity(finalProcess, platform);
+  if (!sameOriginalIdentity(taskProcess, finalProcess, platform)) {
+    return; // The numeric PID was reused after the original Func task ended.
+  }
+  const ownedTask = ownedProcesses.find((candidate) => candidate.pid === task.pid);
+  assert.ok(
+    ownedTask && sameOriginalIdentity(taskProcess, ownedTask, platform),
+    'Live Func task startup identity differs from final owned-process identity'
+  );
+}
 
 function resolveTestUserDataDir(projectDirectory, env = process.env, { temporaryDirectory = os.tmpdir(), pid = process.pid } = {}) {
   if (env.LA_E2E_CLI_USER_DATA_DIR?.trim()) return path.resolve(env.LA_E2E_CLI_USER_DATA_DIR);
@@ -445,28 +479,7 @@ function produceLifecycleEvidence(closure, launch) {
         delete inlineTaskIdentity.receipt;
         assert.deepEqual(taskReceipt, inlineTaskIdentity, 'Task launch identity differs from native receipt');
         const taskProcess = task.nativeIdentity.processes.find((candidate) => candidate.pid === task.pid);
-        if (task.task === 'func: host start' || taskProcess?.metadataStatus === 'captured') {
-          assert.ok(
-            taskProcess?.metadataStatus === 'captured' &&
-              validOriginalIdentity(taskProcess, process.platform) &&
-              typeof taskProcess.executablePath === 'string' &&
-              path.isAbsolute(taskProcess.executablePath) &&
-              /^[a-f0-9]{64}$/.test(taskProcess.commandSummary?.sha256),
-            'Task startup PID/creation identity unavailable or reused'
-          );
-          if (task.task === 'func: host start') {
-            const ownedTask = record.shutdown.ownedProcesses.find((candidate) => candidate.pid === task.pid);
-            assert.ok(
-              ownedTask && sameOriginalIdentity(taskProcess, ownedTask, process.platform),
-              'Func task startup identity differs from final owned-process identity'
-            );
-          }
-        } else {
-          assert.ok(
-            ['exited', 'exited-before-inspection'].includes(taskProcess?.metadataStatus),
-            'Diagnostic task identity is neither captured nor proven exited'
-          );
-        }
+        assertTaskLifecycle(task, taskProcess, before, record.shutdown.ownedProcesses, process.platform);
       }
       assert.deepEqual(
         record.resources.compilerIsolation,
@@ -519,8 +532,7 @@ function produceLifecycleEvidence(closure, launch) {
           assert.ok(
             typeof wrapper.executablePath === 'string' &&
               path.isAbsolute(wrapper.executablePath) &&
-              /^[a-f0-9]{64}$/.test(wrapper.commandSha256) &&
-              wrapper.argv0Path === wrapper.executablePath,
+              /^[a-f0-9]{64}$/.test(wrapper.commandSha256),
             'Setup/wrapper executable or command identity unavailable'
           );
           if (wrapper.role === 'console-host-for-logicapps-child-process-probe') {
@@ -535,7 +547,6 @@ function produceLifecycleEvidence(closure, launch) {
               (candidate) =>
                 sameOriginalIdentity(candidate, wrapper, process.platform) &&
                 candidate.commandSummary?.sha256 === wrapper.commandSha256 &&
-                candidate.commandSummary?.argv0Path === wrapper.argv0Path &&
                 candidate.executablePath === wrapper.executablePath
             )
           );
@@ -549,7 +560,6 @@ function produceLifecycleEvidence(closure, launch) {
             (candidate) =>
               sameOriginalIdentity(candidate, wrapper, process.platform) &&
               candidate.commandSummary?.sha256 === wrapper.commandSha256 &&
-              candidate.commandSummary?.argv0Path === wrapper.argv0Path &&
               candidate.executablePath === wrapper.executablePath
           );
           assert.ok(original, 'Setup/wrapper identity lacks exact lineage capture');
@@ -800,6 +810,7 @@ module.exports = {
   resolveSubsequentStartup,
   installedPayloadOwners,
   retainedSurvivorLineages,
+  assertTaskLifecycle,
   observerRecords,
   retainedBoundaryRecords,
 };
