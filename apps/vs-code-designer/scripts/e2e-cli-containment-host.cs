@@ -559,7 +559,8 @@ public static class E2eCliContainmentHost
         var noExit = false;
         var noProfile = false;
         var nonInteractive = false;
-        var executionPolicy = "";
+        var executionPolicyCount = 0;
+        var executionPolicyBypass = false;
         var filePath = "";
         var installDirPath = "";
         for (var index = 1; index < arguments.Count; index++)
@@ -571,8 +572,12 @@ public static class E2eCliContainmentHost
             else if (argument.Equals("-Command", StringComparison.OrdinalIgnoreCase)) commandCount++;
             else if (argument.Equals("-EncodedCommand", StringComparison.OrdinalIgnoreCase)) encodedCommandCount++;
             else if (argument.Equals("-EncodedArguments", StringComparison.OrdinalIgnoreCase)) encodedArgumentsCount++;
-            else if (argument.Equals("-ExecutionPolicy", StringComparison.OrdinalIgnoreCase) && index + 1 < arguments.Count)
-                executionPolicy = arguments[++index].ToLowerInvariant();
+            else if (argument.Equals("-ExecutionPolicy", StringComparison.OrdinalIgnoreCase))
+            {
+                executionPolicyCount++;
+                if (index + 1 < arguments.Count)
+                    executionPolicyBypass = arguments[++index].Equals("Bypass", StringComparison.OrdinalIgnoreCase);
+            }
             else if (argument.Equals("-File", StringComparison.OrdinalIgnoreCase) && index + 1 < arguments.Count)
             {
                 fileCount++;
@@ -606,6 +611,11 @@ public static class E2eCliContainmentHost
             : encodedCommandCount > 0 ? "encoded-command"
             : encodedArgumentsCount > 0 ? "encoded-arguments"
             : "none";
+        var executionPolicyState = executionPolicyCount == 0
+            ? "missing"
+            : executionPolicyCount > 1 ? "duplicate"
+            : executionPolicyBypass ? "bypass"
+            : "other";
         var ordered = arguments.Count == 9 &&
             arguments[1].Equals("-NoProfile", StringComparison.OrdinalIgnoreCase) &&
             arguments[2].Equals("-NonInteractive", StringComparison.OrdinalIgnoreCase) &&
@@ -619,7 +629,7 @@ public static class E2eCliContainmentHost
             ",\"noProfile\":" + (noProfile ? "true" : "false") +
             ",\"nonInteractive\":" + (nonInteractive ? "true" : "false") +
             ",\"noExit\":" + (noExit ? "true" : "false") +
-            ",\"executionPolicy\":" + JsonString(executionPolicy) +
+            ",\"executionPolicyState\":" + JsonString(executionPolicyState) +
             ",\"fileCount\":" + fileCount +
             ",\"installDirCount\":" + installDirCount +
             ",\"filePath\":" + JsonString(filePath) +

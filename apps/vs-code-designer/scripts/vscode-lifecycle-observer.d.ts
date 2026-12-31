@@ -40,7 +40,7 @@ export interface NativeObservation {
         noProfile: boolean;
         nonInteractive: boolean;
         noExit: boolean;
-        executionPolicy: string;
+        executionPolicyState: 'bypass' | 'other' | 'missing' | 'duplicate';
         fileCount: number;
         installDirCount: number;
         filePath: string;

@@ -165,7 +165,7 @@ function validDotNetPowerShellShape(inventory) {
     noProfile: true,
     nonInteractive: true,
     noExit: false,
-    executionPolicy: 'bypass',
+    executionPolicyState: 'bypass',
     fileCount: 1,
     installDirCount: 1,
     filePath: inventory.script,
@@ -2520,6 +2520,55 @@ test(
       assert.equal(powershell.commandSummary.powerShellShape.forbiddenMode, true);
       assert.notEqual(classifyWrapperRecords([powershell], environment)[0].role, 'dotnet-sdk-setup');
       await waitForWrapperRelease({ directory: line.directory, originals: [powershell] });
+    } finally {
+      launch.child.stdin.end('close');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  'native PowerShell execution-policy proof never serializes an arbitrary secret value',
+  { skip: process.platform !== 'win32', timeout: 30_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'powershell-policy-privacy-'));
+    const fakePowerShell = path.join(root, 'powershell.exe');
+    fs.copyFileSync(process.execPath, fakePowerShell);
+    const secret = 'TOP-SECRET-CREDENTIAL';
+    const childScript =
+      'console.log(JSON.stringify({pid:process.pid,directory:process.env.LA_E2E_LIFECYCLE_DIR}));process.stdin.once("data",()=>process.exit(0));process.stdin.resume();';
+    const launch = spawnContainedProcess(fakePowerShell, ['-e', childScript, '--', '-ExecutionPolicy', secret], {
+      env: { ...process.env },
+    });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    try {
+      const line = await new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error('PowerShell execution-policy privacy control did not start')), 10_000);
+        launch.child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('\n')) {
+            clearTimeout(timer);
+            resolve(JSON.parse(output.split('\n')[0]));
+          }
+        });
+      });
+      const observation = await observeProcesses(line.directory, [line.pid]);
+      const record = observation.processes[0];
+      assert.equal(record.commandSummary.powerShellShape.executionPolicyState, 'other');
+      assert.equal(record.commandSummary.powerShellShape.forbiddenMode, true);
+      assert.equal(
+        classifyWrapperRecords([record], { ...process.env, SystemRoot: process.env.SystemRoot })[0].role,
+        'unrelated-extension-host-descendant'
+      );
+      const rawReceipt = fs.readFileSync(observation.receipt, 'utf8');
+      assert.ok(!rawReceipt.includes(secret));
+      const sanitized = sanitizeContainedProcessDiagnostics([record], { SystemRoot: process.env.SystemRoot }, 'win32');
+      assert.equal(sanitized.valid, true);
+      assert.ok(!JSON.stringify(sanitized).includes(secret));
+      assert.ok(!JSON.stringify({ observation, sanitized, evidence: record.commandSummary }).includes(secret));
     } finally {
       launch.child.stdin.end('close');
       const { code, signal } = await closed;

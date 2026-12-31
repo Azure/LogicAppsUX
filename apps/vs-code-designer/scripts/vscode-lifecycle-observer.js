@@ -415,7 +415,7 @@ function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
           record.commandSummary.powerShellShape.noProfile === true &&
           record.commandSummary.powerShellShape.nonInteractive === true &&
           record.commandSummary.powerShellShape.noExit === false &&
-          record.commandSummary.powerShellShape.executionPolicy === 'bypass' &&
+          record.commandSummary.powerShellShape.executionPolicyState === 'bypass' &&
           record.commandSummary.powerShellShape.fileCount === 1 &&
           record.commandSummary.powerShellShape.installDirCount === 1 &&
           record.commandSummary.powerShellShape.ordered === true &&

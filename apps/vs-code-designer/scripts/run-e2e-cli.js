@@ -1582,7 +1582,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
             typeof powerShellShape.noExit !== 'boolean' ||
             typeof powerShellShape.ordered !== 'boolean' ||
             typeof powerShellShape.forbiddenMode !== 'boolean' ||
-            typeof powerShellShape.executionPolicy !== 'string' ||
+            !['bypass', 'other', 'missing', 'duplicate'].includes(powerShellShape.executionPolicyState) ||
             !Number.isInteger(powerShellShape.fileCount) ||
             !Number.isInteger(powerShellShape.installDirCount) ||
             !Number.isInteger(powerShellShape.unexpectedArgumentCount) ||
@@ -1611,7 +1611,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
                 noProfile: powerShellShape.noProfile,
                 nonInteractive: powerShellShape.nonInteractive,
                 noExit: powerShellShape.noExit,
-                executionPolicy: powerShellShape.executionPolicy,
+                executionPolicyState: powerShellShape.executionPolicyState,
                 fileCount: powerShellShape.fileCount,
                 installDirCount: powerShellShape.installDirCount,
                 filePath: powerShellShape.filePath,
