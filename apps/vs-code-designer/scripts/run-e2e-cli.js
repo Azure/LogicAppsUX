@@ -534,12 +534,17 @@ async function runDirectFamily(suiteId, visibleDelayMs, options = {}) {
   const resultsDir = path.resolve(options.resultsDir || path.join(__dirname, '..', '.vscode-test', 'results'));
   invalidateDirectFamilyStableReceipts(suite, resultsDir);
   const batchRoot = createBatchRoot({ batchRoot: options.batchRoot || process.env.LA_E2E_CLI_BATCH_ROOT });
+  const runtimeRoot =
+    process.env.LA_E2E_RUNTIME_DEPS_ROOT ||
+    process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
+    stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root;
   const createdContext = createSuiteContext({
     batchRoot,
     suite,
     index: 0,
     total: 1,
-    runtimeRoot: process.env.LA_E2E_RUNTIME_DEPS_ROOT || process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+    runtimeRoot,
+    runtimeEnvironment: process.env,
   });
   const executionUserDataParent = getDirectFamilyUserDataParent(process.env, createdContext.userDataParent);
   const context = applyInheritedOrderedEvidenceContext(

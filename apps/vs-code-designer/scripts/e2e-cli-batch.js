@@ -278,12 +278,8 @@ function createSuiteContext({
 }) {
   const suiteRoot = fs.mkdtempSync(path.join(batchRoot, `${String(index + 1).padStart(2, '0')}-${sanitizeSegment(suite.id)}-`));
   const tempRoot = ensureDirectory(path.join(suiteRoot, 'temp'));
-  const runtimeRoot = ensureDirectory(
-    admittedRuntimeRoot ||
-      process.env.LA_E2E_RUNTIME_DEPS_ROOT ||
-      process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
-      stagedDotnet.resolveRuntimeDependenciesRoot({ ...process.env, ...admittedRuntimeEnvironment }).root
-  );
+  assert.ok(admittedRuntimeRoot && path.isAbsolute(admittedRuntimeRoot), 'Suite context requires an explicit authoritative runtime root');
+  const runtimeRoot = ensureDirectory(admittedRuntimeRoot);
   const runtimeSourceEnvironment = { ...process.env, ...admittedRuntimeEnvironment };
   const runtimeEnvironment = Object.fromEntries(
     [
@@ -713,6 +709,11 @@ async function runBatchSuites({
   const observed = [];
   let stoppedAfter;
   const preparedExtensionsManifest = buildDirectoryIntegrityManifest(seedDir);
+  const resolvedRuntimeRoot =
+    baseEnv.LA_E2E_RUNTIME_DEPS_ROOT ||
+    baseEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
+    stagedDotnet.resolveRuntimeDependenciesRoot(baseEnv).root;
+  const resolvedRuntimeEnvironment = { ...process.env, ...baseEnv };
 
   for (let index = 0; index < suites.length; index++) {
     const suite = suites[index];
@@ -721,8 +722,8 @@ async function runBatchSuites({
       suite,
       index,
       total: suites.length,
-      runtimeRoot: baseEnv.LA_E2E_RUNTIME_DEPS_ROOT || baseEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
-      runtimeEnvironment: baseEnv,
+      runtimeRoot: resolvedRuntimeRoot,
+      runtimeEnvironment: resolvedRuntimeEnvironment,
     });
     const timeoutMs = Number(process.env.LA_E2E_CLI_SUITE_TIMEOUT_MS) || DEFAULT_SUITE_TIMEOUT_MS;
     const executionUserDataParent = getBatchExecutionUserDataParent(baseEnv, context.userDataParent, { platform });

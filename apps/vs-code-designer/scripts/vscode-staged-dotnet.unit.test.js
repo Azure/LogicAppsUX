@@ -72,6 +72,10 @@ test('outside-root classification handles same-drive and cross-drive Windows pat
   assert.equal(staged.isOutsideRoot('C:\\owned', 'C:\\owned\\child', path.win32), false);
   assert.equal(staged.isOutsideRoot('C:\\owned', 'C:\\source', path.win32), true);
   assert.equal(staged.isOutsideRoot('C:\\owned', 'D:\\source', path.win32), true);
+  assert.throws(
+    () => staged.assertSafeRuntimeRoot(path.join(os.homedir(), '.azurelogicapps', 'dependencies')),
+    /Refusing to use the user's Logic Apps dependency cache/
+  );
 });
 
 test('local root uses a stable version-keyed cache, provisions once, and never falls back to the user cache', () => {
@@ -220,15 +224,20 @@ test('provisioning lock serializes processes and recovers a stale owner', async 
     await Promise.all([run(), run()]);
     assert.equal(fs.readFileSync(count, 'utf8'), '1');
     fs.rmSync(completion, { force: true });
-    fs.writeFileSync(`${root}.provision.lock`, JSON.stringify({ pid: 2147483647, createdAt: 0 }));
+    fs.mkdirSync(`${root}.provision.lock`);
+    fs.writeFileSync(path.join(`${root}.provision.lock`, 'owner.json'), JSON.stringify({ pid: 2147483647, createdAt: 0 }));
     let recovered = false;
-    staged.withProvisionLock(root, () => {
-      recovered = true;
-    });
+    staged.withProvisionLock(
+      root,
+      () => {
+        recovered = true;
+      },
+      { staleLockMs: 0 }
+    );
     assert.equal(recovered, true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
-    fs.rmSync(`${root}.provision.lock`, { force: true });
+    fs.rmSync(`${root}.provision.lock`, { recursive: true, force: true });
   }
 });
 
@@ -541,6 +550,10 @@ test('batch containment preserves external job roots and removes session-owned r
   );
   try {
     const batchRoot = createBatchRoot({ batchRoot: parent });
+    assert.throws(
+      () => createSuiteContext({ batchRoot, suite: SUITE_REGISTRY.unitTests, index: 0, total: 1 }),
+      /requires an explicit authoritative runtime root/
+    );
     const context = createSuiteContext({
       batchRoot,
       suite: SUITE_REGISTRY.unitTests,

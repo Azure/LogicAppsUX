@@ -78,7 +78,7 @@ const {
   buildSuiteEnvironment,
   classifySuiteRunResult,
   cleanupSuiteTransientRoots,
-  createSuiteContext,
+  createSuiteContext: createRawSuiteContext,
   getBatchExecutionUserDataParent,
   getSuiteScopedCredentialEnv,
   normalizeSuiteSelection,
@@ -121,6 +121,12 @@ Object.assign(process.env, {
   LA_E2E_DOTNET_PROVISION_OWNER: unitRuntimeOwner,
   LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
 });
+const createSuiteContext = (options) =>
+  createRawSuiteContext({
+    ...options,
+    runtimeRoot: options.runtimeRoot || unitRuntimeRoot,
+    runtimeEnvironment: options.runtimeEnvironment || process.env,
+  });
 
 function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}) {
   const sourceContract = readSourceContract();

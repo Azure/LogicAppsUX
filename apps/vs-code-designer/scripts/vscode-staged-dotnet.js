@@ -122,37 +122,52 @@ function processExists(pid) {
 
 function withProvisionLock(runtimeRoot, work, dependencies = {}) {
   const lockPath = `${runtimeRoot}.provision.lock`;
-  const deadline = Date.now() + (dependencies.lockTimeoutMs || 120_000);
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const now = dependencies.now || Date.now;
+  const deadline = now() + (dependencies.lockTimeoutMs ?? 15 * 60_000);
+  const metadataPath = path.join(lockPath, 'owner.json');
   while (true) {
     try {
-      const descriptor = fs.openSync(lockPath, 'wx');
+      fs.mkdirSync(lockPath);
       try {
-        fs.writeFileSync(descriptor, JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
+        const temporary = path.join(lockPath, `owner-${process.pid}-${crypto.randomUUID()}.tmp`);
+        fs.writeFileSync(temporary, JSON.stringify({ pid: process.pid, createdAt: now() }), { flag: 'wx' });
+        fs.renameSync(temporary, metadataPath);
         return work();
       } finally {
-        fs.closeSync(descriptor);
-        fs.rmSync(lockPath, { force: true });
+        fs.rmSync(lockPath, { recursive: true, force: true });
       }
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;
-      let stale = false;
+      const observedStat = fs.statSync(lockPath);
+      let rawOwner;
+      let owner;
       try {
-        const owner = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-        stale = !Number.isInteger(owner.pid) || !processExists(owner.pid) || Date.now() - Number(owner.createdAt || 0) > 10 * 60 * 1000;
+        rawOwner = fs.readFileSync(metadataPath, 'utf8');
+        owner = JSON.parse(rawOwner);
       } catch {
-        stale = true;
+        if (now() - observedStat.mtimeMs < (dependencies.initializationGraceMs ?? 5_000)) {
+          if (now() >= deadline) throw new Error(`Timed out waiting for local SDK provisioning lock: ${lockPath}`);
+          (dependencies.sleepSync || sleepSync)(100);
+          continue;
+        }
       }
-      if (stale) {
-        fs.rmSync(lockPath, { force: true });
-        continue;
+      const ownerAlive = Number.isInteger(owner?.pid) && processExists(owner.pid);
+      if (!ownerAlive && now() - observedStat.mtimeMs >= (dependencies.staleLockMs ?? 5_000)) {
+        const currentStat = fs.statSync(lockPath);
+        const currentRaw = fs.existsSync(metadataPath) ? fs.readFileSync(metadataPath, 'utf8') : undefined;
+        if (currentStat.mtimeMs === observedStat.mtimeMs && currentRaw === rawOwner) {
+          fs.rmSync(lockPath, { recursive: true, force: true });
+          continue;
+        }
       }
-      if (Date.now() >= deadline) throw new Error(`Timed out waiting for local SDK provisioning lock: ${lockPath}`);
+      if (now() >= deadline) throw new Error(`Timed out waiting for local SDK provisioning lock: ${lockPath}`);
       (dependencies.sleepSync || sleepSync)(100);
     }
   }
 }
 
-function exactInstalledSdks(dotnetRoot, dependencies = {}) {
+function exactInstalledSdks(dotnetRoot, dependencies = {}, throwOnError = false) {
   const binary = dotnetBinary(dotnetRoot);
   if (!fs.existsSync(binary)) return false;
   try {
@@ -166,7 +181,12 @@ function exactInstalledSdks(dotnetRoot, dependencies = {}) {
       .map((line) => /^([^\s]+)\s/.exec(line)?.[1])
       .filter(Boolean);
     return requiredSdkVersions.every((version) => observed.includes(version));
-  } catch {
+  } catch (error) {
+    if (throwOnError) {
+      throw new Error(
+        `Unable to validate the shared SDK cache; leaving it unchanged. ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
     return false;
   }
 }
@@ -180,6 +200,10 @@ function ensureLocalProvisionedRuntime(env = process.env, dependencies = {}) {
   );
   const cachedDotnetRoot = path.join(cacheRoot, 'DotNetSDK');
   const completionPath = path.join(cacheRoot, cacheCompletionFileName);
+  const runtimeRoot = (dependencies.mkdtempSync || fs.mkdtempSync)(
+    path.join((dependencies.tmpdir || os.tmpdir)(), 'logicapps-e2e-runtime-')
+  );
+  const dotnetRoot = path.join(runtimeRoot, 'DotNetSDK');
   const cacheReceipt = withProvisionLock(
     cacheRoot,
     () => {
@@ -195,40 +219,57 @@ function ensureLocalProvisionedRuntime(env = process.env, dependencies = {}) {
       } catch {
         directoriesValid = false;
       }
+      let verifiedInventory;
+      let verifiedInventorySha256;
+      if (directoriesValid) {
+        verifiedInventory = inventoryTree(cachedDotnetRoot, dependencies);
+        verifiedInventorySha256 = crypto.createHash('sha256').update(JSON.stringify(verifiedInventory)).digest('hex');
+      }
       const reusable =
         prior?.schemaVersion === 1 &&
         samePath(prior.cacheRoot, cacheRoot) &&
         JSON.stringify(prior.requiredSdkVersions) === JSON.stringify(requiredSdkVersions) &&
         directoriesValid &&
-        exactInstalledSdks(cachedDotnetRoot, dependencies);
-      if (reusable) return prior;
-      fs.rmSync(cachedDotnetRoot, { recursive: true, force: true });
-      fs.rmSync(completionPath, { force: true });
-      fs.mkdirSync(cachedDotnetRoot, { recursive: true });
-      provisionLocalDotnet(cachedDotnetRoot, dependencies);
-      assertRequiredSdks(cachedDotnetRoot);
-      assert.ok(
-        exactInstalledSdks(cachedDotnetRoot, dependencies),
-        'Pinned local SDK provisioning did not produce the exact required SDK set'
+        exactInstalledSdks(cachedDotnetRoot, dependencies, true) &&
+        prior.inventorySha256 === verifiedInventorySha256;
+      let completed = prior;
+      let inventory = verifiedInventory;
+      if (!reusable) {
+        fs.rmSync(cachedDotnetRoot, { recursive: true, force: true });
+        fs.rmSync(completionPath, { force: true });
+        fs.mkdirSync(cachedDotnetRoot, { recursive: true });
+        provisionLocalDotnet(cachedDotnetRoot, dependencies);
+        assertRequiredSdks(cachedDotnetRoot);
+        assert.ok(
+          exactInstalledSdks(cachedDotnetRoot, dependencies),
+          'Pinned local SDK provisioning did not produce the exact required SDK set'
+        );
+        inventory = inventoryTree(cachedDotnetRoot, dependencies);
+        completed = {
+          schemaVersion: 1,
+          cacheRoot,
+          requiredSdkVersions: [...requiredSdkVersions],
+          ownerToken: crypto.randomUUID(),
+          inventorySha256: crypto.createHash('sha256').update(JSON.stringify(inventory)).digest('hex'),
+        };
+        writeAtomicJson(completionPath, completed);
+      }
+      fs.cpSync(cachedDotnetRoot, dotnetRoot, { recursive: true, dereference: true });
+      const comparable = (records) =>
+        records.map((record) => {
+          const copy = { ...record };
+          delete copy.fileIdentity;
+          return copy;
+        });
+      assert.deepEqual(
+        comparable(inventoryTree(dotnetRoot, dependencies)),
+        comparable(inventory),
+        'Local SDK overlay differs from the locked cache snapshot'
       );
-      const inventory = inventoryTree(cachedDotnetRoot, dependencies);
-      const completed = {
-        schemaVersion: 1,
-        cacheRoot,
-        requiredSdkVersions: [...requiredSdkVersions],
-        ownerToken: crypto.randomUUID(),
-        inventorySha256: crypto.createHash('sha256').update(JSON.stringify(inventory)).digest('hex'),
-      };
-      writeAtomicJson(completionPath, completed);
       return completed;
     },
     dependencies
   );
-  const runtimeRoot = (dependencies.mkdtempSync || fs.mkdtempSync)(
-    path.join((dependencies.tmpdir || os.tmpdir)(), 'logicapps-e2e-runtime-')
-  );
-  const dotnetRoot = path.join(runtimeRoot, 'DotNetSDK');
-  fs.cpSync(cachedDotnetRoot, dotnetRoot, { recursive: true, dereference: true });
   localRunOwnerToken ||= crypto.randomUUID();
   const provisionReceipt = {
     schemaVersion: 1,
@@ -346,6 +387,8 @@ function readProvisioningReceipt(runtimeRoot, env = process.env) {
 
 function assertSafeRuntimeRoot(runtimeRoot, env = process.env) {
   const resolvedRoot = path.resolve(runtimeRoot);
+  const userCacheRoot = path.resolve(os.homedir(), '.azurelogicapps', 'dependencies');
+  assert.ok(!samePath(resolvedRoot, userCacheRoot), `Refusing to use the user's Logic Apps dependency cache: ${resolvedRoot}`);
   const admissionPath = path.join(resolvedRoot, admissionFileName);
   const provisionPath = path.join(resolvedRoot, provisionFileName);
   const proofPath = fs.existsSync(admissionPath) ? admissionPath : provisionPath;
