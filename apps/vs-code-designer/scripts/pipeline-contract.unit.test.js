@@ -195,6 +195,7 @@ testLocalAzureToolsWrapperContractIfAvailable();
 testConsumerAdmissionContract();
 testAdoUnitLifecycleControlContract();
 testLifecycleObserverFixtureModuleLoadContract();
+testPipelineFixtureBuildersUseSharedLifecycleStaging();
 testVSStablePoolContract();
 testFullRollupNodeProvisioningContract();
 testDownloadedVSCodeRuntimeCleanupContract();
@@ -1438,6 +1439,13 @@ function stageLifecycleObserverFixture(root, omitted = new Set()) {
   return scriptsRoot;
 }
 
+function stagePipelineFixtureScripts(scriptsRoot, files) {
+  for (const file of files) {
+    fs.copyFileSync(path.join(__dirname, file), path.join(scriptsRoot, file));
+  }
+  stageLifecycleObserverFiles({ sourceRoot: __dirname, targetRoot: scriptsRoot });
+}
+
 function loadStagedLifecycleObserver(scriptsRoot) {
   const observer = path.join(scriptsRoot, 'vscode-lifecycle-observer.js');
   return spawnSync(process.execPath, ['-e', `require(${JSON.stringify(observer)});`], {
@@ -1478,6 +1486,33 @@ function testLifecycleObserverFixtureModuleLoadContract() {
   } finally {
     fs.rmSync(positiveRoot, { recursive: true, force: true });
     for (const root of negativeRoots) fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function testPipelineFixtureBuildersUseSharedLifecycleStaging() {
+  const source = read('apps/vs-code-designer/scripts/pipeline-contract.unit.test.js');
+  const sections = [
+    source.slice(
+      source.lastIndexOf('function testDiagnosticsStagingScriptHandlesDirectSuiteLayout'),
+      source.lastIndexOf('function testPrivateTraceabilityConfigurationContract')
+    ),
+    source.slice(
+      source.lastIndexOf('function testAllPlatformLaneEvidenceStagingFixtures'),
+      source.lastIndexOf('function testRegenerationDiagnosticStagingFixtures')
+    ),
+    source.slice(
+      source.lastIndexOf('function testDiagnosticsStagingScriptPreservesEvidenceBeforeFailing'),
+      source.lastIndexOf('function writeScreenshotSidecarFixture')
+    ),
+  ];
+  const assertSharedStaging = (section) => {
+    assert.equal((section.match(/stagePipelineFixtureScripts\(scriptsRoot,/g) ?? []).length, 1);
+    assert.ok(!section.includes('LIFECYCLE_OBSERVER_FIXTURE_FILES'));
+    assert.doesNotMatch(section, /copyFileSync\([^)]*vscode-lifecycle-observer\.js/);
+  };
+  for (const section of sections) {
+    assertSharedStaging(section);
+    assert.throws(() => assertSharedStaging(section.replace('stagePipelineFixtureScripts', 'stageIncompleteFixtureScripts')));
   }
 }
 
@@ -3005,14 +3040,11 @@ function testDiagnosticsStagingScriptHandlesDirectSuiteLayout(options = {}) {
       'family-lifecycle-terminal.js',
       'vscode-lifecycle-acceptance.js',
       'vscode-lifecycle-producer.js',
-      ...LIFECYCLE_OBSERVER_FIXTURE_FILES,
       ...(options.privatePlatform || options.msn
         ? ['enrich-e2e-traceability.js', 'ogf-e2e-registry.js', 'e2e-cli-terminal.js', 'workspace-prompt-cancel.js']
         : []),
     ];
-    for (const file of scripts) {
-      fs.copyFileSync(path.join(__dirname, file), path.join(scriptsRoot, file));
-    }
+    stagePipelineFixtureScripts(scriptsRoot, scripts);
     if (options.privatePlatform || options.msn) {
       const scenario = OGF_E2E_SCENARIOS[0];
       fs.writeFileSync(
@@ -3514,7 +3546,7 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
       for (const directory of [scriptsRoot, resultRoot, screenshotsRoot, vscodeLogsRoot, workspaceRoot, agentTempDirectory]) {
         fs.mkdirSync(directory, { recursive: true });
       }
-      for (const file of [
+      stagePipelineFixtureScripts(scriptsRoot, [
         'vscode-e2e-evidence-report.js',
         'vscode-lifecycle-acceptance.js',
         'vscode-lifecycle-producer.js',
@@ -3523,10 +3555,7 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
         'stage-vscode-e2e-evidence.js',
         'e2e-cli-batch.js',
         'e2e-cli-path-cleanup.js',
-        ...LIFECYCLE_OBSERVER_FIXTURE_FILES,
-      ]) {
-        fs.copyFileSync(path.join(__dirname, file), path.join(scriptsRoot, file));
-      }
+      ]);
       fs.writeFileSync(
         path.join(resultRoot, `${lane.suiteId}.json`),
         `${JSON.stringify({ label: lane.suiteId, outcome: 'failure', total: 1, passing: 0, failing: 1, pending: 0 })}\n`
@@ -3828,7 +3857,7 @@ function testDiagnosticsStagingScriptPreservesEvidenceBeforeFailing() {
     const scriptsRoot = path.join(sourcesDirectory, 'apps', 'vs-code-designer', 'scripts');
     const resultRoot = path.join(sourcesDirectory, 'apps', 'vs-code-designer', '.vscode-test', 'results');
     fs.mkdirSync(scriptsRoot, { recursive: true });
-    for (const file of [
+    stagePipelineFixtureScripts(scriptsRoot, [
       'vscode-e2e-evidence-report.js',
       'vscode-lifecycle-acceptance.js',
       'vscode-lifecycle-producer.js',
@@ -3837,10 +3866,7 @@ function testDiagnosticsStagingScriptPreservesEvidenceBeforeFailing() {
       'stage-vscode-e2e-evidence.js',
       'e2e-cli-batch.js',
       'e2e-cli-path-cleanup.js',
-      ...LIFECYCLE_OBSERVER_FIXTURE_FILES,
-    ]) {
-      fs.copyFileSync(path.join(__dirname, file), path.join(scriptsRoot, file));
-    }
+    ]);
     fs.mkdirSync(resultRoot, { recursive: true });
     fs.writeFileSync(path.join(resultRoot, `${suiteId}.junit.xml`), '<testsuite tests="12" failures="0" />\n');
     fs.writeFileSync(path.join(resultRoot, `${suiteId}.summary.md`), '# summary\n');
