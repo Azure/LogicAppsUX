@@ -785,6 +785,9 @@ for (const [failedBody, recordedBody] of [
     const f = fixture(t);
     const changes = {
       ...f.env,
+      LA_E2E_RUNTIME_DEPS_ROOT: f.dependencyRoot,
+      LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: f.dependencyRoot,
+      LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
       LA_E2E_CLI_SUITE_WRAPPER_CHILD: undefined,
       LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: path.join(f.root, 'inherited-old-journal.jsonl'),
       LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT: path.join(f.root, 'lifecycle'),
