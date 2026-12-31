@@ -686,6 +686,7 @@ public static class E2eCliContainmentHost
         public uint Pid;
         public uint ParentPid;
         public long CreationTime;
+        public string Description;
     }
 
     private static readonly List<HistoricalProcess> ProcessHistory = new List<HistoricalProcess>();
@@ -712,11 +713,14 @@ public static class E2eCliContainmentHost
                     ProcessHistoryOverflow = true;
                     continue;
                 }
+                var description = DescribeProcess(job, processId);
+                if (!description.Contains("\"metadataStatus\":\"captured\"")) continue;
                 ProcessHistory.Add(new HistoricalProcess
                 {
                     Pid = processId,
                     ParentPid = ParentProcessId(process),
                     CreationTime = creation,
+                    Description = description,
                 });
             }
             finally
@@ -740,6 +744,7 @@ public static class E2eCliContainmentHost
     private sealed class TreeSnapshot
     {
         public readonly List<uint> ProcessIds = new List<uint>();
+        public readonly List<string> HistoricalDescriptions = new List<string>();
         public readonly List<string> Orphans = new List<string>();
         public bool Complete = true;
         public bool OrphansTruncated = false;
@@ -775,8 +780,10 @@ public static class E2eCliContainmentHost
         long childCreation,
         List<uint> roots,
         Dictionary<uint, long> activeStarts,
-        out string reason)
+        out string reason,
+        out List<HistoricalProcess> historicalChain)
     {
+        historicalChain = new List<HistoricalProcess>();
         var visited = new HashSet<uint>();
         for (var depth = 0; current > 0 && depth < 64 && visited.Add(current); depth++)
         {
@@ -797,11 +804,24 @@ public static class E2eCliContainmentHost
                         return HistoricalChainResult.Unknown;
                     }
                     childCreation = historical.CreationTime;
+                    historicalChain.Add(historical);
                     current = historical.ParentPid;
                     continue;
                 }
                 reason = "historical-chain-reaches-requested-root";
                 return HistoricalChainResult.ReachesRequestedRoot;
+            }
+            long activeCreation;
+            var hasCurrentActiveIdentity = activeStarts.TryGetValue(current, out activeCreation);
+            var retained = !hasCurrentActiveIdentity || activeCreation > childCreation
+                ? HistoricalParentBefore(current, childCreation)
+                : null;
+            if (retained != null)
+            {
+                childCreation = retained.CreationTime;
+                historicalChain.Add(retained);
+                current = retained.ParentPid;
+                continue;
             }
             var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, current);
             if (process == IntPtr.Zero)
@@ -813,6 +833,7 @@ public static class E2eCliContainmentHost
                     return HistoricalChainResult.Unknown;
                 }
                 childCreation = historical.CreationTime;
+                historicalChain.Add(historical);
                 current = historical.ParentPid;
                 continue;
             }
@@ -838,6 +859,7 @@ public static class E2eCliContainmentHost
                         return HistoricalChainResult.Unknown;
                     }
                     childCreation = historical.CreationTime;
+                    historicalChain.Add(historical);
                     current = historical.ParentPid;
                     continue;
                 }
@@ -939,16 +961,26 @@ public static class E2eCliContainmentHost
                     starts[parent] > starts[current])
                 {
                     string reason;
-                    var result = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason);
+                    List<HistoricalProcess> historicalChain;
+                    var result = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason, out historicalChain);
+                    if (result == HistoricalChainResult.ReachesRequestedRoot)
+                    {
+                        matched = true;
+                        foreach (var historical in historicalChain)
+                        {
+                            if (!snapshot.HistoricalDescriptions.Contains(historical.Description))
+                                snapshot.HistoricalDescriptions.Add(historical.Description);
+                        }
+                    }
                     AddTreeGap(
                         snapshot,
                         processId,
                         parent,
                         result == HistoricalChainResult.ProvenUnrelated
                             ? "unrelated"
-                            : result == HistoricalChainResult.ReachesRequestedRoot ? "orphan-in-requested-subtree" : "unknown",
+                            : result == HistoricalChainResult.ReachesRequestedRoot ? "historical-requested-subtree" : "unknown",
                         reason,
-                        result != HistoricalChainResult.ProvenUnrelated);
+                        result == HistoricalChainResult.Unknown);
                     break;
                 }
                 if (!activeSet.Contains(parent) && !roots.Contains(parent))
@@ -959,16 +991,26 @@ public static class E2eCliContainmentHost
                         break;
                     }
                     string reason;
-                    var result = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason);
+                    List<HistoricalProcess> historicalChain;
+                    var result = HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason, out historicalChain);
+                    if (result == HistoricalChainResult.ReachesRequestedRoot)
+                    {
+                        matched = true;
+                        foreach (var historical in historicalChain)
+                        {
+                            if (!snapshot.HistoricalDescriptions.Contains(historical.Description))
+                                snapshot.HistoricalDescriptions.Add(historical.Description);
+                        }
+                    }
                     AddTreeGap(
                         snapshot,
                         processId,
                         parent,
                         result == HistoricalChainResult.ProvenUnrelated
                             ? "unrelated"
-                            : result == HistoricalChainResult.ReachesRequestedRoot ? "orphan-in-requested-subtree" : "unknown",
+                            : result == HistoricalChainResult.ReachesRequestedRoot ? "historical-requested-subtree" : "unknown",
                         reason,
-                        result != HistoricalChainResult.ProvenUnrelated);
+                        result == HistoricalChainResult.Unknown);
                     break;
                 }
                 current = parent;
@@ -1042,6 +1084,7 @@ public static class E2eCliContainmentHost
                 }
             }
             var descriptions = DescribeProcesses(job, ids);
+            descriptions.AddRange(treeSnapshot.HistoricalDescriptions);
             if (treeRoots.Count > 0 && descriptions.Exists(description => !description.Contains("\"metadataStatus\":\"captured\"")))
             {
                 treeSnapshot.Complete = false;

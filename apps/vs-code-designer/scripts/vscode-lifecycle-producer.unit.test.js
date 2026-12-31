@@ -799,7 +799,7 @@ test('contained run-e2e-cli launch overrides hostile compiler-server environment
 });
 
 test(
-  'real Windows tree fails closed when an intermediate in the requested-root chain exits',
+  'real Windows tree retains exact historical identity when an intermediate in the requested-root chain exits',
   { skip: process.platform !== 'win32', timeout: 30_000 },
   async () => {
     const intermediateScript = [
@@ -813,7 +813,7 @@ test(
       "const {spawn}=require('node:child_process');",
       `const middle=spawn(process.execPath,['-e',${JSON.stringify(intermediateScript)}],{stdio:['ignore','pipe','ignore']});`,
       'let childPid=0;',
-      'middle.stdout.once("data",data=>{childPid=Number(String(data).trim());middle.once("exit",()=>console.log(JSON.stringify({pid:process.pid,childPid,directory:process.env.LA_E2E_LIFECYCLE_DIR})));});',
+      'middle.stdout.once("data",data=>{childPid=Number(String(data).trim());middle.once("exit",()=>console.log(JSON.stringify({pid:process.pid,intermediatePid:middle.pid,childPid,directory:process.env.LA_E2E_LIFECYCLE_DIR})));});',
       'process.stdin.once("data",()=>{try{process.kill(childPid);}catch{}setTimeout(()=>process.exit(0),100);});',
       'process.stdin.resume();',
     ].join('');
@@ -833,7 +833,10 @@ test(
       });
       const childObservation = await observeProcesses(line.directory, [line.childPid]);
       assert.equal(childObservation.processes[0].metadataStatus, 'captured');
-      await assert.rejects(observeProcessTree(line.directory, line.pid), /ancestry is incomplete/);
+      const tree = await observeProcessTree(line.directory, line.pid);
+      assert.equal(tree.treeOwnershipComplete, true);
+      assert.ok(tree.processes.some((record) => record.pid === line.childPid && record.metadataStatus === 'captured'));
+      assert.ok(tree.processes.some((record) => record.pid === line.intermediatePid && record.metadataStatus === 'captured'));
     } finally {
       launch.child.stdin.end('close');
       const { code, signal } = await closed;

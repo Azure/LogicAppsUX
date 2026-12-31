@@ -7,6 +7,7 @@ const path = require('node:path');
 const { verify, CONTENT_MANIFEST_NAME } = require('./prepare-e2e-extension-dependencies');
 const { validOriginalIdentity, sameOriginalIdentity, originalProcessReleased } = require('./vscode-lifecycle-identity');
 const { currentRuntimeProof, currentLogScope, loggedResources } = require('./vscode-lifecycle-observer');
+const { resolveValidatedDotNetSetupScript } = require('./vscode-lifecycle-installed-script');
 
 const launches = [];
 const normalizedPath = (file, platform = process.platform) =>
@@ -53,6 +54,58 @@ function assertTaskLifecycle(task, taskProcess, before, ownedProcesses, platform
     ownedTask && sameOriginalIdentity(taskProcess, ownedTask, platform),
     'Live Func task startup identity differs from final owned-process identity'
   );
+}
+
+function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, env, platform = process.platform) {
+  const setups = wrappers.filter((wrapper) => wrapper.role === 'dotnet-sdk-setup');
+  const consoles = wrappers.filter((wrapper) => wrapper.role === 'console-host-for-dotnet-sdk-setup');
+  if (setups.length === 0 && consoles.length === 0) return;
+  const validated = resolveValidatedDotNetSetupScript(env, platform);
+  const byPid = new Map(lineage.processes.map((candidate) => [candidate.pid, candidate]));
+  for (const setup of setups) {
+    assert.equal(setup.installedScriptExtensionId, validated.extensionId);
+    assert.equal(normalizedPath(setup.installedScriptPath, platform), normalizedPath(validated.installedPath, platform));
+    assert.equal(setup.installedScriptSHA256, validated.sha256);
+    assert.equal(setup.installedScriptRelativePath, validated.relativePath);
+    assert.equal(setup.commandArgumentCount, 9, 'DotNetSDK setup command shape differs');
+    assert.deepEqual(
+      setup.commandScriptBasenames.filter((basename) => /\.ps1$/i.test(basename)),
+      [validated.scriptBasename]
+    );
+    assert.ok(
+      setup.commandScriptBasenames.every(
+        (basename) => basename === validated.scriptBasename || basename.toLowerCase() === 'powershell.exe'
+      ),
+      'DotNetSDK setup command contains an unrelated executable/script basename'
+    );
+    assert.deepEqual(
+      setup.commandPayloadPaths.map((file) => normalizedPath(file, platform)),
+      [normalizedPath(path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'), platform)]
+    );
+  }
+  for (const consoleHost of consoles) {
+    assert.equal(
+      setups.filter((setup) => setup.parentPid === consoleHost.parentPid).length,
+      1,
+      'DotNetSDK console host lacks one exact setup-script pairing'
+    );
+  }
+  for (const wrapper of [...setups, ...consoles]) {
+    let parent = byPid.get(wrapper.parentPid);
+    const visited = new Set();
+    while (parent && parent.pid !== extensionHostPid) {
+      assert.ok(!visited.has(parent.pid), 'DotNetSDK setup parent lineage cycle');
+      visited.add(parent.pid);
+      assert.ok(
+        validOriginalIdentity(parent, platform) &&
+          path.isAbsolute(parent.executablePath) &&
+          /^[a-f0-9]{64}$/.test(parent.commandSummary?.sha256),
+        'DotNetSDK setup intermediate parent identity unavailable'
+      );
+      parent = byPid.get(parent.parentPid);
+    }
+    assert.equal(parent?.pid, extensionHostPid, 'DotNetSDK setup lineage does not reach the exact extension host');
+  }
 }
 
 function resolveTestUserDataDir(projectDirectory, env = process.env, { temporaryDirectory = os.tmpdir(), pid = process.pid } = {}) {
@@ -519,11 +572,14 @@ function produceLifecycleEvidence(closure, launch) {
           0,
           'Compiler isolation failed: VBCSCompiler/conhost reached lifecycle finalization'
         );
+        assertDotNetSetupWrapperOwnership(wrappers, lineage, record.extensionHostPid, launch.env, process.platform);
         for (const wrapper of wrappers) {
           assert.ok(
             [
               'logicapps-child-process-probe',
               'console-host-for-logicapps-child-process-probe',
+              'dotnet-sdk-setup',
+              'console-host-for-dotnet-sdk-setup',
               'dotnet-shared-compiler',
               'console-host-for-dotnet-shared-compiler',
             ].includes(wrapper.role),
@@ -811,6 +867,7 @@ module.exports = {
   installedPayloadOwners,
   retainedSurvivorLineages,
   assertTaskLifecycle,
+  assertDotNetSetupWrapperOwnership,
   observerRecords,
   retainedBoundaryRecords,
 };
