@@ -59,6 +59,10 @@ const originalEnv = {
   keep: process.env.LA_E2E_CLI_PRESERVE_WORKSPACES,
   preparedExtensions: process.env.LA_E2E_CLI_PREPARED_EXTENSIONS_DIR,
   extensions: process.env.LA_E2E_CLI_EXTENSIONS_DIR,
+  runtimeRoot: process.env.LA_E2E_RUNTIME_DEPS_ROOT,
+  cliRuntimeRoot: process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+  provisionOwner: process.env.LA_E2E_DOTNET_PROVISION_OWNER,
+  runtimeLifetime: process.env.LA_E2E_RUNTIME_ROOT_LIFETIME,
 };
 
 // A bounded Node-only command fixture, not another E2E entry point. It executes
@@ -71,7 +75,12 @@ const mode = process.env.UNIT_STATELESS_DIRECT_MODE;
 const tracePath = process.env.UNIT_STATELESS_DIRECT_TRACE;
 const phases = [];
 let invocations = 0;
-const trace = { unitOnly: true, roots: [], pendingReceiptObservations: 0 };
+const trace = {
+  unitOnly: true,
+  roots: [],
+  runtimeRoot: process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+  pendingReceiptObservations: 0,
+};
 const record = (phase) => api.writeSuitePhaseResult(process.env, phase);
 const expected = ${JSON.stringify(expected)};
 if (mode === 'stale') {
@@ -131,7 +140,6 @@ const operations = {
         fs.writeFileSync(env.LA_E2E_CLI_WORKSPACE_LIFECYCLE_MANIFEST, JSON.stringify([entry]));
       }
     }
-    if (!trace.roots.includes(env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT)) trace.roots.push(env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT);
     const pending = JSON.parse(fs.readFileSync(env.LA_E2E_CLI_SUITE_TERMINAL_RESULT_PATH, 'utf8'));
     assert.equal(pending.complete, false, 'Leaf phase writer must not finalize the direct family');
     trace.pendingReceiptObservations++;
@@ -209,6 +217,7 @@ interface Ledger {
 }
 interface Trace {
   roots: string[];
+  runtimeRoot: string;
   invocations: number;
   pendingReceiptObservations: number;
   actorFinishedAt?: string;
@@ -272,6 +281,27 @@ function createPreparedExtensionsSeed(seedDir: string): void {
 
 async function main(): Promise<void> {
   Object.assign(process.env, unitAzureEnv); // Synthetic unit credential avoids all Azure token-provider/network calls.
+  const runtimeRoot = path.join(root, 'job-owned-runtime');
+  const ownerToken = 'stateless-direct-unit-owner';
+  const funcBinary = path.join(runtimeRoot, 'FuncCoreTools', process.platform === 'win32' ? 'func.exe' : 'func');
+  fs.mkdirSync(path.join(runtimeRoot, 'DotNetSDK'), { recursive: true });
+  fs.mkdirSync(path.dirname(funcBinary), { recursive: true });
+  fs.writeFileSync(funcBinary, 'unit-func');
+  fs.writeFileSync(
+    path.join(runtimeRoot, '.e2e-dotnet-provision.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      runtimeRoot,
+      requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'],
+      ownerToken,
+    })
+  );
+  Object.assign(process.env, {
+    LA_E2E_RUNTIME_DEPS_ROOT: runtimeRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeRoot,
+    LA_E2E_DOTNET_PROVISION_OWNER: ownerToken,
+    LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
+  });
   const scriptPath = path.join(root, 'node-only-phase-fixture.js');
   fs.writeFileSync(scriptPath, fixture);
   const seedDir = path.join(root, 'extensions-seed');
@@ -318,6 +348,7 @@ async function main(): Promise<void> {
     const terminal = JSON.parse(fs.readFileSync(terminalPath, 'utf8')) as Receipt;
     const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')) as Ledger;
     const trace = JSON.parse(fs.readFileSync(process.env.UNIT_STATELESS_DIRECT_TRACE, 'utf8')) as Trace;
+    assert.ok(fs.existsSync(trace.runtimeRoot), 'Job-owned runtime root must survive stateless family cleanup');
     const diagnosticSucceeded = mode === 'success' || mode === 'missing-artifacts';
     assert.strictEqual(
       code,
@@ -483,6 +514,10 @@ main()
       LA_E2E_CLI_PRESERVE_WORKSPACES: originalEnv.keep,
       LA_E2E_CLI_PREPARED_EXTENSIONS_DIR: originalEnv.preparedExtensions,
       LA_E2E_CLI_EXTENSIONS_DIR: originalEnv.extensions,
+      LA_E2E_RUNTIME_DEPS_ROOT: originalEnv.runtimeRoot,
+      LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: originalEnv.cliRuntimeRoot,
+      LA_E2E_DOTNET_PROVISION_OWNER: originalEnv.provisionOwner,
+      LA_E2E_RUNTIME_ROOT_LIFETIME: originalEnv.runtimeLifetime,
       ...priorAzureEnv,
     })) {
       if (value === undefined) {
