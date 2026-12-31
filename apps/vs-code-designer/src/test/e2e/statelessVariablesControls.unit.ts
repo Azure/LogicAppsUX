@@ -1124,6 +1124,7 @@ async function testRegisteredRunner(): Promise<void> {
       assert.strictEqual(strict, true);
       cleanupRoots.push(root);
     },
+    managedRuntimeDependenciesAreCold: () => true,
   });
   assert.ok(exported.runStatelessVariablesLifecycle);
   await exported.runStatelessVariablesLifecycle();
