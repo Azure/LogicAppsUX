@@ -3,6 +3,16 @@ import type { RootState } from '../../libs/designer-v2/src/lib/core/store';
 import { getSerializedWorkflowFromStateV2 } from './utils/designerFunctions';
 import { openSharedWorkflow, waitForViewport } from './utils/sharedNodeUi';
 
+interface MarqueePointerEvidence {
+  type: string;
+  button: number;
+  buttons: number;
+  shiftKey: boolean;
+  targetIsPane: boolean;
+}
+
+type MarqueeWindow = Window & { __marqueePointerEvidence?: MarqueePointerEvidence[] };
+
 for (const flag of ['true', 'false'] as const) {
   test.describe(`Local graph commands, flag ${flag}`, { tag: ['@mock', '@shared-node-ui'] }, () => {
     test('collapses and expands all real nested graphs without changing definitions', async ({ page }) => {
@@ -23,21 +33,96 @@ for (const flag of ['true', 'false'] as const) {
       await openSharedWorkflow(page, 'General Run After', flag);
       const before = await getSerializedWorkflowFromStateV2(page);
       const cards = await Promise.all(
-        ['Compose', 'Execute_a_navigation_plan'].map((id) => page.locator(`[id="msla-node-${id}"]`).boundingBox())
+        ['Compose', 'Execute_a_navigation_plan'].map((id) => page.locator(`.react-flow__node[data-id="${id}"]`).boundingBox())
       );
       if (!cards[0] || !cards[1]) {
         throw new Error('Both actual parallel operation surfaces must be mounted for full-enclosure selection.');
       }
-      const left = Math.min(cards[0].x, cards[1].x) - 8;
-      const top = Math.min(cards[0].y, cards[1].y) - 8;
+      const cardLeft = Math.min(cards[0].x, cards[1].x);
+      const cardTop = Math.min(cards[0].y, cards[1].y);
       const right = Math.max(cards[0].x + cards[0].width, cards[1].x + cards[1].width) + 8;
       const bottom = Math.max(cards[0].y + cards[0].height, cards[1].y + cards[1].height) + 8;
+      const origin = await page.evaluate(
+        ({ cardLeft, cardTop }) => {
+          const pane = document.querySelector('.react-flow__pane');
+          if (!pane) {
+            throw new Error('The React Flow pane must be mounted before marquee selection.');
+          }
+          const paneBounds = pane.getBoundingClientRect();
+          for (let y = cardTop - 8; y > paneBounds.top; y -= 4) {
+            for (let x = cardLeft - 8; x > paneBounds.left; x -= 4) {
+              if (document.elementFromPoint(x, y) === pane) {
+                return { x, y };
+              }
+            }
+          }
+          throw new Error('No React Flow pane point was available above and left of the selected cards.');
+        },
+        { cardLeft, cardTop }
+      );
+      await page.evaluate(() => {
+        const pane = document.querySelector('.react-flow__pane');
+        if (!pane) {
+          throw new Error('The React Flow pane must be mounted before recording pointer evidence.');
+        }
+        const evidence: MarqueePointerEvidence[] = [];
+        for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+          pane.addEventListener(
+            type,
+            (event) => {
+              const pointerEvent = event as PointerEvent;
+              evidence.push({
+                type,
+                button: pointerEvent.button,
+                buttons: pointerEvent.buttons,
+                shiftKey: pointerEvent.shiftKey,
+                targetIsPane: pointerEvent.target === pane,
+              });
+            },
+            { capture: true }
+          );
+        }
+        (window as MarqueeWindow).__marqueePointerEvidence = evidence;
+      });
       await page.keyboard.down('Shift');
-      await page.mouse.move(left, top);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          })
+      );
+      await page.mouse.move(origin.x, origin.y);
       await page.mouse.down();
+      await page.mouse.move(origin.x + 5, origin.y + 5, { steps: 2 });
+      const selection = page.locator('.react-flow__selection');
+      await expect(selection).toBeVisible();
       await page.mouse.move(right, bottom, { steps: 12 });
+      const selectionBounds = await selection.boundingBox();
+      expect(selectionBounds).not.toBeNull();
+      if (!selectionBounds) {
+        throw new Error('The React Flow selection rectangle must be measurable before release.');
+      }
+      expect(selectionBounds.x).toBeLessThanOrEqual(cardLeft);
+      expect(selectionBounds.y).toBeLessThanOrEqual(cardTop);
+      expect(selectionBounds.x + selectionBounds.width).toBeGreaterThanOrEqual(right - 8);
+      expect(selectionBounds.y + selectionBounds.height).toBeGreaterThanOrEqual(bottom - 8);
       await page.mouse.up();
-      await page.keyboard.up('Shift');
+      const pointerEvidence = await page.evaluate(() => (window as MarqueeWindow).__marqueePointerEvidence ?? []);
+      expect(pointerEvidence.find((event) => event.type === 'pointerdown')).toMatchObject({
+        type: 'pointerdown',
+        button: 0,
+        buttons: 1,
+        shiftKey: true,
+        targetIsPane: true,
+      });
+      expect(pointerEvidence.some((event) => event.type === 'pointermove' && event.buttons === 1 && event.shiftKey)).toBe(true);
+      expect(pointerEvidence.find((event) => event.type === 'pointerup')).toMatchObject({
+        type: 'pointerup',
+        button: 0,
+        buttons: 0,
+        shiftKey: true,
+        targetIsPane: true,
+      });
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -47,6 +132,7 @@ for (const flag of ['true', 'false'] as const) {
           )
         )
         .toEqual(['Compose', 'Execute_a_navigation_plan']);
+      await page.keyboard.up('Shift');
       expect((await getSerializedWorkflowFromStateV2(page)).definition.actions).toEqual(before.definition.actions);
     });
 

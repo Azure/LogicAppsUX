@@ -4,7 +4,7 @@
 /**
  * Workspace Conversion Test: Create workspace from legacy project
  *
- * ADO Coverage: Test Case #31054994, Steps 11-13
+ * Coverage: Steps 11-13
  *
  * Verifies:
  *   1. Opening a folder with logic app files but NO .code-workspace triggers

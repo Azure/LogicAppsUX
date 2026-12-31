@@ -2657,8 +2657,11 @@ describe('Create Workspace Tests', function () {
       if (process.env.LA_E2E_CODEFUL_CREATE_ONLY !== '1') {
         this.skip();
       }
+      if (!['modern', 'legacy'].includes(process.env.LA_E2E_CODEFUL_CREATE_VARIANT ?? '')) {
+        throw new Error('LA_E2E_CODEFUL_CREATE_VARIANT must select modern or legacy codeful creation');
+      }
       try {
-        if (fs.existsSync(WORKSPACE_MANIFEST_PATH)) {
+        if (process.env.LA_E2E_CODEFUL_CREATE_VARIANT === 'modern' && fs.existsSync(WORKSPACE_MANIFEST_PATH)) {
           fs.unlinkSync(WORKSPACE_MANIFEST_PATH);
           console.log(`[codefulCreation:before] Cleared stale manifest at ${WORKSPACE_MANIFEST_PATH}`);
         }
@@ -2745,11 +2748,17 @@ describe('Create Workspace Tests', function () {
 
     it('should create modern codeful workspace through Create Workspace webview', async function () {
       this.timeout(240_000);
+      if (process.env.LA_E2E_CODEFUL_CREATE_VARIANT !== 'modern') {
+        this.skip();
+      }
       await createCodefulWorkspace('CodefulDebug + Modern', 'cfmodern');
     });
 
     it('should create legacy-control codeful workspace through Create Workspace webview', async function () {
       this.timeout(240_000);
+      if (process.env.LA_E2E_CODEFUL_CREATE_VARIANT !== 'legacy') {
+        this.skip();
+      }
       await createCodefulWorkspace('CodefulDebug + Legacy', 'cflegacy');
     });
   });

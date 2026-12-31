@@ -6,6 +6,7 @@ import { ext, type FuncInstance } from '../../../extensionVariables';
 import { releaseReservedPort, reserveFreePort } from '../portReservation';
 import * as os from 'os';
 import type * as cp from 'child_process';
+import { publishDesignTimeProcessSpawn, publishDesignTimeStartupFinish, publishDesignTimeStartupStart } from './designTimeProcessEvents';
 import { spawnDesignTimeProcess, stopDesignTimeProcess } from './designTimeProcessLifecycle';
 
 export class DesignTimeStartCancelledError extends Error {
@@ -19,6 +20,7 @@ export type DesignTimeStartOperation = (signal: AbortSignal) => Promise<void>;
 interface StartAttempt {
   abortController: AbortController;
   child?: cp.ChildProcess;
+  eventToken: object;
   generation: number;
   instance: FuncInstance;
   operation: DesignTimeStartOperation;
@@ -109,7 +111,7 @@ export class DesignTimeProcessController {
     const generation = ++this.generation;
     const instance = this.instance;
     const abortController = new AbortController();
-    const attempt = { abortController, generation, instance, operation, revision } as StartAttempt;
+    const attempt = { abortController, eventToken: Object.freeze({}), generation, instance, operation, revision } as StartAttempt;
     this.attempt = attempt;
     const promise = this.runStartAttempt(attempt, operation);
     attempt.promise = promise;
@@ -170,6 +172,7 @@ export class DesignTimeProcessController {
     this.childRevisions.set(child, attempt.revision);
     this.startOperation = attempt.operation;
     attempt.instance.process = child;
+    publishDesignTimeProcessSpawn(child, this.projectPath, workingDirectory || os.tmpdir());
     return child;
   }
 
@@ -269,6 +272,15 @@ export class DesignTimeProcessController {
   }
 
   private async runStartAttempt(attempt: StartAttempt, operation: DesignTimeStartOperation): Promise<void> {
+    publishDesignTimeStartupStart(attempt.eventToken, {
+      projectPath: this.projectPath,
+      processPresent: !!attempt.instance.process,
+      childFuncPid: attempt.instance.childFuncPid,
+      settled: false,
+      startupPromisePresent: !!attempt.instance.startupPromise,
+    });
+    let startupFailure: { error: unknown } | undefined;
+    let restartSuperseded = false;
     try {
       await operation(attempt.abortController.signal);
       this.throwIfStopped(attempt.abortController.signal);
@@ -278,8 +290,10 @@ export class DesignTimeProcessController {
       this.readyGeneration = Math.max(this.readyGeneration, attempt.generation);
       attempt.instance.startupError = undefined;
     } catch (error) {
+      startupFailure = { error };
       if (error instanceof DesignTimeStartCancelledError && attempt.restartContinuation) {
         await attempt.restartContinuation.promise;
+        restartSuperseded = true;
         return;
       }
       if (!(error instanceof DesignTimeStartCancelledError)) {
@@ -299,6 +313,30 @@ export class DesignTimeProcessController {
         attempt.instance.isStarting = false;
         attempt.instance.startupPromise = undefined;
         this.attempt = undefined;
+      }
+      if (restartSuperseded) {
+        publishDesignTimeStartupFinish(attempt.eventToken, 'superseded', {
+          projectPath: this.projectPath,
+          processPresent: !!attempt.instance.process,
+          pid: attempt.instance.process?.pid,
+          childFuncPid: attempt.instance.childFuncPid,
+          settled: true,
+          startupPromisePresent: false,
+        });
+      } else {
+        publishDesignTimeStartupFinish(
+          attempt.eventToken,
+          startupFailure ? 'failure' : 'success',
+          {
+            projectPath: this.projectPath,
+            processPresent: !!attempt.instance.process,
+            pid: attempt.instance.process?.pid,
+            childFuncPid: attempt.instance.childFuncPid,
+            settled: true,
+            startupPromisePresent: !!attempt.instance.startupPromise,
+          },
+          startupFailure
+        );
       }
     }
   }

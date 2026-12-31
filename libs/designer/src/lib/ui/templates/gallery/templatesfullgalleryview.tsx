@@ -51,11 +51,16 @@ export const TemplatesFullGalleryView = ({ detailFilters, createWorkflowCall, is
 
 const WorkflowView = ({ createWorkflowCall }: { createWorkflowCall: CreateWorkflowHandler }) => {
   const { templateName, workflows } = useSelector((state: RootState) => state.template);
+  const { currentPanelView } = useSelector((state: RootState) => state.panel);
   const containerRef = useRef<HTMLDivElement>(null);
   return templateName === undefined || Object.keys(workflows).length !== 1 ? null : (
     <div ref={containerRef} style={{ position: 'relative', width: '100%', height: '100%' }}>
-      <QuickViewPanel mountNode={containerRef.current} showCreate={true} workflowId={Object.keys(workflows)[0]} />
-      <CreateWorkflowPanel mountNode={containerRef.current} createWorkflow={createWorkflowCall} />
+      {currentPanelView === TemplatePanelView.QuickView ? (
+        <QuickViewPanel mountNode={containerRef.current} showCreate={true} workflowId={Object.keys(workflows)[0]} />
+      ) : null}
+      {currentPanelView === TemplatePanelView.CreateWorkflow ? (
+        <CreateWorkflowPanel mountNode={containerRef.current} createWorkflow={createWorkflowCall} />
+      ) : null}
     </div>
   );
 };

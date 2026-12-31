@@ -58,7 +58,11 @@ const copyDoc = async (projectPath) => {
  * Copy svgs and documentation files to dist folder before pack vsix.
  */
 const copyFiles = async () => {
-  const projectPath = path.join(__dirname, 'dist');
+  const outputDirectory = process.argv[2] || 'dist';
+  if (!/^[a-zA-Z0-9._-]+$/.test(outputDirectory)) {
+    throw new Error(`Invalid extension output directory: ${outputDirectory}`);
+  }
+  const projectPath = path.join(__dirname, outputDirectory);
 
   try {
     await copyDoc(projectPath);

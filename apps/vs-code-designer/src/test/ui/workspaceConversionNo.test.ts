@@ -4,7 +4,7 @@
 /**
  * Workspace Conversion Test: Click "No" on conversion dialog
  *
- * ADO Coverage: Test Case #31054994, Steps 8-10
+ * Coverage: Steps 8-10
  *
  * Verifies:
  *   1. Opening a workspace DIRECTORY (not .code-workspace file) triggers the

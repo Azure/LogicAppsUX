@@ -76,6 +76,25 @@ The extension is packaged with dependencies:
 
 ## Testing
 
+### Required knowledge before authoring native tests
+
+Read `docs/testing/vscode-cli-authoring.md` and the applicable
+`apps/vs-code-designer/src/test/e2e/README.md` or `src/test/ui/SKILL.md` first.
+Search the documented shared helper and regression controls before adding a
+local workaround.
+
+For standard **Enable connectors in Azure** setup, always choose the affirmative
+**Use connectors from Azure** / exact **Yes** option through real UI. Reuse
+`affirmativeAzureConnectorPrompt` in `workbenchPromptSelection.ts`; never silently
+fall back to Skip, No, Cancel or Escape. Complete any ensuing authentication and
+resource selection using existing approved fixtures/service connections only.
+Intentional workspace No/Cancel tests retain their own original actions.
+
+The guide distinguishes policy, regression-tested behavior, actual native proof
+and open limitations. Add new durable lessons there after investigations,
+keeping private case text, run identities, screenshots and credentials out of
+public authoring instructions.
+
 ### Unit Tests
 ```bash
 pnpm run test:extension-unit
@@ -137,9 +156,9 @@ Each test runs in its own fresh VS Code session to avoid workspace-switch conten
 |---|---|---|
 | 4.1 | createWorkspace.test.ts | Workspace creation wizard (12 types) |
 | 4.2 | designerActions.test.ts | Standard + CustomCode designer lifecycle |
-| 4.3 | inlineJavascript.test.ts | Execute JavaScript Code action (ADO #10109800) |
-| 4.4 | statelessVariables.test.ts | Initialize Variable action (ADO #10109878) |
-| 4.5 | designerViewExtended.test.ts | Parallel branches + run-after (ADO #10109401) |
+| 4.3 | inlineJavascript.test.ts | Execute JavaScript Code action |
+| 4.4 | statelessVariables.test.ts | Initialize Variable action |
+| 4.5 | designerViewExtended.test.ts | Parallel branches + run-after |
 | 4.6 | keyboardNavigation.test.ts | Ctrl+Up/Down + Ctrl+Alt+P / Ctrl+Shift+P hotkey contract |
 | 4.7 | dataMapper.test.ts, demo, smoke, standalone | Data Mapper + generic tests |
 | 4.11 | bundleCdnHealth.test.ts | CDN integrity headers probe (`Content-Length` / `Content-MD5` on the Workflows extension bundle). Pure Mocha — no VS Code session. |
@@ -238,4 +257,3 @@ Do NOT stop after pushing and tell the user "I'll wait" — proactively check an
 ## Graphify
 
 Read `apps/vs-code-designer/src/graphify-out/GRAPH_REPORT.md` for structural context (god nodes, communities, surprising connections).
-

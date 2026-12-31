@@ -3,9 +3,9 @@ import type { AppStore } from '../../../../core/state/templates/store';
 import { setupStore, type RootState } from '../../../../core/state/templates/store';
 import type { Template } from '@microsoft/logic-apps-shared';
 import { renderWithProviders } from '../../../../__test__/template-test-utils';
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { TemplatesFullGalleryView } from '../templatesfullgalleryview';
-import { TemplatePanelView } from '../../../../core/state/templates/panelSlice';
+import { openPanelView, TemplatePanelView } from '../../../../core/state/templates/panelSlice';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { getReactQueryClient } from '../../../../core';
 // biome-ignore lint/correctness/noUnusedImports: <explanation>
@@ -233,7 +233,7 @@ describe('ui/templates/gallery/TemplatesFullGalleryView', () => {
     expect(screen.queryByText('Use this template')).toBeNull();
   });
 
-  it('Renders WorkflowView with panels when single workflow template is selected', () => {
+  it('Renders only the active panel when single workflow template is selected', async () => {
     minimalStoreData = {
       manifest: {
         availableTemplateNames: ['template1'],
@@ -287,6 +287,15 @@ describe('ui/templates/gallery/TemplatesFullGalleryView', () => {
     // WorkflowView should render when single workflow template is selected
     expect(store.getState().template.templateName).toBe('template1');
     expect(Object.keys(store.getState().template.workflows).length).toBe(1);
+    expect(screen.getByRole('button', { name: 'Use this template' })).toBeDefined();
+    expect(screen.queryByText('Create a new workflow from template')).toBeNull();
+
+    store.dispatch(openPanelView({ panelView: TemplatePanelView.CreateWorkflow }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Use this template' })).toBeNull();
+      expect(screen.getByText('Create a new workflow from template')).toBeDefined();
+    });
   });
 
   it('Does not render WorkflowView for multi-workflow templates', () => {

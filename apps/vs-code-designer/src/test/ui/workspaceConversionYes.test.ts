@@ -4,7 +4,7 @@
 /**
  * Workspace Conversion Test: Click "Yes" on workspace open dialog
  *
- * ADO Coverage: Test Case #31054994, Steps 5-7
+ * Coverage: Steps 5-7
  *
  * Verifies:
  *   1. Pre-click filesystem invariants (A1-A7): .code-workspace, host.json,
@@ -309,6 +309,16 @@ describe('Workspace Conversion — Click Yes', function () {
         } else {
           throw e;
         }
+      }
+    }
+
+    if (reloaded.kind === 'none') {
+      await dumpDialogDiagnostics(driver, 'conversion-yes-no-reload-after-primary-click', DIAGNOSTICS_DIR);
+      const fallbackClicked = await clickWorkspacePromptButton(driver).catch(() => false);
+      if (fallbackClicked) {
+        console.log('[conversionYes] Primary click path did not reload; clicked workspace prompt via selector fallback');
+        await captureScreenshot(driver, 'conversion-yes-selector-fallback-clicked', EXPLICIT_SCREENSHOT_DIR).catch(() => undefined);
+        reloaded = await waitForReloadOrTitleChange(driver, titleBefore, RELOAD_DEADLINE_MS);
       }
     }
 

@@ -68,7 +68,8 @@ for (const flag of ['false', 'true'] as const) {
       await page.keyboard.press('Enter');
       await expect(addAction).toBeVisible();
       await expect(page.getByRole('menuitem', { name: 'Add a parallel branch', exact: true })).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(addAction).toBeFocused();
+      await addAction.press('Escape');
       await expect(addAction).not.toBeVisible();
       if (!shared) {
         await expect(page.locator('#msla-node-Init_all')).toBeFocused();
@@ -77,7 +78,8 @@ for (const flag of ['false', 'true'] as const) {
       await expect(insert).toBeFocused();
       await page.keyboard.press('Space');
       await expect(addAction).toBeVisible();
-      await page.keyboard.press('Escape');
+      await expect(addAction).toBeFocused();
+      await addAction.press('Escape');
       await expect(addAction).not.toBeVisible();
       if (shared) {
         await expect(insert).toBeFocused();
