@@ -393,7 +393,6 @@ export function TokenPicker({
                   selectedMode={selectedMode}
                   searchQuery={searchQuery}
                   fullScreen={fullScreen}
-                  expression={expression}
                   setExpression={setExpression}
                   getValueSegmentFromToken={getValueSegmentFromToken}
                   tokenClickedCallback={tokenClickedCallback}

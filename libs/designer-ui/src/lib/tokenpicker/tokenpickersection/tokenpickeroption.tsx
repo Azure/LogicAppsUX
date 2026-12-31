@@ -4,7 +4,7 @@ import type { ValueSegment } from '../../editor';
 import { INSERT_TOKEN_NODE } from '../../editor/base/plugins/InsertTokenNode';
 import { SINGLE_VALUE_SEGMENT } from '../../editor/base/plugins/SingleValueSegment';
 import type { TokenGroup, Token } from '@microsoft/logic-apps-shared';
-import { getReducedTokenList } from './tokenpickerhelpers';
+import { getReducedTokenList, insertIntoExpression } from './tokenpickerhelpers';
 import type { TokenPickerBaseProps } from './tokenpickersection';
 import { Icon, useTheme } from '@fluentui/react';
 import { useBoolean } from '@fluentui/react-hooks';
@@ -36,7 +36,6 @@ export const TokenPickerOptions = ({
   searchQuery,
   index,
   expressionEditorRef,
-  expression,
   setExpression,
   setTokenLength,
   getValueSegmentFromToken,
@@ -118,35 +117,16 @@ export const TokenPickerOptions = ({
   };
 
   const insertExpressionText = (text: string, caretOffset: number): void => {
-    if (expressionEditorRef.current) {
-      // gets the original expression
-      const oldExpression = expressionEditorRef.current.getValue();
-      // gets the line number of the current selection
-      const selectionLineNumber = expressionEditorRef.current.getPosition()?.lineNumber ?? 1;
-      // gets the line of the current selection and replaces the text with the new expression
-      const splitOldExpression = oldExpression.split('\r\n');
-      const oldExpressionLineNumber = splitOldExpression[selectionLineNumber - 1];
-      const beforeSelection = oldExpressionLineNumber.substring(0, expression.selectionStart);
-      const afterSelection = oldExpressionLineNumber.substring(expression.selectionEnd);
-      const newExpressionLineNumber = `${beforeSelection}${text}${afterSelection}`;
-      splitOldExpression[selectionLineNumber - 1] = newExpressionLineNumber;
-
-      // updates the split text and updates the new expression and selection
-      const newExpression = splitOldExpression.join('\r\n');
-      const newSelection = newExpression.length - afterSelection.length + caretOffset;
-      setExpression({ value: newExpression, selectionStart: newSelection, selectionEnd: newSelection });
-
-      setTimeout(() => {
-        expressionEditorRef.current?.setValue(newExpression);
-        expressionEditorRef.current?.setSelection({
-          startLineNumber: selectionLineNumber,
-          startColumn: newSelection + 1,
-          endLineNumber: selectionLineNumber,
-          endColumn: newSelection + 1,
-        });
-        expressionEditorRef.current?.focus();
-      });
+    const view = expressionEditorRef.current?.getView();
+    if (!view) {
+      return;
     }
+
+    const transaction = insertIntoExpression(view.state, text, caretOffset);
+    view.dispatch(transaction);
+    const caret = transaction.newSelection.main.head;
+    setExpression({ value: transaction.newDoc.toString(), selectionStart: caret, selectionEnd: caret });
+    view.focus();
   };
 
   const handleCreateToken = async (token: OutputToken) => {
