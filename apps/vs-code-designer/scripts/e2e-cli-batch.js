@@ -708,11 +708,16 @@ async function runBatchSuites({
   ensureDirectory(batchRoot);
   const observed = [];
   let stoppedAfter;
-  const preparedExtensionsManifest = buildDirectoryIntegrityManifest(seedDir);
   const resolvedRuntimeRoot =
     baseEnv.LA_E2E_RUNTIME_DEPS_ROOT ||
     baseEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
-    stagedDotnet.resolveRuntimeDependenciesRoot(baseEnv).root;
+    process.env.LA_E2E_RUNTIME_DEPS_ROOT ||
+    process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
+  assert.ok(
+    resolvedRuntimeRoot && path.isAbsolute(resolvedRuntimeRoot),
+    'Batch execution requires an explicit authoritative runtime root provisioned by the caller'
+  );
+  const preparedExtensionsManifest = buildDirectoryIntegrityManifest(seedDir);
   const resolvedRuntimeEnvironment = { ...process.env, ...baseEnv };
 
   for (let index = 0; index < suites.length; index++) {

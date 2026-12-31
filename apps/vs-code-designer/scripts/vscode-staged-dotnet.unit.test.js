@@ -76,6 +76,46 @@ test('outside-root classification handles same-drive and cross-drive Windows pat
     () => staged.assertSafeRuntimeRoot(path.join(os.homedir(), '.azurelogicapps', 'dependencies')),
     /Refusing to use the user's Logic Apps dependency cache/
   );
+  assert.throws(
+    () => staged.assertSafeRuntimeRoot(path.join(os.homedir(), '.azurelogicapps', 'dependencies', 'nested')),
+    /Refusing to use the user's Logic Apps dependency cache/
+  );
+});
+
+test('user-cache descendants are rejected before creating a local runtime overlay', () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'user-cache-rejection-'));
+  try {
+    assert.throws(
+      () =>
+        staged.ensureLocalProvisionedRuntime(
+          { LA_E2E_LOCAL_RUNTIME_CACHE_ROOT: path.join(os.homedir(), '.azurelogicapps', 'dependencies', 'nested') },
+          { tmpdir: () => tempRoot }
+        ),
+      /Refusing to use the user's Logic Apps dependency cache/
+    );
+    assert.deepEqual(
+      fs.readdirSync(tempRoot).filter((entry) => entry.startsWith('logicapps-e2e-runtime-')),
+      []
+    );
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('user-cache aliases are rejected through physical path containment', (context) => {
+  const userCacheRoot = path.join(os.homedir(), '.azurelogicapps', 'dependencies');
+  if (!fs.existsSync(userCacheRoot)) {
+    context.skip('User Logic Apps dependency cache does not exist on this host');
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'user-cache-alias-'));
+  const alias = path.join(root, 'dependencies-alias');
+  try {
+    fs.symlinkSync(userCacheRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(() => staged.assertSafeRuntimeRoot(path.join(alias, 'nested')), /Refusing to use the user's Logic Apps dependency cache/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('local root uses a stable version-keyed cache, provisions once, and never falls back to the user cache', () => {
@@ -200,7 +240,7 @@ test('warm managed dependency caches are retained only at the exact pinned Funct
   }
 });
 
-test('provisioning lock serializes processes and recovers a stale owner', async () => {
+test('provisioning lock serializes processes and preserves an abandoned lock for explicit cleanup', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-provision-lock-'));
   const helper = path.join(__dirname, 'vscode-staged-dotnet.js');
   const completion = path.join(root, 'completed');
@@ -226,18 +266,101 @@ test('provisioning lock serializes processes and recovers a stale owner', async 
     fs.rmSync(completion, { force: true });
     fs.mkdirSync(`${root}.provision.lock`);
     fs.writeFileSync(path.join(`${root}.provision.lock`, 'owner.json'), JSON.stringify({ pid: 2147483647, createdAt: 0 }));
-    let recovered = false;
-    staged.withProvisionLock(
-      root,
-      () => {
-        recovered = true;
-      },
-      { staleLockMs: 0 }
+    assert.throws(
+      () => staged.withProvisionLock(root, () => {}, { lockTimeoutMs: 0, now: () => 10_000 }),
+      /remove this lock directory before retrying/
     );
-    assert.equal(recovered, true);
+    assert.equal(fs.existsSync(`${root}.provision.lock`), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(`${root}.provision.lock`, { recursive: true, force: true });
+  }
+});
+
+test('provisioning lock retries when the observed lock disappears before inspection', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-provision-lock-release-'));
+  const lockPath = `${root}.provision.lock`;
+  fs.mkdirSync(lockPath);
+  fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
+  let firstInspection = true;
+  let entered = false;
+  try {
+    staged.withProvisionLock(
+      root,
+      () => {
+        entered = true;
+      },
+      {
+        statSync: (candidate) => {
+          if (candidate === lockPath && firstInspection) {
+            firstInspection = false;
+            const error = new Error('released');
+            error.code = 'ENOENT';
+            throw error;
+          }
+          return fs.statSync(candidate);
+        },
+        sleepSync: () => fs.rmSync(lockPath, { recursive: true, force: true }),
+      }
+    );
+    assert.equal(entered, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(lockPath, { recursive: true, force: true });
+  }
+});
+
+test('provisioning lock never deletes a replacement owner while waiting', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-provision-lock-replacement-'));
+  const lockPath = `${root}.provision.lock`;
+  const metadataPath = path.join(lockPath, 'owner.json');
+  fs.mkdirSync(lockPath);
+  fs.writeFileSync(metadataPath, JSON.stringify({ pid: 2147483647, createdAt: 0 }));
+  try {
+    assert.throws(
+      () =>
+        staged.withProvisionLock(root, () => {}, {
+          lockTimeoutMs: 0,
+          now: () => 10_000,
+          sleepSync: () => {},
+        }),
+      /Timed out waiting for local SDK provisioning lock/
+    );
+    assert.equal(fs.existsSync(lockPath), true);
+    assert.equal(JSON.parse(fs.readFileSync(metadataPath, 'utf8')).pid, 2147483647);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(lockPath, { recursive: true, force: true });
+  }
+});
+
+test('failed local provisioning removes its per-run overlay', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-provision-failure-cleanup-'));
+  const cacheRoot = path.join(root, 'cache');
+  const lockPath = `${cacheRoot}.provision.lock`;
+  fs.mkdirSync(lockPath, { recursive: true });
+  fs.writeFileSync(path.join(lockPath, 'owner.json'), JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
+  try {
+    assert.throws(
+      () =>
+        staged.ensureLocalProvisionedRuntime(
+          { LA_E2E_LOCAL_RUNTIME_CACHE_ROOT: cacheRoot },
+          {
+            localCacheRoot: cacheRoot,
+            lockTimeoutMs: 0,
+            now: () => 1,
+            sleepSync: () => {},
+            tmpdir: () => root,
+          }
+        ),
+      /Timed out waiting for local SDK provisioning lock/
+    );
+    assert.deepEqual(
+      fs.readdirSync(root).filter((entry) => entry.startsWith('logicapps-e2e-runtime-')),
+      []
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -588,6 +711,70 @@ test('batch containment preserves external job roots and removes session-owned r
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }
+});
+
+test('batch execution rejects a missing authoritative runtime root without provisioning', async () => {
+  const batch = require('./e2e-cli-batch');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'batch-runtime-root-required-'));
+  const priorRuntimeRoot = process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+  const priorCliRuntimeRoot = process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
+  delete process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+  delete process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
+  try {
+    await assert.rejects(
+      () =>
+        batch.runBatchSuites({
+          suites: [],
+          batchRoot: root,
+          seedDir: path.join(root, 'missing-seed'),
+          baseEnv: {},
+          runSuite: async () => {
+            throw new Error('must not run');
+          },
+        }),
+      /requires an explicit authoritative runtime root/
+    );
+    assert.deepEqual(
+      fs.readdirSync(root).filter((entry) => entry.startsWith('logicapps-e2e-runtime-')),
+      []
+    );
+  } finally {
+    if (priorRuntimeRoot === undefined) delete process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+    else process.env.LA_E2E_RUNTIME_DEPS_ROOT = priorRuntimeRoot;
+    if (priorCliRuntimeRoot === undefined) delete process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
+    else process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT = priorCliRuntimeRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('top-level batch runtime resolution provisions once and forwards both authoritative root variables', () => {
+  const {
+    _test: { resolveBatchRuntimeEnvironment },
+  } = require('./run-e2e-cli');
+  const root = path.join(os.tmpdir(), 'top-level-batch-runtime');
+  let resolutions = 0;
+  const resolved = resolveBatchRuntimeEnvironment(
+    { PATH: 'unit-path' },
+    {
+      resolveRuntimeDependenciesRoot: () => {
+        resolutions++;
+        return { root };
+      },
+    }
+  );
+  assert.equal(resolutions, 1);
+  assert.equal(resolved.LA_E2E_RUNTIME_DEPS_ROOT, root);
+  assert.equal(resolved.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, root);
+  const explicit = resolveBatchRuntimeEnvironment(
+    { LA_E2E_RUNTIME_DEPS_ROOT: root },
+    {
+      resolveRuntimeDependenciesRoot: () => {
+        throw new Error('explicit root must not provision');
+      },
+    }
+  );
+  assert.equal(explicit.LA_E2E_RUNTIME_DEPS_ROOT, root);
+  assert.equal(explicit.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, root);
 });
 
 test('ADO and every GitHub launch job directly provision the exact SDK set into the product-visible root', () => {

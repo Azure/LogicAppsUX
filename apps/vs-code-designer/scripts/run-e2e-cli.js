@@ -421,11 +421,22 @@ function requiresDirectFamilyWrapper(env = process.env) {
   return env.LA_E2E_CLI_SUITE_WRAPPER_CHILD !== '1';
 }
 
+function resolveBatchRuntimeEnvironment(env = process.env, dependencies = stagedDotnet) {
+  const runtimeRoot =
+    env.LA_E2E_RUNTIME_DEPS_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT || dependencies.resolveRuntimeDependenciesRoot(env).root;
+  return {
+    ...env,
+    LA_E2E_RUNTIME_DEPS_ROOT: runtimeRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeRoot,
+  };
+}
+
 async function runSuitesBatch(suitesValue, visibleDelayMs) {
   const suites = normalizeSuiteSelection(suitesValue, { platform: process.platform });
   const batchRoot = createBatchRoot({ batchRoot: process.env.LA_E2E_CLI_BATCH_ROOT });
   const resultsDir = path.resolve(process.env.LA_E2E_CLI_BATCH_RESULTS_DIR || path.join(batchRoot, 'results'));
   const seedDir = resolvePreparedExtensionsSeed();
+  const baseEnv = resolveBatchRuntimeEnvironment(process.env);
   fs.mkdirSync(resultsDir, { recursive: true });
 
   console.log(`[batch] Starting ${suites.length} suite(s) on ${process.platform}: ${suites.map((suite) => suite.id).join(', ')}`);
@@ -435,6 +446,7 @@ async function runSuitesBatch(suitesValue, visibleDelayMs) {
   const aggregate = await runBatchSuites({
     suites,
     batchRoot,
+    baseEnv,
     seedDir,
     diagnosticOnly: isEnabledEnv(process.env.LA_E2E_CLI_BATCH_DIAGNOSTIC_ONLY),
     trustedFullExecution: isEnabledEnv(process.env.LA_E2E_CLI_BATCH_TRUSTED_FULL_EXECUTION),
@@ -4701,6 +4713,7 @@ module.exports = {
     getDirectRegenerationEvidencePaths,
     getDirectFamilyUserDataParent,
     getDirectRegenerationDiagnosticsDestination,
+    resolveBatchRuntimeEnvironment,
     beginDirectRegenerationEvidence,
     writeDirectRegenerationEvidence,
     publishRegenerationStageEvidence,

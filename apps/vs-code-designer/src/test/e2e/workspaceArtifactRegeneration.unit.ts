@@ -1223,6 +1223,7 @@ async function main(): Promise<void> {
       suite: batch.SUITE_REGISTRY.unitTests,
       index: 0,
       total: 1,
+      runtimeRoot: path.join(root, 'runtime-root'),
     });
     const otherEnv = batch.buildSuiteEnvironment(contaminated, otherContext);
     assert.strictEqual(
@@ -1231,7 +1232,13 @@ async function main(): Promise<void> {
       'Regeneration control must not bleed to another suite'
     );
     assert.strictEqual(otherEnv.LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR, undefined);
-    const ownContext = batch.createSuiteContext({ batchRoot: root, suite: registration, index: 0, total: 1 });
+    const ownContext = batch.createSuiteContext({
+      batchRoot: root,
+      suite: registration,
+      index: 0,
+      total: 1,
+      runtimeRoot: path.join(root, 'runtime-root'),
+    });
     const ownEnv = batch.buildSuiteEnvironment(contaminated, ownContext);
     assert.strictEqual(
       ownEnv.LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION,

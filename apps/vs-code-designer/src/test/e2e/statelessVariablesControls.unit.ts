@@ -1165,7 +1165,13 @@ async function testRegisteredRunner(): Promise<void> {
     SUITE_REGISTRY: Record<string, RegisteredSuite>;
     SUITE_ALIASES: { linux: string[]; windows: string[] };
     normalizeSuiteSelection(value: string, options: { platform: string }): RegisteredSuite[];
-    createSuiteContext(options: { batchRoot: string; suite: RegisteredSuite; index: number; total: number }): object;
+    createSuiteContext(options: {
+      batchRoot: string;
+      suite: RegisteredSuite;
+      index: number;
+      total: number;
+      runtimeRoot: string;
+    }): object;
     buildSuiteEnvironment(env: Record<string, string>, context: object): Record<string, string>;
   };
   assert.ok(exported.getSuitePhaseId);
@@ -1188,6 +1194,7 @@ async function testRegisteredRunner(): Promise<void> {
       suite: batch.SUITE_REGISTRY.statelessVariablesLifecycle,
       index: 0,
       total: 1,
+      runtimeRoot: path.join(tempRoot, 'runtime-root'),
     });
     const external = {
       LA_E2E_CLI_VSCODE_LOG_DIR: path.join(tempRoot, 'published-vscode-logs'),
@@ -1208,6 +1215,7 @@ async function testRegisteredRunner(): Promise<void> {
       suite: batch.SUITE_REGISTRY.statelessVariablesLifecycle,
       index: 0,
       total: 1,
+      runtimeRoot: path.join(tempRoot, 'runtime-root'),
     });
     const env = batch.buildSuiteEnvironment({ LA_E2E_CLI_STATELESS_VARIABLES_MODE: 'run' }, context);
     assert.strictEqual(env.LA_E2E_CLI_STATELESS_VARIABLES_MODE, undefined, 'Another suite must not inherit stale family mode');
