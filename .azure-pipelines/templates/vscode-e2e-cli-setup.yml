@@ -23,16 +23,38 @@ steps:
         inputs:
           packageType: sdk
           version: 6.0.428
+          installationPath: $(Agent.TempDirectory)/logicapps-e2e-runtime/$(System.JobId)/DotNetSDK
       - task: UseDotNet@2
         displayName: Use .NET SDK 8.0.428
         inputs:
           packageType: sdk
           version: 8.0.428
+          installationPath: $(Agent.TempDirectory)/logicapps-e2e-runtime/$(System.JobId)/DotNetSDK
       - task: UseDotNet@2
         displayName: Use .NET SDK 10.0.405
         inputs:
           packageType: sdk
           version: 10.0.405
+          installationPath: $(Agent.TempDirectory)/logicapps-e2e-runtime/$(System.JobId)/DotNetSDK
+
+      - pwsh: |
+          $runtimeRoot = '$(Agent.TempDirectory)/logicapps-e2e-runtime/$(System.JobId)'
+          $dotnetRoot = Join-Path $runtimeRoot 'DotNetSDK'
+          $dotnet = Join-Path $dotnetRoot $(if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' })
+          $observed = @(& $dotnet --list-sdks)
+          foreach ($version in @('6.0.428', '8.0.428', '10.0.405')) {
+            if (-not ($observed -match "^$([regex]::Escape($version))\s")) {
+              throw "Direct SDK provisioning did not produce $version. Observed: $($observed -join '; ')"
+            }
+          }
+          Write-Host "##vso[task.setvariable variable=LA_E2E_RUNTIME_DEPS_ROOT]$runtimeRoot"
+          Write-Host "##vso[task.setvariable variable=LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT]$runtimeRoot"
+          Write-Host "##vso[task.setvariable variable=LA_E2E_DOTNET_INSTALL_ROOT]$dotnetRoot"
+          Write-Host "##vso[task.setvariable variable=LA_E2E_DOTNET_SOURCE_ROOT]$dotnetRoot"
+          Write-Host "##vso[task.setvariable variable=DOTNET_INSTALL_DIR]$dotnetRoot"
+          Write-Host "##vso[task.setvariable variable=DOTNET_ROOT]$dotnetRoot"
+          Write-Host "##vso[task.prependpath]$dotnetRoot"
+        displayName: Bind job-owned Logic Apps runtime root
 
   - bash: |
       set -euo pipefail

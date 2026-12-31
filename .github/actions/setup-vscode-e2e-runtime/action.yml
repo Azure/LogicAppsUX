@@ -1,0 +1,43 @@
+name: Setup VS Code E2E runtime
+description: Provision the exact admitted .NET SDK set directly into a job-owned Logic Apps dependency root.
+runs:
+  using: composite
+  steps:
+    - name: Install exact SDKs into the job-owned runtime root
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $runtimeRoot = Join-Path '${{ runner.temp }}' 'logicapps-e2e-runtime'
+        $dotnetRoot = Join-Path $runtimeRoot 'DotNetSDK'
+        if (Test-Path -LiteralPath $runtimeRoot) {
+          Remove-Item -LiteralPath $runtimeRoot -Recurse -Force
+        }
+        New-Item -ItemType Directory -Force -Path $dotnetRoot | Out-Null
+        $installScript = Join-Path '${{ runner.temp }}' "dotnet-install-$([guid]::NewGuid()).ps1"
+        try {
+          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installScript
+          foreach ($version in @('6.0.428', '8.0.428', '10.0.405')) {
+            & $installScript -Version $version -InstallDir $dotnetRoot -NoPath
+            if ($LASTEXITCODE -ne 0) {
+              throw "dotnet-install failed for SDK $version with exit code $LASTEXITCODE"
+            }
+          }
+        }
+        finally {
+          Remove-Item -LiteralPath $installScript -Force -ErrorAction SilentlyContinue
+        }
+        $observed = @(& (Join-Path $dotnetRoot $(if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' })) --list-sdks)
+        foreach ($version in @('6.0.428', '8.0.428', '10.0.405')) {
+          if (-not ($observed -match "^$([regex]::Escape($version))\s")) {
+            throw "Direct SDK provisioning did not produce $version. Observed: $($observed -join '; ')"
+          }
+        }
+        @(
+          "LA_E2E_RUNTIME_DEPS_ROOT=$runtimeRoot"
+          "LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT=$runtimeRoot"
+          "LA_E2E_DOTNET_INSTALL_ROOT=$dotnetRoot"
+          "LA_E2E_DOTNET_SOURCE_ROOT=$dotnetRoot"
+          "DOTNET_INSTALL_DIR=$dotnetRoot"
+          "DOTNET_ROOT=$dotnetRoot"
+        ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value $dotnetRoot -Encoding utf8

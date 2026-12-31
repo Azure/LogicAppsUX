@@ -131,23 +131,23 @@ describe('validateAndInstallBinaries', () => {
     process.env.LA_E2E_RUNTIME_DEPENDENCY_VERSIONS = JSON.stringify({
       dotnet: '6,8,10',
       dotnetVersions: '6,8,10',
-      funcCoreTools: '4',
-      nodejs: '24',
+      funcCoreTools: '4.0.7030',
+      nodejs: '24.22.2',
     });
 
     await validateAndInstallBinaries(context);
 
     expect(getBundleDependencyFeed).not.toHaveBeenCalled();
     expect(validateDotNetIsLatest).toHaveBeenCalledWith(expect.anything(), '6,8,10');
-    expect(validateFuncCoreToolsIsLatest).toHaveBeenCalledWith(expect.anything(), '4');
-    expect(validateNodeJsIsLatest).toHaveBeenCalledWith(expect.anything(), '24');
+    expect(validateFuncCoreToolsIsLatest).toHaveBeenCalledWith(expect.anything(), '4.0.7030');
+    expect(validateNodeJsIsLatest).toHaveBeenCalledWith(expect.anything(), '24.22.2');
   });
 
   it('fails before validation when the E2E dependency contract drifts', async () => {
     process.env.LA_E2E_RUNTIME_DEPENDENCY_VERSIONS = JSON.stringify({
       dotnetVersions: '8,10',
-      funcCoreTools: '4',
-      nodejs: '24',
+      funcCoreTools: '4.0.7030',
+      nodejs: '24.22.2',
     });
 
     await expect(validateAndInstallBinaries(context)).rejects.toThrow('Invalid E2E runtime dependency version contract');

@@ -834,6 +834,20 @@ describe('binaries', () => {
       majorVersion = '3';
     });
 
+    it('uses the exact E2E Functions patch without npm or GitHub resolution', async () => {
+      vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+      vi.stubEnv('LA_E2E_REQUIRE_STAGED_DOTNET', '1');
+      try {
+        const result = await getLatestFunctionCoreToolsVersion(context, DependencyVersion.funcCoreTools);
+        expect(result).toBe(DependencyVersion.funcCoreTools);
+        expect(context.telemetry.properties.latestVersionSource).toBe('e2e-pinned');
+        expect(executeCommand).not.toHaveBeenCalled();
+        expect(axios.get).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('should return the latest Function Core Tools version from npm', async () => {
       const npmVersion = '3.0.0';
       (isNodeJsInstalled as Mock).mockResolvedValue(true);
@@ -911,6 +925,19 @@ describe('binaries', () => {
         },
       } as IActionContext;
       majorVersion = '14';
+    });
+
+    it('uses the exact E2E Node.js patch without GitHub resolution', async () => {
+      vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+      vi.stubEnv('LA_E2E_REQUIRE_STAGED_DOTNET', '1');
+      try {
+        const result = await getLatestNodeJsVersion(context, DependencyVersion.nodeJs);
+        expect(result).toBe(DependencyVersion.nodeJs);
+        expect(context.telemetry.properties.latestVersionSource).toBe('e2e-pinned');
+        expect(axios.get).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it('should return the latest Node.js version', async () => {

@@ -26,10 +26,6 @@ const {
 } = require('./vscode-lifecycle-acceptance');
 const { prepareLifecycleLaunch, produceLifecycleEvidence } = require('./vscode-lifecycle-producer');
 const stagedDotnet = require('./vscode-staged-dotnet');
-const ownedDotnetStageRoots = new Set();
-process.once('exit', () => {
-  for (const root of ownedDotnetStageRoots) fs.rmSync(root, { recursive: true, force: true });
-});
 const {
   createBatchRoot,
   createSuiteContext,
@@ -2314,8 +2310,8 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
         ...phaseEnv,
         LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: dependencyRoot,
         LA_E2E_CLI_INCLUDE_RUNTIME_DEPENDENCY_BOOTSTRAP: '1',
-        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: '1',
-        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: '1',
+        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: '0',
+        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: '0',
         LA_E2E_CLI_MINIMAL_ACTIVATION: '1',
         LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1',
         LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1',
@@ -2559,8 +2555,8 @@ async function runMsnWeatherLifecycle(
       extraEnv: {
         ...commonEnv,
         LA_E2E_CLI_INCLUDE_RUNTIME_DEPENDENCY_BOOTSTRAP: '1',
-        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: '1',
-        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: '1',
+        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: '0',
+        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: '0',
         LA_E2E_CLI_MINIMAL_ACTIVATION: '1',
         LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1',
         LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1',
@@ -3053,19 +3049,12 @@ function getLifecycleArtifactDir(name) {
 }
 
 function createIsolatedRuntimeDependenciesRoot(label) {
-  const prefix = path.join(
-    os.tmpdir(),
-    `logicappsux-vscode-e2e-runtime-deps-${sanitizeEnvSegment(label)}-${process.platform}-${process.arch}-`
-  );
-  const root = fs.mkdtempSync(prefix);
+  const root = stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root;
   assertSafeRuntimeDependenciesRoot(root);
-
-  const entries = fs.readdirSync(root);
-  if (entries.length > 0) {
-    throw new Error(`[runtime-deps] Expected isolated dependency root to start empty: ${root}`);
+  for (const dependency of ['FuncCoreTools', 'NodeJs']) {
+    fs.rmSync(path.join(root, dependency), { recursive: true, force: true });
   }
-
-  console.log(`[runtime-deps] Created empty isolated dependency root: ${root}`);
+  console.log(`[runtime-deps] Reusing direct job-owned runtime root for ${label}: ${root}`);
   return root;
 }
 
@@ -3074,17 +3063,13 @@ function assertSafeRuntimeDependenciesRoot(root) {
   const tempRoot = path.resolve(os.tmpdir());
   const userCacheRoot = path.resolve(os.homedir(), '.azurelogicapps', 'dependencies');
   const relativeToTempRoot = path.relative(tempRoot, resolvedRoot);
-  const expectedPrefix = `logicappsux-vscode-e2e-runtime-deps-`;
+  const ownedTopLevel = relativeToTempRoot.split(path.sep)[0];
 
   if (path.relative(userCacheRoot, resolvedRoot) === '') {
     throw new Error(`[runtime-deps] Refusing to use the user's Azure Logic Apps dependency cache as an isolated root: ${resolvedRoot}`);
   }
 
-  if (
-    relativeToTempRoot.startsWith('..') ||
-    path.isAbsolute(relativeToTempRoot) ||
-    !path.basename(resolvedRoot).startsWith(expectedPrefix)
-  ) {
+  if (relativeToTempRoot.startsWith('..') || path.isAbsolute(relativeToTempRoot) || !ownedTopLevel.startsWith('logicapps-e2e-runtime')) {
     throw new Error(`[runtime-deps] Isolated dependency root must be a test-owned directory under ${tempRoot}: ${resolvedRoot}`);
   }
 }
@@ -3385,19 +3370,13 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
     })
   );
   childEnv = applyControlledFuncEnvironment(childEnv, options.controlledFuncDirectory);
-  const runtimeDependenciesRoot =
-    childEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
-    path.join(childEnv.USERPROFILE || childEnv.HOME || os.homedir(), '.azurelogicapps', 'dependencies');
-  const explicitDotnetStageRoot = childEnv.LA_E2E_DOTNET_STAGE_ROOT;
-  const dotnetStageRoot = explicitDotnetStageRoot || path.join(os.tmpdir(), `logicapps-e2e-dotnet-${process.pid}`);
-  if (!explicitDotnetStageRoot) ownedDotnetStageRoots.add(dotnetStageRoot);
-  const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(path.resolve(dotnetStageRoot), childEnv);
-  process.env.LA_E2E_DOTNET_STAGE_ROOT = dotnetStageRoot;
+  const runtimeDependenciesRoot = stagedDotnet.resolveRuntimeDependenciesRoot(childEnv).root;
+  const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(runtimeDependenciesRoot, childEnv);
+  process.env.LA_E2E_RUNTIME_DEPS_ROOT = runtimeDependenciesRoot;
   process.env.LA_E2E_DOTNET_STAGE_OWNER = dotnetAdmission.ownerToken;
   Object.assign(childEnv, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, childEnv), {
-    LA_E2E_DOTNET_STAGE_ROOT: path.resolve(dotnetStageRoot),
-    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: path.resolve(runtimeDependenciesRoot),
-    LA_E2E_RUNTIME_DEPS_ROOT: path.resolve(runtimeDependenciesRoot),
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
+    LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot,
   });
   const cancelRequired =
     cancelCheck.required(childEnv) &&

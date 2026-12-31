@@ -59,8 +59,8 @@ export async function validateAndInstallBinaries(context: IActionContext) {
         dependenciesVersions = JSON.parse(e2eDependencyVersions) as IRuntimeDependencyVersions;
         if (
           dependenciesVersions.dotnetVersions !== '6,8,10' ||
-          dependenciesVersions.funcCoreTools !== '4' ||
-          dependenciesVersions.nodejs !== '24'
+          dependenciesVersions.funcCoreTools !== '4.0.7030' ||
+          dependenciesVersions.nodejs !== '24.22.2'
         ) {
           throw new Error('Invalid E2E runtime dependency version contract');
         }

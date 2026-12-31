@@ -343,6 +343,11 @@ const functionCoreToolsGithubReleaseExists = async (context: IActionContext, ver
 export async function getLatestFunctionCoreToolsVersion(context: IActionContext, majorVersion?: string): Promise<string> {
   context.telemetry.properties.funcCoreTools = majorVersion;
 
+  if (process.env.VSCODE_RUNNING_TESTS === '1' && process.env.LA_E2E_REQUIRE_STAGED_DOTNET === '1' && semver.valid(majorVersion)) {
+    context.telemetry.properties.latestVersionSource = 'e2e-pinned';
+    return majorVersion;
+  }
+
   if (!majorVersion) {
     context.telemetry.properties.latestVersionSource = 'fallback';
     return DependencyVersion.funcCoreTools;
@@ -378,6 +383,11 @@ export async function getLatestFunctionCoreToolsVersion(context: IActionContext,
 export async function getLatestDotNetVersion(context: IActionContext, majorVersion?: string): Promise<string> {
   context.telemetry.properties.dotNetMajorVersion = majorVersion;
 
+  if (process.env.VSCODE_RUNNING_TESTS === '1' && process.env.LA_E2E_REQUIRE_STAGED_DOTNET === '1' && semver.valid(majorVersion)) {
+    context.telemetry.properties.latestVersionSource = 'e2e-pinned';
+    return majorVersion;
+  }
+
   if (majorVersion) {
     return await readJsonFromUrl('https://api.github.com/repos/dotnet/sdk/releases', { showUserError: false })
       .then((response: IGitHubReleaseInfo[]) => {
@@ -411,6 +421,12 @@ export async function getLatestDotNetVersion(context: IActionContext, majorVersi
 
 export async function getLatestNodeJsVersion(context: IActionContext, majorVersion?: string): Promise<string> {
   context.telemetry.properties.nodeMajorVersion = majorVersion;
+
+  if (process.env.VSCODE_RUNNING_TESTS === '1' && process.env.LA_E2E_REQUIRE_STAGED_DOTNET === '1' && semver.valid(majorVersion)) {
+    context.telemetry.properties.latestVersionSource = 'e2e-pinned';
+    context.telemetry.properties.latestNodeJSVersion = majorVersion;
+    return majorVersion;
+  }
 
   if (majorVersion) {
     try {

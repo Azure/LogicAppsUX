@@ -815,13 +815,19 @@ function testPreparedExtensionDependencyCohort() {
 }
 
 function testCreatesEmptyIsolatedDependencyRoot() {
-  const root = createIsolatedRuntimeDependenciesRoot('unit-test');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'logicapps-e2e-runtime-unit-'));
+  fs.mkdirSync(path.join(root, 'DotNetSDK'));
+  fs.mkdirSync(path.join(root, 'FuncCoreTools'));
+  fs.mkdirSync(path.join(root, 'NodeJs'));
+  const prior = process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+  process.env.LA_E2E_RUNTIME_DEPS_ROOT = root;
   try {
-    assert.ok(root.startsWith(os.tmpdir()), `root should be isolated under the OS temp directory: ${root}`);
-    assert.ok(path.basename(root).startsWith('logicappsux-vscode-e2e-runtime-deps-'), `root should be test-owned: ${root}`);
-    assert.deepStrictEqual(fs.readdirSync(root), []);
+    assert.strictEqual(createIsolatedRuntimeDependenciesRoot('unit-test'), root);
+    assert.deepStrictEqual(fs.readdirSync(root), ['DotNetSDK']);
     assert.strictEqual(path.basename(getFuncCoreToolsBinaryPath(root)), process.platform === 'win32' ? 'func.exe' : 'func');
   } finally {
+    if (prior === undefined) delete process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+    else process.env.LA_E2E_RUNTIME_DEPS_ROOT = prior;
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

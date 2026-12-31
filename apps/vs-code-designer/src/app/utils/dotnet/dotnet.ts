@@ -249,6 +249,26 @@ export function getDotNetCommand(): string {
 
 export async function setDotNetCommand(): Promise<void> {
   const binariesLocation = getGlobalSetting<string>(autoRuntimeDependenciesPathSettingKey);
+  if (process.env.VSCODE_RUNNING_TESTS === '1' && process.env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
+    const runtimeRoot = process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+    const admittedBinary = process.env.LA_E2E_STAGED_DOTNET_BINARY;
+    const normalize = (value: string) => {
+      const resolved = path.resolve(value);
+      return process.platform === Platform.windows ? resolved.toLowerCase() : resolved;
+    };
+    if (
+      !runtimeRoot ||
+      !admittedBinary ||
+      !binariesLocation ||
+      normalize(binariesLocation) !== normalize(runtimeRoot) ||
+      normalize(admittedBinary) !==
+        normalize(path.join(runtimeRoot, dotnetDependencyName, process.platform === Platform.windows ? 'dotnet.exe' : 'dotnet'))
+    ) {
+      throw new Error('E2E staged dotnet settings differ from the admitted product-visible runtime root');
+    }
+    await updateGlobalSetting<string>(dotNetBinaryPathSettingKey, admittedBinary);
+    return;
+  }
   let command = ext.dotNetCliPath;
   if (!binariesLocation) {
     await updateGlobalSetting<string>(dotNetBinaryPathSettingKey, command);

@@ -84,9 +84,25 @@ describe('dotnet command resolution', () => {
     Object.defineProperty(process, 'platform', { value: originalPlatform });
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   describe('setDotNetCommand', () => {
+    it('preserves the admitted E2E dotnet setting without chmod or workspace rewrites', async () => {
+      const admittedBinary = path.join(DOTNET_DIR, process.platform === Platform.windows ? 'dotnet.exe' : 'dotnet');
+      vi.stubEnv('VSCODE_RUNNING_TESTS', '1');
+      vi.stubEnv('LA_E2E_REQUIRE_STAGED_DOTNET', '1');
+      vi.stubEnv('LA_E2E_RUNTIME_DEPS_ROOT', BIN_ROOT);
+      vi.stubEnv('LA_E2E_STAGED_DOTNET_BINARY', admittedBinary);
+      vi.mocked(getGlobalSetting).mockReturnValue(BIN_ROOT);
+
+      await setDotNetCommand();
+
+      expect(updateGlobalSetting).toHaveBeenCalledExactlyOnceWith('dotNetBinaryPath', admittedBinary);
+      expect(fs.chmodSync).not.toHaveBeenCalled();
+      expect(getWorkspaceLogicAppRoots).not.toHaveBeenCalled();
+    });
+
     it('writes ext.dotNetCliPath and short-circuits when no binaries location is configured', async () => {
       vi.mocked(getGlobalSetting).mockReturnValue(undefined);
 

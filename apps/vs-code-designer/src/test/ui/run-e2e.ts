@@ -177,12 +177,15 @@ const stagedDotnet: {
     root: string,
     env?: NodeJS.ProcessEnv
   ): {
+    runtimeRoot: string;
     stagedRoot: string;
     binaryPath: string;
+    ownerToken: string;
     defaultVersion: string;
     requiredSdkVersions: string[];
     inventory: Record<string, unknown>[];
   };
+  resolveRuntimeDependenciesRoot(env?: NodeJS.ProcessEnv): { root: string; owned: boolean };
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
   stagedDotnetEnvironment(admission: unknown, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 } = require(path.join(projectDir, 'scripts', 'vscode-staged-dotnet.js'));
@@ -1531,7 +1534,7 @@ async function main(): Promise<void> {
   };
 
   const getRuntimeDependencyPaths = (depsRootOverride?: string): RuntimeDependencyPaths => {
-    const depsRoot = depsRootOverride || path.join(os.homedir(), '.azurelogicapps', 'dependencies');
+    const depsRoot = depsRootOverride ? path.resolve(depsRootOverride) : stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root;
     const configuredDotnet = process.env.CUSTOMCODE_DOTNET_BINARY_PATH?.trim();
     const stageEnvironment = configuredDotnet
       ? {
@@ -1539,14 +1542,8 @@ async function main(): Promise<void> {
           LA_E2E_DOTNET_SOURCE_ROOT: path.dirname(canonicalizeDotNetBinary(configuredDotnet, 'CUSTOMCODE_DOTNET_BINARY_PATH')),
         }
       : process.env;
-    const explicitDotnetStageRoot = process.env.LA_E2E_DOTNET_STAGE_ROOT;
-    const dotnetStageRoot = explicitDotnetStageRoot || path.join(os.tmpdir(), `logicapps-e2e-dotnet-${process.pid}-${mode}`);
-    const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(dotnetStageRoot, stageEnvironment);
+    const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(depsRoot, stageEnvironment);
     Object.assign(process.env, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env));
-    process.env.LA_E2E_DOTNET_STAGE_ROOT = dotnetStageRoot;
-    if (!explicitDotnetStageRoot) {
-      process.once('exit', () => fs.rmSync(dotnetStageRoot, { recursive: true, force: true }));
-    }
     const nodeJsDir = resolveNodeBinDir(depsRoot);
     const funcToolsDir = path.join(depsRoot, 'FuncCoreTools');
     const funcExecutable = process.platform === 'win32' ? 'func.exe' : 'func';
@@ -2334,25 +2331,18 @@ async function main(): Promise<void> {
     const missing = requiredSourceDirs.filter(([, dir]) => !fs.existsSync(dir)).map(([name, dir]) => `${name}: ${dir}`);
     if (missing.length > 0) {
       throw new Error(
-        `E2E_MODE=lspeperm requires existing runtime dependencies before cloning an isolated dependency root. Run a normal dependency-validation E2E phase first. Missing: ${missing.join(', ')}`
+        `E2E_MODE=lspeperm requires existing runtime dependencies in the job-owned root. Run a normal dependency-validation E2E phase first. Missing: ${missing.join(', ')}`
       );
     }
 
-    const depsRoot = path.join(os.tmpdir(), 'la-e2e-test', 'lsp-eperm-dependencies');
-    fs.rmSync(depsRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
-    fs.mkdirSync(depsRoot, { recursive: true });
-
-    for (const [name, sourceDir] of requiredSourceDirs) {
-      fs.cpSync(sourceDir, path.join(depsRoot, name), { recursive: true });
-    }
-
+    const depsRoot = source.depsRoot;
     for (const artifactName of LSP_STALE_ARTIFACT_NAMES) {
       fs.rmSync(path.join(depsRoot, artifactName), { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
     }
 
     process.env.LA_E2E_LSP_EPERM_DEPS_ROOT = depsRoot;
-    console.log(`  Prepared isolated LSP EPERM dependency root: ${depsRoot}`);
-    logRuntimeDependencyPermissions('lspeperm isolated root', depsRoot);
+    console.log(`  Prepared job-owned LSP EPERM dependency root: ${depsRoot}`);
+    logRuntimeDependencyPermissions('lspeperm job-owned root', depsRoot);
     return depsRoot;
   };
 

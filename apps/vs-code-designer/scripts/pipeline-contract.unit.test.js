@@ -1496,22 +1496,26 @@ function testStagedDotnetLaunchParityContract() {
   const extester = fs.readFileSync(path.join(repoRoot, 'apps', 'vs-code-designer', 'src', 'test', 'ui', 'run-e2e.ts'), 'utf8');
   const ado = fs.readFileSync(path.join(repoRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8');
   const github = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'vscode-e2e.yml'), 'utf8');
+  const githubSetup = fs.readFileSync(path.join(repoRoot, '.github', 'actions', 'setup-vscode-e2e-runtime', 'action.yml'), 'utf8');
   const adoSetup = fs.readFileSync(path.join(repoRoot, '.azure-pipelines', 'templates', 'vscode-e2e-cli-setup.yml'), 'utf8');
-  assert.match(config, /ensureStagedDotnetSdk\(dotnetStageRoot/);
-  assert.match(cli, /ensureStagedDotnetSdk\(path\.resolve\(dotnetStageRoot\)/);
-  assert.match(extester, /stagedDotnet\.ensureStagedDotnetSdk\(dotnetStageRoot/);
+  assert.match(config, /resolveRuntimeDependenciesRoot/);
+  assert.match(cli, /resolveRuntimeDependenciesRoot/);
+  assert.match(extester, /resolveRuntimeDependenciesRoot/);
   assert.match(ado, /LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT:/);
   assert.match(ado, /run-e2e-cli\.js/);
   assert.match(github, /src\/test\/ui\/run-e2e\.js|out\/test\/run-e2e\.js/);
   assert.match(github, /scripts\/run-e2e-cli\.js/);
   for (const version of ['6.0.428', '8.0.428', '10.0.405']) {
-    assert.ok(adoSetup.includes(version) && github.includes(version), `CI SDK provisioning is missing ${version}`);
+    assert.ok(adoSetup.includes(version) && githubSetup.includes(version), `CI SDK provisioning is missing ${version}`);
   }
-  assert.equal(
-    github.match(/dotnet-version:\s*\|\r?\n\s+6\.0\.428\r?\n\s+8\.0\.428\r?\n\s+10\.0\.405/g)?.length || 0,
-    github.match(/uses: actions\/setup-dotnet@/g)?.length || 0,
-    'Every GitHub setup-dotnet invocation must provision the exact admitted SDK set'
-  );
+  assert.doesNotMatch(github, /uses: actions\/setup-dotnet@/);
+  const jobMatches = [...github.matchAll(/^ {2}([A-Za-z0-9_-]+):\r?$/gm)];
+  for (let index = 0; index < jobMatches.length; index++) {
+    const block = github.slice(jobMatches[index].index, jobMatches[index + 1]?.index ?? github.length);
+    if (/(?:node|pnpm exec node)\s+[^\r\n]*(?:run-e2e(?:-cli)?\.js)/.test(block)) {
+      assert.match(block, /uses: \.\/\.github\/actions\/setup-vscode-e2e-runtime/);
+    }
+  }
   assert.doesNotMatch(`${config}\n${cli}\n${extester}`, /TF_BUILD.*STAGED_DOTNET|STAGED_DOTNET.*TF_BUILD/);
 }
 
@@ -1971,24 +1975,17 @@ function testLifecycleFamilyRoutingContract() {
     const runtimeRoot = nativeStep.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
     const nativeScript = nativeStep.bash ?? nativeStep.pwsh ?? nativeStep.inputs?.inlineScript;
     assert.ok(nativeScript, 'Native execution step must expose its launch script');
-    const runtimeParentCreation =
-      runtimeRoot === '$(Agent.TempDirectory)/runtime-dependencies/${{ parameters.suiteId }}'
-        ? 'mkdir -p "$(Agent.TempDirectory)/runtime-dependencies"'
-        : 'New-Item -ItemType Directory -Force -Path "$(Agent.TempDirectory)\\runtime-dependencies"';
-    assert.ok(nativeScript.includes(runtimeParentCreation), 'Native execution must create the admitted runtime parent');
-    assert.ok(
-      nativeScript.indexOf(runtimeParentCreation) < nativeScript.indexOf('node scripts/run-e2e-cli.js'),
-      'Admitted runtime parent must exist before the direct family runner starts'
-    );
+    assert.strictEqual(runtimeRoot, '$(LA_E2E_RUNTIME_DEPS_ROOT)', 'Native execution must use the directly provisioned job root');
     const multiRootEnvironment = nativeStep.env["${{ if eq(parameters.suiteId, 'workspaceMultiRoot') }}"];
     assert.strictEqual(multiRootEnvironment?.LA_E2E_CLI_MULTI_ROOT_ISOLATED, '1');
     assert.strictEqual(multiRootEnvironment?.LA_E2E_CLI_MULTI_ROOT_DIAGNOSTIC_ONLY, undefined);
     const regenerationEnvironment = nativeStep.env["${{ if eq(parameters.suiteId, 'workspaceArtifactRegeneration') }}"];
-    assert.strictEqual(
-      regenerationEnvironment?.LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR,
-      runtimeRoot.includes('/')
-        ? '$(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/workspace-regeneration-${{ parameters.shortName }}'
-        : '$(Build.SourcesDirectory)\\apps\\vs-code-designer\\.vscode-test\\workspace-regeneration-${{ parameters.shortName }}'
+    assert.ok(
+      [
+        '$(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/workspace-regeneration-${{ parameters.shortName }}',
+        '$(Build.SourcesDirectory)\\apps\\vs-code-designer\\.vscode-test\\workspace-regeneration-${{ parameters.shortName }}',
+      ].includes(regenerationEnvironment?.LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR),
+      'Regeneration diagnostics must remain bound to the current native job workspace'
     );
     assert.strictEqual(nativeStep.env.LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR, undefined);
     assert.strictEqual(nativeStep.env.LA_E2E_CLI_EVIDENCE_SUITE_ID, '${{ parameters.suiteId }}');

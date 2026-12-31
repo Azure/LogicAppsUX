@@ -424,7 +424,7 @@ jobs:
               ${{ if eq(parameters.suiteId, 'workspaceArtifactRegeneration') }}:
                 LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/workspace-regeneration-${{ parameters.shortName }}
               LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/lifecycle/${{ parameters.suiteId }}
-              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(Agent.TempDirectory)/runtime-dependencies/${{ parameters.suiteId }}
+              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(LA_E2E_RUNTIME_DEPS_ROOT)
               LA_E2E_CLI_SCREENSHOT_DIR: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/screenshots/cli/${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_DIR: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/evidence/${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_SUITE_ID: ${{ parameters.suiteId }}
@@ -528,7 +528,7 @@ jobs:
               ${{ if eq(parameters.suiteId, 'workspaceArtifactRegeneration') }}:
                 LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/workspace-regeneration-${{ parameters.shortName }}
               LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/lifecycle/${{ parameters.suiteId }}
-              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(Agent.TempDirectory)/runtime-dependencies/${{ parameters.suiteId }}
+              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(LA_E2E_RUNTIME_DEPS_ROOT)
               LA_E2E_CLI_SCREENSHOT_DIR: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/screenshots/cli/${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_DIR: $(Build.SourcesDirectory)/apps/vs-code-designer/.vscode-test/evidence/${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_SUITE_ID: ${{ parameters.suiteId }}
@@ -586,7 +586,7 @@ jobs:
               ${{ if eq(parameters.suiteId, 'workspaceArtifactRegeneration') }}:
                 LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\workspace-regeneration-${{ parameters.shortName }}
               LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\lifecycle\${{ parameters.suiteId }}
-              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(Agent.TempDirectory)\runtime-dependencies\${{ parameters.suiteId }}
+              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(LA_E2E_RUNTIME_DEPS_ROOT)
               LA_E2E_CLI_SCREENSHOT_DIR: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\screenshots\cli\${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_DIR: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\evidence\${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_SUITE_ID: ${{ parameters.suiteId }}
@@ -683,7 +683,7 @@ jobs:
               ${{ if eq(parameters.suiteId, 'workspaceArtifactRegeneration') }}:
                 LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\workspace-regeneration-${{ parameters.shortName }}
               LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\lifecycle\${{ parameters.suiteId }}
-              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(Agent.TempDirectory)\runtime-dependencies\${{ parameters.suiteId }}
+              LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: $(LA_E2E_RUNTIME_DEPS_ROOT)
               LA_E2E_CLI_SCREENSHOT_DIR: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\screenshots\cli\${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_DIR: $(Build.SourcesDirectory)\apps\vs-code-designer\.vscode-test\evidence\${{ parameters.suiteId }}
               LA_E2E_CLI_EVIDENCE_SUITE_ID: ${{ parameters.suiteId }}

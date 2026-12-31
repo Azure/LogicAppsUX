@@ -4,12 +4,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const stagedDotnet = require('../../../scripts/vscode-staged-dotnet') as {
-  verifyStagedDotnetSdk(root: string, env?: NodeJS.ProcessEnv): { binaryPath: string; stagedRoot: string };
+  verifyStagedDotnetSdk(root: string, options?: { full?: boolean; force?: boolean }): { binaryPath: string; stagedRoot: string };
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
 };
 
 function admittedDotnetStageRoot(): string {
-  const root = process.env.LA_E2E_DOTNET_STAGE_ROOT;
+  const root = process.env.LA_E2E_RUNTIME_DEPS_ROOT;
   assert.ok(root && path.isAbsolute(root), 'Regeneration requires an explicit isolated staged .NET root');
   return root;
 }
@@ -66,7 +66,7 @@ export function assertRegenerationRuntimeRoot(root: string | undefined, requireI
     );
   }
   if (requireInstalled) {
-    stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), process.env);
+    stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), { full: false });
   }
   return physical;
 }
@@ -109,7 +109,7 @@ function managedRuntimeBinaries(root: string): { func: string; dotnet: string; n
   const funcCandidates = funcNames.map((name) => path.join(funcRoot, name)).filter((candidate) => fs.existsSync(candidate));
   assert.ok(funcCandidates.length > 0, 'Admitted FuncCoreTools executable is missing');
   const func = fs.realpathSync(funcCandidates[0]);
-  const dotnet = stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), process.env).binaryPath;
+  const dotnet = stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), { full: false }).binaryPath;
   const nodeRoot = path.join(root, 'NodeJs');
   let node: string;
   if (process.platform === 'win32') {
@@ -177,7 +177,7 @@ export async function pinRegenerationRuntimeSettings(
   for (const [key, value] of Object.entries({
     'azureLogicAppsStandard.funcCoreToolsBinaryPath': binaries.func,
     'azureLogicAppsStandard.nodeJsBinaryPath': binaries.node,
-    ...stagedDotnet.stagedDotnetSettings(stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), process.env)),
+    ...stagedDotnet.stagedDotnetSettings(stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), { full: false })),
   })) {
     await updateGlobalValue(key, value);
   }
@@ -220,7 +220,7 @@ function configuredBinaries(settings: Record<string, unknown>, root: string): st
     assert.ok(fs.statSync(binary).isFile(), 'Creating-host managed binary must exist');
     return binary;
   });
-  const stagedAdmission = stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), process.env);
+  const stagedAdmission = stagedDotnet.verifyStagedDotnetSdk(admittedDotnetStageRoot(), { full: false });
   assert.strictEqual(settings['azureLogicAppsStandard.dotnetBinaryPath'], stagedAdmission.binaryPath);
   paths.push(stagedAdmission.binaryPath);
   const sdkPath = settings['dotnetAcquisitionExtension.sharedExistingDotnetPath'];

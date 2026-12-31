@@ -7,7 +7,7 @@ const stagedDotnet = require('../../../scripts/vscode-staged-dotnet') as {
   stageDotnetSdk(
     root: string,
     env?: NodeJS.ProcessEnv,
-    dependencies?: { execFileSync?: () => string }
+    dependencies?: { execFileSync?: (file: string, args: string[]) => string }
   ): { binaryPath: string; ownerToken: string };
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
 };
@@ -636,7 +636,7 @@ async function main(): Promise<void> {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `unit-only-${path.basename(path.dirname(file))}`);
     }
-    const dotnetSource = path.join(root, 'dotnet-source');
+    const dotnetSource = path.join(dependencyRoot, 'DotNetSDK');
     fs.mkdirSync(dotnetSource);
     fs.writeFileSync(path.join(dotnetSource, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'), 'unit-dotnet-host');
     for (const version of ['6.0.428', '8.0.428', '10.0.405']) {
@@ -644,13 +644,20 @@ async function main(): Promise<void> {
       fs.mkdirSync(sdk, { recursive: true });
       fs.writeFileSync(path.join(sdk, 'dotnet.dll'), `unit-${version}`);
     }
-    const dotnetStageRoot = path.join(root, 'admitted-dotnet');
     const dotnetAdmission = stagedDotnet.stageDotnetSdk(
-      dotnetStageRoot,
-      { ...process.env, LA_E2E_DOTNET_SOURCE_ROOT: dotnetSource, LA_E2E_DOTNET_STAGE_OWNER: 'regeneration-unit' },
-      { execFileSync: () => '10.0.405\n' }
+      dependencyRoot,
+      {
+        ...process.env,
+        LA_E2E_RUNTIME_DEPS_ROOT: dependencyRoot,
+        LA_E2E_DOTNET_SOURCE_ROOT: dotnetSource,
+        LA_E2E_DOTNET_STAGE_OWNER: 'regeneration-unit',
+      },
+      {
+        execFileSync: (_file: string, args: string[]) =>
+          args[0] === '--list-sdks' ? '6.0.428 [unit]\n8.0.428 [unit]\n10.0.405 [unit]\n' : '10.0.405\n',
+      }
     );
-    process.env.LA_E2E_DOTNET_STAGE_ROOT = dotnetStageRoot;
+    process.env.LA_E2E_RUNTIME_DEPS_ROOT = dependencyRoot;
     process.env.LA_E2E_DOTNET_STAGE_OWNER = dotnetAdmission.ownerToken;
     const sourceSettingsPath = path.join(root, 'creating-profile', 'User', 'settings.json');
     fs.mkdirSync(path.dirname(sourceSettingsPath), { recursive: true });

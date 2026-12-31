@@ -1,23 +1,41 @@
-/* global module, process, require */
+/* global module, process, require, console */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const admissionFileName = '.e2e-staged-dotnet.json';
 const ownerTokenVariable = 'LA_E2E_DOTNET_STAGE_OWNER';
+const runtimeRootVariable = 'LA_E2E_RUNTIME_DEPS_ROOT';
 const requiredSdkVersions = Object.freeze(['6.0.428', '8.0.428', '10.0.405']);
-const copiedRootEntries = Object.freeze(['host', 'sdk', 'shared', 'packs', 'templates', 'sdk-manifests', 'metadata']);
+const requiredFuncCoreToolsVersion = '4.0.7030';
+const requiredNodeJsVersion = '24.22.2';
 const acquisitionOwners = Object.freeze([
   'ms-dotnettools.csharp',
   'ms-dotnettools.csdevkit',
   'ms-azuretools.vscode-azurefunctions',
   'ms-azuretools.vscode-azurelogicapps',
 ]);
+const admissionCache = new Map();
+const fullVerificationCache = new Map();
+const ownedRuntimeRoots = new Set();
+let localRuntimeRoot;
+let cleanupHooksRegistered = false;
 
-function hashFile(file) {
-  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+function normalizedPath(value, pathImplementation = path) {
+  const resolved = pathImplementation.resolve(value);
+  return process.platform === 'win32' && pathImplementation === path ? resolved.toLowerCase() : resolved;
+}
+
+function samePath(left, right, pathImplementation = path) {
+  return normalizedPath(left, pathImplementation) === normalizedPath(right, pathImplementation);
+}
+
+function isOutsideRoot(root, candidate, pathImplementation = path) {
+  const relative = pathImplementation.relative(root, candidate);
+  return pathImplementation.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${pathImplementation.sep}`);
 }
 
 function findExecutable(command, env = process.env) {
@@ -33,44 +51,162 @@ function findExecutable(command, env = process.env) {
   return undefined;
 }
 
-function resolveDotnetSource(env = process.env) {
-  const explicit = env.LA_E2E_DOTNET_SOURCE_ROOT?.trim();
-  if (explicit) return path.resolve(explicit);
-  if (env.DOTNET_ROOT?.trim()) return path.resolve(env.DOTNET_ROOT);
-  const executable = findExecutable('dotnet', env);
-  assert.ok(executable, 'No CI-provisioned .NET SDK source is available for E2E staging');
-  return path.dirname(fs.realpathSync(executable));
+function resolveRuntimeDependenciesRoot(env = process.env, dependencies = {}) {
+  const explicit = env[runtimeRootVariable]?.trim() || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT?.trim();
+  if (explicit) return Object.freeze({ root: path.resolve(explicit), owned: false });
+  if (!localRuntimeRoot) {
+    localRuntimeRoot = (dependencies.mkdtempSync || fs.mkdtempSync)(
+      path.join((dependencies.tmpdir || os.tmpdir)(), 'logicapps-e2e-runtime-')
+    );
+    registerOwnedRuntimeRoot(localRuntimeRoot, dependencies);
+  }
+  return Object.freeze({ root: localRuntimeRoot, owned: true });
 }
 
-function assertRequiredSdks(root, versions = requiredSdkVersions) {
-  const observed = fs
-    .readdirSync(path.join(root, 'sdk'))
-    .filter((name) => fs.statSync(path.join(root, 'sdk', name)).isDirectory())
-    .sort();
-  for (const version of versions) {
-    assert.ok(observed.includes(version), `CI-provisioned .NET SDK ${version} is missing; observed=${JSON.stringify(observed)}`);
+function cleanupRuntimeRoot(root, dependencies = {}) {
+  const rmSync = dependencies.rmSync || fs.rmSync;
+  const existsSync = dependencies.existsSync || fs.existsSync;
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
+      if (!existsSync(root)) return true;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) console.error(`[vscode-e2e] Failed to clean owned runtime root: ${lastError.message || String(lastError)}`);
+  return false;
+}
+
+function registerOwnedRuntimeRoot(root, dependencies = {}) {
+  ownedRuntimeRoots.add(path.resolve(root));
+  if (cleanupHooksRegistered || dependencies.skipHooks) return;
+  cleanupHooksRegistered = true;
+  const cleanupAll = () => {
+    for (const ownedRoot of ownedRuntimeRoots) cleanupRuntimeRoot(ownedRoot);
+  };
+  process.once('exit', cleanupAll);
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ]) {
+    process.once(signal, () => {
+      cleanupAll();
+      process.exitCode = code;
+      process.exit();
+    });
   }
 }
 
-function inventoryTree(root) {
+function dotnetBinary(root) {
+  return path.join(root, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
+}
+
+function resolveProvisionedDotnetRoot(runtimeRoot, env = process.env) {
+  const expectedRoot = path.join(runtimeRoot, 'DotNetSDK');
+  const customBinary = env.CUSTOMCODE_DOTNET_BINARY_PATH?.trim();
+  const candidates = [
+    ['LA_E2E_DOTNET_SOURCE_ROOT', env.LA_E2E_DOTNET_SOURCE_ROOT?.trim()],
+    ['CUSTOMCODE_DOTNET_BINARY_PATH', customBinary ? path.dirname(path.resolve(customBinary)) : undefined],
+    ['LA_E2E_DOTNET_INSTALL_ROOT', env.LA_E2E_DOTNET_INSTALL_ROOT?.trim()],
+    ['DOTNET_INSTALL_DIR', env.DOTNET_INSTALL_DIR?.trim()],
+    ['DOTNET_ROOT', env.DOTNET_ROOT?.trim()],
+    ['PATH', findExecutable('dotnet', env) ? path.dirname(fs.realpathSync(findExecutable('dotnet', env))) : undefined],
+    ['job-root', fs.existsSync(expectedRoot) ? expectedRoot : undefined],
+  ].filter(([, value]) => value);
+  assert.ok(
+    candidates.length > 0,
+    `No directly provisioned E2E SDK exists at ${expectedRoot}. Install ${requiredSdkVersions.join(
+      ', '
+    )} side-by-side into that directory or set ${runtimeRootVariable} to a prepared test-owned root.`
+  );
+  const [source, selected] = candidates[0];
+  assert.ok(fs.existsSync(selected), `${source} points to a missing .NET root: ${selected}`);
+  const physicalSelected = fs.realpathSync(selected);
+  const physicalExpected = fs.existsSync(expectedRoot) ? fs.realpathSync(expectedRoot) : path.resolve(expectedRoot);
+  assert.ok(
+    samePath(physicalSelected, physicalExpected),
+    `${source} must resolve to the admitted job-owned root ${expectedRoot}; copying or linking from system/toolcache roots is forbidden`
+  );
+  if (customBinary) {
+    assert.ok(
+      samePath(fs.realpathSync(customBinary), fs.realpathSync(dotnetBinary(physicalExpected))),
+      'CUSTOMCODE_DOTNET_BINARY_PATH must be the admitted staged dotnet executable'
+    );
+  }
+  return physicalExpected;
+}
+
+function assertRequiredSdks(root, versions = requiredSdkVersions) {
+  const sdkRoot = path.join(root, 'sdk');
+  assert.ok(fs.existsSync(sdkRoot), `Directly provisioned .NET SDK directory is missing: ${sdkRoot}`);
+  const observed = fs
+    .readdirSync(sdkRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  for (const version of versions) {
+    assert.ok(
+      observed.includes(version),
+      `Directly provisioned E2E SDK ${version} is missing from ${root}; observed=${JSON.stringify(
+        observed
+      )}. Provision all required SDKs into the test-owned DotNetSDK directory before launching VS Code.`
+    );
+  }
+}
+
+function normalizedMode(stat) {
+  if (process.platform === 'win32') return stat.mode & 0o222 ? 'writable' : 'read-only';
+  return stat.mode & 0o777;
+}
+
+function inventoryTree(root, dependencies = {}) {
+  const hash = dependencies.hashFile || ((file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'));
   const records = [];
   const visit = (directory) => {
     for (const name of fs.readdirSync(directory).sort()) {
       const file = path.join(directory, name);
       const stat = fs.lstatSync(file);
-      assert.ok(!stat.isSymbolicLink(), `Staged .NET SDK must not contain links: ${file}`);
+      assert.ok(!stat.isSymbolicLink(), `Admitted .NET SDK must not contain links: ${file}`);
+      const physical = fs.realpathSync(file);
+      assert.ok(!isOutsideRoot(root, physical), `Admitted .NET entry resolves outside its root: ${file}`);
       const relativePath = path.relative(root, file).replace(/\\/g, '/');
+      const common = {
+        relativePath,
+        mode: normalizedMode(stat),
+        ...(process.platform === 'win32' ? { fileIdentity: `${stat.dev}:${stat.ino}` } : {}),
+      };
       if (stat.isDirectory()) {
-        records.push({ relativePath, type: 'directory' });
+        records.push({ ...common, type: 'directory' });
         visit(file);
       } else {
-        assert.ok(stat.isFile(), `Unsupported staged .NET entry type: ${file}`);
-        records.push({ relativePath, type: 'file', size: stat.size, sha256: hashFile(file) });
+        assert.ok(stat.isFile(), `Unsupported admitted .NET entry type: ${file}`);
+        records.push({
+          ...common,
+          type: 'file',
+          size: stat.size,
+          executable: process.platform === 'win32' ? /\.(?:exe|cmd|bat)$/i.test(name) : Boolean(stat.mode & 0o111),
+          sha256: hash(file),
+        });
       }
     }
   };
   visit(root);
   return records;
+}
+
+function keyMetadata(root) {
+  return [dotnetBinary(root), ...requiredSdkVersions.map((version) => path.join(root, 'sdk', version, 'dotnet.dll'))].map((file) => {
+    assert.ok(fs.existsSync(file), `Staged .NET SDK key metadata changed: missing ${file}`);
+    const stat = fs.statSync(file);
+    return {
+      relativePath: path.relative(root, file).replace(/\\/g, '/'),
+      size: stat.size,
+      mode: normalizedMode(stat),
+      mtimeMs: Math.trunc(stat.mtimeMs),
+    };
+  });
 }
 
 function writeAtomicJson(file, value) {
@@ -79,100 +215,116 @@ function writeAtomicJson(file, value) {
   fs.renameSync(temporary, file);
 }
 
-function isOutsideRoot(root, candidate, pathImplementation = path) {
-  const relative = pathImplementation.relative(root, candidate);
-  return pathImplementation.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${pathImplementation.sep}`);
-}
-
-function copyPreparedSdk(sourceRoot, targetRoot, versions) {
-  fs.mkdirSync(targetRoot, { recursive: false });
-  const executableName = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
-  for (const name of [executableName, 'LICENSE.txt', 'ThirdPartyNotices.txt']) {
-    const source = path.join(sourceRoot, name);
-    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(targetRoot, name));
-  }
-  for (const name of copiedRootEntries) {
-    const source = path.join(sourceRoot, name);
-    if (!fs.existsSync(source)) continue;
-    if (name === 'sdk') {
-      fs.mkdirSync(path.join(targetRoot, name));
-      for (const version of versions) {
-        fs.cpSync(path.join(source, version), path.join(targetRoot, name, version), { recursive: true, dereference: true });
-      }
-    } else {
-      fs.cpSync(source, path.join(targetRoot, name), { recursive: true, dereference: true });
-    }
-  }
-}
-
-function stageDotnetSdk(runtimeRoot, env = process.env, dependencies = {}) {
-  assert.ok(runtimeRoot && path.isAbsolute(runtimeRoot), 'E2E runtime dependency root must be absolute');
-  fs.mkdirSync(runtimeRoot, { recursive: true });
-  const normalize = (value) => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value));
-  assert.equal(normalize(fs.realpathSync(runtimeRoot)), normalize(runtimeRoot), 'E2E runtime dependency root must be a real directory');
-  const receiptPath = path.join(runtimeRoot, admissionFileName);
-  assert.ok(!fs.existsSync(receiptPath), 'Staged .NET SDK admission already exists; verification must not rebaseline it');
-  const sourceRoot = fs.realpathSync(resolveDotnetSource(env));
-  assert.ok(isOutsideRoot(fs.realpathSync(runtimeRoot), sourceRoot), 'Explicit SDK source must be outside the mutable staged root');
-  assertRequiredSdks(sourceRoot);
-  const targetRoot = path.join(runtimeRoot, 'DotNetSDK');
-  fs.rmSync(targetRoot, { recursive: true, force: true });
-  copyPreparedSdk(sourceRoot, targetRoot, requiredSdkVersions);
-  assertRequiredSdks(targetRoot);
-  const binaryPath = path.join(targetRoot, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
-  const defaultVersion = (dependencies.execFileSync || execFileSync)(binaryPath, ['--version'], {
-    encoding: 'utf8',
-    timeout: 15_000,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...env, DOTNET_ROOT: targetRoot, DOTNET_MULTILEVEL_LOOKUP: '0' },
-  }).trim();
-  assert.ok(requiredSdkVersions.includes(defaultVersion), `Staged dotnet selected an unadmitted SDK: ${defaultVersion}`);
-  const receipt = {
-    schemaVersion: 2,
-    ownerToken: env[ownerTokenVariable] || crypto.randomUUID(),
-    requiredSdkVersions: [...requiredSdkVersions],
-    defaultVersion,
-    sourceRoot,
-    stagedRoot: targetRoot,
-    binaryPath,
-    inventory: inventoryTree(targetRoot),
-  };
-  writeAtomicJson(receiptPath, receipt);
-  return Object.freeze({ ...receipt, admissionPath: receiptPath });
-}
-
-function verifyStagedDotnetSdk(runtimeRoot) {
+function readAdmission(runtimeRoot) {
   const admissionPath = path.join(runtimeRoot, admissionFileName);
   assert.ok(fs.existsSync(admissionPath), 'Staged .NET SDK admission receipt is missing');
   const receiptBytes = fs.readFileSync(admissionPath);
-  const expected = JSON.parse(receiptBytes.toString('utf8'));
-  assert.deepEqual(expected.requiredSdkVersions, [...requiredSdkVersions], 'Staged .NET SDK required-version contract differs');
-  assert.equal(expected.stagedRoot, path.join(runtimeRoot, 'DotNetSDK'));
-  assertRequiredSdks(expected.stagedRoot, expected.requiredSdkVersions);
-  assert.deepEqual(inventoryTree(expected.stagedRoot), expected.inventory, 'Staged .NET SDK tree changed after immutable admission');
+  const receipt = JSON.parse(receiptBytes.toString('utf8'));
+  return { admissionPath, receiptBytes, receipt };
+}
+
+function verifyStagedDotnetSdk(runtimeRoot, options = {}) {
+  const canonicalRuntimeRoot = path.resolve(runtimeRoot);
+  const { admissionPath, receiptBytes, receipt } = readAdmission(canonicalRuntimeRoot);
+  assert.equal(receipt.schemaVersion, 3, 'Staged .NET SDK admission schema differs');
+  assert.equal(receipt.runtimeRoot, canonicalRuntimeRoot);
+  assert.equal(receipt.stagedRoot, path.join(canonicalRuntimeRoot, 'DotNetSDK'));
+  assert.deepEqual(receipt.requiredSdkVersions, [...requiredSdkVersions], 'Staged .NET SDK required-version contract differs');
+  assertRequiredSdks(receipt.stagedRoot, receipt.requiredSdkVersions);
+  assert.deepEqual(keyMetadata(receipt.stagedRoot), receipt.keyMetadata, 'Staged .NET SDK key metadata changed after admission');
   assert.deepEqual(fs.readFileSync(admissionPath), receiptBytes, 'Staged .NET SDK receipt changed during verification');
-  return Object.freeze({ ...expected, admissionPath });
+  if (options.full) {
+    const cached = fullVerificationCache.get(canonicalRuntimeRoot);
+    if (!options.force && cached?.receiptSha256 === receipt.receiptSha256) return cached.admission;
+    const started = Date.now();
+    assert.deepEqual(
+      inventoryTree(receipt.stagedRoot, options),
+      receipt.inventory,
+      'Staged .NET SDK tree changed after immutable admission'
+    );
+    const admission = Object.freeze({ ...receipt, admissionPath, finalVerificationDurationMs: Date.now() - started });
+    fullVerificationCache.set(canonicalRuntimeRoot, { receiptSha256: receipt.receiptSha256, admission });
+    return admission;
+  }
+  return Object.freeze({ ...receipt, admissionPath });
+}
+
+function stageDotnetSdk(runtimeRoot, env = process.env, dependencies = {}) {
+  const canonicalRuntimeRoot = path.resolve(runtimeRoot);
+  fs.mkdirSync(canonicalRuntimeRoot, { recursive: true });
+  assert.ok(samePath(fs.realpathSync(canonicalRuntimeRoot), canonicalRuntimeRoot), 'E2E runtime dependency root must be a real directory');
+  const admissionPath = path.join(canonicalRuntimeRoot, admissionFileName);
+  assert.ok(!fs.existsSync(admissionPath), 'Staged .NET SDK admission already exists; verification must not rebaseline it');
+  const provisionedRoot = resolveProvisionedDotnetRoot(canonicalRuntimeRoot, env);
+  assertRequiredSdks(provisionedRoot);
+  const binaryPath = dotnetBinary(provisionedRoot);
+  assert.ok(fs.statSync(binaryPath).isFile(), `Admitted dotnet executable is missing: ${binaryPath}`);
+  const commandEnv = { ...env, DOTNET_ROOT: provisionedRoot, DOTNET_MULTILEVEL_LOOKUP: '0' };
+  const run = dependencies.execFileSync || execFileSync;
+  const installedVersions = run(binaryPath, ['--list-sdks'], {
+    encoding: 'utf8',
+    timeout: 15_000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: commandEnv,
+  })
+    .split(/\r?\n/)
+    .map((line) => /^([^\s]+)\s/.exec(line)?.[1])
+    .filter(Boolean);
+  assert.deepEqual(
+    requiredSdkVersions.filter((version) => installedVersions.includes(version)),
+    [...requiredSdkVersions],
+    `dotnet --list-sdks did not prove the required SDK set: ${JSON.stringify(installedVersions)}`
+  );
+  const defaultVersion = run(binaryPath, ['--version'], {
+    encoding: 'utf8',
+    timeout: 15_000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: commandEnv,
+  }).trim();
+  assert.equal(defaultVersion, requiredSdkVersions.at(-1), `Admitted dotnet selected an unexpected default SDK: ${defaultVersion}`);
+  const inventoryStarted = Date.now();
+  const inventory = inventoryTree(provisionedRoot, dependencies);
+  const receipt = {
+    schemaVersion: 3,
+    ownerToken: env[ownerTokenVariable] || crypto.randomUUID(),
+    runtimeRoot: canonicalRuntimeRoot,
+    requiredSdkVersions: [...requiredSdkVersions],
+    defaultVersion,
+    sourceRoot: provisionedRoot,
+    stagedRoot: provisionedRoot,
+    binaryPath,
+    keyMetadata: keyMetadata(provisionedRoot),
+    inventory,
+    inventoryDurationMs: Date.now() - inventoryStarted,
+    inventorySha256: crypto.createHash('sha256').update(JSON.stringify(inventory)).digest('hex'),
+  };
+  receipt.receiptSha256 = crypto.createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
+  writeAtomicJson(admissionPath, receipt);
+  const admission = Object.freeze({ ...receipt, admissionPath });
+  admissionCache.set(canonicalRuntimeRoot, admission);
+  return admission;
 }
 
 function ensureStagedDotnetSdk(runtimeRoot, env = process.env, dependencies = {}) {
-  const receiptPath = path.join(runtimeRoot, admissionFileName);
-  if (fs.existsSync(receiptPath)) {
-    const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-    if (receipt.ownerToken && env[ownerTokenVariable] === receipt.ownerToken) {
-      return verifyStagedDotnetSdk(runtimeRoot);
-    }
+  const canonicalRuntimeRoot = path.resolve(runtimeRoot);
+  const cached = admissionCache.get(canonicalRuntimeRoot);
+  if (cached) return cached;
+  const admissionPath = path.join(canonicalRuntimeRoot, admissionFileName);
+  if (fs.existsSync(admissionPath)) {
+    const admission = verifyStagedDotnetSdk(canonicalRuntimeRoot, { full: false });
     assert.ok(
-      env.LA_E2E_DOTNET_SOURCE_ROOT?.trim(),
-      'Staged .NET SDK admission belongs to another job or session; an explicit SDK source is required to replace it'
+      admission.ownerToken && env[ownerTokenVariable] === admission.ownerToken,
+      'Staged .NET SDK admission belongs to another job or session; stale cache or receipt reuse is forbidden'
     );
-    fs.rmSync(path.join(runtimeRoot, 'DotNetSDK'), { recursive: true, force: true });
-    fs.rmSync(receiptPath, { force: true });
+    admissionCache.set(canonicalRuntimeRoot, admission);
+    return admission;
   }
-  return stageDotnetSdk(runtimeRoot, env, dependencies);
+  return stageDotnetSdk(canonicalRuntimeRoot, env, dependencies);
 }
 
 function stagedDotnetSettings(admission) {
   return {
+    'azureLogicAppsStandard.autoRuntimeDependenciesPath': admission.runtimeRoot,
     'azureLogicAppsStandard.dotnetBinaryPath': admission.binaryPath,
     'dotnetAcquisitionExtension.sharedExistingDotnetPath': admission.binaryPath,
     'dotnetAcquisitionExtension.existingDotnetPath': acquisitionOwners.map((extensionId) => ({
@@ -183,51 +335,90 @@ function stagedDotnetSettings(admission) {
 }
 
 function prependPathOnce(currentPath, directory) {
-  const normalize = (value) => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value));
   return [
     directory,
     ...String(currentPath || '')
       .split(path.delimiter)
       .filter(Boolean),
   ]
-    .filter((entry, index, entries) => entries.findIndex((candidate) => normalize(candidate) === normalize(entry)) === index)
+    .filter((entry, index, entries) => entries.findIndex((candidate) => samePath(candidate, entry)) === index)
     .join(path.delimiter);
 }
 
 function stagedDotnetEnvironment(admission, env = process.env) {
+  const cliHome = path.join(admission.runtimeRoot, '.dotnet-cli-home');
+  const nugetRoot = path.join(admission.runtimeRoot, '.nuget');
+  for (const directory of [
+    cliHome,
+    path.join(nugetRoot, 'packages'),
+    path.join(nugetRoot, 'http-cache'),
+    path.join(nugetRoot, 'plugins'),
+  ]) {
+    fs.mkdirSync(directory, { recursive: true });
+  }
   return {
     VSCODE_RUNNING_TESTS: '1',
     DOTNET_ROOT: admission.stagedRoot,
+    DOTNET_INSTALL_DIR: admission.stagedRoot,
     DOTNET_MULTILEVEL_LOOKUP: '0',
+    DOTNET_CLI_HOME: cliHome,
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1',
+    DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false',
+    DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false',
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1',
+    DOTNET_NOLOGO: '1',
+    DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+    MSBUILDDISABLENODEREUSE: '1',
+    UseSharedCompilation: 'false',
+    NUGET_PACKAGES: path.join(nugetRoot, 'packages'),
+    NUGET_HTTP_CACHE_PATH: path.join(nugetRoot, 'http-cache'),
+    NUGET_PLUGINS_CACHE_PATH: path.join(nugetRoot, 'plugins'),
     LA_E2E_STAGED_DOTNET_ADMISSION: admission.admissionPath,
-    LA_E2E_DOTNET_SOURCE_ROOT: admission.sourceRoot,
+    LA_E2E_DOTNET_SOURCE_ROOT: admission.stagedRoot,
+    LA_E2E_DOTNET_INSTALL_ROOT: admission.stagedRoot,
     LA_E2E_STAGED_DOTNET_ROOT: admission.stagedRoot,
     LA_E2E_STAGED_DOTNET_BINARY: admission.binaryPath,
     LA_E2E_STAGED_DOTNET_VERSION: admission.defaultVersion,
     LA_E2E_STAGED_DOTNET_VERSIONS: admission.requiredSdkVersions.join(','),
+    [runtimeRootVariable]: admission.runtimeRoot,
     [ownerTokenVariable]: admission.ownerToken,
     LA_E2E_REQUIRE_STAGED_DOTNET: '1',
     LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK: '1',
     LA_E2E_RUNTIME_DEPENDENCY_VERSIONS: JSON.stringify({
       dotnet: '6,8,10',
       dotnetVersions: '6,8,10',
-      funcCoreTools: '4',
-      nodejs: '24',
+      funcCoreTools: requiredFuncCoreToolsVersion,
+      nodejs: requiredNodeJsVersion,
     }),
     PATH: prependPathOnce(env.PATH, admission.stagedRoot),
   };
+}
+
+function resetForTests() {
+  admissionCache.clear();
+  fullVerificationCache.clear();
+  localRuntimeRoot = undefined;
 }
 
 module.exports = {
   acquisitionOwners,
   admissionFileName,
   requiredSdkVersions,
+  requiredFuncCoreToolsVersion,
+  requiredNodeJsVersion,
+  cleanupRuntimeRoot,
+  ensureStagedDotnetSdk,
+  findExecutable,
   inventoryTree,
   isOutsideRoot,
   prependPathOnce,
-  ensureStagedDotnetSdk,
+  registerOwnedRuntimeRoot,
+  resolveProvisionedDotnetRoot,
+  resolveRuntimeDependenciesRoot,
   stageDotnetSdk,
-  verifyStagedDotnetSdk,
-  stagedDotnetSettings,
   stagedDotnetEnvironment,
+  stagedDotnetSettings,
+  verifyStagedDotnetSdk,
+  _test: { resetForTests },
 };

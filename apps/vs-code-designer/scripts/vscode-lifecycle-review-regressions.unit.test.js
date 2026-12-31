@@ -1896,6 +1896,19 @@ test('cross-platform shell installer candidates fail classification without reta
   assert.equal(sanitized.processes[0].commandSummary.installerScript, 'dotnet-install');
 });
 
+test('product output installer markers fail even when no installer process survives', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-installer-log-marker-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, '1-Azure Logic Apps (Standard).log'),
+      'Dependency bootstrap attempted C:\\\\temp\\\\DotNetSDK.ps1 before process capture.'
+    );
+    assert.throws(() => loggedResources(root), /product output recorded a \.NET installer marker/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test(
   'wrapper release polls live identity to exit and fails closed when the same protected identity never exits',
   { skip: process.platform !== 'win32' },

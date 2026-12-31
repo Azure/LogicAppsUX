@@ -509,6 +509,11 @@ function loggedResources(logRoot, workspaces, extensionHostPid = process.pid) {
   const launches = new Map();
   for (const file of files) {
     const text = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(
+      text,
+      /(?:DotNetSDK|dotnet-install)\.(?:ps1|sh)/i,
+      'Dependency bootstrap/isolation failed: product output recorded a .NET installer marker'
+    );
     const projects = new Map();
     const lines = text.split(/\r?\n/);
     for (const line of lines) {
@@ -638,9 +643,10 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   assert.equal(producerBinding.invocation, binding.invocation);
   assert.equal(normalize(producerBinding.profile), normalize(env.LA_E2E_CLI_USER_DATA_DIR || ''));
   let stagedDotnetAdmission;
+  let stagedDotnetFinalAdmission;
   if (env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
-    const runtimeRoot = env.LA_E2E_DOTNET_STAGE_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT || env.LA_E2E_RUNTIME_DEPS_ROOT;
-    stagedDotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(runtimeRoot, env);
+    const runtimeRoot = env.LA_E2E_RUNTIME_DEPS_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
+    stagedDotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(runtimeRoot, { full: false });
     const stagedSettings = stagedDotnet.stagedDotnetSettings(stagedDotnetAdmission);
     assert.equal(env.LA_E2E_STAGED_DOTNET_ADMISSION, stagedDotnetAdmission.admissionPath);
     assert.equal(env.LA_E2E_STAGED_DOTNET_ROOT, stagedDotnetAdmission.stagedRoot);
@@ -950,14 +956,15 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       await captureDescendantLineage(true);
       if (stagedDotnetAdmission) {
         const finalAdmission = stagedDotnet.verifyStagedDotnetSdk(
-          env.LA_E2E_DOTNET_STAGE_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT || env.LA_E2E_RUNTIME_DEPS_ROOT,
-          env
+          env.LA_E2E_RUNTIME_DEPS_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+          { full: true, force: true }
         );
         assert.deepEqual(
           finalAdmission.inventory,
           stagedDotnetAdmission.inventory,
           'Staged .NET SDK tree changed during product execution'
         );
+        stagedDotnetFinalAdmission = finalAdmission;
       }
       before = await trace.run('scoped-process-capture', () => observeProcesses(directory, [...resources.pids, ...taskPids]));
       if (['win32', 'linux'].includes(process.platform)) {
@@ -1158,6 +1165,8 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
                 binaryPath: stagedDotnetAdmission.binaryPath,
                 admissionPath: stagedDotnetAdmission.admissionPath,
                 inventory: stagedDotnetAdmission.inventory,
+                inventoryDurationMs: stagedDotnetAdmission.inventoryDurationMs,
+                finalVerificationDurationMs: stagedDotnetFinalAdmission?.finalVerificationDurationMs,
               },
             }
           : {}),
