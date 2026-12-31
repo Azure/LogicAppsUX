@@ -323,9 +323,9 @@ export abstract class BaseSearchService implements ISearchService {
     connectors.forEach((connector) => {
       if (connector.properties.generalInformation) {
         // eslint-disable-next-line no-param-reassign
-        connector.properties.displayName = connector.properties.generalInformation.displayName ?? '';
+        connector.properties.displayName = connector.properties.generalInformation.displayName ?? connector.properties.displayName ?? '';
         // eslint-disable-next-line no-param-reassign
-        connector.properties.iconUri = connector.properties.generalInformation.iconUrl ?? '';
+        connector.properties.iconUri = connector.properties.generalInformation.iconUrl ?? connector.properties.iconUri ?? '';
       }
     });
     return connectors;
