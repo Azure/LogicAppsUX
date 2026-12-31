@@ -246,9 +246,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Run fixtures scenario (p41a-fixtures)
         run: |
@@ -528,9 +528,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Run scenario group (${{ matrix.shard }})
         # Each shard runs one or more scenarios (comma-separated in
@@ -656,7 +656,7 @@ jobs:
       # nothing worth saving under the shared key that the codeful Windows job
       # depends on. `actions/cache@v5` only skips its post-save on an EXACT key hit
       # (see actions/cache saveImpl.ts) — a `restore-keys` PREFIX hit populates the
-      # directory and then re-saves that stale tree onto `-v3`, and a poisoned entry
+      # directory and then re-saves that stale tree onto `-v4`, and a poisoned entry
       # is unrecoverable because the codeful jobs' `cache-hit != 'true'` save guard
       # suppresses the repair. The ubuntu matrix is immune to this by ordering
       # (`needs: setup-fixtures` guarantees the hydrating job saves first); this job
@@ -671,9 +671,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Run scenario (${{ matrix.shard }})
         run: |
@@ -1047,9 +1047,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Report runtime dependency cache state
         run: |
@@ -1094,10 +1094,19 @@ jobs:
             fi
           done
           FUNC_BIN="$(find "$DEPS_DIR/FuncCoreTools" -maxdepth 2 \( -name 'func' -o -name 'func.exe' \) -type f 2>/dev/null | head -n 1 || true)"
-          if [ -n "$FUNC_BIN" ] && "$FUNC_BIN" --version; then
-            echo "func is runnable: $FUNC_BIN"
+          FUNC_VERSION="$("$FUNC_BIN" --version 2>/dev/null | head -n 1 || true)"
+          if [[ "$FUNC_VERSION" == 4.0.7030* ]]; then
+            echo "func is exact: $FUNC_BIN ($FUNC_VERSION)"
           else
-            echo "func did not run (existence is not enough)"
+            echo "func version mismatch: expected 4.0.7030, observed '$FUNC_VERSION'"
+            ok=false
+          fi
+          NODE_BIN="$(find "$DEPS_DIR/NodeJs" -maxdepth 4 \( -name 'node' -o -name 'node.exe' \) -type f 2>/dev/null | head -n 1 || true)"
+          NODE_VERSION="$("$NODE_BIN" --version 2>/dev/null | head -n 1 || true)"
+          if [ "$NODE_VERSION" = "v24.22.2" ] || [ "$NODE_VERSION" = "24.22.2" ]; then
+            echo "node is exact: $NODE_BIN ($NODE_VERSION)"
+          else
+            echo "node version mismatch: expected 24.22.2, observed '$NODE_VERSION'"
             ok=false
           fi
           echo "ok=$ok" >> "$GITHUB_OUTPUT"
@@ -1109,7 +1118,7 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Upload test screenshots (always)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -1143,7 +1152,7 @@ jobs:
   #
   # Restore-only cache: the Linux entry is kept warm by setup-fixtures and the
   # vscode-e2e scenario matrix, so this job never needs to save. That also avoids
-  # adding another writer to `la-runtime-deps-Linux-v3`.
+  # adding another writer to the version-pinned Linux v4 runtime cache.
   vscode-e2e-azurite:
     name: vscode-e2e-azurite (ubuntu-latest, ${{ matrix.kind }})
     needs: setup-extension-build
@@ -1235,9 +1244,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Report runtime dependency cache state
         run: |
@@ -1344,9 +1353,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Report runtime dependency cache state
         run: |
@@ -1398,7 +1407,7 @@ jobs:
   #      played by `setup-fixtures` (LA_E2E_STRICT_DEPENDENCY_VALIDATION=1 forces
   #      the full FuncCoreTools + DotNetSDK + NodeJs hydration) and by the
   #      `vscode-e2e` scenario matrix — both download the deps AND pass, so they
-  #      write `la-runtime-deps-Linux-v3` every run. Note that
+  #      write the version-pinned Linux v4 runtime cache every run. Note that
   #      `vscode-e2e-codeful-ubuntu` only needs `setup-extension-build` too: it is
   #      green purely because those OTHER ubuntu jobs keep the cache warm for it.
   #      `setup-extension-build` is a cross-platform JS build whose only caches are
@@ -1419,7 +1428,7 @@ jobs:
   # on `vscode-e2e-windows`, which IS gated.
   #
   # It stays advisory permanently, by design — this is a cache-SEEDING job. Once
-  # la-runtime-deps-Windows-v3 exists it is refreshed on every access, so a
+  # the version-pinned Windows v4 runtime cache exists it is refreshed on every access, so a
   # transient failure here still leaves the (now blocking) codeful leg with a warm
   # restore. Just as important: continue-on-error keeps this job's result
   # "success" for `needs:` purposes, so vscode-e2e-codeful-windows always RUNS
@@ -1491,9 +1500,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Report runtime dependency cache state
         run: |
@@ -1542,10 +1551,19 @@ jobs:
             fi
           done
           FUNC_BIN="$(find "$DEPS_DIR/FuncCoreTools" -maxdepth 2 \( -name 'func' -o -name 'func.exe' \) -type f 2>/dev/null | head -n 1 || true)"
-          if [ -n "$FUNC_BIN" ] && "$FUNC_BIN" --version; then
-            echo "func is runnable: $FUNC_BIN"
+          FUNC_VERSION="$("$FUNC_BIN" --version 2>/dev/null | head -n 1 || true)"
+          if [[ "$FUNC_VERSION" == 4.0.7030* ]]; then
+            echo "func is exact: $FUNC_BIN ($FUNC_VERSION)"
           else
-            echo "func did not run (existence is not enough)"
+            echo "func version mismatch: expected 4.0.7030, observed '$FUNC_VERSION'"
+            ok=false
+          fi
+          NODE_BIN="$(find "$DEPS_DIR/NodeJs" -maxdepth 4 \( -name 'node' -o -name 'node.exe' \) -type f 2>/dev/null | head -n 1 || true)"
+          NODE_VERSION="$("$NODE_BIN" --version 2>/dev/null | head -n 1 || true)"
+          if [ "$NODE_VERSION" = "v24.22.2" ] || [ "$NODE_VERSION" = "24.22.2" ]; then
+            echo "node is exact: $NODE_BIN ($NODE_VERSION)"
+          else
+            echo "node version mismatch: expected 24.22.2, observed '$NODE_VERSION'"
             ok=false
           fi
           du -sh "$DEPS_DIR" 2>/dev/null || true
@@ -1562,7 +1580,7 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Upload bootstrap screenshots on failure
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -1578,11 +1596,11 @@ jobs:
   vscode-e2e-codeful-windows:
     name: vscode-e2e-codeful (windows-latest)
     # Depends on the Windows runtime-dependency bootstrap so this job restores a
-    # WARM la-runtime-deps-Windows-v3 cache instead of hydrating from cold.
+    # WARM version-pinned Windows v4 cache instead of hydrating from cold.
     #
     # This leg used to fail 100% of the time with buildStart:0 / waitForTaskChain
     # timeout, which we wrongly attributed to Windows func-host provisioning. The
-    # real cause was the cold cache: la-runtime-deps-Windows-v3 could never be
+    # real cause was the cold cache: the Windows runtime cache could never be
     # saved (no bootstrap job + actions/cache being post-if: success()), so every
     # run hydrated dependencies underneath the already-running test. With a warm
     # restore the full chain completes — buildStart:1/buildExit:0, publish and func
@@ -1647,9 +1665,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Report runtime dependency cache state
         run: |
@@ -1702,10 +1720,19 @@ jobs:
             fi
           done
           FUNC_BIN="$(find "$DEPS_DIR/FuncCoreTools" -maxdepth 2 \( -name 'func' -o -name 'func.exe' \) -type f 2>/dev/null | head -n 1 || true)"
-          if [ -n "$FUNC_BIN" ] && "$FUNC_BIN" --version; then
-            echo "func is runnable: $FUNC_BIN"
+          FUNC_VERSION="$("$FUNC_BIN" --version 2>/dev/null | head -n 1 || true)"
+          if [[ "$FUNC_VERSION" == 4.0.7030* ]]; then
+            echo "func is exact: $FUNC_BIN ($FUNC_VERSION)"
           else
-            echo "func did not run (existence is not enough)"
+            echo "func version mismatch: expected 4.0.7030, observed '$FUNC_VERSION'"
+            ok=false
+          fi
+          NODE_BIN="$(find "$DEPS_DIR/NodeJs" -maxdepth 4 \( -name 'node' -o -name 'node.exe' \) -type f 2>/dev/null | head -n 1 || true)"
+          NODE_VERSION="$("$NODE_BIN" --version 2>/dev/null | head -n 1 || true)"
+          if [ "$NODE_VERSION" = "v24.22.2" ] || [ "$NODE_VERSION" = "24.22.2" ]; then
+            echo "node is exact: $NODE_BIN ($NODE_VERSION)"
+          else
+            echo "node version mismatch: expected 24.22.2, observed '$NODE_VERSION'"
             ok=false
           fi
           echo "ok=$ok" >> "$GITHUB_OUTPUT"
@@ -1717,7 +1744,7 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Upload test screenshots (always)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -1828,9 +1855,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Report runtime dependency cache state
         run: |
@@ -1918,7 +1945,7 @@ jobs:
     # cold-cache-sensitive job in the workflow: p414-funcrepair is the only scenario
     # that downloads the Func Core Tools package TWICE (the initial managed install,
     # then the repair after it has been corrupted). vscode-e2e-codeful-windows used to
-    # fail 100% of the time purely because la-runtime-deps-Windows-v3 was cold and
+    # fail 100% of the time purely because the version-pinned Windows v4 cache was cold and
     # hydrated underneath the already-running test. Here a cold cache is worse than
     # merely slow: an activation-time install ends in startAllDesignTimeApis()
     # (binaries.ts:213 — which does NOT honour autoStartDesignTime), and the resulting
@@ -2003,7 +2030,7 @@ jobs:
       # vscode-e2e-windows shard's. This job DELIBERATELY CORRUPTS the managed func
       # binaries; funcRepair.test.ts restores the pristine bytes in afterEach, but a
       # crashed session can leave a corrupted or partially-restored tree behind.
-      # Saving that onto la-runtime-deps-Windows-v3 would be unrecoverable: every
+      # Saving that onto the version-pinned Windows v4 cache would be unrecoverable: every
       # later run would restore it as an EXACT-key HIT, and the hydrating jobs'
       # `cache-hit != 'true'` save guard would suppress the repair. The existing
       # `deps-check` guard on the other Windows jobs is not sufficient protection
@@ -2021,9 +2048,9 @@ jobs:
           path: |
             ${{ runner.temp }}/logicapps-e2e-runtime/FuncCoreTools
             ${{ runner.temp }}/logicapps-e2e-runtime/NodeJs
-          key: la-runtime-deps-${{ runner.os }}-v3
+          key: la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-v3
+            la-runtime-deps-${{ runner.os }}-func-4.0.7030-node-24.22.2-v4
 
       - name: Report runtime dependency cache state
         run: |
@@ -2284,7 +2311,7 @@ jobs:
           echo "vscode-e2e-azurite-windows: ${{ needs.vscode-e2e-azurite-windows.result }}"
           echo "vscode-e2e-funcselfheal-windows: skipped (legacy fixture-dependent ExTester path)"
           echo "vscode-e2e-customcode-dotnet: ${{ needs.vscode-e2e-customcode-dotnet.result }}"
-          echo "setup-runtime-deps-windows: ${{ needs.setup-runtime-deps-windows.result }} (advisory, not gated: seeds la-runtime-deps-Windows-v3)"
+          echo "setup-runtime-deps-windows: ${{ needs.setup-runtime-deps-windows.result }} (advisory, not gated: seeds version-pinned Windows v4 runtime cache)"
           echo "compat matrix:              ${{ needs.vscode-e2e-compat.result }}"
           if [ "${{ needs.setup-extension-build.result }}" != "success" ] || \
              [ "${{ needs.vscode-e2e-windows.result }}" != "success" ] || \
@@ -2315,7 +2342,7 @@ jobs:
           #
           # setup-runtime-deps-windows is deliberately NOT gated and stays
           # continue-on-error. It is a cache-seeding job: once
-          # la-runtime-deps-Windows-v3 exists it is refreshed on access, so a
+          # the version-pinned Windows v4 cache exists it is refreshed on access, so a
           # transient bootstrap failure still leaves the codeful leg with a warm
           # restore. Keeping it continue-on-error also guarantees the Windows jobs
           # that depend on it (vscode-e2e-codeful-windows, vscode-e2e-azurite-windows,

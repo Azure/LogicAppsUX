@@ -3,40 +3,50 @@ description: Provision the exact admitted .NET SDK set directly into a job-owned
 runs:
   using: composite
   steps:
+    - name: Restore exact SDK cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ runner.temp }}/logicapps-e2e-runtime/DotNetSDK
+        key: vscode-e2e-dotnet-${{ runner.os }}-${{ runner.arch }}-6.0.428-8.0.428-10.0.405-v1
+
     - name: Install exact SDKs into the job-owned runtime root
+      uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      env:
+        DOTNET_INSTALL_DIR: ${{ runner.temp }}/logicapps-e2e-runtime/DotNetSDK
+      with:
+        dotnet-version: |
+          6.0.428
+          8.0.428
+          10.0.405
+
+    - name: Bind and verify the job-owned runtime root
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
         $runtimeRoot = Join-Path '${{ runner.temp }}' 'logicapps-e2e-runtime'
         $dotnetRoot = Join-Path $runtimeRoot 'DotNetSDK'
-        if (Test-Path -LiteralPath $runtimeRoot) {
-          Remove-Item -LiteralPath $runtimeRoot -Recurse -Force
-        }
-        New-Item -ItemType Directory -Force -Path $dotnetRoot | Out-Null
-        $installScript = Join-Path '${{ runner.temp }}' "dotnet-install-$([guid]::NewGuid()).ps1"
-        try {
-          Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installScript
-          foreach ($version in @('6.0.428', '8.0.428', '10.0.405')) {
-            & $installScript -Version $version -InstallDir $dotnetRoot -NoPath
-            if ($LASTEXITCODE -ne 0) {
-              throw "dotnet-install failed for SDK $version with exit code $LASTEXITCODE"
-            }
-          }
-        }
-        finally {
-          Remove-Item -LiteralPath $installScript -Force -ErrorAction SilentlyContinue
-        }
-        $observed = @(& (Join-Path $dotnetRoot $(if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' })) --list-sdks)
+        $dotnet = Join-Path $dotnetRoot $(if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' })
+        $observed = @(& $dotnet --list-sdks)
         foreach ($version in @('6.0.428', '8.0.428', '10.0.405')) {
           if (-not ($observed -match "^$([regex]::Escape($version))\s")) {
             throw "Direct SDK provisioning did not produce $version. Observed: $($observed -join '; ')"
           }
         }
+        $ownerToken = [guid]::NewGuid().ToString('N')
+        @{
+          schemaVersion = 1
+          runtimeRoot = $runtimeRoot
+          requiredSdkVersions = @('6.0.428', '8.0.428', '10.0.405')
+          ownerToken = $ownerToken
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runtimeRoot '.e2e-dotnet-provision.json') -Encoding utf8
         @(
           "LA_E2E_RUNTIME_DEPS_ROOT=$runtimeRoot"
           "LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT=$runtimeRoot"
           "LA_E2E_DOTNET_INSTALL_ROOT=$dotnetRoot"
           "LA_E2E_DOTNET_SOURCE_ROOT=$dotnetRoot"
+          "LA_E2E_DOTNET_PROVISION_OWNER=$ownerToken"
+          "LA_E2E_DOTNET_STAGE_OWNER=$ownerToken"
+          "LA_E2E_RUNTIME_ROOT_LIFETIME=job"
           "DOTNET_INSTALL_DIR=$dotnetRoot"
           "DOTNET_ROOT=$dotnetRoot"
         ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8

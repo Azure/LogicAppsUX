@@ -24,6 +24,7 @@ const {
     copyGeneratedWorkspaceSnapshot,
     copyAzureLogicAppsChannelLogs,
     createIsolatedRuntimeDependenciesRoot,
+    managedRuntimeDependenciesAreCold,
     findAzureLogicAppsChannelLogs,
     getCodefulDebugTasksRunExtraEnv,
     getFuncCoreToolsCandidatePaths,
@@ -820,14 +821,27 @@ function testCreatesEmptyIsolatedDependencyRoot() {
   fs.mkdirSync(path.join(root, 'FuncCoreTools'));
   fs.mkdirSync(path.join(root, 'NodeJs'));
   const prior = process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+  const priorProvisionOwner = process.env.LA_E2E_DOTNET_PROVISION_OWNER;
+  const ownerToken = 'unit-runtime-owner';
+  fs.writeFileSync(
+    path.join(root, '.e2e-dotnet-provision.json'),
+    JSON.stringify({ schemaVersion: 1, runtimeRoot: root, requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'], ownerToken })
+  );
   process.env.LA_E2E_RUNTIME_DEPS_ROOT = root;
+  process.env.LA_E2E_DOTNET_PROVISION_OWNER = ownerToken;
   try {
     assert.strictEqual(createIsolatedRuntimeDependenciesRoot('unit-test'), root);
-    assert.deepStrictEqual(fs.readdirSync(root), ['DotNetSDK']);
+    assert.deepStrictEqual(fs.readdirSync(root).sort(), ['.e2e-dotnet-provision.json', 'DotNetSDK']);
+    fs.mkdirSync(path.join(root, '.nuget'));
+    assert.strictEqual(managedRuntimeDependenciesAreCold(root), true);
+    fs.mkdirSync(path.join(root, 'FuncCoreTools'));
+    assert.strictEqual(managedRuntimeDependenciesAreCold(root), false);
     assert.strictEqual(path.basename(getFuncCoreToolsBinaryPath(root)), process.platform === 'win32' ? 'func.exe' : 'func');
   } finally {
     if (prior === undefined) delete process.env.LA_E2E_RUNTIME_DEPS_ROOT;
     else process.env.LA_E2E_RUNTIME_DEPS_ROOT = prior;
+    if (priorProvisionOwner === undefined) delete process.env.LA_E2E_DOTNET_PROVISION_OWNER;
+    else process.env.LA_E2E_DOTNET_PROVISION_OWNER = priorProvisionOwner;
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -2016,8 +2030,9 @@ function testBatchSuiteRegistryValidation() {
 function testBatchSuiteEnvironmentIsolation() {
   const suite = SUITE_REGISTRY.unitTests;
   const batchRoot = path.join(tempRoot, 'batch-env');
+  const admittedRuntimeRoot = path.join(tempRoot, 'admitted-batch-runtime');
   fs.mkdirSync(batchRoot, { recursive: true });
-  const context = createSuiteContext({ batchRoot, suite, index: 0, total: 1, now: 1 });
+  const context = createSuiteContext({ batchRoot, suite, index: 0, total: 1, now: 1, runtimeRoot: admittedRuntimeRoot });
   const env = buildSuiteEnvironment(
     {
       PATH: process.env.PATH,
@@ -2033,7 +2048,8 @@ function testBatchSuiteEnvironmentIsolation() {
 
   assert.strictEqual(env.LA_E2E_CLI_BATCH_MODE, '1');
   assert.strictEqual(env.LA_E2E_CLI_BATCH_SUITE_ID, 'unitTests');
-  assert.ok(env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT.startsWith(context.suiteRoot));
+  assert.strictEqual(env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, admittedRuntimeRoot);
+  assert.strictEqual(env.LA_E2E_RUNTIME_DEPS_ROOT, admittedRuntimeRoot);
   assert.ok(env.LA_E2E_CLI_USER_DATA_PARENT.startsWith(context.suiteRoot));
   assert.ok(env.LA_E2E_CLI_EXTENSIONS_DIR.startsWith(context.suiteRoot));
   assert.ok(env.LA_E2E_CLI_WORKSPACE_ROOT.startsWith(context.suiteRoot));

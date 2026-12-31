@@ -186,6 +186,8 @@ const stagedDotnet: {
     inventory: Record<string, unknown>[];
   };
   resolveRuntimeDependenciesRoot(env?: NodeJS.ProcessEnv): { root: string; owned: boolean };
+  ensureLocalProvisionedRuntime(env?: NodeJS.ProcessEnv): string;
+  registerOwnedRuntimeRoot(root: string): void;
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
   stagedDotnetEnvironment(admission: unknown, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 } = require(path.join(projectDir, 'scripts', 'vscode-staged-dotnet.js'));
@@ -2335,7 +2337,17 @@ async function main(): Promise<void> {
       );
     }
 
-    const depsRoot = source.depsRoot;
+    const overlayRoot = path.join(os.tmpdir(), 'la-e2e-test', `lsp-eperm-dependencies-${process.pid}`);
+    fs.rmSync(overlayRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
+    const depsRoot = stagedDotnet.ensureLocalProvisionedRuntime({
+      ...process.env,
+      LA_E2E_LOCAL_RUNTIME_CACHE_ROOT: overlayRoot,
+    });
+    stagedDotnet.registerOwnedRuntimeRoot(depsRoot);
+    process.env.LA_E2E_RUNTIME_ROOT_LIFETIME = 'session';
+    for (const [name, sourceDir] of requiredSourceDirs.filter(([name]) => name !== 'DotNetSDK')) {
+      fs.cpSync(sourceDir, path.join(depsRoot, name), { recursive: true });
+    }
     for (const artifactName of LSP_STALE_ARTIFACT_NAMES) {
       fs.rmSync(path.join(depsRoot, artifactName), { recursive: true, force: true, maxRetries: 3, retryDelay: 1000 });
     }

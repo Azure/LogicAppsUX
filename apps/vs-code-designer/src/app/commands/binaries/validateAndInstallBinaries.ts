@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See LICENSE.md in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { ext } from '../../../extensionVariables';
-import { defaultDotnetMajorVersion } from '../../../constants';
+import { DependencyVersion, defaultDotnetMajorVersion } from '../../../constants';
 import { localize } from '../../../localize';
 import { ensureRuntimeDependenciesDir, getDependencyTimeout } from '../../utils/binaries';
 import { ensureExtensionBundleHealthy, getBundleDependencyFeed } from '../../utils/bundleFeed';
@@ -59,8 +59,8 @@ export async function validateAndInstallBinaries(context: IActionContext) {
         dependenciesVersions = JSON.parse(e2eDependencyVersions) as IRuntimeDependencyVersions;
         if (
           dependenciesVersions.dotnetVersions !== '6,8,10' ||
-          dependenciesVersions.funcCoreTools !== '4.0.7030' ||
-          dependenciesVersions.nodejs !== '24.22.2'
+          dependenciesVersions.funcCoreTools !== DependencyVersion.funcCoreTools ||
+          dependenciesVersions.nodejs !== DependencyVersion.nodeJs
         ) {
           throw new Error('Invalid E2E runtime dependency version contract');
         }

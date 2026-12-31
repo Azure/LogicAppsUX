@@ -47,10 +47,20 @@ steps:
               throw "Direct SDK provisioning did not produce $version. Observed: $($observed -join '; ')"
             }
           }
+          $ownerToken = [guid]::NewGuid().ToString('N')
+          @{
+            schemaVersion = 1
+            runtimeRoot = $runtimeRoot
+            requiredSdkVersions = @('6.0.428', '8.0.428', '10.0.405')
+            ownerToken = $ownerToken
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runtimeRoot '.e2e-dotnet-provision.json') -Encoding utf8
           Write-Host "##vso[task.setvariable variable=LA_E2E_RUNTIME_DEPS_ROOT]$runtimeRoot"
           Write-Host "##vso[task.setvariable variable=LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT]$runtimeRoot"
           Write-Host "##vso[task.setvariable variable=LA_E2E_DOTNET_INSTALL_ROOT]$dotnetRoot"
           Write-Host "##vso[task.setvariable variable=LA_E2E_DOTNET_SOURCE_ROOT]$dotnetRoot"
+          Write-Host "##vso[task.setvariable variable=LA_E2E_DOTNET_PROVISION_OWNER]$ownerToken"
+          Write-Host "##vso[task.setvariable variable=LA_E2E_DOTNET_STAGE_OWNER]$ownerToken"
+          Write-Host "##vso[task.setvariable variable=LA_E2E_RUNTIME_ROOT_LIFETIME]job"
           Write-Host "##vso[task.setvariable variable=DOTNET_INSTALL_DIR]$dotnetRoot"
           Write-Host "##vso[task.setvariable variable=DOTNET_ROOT]$dotnetRoot"
           Write-Host "##vso[task.prependpath]$dotnetRoot"

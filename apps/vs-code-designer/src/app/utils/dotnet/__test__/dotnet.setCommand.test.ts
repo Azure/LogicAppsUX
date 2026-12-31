@@ -239,6 +239,7 @@ describe('dotnet command resolution', () => {
       const result = await getLocalDotNetVersionFromBinaries('8');
 
       expect(result).toBe('8.0.100');
+      expect(fs.readdirSync).toHaveBeenCalledWith(path.join(BIN_ROOT, 'DotNetSDK', 'sdk'), { withFileTypes: true });
     });
 
     it('returns null when a major version is provided but no folder satisfies the range', async () => {

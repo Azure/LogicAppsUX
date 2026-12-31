@@ -41,9 +41,13 @@ const explicitlySelected = (label) =>
 const nativeEditorClickWorkspace = path.join(__dirname, 'scripts', 'fixtures', 'native-editor-click');
 const vscodeVersion = process.env.LA_E2E_CLI_VSCODE_VERSION || 'stable';
 const dependencyRoot =
-  process.env.LA_E2E_CLI_BATCH_MODE === '1' && !process.env.LA_E2E_RUNTIME_DEPS_ROOT && !process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT
-    ? failBatchRuntimeDependencyRoot()
-    : stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root;
+  process.env.LA_E2E_CONFIG_INSPECTION_ONLY === '1'
+    ? path.join(tmpdir(), `logicapps-e2e-config-inspection-${process.pid}`)
+    : process.env.LA_E2E_CLI_BATCH_MODE === '1' &&
+        !process.env.LA_E2E_RUNTIME_DEPS_ROOT &&
+        !process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT
+      ? failBatchRuntimeDependencyRoot()
+      : stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root;
 const stagedDotnetAdmission =
   process.env.LA_E2E_CONFIG_INSPECTION_ONLY === '1'
     ? {
@@ -55,6 +59,8 @@ const stagedDotnetAdmission =
         requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'],
         sourceRoot: path.join(dependencyRoot, 'DotNetSDK'),
         ownerToken: 'config-inspection',
+        provisionOwnerToken: 'config-inspection',
+        rootLifetime: 'session',
       }
     : stagedDotnet.ensureStagedDotnetSdk(dependencyRoot, process.env);
 const dotnetEnvironment = stagedDotnet.stagedDotnetEnvironment(stagedDotnetAdmission, process.env);

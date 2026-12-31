@@ -644,17 +644,34 @@ async function main(): Promise<void> {
       fs.mkdirSync(sdk, { recursive: true });
       fs.writeFileSync(path.join(sdk, 'dotnet.dll'), `unit-${version}`);
     }
+    const provisionOwner = 'regeneration-unit-provision';
+    fs.writeFileSync(
+      path.join(dependencyRoot, '.e2e-dotnet-provision.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        runtimeRoot: dependencyRoot,
+        requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'],
+        ownerToken: provisionOwner,
+      })
+    );
     const dotnetAdmission = stagedDotnet.stageDotnetSdk(
       dependencyRoot,
       {
         ...process.env,
         LA_E2E_RUNTIME_DEPS_ROOT: dependencyRoot,
         LA_E2E_DOTNET_SOURCE_ROOT: dotnetSource,
+        LA_E2E_DOTNET_PROVISION_OWNER: provisionOwner,
         LA_E2E_DOTNET_STAGE_OWNER: 'regeneration-unit',
       },
       {
         execFileSync: (_file: string, args: string[]) =>
-          args[0] === '--list-sdks' ? '6.0.428 [unit]\n8.0.428 [unit]\n10.0.405 [unit]\n' : '10.0.405\n',
+          path.basename(_file).toLowerCase().startsWith('func')
+            ? '4.0.7030\n'
+            : path.basename(_file).toLowerCase().startsWith('node')
+              ? 'v24.22.2\n'
+              : args[0] === '--list-sdks'
+                ? '6.0.428 [unit]\n8.0.428 [unit]\n10.0.405 [unit]\n'
+                : '10.0.405\n',
       }
     );
     process.env.LA_E2E_RUNTIME_DEPS_ROOT = dependencyRoot;
@@ -1172,7 +1189,8 @@ async function main(): Promise<void> {
     assert.ok(preparation.includes('runtime-dependency-bootstrap-${preparationId}.cleanup-ledger.json'));
     assert.ok(preparation.includes("LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '0'"));
     assert.ok(preparation.includes("LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1'"));
-    assert.ok(preparation.includes("process.platform === 'win32' && runtimeEmpty"));
+    assert.ok(preparation.includes("process.platform === 'win32' && runtimeCold"));
+    assert.ok(preparation.includes('managedRuntimeDependenciesAreCold(runtimeDependenciesRoot)'));
     assert.ok(preparation.includes('LA_E2E_CLI_RUNTIME_DEPENDENCY_BOOTSTRAP_TIMEOUT_MS'));
     assert.ok(preparation.includes('windowsColdRuntimeDependencyBootstrapTimeoutMs'));
     assert.ok(preparation.includes('await waitForRuntime(runtimeDependenciesRoot'));

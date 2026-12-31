@@ -1,4 +1,4 @@
-/* global __dirname, process, require */
+/* global __dirname, process, require, Buffer */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -32,7 +32,17 @@ function provisionFixture(root, versions = staged.requiredSdkVersions) {
     fs.mkdirSync(path.join(dotnetRoot, directory), { recursive: true });
     fs.writeFileSync(path.join(dotnetRoot, directory, file), `${directory}/${file}`);
   }
-  return { runtimeRoot, dotnetRoot, binary };
+  const provisionOwner = `provision-${path.basename(root)}`;
+  fs.writeFileSync(
+    path.join(runtimeRoot, staged.provisionFileName),
+    JSON.stringify({
+      schemaVersion: 1,
+      runtimeRoot,
+      requiredSdkVersions: [...staged.requiredSdkVersions],
+      ownerToken: provisionOwner,
+    })
+  );
+  return { runtimeRoot, dotnetRoot, binary, provisionOwner };
 }
 
 function fakeExec(_file, args) {
@@ -46,6 +56,8 @@ function admissionEnv(fixture, overrides = {}) {
   return {
     LA_E2E_RUNTIME_DEPS_ROOT: fixture.runtimeRoot,
     LA_E2E_DOTNET_INSTALL_ROOT: fixture.dotnetRoot,
+    LA_E2E_DOTNET_PROVISION_OWNER: fixture.provisionOwner,
+    LA_E2E_DOTNET_STAGE_OWNER: 'run-owner',
     DOTNET_INSTALL_DIR: fixture.dotnetRoot,
     DOTNET_ROOT: fixture.dotnetRoot,
     PATH: fixture.dotnetRoot,
@@ -62,27 +74,58 @@ test('outside-root classification handles same-drive and cross-drive Windows pat
   assert.equal(staged.isOutsideRoot('C:\\owned', 'D:\\source', path.win32), true);
 });
 
-test('local root is unique, test-owned, memoized, and never falls back to the user cache', () => {
-  const created = [];
-  const first = staged.resolveRuntimeDependenciesRoot(
-    {},
-    {
-      tmpdir: () => os.tmpdir(),
-      mkdtempSync: (prefix) => {
-        const root = fs.mkdtempSync(prefix);
-        created.push(root);
-        return root;
-      },
-      skipHooks: true,
+test('local root uses a stable version-keyed cache, provisions once, and never falls back to the user cache', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'logicapps-e2e-local-cache-test-'));
+  const keys = [
+    'LA_E2E_RUNTIME_DEPS_ROOT',
+    'LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT',
+    'LA_E2E_DOTNET_INSTALL_ROOT',
+    'LA_E2E_DOTNET_SOURCE_ROOT',
+    'LA_E2E_DOTNET_PROVISION_OWNER',
+    'LA_E2E_DOTNET_STAGE_OWNER',
+    'DOTNET_INSTALL_DIR',
+    'DOTNET_ROOT',
+  ];
+  const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys) delete process.env[key];
+  let provisions = 0;
+  const dependencies = {
+    localCacheRoot: root,
+    provisionDotnet: (dotnetRoot, versions) => {
+      provisions++;
+      fs.writeFileSync(path.join(dotnetRoot, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'), 'dotnet-host');
+      for (const version of versions) {
+        const sdk = path.join(dotnetRoot, 'sdk', version);
+        fs.mkdirSync(sdk, { recursive: true });
+        fs.writeFileSync(path.join(sdk, 'dotnet.dll'), version);
+      }
+    },
+  };
+  try {
+    const first = staged.resolveRuntimeDependenciesRoot({}, dependencies);
+    const firstAdmission = staged.stageDotnetSdk(first.root, process.env, { execFileSync: fakeExec });
+    staged._test.resetForTests();
+    for (const key of keys) delete process.env[key];
+    const second = staged.resolveRuntimeDependenciesRoot({}, dependencies);
+    const secondAdmission = staged.stageDotnetSdk(second.root, process.env, { execFileSync: fakeExec });
+    assert.equal(first.root, second.root);
+    assert.equal(first.localCache, true);
+    assert.equal(provisions, 1);
+    assert.notEqual(firstAdmission.ownerToken, secondAdmission.ownerToken);
+    assert.equal(
+      process.env.LA_E2E_DOTNET_PROVISION_OWNER,
+      JSON.parse(fs.readFileSync(path.join(root, staged.provisionFileName))).ownerToken
+    );
+    assert.ok(first.root.startsWith(os.tmpdir()));
+    assert.ok(!first.root.includes(path.join(os.homedir(), '.azurelogicapps')));
+    assert.ok(fs.existsSync(path.join(root, staged.provisionFileName)));
+  } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
-  );
-  const second = staged.resolveRuntimeDependenciesRoot({}, { skipHooks: true });
-  assert.equal(first.root, second.root);
-  assert.equal(first.owned, true);
-  assert.equal(created.length, 1);
-  assert.ok(first.root.startsWith(os.tmpdir()));
-  assert.ok(!first.root.includes(path.join(os.homedir(), '.azurelogicapps')));
-  fs.rmSync(first.root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('missing, incomplete, and wrong required SDK sets fail before Code can launch with actionable provisioning guidance', () => {
@@ -99,6 +142,35 @@ test('missing, incomplete, and wrong required SDK sets fail before Code can laun
       () => staged.stageDotnetSdk(incomplete.runtimeRoot, admissionEnv(incomplete), { execFileSync: fakeExec }),
       /6\.0\.428 is missing/
     );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('warm managed dependency caches are retained only at the exact pinned Functions and Node versions', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'managed-dependency-cache-'));
+  try {
+    const func = path.join(root, 'FuncCoreTools', process.platform === 'win32' ? 'func.exe' : 'func');
+    const node = path.join(root, 'NodeJs', process.platform === 'win32' ? 'node.exe' : 'node');
+    fs.mkdirSync(path.dirname(func), { recursive: true });
+    fs.mkdirSync(path.dirname(node), { recursive: true });
+    fs.writeFileSync(func, 'func');
+    fs.writeFileSync(node, 'node');
+    staged.prepareManagedDependencyCache(root, {
+      execFileSync: (file) => (path.basename(file).toLowerCase().startsWith('func') ? '4.0.7000\n' : 'v24.22.1\n'),
+    });
+    assert.equal(fs.existsSync(path.join(root, 'FuncCoreTools')), false);
+    assert.equal(fs.existsSync(path.join(root, 'NodeJs')), false);
+
+    fs.mkdirSync(path.dirname(func), { recursive: true });
+    fs.mkdirSync(path.dirname(node), { recursive: true });
+    fs.writeFileSync(func, 'func');
+    fs.writeFileSync(node, 'node');
+    staged.prepareManagedDependencyCache(root, {
+      execFileSync: (file) => (path.basename(file).toLowerCase().startsWith('func') ? '4.0.7030\n' : 'v24.22.2\n'),
+    });
+    assert.equal(fs.existsSync(path.join(root, 'FuncCoreTools')), true);
+    assert.equal(fs.existsSync(path.join(root, 'NodeJs')), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -277,6 +349,7 @@ test('stale admission from another session fails and is never replaced by source
     staged.stageDotnetSdk(fixture.runtimeRoot, admissionEnv(fixture, { LA_E2E_DOTNET_STAGE_OWNER: 'old-job' }), {
       execFileSync: fakeExec,
     });
+
     staged._test.resetForTests();
     assert.throws(
       () =>
@@ -285,6 +358,42 @@ test('stale admission from another session fails and is never replaced by source
         }),
       /stale cache or receipt reuse is forbidden/
     );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('multiple intended processes can share one job admission with the exported owner token', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-shared-owner-'));
+  try {
+    const fixture = provisionFixture(root);
+    const env = admissionEnv(fixture, { LA_E2E_DOTNET_STAGE_OWNER: 'shared-job-owner' });
+    const first = staged.stageDotnetSdk(fixture.runtimeRoot, env, { execFileSync: fakeExec });
+    staged._test.resetForTests();
+    const second = staged.ensureStagedDotnetSdk(fixture.runtimeRoot, env, { execFileSync: fakeExec });
+    assert.equal(second.ownerToken, first.ownerToken);
+    assert.equal(second.inventorySha256, first.inventorySha256);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('receipt tampering and rebase attempts fail without rewriting the existing receipt', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-receipt-tamper-'));
+  try {
+    const fixture = provisionFixture(root);
+    const admission = staged.stageDotnetSdk(fixture.runtimeRoot, admissionEnv(fixture), { execFileSync: fakeExec });
+    const tampered = JSON.parse(fs.readFileSync(admission.admissionPath, 'utf8'));
+    tampered.schemaVersion = 999;
+    const tamperedBytes = Buffer.from(JSON.stringify(tampered));
+    fs.writeFileSync(admission.admissionPath, tamperedBytes);
+    staged._test.resetForTests();
+    assert.throws(() => staged.verifyStagedDotnetSdk(fixture.runtimeRoot, { full: false }), /schema differs/);
+    assert.throws(
+      () => staged.stageDotnetSdk(fixture.runtimeRoot, admissionEnv(fixture), { execFileSync: fakeExec }),
+      /admission already exists/
+    );
+    assert.deepEqual(fs.readFileSync(admission.admissionPath), tamperedBytes);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -323,9 +432,20 @@ test('cleanup retries failures and process signal cleanup removes owned roots wi
   const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.equal(fs.existsSync(childRoot), false);
+
+  const cacheParent = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-cache-survives-'));
+  const cacheFixture = provisionFixture(cacheParent);
+  const cacheScript = [
+    `const h=require(${JSON.stringify(helper)});`,
+    `h.ensureLocalProvisionedRuntime({LA_E2E_LOCAL_RUNTIME_CACHE_ROOT:${JSON.stringify(cacheFixture.runtimeRoot)}});`,
+  ].join('');
+  const cacheResult = spawnSync(process.execPath, ['-e', cacheScript], { encoding: 'utf8' });
+  assert.equal(cacheResult.status, 0, cacheResult.stderr);
+  assert.equal(fs.existsSync(cacheFixture.runtimeRoot), true, 'Stable provisioned cache must not be deleted on process exit');
+  fs.rmSync(cacheParent, { recursive: true, force: true });
 });
 
-test('.vscode-test config import behavior cleans its locally owned runtime root on exit', () => {
+test('.vscode-test config inspection never provisions or leaks a local runtime cache', () => {
   const projectRoot = path.resolve(__dirname, '..');
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-config-runtime-cleanup-'));
   try {
@@ -345,7 +465,7 @@ test('.vscode-test config import behavior cleans its locally owned runtime root 
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(
-      fs.readdirSync(temporary).filter((entry) => entry.startsWith('logicapps-e2e-runtime-')),
+      fs.readdirSync(temporary).filter((entry) => entry.startsWith('logicapps-e2e-local-cache')),
       []
     );
   } finally {
@@ -360,6 +480,7 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   const cli = fs.readFileSync(path.join(projectRoot, 'scripts', 'run-e2e-cli.js'), 'utf8');
   const extester = fs.readFileSync(path.join(projectRoot, 'src', 'test', 'ui', 'run-e2e.ts'), 'utf8');
   const observer = fs.readFileSync(path.join(projectRoot, 'scripts', 'vscode-lifecycle-observer.js'), 'utf8');
+  const productConstants = fs.readFileSync(path.join(projectRoot, 'src', 'constants.ts'), 'utf8');
   const adoSetup = fs.readFileSync(path.join(repoRoot, '.azure-pipelines', 'templates', 'vscode-e2e-cli-setup.yml'), 'utf8');
   const adoRunSuite = fs.readFileSync(path.join(repoRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8');
   const adoPipeline = fs.readFileSync(path.join(repoRoot, '.config', 'vscode-e2e-cli.1es.yml'), 'utf8');
@@ -379,8 +500,23 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   assert.match(adoRunSuite, /vscode-e2e-cli-setup\.yml@self[\s\S]*includeDotNet: true/);
   assert.match(adoPipeline, /vscode-e2e-cli-setup\.yml@self[\s\S]*includeDotNet: true/);
   assert.doesNotMatch(adoRunSuite, /Agent\.TempDirectory[\\/]runtime-dependencies/);
-  assert.match(action, /dotnet-install\.ps1/);
+  assert.match(action, /actions\/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1/);
+  assert.doesNotMatch(action, /dotnet-install\.(?:ps1|sh)|LASTEXITCODE/);
+  assert.match(action, /DOTNET_INSTALL_DIR: \$\{\{ runner\.temp \}\}\/logicapps-e2e-runtime\/DotNetSDK/);
   assert.match(action, /runner\.temp/);
+  assert.match(action, /\$IsWindows/);
+  assert.match(action, /LA_E2E_DOTNET_PROVISION_OWNER=\$ownerToken/);
+  assert.match(action, /LA_E2E_DOTNET_STAGE_OWNER=\$ownerToken/);
+  assert.equal(
+    path.posix.join('/runner/temp', 'logicapps-e2e-runtime', 'DotNetSDK', 'dotnet'),
+    '/runner/temp/logicapps-e2e-runtime/DotNetSDK/dotnet'
+  );
+  assert.equal(
+    path.win32.join('D:\\runner\\temp', 'logicapps-e2e-runtime', 'DotNetSDK', 'dotnet.exe'),
+    'D:\\runner\\temp\\logicapps-e2e-runtime\\DotNetSDK\\dotnet.exe'
+  );
+  assert.match(productConstants, new RegExp(`funcCoreTools:\\s*'${staged.requiredFuncCoreToolsVersion.replaceAll('.', '\\.')}'`));
+  assert.match(productConstants, new RegExp(`nodeJs:\\s*'${staged.requiredNodeJsVersion.replaceAll('.', '\\.')}'`));
 
   const jobMatches = [...github.matchAll(/^ {2}([A-Za-z0-9_-]+):\r?$/gm)];
   const launchJobs = [];
@@ -398,6 +534,8 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   }
   assert.ok(launchJobs.length >= 10, `Expected all VS Code launch jobs, observed ${JSON.stringify(launchJobs)}`);
   assert.doesNotMatch(github, /uses: actions\/setup-dotnet@/);
+  assert.match(github, /la-runtime-deps-\$\{\{ runner\.os \}\}-func-4\.0\.7030-node-24\.22\.2-v4/);
+  assert.match(action, /vscode-e2e-dotnet-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-6\.0\.428-8\.0\.428-10\.0\.405-v1/);
   assert.doesNotMatch(github, /\.azurelogicapps\/dependencies/);
   assert.doesNotMatch(github, /\.azurelogicapps\/dependencies\/DotNetSDK/);
   assert.doesNotMatch(github, /path:\s*~\/\.azurelogicapps\/dependencies\s*$/m);

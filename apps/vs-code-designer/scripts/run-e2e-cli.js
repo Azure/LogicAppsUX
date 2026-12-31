@@ -534,7 +534,13 @@ async function runDirectFamily(suiteId, visibleDelayMs, options = {}) {
   const resultsDir = path.resolve(options.resultsDir || path.join(__dirname, '..', '.vscode-test', 'results'));
   invalidateDirectFamilyStableReceipts(suite, resultsDir);
   const batchRoot = createBatchRoot({ batchRoot: options.batchRoot || process.env.LA_E2E_CLI_BATCH_ROOT });
-  const createdContext = createSuiteContext({ batchRoot, suite, index: 0, total: 1 });
+  const createdContext = createSuiteContext({
+    batchRoot,
+    suite,
+    index: 0,
+    total: 1,
+    runtimeRoot: process.env.LA_E2E_RUNTIME_DEPS_ROOT || process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+  });
   const executionUserDataParent = getDirectFamilyUserDataParent(process.env, createdContext.userDataParent);
   const context = applyInheritedOrderedEvidenceContext(
     {
@@ -1941,7 +1947,7 @@ async function runWorkspaceArtifactRegeneration({ run = runVscodeTest, waitForRu
   const runtimeDependenciesRoot = process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
   assert.ok(runtimeDependenciesRoot, 'Workspace artifact regeneration requires the direct family runtime dependency root');
   fs.mkdirSync(runtimeDependenciesRoot, { recursive: true });
-  const runtimeEmpty = fs.readdirSync(runtimeDependenciesRoot).length === 0;
+  const runtimeCold = managedRuntimeDependenciesAreCold(runtimeDependenciesRoot);
   const { windowsColdRuntimeDependencyBootstrapTimeoutMs } = require('../out/test/e2e/runtimeDependencyBootstrapTimeout');
   const preparationRoot = getLifecycleArtifactDir('workspace-artifact-regeneration');
   fs.mkdirSync(preparationRoot, { recursive: true });
@@ -1951,8 +1957,8 @@ async function runWorkspaceArtifactRegeneration({ run = runVscodeTest, waitForRu
       LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
       LA_E2E_CLI_ORDERED_EVIDENCE_ENABLED: '0',
       LA_E2E_CLI_INCLUDE_RUNTIME_DEPENDENCY_BOOTSTRAP: '1',
-      LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: runtimeEmpty ? '1' : '0',
-      LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: runtimeEmpty ? '1' : '0',
+      LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: runtimeCold ? '1' : '0',
+      LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: runtimeCold ? '1' : '0',
       LA_E2E_CLI_REQUIRE_WORKSPACE_REGENERATION: '0',
       LA_E2E_CLI_REQUIRE_WORKSPACE_CANCEL: '0',
       LA_E2E_CLI_CREATE_WORKSPACE_CASE: '',
@@ -1968,7 +1974,7 @@ async function runWorkspaceArtifactRegeneration({ run = runVscodeTest, waitForRu
       LA_E2E_CLI_SUITE_CLEANUP_LEDGER_PATH: path.join(preparationRoot, `runtime-dependency-bootstrap-${preparationId}.cleanup-ledger.json`),
       LA_E2E_CLI_PROFILE_PHASE: 'workspace-artifact-regeneration-bootstrap',
       LA_E2E_CLI_USER_DATA_SUFFIX: `workspace-artifact-regeneration-bootstrap-${preparationId}`,
-      ...(process.platform === 'win32' && runtimeEmpty
+      ...(process.platform === 'win32' && runtimeCold
         ? {
             LA_E2E_CLI_RUNTIME_DEPENDENCY_BOOTSTRAP_TIMEOUT_MS: String(windowsColdRuntimeDependencyBootstrapTimeoutMs),
           }
@@ -2026,6 +2032,7 @@ async function runHttpTimeoutLifecycle({
     const commonEnv = {
       ...azureCredentialEnv,
       LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
+      LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot,
       LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: phaseResultsPath,
       LA_E2E_CLI_WORKSPACE_PARENT: workspaceParent,
       LA_E2E_CLI_HTTP_TIMEOUT_REQUEST_MANIFEST: manifestPath,
@@ -2152,6 +2159,7 @@ async function runRunAfterPersistenceLifecycle({
     const commonEnv = {
       ...getSuiteScopedAzureEnv(process.env),
       LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
+      LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot,
       LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: phaseResultsPath,
       LA_E2E_CLI_WORKSPACE_PARENT: workspaceParent,
       LA_E2E_CLI_WORKSPACE_LIFECYCLE_MANIFEST: manifestPath,
@@ -2296,6 +2304,7 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
     LA_E2E_CLI_WORKSPACE_PARENT: workspaceParent,
     LA_E2E_CLI_WORKSPACE_LIFECYCLE_MANIFEST: manifestPath,
     LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: dependencyRoot,
+    LA_E2E_RUNTIME_DEPS_ROOT: dependencyRoot,
     LA_E2E_CLI_DISABLE_UNOWNED_PORT_KILL: '1',
     LA_E2E_CLI_DEFER_WORKSPACE_CLEANUP: '1',
   };
@@ -2310,8 +2319,8 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
         ...phaseEnv,
         LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: dependencyRoot,
         LA_E2E_CLI_INCLUDE_RUNTIME_DEPENDENCY_BOOTSTRAP: '1',
-        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: '0',
-        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: '0',
+        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: managedRuntimeDependenciesAreCold(dependencyRoot) ? '1' : '0',
+        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: managedRuntimeDependenciesAreCold(dependencyRoot) ? '1' : '0',
         LA_E2E_CLI_MINIMAL_ACTIVATION: '1',
         LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1',
         LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1',
@@ -2540,6 +2549,7 @@ async function runMsnWeatherLifecycle(
   const commonEnv = {
     ...directEvidence,
     LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
+    LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot,
     LA_E2E_CLI_EXPECT_AZURE_LOGIC_APPS_CHANNEL: '1',
     LA_E2E_CLI_VSCODE_LOG_ARTIFACT_LABEL: 'msnWeatherLifecycle',
     LA_E2E_CLI_MSN_LIFECYCLE_INVOCATION: require('crypto').randomUUID(),
@@ -2555,8 +2565,8 @@ async function runMsnWeatherLifecycle(
       extraEnv: {
         ...commonEnv,
         LA_E2E_CLI_INCLUDE_RUNTIME_DEPENDENCY_BOOTSTRAP: '1',
-        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: '0',
-        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: '0',
+        LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: managedRuntimeDependenciesAreCold(runtimeDependenciesRoot) ? '1' : '0',
+        LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: managedRuntimeDependenciesAreCold(runtimeDependenciesRoot) ? '1' : '0',
         LA_E2E_CLI_MINIMAL_ACTIVATION: '1',
         LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1',
         LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1',
@@ -2630,7 +2640,7 @@ async function runMsnWeatherLifecycle(
         }
       },
       async () => {
-        if (processCleanup.verified && !outerContainmentOwnsRoots) {
+        if (processCleanup.verified && !outerContainmentOwnsRoots && process.env.LA_E2E_RUNTIME_ROOT_LIFETIME === 'session') {
           await cleanupRuntime(runtimeDependenciesRoot);
         }
       },
@@ -3058,20 +3068,34 @@ function createIsolatedRuntimeDependenciesRoot(label) {
   return root;
 }
 
+function managedRuntimeDependenciesAreCold(root) {
+  return ['FuncCoreTools', 'NodeJs'].every((dependency) => !fs.existsSync(path.join(root, dependency)));
+}
+
 function assertSafeRuntimeDependenciesRoot(root) {
   const resolvedRoot = path.resolve(root);
-  const tempRoot = path.resolve(os.tmpdir());
   const userCacheRoot = path.resolve(os.homedir(), '.azurelogicapps', 'dependencies');
-  const relativeToTempRoot = path.relative(tempRoot, resolvedRoot);
-  const ownedTopLevel = relativeToTempRoot.split(path.sep)[0];
 
   if (path.relative(userCacheRoot, resolvedRoot) === '') {
     throw new Error(`[runtime-deps] Refusing to use the user's Azure Logic Apps dependency cache as an isolated root: ${resolvedRoot}`);
   }
 
-  if (relativeToTempRoot.startsWith('..') || path.isAbsolute(relativeToTempRoot) || !ownedTopLevel.startsWith('logicapps-e2e-runtime')) {
-    throw new Error(`[runtime-deps] Isolated dependency root must be a test-owned directory under ${tempRoot}: ${resolvedRoot}`);
-  }
+  const provisionPath = path.join(resolvedRoot, stagedDotnet.provisionFileName);
+  const admissionPath = path.join(resolvedRoot, stagedDotnet.admissionFileName);
+  const proofPath = fs.existsSync(admissionPath) ? admissionPath : provisionPath;
+  assert.ok(fs.existsSync(proofPath), `[runtime-deps] Job-owned runtime root lacks provisioning/admission identity: ${resolvedRoot}`);
+  const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
+  const normalize = (value) => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value));
+  assert.strictEqual(
+    normalize(proof.runtimeRoot),
+    normalize(resolvedRoot),
+    '[runtime-deps] Runtime ownership proof names a different root'
+  );
+  const expectedOwner = fs.existsSync(admissionPath) ? process.env.LA_E2E_DOTNET_STAGE_OWNER : process.env.LA_E2E_DOTNET_PROVISION_OWNER;
+  assert.ok(
+    proof.ownerToken && proof.ownerToken === expectedOwner,
+    '[runtime-deps] Runtime ownership proof belongs to another job/session'
+  );
 }
 
 function getFuncCoreToolsBinaryPath(runtimeDependenciesRoot) {
@@ -3222,6 +3246,7 @@ function writeRuntimeDependencyProbe(lifecycleDir, lifecycleRunId, runtimeDepend
 
 async function cleanupRuntimeDependenciesRoot(runtimeDependenciesRoot) {
   try {
+    assertSafeRuntimeDependenciesRoot(runtimeDependenciesRoot);
     await removePathWithRetry(runtimeDependenciesRoot, {
       onRetry: ({ attempts, code, elapsedMs }) =>
         console.warn(
@@ -4715,6 +4740,7 @@ module.exports = {
     copyAzureLogicAppsChannelLogs,
     createOwnedWorkspaceParent,
     createIsolatedRuntimeDependenciesRoot,
+    managedRuntimeDependenciesAreCold,
     findAzureLogicAppsChannelLogs,
     getCodefulDebugTasksRunExtraEnv,
     getMsnWeatherAzureTargetEnv,

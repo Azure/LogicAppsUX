@@ -7,6 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const admissionFileName = '.e2e-staged-dotnet.json';
+const provisionFileName = '.e2e-dotnet-provision.json';
 const ownerTokenVariable = 'LA_E2E_DOTNET_STAGE_OWNER';
 const runtimeRootVariable = 'LA_E2E_RUNTIME_DEPS_ROOT';
 const requiredSdkVersions = Object.freeze(['6.0.428', '8.0.428', '10.0.405']);
@@ -22,7 +23,9 @@ const admissionCache = new Map();
 const fullVerificationCache = new Map();
 const ownedRuntimeRoots = new Set();
 let localRuntimeRoot;
+let localRunOwnerToken;
 let cleanupHooksRegistered = false;
+let sessionCleanupHooksRegistered = false;
 
 function normalizedPath(value, pathImplementation = path) {
   const resolved = pathImplementation.resolve(value);
@@ -55,12 +58,124 @@ function resolveRuntimeDependenciesRoot(env = process.env, dependencies = {}) {
   const explicit = env[runtimeRootVariable]?.trim() || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT?.trim();
   if (explicit) return Object.freeze({ root: path.resolve(explicit), owned: false });
   if (!localRuntimeRoot) {
-    localRuntimeRoot = (dependencies.mkdtempSync || fs.mkdtempSync)(
-      path.join((dependencies.tmpdir || os.tmpdir)(), 'logicapps-e2e-runtime-')
-    );
-    registerOwnedRuntimeRoot(localRuntimeRoot, dependencies);
+    localRuntimeRoot = ensureLocalProvisionedRuntime(env, dependencies);
   }
-  return Object.freeze({ root: localRuntimeRoot, owned: true });
+  return Object.freeze({ root: localRuntimeRoot, owned: false, localCache: true });
+}
+
+function provisionLocalDotnet(dotnetRoot, dependencies = {}) {
+  if (dependencies.provisionDotnet) return dependencies.provisionDotnet(dotnetRoot, requiredSdkVersions);
+  const temporary = path.join(os.tmpdir(), `dotnet-install-${crypto.randomUUID()}${process.platform === 'win32' ? '.ps1' : '.sh'}`);
+  try {
+    if (process.platform === 'win32') {
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          `Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile '${temporary.replaceAll("'", "''")}'`,
+        ],
+        { stdio: 'inherit' }
+      );
+      for (const version of requiredSdkVersions) {
+        execFileSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            temporary,
+            '-Version',
+            version,
+            '-InstallDir',
+            dotnetRoot,
+            '-NoPath',
+          ],
+          { stdio: 'inherit' }
+        );
+      }
+    } else {
+      execFileSync('curl', ['-fsSL', 'https://dot.net/v1/dotnet-install.sh', '-o', temporary], { stdio: 'inherit' });
+      fs.chmodSync(temporary, 0o700);
+      for (const version of requiredSdkVersions) {
+        execFileSync('bash', [temporary, '--version', version, '--install-dir', dotnetRoot, '--no-path'], { stdio: 'inherit' });
+      }
+    }
+  } catch (error) {
+    throw new Error(
+      `Unable to provision the pinned local E2E SDK cache at ${dotnetRoot}. Ensure the host is online or pre-provision LA_E2E_RUNTIME_DEPS_ROOT with ${requiredSdkVersions.join(
+        ', '
+      )}. ${error instanceof Error ? error.message : String(error)}`
+    );
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
+function ensureLocalProvisionedRuntime(env = process.env, dependencies = {}) {
+  const cacheKey = `${process.platform}-${process.arch}-${requiredSdkVersions.join('_')}`;
+  const runtimeRoot = path.resolve(
+    env.LA_E2E_LOCAL_RUNTIME_CACHE_ROOT ||
+      dependencies.localCacheRoot ||
+      path.join((dependencies.tmpdir || os.tmpdir)(), 'logicapps-e2e-local-cache', cacheKey)
+  );
+  const dotnetRoot = path.join(runtimeRoot, 'DotNetSDK');
+  fs.mkdirSync(dotnetRoot, { recursive: true });
+  try {
+    assertRequiredSdks(dotnetRoot);
+  } catch {
+    fs.rmSync(dotnetRoot, { recursive: true, force: true });
+    fs.mkdirSync(dotnetRoot, { recursive: true });
+    provisionLocalDotnet(dotnetRoot, dependencies);
+    assertRequiredSdks(dotnetRoot);
+  }
+  const provisionPath = path.join(runtimeRoot, provisionFileName);
+  let provisionReceipt;
+  if (fs.existsSync(provisionPath)) {
+    provisionReceipt = JSON.parse(fs.readFileSync(provisionPath, 'utf8'));
+  } else {
+    provisionReceipt = {
+      schemaVersion: 1,
+      runtimeRoot,
+      requiredSdkVersions: [...requiredSdkVersions],
+      ownerToken: crypto.randomUUID(),
+    };
+    writeAtomicJson(provisionPath, provisionReceipt);
+  }
+  localRunOwnerToken ||= crypto.randomUUID();
+  Object.assign(process.env, {
+    [runtimeRootVariable]: runtimeRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeRoot,
+    LA_E2E_DOTNET_INSTALL_ROOT: dotnetRoot,
+    LA_E2E_DOTNET_SOURCE_ROOT: dotnetRoot,
+    LA_E2E_DOTNET_PROVISION_OWNER: provisionReceipt.ownerToken,
+    [ownerTokenVariable]: localRunOwnerToken,
+    LA_E2E_RUNTIME_ROOT_LIFETIME: 'cache',
+    DOTNET_INSTALL_DIR: dotnetRoot,
+    DOTNET_ROOT: dotnetRoot,
+  });
+  const admissionPath = path.join(runtimeRoot, admissionFileName);
+  if (fs.existsSync(admissionPath)) {
+    const prior = JSON.parse(fs.readFileSync(admissionPath, 'utf8'));
+    if (prior.ownerToken !== localRunOwnerToken) fs.rmSync(admissionPath, { force: true });
+  }
+  registerSessionArtifactCleanup(runtimeRoot);
+  return runtimeRoot;
+}
+
+function registerSessionArtifactCleanup(runtimeRoot) {
+  if (sessionCleanupHooksRegistered) return;
+  sessionCleanupHooksRegistered = true;
+  process.once('exit', () => {
+    for (const relative of [admissionFileName, '.dotnet-cli-home', '.nuget']) {
+      fs.rmSync(path.join(runtimeRoot, relative), { recursive: true, force: true });
+    }
+  });
 }
 
 function cleanupRuntimeRoot(root, dependencies = {}) {
@@ -135,7 +250,22 @@ function resolveProvisionedDotnetRoot(runtimeRoot, env = process.env) {
       'CUSTOMCODE_DOTNET_BINARY_PATH must be the admitted staged dotnet executable'
     );
   }
+
   return physicalExpected;
+}
+
+function readProvisioningReceipt(runtimeRoot, env = process.env) {
+  const file = path.join(runtimeRoot, provisionFileName);
+  assert.ok(fs.existsSync(file), `SDK provisioning receipt is missing: ${file}`);
+  const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(receipt.schemaVersion, 1, 'SDK provisioning receipt schema differs');
+  assert.ok(samePath(receipt.runtimeRoot, runtimeRoot), 'SDK provisioning receipt root differs');
+  assert.deepEqual(receipt.requiredSdkVersions, [...requiredSdkVersions], 'SDK provisioning receipt versions differ');
+  assert.ok(
+    receipt.ownerToken && env.LA_E2E_DOTNET_PROVISION_OWNER === receipt.ownerToken,
+    'SDK provisioning owner token differs from this job/session'
+  );
+  return receipt;
 }
 
 function assertRequiredSdks(root, versions = requiredSdkVersions) {
@@ -153,6 +283,50 @@ function assertRequiredSdks(root, versions = requiredSdkVersions) {
         observed
       )}. Provision all required SDKs into the test-owned DotNetSDK directory before launching VS Code.`
     );
+  }
+}
+
+function findManagedExecutable(root, names, depth = 0) {
+  if (!fs.existsSync(root) || depth > 4) return undefined;
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    const candidate = path.join(root, entry.name);
+    if (entry.isFile() && names.includes(entry.name.toLowerCase())) return candidate;
+    if (entry.isDirectory()) {
+      const nested = findManagedExecutable(candidate, names, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+function prepareManagedDependencyCache(runtimeRoot, dependencies = {}) {
+  const run = dependencies.execFileSync || execFileSync;
+  const checks = [
+    {
+      directory: path.join(runtimeRoot, 'FuncCoreTools'),
+      executableNames: process.platform === 'win32' ? ['func.exe'] : ['func'],
+      expected: requiredFuncCoreToolsVersion,
+      normalize: (value) => value.trim().split(/\r?\n/)[0],
+    },
+    {
+      directory: path.join(runtimeRoot, 'NodeJs'),
+      executableNames: process.platform === 'win32' ? ['node.exe'] : ['node'],
+      expected: requiredNodeJsVersion,
+      normalize: (value) => value.trim().replace(/^v/, ''),
+    },
+  ];
+  for (const check of checks) {
+    if (!fs.existsSync(check.directory)) continue;
+    const executable = findManagedExecutable(check.directory, check.executableNames);
+    let actual;
+    try {
+      actual = executable ? check.normalize(run(executable, ['--version'], { encoding: 'utf8', timeout: 15_000 })) : undefined;
+    } catch {
+      actual = undefined;
+    }
+    if (actual !== check.expected) {
+      fs.rmSync(check.directory, { recursive: true, force: true });
+    }
   }
 }
 
@@ -256,6 +430,9 @@ function stageDotnetSdk(runtimeRoot, env = process.env, dependencies = {}) {
   const admissionPath = path.join(canonicalRuntimeRoot, admissionFileName);
   assert.ok(!fs.existsSync(admissionPath), 'Staged .NET SDK admission already exists; verification must not rebaseline it');
   const provisionedRoot = resolveProvisionedDotnetRoot(canonicalRuntimeRoot, env);
+  const provisioning = readProvisioningReceipt(canonicalRuntimeRoot, env);
+  assert.ok(env[ownerTokenVariable], 'SDK admission requires the exported job/session owner token');
+  prepareManagedDependencyCache(canonicalRuntimeRoot, dependencies);
   assertRequiredSdks(provisionedRoot);
   const binaryPath = dotnetBinary(provisionedRoot);
   assert.ok(fs.statSync(binaryPath).isFile(), `Admitted dotnet executable is missing: ${binaryPath}`);
@@ -286,7 +463,9 @@ function stageDotnetSdk(runtimeRoot, env = process.env, dependencies = {}) {
   const inventory = inventoryTree(provisionedRoot, dependencies);
   const receipt = {
     schemaVersion: 3,
-    ownerToken: env[ownerTokenVariable] || crypto.randomUUID(),
+    ownerToken: env[ownerTokenVariable],
+    provisionOwnerToken: provisioning.ownerToken,
+    rootLifetime: env.LA_E2E_RUNTIME_ROOT_LIFETIME || 'job',
     runtimeRoot: canonicalRuntimeRoot,
     requiredSdkVersions: [...requiredSdkVersions],
     defaultVersion,
@@ -377,6 +556,8 @@ function stagedDotnetEnvironment(admission, env = process.env) {
     LA_E2E_STAGED_DOTNET_ADMISSION: admission.admissionPath,
     LA_E2E_DOTNET_SOURCE_ROOT: admission.stagedRoot,
     LA_E2E_DOTNET_INSTALL_ROOT: admission.stagedRoot,
+    LA_E2E_DOTNET_PROVISION_OWNER: admission.provisionOwnerToken,
+    LA_E2E_RUNTIME_ROOT_LIFETIME: admission.rootLifetime,
     LA_E2E_STAGED_DOTNET_ROOT: admission.stagedRoot,
     LA_E2E_STAGED_DOTNET_BINARY: admission.binaryPath,
     LA_E2E_STAGED_DOTNET_VERSION: admission.defaultVersion,
@@ -399,11 +580,14 @@ function resetForTests() {
   admissionCache.clear();
   fullVerificationCache.clear();
   localRuntimeRoot = undefined;
+  localRunOwnerToken = undefined;
 }
 
 module.exports = {
   acquisitionOwners,
   admissionFileName,
+  provisionFileName,
+  prepareManagedDependencyCache,
   requiredSdkVersions,
   requiredFuncCoreToolsVersion,
   requiredNodeJsVersion,
@@ -414,6 +598,8 @@ module.exports = {
   isOutsideRoot,
   prependPathOnce,
   registerOwnedRuntimeRoot,
+  ensureLocalProvisionedRuntime,
+  readProvisioningReceipt,
   resolveProvisionedDotnetRoot,
   resolveRuntimeDependenciesRoot,
   stageDotnetSdk,

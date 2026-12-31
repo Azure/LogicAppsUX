@@ -266,10 +266,15 @@ function createBatchRoot(options = {}) {
   return fs.mkdtempSync(path.join(rootParent, 'la-e2e-cli-batch-'));
 }
 
-function createSuiteContext({ batchRoot, suite, index, total, now = Date.now() }) {
+function createSuiteContext({ batchRoot, suite, index, total, now = Date.now(), runtimeRoot: admittedRuntimeRoot }) {
   const suiteRoot = fs.mkdtempSync(path.join(batchRoot, `${String(index + 1).padStart(2, '0')}-${sanitizeSegment(suite.id)}-`));
   const tempRoot = ensureDirectory(path.join(suiteRoot, 'temp'));
-  const runtimeRoot = ensureDirectory(path.join(suiteRoot, 'runtime-dependencies'));
+  const runtimeRoot = ensureDirectory(
+    admittedRuntimeRoot ||
+      process.env.LA_E2E_RUNTIME_DEPS_ROOT ||
+      process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
+      path.join(suiteRoot, 'runtime-dependencies')
+  );
   const userDataParent = ensureDirectory(path.join(suiteRoot, 'profiles'));
   const extensionsDir = path.join(suiteRoot, 'extensions');
   const workspaceRoot = ensureDirectory(path.join(suiteRoot, 'workspaces'));
@@ -380,6 +385,7 @@ function buildSuiteEnvironment(baseEnv, context, extraEnv = {}, { diagnosticOnly
     LA_E2E_CLI_EVIDENCE_DIR: context.evidenceDir,
     LA_E2E_CLI_EVIDENCE_INVOCATION: context.evidenceInvocation,
     LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: context.runtimeRoot,
+    LA_E2E_RUNTIME_DEPS_ROOT: context.runtimeRoot,
     LA_E2E_CLI_USER_DATA_PARENT: context.userDataParent,
     LA_E2E_CLI_EXTENSIONS_DIR: context.extensionsDir,
     LA_E2E_CLI_WORKSPACE_ROOT: context.workspaceRoot,
@@ -681,7 +687,13 @@ async function runBatchSuites({
 
   for (let index = 0; index < suites.length; index++) {
     const suite = suites[index];
-    const context = createSuiteContext({ batchRoot, suite, index, total: suites.length });
+    const context = createSuiteContext({
+      batchRoot,
+      suite,
+      index,
+      total: suites.length,
+      runtimeRoot: baseEnv.LA_E2E_RUNTIME_DEPS_ROOT || baseEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+    });
     const timeoutMs = Number(process.env.LA_E2E_CLI_SUITE_TIMEOUT_MS) || DEFAULT_SUITE_TIMEOUT_MS;
     const executionUserDataParent = getBatchExecutionUserDataParent(baseEnv, context.userDataParent, { platform });
     const env = {
