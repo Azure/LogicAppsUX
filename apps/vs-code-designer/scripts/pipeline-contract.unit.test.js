@@ -15,15 +15,9 @@ const {
 } = require('./vscode-e2e-evidence-manifest');
 const { getSuiteDescriptor } = require('./vscode-e2e-evidence-plans');
 const { publishProductDiagnostics, regenerationDiagnosticIdentity } = require('./regeneration-diagnostic-publication');
+const { LIFECYCLE_OBSERVER_FIXTURE_FILES, isOutsideRoot, stageLifecycleObserverFiles } = require('./vscode-lifecycle-fixture-files');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
-const LIFECYCLE_OBSERVER_FIXTURE_FILES = Object.freeze([
-  'vscode-lifecycle-observer.js',
-  'vscode-lifecycle-identity.js',
-  'e2e-cli-diagnostics.js',
-  'vscode-lifecycle-installed-script.js',
-  'prepare-e2e-extension-dependencies.js',
-]);
 const CANONICAL_FULL_GATE_SUITES = [
   ['linux_unit_tests', 'linuxUnitTestsResult', 'linux-unit-tests', 'unitTests', 1, false],
   [
@@ -1438,20 +1432,9 @@ function testAdoUnitLifecycleControlContract() {
 
 function stageLifecycleObserverFixture(root, omitted = new Set()) {
   const scriptsRoot = path.join(root, 'scripts');
-  fs.mkdirSync(scriptsRoot, { recursive: true });
-  const sourceRoot = fs.realpathSync(path.join(repoRoot, 'apps', 'vs-code-designer', 'scripts'));
   const canonicalRoot = fs.realpathSync(root);
-  assert.ok(path.relative(repoRoot, canonicalRoot).startsWith('..'), 'Fixture must remain outside the repository');
-  for (const file of LIFECYCLE_OBSERVER_FIXTURE_FILES) {
-    if (omitted.has(file)) continue;
-    const source = fs.realpathSync(path.join(sourceRoot, file));
-    const destination = path.join(scriptsRoot, file);
-    fs.copyFileSync(source, destination);
-    const stat = fs.lstatSync(destination);
-    assert.ok(stat.isFile() && !stat.isSymbolicLink(), `Staged observer dependency must be a real file: ${file}`);
-    const relative = path.relative(canonicalRoot, fs.realpathSync(destination));
-    assert.ok(relative && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-  }
+  assert.ok(isOutsideRoot(repoRoot, canonicalRoot), 'Fixture must remain outside the repository');
+  stageLifecycleObserverFiles({ sourceRoot: __dirname, targetRoot: scriptsRoot, omitted });
   return scriptsRoot;
 }
 
@@ -1467,20 +1450,34 @@ function loadStagedLifecycleObserver(scriptsRoot) {
 
 function testLifecycleObserverFixtureModuleLoadContract() {
   const positiveRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-observer-load-positive-'));
-  const negativeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-observer-load-negative-'));
+  const negativeRoots = [];
   try {
-    const positive = loadStagedLifecycleObserver(stageLifecycleObserverFixture(positiveRoot));
+    const positiveScripts = stageLifecycleObserverFixture(positiveRoot);
+    assert.deepStrictEqual(fs.readdirSync(positiveScripts).sort(), [...LIFECYCLE_OBSERVER_FIXTURE_FILES].sort());
+    const positive = loadStagedLifecycleObserver(positiveScripts);
     assert.equal(positive.status, 0, `${positive.stdout}\n${positive.stderr}`);
 
-    const negative = loadStagedLifecycleObserver(
-      stageLifecycleObserverFixture(negativeRoot, new Set(['vscode-lifecycle-installed-script.js']))
-    );
-    assert.notEqual(negative.status, 0, 'Omitting a required observer dependency must fail module loading');
-    assert.match(`${negative.stdout}\n${negative.stderr}`, /MODULE_NOT_FOUND/);
-    assert.match(`${negative.stdout}\n${negative.stderr}`, /vscode-lifecycle-installed-script/);
+    for (const omitted of LIFECYCLE_OBSERVER_FIXTURE_FILES) {
+      const negativeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-observer-load-negative-'));
+      negativeRoots.push(negativeRoot);
+      const negative = loadStagedLifecycleObserver(stageLifecycleObserverFixture(negativeRoot, new Set([omitted])));
+      assert.notEqual(negative.status, 0, `Omitting ${omitted} must fail module loading`);
+      assert.match(`${negative.stdout}\n${negative.stderr}`, /MODULE_NOT_FOUND/);
+    }
+
+    const runE2eSource = read('apps/vs-code-designer/src/test/ui/run-e2e.ts');
+    assert.match(runE2eSource, /require\(path\.join\(projectDir, 'scripts', 'vscode-lifecycle-fixture-files\.js'\)\)/);
+    assert.match(runE2eSource, /stageLifecycleObserverFiles\(\{ sourceRoot: path\.join\(projectDir, 'scripts'\), targetRoot: target \}\)/);
+    assert.doesNotMatch(runE2eSource, /copyFileSync\(path\.join\(projectDir, 'scripts', 'vscode-lifecycle-observer\.js'/);
+
+    assert.equal(isOutsideRoot('C:\\repo', 'C:\\temp', path.win32), true);
+    assert.equal(isOutsideRoot('C:\\repo', 'D:\\temp', path.win32), true, 'Different-drive relative path is absolute and outside');
+    assert.equal(isOutsideRoot('C:\\repo', 'C:\\repo', path.win32), false, 'Same root cannot satisfy outside-root isolation');
+    assert.equal(isOutsideRoot('C:\\repo', 'C:\\repo\\inside', path.win32), false, 'Inside path cannot satisfy outside-root isolation');
+    assert.equal(isOutsideRoot('C:\\repo', 'C:\\parent', path.win32), true);
   } finally {
     fs.rmSync(positiveRoot, { recursive: true, force: true });
-    fs.rmSync(negativeRoot, { recursive: true, force: true });
+    for (const root of negativeRoots) fs.rmSync(root, { recursive: true, force: true });
   }
 }
 

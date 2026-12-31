@@ -168,6 +168,8 @@ const getErrorMessage = (error: unknown): string => (error instanceof Error ? er
 const projectDir = fs.existsSync(path.join(__dirname, '..', '..', 'package.json'))
   ? path.resolve(__dirname, '..', '..')
   : path.resolve(__dirname, '..', '..', '..');
+const { stageLifecycleObserverFiles }: { stageLifecycleObserverFiles(options: { sourceRoot: string; targetRoot: string }): string[] } =
+  require(path.join(projectDir, 'scripts', 'vscode-lifecycle-fixture-files.js'));
 const distDir = path.join(projectDir, 'dist');
 const sourceUiTestDir = path.join(projectDir, 'src', 'test', 'ui');
 
@@ -856,10 +858,8 @@ function installCodefulTaskRecorderExtension(extDir: string): string {
     } else {
       fs.copyFileSync(src, dst);
     }
-    fs.copyFileSync(path.join(projectDir, 'scripts', 'vscode-lifecycle-observer.js'), path.join(target, 'vscode-lifecycle-observer.js'));
   }
-  fs.copyFileSync(path.join(projectDir, 'scripts', 'vscode-lifecycle-identity.js'), path.join(target, 'vscode-lifecycle-identity.js'));
-  fs.copyFileSync(path.join(projectDir, 'scripts', 'e2e-cli-diagnostics.js'), path.join(target, 'e2e-cli-diagnostics.js'));
+  stageLifecycleObserverFiles({ sourceRoot: path.join(projectDir, 'scripts'), targetRoot: target });
 
   console.log(`  ✓ Installed codeful task recorder at ${target}`);
   return target;
