@@ -628,6 +628,7 @@ function testCliProfilePreservesPreparedExtensionCohort() {
     {
       env: {
         ...process.env,
+        LA_E2E_CONFIG_INSPECTION_ONLY: '1',
         LA_E2E_CLI_USER_DATA_DIR: profile,
         LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: path.join(tempRoot, 'cli-profile-runtime'),
       },
@@ -654,6 +655,7 @@ function testCliProfilePreservesPreparedExtensionCohort() {
     {
       env: {
         ...process.env,
+        LA_E2E_CONFIG_INSPECTION_ONLY: '1',
         LA_E2E_CLI_USER_DATA_DIR: profile,
         LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: path.join(tempRoot, 'cli-profile-runtime'),
         LA_E2E_CLI_EXTENSIONS_DIR: path.join(tempRoot, 'prepared-extensions'),
@@ -685,6 +687,7 @@ function testCliProfilePreservesPreparedExtensionCohort() {
       {
         env: {
           ...process.env,
+          LA_E2E_CONFIG_INSPECTION_ONLY: '1',
           LA_E2E_CLI_USER_DATA_DIR: profile,
           LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: path.join(tempRoot, 'cli-profile-runtime'),
         },
