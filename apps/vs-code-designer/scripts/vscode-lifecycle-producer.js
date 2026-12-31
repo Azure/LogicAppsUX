@@ -78,9 +78,13 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
       ),
       'DotNetSDK setup command contains an unrelated executable/script basename'
     );
-    assert.deepEqual(
-      setup.commandPayloadPaths.map((file) => normalizedPath(file, platform)),
-      [normalizedPath(path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'), platform)]
+    assert.deepEqual(setup.commandScriptPaths, [validated.installedPath]);
+    assert.equal(setup.commandPayloadPaths.length, 2);
+    assert.ok(setup.commandPayloadPaths.includes(validated.installedPath));
+    assert.ok(
+      setup.commandPayloadPaths.some(
+        (file) => normalizedPath(file, platform) === normalizedPath(path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'), platform)
+      )
     );
   }
   for (const consoleHost of consoles) {
@@ -91,6 +95,7 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
     );
   }
   for (const wrapper of [...setups, ...consoles]) {
+    let child = wrapper;
     let parent = byPid.get(wrapper.parentPid);
     const visited = new Set();
     while (parent && parent.pid !== extensionHostPid) {
@@ -102,6 +107,16 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
           /^[a-f0-9]{64}$/.test(parent.commandSummary?.sha256),
         'DotNetSDK setup intermediate parent identity unavailable'
       );
+      assert.ok(BigInt(parent.startTimeTicks) <= BigInt(child.startTimeTicks), 'DotNetSDK setup parent postdates child identity');
+      if (parent.historicalExitTimeTicks !== undefined) {
+        assert.ok(
+          parent.exitProof?.source === 'GetProcessTimes' &&
+            parent.exitProof.exitTimeTicks === parent.historicalExitTimeTicks &&
+            BigInt(child.startTimeTicks) < BigInt(parent.historicalExitTimeTicks),
+          'DotNetSDK setup historical parent does not overlap child creation'
+        );
+      }
+      child = parent;
       parent = byPid.get(parent.parentPid);
     }
     assert.equal(parent?.pid, extensionHostPid, 'DotNetSDK setup lineage does not reach the exact extension host');

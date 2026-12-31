@@ -12,6 +12,8 @@ public static class E2eCliContainmentHost
     private const uint STARTF_USESTDHANDLES = 0x00000100;
     private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000;
+    private const uint PROCESS_QUERY_INFORMATION = 0x00000400;
+    private const uint PROCESS_VM_READ = 0x00000010;
     private const int JobObjectBasicAccountingInformation = 1;
     private const int JobObjectBasicProcessIdList = 3;
     private const int JobObjectExtendedLimitInformation = 9;
@@ -143,6 +145,14 @@ public static class E2eCliContainmentHost
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ReadProcessMemory(
+        IntPtr hProcess,
+        IntPtr lpBaseAddress,
+        byte[] lpBuffer,
+        int dwSize,
+        out IntPtr lpNumberOfBytesRead);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, IntPtr lpInfo, uint cbInfo);
@@ -452,11 +462,96 @@ public static class E2eCliContainmentHost
         return false;
     }
 
-    private static string SafeCommandSummary(string commandLine)
+    private static string ProcessCurrentDirectory(uint processId)
+    {
+        var process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, processId);
+        if (process == IntPtr.Zero) return "";
+        try
+        {
+            var size = Marshal.SizeOf(typeof(PROCESS_BASIC_INFORMATION));
+            var pointer = Marshal.AllocHGlobal(size);
+            try
+            {
+                uint returned;
+                if (NtQueryInformationProcess(process, ProcessBasicInformation, pointer, (uint)size, out returned) < 0) return "";
+                var information = (PROCESS_BASIC_INFORMATION)Marshal.PtrToStructure(pointer, typeof(PROCESS_BASIC_INFORMATION));
+                var processParametersBytes = new byte[IntPtr.Size];
+                IntPtr bytesRead;
+                var processParametersAddress = IntPtr.Add(information.PebBaseAddress, IntPtr.Size == 8 ? 0x20 : 0x10);
+                if (!ReadProcessMemory(
+                    process,
+                    processParametersAddress,
+                    processParametersBytes,
+                    processParametersBytes.Length,
+                    out bytesRead) || bytesRead.ToInt64() != processParametersBytes.Length)
+                    return "";
+                var processParameters = IntPtr.Size == 8
+                    ? new IntPtr(BitConverter.ToInt64(processParametersBytes, 0))
+                    : new IntPtr(BitConverter.ToInt32(processParametersBytes, 0));
+                var unicodeSize = IntPtr.Size == 8 ? 16 : 8;
+                var currentDirectoryBytes = new byte[unicodeSize];
+                var currentDirectoryAddress = IntPtr.Add(processParameters, IntPtr.Size == 8 ? 0x38 : 0x24);
+                if (!ReadProcessMemory(
+                    process,
+                    currentDirectoryAddress,
+                    currentDirectoryBytes,
+                    currentDirectoryBytes.Length,
+                    out bytesRead) || bytesRead.ToInt64() != currentDirectoryBytes.Length)
+                    return "";
+                var length = BitConverter.ToUInt16(currentDirectoryBytes, 0);
+                if (length == 0 || length > 32766 || (length & 1) != 0) return "";
+                var buffer = IntPtr.Size == 8
+                    ? new IntPtr(BitConverter.ToInt64(currentDirectoryBytes, 8))
+                    : new IntPtr(BitConverter.ToInt32(currentDirectoryBytes, 4));
+                var pathBytes = new byte[length];
+                if (!ReadProcessMemory(process, buffer, pathBytes, pathBytes.Length, out bytesRead) ||
+                    bytesRead.ToInt64() != pathBytes.Length)
+                    return "";
+                return Encoding.Unicode.GetString(pathBytes).TrimEnd('\0');
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pointer);
+            }
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
+
+    private static string ResolveSafeScriptArgument(string argument, string currentDirectory)
+    {
+        if (!Path.GetExtension(argument).Equals(".ps1", StringComparison.OrdinalIgnoreCase)) return "";
+        try
+        {
+            string resolved;
+            if (Path.IsPathRooted(argument))
+            {
+                resolved = Path.GetFullPath(argument);
+                if (!String.Equals(resolved, argument, StringComparison.Ordinal)) return "";
+            }
+            else
+            {
+                if (String.IsNullOrEmpty(currentDirectory) ||
+                    !String.Equals(Path.GetFileName(argument), argument, StringComparison.Ordinal))
+                    return "";
+                resolved = Path.GetFullPath(Path.Combine(currentDirectory, argument));
+            }
+            return SafeOwnedPath(resolved) ? resolved : "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string SafeCommandSummary(string commandLine, string currentDirectory)
     {
         var arguments = ParseCommandLine(commandLine);
         var safeMarkers = new List<string>();
         var moduleBasenames = new List<string>();
+        var scriptPaths = new List<string>();
         var payloadPaths = new List<string>();
         foreach (var argument in arguments)
         {
@@ -494,6 +589,12 @@ public static class E2eCliContainmentHost
                     moduleBasenames.Add(basename);
                 }
             }
+            var scriptPath = ResolveSafeScriptArgument(argument, currentDirectory);
+            if (!String.IsNullOrEmpty(scriptPath) && scriptPaths.Count < 4)
+            {
+                scriptPaths.Add(scriptPath);
+                if (payloadPaths.Count < 16 && !payloadPaths.Contains(scriptPath)) payloadPaths.Add(scriptPath);
+            }
             if (payloadPaths.Count < 16 && SafeOwnedPath(argument) && !payloadPaths.Contains(argument))
             {
                 payloadPaths.Add(argument);
@@ -502,6 +603,7 @@ public static class E2eCliContainmentHost
         return "{\"argumentCount\":" + arguments.Count +
             ",\"safeMarkers\":" + JsonStringArray(safeMarkers) +
             ",\"scriptOrModuleBasenames\":" + JsonStringArray(moduleBasenames) +
+            ",\"scriptPaths\":" + JsonStringArray(scriptPaths) +
             ",\"payloadPaths\":" + JsonStringArray(payloadPaths) +
             ",\"argv0Path\":" + JsonString(arguments.Count > 0 && SafeOwnedPath(arguments[0]) ? arguments[0] : "") +
             ",\"sha256\":" + JsonString(Sha256(commandLine)) + "}";
@@ -588,7 +690,7 @@ public static class E2eCliContainmentHost
                 ",\"createdAtUtc\":" + JsonString(createdAtUtc) +
                 ",\"sessionId\":" + (hasSessionId ? sessionId.ToString() : "null") +
                 ",\"metadataStatus\":" + JsonString(hasCreationTime && path.Length > 0 && commandLine.Length > 0 ? "captured" : "inspection-failed") +
-                ",\"commandSummary\":" + SafeCommandSummary(commandLine) + "}";
+                ",\"commandSummary\":" + SafeCommandSummary(commandLine, ProcessCurrentDirectory(processId)) + "}";
         }
         finally
         {
@@ -686,6 +788,8 @@ public static class E2eCliContainmentHost
         public uint Pid;
         public uint ParentPid;
         public long CreationTime;
+        public long ExitTime;
+        public IntPtr Handle;
         public string Description;
     }
 
@@ -694,10 +798,13 @@ public static class E2eCliContainmentHost
 
     private static void UpdateProcessHistory(IntPtr job)
     {
-        foreach (var processId in ActiveProcessIds(job))
+        var active = ActiveProcessIds(job);
+        var liveSet = new HashSet<uint>();
+        foreach (var processId in active)
         {
             var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
             if (process == IntPtr.Zero) continue;
+            var retainedHandle = false;
             try
             {
                 bool inJob;
@@ -706,8 +813,24 @@ public static class E2eCliContainmentHost
                 long kernel;
                 long user;
                 if (!IsProcessInJob(process, job, out inJob) || !inJob ||
-                    !GetProcessTimes(process, out creation, out exit, out kernel, out user) || exit > 0) continue;
-                if (ProcessHistory.Exists(record => record.Pid == processId && record.CreationTime == creation)) continue;
+                    !GetProcessTimes(process, out creation, out exit, out kernel, out user)) continue;
+                var existing = ProcessHistory.Find(record => record.Pid == processId && record.CreationTime == creation);
+                if (existing != null)
+                {
+                    if (exit > creation)
+                    {
+                        existing.ExitTime = exit;
+                        if (existing.Handle != IntPtr.Zero)
+                        {
+                            CloseHandle(existing.Handle);
+                            existing.Handle = IntPtr.Zero;
+                        }
+                    }
+                    if (exit == 0) liveSet.Add(processId);
+                    continue;
+                }
+                if (exit > 0) continue;
+                liveSet.Add(processId);
                 if (ProcessHistory.Count >= 16384)
                 {
                     ProcessHistoryOverflow = true;
@@ -720,25 +843,62 @@ public static class E2eCliContainmentHost
                     Pid = processId,
                     ParentPid = ParentProcessId(process),
                     CreationTime = creation,
+                    ExitTime = 0,
+                    Handle = process,
                     Description = description,
                 });
+                retainedHandle = true;
             }
             finally
             {
-                CloseHandle(process);
+                if (!retainedHandle) CloseHandle(process);
+            }
+        }
+        foreach (var historical in ProcessHistory)
+        {
+            if (historical.ExitTime > 0 || liveSet.Contains(historical.Pid)) continue;
+            if (historical.Handle == IntPtr.Zero) continue;
+            long creation;
+            long exit;
+            long kernel;
+            long user;
+            if (GetProcessTimes(historical.Handle, out creation, out exit, out kernel, out user) &&
+                creation == historical.CreationTime && exit > creation)
+            {
+                historical.ExitTime = exit;
+                CloseHandle(historical.Handle);
+                historical.Handle = IntPtr.Zero;
             }
         }
     }
 
-    private static HistoricalProcess HistoricalParentBefore(uint pid, long childCreation)
+    private static HistoricalProcess HistoricalParentDuring(uint pid, long childCreation, out bool ambiguous)
     {
         HistoricalProcess match = null;
+        ambiguous = false;
         foreach (var candidate in ProcessHistory)
         {
-            if (candidate.Pid != pid || candidate.CreationTime > childCreation) continue;
-            if (match == null || candidate.CreationTime > match.CreationTime) match = candidate;
+            if (candidate.Pid != pid ||
+                candidate.CreationTime > childCreation ||
+                candidate.ExitTime <= childCreation)
+                continue;
+            if (match != null)
+            {
+                ambiguous = true;
+                return null;
+            }
+            match = candidate;
         }
         return match;
+    }
+
+    private static string HistoricalDescription(HistoricalProcess record)
+    {
+        if (record.ExitTime <= record.CreationTime || String.IsNullOrEmpty(record.Description)) return "";
+        return record.Description.Substring(0, record.Description.Length - 1) +
+            ",\"historicalRecord\":true" +
+            ",\"historicalExitTimeTicks\":" + JsonString(record.ExitTime.ToString()) +
+            ",\"exitProof\":{\"source\":\"GetProcessTimes\",\"exitTimeTicks\":" + JsonString(record.ExitTime.ToString()) + "}}";
     }
 
     private sealed class TreeSnapshot
@@ -797,10 +957,13 @@ public static class E2eCliContainmentHost
                 }
                 if (rootCreation > childCreation)
                 {
-                    var historical = HistoricalParentBefore(current, childCreation);
+                    bool ambiguous;
+                    var historical = HistoricalParentDuring(current, childCreation, out ambiguous);
                     if (historical == null)
                     {
-                        reason = "requested-root-pid-reused-after-child";
+                        reason = ambiguous
+                            ? "requested-root-history-ambiguous"
+                            : "requested-root-exit-overlap-unavailable";
                         return HistoricalChainResult.Unknown;
                     }
                     childCreation = historical.CreationTime;
@@ -813,9 +976,15 @@ public static class E2eCliContainmentHost
             }
             long activeCreation;
             var hasCurrentActiveIdentity = activeStarts.TryGetValue(current, out activeCreation);
+            bool retainedAmbiguous = false;
             var retained = !hasCurrentActiveIdentity || activeCreation > childCreation
-                ? HistoricalParentBefore(current, childCreation)
+                ? HistoricalParentDuring(current, childCreation, out retainedAmbiguous)
                 : null;
+            if (retainedAmbiguous)
+            {
+                reason = "historical-parent-overlap-ambiguous";
+                return HistoricalChainResult.Unknown;
+            }
             if (retained != null)
             {
                 childCreation = retained.CreationTime;
@@ -826,10 +995,11 @@ public static class E2eCliContainmentHost
             var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, current);
             if (process == IntPtr.Zero)
             {
-                var historical = HistoricalParentBefore(current, childCreation);
+                bool ambiguous;
+                var historical = HistoricalParentDuring(current, childCreation, out ambiguous);
                 if (historical == null)
                 {
-                    reason = "historical-parent-query-unavailable";
+                    reason = ambiguous ? "historical-parent-overlap-ambiguous" : "historical-parent-query-or-exit-overlap-unavailable";
                     return HistoricalChainResult.Unknown;
                 }
                 childCreation = historical.CreationTime;
@@ -850,12 +1020,33 @@ public static class E2eCliContainmentHost
                     reason = "historical-parent-membership-or-identity-query-failed";
                     return HistoricalChainResult.Unknown;
                 }
-                if (creation > childCreation)
+                if (exit > 0)
                 {
-                    var historical = HistoricalParentBefore(current, childCreation);
+                    if (creation > childCreation || childCreation >= exit)
+                    {
+                        reason = "historical-parent-exit-does-not-overlap-child-creation";
+                        return HistoricalChainResult.Unknown;
+                    }
+                    var historical = ProcessHistory.Find(
+                        candidate => candidate.Pid == current && candidate.CreationTime == creation);
                     if (historical == null)
                     {
-                        reason = "historical-parent-pid-reuse-ambiguous";
+                        reason = "historical-parent-description-unavailable";
+                        return HistoricalChainResult.Unknown;
+                    }
+                    historical.ExitTime = exit;
+                    historicalChain.Add(historical);
+                    childCreation = creation;
+                    current = historical.ParentPid;
+                    continue;
+                }
+                if (creation > childCreation)
+                {
+                    bool ambiguous;
+                    var historical = HistoricalParentDuring(current, childCreation, out ambiguous);
+                    if (historical == null)
+                    {
+                        reason = ambiguous ? "historical-parent-overlap-ambiguous" : "historical-parent-pid-reuse-ambiguous";
                         return HistoricalChainResult.Unknown;
                     }
                     childCreation = historical.CreationTime;
@@ -968,8 +1159,14 @@ public static class E2eCliContainmentHost
                         matched = true;
                         foreach (var historical in historicalChain)
                         {
-                            if (!snapshot.HistoricalDescriptions.Contains(historical.Description))
-                                snapshot.HistoricalDescriptions.Add(historical.Description);
+                            var description = HistoricalDescription(historical);
+                            if (String.IsNullOrEmpty(description))
+                            {
+                                snapshot.Complete = false;
+                                continue;
+                            }
+                            if (!snapshot.HistoricalDescriptions.Contains(description))
+                                snapshot.HistoricalDescriptions.Add(description);
                         }
                     }
                     AddTreeGap(
@@ -998,8 +1195,14 @@ public static class E2eCliContainmentHost
                         matched = true;
                         foreach (var historical in historicalChain)
                         {
-                            if (!snapshot.HistoricalDescriptions.Contains(historical.Description))
-                                snapshot.HistoricalDescriptions.Add(historical.Description);
+                            var description = HistoricalDescription(historical);
+                            if (String.IsNullOrEmpty(description))
+                            {
+                                snapshot.Complete = false;
+                                continue;
+                            }
+                            if (!snapshot.HistoricalDescriptions.Contains(description))
+                                snapshot.HistoricalDescriptions.Add(description);
                         }
                     }
                     AddTreeGap(

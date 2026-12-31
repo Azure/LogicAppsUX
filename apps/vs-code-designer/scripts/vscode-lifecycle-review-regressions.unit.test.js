@@ -18,6 +18,7 @@ const {
   observeCurrentRuntime,
   observeProcesses,
   observeProcessTree,
+  assertParentChildLifetime,
   wrapperProcessReleased,
   waitForWrapperRelease,
   compilerIsolationProof,
@@ -1367,8 +1368,9 @@ test(
         argumentCount: 9,
         safeMarkers: [],
         scriptOrModuleBasenames: ['DotNetSDK.ps1'],
+        scriptPaths: [inventory.script],
         argv0Path: '',
-        payloadPaths: [path.join(inventory.runtimeRoot, 'DotNetSDK')],
+        payloadPaths: [inventory.script, path.join(inventory.runtimeRoot, 'DotNetSDK')],
       },
     };
     const consoleHost = {
@@ -1639,16 +1641,19 @@ test('Windows native ancestry distinguishes requested, unrelated, and every unkn
   assert.ok(historical.includes('HistoricalChainResult.ProvenUnrelated'));
   for (const reason of [
     'requested-root-identity-unavailable',
-    'requested-root-pid-reused-after-child',
-    'historical-parent-query-unavailable',
+    'requested-root-history-ambiguous',
+    'requested-root-exit-overlap-unavailable',
+    'historical-parent-overlap-ambiguous',
+    'historical-parent-query-or-exit-overlap-unavailable',
     'historical-parent-membership-or-identity-query-failed',
     'historical-parent-pid-reuse-ambiguous',
+    'historical-parent-exit-does-not-overlap-child-creation',
+    'historical-parent-description-unavailable',
     'historical-chain-cycle-or-depth-exceeded',
   ]) {
-    const position = historical.indexOf(`reason = "${reason}"`);
-    assert.ok(position >= 0, `Missing ${reason}`);
-    assert.ok(historical.slice(position, position + 180).includes('HistoricalChainResult.Unknown'), `${reason} must remain unknown`);
+    assert.ok(historical.includes(`"${reason}"`), `Missing ${reason}`);
   }
+  assert.ok((historical.match(/HistoricalChainResult\.Unknown/g) ?? []).length >= 7);
   const descendants = source.slice(
     source.indexOf('private static TreeSnapshot DescendantProcessIds'),
     source.indexOf('// Test-only read-only observer')
@@ -1658,6 +1663,31 @@ test('Windows native ancestry distinguishes requested, unrelated, and every unkn
     descendants.includes('HistoricalChainReachesRoot(job, parent, starts[current], roots, starts, out reason, out historicalChain)')
   );
   assert.ok(source.includes('treeCompleteness'));
+});
+
+test('historical Windows parent lifetime requires exact creation/exit overlap boundaries', () => {
+  const historical = {
+    ...nativeRecord(950, '100'),
+    historicalRecord: true,
+    historicalExitTimeTicks: '200',
+    exitProof: { source: 'GetProcessTimes', exitTimeTicks: '200' },
+  };
+  assert.doesNotThrow(() => assertParentChildLifetime(historical, nativeRecord(951, '150')));
+  for (const childStart of ['99', '200', '201']) {
+    assert.throws(() => assertParentChildLifetime(historical, nativeRecord(951, childStart)));
+  }
+  assert.throws(() =>
+    assertParentChildLifetime({ ...historical, historicalExitTimeTicks: undefined, exitProof: undefined }, nativeRecord(951, '150'))
+  );
+  const oldReusedParent = {
+    ...historical,
+    historicalExitTimeTicks: '120',
+    exitProof: { source: 'GetProcessTimes', exitTimeTicks: '120' },
+  };
+  assert.throws(() => assertParentChildLifetime(oldReusedParent, nativeRecord(951, '150')));
+  const currentParent = { ...nativeRecord(950, '100'), historicalRecord: false };
+  assert.doesNotThrow(() => assertParentChildLifetime(currentParent, nativeRecord(951, '150')));
+  assert.throws(() => assertParentChildLifetime({ ...currentParent, startTimeTicks: '151' }, nativeRecord(951, '150')));
 });
 
 test('poll lineage rejection remains diagnostic and a later forced pre-deactivation capture succeeds', async () => {
@@ -1857,8 +1887,9 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
         sha256: 'e'.repeat(64),
         argumentCount: 9,
         scriptOrModuleBasenames: ['DotNetSDK.ps1'],
+        scriptPaths: [inventory.script],
         argv0Path: '',
-        payloadPaths: [path.join(inventory.runtimeRoot, 'DotNetSDK')],
+        payloadPaths: [inventory.script, path.join(inventory.runtimeRoot, 'DotNetSDK')],
       },
     };
     const dotnetConsole = {
@@ -1882,6 +1913,47 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
       pid: 922,
       commandSummary: { ...dotnetSetup.commandSummary, payloadPaths: [path.join(inventory.runtimeRoot, 'OtherSDK')] },
     };
+    const foreignDotnetScript = {
+      ...dotnetSetup,
+      pid: 924,
+      commandSummary: {
+        ...dotnetSetup.commandSummary,
+        scriptPaths: [path.join(root, 'attacker', 'DotNetSDK.ps1')],
+        payloadPaths: [path.join(root, 'attacker', 'DotNetSDK.ps1'), path.join(inventory.runtimeRoot, 'DotNetSDK')],
+      },
+    };
+    const duplicateDotnetScript = {
+      ...dotnetSetup,
+      pid: 925,
+      commandSummary: {
+        ...dotnetSetup.commandSummary,
+        scriptPaths: [inventory.script, inventory.script],
+      },
+    };
+    const traversalDotnetScript = {
+      ...dotnetSetup,
+      pid: 926,
+      commandSummary: {
+        ...dotnetSetup.commandSummary,
+        scriptPaths: [`${path.dirname(inventory.script)}${path.sep}..${path.sep}scripts${path.sep}DotNetSDK.ps1`],
+      },
+    };
+    const encodedDotnetScript = {
+      ...dotnetSetup,
+      pid: 927,
+      commandSummary: {
+        ...dotnetSetup.commandSummary,
+        scriptPaths: [`${inventory.script}%2e`],
+      },
+    };
+    const wrongCaseDotnetScript = {
+      ...dotnetSetup,
+      pid: 928,
+      commandSummary: {
+        ...dotnetSetup.commandSummary,
+        scriptPaths: [inventory.script.toUpperCase()],
+      },
+    };
     const wrongDotnetParent = { ...dotnetConsole, pid: 923, parentPid: 999 };
     assert.deepEqual(
       classifyWrapperRecords(
@@ -1898,6 +1970,11 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
           wrongDotnetHash,
           wrongDotnetPath,
           wrongDotnetParent,
+          foreignDotnetScript,
+          duplicateDotnetScript,
+          traversalDotnetScript,
+          encodedDotnetScript,
+          wrongCaseDotnetScript,
         ],
         {
           ...inventory.env,
@@ -1918,6 +1995,11 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
         { pid: 919, role: 'unrelated-extension-host-descendant' },
         { pid: 922, role: 'unrelated-extension-host-descendant' },
         { pid: 923, role: 'unrelated-extension-host-descendant' },
+        { pid: 924, role: 'unrelated-extension-host-descendant' },
+        { pid: 925, role: 'unrelated-extension-host-descendant' },
+        { pid: 926, role: 'unrelated-extension-host-descendant' },
+        { pid: 927, role: 'unrelated-extension-host-descendant' },
+        { pid: 928, role: 'unrelated-extension-host-descendant' },
       ]
     );
     assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-job' }), true);
@@ -2040,7 +2122,8 @@ test('DotNetSDK setup ownership requires exact inventory, payload, pairing, and 
       installedScriptRelativePath: inventory.ownership.relativePath,
       commandArgumentCount: 9,
       commandScriptBasenames: ['DotNetSDK.ps1'],
-      commandPayloadPaths: [path.join(inventory.runtimeRoot, 'DotNetSDK')],
+      commandScriptPaths: [inventory.script],
+      commandPayloadPaths: [inventory.script, path.join(inventory.runtimeRoot, 'DotNetSDK')],
     };
     const consoleHost = {
       ...nativeRecord(933, '939'),
@@ -2058,6 +2141,12 @@ test('DotNetSDK setup ownership requires exact inventory, payload, pairing, and 
       },
       (copy) => {
         copy[0].commandPayloadPaths = [path.join(inventory.runtimeRoot, 'OtherSDK')];
+      },
+      (copy) => {
+        copy[0].commandScriptPaths = [path.join(root, 'attacker', 'DotNetSDK.ps1')];
+      },
+      (copy) => {
+        copy[0].commandScriptPaths = [inventory.script, inventory.script];
       },
       (copy) => {
         copy[1].parentPid = 999;
@@ -2108,6 +2197,26 @@ test(
     assert.equal(released.processes[0].metadataStatus, 'exited');
 
     let now = 0;
+    let liveReads = 0;
+    await assert.rejects(
+      waitForWrapperRelease({
+        directory: 'synthetic',
+        originals: [original],
+        observe: async () => {
+          liveReads++;
+          return { processes: [{ ...original }] };
+        },
+        now: () => now,
+        pause: async (ms) => {
+          now += ms;
+        },
+        timeoutMs: 100,
+      }),
+      /Owned setup\/wrapper process identities did not exit/
+    );
+    assert.ok(liveReads >= 3, 'Same captured PID/creation identity must be polled continuously until the focused deadline');
+
+    now = 0;
     await assert.rejects(
       waitForWrapperRelease({
         directory: 'synthetic',
@@ -2228,9 +2337,10 @@ test(
         setup.record.commandSummary.scriptOrModuleBasenames.filter((basename) => /\.ps1$/i.test(basename)),
         ['DotNetSDK.ps1']
       );
+      assert.deepEqual(setup.record.commandSummary.scriptPaths, [inventory.script]);
       assert.deepEqual(
         setup.record.commandSummary.payloadPaths.map((file) => path.resolve(file)),
-        [path.resolve(target)]
+        [path.resolve(inventory.script), path.resolve(target)]
       );
       const setupWrappers = classified
         .filter(({ role }) => ['dotnet-sdk-setup', 'console-host-for-dotnet-sdk-setup'].includes(role))

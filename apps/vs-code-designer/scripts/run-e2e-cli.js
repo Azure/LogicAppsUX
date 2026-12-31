@@ -1568,6 +1568,10 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         !Array.isArray(summary.scriptOrModuleBasenames) ||
         summary.scriptOrModuleBasenames.length > 16 ||
         !summary.scriptOrModuleBasenames.every((basename) => typeof basename === 'string' && safeModulePattern.test(basename)) ||
+        (summary.scriptPaths !== undefined &&
+          (!Array.isArray(summary.scriptPaths) ||
+            summary.scriptPaths.length > 4 ||
+            !summary.scriptPaths.every((file) => safeOwnershipPath(file)))) ||
         typeof summary.sha256 !== 'string' ||
         !/^[0-9a-f]{64}$/.test(summary.sha256) ||
         typeof summary.argv0Path !== 'string' ||
@@ -1581,6 +1585,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         argumentCount: summary.argumentCount,
         safeMarkers: [...summary.safeMarkers],
         scriptOrModuleBasenames: [...summary.scriptOrModuleBasenames],
+        ...(Array.isArray(summary.scriptPaths) ? { scriptPaths: [...summary.scriptPaths] } : {}),
         argv0Path: sanitizedArgv0Path,
         sha256: summary.sha256,
         ...(nativePlatform === 'linux' && summary.hashEncoding === 'linux-proc-cmdline-nul-bytes'

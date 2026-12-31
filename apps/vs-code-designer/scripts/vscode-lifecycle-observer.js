@@ -205,6 +205,19 @@ async function observeProcesses(directory, pids, ports = []) {
   return { receipt: response, ...native };
 }
 
+function assertParentChildLifetime(parent, child) {
+  assert.ok(BigInt(parent.startTimeTicks) <= BigInt(child.startTimeTicks), 'Native process-tree parent postdates child identity');
+  if (parent.historicalRecord === true) {
+    assert.ok(
+      /^[0-9]{1,24}$/.test(parent.historicalExitTimeTicks) &&
+        parent.exitProof?.source === 'GetProcessTimes' &&
+        parent.exitProof.exitTimeTicks === parent.historicalExitTimeTicks &&
+        BigInt(child.startTimeTicks) < BigInt(parent.historicalExitTimeTicks),
+      'Native historical parent lifetime does not overlap child creation'
+    );
+  }
+}
+
 async function observeProcessTree(directory, rootPid, platform = process.platform) {
   assert.ok(Number.isSafeInteger(rootPid) && rootPid > 0, 'Invalid scoped process-tree root');
   const deadline = Date.now() + 500;
@@ -252,7 +265,7 @@ async function observeProcessTree(directory, rootPid, platform = process.platfor
           visited.add(current.pid);
           const parent = records.get(current.parentPid);
           assert.ok(parent, 'Native process-tree intermediate parent unavailable');
-          assert.ok(BigInt(parent.startTimeTicks) <= BigInt(current.startTimeTicks), 'Native process-tree parent postdates child identity');
+          assertParentChildLifetime(parent, current);
           current = parent;
         }
       }
@@ -384,9 +397,13 @@ function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
           record.commandSummary.scriptOrModuleBasenames.some(
             (basename) => basename.toLowerCase() === dotnetSetupScript.scriptBasename.toLowerCase()
           ) &&
+          Array.isArray(record.commandSummary.scriptPaths) &&
+          record.commandSummary.scriptPaths.length === 1 &&
+          record.commandSummary.scriptPaths[0] === dotnetSetupScript.installedPath &&
           Array.isArray(record.commandSummary.payloadPaths) &&
-          record.commandSummary.payloadPaths.length === 1 &&
-          normalize(record.commandSummary.payloadPaths[0]) === normalize(path.join(runtimeRoot, 'DotNetSDK'))
+          record.commandSummary.payloadPaths.length === 2 &&
+          record.commandSummary.payloadPaths.some((file) => path.resolve(file) === path.resolve(dotnetSetupScript.installedPath)) &&
+          record.commandSummary.payloadPaths.some((file) => normalize(file) === normalize(path.join(runtimeRoot, 'DotNetSDK')))
       )
       .map((record) => [record.pid, dotnetSetupScript])
   );
@@ -1103,6 +1120,7 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           commandSha256: record.commandSummary.sha256,
           commandArgumentCount: record.commandSummary.argumentCount,
           commandScriptBasenames: record.commandSummary.scriptOrModuleBasenames,
+          commandScriptPaths: record.commandSummary.scriptPaths,
           argv0Path: record.commandSummary.argv0Path,
           commandPayloadPaths: record.commandSummary.payloadPaths,
           role,
@@ -1175,6 +1193,7 @@ module.exports = {
   currentRuntimeProof,
   observeCurrentRuntime,
   observeProcesses,
+  assertParentChildLifetime,
   observeProcessTree,
   probeReleasedPort,
   readMsnRuntimeCandidates,
