@@ -1091,14 +1091,18 @@ async function testRegisteredRunner(): Promise<void> {
   vm.runInNewContext(implementation, {
     exports: exported,
     process: {
-      env: { LA_E2E_CLI_BATCH_MODE: '1', LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: '/unit/fresh-family-phases' },
+      env: {
+        LA_E2E_CLI_BATCH_MODE: '1',
+        LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: '/unit/fresh-family-phases',
+        LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
+      },
       argv: ['node', 'unit-runner', '--stateless-variables-lifecycle'],
       exit: (code: number) => reportExit(code),
     },
     console: { error: () => undefined },
     invalidateSelectedDirectFamilyStableReceipts: () => undefined,
     initializeOrderedEvidenceForProcess: () => undefined,
-    getOwnedRootCleanupVerified: () => cleanupRoots.length === 2,
+    getOwnedRootCleanupVerified: () => cleanupRoots.length === 1,
     getDirectSuiteComplete: () => admissionComplete,
     readJsonLinesIfExists: () => calls,
     runDirectFamily: async (suiteId: string) => {
@@ -1106,7 +1110,11 @@ async function testRegisteredRunner(): Promise<void> {
       return admissionComplete ? 0 : 1;
     },
     path,
-    fs: { existsSync: () => false, mkdirSync: () => undefined, readFileSync: () => JSON.stringify([entry]) },
+    fs: {
+      existsSync: (candidate: string) => candidate === '/unit/runtime-deps',
+      mkdirSync: () => undefined,
+      readFileSync: () => JSON.stringify([entry]),
+    },
     createIsolatedRuntimeDependenciesRoot: () => '/unit/runtime-deps',
     getFuncCoreToolsBinaryPath: (runtimeRoot: string) => path.join(runtimeRoot, 'FuncCoreTools', 'func'),
     waitForFuncCoreToolsAtDependencyRoot: async () => {
@@ -1153,7 +1161,7 @@ async function testRegisteredRunner(): Promise<void> {
       path.join('/unit/runtime-deps', 'FuncCoreTools'),
       'Activation host must control final PATH resolution with the bootstrap-admitted Func directory'
     );
-    assert.deepStrictEqual(cleanupRoots, ['/unit/parent', '/unit/runtime-deps']);
+    assert.deepStrictEqual(cleanupRoots, ['/unit/parent']);
     assert.ok(text.includes('--stateless-variables-lifecycle'));
   });
   interface RegisteredSuite {
@@ -1238,7 +1246,7 @@ async function testRegisteredRunner(): Promise<void> {
   cleanupRoots.length = 0;
   await assert.rejects(() => exported.runStatelessVariablesLifecycle?.() ?? Promise.resolve(), /evidence is inadmissible/);
   assert.strictEqual(calls.length, 4, 'Admission failure must be tested after all four successful native-shaped child stubs');
-  assert.strictEqual(cleanupRoots.length, 2, 'Final evidence must follow both strict owned cleanup attempts');
+  assert.strictEqual(cleanupRoots.length, 1, 'Final evidence must follow the strict workspace cleanup attempt');
   checks++;
   assert.ok(exported.main);
   calls.length = 0;
