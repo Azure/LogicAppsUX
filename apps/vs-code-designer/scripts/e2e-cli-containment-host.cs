@@ -4,7 +4,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 
 public static class E2eCliContainmentHost
@@ -547,86 +546,38 @@ public static class E2eCliContainmentHost
         }
     }
 
-    private static bool TryParseDotNetInstallCommand(
-        List<string> arguments,
-        out string scriptPath,
-        out string installDirPath,
-        out string runtimeState,
-        out string architectureState)
+    private static int CountIgnoreCase(string value, string needle)
     {
-        scriptPath = "";
-        installDirPath = "";
-        runtimeState = "missing";
-        architectureState = "missing";
-        if (arguments.Count != 8 ||
-            !arguments[1].Equals("-NoProfile", StringComparison.OrdinalIgnoreCase) ||
-            !arguments[2].Equals("-NonInteractive", StringComparison.OrdinalIgnoreCase) ||
-            !arguments[3].Equals("-NoLogo", StringComparison.OrdinalIgnoreCase) ||
-            !arguments[4].Equals("-ExecutionPolicy", StringComparison.OrdinalIgnoreCase) ||
-            !arguments[5].Equals("Bypass", StringComparison.OrdinalIgnoreCase) ||
-            !arguments[6].Equals("-Command", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        const string tlsPreamble =
-            "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12";
-        var pattern = "^& \\{ " + Regex.Escape(tlsPreamble) +
-            @"; & '(?<script>(?:''|[^'])+)' -InstallDir '(?<install>(?:''|[^'])+)' " +
-            @"-Version (?<version>[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?) -Verbose" +
-            @"(?: -Runtime (?<runtime>dotnet|aspnetcore))?" +
-            @"(?: -Architecture (?<architecture>x64|x86|arm|arm64))? \}$";
-        var match = Regex.Match(arguments[7], pattern, RegexOptions.CultureInvariant);
-        if (!match.Success)
-            return false;
-
-        var scriptCandidate = match.Groups["script"].Value.Replace("''", "'");
-        var installCandidate = match.Groups["install"].Value.Replace("''", "'");
-        try
+        var count = 0;
+        var index = 0;
+        while ((index = value.IndexOf(needle, index, StringComparison.OrdinalIgnoreCase)) >= 0)
         {
-            if (!Path.IsPathRooted(scriptCandidate) ||
-                !Path.GetExtension(scriptCandidate).Equals(".ps1", StringComparison.OrdinalIgnoreCase) ||
-                !String.Equals(Path.GetFullPath(scriptCandidate), scriptCandidate, StringComparison.Ordinal) ||
-                !SafeOwnedPath(scriptCandidate) ||
-                !Path.IsPathRooted(installCandidate) ||
-                !String.Equals(Path.GetFullPath(installCandidate), installCandidate, StringComparison.Ordinal) ||
-                !SafeOwnedPath(installCandidate))
-                return false;
+            count++;
+            index += needle.Length;
         }
-        catch
-        {
-            return false;
-        }
-
-        scriptPath = scriptCandidate;
-        installDirPath = installCandidate;
-        runtimeState = match.Groups["runtime"].Success ? match.Groups["runtime"].Value : "missing";
-        architectureState = match.Groups["architecture"].Success ? match.Groups["architecture"].Value : "missing";
-        return true;
+        return count;
     }
 
-    private static string SafePowerShellShape(List<string> arguments, string currentDirectory)
+    private static string SafePowerShellShape(List<string> arguments)
     {
         if (arguments.Count == 0 ||
-            !Path.GetFileName(arguments[0]).Equals("powershell.exe", StringComparison.OrdinalIgnoreCase))
+            (!Path.GetFileName(arguments[0]).Equals("powershell.exe", StringComparison.OrdinalIgnoreCase) &&
+             !Path.GetFileName(arguments[0]).Equals("pwsh.exe", StringComparison.OrdinalIgnoreCase)))
             return "{}";
         var fileCount = 0;
-        var installDirCount = 0;
         var commandCount = 0;
         var encodedCommandCount = 0;
         var encodedArgumentsCount = 0;
         var noExit = false;
         var noProfile = false;
         var nonInteractive = false;
-        var noLogo = false;
         var executionPolicyCount = 0;
         var executionPolicyBypass = false;
-        var filePath = "";
-        var installDirPath = "";
         for (var index = 1; index < arguments.Count; index++)
         {
             var argument = arguments[index];
             if (argument.Equals("-NoProfile", StringComparison.OrdinalIgnoreCase)) noProfile = true;
             else if (argument.Equals("-NonInteractive", StringComparison.OrdinalIgnoreCase)) nonInteractive = true;
-            else if (argument.Equals("-NoLogo", StringComparison.OrdinalIgnoreCase)) noLogo = true;
             else if (argument.Equals("-NoExit", StringComparison.OrdinalIgnoreCase)) noExit = true;
             else if (argument.Equals("-Command", StringComparison.OrdinalIgnoreCase)) commandCount++;
             else if (argument.Equals("-EncodedCommand", StringComparison.OrdinalIgnoreCase)) encodedCommandCount++;
@@ -640,23 +591,7 @@ public static class E2eCliContainmentHost
             else if (argument.Equals("-File", StringComparison.OrdinalIgnoreCase) && index + 1 < arguments.Count)
             {
                 fileCount++;
-                filePath = ResolveSafeScriptArgument(arguments[++index], currentDirectory);
-            }
-            else if (argument.Equals("-InstallDir", StringComparison.OrdinalIgnoreCase) && index + 1 < arguments.Count)
-            {
-                installDirCount++;
-                var candidate = arguments[++index];
-                try
-                {
-                    if (Path.IsPathRooted(candidate) &&
-                        String.Equals(Path.GetFullPath(candidate), candidate, StringComparison.Ordinal) &&
-                        SafeOwnedPath(candidate))
-                        installDirPath = candidate;
-                }
-                catch
-                {
-                    installDirPath = "";
-                }
+                index++;
             }
         }
         var modeCount = (fileCount > 0 ? 1 : 0) +
@@ -675,59 +610,28 @@ public static class E2eCliContainmentHost
             : executionPolicyCount > 1 ? "duplicate"
             : executionPolicyBypass ? "bypass"
             : "other";
-        var fileOrdered = arguments.Count == 9 &&
-            arguments[1].Equals("-NoProfile", StringComparison.OrdinalIgnoreCase) &&
-            arguments[2].Equals("-NonInteractive", StringComparison.OrdinalIgnoreCase) &&
-            arguments[3].Equals("-ExecutionPolicy", StringComparison.OrdinalIgnoreCase) &&
-            arguments[4].Equals("Bypass", StringComparison.OrdinalIgnoreCase) &&
-            arguments[5].Equals("-File", StringComparison.OrdinalIgnoreCase) &&
-            arguments[7].Equals("-InstallDir", StringComparison.OrdinalIgnoreCase);
-        string commandScriptPath;
-        string commandInstallDirPath;
-        string runtimeState;
-        string architectureState;
-        var commandOrdered = TryParseDotNetInstallCommand(
-            arguments,
-            out commandScriptPath,
-            out commandInstallDirPath,
-            out runtimeState,
-            out architectureState);
-        var ordered = fileOrdered || commandOrdered;
-        var forbidden = noExit ||
-            encodedCommandCount > 0 ||
-            encodedArgumentsCount > 0 ||
-            (mode == "file" && !fileOrdered) ||
-            (mode == "command" && !commandOrdered) ||
-            (mode != "file" && mode != "command");
-        var expectedArguments = ordered ? 9 : 0;
-        if (commandOrdered) expectedArguments = 8;
+        var forbidden = noExit || encodedCommandCount > 0 || encodedArgumentsCount > 0 || mode == "conflicting" || mode == "none";
+        var logicAppsInstallerCount = 0;
+        var dotnetInstallerCount = 0;
+        foreach (var argument in arguments)
+        {
+            logicAppsInstallerCount += CountIgnoreCase(argument, "DotNetSDK.ps1");
+            dotnetInstallerCount += CountIgnoreCase(argument, "dotnet-install.ps1");
+        }
+        var installerScript = logicAppsInstallerCount == 1 && dotnetInstallerCount == 0
+            ? "logicapps-dotnet-sdk"
+            : dotnetInstallerCount == 1 && logicAppsInstallerCount == 0
+            ? "dotnet-install"
+            : logicAppsInstallerCount == 0 && dotnetInstallerCount == 0
+            ? "none"
+            : "ambiguous";
         return "{\"mode\":" + JsonString(mode) +
             ",\"noProfile\":" + (noProfile ? "true" : "false") +
             ",\"nonInteractive\":" + (nonInteractive ? "true" : "false") +
-            ",\"noLogo\":" + (noLogo ? "true" : "false") +
             ",\"noExit\":" + (noExit ? "true" : "false") +
             ",\"executionPolicyState\":" + JsonString(executionPolicyState) +
-            ",\"fileCount\":" + fileCount +
-            ",\"installDirCount\":" + installDirCount +
-            ",\"filePath\":" + JsonString(filePath) +
-            ",\"installDirPath\":" + JsonString(installDirPath) +
-            ",\"ordered\":" + (ordered ? "true" : "false") +
             ",\"forbiddenMode\":" + (forbidden ? "true" : "false") +
-            ",\"unexpectedArgumentCount\":" + (arguments.Count - expectedArguments) +
-            ",\"dotnetInstallCommand\":" +
-                (mode == "command"
-                    ? "{\"tls12Preamble\":" + (commandOrdered ? "true" : "false") +
-                      ",\"callOperatorCount\":" + (commandOrdered ? "2" : "0") +
-                      ",\"scriptPath\":" + JsonString(commandScriptPath) +
-                      ",\"installDirPath\":" + JsonString(commandInstallDirPath) +
-                      ",\"versionState\":" + JsonString(commandOrdered ? "valid" : "unavailable") +
-                      ",\"verboseCount\":" + (commandOrdered ? "1" : "0") +
-                      ",\"runtimeState\":" + JsonString(runtimeState) +
-                      ",\"architectureState\":" + JsonString(architectureState) +
-                      ",\"ordered\":" + (commandOrdered ? "true" : "false") +
-                      ",\"unexpectedTokenCount\":" + (commandOrdered ? "0" : "1") + "}"
-                    : "null") +
-            "}";
+            ",\"installerScript\":" + JsonString(installerScript) + "}";
     }
 
     private static string SafeCommandSummary(string commandLine, string currentDirectory)
@@ -784,29 +688,12 @@ public static class E2eCliContainmentHost
                 payloadPaths.Add(argument);
             }
         }
-        string commandScriptPath;
-        string commandInstallDirPath;
-        string runtimeState;
-        string architectureState;
-        if (TryParseDotNetInstallCommand(
-            arguments,
-            out commandScriptPath,
-            out commandInstallDirPath,
-            out runtimeState,
-            out architectureState))
-        {
-            var basename = Path.GetFileName(commandScriptPath);
-            if (!String.IsNullOrEmpty(basename) && !moduleBasenames.Contains(basename)) moduleBasenames.Add(basename);
-            if (!scriptPaths.Contains(commandScriptPath)) scriptPaths.Add(commandScriptPath);
-            if (!payloadPaths.Contains(commandScriptPath)) payloadPaths.Add(commandScriptPath);
-            if (!payloadPaths.Contains(commandInstallDirPath)) payloadPaths.Add(commandInstallDirPath);
-        }
         return "{\"argumentCount\":" + arguments.Count +
             ",\"safeMarkers\":" + JsonStringArray(safeMarkers) +
             ",\"scriptOrModuleBasenames\":" + JsonStringArray(moduleBasenames) +
             ",\"scriptPaths\":" + JsonStringArray(scriptPaths) +
             ",\"payloadPaths\":" + JsonStringArray(payloadPaths) +
-            ",\"powerShellShape\":" + SafePowerShellShape(arguments, currentDirectory) +
+            ",\"powerShellShape\":" + SafePowerShellShape(arguments) +
             ",\"argv0Path\":" + JsonString(arguments.Count > 0 && SafeOwnedPath(arguments[0]) ? arguments[0] : "") +
             ",\"sha256\":" + JsonString(Sha256(commandLine)) + "}";
     }

@@ -25,6 +25,7 @@ const {
   canContinueAfterProcessCleanup,
 } = require('./vscode-lifecycle-acceptance');
 const { prepareLifecycleLaunch, produceLifecycleEvidence } = require('./vscode-lifecycle-producer');
+const stagedDotnet = require('./vscode-staged-dotnet');
 const {
   createBatchRoot,
   createSuiteContext,
@@ -1579,35 +1580,10 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
             !['file', 'command', 'encoded-command', 'encoded-arguments', 'conflicting', 'none'].includes(powerShellShape.mode) ||
             typeof powerShellShape.noProfile !== 'boolean' ||
             typeof powerShellShape.nonInteractive !== 'boolean' ||
-            typeof powerShellShape.noLogo !== 'boolean' ||
             typeof powerShellShape.noExit !== 'boolean' ||
-            typeof powerShellShape.ordered !== 'boolean' ||
             typeof powerShellShape.forbiddenMode !== 'boolean' ||
             !['bypass', 'other', 'missing', 'duplicate'].includes(powerShellShape.executionPolicyState) ||
-            !Number.isInteger(powerShellShape.fileCount) ||
-            !Number.isInteger(powerShellShape.installDirCount) ||
-            !Number.isInteger(powerShellShape.unexpectedArgumentCount) ||
-            typeof powerShellShape.filePath !== 'string' ||
-            typeof powerShellShape.installDirPath !== 'string' ||
-            (powerShellShape.filePath !== '' && !safeOwnershipPath(powerShellShape.filePath)) ||
-            (powerShellShape.installDirPath !== '' && !safeOwnershipPath(powerShellShape.installDirPath)) ||
-            (powerShellShape.dotnetInstallCommand !== null &&
-              (!powerShellShape.dotnetInstallCommand ||
-                typeof powerShellShape.dotnetInstallCommand !== 'object' ||
-                typeof powerShellShape.dotnetInstallCommand.tls12Preamble !== 'boolean' ||
-                !Number.isInteger(powerShellShape.dotnetInstallCommand.callOperatorCount) ||
-                typeof powerShellShape.dotnetInstallCommand.scriptPath !== 'string' ||
-                typeof powerShellShape.dotnetInstallCommand.installDirPath !== 'string' ||
-                !['valid', 'unavailable'].includes(powerShellShape.dotnetInstallCommand.versionState) ||
-                !Number.isInteger(powerShellShape.dotnetInstallCommand.verboseCount) ||
-                !['dotnet', 'aspnetcore', 'missing'].includes(powerShellShape.dotnetInstallCommand.runtimeState) ||
-                !['x64', 'x86', 'arm', 'arm64', 'missing'].includes(powerShellShape.dotnetInstallCommand.architectureState) ||
-                typeof powerShellShape.dotnetInstallCommand.ordered !== 'boolean' ||
-                !Number.isInteger(powerShellShape.dotnetInstallCommand.unexpectedTokenCount) ||
-                (powerShellShape.dotnetInstallCommand.scriptPath !== '' &&
-                  !safeOwnershipPath(powerShellShape.dotnetInstallCommand.scriptPath)) ||
-                (powerShellShape.dotnetInstallCommand.installDirPath !== '' &&
-                  !safeOwnershipPath(powerShellShape.dotnetInstallCommand.installDirPath)))))) ||
+            !['logicapps-dotnet-sdk', 'dotnet-install', 'none', 'ambiguous'].includes(powerShellShape.installerScript))) ||
         typeof summary.sha256 !== 'string' ||
         !/^[0-9a-f]{64}$/.test(summary.sha256) ||
         typeof summary.argv0Path !== 'string' ||
@@ -1628,30 +1604,10 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
                 mode: powerShellShape.mode,
                 noProfile: powerShellShape.noProfile,
                 nonInteractive: powerShellShape.nonInteractive,
-                noLogo: powerShellShape.noLogo,
                 noExit: powerShellShape.noExit,
                 executionPolicyState: powerShellShape.executionPolicyState,
-                fileCount: powerShellShape.fileCount,
-                installDirCount: powerShellShape.installDirCount,
-                filePath: powerShellShape.filePath,
-                installDirPath: powerShellShape.installDirPath,
-                ordered: powerShellShape.ordered,
                 forbiddenMode: powerShellShape.forbiddenMode,
-                unexpectedArgumentCount: powerShellShape.unexpectedArgumentCount,
-                dotnetInstallCommand: powerShellShape.dotnetInstallCommand
-                  ? {
-                      tls12Preamble: powerShellShape.dotnetInstallCommand.tls12Preamble,
-                      callOperatorCount: powerShellShape.dotnetInstallCommand.callOperatorCount,
-                      scriptPath: powerShellShape.dotnetInstallCommand.scriptPath,
-                      installDirPath: powerShellShape.dotnetInstallCommand.installDirPath,
-                      versionState: powerShellShape.dotnetInstallCommand.versionState,
-                      verboseCount: powerShellShape.dotnetInstallCommand.verboseCount,
-                      runtimeState: powerShellShape.dotnetInstallCommand.runtimeState,
-                      architectureState: powerShellShape.dotnetInstallCommand.architectureState,
-                      ordered: powerShellShape.dotnetInstallCommand.ordered,
-                      unexpectedTokenCount: powerShellShape.dotnetInstallCommand.unexpectedTokenCount,
-                    }
-                  : null,
+                installerScript: powerShellShape.installerScript,
               },
             }
           : {}),
@@ -3422,6 +3378,14 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
     })
   );
   childEnv = applyControlledFuncEnvironment(childEnv, options.controlledFuncDirectory);
+  const runtimeDependenciesRoot =
+    childEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
+    path.join(childEnv.USERPROFILE || childEnv.HOME || os.homedir(), '.azurelogicapps', 'dependencies');
+  const dotnetAdmission = stagedDotnet.stageDotnetSdk(path.resolve(runtimeDependenciesRoot), childEnv);
+  Object.assign(childEnv, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, childEnv), {
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: path.resolve(runtimeDependenciesRoot),
+    LA_E2E_RUNTIME_DEPS_ROOT: path.resolve(runtimeDependenciesRoot),
+  });
   const cancelRequired =
     cancelCheck.required(childEnv) &&
     label === 'createWorkspaceCoreMatrix' &&

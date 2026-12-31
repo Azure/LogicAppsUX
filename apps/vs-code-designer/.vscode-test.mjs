@@ -6,6 +6,7 @@ import { tmpdir } from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import lifecycleProducer from './scripts/vscode-lifecycle-producer.js';
+import stagedDotnet from './scripts/vscode-staged-dotnet.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const checkoutHash = createHash('sha1').update(__dirname).digest('hex').slice(0, 8);
@@ -44,7 +45,8 @@ const dependencyRoot =
   (process.env.LA_E2E_CLI_BATCH_MODE === '1'
     ? failBatchRuntimeDependencyRoot()
     : path.join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.azurelogicapps', 'dependencies'));
-const dotnetExecutablePath = findExecutable('dotnet') ?? 'dotnet';
+const stagedDotnetAdmission = stagedDotnet.stageDotnetSdk(dependencyRoot, process.env);
+const dotnetEnvironment = stagedDotnet.stagedDotnetEnvironment(stagedDotnetAdmission, process.env);
 
 prepareUserSettings(userDataDir);
 
@@ -59,6 +61,7 @@ const baseConfig = {
     LA_E2E_CLI_REMOTE_DEBUGGING_PORT: remoteDebuggingPort,
     LA_E2E_CLI_USER_DATA_DIR: userDataDir,
     ...getForwardedTestEnvironment(),
+    ...dotnetEnvironment,
   },
   launchArgs: [
     '--user-data-dir',
@@ -356,7 +359,7 @@ function prepareUserSettings(userDataPath) {
           'FuncCoreTools',
           process.platform === 'win32' ? 'func.exe' : 'func'
         ),
-        'azureLogicAppsStandard.dotnetBinaryPath': dotnetExecutablePath,
+        ...stagedDotnet.stagedDotnetSettings(stagedDotnetAdmission),
         'azureLogicAppsStandard.nodeJsBinaryPath': findExecutable('node') ?? 'node',
         'azureLogicAppsStandard.autoStartDesignTime': process.env.LA_E2E_CLI_AUTO_START_DESIGN_TIME === '1',
         'azureLogicAppsStandard.autoStartAzurite': true,
@@ -366,13 +369,6 @@ function prepareUserSettings(userDataPath) {
         'azurite.location': path.join(userDataPath, 'azurite'),
         'azureLogicAppsStandard.parameterizeConnectionsInProjectLoad': false,
         'azureLogicAppsStandard.enableManagedIdentityAuth': false,
-        'dotnetAcquisitionExtension.sharedExistingDotnetPath': dotnetExecutablePath,
-        'dotnetAcquisitionExtension.existingDotnetPath': [
-          { extensionId: 'ms-dotnettools.csharp', path: dotnetExecutablePath },
-          { extensionId: 'ms-dotnettools.csdevkit', path: dotnetExecutablePath },
-          { extensionId: 'ms-azuretools.vscode-azurefunctions', path: dotnetExecutablePath },
-          { extensionId: 'ms-azuretools.vscode-azurelogicapps', path: dotnetExecutablePath },
-        ],
         'telemetry.telemetryLevel': 'off',
         'update.mode': 'none',
         // --disable-updates affects Code itself, not Marketplace extensions.

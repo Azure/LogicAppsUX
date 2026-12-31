@@ -9,12 +9,7 @@ const test = require('node:test');
 const { buildDirectoryIntegrityManifest, prepareSuiteExtensionsDirectory } = require('./e2e-cli-batch');
 const {
   CONTENT_MANIFEST_NAME,
-  DOTNET_RUNTIME_EXTENSION_VERSION,
-  DOTNET_RUNTIME_INSTALL_SCRIPT,
-  DOTNET_RUNTIME_SOURCE_MAP,
   createContentManifest,
-  getMarketplaceReference,
-  getMarketplaceVersion,
   getTargetPlatform,
   installMarketplaceDependencies,
   orderDependencies,
@@ -74,29 +69,7 @@ function createInstalledFixture(extensionsDir, platform = process.platform, arch
   fs.mkdirSync(extensionsDir, { recursive: true });
   writeExtension(extensionsDir, 'azurite.azurite', '3.35.0');
   writeExtension(extensionsDir, 'ms-azuretools.vscode-azureresourcegroups', '0.10.11');
-  const dotnetRuntime = writeExtension(extensionsDir, 'ms-dotnettools.vscode-dotnet-runtime', DOTNET_RUNTIME_EXTENSION_VERSION);
-  const dotnetInstallScript = path.join(dotnetRuntime.extensionRoot, ...DOTNET_RUNTIME_INSTALL_SCRIPT.split('/'));
-  fs.mkdirSync(path.dirname(dotnetInstallScript), { recursive: true });
-  fs.writeFileSync(dotnetInstallScript, 'reviewed dotnet-install script');
-  const runtimeSourceMap = path.join(dotnetRuntime.extensionRoot, ...DOTNET_RUNTIME_SOURCE_MAP.split('/'));
-  fs.mkdirSync(path.dirname(runtimeSourceMap), { recursive: true });
-  fs.writeFileSync(
-    runtimeSourceMap,
-    JSON.stringify({
-      sources: ['../../vscode-dotnet-runtime-library/dist/Acquisition/AcquisitionInvoker.js'],
-      sourcesContent: [
-        [
-          '`${powershellReference} -NoProfile -NonInteractive -NoLogo -ExecutionPolicy bypass -Command',
-          '[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; & ${installCommand} }"`',
-          "'-InstallDir', this.escapeFilePath(dotnetInstallDir)",
-          "'-Version', version",
-          "'-Verbose'",
-          "args = args.concat('-Architecture', arch)",
-          'this.scriptWorker.getDotnetInstallScriptPath()',
-        ].join('\n'),
-      ],
-    })
-  );
+  writeExtension(extensionsDir, 'ms-dotnettools.vscode-dotnet-runtime', '2.3.8');
   writeExtension(extensionsDir, 'ms-dotnettools.csharp', '2.95.22', {
     extensionDependencies: ['ms-dotnettools.vscode-dotnet-runtime'],
   });
@@ -336,19 +309,6 @@ test('orders the runtime before C# and C# Dev Kit', () => {
   assert.deepStrictEqual(ordered.slice(0, 3), ['ms-dotnettools.vscode-dotnet-runtime', 'ms-dotnettools.csharp', 'ms-dotnettools.csdevkit']);
 });
 
-test('pins the reviewed .NET runtime extension version and invocation script', () => {
-  assert.strictEqual(
-    getMarketplaceReference('ms-dotnettools.vscode-dotnet-runtime'),
-    `ms-dotnettools.vscode-dotnet-runtime@${DOTNET_RUNTIME_EXTENSION_VERSION}`
-  );
-  assert.strictEqual(DOTNET_RUNTIME_EXTENSION_VERSION, '3.2.0');
-  assert.strictEqual(DOTNET_RUNTIME_INSTALL_SCRIPT, 'dist/install scripts/dotnet-install.ps1');
-  assert.strictEqual(DOTNET_RUNTIME_SOURCE_MAP, 'dist/extension.js.map');
-  assert.strictEqual(getMarketplaceVersion('ms-dotnettools.vscode-dotnet-runtime'), DOTNET_RUNTIME_EXTENSION_VERSION);
-  assert.strictEqual(getMarketplaceVersion('ms-dotnettools.csharp'), 'latest');
-  assert.strictEqual(getMarketplaceReference('ms-dotnettools.csharp'), 'ms-dotnettools.csharp');
-});
-
 test('uses the supported VS Code CLI sequentially and falls back to a local VSIX', async () => {
   const root = createTempRoot();
   try {
@@ -376,7 +336,7 @@ test('uses the supported VS Code CLI sequentially and falls back to a local VSIX
     const installs = commands.filter((args) => args.includes('--install-extension'));
     assert.deepStrictEqual(
       installs.slice(0, 3).map((args) => args[args.indexOf('--install-extension') + 1]),
-      [`ms-dotnettools.vscode-dotnet-runtime@${DOTNET_RUNTIME_EXTENSION_VERSION}`, 'ms-dotnettools.csharp', 'ms-dotnettools.csdevkit']
+      ['ms-dotnettools.vscode-dotnet-runtime', 'ms-dotnettools.csharp', 'ms-dotnettools.csdevkit']
     );
     assert.strictEqual(azuriteAttempts, 1);
     assert.ok(installs.some((args) => args.includes(path.join(root, 'azurite.azurite.vsix'))));
@@ -428,7 +388,7 @@ test('Windows content manifests ignore archive-unstable read and write mode bits
       platform: 'windows',
       arch: 'x64',
     };
-    const payloadPath = path.join(extensionsDir, `ms-dotnettools.vscode-dotnet-runtime-${DOTNET_RUNTIME_EXTENSION_VERSION}`, 'payload.txt');
+    const payloadPath = path.join(extensionsDir, 'ms-dotnettools.vscode-dotnet-runtime-2.3.8', 'payload.txt');
     fs.chmodSync(payloadPath, 0o444);
     const readonlyManifest = createContentManifest(extensionsDir, readSourceContract(sourceManifestPath), options);
     fs.chmodSync(payloadPath, 0o666);
@@ -453,7 +413,7 @@ test('content manifest survives the pipeline tar round trip', () => {
     const sourceContract = readSourceContract(sourceManifestPath);
     const readonlyPath = path.join(
       producerExtensions,
-      `ms-dotnettools.vscode-dotnet-runtime-${DOTNET_RUNTIME_EXTENSION_VERSION}`,
+      'ms-dotnettools.vscode-dotnet-runtime-2.3.8',
       'dist',
       'distro-data',
       'distro-support.json'
@@ -479,7 +439,7 @@ test('content manifest survives the pipeline tar round trip', () => {
     const consumerExtensions = path.join(consumerParent, 'test-extensions');
     const restoredPath = path.join(
       consumerExtensions,
-      `ms-dotnettools.vscode-dotnet-runtime-${DOTNET_RUNTIME_EXTENSION_VERSION}`,
+      'ms-dotnettools.vscode-dotnet-runtime-2.3.8',
       'dist',
       'distro-data',
       'distro-support.json'
@@ -573,39 +533,6 @@ test('manifest creation rejects unrelated and duplicate installed extensions', (
 
     writeExtension(extensionsDir, 'AZURITE.AZURITE', '4.0.0');
     assert.throws(() => createContentManifest(extensionsDir, sourceContract, options), /contains duplicate ID 'azurite.azurite'/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('manifest creation rejects .NET runtime version and invocation-script drift', () => {
-  const root = createTempRoot();
-  try {
-    const sourceManifestPath = writeSourceManifest(root);
-    const extensionsDir = path.join(root, 'test-extensions');
-    createInstalledFixture(extensionsDir);
-    const options = createOptions(root, sourceManifestPath, extensionsDir);
-    const sourceContract = readSourceContract(sourceManifestPath);
-    const runtimeRoot = path.join(extensionsDir, `ms-dotnettools.vscode-dotnet-runtime-${DOTNET_RUNTIME_EXTENSION_VERSION}`);
-    const packagePath = path.join(runtimeRoot, 'package.json');
-    const originalPackage = fs.readFileSync(packagePath);
-    const changedPackage = JSON.parse(originalPackage);
-    changedPackage.version = '3.2.1';
-    fs.writeFileSync(packagePath, JSON.stringify(changedPackage));
-    assert.throws(() => createContentManifest(extensionsDir, sourceContract, options), /version differs/);
-
-    fs.writeFileSync(packagePath, originalPackage);
-    fs.rmSync(path.join(runtimeRoot, ...DOTNET_RUNTIME_INSTALL_SCRIPT.split('/')));
-    assert.throws(
-      () => createContentManifest(extensionsDir, sourceContract, options),
-      /missing dist\/install scripts\/dotnet-install\.ps1/
-    );
-    fs.writeFileSync(path.join(runtimeRoot, ...DOTNET_RUNTIME_INSTALL_SCRIPT.split('/')), 'reviewed dotnet-install script');
-    const sourceMapPath = path.join(runtimeRoot, ...DOTNET_RUNTIME_SOURCE_MAP.split('/'));
-    const sourceMap = JSON.parse(fs.readFileSync(sourceMapPath, 'utf8'));
-    sourceMap.sourcesContent[0] = sourceMap.sourcesContent[0].replace('-NoLogo', '-NoExit');
-    fs.writeFileSync(sourceMapPath, JSON.stringify(sourceMap));
-    assert.throws(() => createContentManifest(extensionsDir, sourceContract, options), /invocation contract differs/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

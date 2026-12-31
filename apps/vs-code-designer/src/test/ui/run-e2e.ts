@@ -48,6 +48,8 @@ type RuntimeDependencyPaths = {
   funcBinary: string;
   dotnetBinary: string;
   nodeBinary: string;
+  dotnetSettings: Record<string, unknown>;
+  dotnetAdmission: { version: string; inventory: Array<{ relativePath: string; size: number; sha256: string }> };
 };
 type TestSettingsOptions = {
   validateDependencies?: boolean;
@@ -170,12 +172,20 @@ const projectDir = fs.existsSync(path.join(__dirname, '..', '..', 'package.json'
   : path.resolve(__dirname, '..', '..', '..');
 const { stageLifecycleObserverFiles }: { stageLifecycleObserverFiles(options: { sourceRoot: string; targetRoot: string }): string[] } =
   require(path.join(projectDir, 'scripts', 'vscode-lifecycle-fixture-files.js'));
-const {
-  DOTNET_RUNTIME_EXTENSION,
-  DOTNET_RUNTIME_EXTENSION_VERSION,
-}: { DOTNET_RUNTIME_EXTENSION: string; DOTNET_RUNTIME_EXTENSION_VERSION: string } = require(
-  path.join(projectDir, 'scripts', 'prepare-e2e-extension-dependencies.js')
-);
+const stagedDotnet: {
+  stageDotnetSdk(
+    root: string,
+    env?: NodeJS.ProcessEnv
+  ): {
+    stagedRoot: string;
+    binaryPath: string;
+    version: string;
+    inventory: Array<{ relativePath: string; size: number; sha256: string }>;
+  };
+  inspectDotnetRoot(root: string): { version: string; inventory: Array<{ relativePath: string; size: number; sha256: string }> };
+  stagedDotnetSettings(admission: unknown): Record<string, unknown>;
+  stagedDotnetEnvironment(admission: unknown, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+} = require(path.join(projectDir, 'scripts', 'vscode-staged-dotnet.js'));
 const distDir = path.join(projectDir, 'dist');
 const sourceUiTestDir = path.join(projectDir, 'src', 'test', 'ui');
 
@@ -561,7 +571,7 @@ function installExtensionWithCli(cliBase: string, dep: string, label: string = d
 }
 
 function getMarketplaceExtensionReference(dep: string): string {
-  return dep.toLowerCase() === DOTNET_RUNTIME_EXTENSION ? `${DOTNET_RUNTIME_EXTENSION}@${DOTNET_RUNTIME_EXTENSION_VERSION}` : dep;
+  return dep;
 }
 
 function getVsCodeCliProxyOptions(): { args: string; env: NodeJS.ProcessEnv } {
@@ -632,7 +642,7 @@ function downloadExtensionVsix(dep: string): string {
   const targetPlatform = getMarketplaceTargetPlatform();
   const vsixDir = path.join(os.tmpdir(), 'test-resources', 'vsix-cache');
   fs.mkdirSync(vsixDir, { recursive: true });
-  const versionSegment = dep.toLowerCase() === DOTNET_RUNTIME_EXTENSION ? DOTNET_RUNTIME_EXTENSION_VERSION : 'latest';
+  const versionSegment = 'latest';
   const cacheName = versionSegment === 'latest' ? dep : `${dep}-${versionSegment}`;
   const candidates = [
     {
@@ -1522,10 +1532,18 @@ async function main(): Promise<void> {
 
   const getRuntimeDependencyPaths = (depsRootOverride?: string): RuntimeDependencyPaths => {
     const depsRoot = depsRootOverride || path.join(os.homedir(), '.azurelogicapps', 'dependencies');
+    const configuredDotnet = process.env.CUSTOMCODE_DOTNET_BINARY_PATH?.trim();
+    const stageEnvironment = configuredDotnet
+      ? {
+          ...process.env,
+          LA_E2E_DOTNET_SOURCE_ROOT: path.dirname(canonicalizeDotNetBinary(configuredDotnet, 'CUSTOMCODE_DOTNET_BINARY_PATH')),
+        }
+      : process.env;
+    const dotnetAdmission = stagedDotnet.stageDotnetSdk(depsRoot, stageEnvironment);
+    Object.assign(process.env, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env));
     const nodeJsDir = resolveNodeBinDir(depsRoot);
     const funcToolsDir = path.join(depsRoot, 'FuncCoreTools');
     const funcExecutable = process.platform === 'win32' ? 'func.exe' : 'func';
-    const dotnetExecutable = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet';
     const nodeExecutable = process.platform === 'win32' ? 'node.exe' : 'node';
     const funcExecutableCandidates = [
       path.join(funcToolsDir, funcExecutable),
@@ -1537,11 +1555,13 @@ async function main(): Promise<void> {
       depsRoot,
       funcToolsDir,
       funcExecutableCandidates,
-      dotnetSdkDir: path.join(depsRoot, 'DotNetSDK'),
+      dotnetSdkDir: dotnetAdmission.stagedRoot,
       nodeJsDir,
       funcBinary,
-      dotnetBinary: path.join(depsRoot, 'DotNetSDK', dotnetExecutable),
+      dotnetBinary: dotnetAdmission.binaryPath,
       nodeBinary: path.join(nodeJsDir, nodeExecutable),
+      dotnetSettings: stagedDotnet.stagedDotnetSettings(dotnetAdmission),
+      dotnetAdmission,
     };
   };
 
@@ -1710,7 +1730,8 @@ async function main(): Promise<void> {
       'azureLogicAppsStandard.experimentalExtensionBundleVersion': experimentalBundleVersion,
     };
     if (includeRuntimeDependencyPaths) {
-      const { depsRoot, funcBinary, dotnetBinary, nodeBinary } = getRuntimeDependencyPaths(runtimeDependenciesPathOverride);
+      const { depsRoot, funcBinary, dotnetBinary, nodeBinary, dotnetSettings, dotnetAdmission } =
+        getRuntimeDependencyPaths(runtimeDependenciesPathOverride);
       // Publish the resolved root to the ExTester child process (same mechanism as
       // LA_E2E_LSP_EPERM_DEPS_ROOT). Tests that have to touch the extension-managed
       // dependency copy on disk — funcRepair.test.ts overwrites the managed func
@@ -1723,9 +1744,17 @@ async function main(): Promise<void> {
         // the design-time API process (func host start) without relying on PATH.
         'azureLogicAppsStandard.autoRuntimeDependenciesPath': depsRoot,
         'azureLogicAppsStandard.funcCoreToolsBinaryPath': funcBinary,
-        'azureLogicAppsStandard.dotnetBinaryPath': resolvedDotnetBinaryPathOverride || dotnetBinary,
+        ...dotnetSettings,
         'azureLogicAppsStandard.nodeJsBinaryPath': nodeBinary,
       });
+      if (resolvedDotnetBinaryPathOverride) {
+        const overrideProof = stagedDotnet.inspectDotnetRoot(path.dirname(fs.realpathSync(resolvedDotnetBinaryPathOverride)));
+        assert.deepStrictEqual(
+          { version: overrideProof.version, inventory: overrideProof.inventory },
+          { version: dotnetAdmission.version, inventory: dotnetAdmission.inventory },
+          'Custom-code .NET override inventory must match the exact staged SDK'
+        );
+      }
     }
     fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
     console.log(
@@ -1772,19 +1801,14 @@ async function main(): Promise<void> {
   // where only the extension-managed copy exists.
   // Also include the system dotnet if actions/setup-dotnet installed one.
   const pathSep = process.platform === 'win32' ? ';' : ':';
-  const useConfiguredSystemDotnet = Boolean(process.env.CUSTOMCODE_DOTNET_BINARY_PATH?.trim() && systemDotnetBinary);
-  const systemDotnetRoot = useConfiguredSystemDotnet && systemDotnetBinary ? path.dirname(systemDotnetBinary) : undefined;
-  const extraPaths = [funcToolsDir, systemDotnetRoot, dotnetSdkDir, nodeJsDir].filter((directory): directory is string =>
+  const extraPaths = [funcToolsDir, dotnetSdkDir, nodeJsDir].filter((directory): directory is string =>
     Boolean(directory && fs.existsSync(directory))
   );
   if (extraPaths.length > 0) {
     process.env.PATH = extraPaths.join(pathSep) + pathSep + (process.env.PATH || '');
     console.log(`  Prepended to PATH: ${extraPaths.join(', ')}`);
   }
-  if (systemDotnetRoot) {
-    process.env.DOTNET_ROOT = systemDotnetRoot;
-    console.log(`  DOTNET_ROOT: ${systemDotnetRoot}`);
-  } else if (fs.existsSync(dotnetSdkDir)) {
+  if (fs.existsSync(dotnetSdkDir)) {
     process.env.DOTNET_ROOT = dotnetSdkDir;
     console.log(`  DOTNET_ROOT: ${dotnetSdkDir}`);
   }

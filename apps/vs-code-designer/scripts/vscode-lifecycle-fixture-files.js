@@ -7,8 +7,7 @@ const LIFECYCLE_OBSERVER_FIXTURE_FILES = Object.freeze([
   'vscode-lifecycle-observer.js',
   'vscode-lifecycle-identity.js',
   'e2e-cli-diagnostics.js',
-  'vscode-lifecycle-installed-script.js',
-  'prepare-e2e-extension-dependencies.js',
+  'vscode-staged-dotnet.js',
 ]);
 
 function isOutsideRoot(root, candidate, pathApi = path) {

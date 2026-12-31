@@ -7,7 +7,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { validOriginalIdentity, sameOriginalIdentity, originalProcessReleased } = require('./vscode-lifecycle-identity');
 const { createDiagnosticProducer, diagnosticBinding } = require('./e2e-cli-diagnostics');
-const { resolveValidatedDotNetSetupScript } = require('./vscode-lifecycle-installed-script');
+const stagedDotnet = require('./vscode-staged-dotnet');
 
 const extensionId = 'ms-azuretools.vscode-azurelogicapps';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -361,19 +361,11 @@ function trustedCommandIdentity(record) {
   );
 }
 
-function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
+function classifyWrapperRecords(records, env) {
   const extensionRoot = env.LA_E2E_CLI_EXTENSIONS_DIR;
   const systemRoot = env.SystemRoot || process.env.SystemRoot;
   const runtimeRoot = env.LA_E2E_RUNTIME_DEPS_ROOT;
   const programFiles = env.ProgramFiles || process.env.ProgramFiles;
-  let dotnetSetupScript = suppliedOwnership.dotnetSetupScript;
-  if (dotnetSetupScript === undefined) {
-    try {
-      dotnetSetupScript = resolveValidatedDotNetSetupScript(env);
-    } catch {
-      dotnetSetupScript = null;
-    }
-  }
   const probes = new Set(
     records
       .filter(
@@ -401,66 +393,28 @@ function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
       )
       .map((record) => record.pid)
   );
-  const dotnetSetups = new Map(
+  const installers = new Set(
     records
       .filter(
         (record) =>
-          dotnetSetupScript &&
-          runtimeRoot &&
-          path.isAbsolute(runtimeRoot) &&
           trustedCommandIdentity(record) &&
-          exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/WindowsPowerShell\/v1\.0\/powershell\.exe$/i) &&
-          record.commandSummary?.argumentCount === 8 &&
-          record.commandSummary.powerShellShape?.mode === 'command' &&
-          record.commandSummary.powerShellShape.noProfile === true &&
-          record.commandSummary.powerShellShape.nonInteractive === true &&
-          record.commandSummary.powerShellShape.noLogo === true &&
-          record.commandSummary.powerShellShape.noExit === false &&
-          record.commandSummary.powerShellShape.executionPolicyState === 'bypass' &&
-          record.commandSummary.powerShellShape.fileCount === 0 &&
-          record.commandSummary.powerShellShape.installDirCount === 0 &&
-          record.commandSummary.powerShellShape.ordered === true &&
-          record.commandSummary.powerShellShape.forbiddenMode === false &&
-          record.commandSummary.powerShellShape.unexpectedArgumentCount === 0 &&
-          record.commandSummary.powerShellShape.filePath === '' &&
-          record.commandSummary.powerShellShape.installDirPath === '' &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand?.tls12Preamble === true &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.callOperatorCount === 2 &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.scriptPath === dotnetSetupScript.installedPath &&
-          normalize(record.commandSummary.powerShellShape.dotnetInstallCommand.installDirPath) ===
-            normalize(path.join(runtimeRoot, 'DotNetSDK')) &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.versionState === 'valid' &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.verboseCount === 1 &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.runtimeState === 'missing' &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.architectureState === (process.arch === 'arm64' ? 'arm64' : 'x64') &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.ordered === true &&
-          record.commandSummary.powerShellShape.dotnetInstallCommand.unexpectedTokenCount === 0 &&
-          Array.isArray(record.commandSummary.scriptOrModuleBasenames) &&
-          record.commandSummary.scriptOrModuleBasenames.filter((basename) => /\.ps1$/i.test(basename)).length === 1 &&
-          record.commandSummary.scriptOrModuleBasenames.every(
-            (basename) =>
-              basename.toLowerCase() === dotnetSetupScript.scriptBasename.toLowerCase() || basename.toLowerCase() === 'powershell.exe'
-          ) &&
-          record.commandSummary.scriptOrModuleBasenames.some(
-            (basename) => basename.toLowerCase() === dotnetSetupScript.scriptBasename.toLowerCase()
-          ) &&
-          Array.isArray(record.commandSummary.scriptPaths) &&
-          record.commandSummary.scriptPaths.length === 1 &&
-          record.commandSummary.scriptPaths[0] === dotnetSetupScript.installedPath &&
-          Array.isArray(record.commandSummary.payloadPaths) &&
-          record.commandSummary.payloadPaths.length === 2 &&
-          record.commandSummary.payloadPaths.some((file) => path.resolve(file) === path.resolve(dotnetSetupScript.installedPath)) &&
-          record.commandSummary.payloadPaths.some((file) => normalize(file) === normalize(path.join(runtimeRoot, 'DotNetSDK')))
+          ['powershell.exe', 'pwsh.exe'].includes(path.basename(record.executablePath).toLowerCase()) &&
+          (record.commandSummary?.powerShellShape?.installerScript === 'logicapps-dotnet-sdk' ||
+            record.commandSummary?.powerShellShape?.installerScript === 'dotnet-install' ||
+            record.commandSummary?.powerShellShape?.installerScript === 'ambiguous' ||
+            record.commandSummary?.scriptOrModuleBasenames?.some((basename) =>
+              ['dotnetsdk.ps1', 'dotnet-install.ps1'].includes(basename.toLowerCase())
+            ))
       )
-      .map((record) => [record.pid, dotnetSetupScript])
+      .map((record) => record.pid)
   );
   const probeParents = new Set(records.filter((record) => probes.has(record.pid)).map((record) => record.parentPid));
-  const dotnetSetupParents = new Set(records.filter((record) => dotnetSetups.has(record.pid)).map((record) => record.parentPid));
+  const installerParents = new Set(records.filter((record) => installers.has(record.pid)).map((record) => record.parentPid));
   return records.map((record) => {
     const role = probes.has(record.pid)
       ? 'logicapps-child-process-probe'
-      : dotnetSetups.has(record.pid)
-        ? 'dotnet-sdk-setup'
+      : installers.has(record.pid)
+        ? 'dependency-bootstrap-installer'
         : compilers.has(record.pid)
           ? 'dotnet-shared-compiler'
           : trustedCommandIdentity(record) &&
@@ -468,36 +422,16 @@ function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
               exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
             ? 'console-host-for-dotnet-shared-compiler'
             : trustedCommandIdentity(record) &&
-                dotnetSetupParents.has(record.parentPid) &&
+                installerParents.has(record.parentPid) &&
                 exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
-              ? 'console-host-for-dotnet-sdk-setup'
+              ? 'console-host-for-dependency-bootstrap-installer'
               : trustedCommandIdentity(record) &&
                   probeParents.has(record.parentPid) &&
                   exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/conhost\.exe$/i)
                 ? 'console-host-for-logicapps-child-process-probe'
                 : 'unrelated-extension-host-descendant';
-    return {
-      record,
-      role,
-      ...(dotnetSetups.has(record.pid) ? { ownership: { dotnetSetupScript: dotnetSetups.get(record.pid) } } : {}),
-    };
+    return { record, role };
   });
-}
-
-function assertExactDotNetSetupPair(classified, records, env) {
-  const setups = classified.filter(({ role }) => role === 'dotnet-sdk-setup');
-  const consoles = classified.filter(({ role }) => role === 'console-host-for-dotnet-sdk-setup');
-  if (setups.length === 0 && consoles.length === 0) return;
-  assert.equal(setups.length, 1, 'Expected exactly one inventory-proven .NET setup wrapper');
-  assert.equal(consoles.length, 1, 'Expected exactly one conhost paired with the .NET setup wrapper');
-  assert.equal(consoles[0].record.parentPid, setups[0].record.parentPid, 'The .NET setup wrapper and conhost parent differ');
-  const intermediate = records.filter((record) => record.pid === setups[0].record.parentPid);
-  assert.equal(intermediate.length, 1, 'Expected one exact intermediate cmd parent for the .NET setup wrapper');
-  assert.ok(
-    trustedCommandIdentity(intermediate[0]) &&
-      exactOwnedRelativePath(intermediate[0].executablePath, env.SystemRoot || process.env.SystemRoot, /^System32\/cmd\.exe$/i),
-    'The .NET setup wrapper intermediate parent is not the exact Windows cmd host'
-  );
 }
 
 function wrapperProcessReleased(original, current) {
@@ -701,6 +635,28 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   const producerBinding = readRealJson(producerBindingReceipt);
   assert.equal(producerBinding.invocation, binding.invocation);
   assert.equal(normalize(producerBinding.profile), normalize(env.LA_E2E_CLI_USER_DATA_DIR || ''));
+  let stagedDotnetAdmission;
+  if (env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
+    const runtimeRoot = env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT || env.LA_E2E_RUNTIME_DEPS_ROOT;
+    stagedDotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(runtimeRoot, env);
+    const stagedSettings = stagedDotnet.stagedDotnetSettings(stagedDotnetAdmission);
+    assert.equal(env.LA_E2E_STAGED_DOTNET_ADMISSION, stagedDotnetAdmission.admissionPath);
+    assert.equal(env.LA_E2E_STAGED_DOTNET_ROOT, stagedDotnetAdmission.stagedRoot);
+    assert.equal(env.LA_E2E_STAGED_DOTNET_BINARY, stagedDotnetAdmission.binaryPath);
+    assert.equal(env.LA_E2E_STAGED_DOTNET_VERSION, stagedDotnetAdmission.version);
+    assert.equal(
+      vscode.workspace.getConfiguration('dotnetAcquisitionExtension').get('sharedExistingDotnetPath'),
+      stagedSettings['dotnetAcquisitionExtension.sharedExistingDotnetPath']
+    );
+    assert.deepEqual(
+      vscode.workspace.getConfiguration('dotnetAcquisitionExtension').get('existingDotnetPath'),
+      stagedSettings['dotnetAcquisitionExtension.existingDotnetPath']
+    );
+    assert.equal(
+      vscode.workspace.getConfiguration('azureLogicAppsStandard').get('dotnetBinaryPath'),
+      stagedSettings['azureLogicAppsStandard.dotnetBinaryPath']
+    );
+  }
   const stat = fs.lstatSync(directory);
   assert.ok(stat.isDirectory() && !stat.isSymbolicLink(), 'Lifecycle owner directory must be real');
   const output = path.join(directory, `${crypto.randomUUID()}.observer.jsonl`);
@@ -1001,6 +957,17 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           !finalClassifications.some(({ role }) => ['dotnet-shared-compiler', 'console-host-for-dotnet-shared-compiler'].includes(role)),
           'Compiler isolation failed: VBCSCompiler/conhost remained in the final pre-deactivation lineage'
         );
+        const installerAttempts = descendantLineageObservations.flatMap((observation) =>
+          classifyWrapperRecords(
+            observation.processes.filter((record) => record.metadataStatus === 'captured'),
+            env
+          ).filter(({ role }) => ['dependency-bootstrap-installer', 'console-host-for-dependency-bootstrap-installer'].includes(role))
+        );
+        assert.equal(
+          installerAttempts.length,
+          0,
+          'Dependency bootstrap/isolation failed: a .NET installer wrapper launched despite the admitted staged SDK'
+        );
       }
       const loggedPids = new Set(resources.pids);
       const capturedFuncTaskStarts = taskLineageRecords
@@ -1117,14 +1084,8 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       descendantCandidates.push(record);
     }
     const classifiedWrappers = classifyWrapperRecords(descendantCandidates, env).filter(({ role }) =>
-      [
-        'logicapps-child-process-probe',
-        'console-host-for-logicapps-child-process-probe',
-        'dotnet-sdk-setup',
-        'console-host-for-dotnet-sdk-setup',
-      ].includes(role)
+      ['logicapps-child-process-probe', 'console-host-for-logicapps-child-process-probe'].includes(role)
     );
-    assertExactDotNetSetupPair(classifiedWrappers, descendantCandidates, env);
     const wrapperOriginals = classifiedWrappers.map(({ record }) => record);
     assert.ok(wrapperOriginals.length <= 64, 'Owned setup/wrapper identity capacity exceeded');
     let wrapperRelease = { processes: [], observedAtUtc: new Date().toISOString() };
@@ -1173,9 +1134,21 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
         taskRecords,
         taskLineageRecords,
         compilerIsolation: compilerIsolationProof(env),
+        ...(stagedDotnetAdmission
+          ? {
+              stagedDotnet: {
+                verified: true,
+                version: stagedDotnetAdmission.version,
+                stagedRoot: stagedDotnetAdmission.stagedRoot,
+                binaryPath: stagedDotnetAdmission.binaryPath,
+                admissionPath: stagedDotnetAdmission.admissionPath,
+                inventory: stagedDotnetAdmission.inventory,
+              },
+            }
+          : {}),
         descendantLineageBefore,
         descendantLineageObservations,
-        wrapperRecords: classifiedWrappers.map(({ record, role, ownership }) => ({
+        wrapperRecords: classifiedWrappers.map(({ record, role }) => ({
           pid: record.pid,
           parentPid: record.parentPid,
           startTimeTicks: record.startTimeTicks,
@@ -1189,15 +1162,6 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           argv0Path: record.commandSummary.argv0Path,
           commandPayloadPaths: record.commandSummary.payloadPaths,
           role,
-          ...(ownership?.dotnetSetupScript
-            ? {
-                installedScriptExtensionId: ownership.dotnetSetupScript.extensionId,
-                installedScriptExtensionVersion: ownership.dotnetSetupScript.extensionVersion,
-                installedScriptPath: ownership.dotnetSetupScript.installedPath,
-                installedScriptSHA256: ownership.dotnetSetupScript.sha256,
-                installedScriptRelativePath: ownership.dotnetSetupScript.relativePath,
-              }
-            : {}),
         })),
         wrapperRelease,
         workspaceResources: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
@@ -1266,7 +1230,6 @@ module.exports = {
   readMsnRuntimeCandidates,
   observeMsnRuntimeCandidates,
   classifyWrapperRecords,
-  assertExactDotNetSetupPair,
   wrapperProcessReleased,
   waitForWrapperRelease,
   compilerIsolationProof,

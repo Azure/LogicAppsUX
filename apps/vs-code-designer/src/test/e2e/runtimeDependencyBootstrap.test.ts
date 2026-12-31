@@ -7,6 +7,20 @@ import { assertNoDialogAttempts, installDialogGuard } from './dialogGuard';
 import { resolveRuntimeDependencyBootstrapTimeout } from './runtimeDependencyBootstrapTimeout';
 import { bootstrapRequest, snapshotBootstrapBinary, writeBootstrapAttestation } from './workspaceMultiRootBootstrap';
 
+const stagedDotnet = require('../../../scripts/vscode-staged-dotnet') as {
+  admissionFileName: string;
+  verifyStagedDotnetSdk(
+    root: string,
+    env?: NodeJS.ProcessEnv
+  ): {
+    binaryPath: string;
+    stagedRoot: string;
+    version: string;
+    inventory: Array<{ relativePath: string; size: number; sha256: string }>;
+  };
+  stagedDotnetSettings(admission: unknown): Record<string, unknown>;
+};
+
 const logicAppsExtensionId = 'ms-azuretools.vscode-azurelogicapps';
 const validateDependenciesCommand = 'azureLogicAppsStandard.validateAndInstallBinaries';
 const outputChannel = vscode.window.createOutputChannel('Logic Apps @vscode/test-cli Runtime Dependencies');
@@ -45,8 +59,30 @@ suite('Runtime Dependency Bootstrap', function () {
         '1',
         'The wrapper must confirm the isolated dependency root was empty before VS Code launched'
       );
-      log('Wrapper confirmed dependency root started empty before VS Code launched');
+      log('Wrapper confirmed dependency root started empty before the owned .NET SDK was staged');
     }
+    const dotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(resolvedRoot, process.env);
+    assert.deepStrictEqual(
+      fs.readdirSync(resolvedRoot).sort(),
+      ['DotNetSDK', stagedDotnet.admissionFileName].sort(),
+      'Only the admitted staged .NET SDK may exist before dependency bootstrap starts'
+    );
+    const expectedDotnetSettings = stagedDotnet.stagedDotnetSettings(dotnetAdmission);
+    const acquisitionConfiguration = vscode.workspace.getConfiguration('dotnetAcquisitionExtension');
+    assert.strictEqual(
+      acquisitionConfiguration.get('sharedExistingDotnetPath'),
+      expectedDotnetSettings['dotnetAcquisitionExtension.sharedExistingDotnetPath']
+    );
+    assert.deepStrictEqual(
+      acquisitionConfiguration.get('existingDotnetPath'),
+      expectedDotnetSettings['dotnetAcquisitionExtension.existingDotnetPath']
+    );
+    assert.strictEqual(vscode.workspace.getConfiguration('azureLogicAppsStandard').get('dotnetBinaryPath'), dotnetAdmission.binaryPath);
+    assert.strictEqual(process.env.DOTNET_ROOT, dotnetAdmission.stagedRoot);
+    assert.strictEqual(process.env.LA_E2E_STAGED_DOTNET_BINARY, dotnetAdmission.binaryPath);
+    log(
+      `Staged .NET SDK verified before product bootstrap: version=${dotnetAdmission.version} inventory=${dotnetAdmission.inventory.length}`
+    );
 
     const extension = vscode.extensions.getExtension(logicAppsExtensionId);
     assert.ok(extension, `Expected ${logicAppsExtensionId} to be loaded from the extension development path`);
@@ -59,6 +95,7 @@ suite('Runtime Dependency Bootstrap', function () {
 
     log(`Executing ${validateDependenciesCommand}`);
     await vscode.commands.executeCommand(validateDependenciesCommand);
+    stagedDotnet.verifyStagedDotnetSdk(resolvedRoot, process.env);
 
     const config = vscode.workspace.getConfiguration('azureLogicAppsStandard');
     const configuredFuncPath = config.get<string>('funcCoreToolsBinaryPath');

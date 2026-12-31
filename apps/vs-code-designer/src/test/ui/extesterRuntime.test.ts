@@ -113,14 +113,13 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     assert.ok(!source.includes('.code.getCodeFolder'), 'No private ExTester CodeUtil access');
   });
 
-  it('pins the reviewed .NET runtime extension in both Marketplace and VSIX fallback paths', () => {
+  it('stages and proves the owned SDK before every ExTester phase instead of accepting installer wrappers', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/run-e2e.ts'), 'utf8');
-    assert.ok(source.includes('DOTNET_RUNTIME_EXTENSION_VERSION'));
-    assert.ok(source.includes('`${DOTNET_RUNTIME_EXTENSION}@${DOTNET_RUNTIME_EXTENSION_VERSION}`'));
-    assert.ok(
-      source.includes("dep.toLowerCase() === DOTNET_RUNTIME_EXTENSION ? DOTNET_RUNTIME_EXTENSION_VERSION : 'latest'"),
-      'The VSIX fallback must use the same reviewed runtime version instead of mutable latest'
-    );
+    assert.ok(source.includes("require(path.join(projectDir, 'scripts', 'vscode-staged-dotnet.js'))"));
+    assert.ok(source.includes('stagedDotnet.stageDotnetSdk(depsRoot'));
+    assert.ok(source.includes('stagedDotnet.stagedDotnetSettings(dotnetAdmission)'));
+    assert.ok(source.includes('stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env)'));
+    assert.ok(!source.includes('DOTNET_RUNTIME_EXTENSION_VERSION'));
   });
 
   it('runs modern and legacy codeful creation in separate retained-lifecycle sessions', () => {

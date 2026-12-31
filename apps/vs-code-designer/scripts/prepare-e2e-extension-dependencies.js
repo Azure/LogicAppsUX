@@ -8,9 +8,6 @@ const { spawnSync } = require('child_process');
 const CONTENT_MANIFEST_NAME = 'prepared-extensions-content-manifest.json';
 const CONTENT_MANIFEST_SCHEMA_VERSION = 2;
 const DOTNET_RUNTIME_EXTENSION = 'ms-dotnettools.vscode-dotnet-runtime';
-const DOTNET_RUNTIME_EXTENSION_VERSION = '3.2.0';
-const DOTNET_RUNTIME_INSTALL_SCRIPT = 'dist/install scripts/dotnet-install.ps1';
-const DOTNET_RUNTIME_SOURCE_MAP = 'dist/extension.js.map';
 const FORBIDDEN_EXTENSION = 'ms-vscode-remote.remote-containers';
 const SOURCE_MANIFEST_PATH = path.resolve(__dirname, '..', 'src', 'package.json');
 
@@ -97,12 +94,7 @@ function orderDependencies(requiredDependencies) {
 }
 
 function getMarketplaceReference(extensionId) {
-  const version = getMarketplaceVersion(extensionId);
-  return version === 'latest' ? extensionId : `${extensionId}@${version}`;
-}
-
-function getMarketplaceVersion(extensionId) {
-  return extensionId === DOTNET_RUNTIME_EXTENSION ? DOTNET_RUNTIME_EXTENSION_VERSION : 'latest';
+  return extensionId;
 }
 
 function isZipFile(filePath) {
@@ -126,7 +118,7 @@ function downloadExtensionVsix(extensionId, options) {
     throw new Error(`Cannot derive Marketplace VSIX URL for '${extensionId}'.`);
   }
 
-  const version = getMarketplaceVersion(extensionId);
+  const version = 'latest';
   const targetPlatform = getTargetPlatform(options.platform, options.arch);
   const candidates = [
     {
@@ -351,54 +343,6 @@ function validateInstalledSet(extensionsDir, sourceContract, options) {
   for (const extensionId of sourceContract.requiredDependencies) {
     if (!installedById.has(extensionId)) {
       throw new Error(`Prepared extension dependency is missing required ID '${extensionId}'.`);
-    }
-  }
-
-  const dotnetRuntime = installedById.get(DOTNET_RUNTIME_EXTENSION);
-  if (dotnetRuntime.version !== DOTNET_RUNTIME_EXTENSION_VERSION) {
-    throw new Error(
-      `Prepared extension '${DOTNET_RUNTIME_EXTENSION}' version differs. expected=${DOTNET_RUNTIME_EXTENSION_VERSION} actual=${dotnetRuntime.version}`
-    );
-  }
-  const dotnetInstallScript = path.join(extensionsDir, dotnetRuntime.relativeLocation, ...DOTNET_RUNTIME_INSTALL_SCRIPT.split('/'));
-  if (
-    !fs.existsSync(dotnetInstallScript) ||
-    !fs.lstatSync(dotnetInstallScript).isFile() ||
-    fs.lstatSync(dotnetInstallScript).isSymbolicLink()
-  ) {
-    throw new Error(
-      `Prepared extension '${DOTNET_RUNTIME_EXTENSION}@${DOTNET_RUNTIME_EXTENSION_VERSION}' is missing ${DOTNET_RUNTIME_INSTALL_SCRIPT}.`
-    );
-  }
-  const runtimeSourceMapPath = path.join(extensionsDir, dotnetRuntime.relativeLocation, ...DOTNET_RUNTIME_SOURCE_MAP.split('/'));
-  if (!fs.existsSync(runtimeSourceMapPath) || !fs.lstatSync(runtimeSourceMapPath).isFile()) {
-    throw new Error(
-      `Prepared extension '${DOTNET_RUNTIME_EXTENSION}@${DOTNET_RUNTIME_EXTENSION_VERSION}' is missing ${DOTNET_RUNTIME_SOURCE_MAP}.`
-    );
-  }
-  const sourceMapBytes = fs.readFileSync(runtimeSourceMapPath);
-  if (sourceMapBytes.length > 16 * 1024 * 1024) {
-    throw new Error(`Prepared extension '${DOTNET_RUNTIME_EXTENSION}' invocation source map is unexpectedly large.`);
-  }
-  const sourceMap = JSON.parse(sourceMapBytes.toString('utf8'));
-  const invocationSources = (sourceMap.sources ?? [])
-    .map((source, index) => ({ source, content: sourceMap.sourcesContent?.[index] }))
-    .filter(({ source, content }) => source.endsWith('/AcquisitionInvoker.js') && typeof content === 'string');
-  if (invocationSources.length !== 1) {
-    throw new Error(`Prepared extension '${DOTNET_RUNTIME_EXTENSION}' invocation source is unavailable or ambiguous.`);
-  }
-  const invocationSource = invocationSources[0].content;
-  for (const requiredSource of [
-    '-NoProfile -NonInteractive -NoLogo -ExecutionPolicy bypass -Command',
-    '[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; & ${installCommand} }"',
-    "'-InstallDir', this.escapeFilePath(dotnetInstallDir)",
-    "'-Version', version",
-    "'-Verbose'",
-    "args = args.concat('-Architecture', arch)",
-    'this.scriptWorker.getDotnetInstallScriptPath()',
-  ]) {
-    if (!invocationSource.includes(requiredSource)) {
-      throw new Error(`Prepared extension '${DOTNET_RUNTIME_EXTENSION}@${DOTNET_RUNTIME_EXTENSION_VERSION}' invocation contract differs.`);
     }
   }
 
@@ -733,10 +677,6 @@ async function main() {
   console.log(
     `${options.mode === 'prepare' ? 'Prepared' : 'Verified'} ${result.extensions.length} VS Code extension dependencies for ${result.targetPlatform} at ${options.extensionsDir}.`
   );
-  const runtime = result.extensions.find((entry) => entry.id === DOTNET_RUNTIME_EXTENSION);
-  console.log(
-    `Reviewed .NET runtime extension: ${runtime.id}@${runtime.version}; invocationScript=${DOTNET_RUNTIME_INSTALL_SCRIPT}; contentSHA256=${runtime.contentSHA256}`
-  );
   console.log(`Dependency content digest: ${result.contentDigestSHA256}`);
 }
 
@@ -750,13 +690,9 @@ if (require.main === module) {
 module.exports = {
   CONTENT_MANIFEST_NAME,
   DOTNET_RUNTIME_EXTENSION,
-  DOTNET_RUNTIME_EXTENSION_VERSION,
-  DOTNET_RUNTIME_INSTALL_SCRIPT,
-  DOTNET_RUNTIME_SOURCE_MAP,
   createContentManifest,
   getDownloadPlatform,
   getMarketplaceReference,
-  getMarketplaceVersion,
   getTargetPlatform,
   installMarketplaceDependencies,
   orderDependencies,

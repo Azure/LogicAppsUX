@@ -3,6 +3,11 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
+const stagedDotnet = require('../../../scripts/vscode-staged-dotnet') as {
+  verifyStagedDotnetSdk(root: string, env?: NodeJS.ProcessEnv): { binaryPath: string; stagedRoot: string };
+  stagedDotnetSettings(admission: unknown): Record<string, unknown>;
+};
+
 // Machine-local runtime configuration only. Never copy the creating profile,
 // globalStorage, account/secret storage, terminal environment, or arbitrary keys.
 export const regenerationRuntimeSettingKeys = [
@@ -45,7 +50,7 @@ export function assertRegenerationRuntimeRoot(root: string | undefined, requireI
   assert.ok(root && path.isAbsolute(root), 'Regeneration requires an explicit admitted runtime dependency root, not a home/PATH fallback');
   const physical = fs.realpathSync(root);
   assert.ok(fs.statSync(physical).isDirectory(), 'Admitted runtime root must be an existing directory');
-  for (const name of requireInstalled ? ['FuncCoreTools', 'DotNetSDK', 'NodeJs'] : []) {
+  for (const name of requireInstalled ? ['FuncCoreTools', 'NodeJs'] : []) {
     const dependency = path.join(physical, name);
     assert.ok(fs.statSync(dependency).isDirectory(), 'Admitted managed dependency directories must already exist');
     const relative = path.relative(physical, fs.realpathSync(dependency));
@@ -53,6 +58,9 @@ export function assertRegenerationRuntimeRoot(root: string | undefined, requireI
       relative && !relative.startsWith('..') && !path.isAbsolute(relative),
       `Admitted managed dependency directory ${name} resolves outside the runtime root`
     );
+  }
+  if (requireInstalled) {
+    stagedDotnet.verifyStagedDotnetSdk(physical, process.env);
   }
   return physical;
 }
@@ -95,7 +103,7 @@ function managedRuntimeBinaries(root: string): { func: string; dotnet: string; n
   const funcCandidates = funcNames.map((name) => path.join(funcRoot, name)).filter((candidate) => fs.existsSync(candidate));
   assert.ok(funcCandidates.length > 0, 'Admitted FuncCoreTools executable is missing');
   const func = fs.realpathSync(funcCandidates[0]);
-  const dotnet = executable(path.join(root, 'DotNetSDK'), [process.platform === 'win32' ? 'dotnet.exe' : 'dotnet']);
+  const dotnet = stagedDotnet.verifyStagedDotnetSdk(root, process.env).binaryPath;
   const nodeRoot = path.join(root, 'NodeJs');
   let node: string;
   if (process.platform === 'win32') {
@@ -160,21 +168,10 @@ export async function pinRegenerationRuntimeSettings(
 ): Promise<void> {
   const root = assertRegenerationRuntimeRoot(binding.runtimeAdmission.root);
   const binaries = managedRuntimeBinaries(root);
-  const dotnetOwners = [
-    'ms-dotnettools.csharp',
-    'ms-dotnettools.csdevkit',
-    'ms-azuretools.vscode-azurefunctions',
-    'ms-azuretools.vscode-azurelogicapps',
-  ];
   for (const [key, value] of Object.entries({
     'azureLogicAppsStandard.funcCoreToolsBinaryPath': binaries.func,
-    'azureLogicAppsStandard.dotnetBinaryPath': binaries.dotnet,
     'azureLogicAppsStandard.nodeJsBinaryPath': binaries.node,
-    'dotnetAcquisitionExtension.sharedExistingDotnetPath': binaries.dotnet,
-    'dotnetAcquisitionExtension.existingDotnetPath': dotnetOwners.map((extensionId) => ({
-      extensionId,
-      path: binaries.dotnet,
-    })),
+    ...stagedDotnet.stagedDotnetSettings(stagedDotnet.verifyStagedDotnetSdk(root, process.env)),
   })) {
     await updateGlobalValue(key, value);
   }
@@ -202,7 +199,6 @@ function configuredBinaries(settings: Record<string, unknown>, root: string): st
   assert.strictEqual(fs.realpathSync(configuredRoot), root, 'Creating host configured a wrong admitted runtime root');
   const paths = [
     ['azureLogicAppsStandard.funcCoreToolsBinaryPath', 'FuncCoreTools'],
-    ['azureLogicAppsStandard.dotnetBinaryPath', 'DotNetSDK'],
     ['azureLogicAppsStandard.nodeJsBinaryPath', 'NodeJs'],
   ].map(([key, directory]) => {
     const binary = settings[key];
@@ -218,6 +214,9 @@ function configuredBinaries(settings: Record<string, unknown>, root: string): st
     assert.ok(fs.statSync(binary).isFile(), 'Creating-host managed binary must exist');
     return binary;
   });
+  const stagedAdmission = stagedDotnet.verifyStagedDotnetSdk(root, process.env);
+  assert.strictEqual(settings['azureLogicAppsStandard.dotnetBinaryPath'], stagedAdmission.binaryPath);
+  paths.push(stagedAdmission.binaryPath);
   const sdkPath = settings['dotnetAcquisitionExtension.sharedExistingDotnetPath'];
   assert.ok(typeof sdkPath === 'string' && path.isAbsolute(sdkPath), 'Actual creating-host .NET acquisition path must be explicit');
   paths.push(sdkPath);

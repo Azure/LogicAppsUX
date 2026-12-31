@@ -3,6 +3,10 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+const stagedDotnet = require('../../../scripts/vscode-staged-dotnet') as {
+  stageDotnetSdk(root: string, env?: NodeJS.ProcessEnv): { binaryPath: string };
+  stagedDotnetSettings(admission: unknown): Record<string, unknown>;
+};
 import {
   assertOwnedRegenerationPath,
   assertRegenerationComplete,
@@ -619,33 +623,26 @@ async function main(): Promise<void> {
     // controls only; they are not installed binaries or a native wizard fixture.
     const dependencyRoot = path.join(root, 'admitted-runtime');
     const funcBinary = path.join(dependencyRoot, 'FuncCoreTools', process.platform === 'win32' ? 'func.exe' : 'func');
-    const dotnetBinary = path.join(dependencyRoot, 'DotNetSDK', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
     const nodeBinary =
       process.platform === 'win32'
         ? path.join(dependencyRoot, 'NodeJs', 'node.exe')
         : path.join(dependencyRoot, 'NodeJs', 'node-v-unit', 'bin', 'node');
-    const binaryPaths = [funcBinary, dotnetBinary, nodeBinary];
+    const binaryPaths = [funcBinary, nodeBinary];
     for (const file of binaryPaths) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `unit-only-${path.basename(path.dirname(file))}`);
     }
+    const dotnetAdmission = stagedDotnet.stageDotnetSdk(dependencyRoot, process.env);
     const sourceSettingsPath = path.join(root, 'creating-profile', 'User', 'settings.json');
     fs.mkdirSync(path.dirname(sourceSettingsPath), { recursive: true });
     const runtimeSettings: Record<string, unknown> = {
       'azureLogicAppsStandard.autoRuntimeDependenciesValidationAndInstallation': true,
       'azureLogicAppsStandard.autoRuntimeDependenciesPath': dependencyRoot,
       'azureLogicAppsStandard.funcCoreToolsBinaryPath': binaryPaths[0],
-      'azureLogicAppsStandard.dotnetBinaryPath': binaryPaths[1],
-      'azureLogicAppsStandard.nodeJsBinaryPath': binaryPaths[2],
+      'azureLogicAppsStandard.nodeJsBinaryPath': binaryPaths[1],
+      ...stagedDotnet.stagedDotnetSettings(dotnetAdmission),
       'azureLogicAppsStandard.e2eStrictDependencyValidation': true,
       'azureLogicAppsStandard.validateDotNetSDK': false,
-      'dotnetAcquisitionExtension.sharedExistingDotnetPath': binaryPaths[1],
-      'dotnetAcquisitionExtension.existingDotnetPath': [
-        'ms-dotnettools.csharp',
-        'ms-dotnettools.csdevkit',
-        'ms-azuretools.vscode-azurefunctions',
-        'ms-azuretools.vscode-azurelogicapps',
-      ].map((extensionId) => ({ extensionId, path: binaryPaths[1] })),
     };
     const writeSource = (settings: Record<string, unknown>) =>
       fs.writeFileSync(sourceSettingsPath, JSON.stringify({ ...settings, 'unit.auth.setting': 'unit-only-not-copied' }));
@@ -663,12 +660,12 @@ async function main(): Promise<void> {
       pinned[key] = value;
     });
     assert.strictEqual(pinned['azureLogicAppsStandard.funcCoreToolsBinaryPath'], fs.realpathSync(binaryPaths[0]));
-    assert.strictEqual(pinned['azureLogicAppsStandard.dotnetBinaryPath'], fs.realpathSync(binaryPaths[1]));
-    assert.strictEqual(pinned['azureLogicAppsStandard.nodeJsBinaryPath'], fs.realpathSync(binaryPaths[2]));
-    assert.strictEqual(pinned['dotnetAcquisitionExtension.sharedExistingDotnetPath'], fs.realpathSync(binaryPaths[1]));
+    assert.strictEqual(pinned['azureLogicAppsStandard.dotnetBinaryPath'], dotnetAdmission.binaryPath);
+    assert.strictEqual(pinned['azureLogicAppsStandard.nodeJsBinaryPath'], fs.realpathSync(binaryPaths[1]));
+    assert.strictEqual(pinned['dotnetAcquisitionExtension.sharedExistingDotnetPath'], dotnetAdmission.binaryPath);
     assert.deepStrictEqual(
       (pinned['dotnetAcquisitionExtension.existingDotnetPath'] as Array<{ path: string }>).map((entry) => entry.path),
-      Array(4).fill(fs.realpathSync(binaryPaths[1]))
+      Array(4).fill(dotnetAdmission.binaryPath)
     );
     if (process.platform !== 'win32') {
       const originalNodeFolder = path.dirname(path.dirname(nodeBinary));

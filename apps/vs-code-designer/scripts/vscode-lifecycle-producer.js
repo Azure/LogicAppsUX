@@ -6,8 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { verify, CONTENT_MANIFEST_NAME } = require('./prepare-e2e-extension-dependencies');
 const { validOriginalIdentity, sameOriginalIdentity, originalProcessReleased } = require('./vscode-lifecycle-identity');
-const { currentRuntimeProof, currentLogScope, loggedResources, selectParentRecordForChild } = require('./vscode-lifecycle-observer');
-const { resolveValidatedDotNetSetupScript } = require('./vscode-lifecycle-installed-script');
+const { currentRuntimeProof, currentLogScope, loggedResources } = require('./vscode-lifecycle-observer');
 
 const launches = [];
 const normalizedPath = (file, platform = process.platform) =>
@@ -54,110 +53,6 @@ function assertTaskLifecycle(task, taskProcess, before, ownedProcesses, platform
     ownedTask && sameOriginalIdentity(taskProcess, ownedTask, platform),
     'Live Func task startup identity differs from final owned-process identity'
   );
-}
-
-function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, env, platform = process.platform) {
-  const setups = wrappers.filter((wrapper) => wrapper.role === 'dotnet-sdk-setup');
-  const consoles = wrappers.filter((wrapper) => wrapper.role === 'console-host-for-dotnet-sdk-setup');
-  if (setups.length === 0 && consoles.length === 0) return;
-  assert.equal(setups.length, 1, 'Expected exactly one inventory-proven .NET setup wrapper');
-  assert.equal(consoles.length, 1, 'Expected exactly one conhost paired with the .NET setup wrapper');
-  const validated = resolveValidatedDotNetSetupScript(env, platform);
-  for (const setup of setups) {
-    assert.equal(setup.installedScriptExtensionId, validated.extensionId);
-    assert.equal(setup.installedScriptExtensionVersion, validated.extensionVersion);
-    assert.equal(normalizedPath(setup.installedScriptPath, platform), normalizedPath(validated.installedPath, platform));
-    assert.equal(setup.installedScriptSHA256, validated.sha256);
-    assert.equal(setup.installedScriptRelativePath, validated.relativePath);
-    assert.equal(setup.commandArgumentCount, 8, '.NET setup command shape differs');
-    assert.deepEqual(setup.powerShellShape, {
-      mode: 'command',
-      noProfile: true,
-      nonInteractive: true,
-      noLogo: true,
-      noExit: false,
-      executionPolicyState: 'bypass',
-      fileCount: 0,
-      installDirCount: 0,
-      filePath: '',
-      installDirPath: '',
-      ordered: true,
-      forbiddenMode: false,
-      unexpectedArgumentCount: 0,
-      dotnetInstallCommand: {
-        tls12Preamble: true,
-        callOperatorCount: 2,
-        scriptPath: validated.installedPath,
-        installDirPath: path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'),
-        versionState: 'valid',
-        verboseCount: 1,
-        runtimeState: 'missing',
-        architectureState: process.arch === 'arm64' ? 'arm64' : 'x64',
-        ordered: true,
-        unexpectedTokenCount: 0,
-      },
-    });
-    assert.deepEqual(
-      setup.commandScriptBasenames.filter((basename) => /\.ps1$/i.test(basename)),
-      [validated.scriptBasename]
-    );
-    assert.ok(
-      setup.commandScriptBasenames.every(
-        (basename) => basename === validated.scriptBasename || basename.toLowerCase() === 'powershell.exe'
-      ),
-      'DotNetSDK setup command contains an unrelated executable/script basename'
-    );
-    assert.deepEqual(setup.commandScriptPaths, [validated.installedPath]);
-    assert.equal(setup.commandPayloadPaths.length, 2);
-    assert.ok(setup.commandPayloadPaths.includes(validated.installedPath));
-    assert.ok(
-      setup.commandPayloadPaths.some(
-        (file) => normalizedPath(file, platform) === normalizedPath(path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'), platform)
-      )
-    );
-  }
-  assert.equal(consoles[0].parentPid, setups[0].parentPid, '.NET setup wrapper and conhost parent differ');
-  const intermediateParents = lineage.processes.filter((record) => record.pid === setups[0].parentPid);
-  assert.equal(intermediateParents.length, 1, 'Expected one exact intermediate cmd parent for the .NET setup wrapper');
-  assert.equal(
-    normalizedPath(intermediateParents[0].executablePath, platform),
-    normalizedPath(path.join(env.SystemRoot || process.env.SystemRoot, 'System32', 'cmd.exe'), platform),
-    '.NET setup wrapper intermediate parent is not the exact Windows cmd host'
-  );
-  for (const consoleHost of consoles) {
-    assert.equal(
-      setups.filter((setup) => setup.parentPid === consoleHost.parentPid).length,
-      1,
-      'DotNetSDK console host lacks one exact setup-script pairing'
-    );
-  }
-  for (const wrapper of [...setups, ...consoles]) {
-    let child = wrapper;
-    let parent = selectParentRecordForChild(lineage.processes, wrapper.parentPid, child, platform);
-    const visited = new Set();
-    while (parent && parent.pid !== extensionHostPid) {
-      assert.ok(!visited.has(parent.pid), 'DotNetSDK setup parent lineage cycle');
-      visited.add(parent.pid);
-      assert.ok(
-        validOriginalIdentity(parent, platform) &&
-          path.isAbsolute(parent.executablePath) &&
-          /^[a-f0-9]{64}$/.test(parent.commandSummary?.sha256),
-        'DotNetSDK setup intermediate parent identity unavailable'
-      );
-      assert.ok(BigInt(parent.startTimeTicks) <= BigInt(child.startTimeTicks), 'DotNetSDK setup parent postdates child identity');
-      if (parent.historicalExitTimeTicks !== undefined) {
-        assert.ok(
-          parent.exitProof?.source === 'GetProcessTimes' &&
-            parent.exitProof.exitTimeTicks === parent.historicalExitTimeTicks &&
-            BigInt(child.startTimeTicks) < BigInt(parent.historicalExitTimeTicks),
-          'DotNetSDK setup historical parent does not overlap child creation'
-        );
-      }
-      child = parent;
-      parent = selectParentRecordForChild(lineage.processes, parent.parentPid, child, platform);
-    }
-    assert.equal(parent?.pid, extensionHostPid, 'DotNetSDK setup lineage does not reach the exact extension host');
-  }
 }
 
 function resolveTestUserDataDir(projectDirectory, env = process.env, { temporaryDirectory = os.tmpdir(), pid = process.pid } = {}) {
@@ -624,14 +519,19 @@ function produceLifecycleEvidence(closure, launch) {
           0,
           'Compiler isolation failed: VBCSCompiler/conhost reached lifecycle finalization'
         );
-        assertDotNetSetupWrapperOwnership(wrappers, lineage, record.extensionHostPid, launch.env, process.platform);
+        if (launch.env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
+          assert.equal(record.resources.stagedDotnet?.verified, true, 'Contained extension host did not verify the staged .NET SDK');
+          assert.equal(record.resources.stagedDotnet.admissionPath, launch.env.LA_E2E_STAGED_DOTNET_ADMISSION);
+          assert.equal(record.resources.stagedDotnet.stagedRoot, launch.env.LA_E2E_STAGED_DOTNET_ROOT);
+          assert.equal(record.resources.stagedDotnet.binaryPath, launch.env.LA_E2E_STAGED_DOTNET_BINARY);
+          assert.equal(record.resources.stagedDotnet.version, launch.env.LA_E2E_STAGED_DOTNET_VERSION);
+          assert.ok(record.resources.stagedDotnet.inventory.length >= 4, 'Staged .NET SDK inventory proof is incomplete');
+        }
         for (const wrapper of wrappers) {
           assert.ok(
             [
               'logicapps-child-process-probe',
               'console-host-for-logicapps-child-process-probe',
-              'dotnet-sdk-setup',
-              'console-host-for-dotnet-sdk-setup',
               'dotnet-shared-compiler',
               'console-host-for-dotnet-shared-compiler',
             ].includes(wrapper.role),
@@ -919,7 +819,6 @@ module.exports = {
   installedPayloadOwners,
   retainedSurvivorLineages,
   assertTaskLifecycle,
-  assertDotNetSetupWrapperOwnership,
   observerRecords,
   retainedBoundaryRecords,
 };

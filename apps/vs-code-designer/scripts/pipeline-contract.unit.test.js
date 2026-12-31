@@ -195,6 +195,7 @@ testLocalAzureToolsWrapperContractIfAvailable();
 testConsumerAdmissionContract();
 testAdoUnitLifecycleControlContract();
 testLifecycleObserverFixtureModuleLoadContract();
+testStagedDotnetLaunchParityContract();
 testPipelineFixtureBuildersUseSharedLifecycleStaging();
 testVSStablePoolContract();
 testFullRollupNodeProvisioningContract();
@@ -1440,7 +1441,7 @@ function stageLifecycleObserverFixture(root, omitted = new Set()) {
 }
 
 function stagePipelineFixtureScripts(scriptsRoot, files) {
-  for (const file of files) {
+  for (const file of new Set([...files, 'prepare-e2e-extension-dependencies.js'])) {
     fs.copyFileSync(path.join(__dirname, file), path.join(scriptsRoot, file));
   }
   stageLifecycleObserverFiles({ sourceRoot: __dirname, targetRoot: scriptsRoot });
@@ -1487,6 +1488,22 @@ function testLifecycleObserverFixtureModuleLoadContract() {
     fs.rmSync(positiveRoot, { recursive: true, force: true });
     for (const root of negativeRoots) fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+function testStagedDotnetLaunchParityContract() {
+  const config = fs.readFileSync(path.join(repoRoot, 'apps', 'vs-code-designer', '.vscode-test.mjs'), 'utf8');
+  const cli = fs.readFileSync(path.join(repoRoot, 'apps', 'vs-code-designer', 'scripts', 'run-e2e-cli.js'), 'utf8');
+  const extester = fs.readFileSync(path.join(repoRoot, 'apps', 'vs-code-designer', 'src', 'test', 'ui', 'run-e2e.ts'), 'utf8');
+  const ado = fs.readFileSync(path.join(repoRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8');
+  const github = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'vscode-e2e.yml'), 'utf8');
+  assert.match(config, /stageDotnetSdk\(dependencyRoot/);
+  assert.match(cli, /stageDotnetSdk\(path\.resolve\(runtimeDependenciesRoot\)/);
+  assert.match(extester, /stagedDotnet\.stageDotnetSdk\(depsRoot/);
+  assert.match(ado, /LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT:/);
+  assert.match(ado, /run-e2e-cli\.js/);
+  assert.match(github, /src\/test\/ui\/run-e2e\.js|out\/test\/run-e2e\.js/);
+  assert.match(github, /scripts\/run-e2e-cli\.js/);
+  assert.doesNotMatch(`${config}\n${cli}\n${extester}`, /TF_BUILD.*STAGED_DOTNET|STAGED_DOTNET.*TF_BUILD/);
 }
 
 function testPipelineFixtureBuildersUseSharedLifecycleStaging() {
