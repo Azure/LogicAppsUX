@@ -2235,6 +2235,10 @@ async function testBatchRegenerationDiagnosticPropagation() {
       seedDir,
       baseEnv: {
         PATH: process.env.PATH,
+        LA_E2E_RUNTIME_DEPS_ROOT: unitRuntimeRoot,
+        LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: unitRuntimeRoot,
+        LA_E2E_DOTNET_PROVISION_OWNER: unitRuntimeOwner,
+        LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
         LA_E2E_CLI_DIAGNOSTIC_ONLY: 'true',
         la_e2e_cli_diagnostic_only: 'true',
         ...Object.fromEntries(REGENERATION_PROBE_VARIABLES.map((key, index) => [index % 2 ? key : key.toLowerCase(), 'inherited'])),
