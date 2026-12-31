@@ -119,12 +119,27 @@ function fixture() {
   return { root, profile, workspace, host, log, launch, context, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
-function dotnetSetupInventory(root) {
+function powershellSingleQuoted(value) {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function dotnetSetupInventory(root, control = {}) {
   const seed = path.join(root, 'prepared-extensions');
   const installed = path.join(root, 'extensions');
   const relativeLocation = 'ms-dotnettools.vscode-dotnet-runtime-1.0.0';
   const relativePath = 'scripts/DotNetSDK.ps1';
-  const bytes = Buffer.from('param([string]$InstallDir)\nStart-Sleep -Milliseconds 900\n');
+  const controlScript =
+    control.readyFile && control.releaseFile
+      ? [
+          `Set-Content -LiteralPath ${powershellSingleQuoted(control.readyFile)} -Value 'ready'`,
+          '$releaseDeadline = [DateTime]::UtcNow.AddSeconds(15)',
+          `while (-not (Test-Path -LiteralPath ${powershellSingleQuoted(control.releaseFile)}) -and [DateTime]::UtcNow -lt $releaseDeadline) {`,
+          '  Start-Sleep -Milliseconds 50',
+          '}',
+          `if (-not (Test-Path -LiteralPath ${powershellSingleQuoted(control.releaseFile)})) { throw 'release marker missing' }`,
+        ].join('\n')
+      : 'Start-Sleep -Milliseconds 900';
+  const bytes = Buffer.from(`param([string]$InstallDir)\n${controlScript}\n`);
   for (const base of [seed, installed]) {
     const script = path.join(base, relativeLocation, ...relativePath.split('/'));
     fs.mkdirSync(path.dirname(script), { recursive: true });
@@ -2406,7 +2421,9 @@ test(
   { skip: process.platform !== 'win32', timeout: 30_000 },
   async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-exec-dotnet-setup-'));
-    const inventory = dotnetSetupInventory(root);
+    const readyFile = path.join(root, 'setup-ready');
+    const releaseFile = path.join(root, 'setup-release');
+    const inventory = dotnetSetupInventory(root, { readyFile, releaseFile });
     const systemRoot = process.env.SystemRoot;
     const target = path.join(inventory.runtimeRoot, 'DotNetSDK');
     const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File DotNetSDK.ps1 -InstallDir "${target}"`;
@@ -2432,6 +2449,11 @@ test(
           }
         });
       });
+      const readyDeadline = Date.now() + 10_000;
+      while (!fs.existsSync(readyFile) && Date.now() < readyDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.ok(fs.existsSync(readyFile), 'Real cp.exec DotNetSDK setup did not reach its deterministic observation barrier');
       const classificationDeadline = Date.now() + 2_000;
       let classified = [];
       do {
@@ -2456,6 +2478,7 @@ test(
       const setupWrappers = classified
         .filter(({ role }) => ['dotnet-sdk-setup', 'console-host-for-dotnet-sdk-setup'].includes(role))
         .map(({ record }) => record);
+      fs.writeFileSync(releaseFile, 'release');
       const released = await waitForWrapperRelease({ directory: line.directory, originals: setupWrappers });
       assert.ok(
         released.processes.every((record) =>
@@ -2466,6 +2489,9 @@ test(
         )
       );
     } finally {
+      if (!fs.existsSync(releaseFile)) {
+        fs.writeFileSync(releaseFile, 'release');
+      }
       launch.child.stdin.end('close');
       const { code, signal } = await closed;
       assert.equal(launch.readClosure(code, signal).verified, true);

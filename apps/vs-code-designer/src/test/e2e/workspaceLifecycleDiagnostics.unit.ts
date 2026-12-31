@@ -26,6 +26,7 @@ const runtimeFunctionNames = new Set([
   'waitForDynamicContentPickerOpen',
   'buildDynamicContentPickerOpenExpression',
   'buildDesignerConnectionOrParameterStateExpression',
+  'isDesignerConnectionPanelReady',
   'getRemainingTimeoutMs',
 ]);
 
@@ -49,6 +50,7 @@ async function main(): Promise<void> {
   await testCanvasViewportNormalizationUsesStructuralDiagnosticsAndOwnedControls();
   testMsnWeatherSkipsOnlyRedundantFinalCanvasCheckpoint();
   testDesignerConnectionActionExpressionScopesCreateActions();
+  testMsnConnectionLoadingBlocksEarlyPanelClose();
   await testMsnHandleShutdownDiagnosticReceipts();
   console.log('[workspaceLifecycleDiagnostics.unit] all tests passed');
 }
@@ -1331,19 +1333,46 @@ function testDesignerConnectionActionExpressionScopesCreateActions(): void {
   assert.strictEqual(scopedConnectorRow.actionSummary?.label, 'MSN Weather');
 }
 
+function testMsnConnectionLoadingBlocksEarlyPanelClose(): void {
+  const { exported } = loadRuntimeHarness('Succeeded');
+  const expression = exported.buildDesignerConnectionOrParameterStateExpression();
+  const loading = runConnectionStateExpression(expression, [], 'Get current weather Location Loading connection...');
+  assert.strictEqual(loading.hasLocationParameter, true);
+  assert.strictEqual(loading.connectionLoading, true);
+  assert.strictEqual(
+    exported.isDesignerConnectionPanelReady(loading),
+    false,
+    'The Linux failure replay must not close the action panel while the inserted connector is still loading'
+  );
+
+  const connected = runConnectionStateExpression(expression, [], 'Get current weather Location Connected to MSN Weather.');
+  assert.strictEqual(connected.hasLocationParameter, true);
+  assert.strictEqual(connected.connectionLoading, false);
+  assert.strictEqual(exported.isDesignerConnectionPanelReady(connected), true);
+
+  const handler = source.statements.find(
+    (node): node is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(node) && node.name?.text === 'handleMsnWeatherConnectionThroughDesigner'
+  );
+  assert.ok(handler);
+  assert.match(handler.getText(source), /isDesignerConnectionPanelReady\(state\)/);
+}
+
 function runConnectionStateExpression(
   expression: string,
-  buttons: FakeConnectionElement[]
+  buttons: FakeConnectionElement[],
+  bodyText = 'Get current weather'
 ): {
   hasLocationParameter: boolean;
   hasActionOnCanvas: boolean;
+  connectionLoading: boolean;
   actionPoint?: { x: number; y: number };
   actionSummary?: { label: string };
   candidates: string[];
 } {
-  const body = new FakeConnectionElement('Get current weather', { id: 'body' });
+  const body = new FakeConnectionElement(bodyText, { id: 'body' });
   const document = {
-    body: { innerText: ['Get current weather', ...buttons.map((button) => button.textContent)].join(' ') },
+    body: { innerText: [bodyText, ...buttons.map((button) => button.textContent)].join(' ') },
     querySelectorAll: (selector: string) => {
       if (selector.includes('label') || selector.includes('span') || selector.includes('div')) {
         return [body, ...buttons];
@@ -1354,6 +1383,7 @@ function runConnectionStateExpression(
   return vm.runInNewContext(expression, { document, Array, HTMLElement: FakeConnectionElement }) as {
     hasLocationParameter: boolean;
     hasActionOnCanvas: boolean;
+    connectionLoading: boolean;
     actionPoint?: { x: number; y: number };
     actionSummary?: { label: string };
     candidates: string[];

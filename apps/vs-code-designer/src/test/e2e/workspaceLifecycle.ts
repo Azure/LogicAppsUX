@@ -1729,7 +1729,7 @@ async function handleMsnWeatherConnectionThroughDesigner(cdp: CdpEvaluator, cont
           );
         }
 
-        if (state.hasLocationParameter) {
+        if (isDesignerConnectionPanelReady(state)) {
           return true;
         }
 
@@ -1766,6 +1766,10 @@ async function handleMsnWeatherConnectionThroughDesigner(cdp: CdpEvaluator, cont
     }
     throw error;
   }
+}
+
+function isDesignerConnectionPanelReady(state: { hasLocationParameter: boolean; connectionLoading: boolean }): boolean {
+  return state.hasLocationParameter && !state.connectionLoading;
 }
 
 async function logMsnWeatherConnectionFailureDiagnostics(
@@ -2990,6 +2994,7 @@ async function getDesignerConnectionOrParameterState(
 ): Promise<{
   hasLocationParameter: boolean;
   hasActionOnCanvas: boolean;
+  connectionLoading: boolean;
   actionPoint?: { x: number; y: number };
   actionSummary?: { role?: string | null; dataAutomationId?: string | null; className?: string; label: string };
   text: string;
@@ -3003,6 +3008,7 @@ function buildDesignerConnectionOrParameterStateExpression(): string {
       const normalize = (value) => (value || '').replace(/\\s+/g, ' ').trim();
       const isVisible = (element) => !!(element && (element.offsetWidth || element.offsetHeight || element.getClientRects().length));
       const bodyText = normalize(document.body?.innerText || '');
+      const connectionLoading = /\\bloading connection\\b/i.test(bodyText);
       const hasLocationParameter = Array.from(document.querySelectorAll('label, [aria-label], [data-testid], [data-automation-id], span, div'))
         .filter(isVisible)
         .some((element) => {
@@ -3080,6 +3086,7 @@ function buildDesignerConnectionOrParameterStateExpression(): string {
         return {
           hasLocationParameter,
           hasActionOnCanvas,
+          connectionLoading,
           actionPoint: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
           actionSummary: summarizeAction(element, label),
           text: bodyText,
@@ -3129,7 +3136,7 @@ function buildDesignerConnectionOrParameterStateExpression(): string {
         }
       }
 
-      return { hasLocationParameter, hasActionOnCanvas, text: bodyText, candidates };
+      return { hasLocationParameter, hasActionOnCanvas, connectionLoading, text: bodyText, candidates };
     })()`;
 }
 
