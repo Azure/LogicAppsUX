@@ -1460,9 +1460,80 @@ function staticCommonJsRequires(file) {
   const source = fs.readFileSync(file, 'utf8');
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   assert.equal(sourceFile.parseDiagnostics.length, 0, `Fixture dependency source must parse cleanly: ${file}`);
+  const scopes = new Map();
+  const createScope = (parent, isFunction = false) => {
+    const scope = { parent, bindings: new Set(), functionScope: undefined };
+    scope.functionScope = isFunction || !parent ? scope : parent.functionScope;
+    return scope;
+  };
+  const bind = (name, scope) => {
+    if (!name) return;
+    if (ts.isIdentifier(name)) {
+      scope.bindings.add(name.text);
+      return;
+    }
+    if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+      for (const element of name.elements) {
+        if (ts.isBindingElement(element)) bind(element.name, scope);
+      }
+    }
+  };
+  const bindImport = (clause, scope) => {
+    if (!clause) return;
+    bind(clause.name, scope);
+    if (clause.namedBindings) {
+      if (ts.isNamespaceImport(clause.namedBindings)) bind(clause.namedBindings.name, scope);
+      else for (const element of clause.namedBindings.elements) bind(element.name, scope);
+    }
+  };
+  const buildScopes = (node, incomingScope) => {
+    let scope = incomingScope;
+    if (ts.isFunctionLike(node)) {
+      if (ts.isFunctionDeclaration(node)) bind(node.name, incomingScope);
+      scope = createScope(incomingScope, true);
+      if (ts.isFunctionExpression(node)) bind(node.name, scope);
+      for (const parameter of node.parameters) bind(parameter.name, scope);
+    } else if (ts.isCatchClause(node)) {
+      scope = createScope(incomingScope);
+      bind(node.variableDeclaration?.name, scope);
+    } else if (ts.isBlock(node) || ts.isModuleBlock(node)) {
+      scope = createScope(incomingScope);
+    }
+    scopes.set(node, scope);
+    if (ts.isVariableDeclaration(node)) {
+      const declarationList = node.parent;
+      const target =
+        ts.isVariableDeclarationList(declarationList) && (declarationList.flags & ts.NodeFlags.BlockScoped) !== 0
+          ? scope
+          : scope.functionScope;
+      bind(node.name, target);
+    } else if (ts.isClassDeclaration(node)) {
+      bind(node.name, scope);
+    } else if (ts.isClassExpression(node)) {
+      const classScope = createScope(scope);
+      bind(node.name, classScope);
+      scope = classScope;
+      scopes.set(node, scope);
+    } else if (ts.isImportDeclaration(node)) {
+      bindImport(node.importClause, scope);
+    }
+    ts.forEachChild(node, (child) => buildScopes(child, scope));
+  };
+  const sourceScope = createScope(undefined, true);
+  buildScopes(sourceFile, sourceScope);
+  const isShadowed = (scope, name) => {
+    for (let current = scope; current; current = current.parent) {
+      if (current.bindings.has(name)) return true;
+    }
+    return false;
+  };
   const dependencies = [];
   const visit = (node) => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+      if (isShadowed(scopes.get(node), 'require')) {
+        ts.forEachChild(node, visit);
+        return;
+      }
       assert.equal(node.arguments.length, 1, `Dynamic/invalid require arity is forbidden in fixture dependency closure: ${file}`);
       const argument = node.arguments[0];
       assert.ok(
@@ -1534,6 +1605,40 @@ function testLifecycleObserverFixtureDependencyParserControls() {
       'nested/child.js',
       'shared.js',
     ]);
+
+    const extracted = (relative, source) => {
+      writeFixture(relative, source);
+      return staticCommonJsRequires(path.join(scriptsRoot, relative));
+    };
+    assert.deepStrictEqual(extracted('top-level-real.js', "require('./shared');"), ['./shared']);
+    assert.deepStrictEqual(extracted('parameter-shadow.js', "function run(require) { require('./parameter-ghost'); }"), []);
+    for (const keyword of ['const', 'let', 'var']) {
+      assert.deepStrictEqual(
+        extracted(`${keyword}-shadow.js`, `function run() { require('./ghost'); ${keyword} require = () => {}; }`),
+        [],
+        `${keyword} binding must shadow require throughout its lexical/function scope`
+      );
+    }
+    assert.deepStrictEqual(
+      extracted(
+        'nested-shadow.js',
+        ["require('./shared');", "{ const require = () => {}; require('./nested-ghost'); }", "require('./directory');"].join('\n')
+      ),
+      ['./shared', './directory']
+    );
+    assert.deepStrictEqual(
+      extracted('destructured-shadow.js', "function run(source) { const { require } = source; require('./ghost'); }"),
+      []
+    );
+    assert.deepStrictEqual(extracted('catch-shadow.js', "try { throw new Error(); } catch (require) { require('./ghost'); }"), []);
+    assert.deepStrictEqual(extracted('import-shadow.js', "import require from './shared'; require('./ghost');"), []);
+    assert.deepStrictEqual(extracted('class-shadow.js', "class require {}; require('./ghost');"), []);
+    assert.deepStrictEqual(extracted('function-shadow.js', "require('./ghost'); function require() {}"), []);
+    assert.deepStrictEqual(
+      extracted('shadowed-dynamic.js', 'function run(require, target) { require(target); }'),
+      [],
+      'Dynamic calls through a shadowed local binding are outside CommonJS dependency closure'
+    );
 
     writeFixture('dynamic.js', 'const target = "./shared"; require(target);');
     assert.throws(() => localScriptDependencyClosure('dynamic.js', { scriptsRoot }), /Dynamic require is forbidden/);
