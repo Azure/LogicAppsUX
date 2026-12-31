@@ -8,6 +8,10 @@ const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
 const {
   CONTENT_MANIFEST_NAME,
+  DOTNET_RUNTIME_EXTENSION,
+  DOTNET_RUNTIME_EXTENSION_VERSION,
+  DOTNET_RUNTIME_INSTALL_SCRIPT,
+  DOTNET_RUNTIME_SOURCE_MAP,
   createContentManifest,
   getTargetPlatform,
   readSourceContract,
@@ -78,7 +82,12 @@ function payloadFixture(platform = process.platform) {
   const seed = path.join(root, 'seed');
   fs.mkdirSync(seed);
   for (const id of new Set([...readSourceContract().requiredDependencies, 'ms-dotnettools.vscode-dotnet-runtime'])) {
-    const version = id === 'ms-dotnettools.csdevkit' ? TEST_CS_DEV_KIT_VERSION : '1.0.0';
+    const version =
+      id === 'ms-dotnettools.csdevkit'
+        ? TEST_CS_DEV_KIT_VERSION
+        : id === DOTNET_RUNTIME_EXTENSION
+          ? DOTNET_RUNTIME_EXTENSION_VERSION
+          : '1.0.0';
     const location = path.join(seed, `${id}-${version}`);
     fs.mkdirSync(location);
     const [publisher, name] = id.split('.');
@@ -107,6 +116,29 @@ function payloadFixture(platform = process.platform) {
       const executable = path.join(location, '.roslyn', roslynName(platform));
       fs.mkdirSync(path.dirname(executable));
       fs.writeFileSync(executable, 'synthetic Roslyn bytes; not an executable/native acceptance claim');
+    }
+    if (id === DOTNET_RUNTIME_EXTENSION) {
+      const installScript = path.join(location, ...DOTNET_RUNTIME_INSTALL_SCRIPT.split('/'));
+      fs.mkdirSync(path.dirname(installScript), { recursive: true });
+      fs.writeFileSync(installScript, 'synthetic dotnet-install bytes; not a native acceptance claim');
+      const sourceMap = path.join(location, ...DOTNET_RUNTIME_SOURCE_MAP.split('/'));
+      fs.writeFileSync(
+        sourceMap,
+        JSON.stringify({
+          sources: ['../../vscode-dotnet-runtime-library/dist/Acquisition/AcquisitionInvoker.js'],
+          sourcesContent: [
+            [
+              '`${powershellReference} -NoProfile -NonInteractive -NoLogo -ExecutionPolicy bypass -Command',
+              '[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; & ${installCommand} }"`',
+              "'-InstallDir', this.escapeFilePath(dotnetInstallDir)",
+              "'-Version', version",
+              "'-Verbose'",
+              "args = args.concat('-Architecture', arch)",
+              'this.scriptWorker.getDotnetInstallScriptPath()',
+            ].join('\n'),
+          ],
+        })
+      );
     }
   }
   const options = { vscodeVersion: 'stable', platform, arch: process.arch };

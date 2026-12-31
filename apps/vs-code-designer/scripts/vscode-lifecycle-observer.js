@@ -410,21 +410,37 @@ function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
           path.isAbsolute(runtimeRoot) &&
           trustedCommandIdentity(record) &&
           exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/WindowsPowerShell\/v1\.0\/powershell\.exe$/i) &&
-          record.commandSummary?.argumentCount === 9 &&
-          record.commandSummary.powerShellShape?.mode === 'file' &&
+          record.commandSummary?.argumentCount === 8 &&
+          record.commandSummary.powerShellShape?.mode === 'command' &&
           record.commandSummary.powerShellShape.noProfile === true &&
           record.commandSummary.powerShellShape.nonInteractive === true &&
+          record.commandSummary.powerShellShape.noLogo === true &&
           record.commandSummary.powerShellShape.noExit === false &&
           record.commandSummary.powerShellShape.executionPolicyState === 'bypass' &&
-          record.commandSummary.powerShellShape.fileCount === 1 &&
-          record.commandSummary.powerShellShape.installDirCount === 1 &&
+          record.commandSummary.powerShellShape.fileCount === 0 &&
+          record.commandSummary.powerShellShape.installDirCount === 0 &&
           record.commandSummary.powerShellShape.ordered === true &&
           record.commandSummary.powerShellShape.forbiddenMode === false &&
           record.commandSummary.powerShellShape.unexpectedArgumentCount === 0 &&
-          record.commandSummary.powerShellShape.filePath === dotnetSetupScript.installedPath &&
-          normalize(record.commandSummary.powerShellShape.installDirPath) === normalize(path.join(runtimeRoot, 'DotNetSDK')) &&
+          record.commandSummary.powerShellShape.filePath === '' &&
+          record.commandSummary.powerShellShape.installDirPath === '' &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand?.tls12Preamble === true &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.callOperatorCount === 2 &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.scriptPath === dotnetSetupScript.installedPath &&
+          normalize(record.commandSummary.powerShellShape.dotnetInstallCommand.installDirPath) ===
+            normalize(path.join(runtimeRoot, 'DotNetSDK')) &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.versionState === 'valid' &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.verboseCount === 1 &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.runtimeState === 'missing' &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.architectureState === (process.arch === 'arm64' ? 'arm64' : 'x64') &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.ordered === true &&
+          record.commandSummary.powerShellShape.dotnetInstallCommand.unexpectedTokenCount === 0 &&
           Array.isArray(record.commandSummary.scriptOrModuleBasenames) &&
           record.commandSummary.scriptOrModuleBasenames.filter((basename) => /\.ps1$/i.test(basename)).length === 1 &&
+          record.commandSummary.scriptOrModuleBasenames.every(
+            (basename) =>
+              basename.toLowerCase() === dotnetSetupScript.scriptBasename.toLowerCase() || basename.toLowerCase() === 'powershell.exe'
+          ) &&
           record.commandSummary.scriptOrModuleBasenames.some(
             (basename) => basename.toLowerCase() === dotnetSetupScript.scriptBasename.toLowerCase()
           ) &&
@@ -466,6 +482,22 @@ function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
       ...(dotnetSetups.has(record.pid) ? { ownership: { dotnetSetupScript: dotnetSetups.get(record.pid) } } : {}),
     };
   });
+}
+
+function assertExactDotNetSetupPair(classified, records, env) {
+  const setups = classified.filter(({ role }) => role === 'dotnet-sdk-setup');
+  const consoles = classified.filter(({ role }) => role === 'console-host-for-dotnet-sdk-setup');
+  if (setups.length === 0 && consoles.length === 0) return;
+  assert.equal(setups.length, 1, 'Expected exactly one inventory-proven .NET setup wrapper');
+  assert.equal(consoles.length, 1, 'Expected exactly one conhost paired with the .NET setup wrapper');
+  assert.equal(consoles[0].record.parentPid, setups[0].record.parentPid, 'The .NET setup wrapper and conhost parent differ');
+  const intermediate = records.filter((record) => record.pid === setups[0].record.parentPid);
+  assert.equal(intermediate.length, 1, 'Expected one exact intermediate cmd parent for the .NET setup wrapper');
+  assert.ok(
+    trustedCommandIdentity(intermediate[0]) &&
+      exactOwnedRelativePath(intermediate[0].executablePath, env.SystemRoot || process.env.SystemRoot, /^System32\/cmd\.exe$/i),
+    'The .NET setup wrapper intermediate parent is not the exact Windows cmd host'
+  );
 }
 
 function wrapperProcessReleased(original, current) {
@@ -1092,6 +1124,7 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
         'console-host-for-dotnet-sdk-setup',
       ].includes(role)
     );
+    assertExactDotNetSetupPair(classifiedWrappers, descendantCandidates, env);
     const wrapperOriginals = classifiedWrappers.map(({ record }) => record);
     assert.ok(wrapperOriginals.length <= 64, 'Owned setup/wrapper identity capacity exceeded');
     let wrapperRelease = { processes: [], observedAtUtc: new Date().toISOString() };
@@ -1159,6 +1192,7 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           ...(ownership?.dotnetSetupScript
             ? {
                 installedScriptExtensionId: ownership.dotnetSetupScript.extensionId,
+                installedScriptExtensionVersion: ownership.dotnetSetupScript.extensionVersion,
                 installedScriptPath: ownership.dotnetSetupScript.installedPath,
                 installedScriptSHA256: ownership.dotnetSetupScript.sha256,
                 installedScriptRelativePath: ownership.dotnetSetupScript.relativePath,
@@ -1232,6 +1266,7 @@ module.exports = {
   readMsnRuntimeCandidates,
   observeMsnRuntimeCandidates,
   classifyWrapperRecords,
+  assertExactDotNetSetupPair,
   wrapperProcessReleased,
   waitForWrapperRelease,
   compilerIsolationProof,

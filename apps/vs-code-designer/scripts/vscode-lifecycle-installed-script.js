@@ -3,10 +3,16 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { CONTENT_MANIFEST_NAME } = require('./prepare-e2e-extension-dependencies');
+const {
+  CONTENT_MANIFEST_NAME,
+  DOTNET_RUNTIME_EXTENSION,
+  DOTNET_RUNTIME_EXTENSION_VERSION,
+  DOTNET_RUNTIME_INSTALL_SCRIPT,
+} = require('./prepare-e2e-extension-dependencies');
 
-const extensionId = 'ms-dotnettools.vscode-dotnet-runtime';
-const scriptBasename = 'DotNetSDK.ps1';
+const extensionId = DOTNET_RUNTIME_EXTENSION;
+const extensionVersion = DOTNET_RUNTIME_EXTENSION_VERSION;
+const scriptBasename = path.posix.basename(DOTNET_RUNTIME_INSTALL_SCRIPT);
 
 function physicalPath(file, platform = process.platform) {
   assert.ok(path.isAbsolute(file), 'Installed setup-script path must be absolute');
@@ -48,24 +54,26 @@ function resolveValidatedDotNetSetupScript(env, platform = process.platform) {
   const extensions = manifest.extensions.filter((entry) => entry.id === extensionId);
   assert.equal(extensions.length, 1, 'Validated .NET runtime extension is unavailable');
   const extension = extensions[0];
-  const payloads = extension.files.filter((file) => path.posix.basename(file.path).toLowerCase() === scriptBasename.toLowerCase());
-  assert.equal(payloads.length, 1, 'Validated DotNetSDK.ps1 payload is ambiguous');
+  assert.equal(extension.version, extensionVersion, 'Validated .NET runtime extension version differs');
+  const payloads = extension.files.filter((file) => file.path === DOTNET_RUNTIME_INSTALL_SCRIPT);
+  assert.equal(payloads.length, 1, 'Validated dotnet-install.ps1 payload is ambiguous');
   const payload = payloads[0];
   assert.ok(
     payload.path && !payload.path.startsWith('/') && !payload.path.split('/').some((segment) => segment === '..' || segment === '.'),
-    'Validated DotNetSDK.ps1 payload path is unsafe'
+    'Validated dotnet-install.ps1 payload path is unsafe'
   );
   const seedFile = path.join(seed, extension.relativeLocation, ...payload.path.split('/'));
   const installedFile = path.join(installed, extension.relativeLocation, ...payload.path.split('/'));
   for (const file of [seedFile, installedFile]) {
     const pathStat = physicalPath(file, platform);
-    assert.ok(pathStat.isFile() && pathStat.size === BigInt(payload.size), 'DotNetSDK.ps1 installed size differs');
+    assert.ok(pathStat.isFile() && pathStat.size === BigInt(payload.size), 'dotnet-install.ps1 installed size differs');
     const opened = hashFile(file);
-    assert.equal(opened.hash, payload.sha256, 'DotNetSDK.ps1 installed hash differs');
-    assert.equal(opened.stat.size, BigInt(payload.size), 'DotNetSDK.ps1 changed while hashing');
+    assert.equal(opened.hash, payload.sha256, 'dotnet-install.ps1 installed hash differs');
+    assert.equal(opened.stat.size, BigInt(payload.size), 'dotnet-install.ps1 changed while hashing');
   }
   return Object.freeze({
     extensionId,
+    extensionVersion,
     scriptBasename,
     relativeLocation: extension.relativeLocation,
     relativePath: payload.path,

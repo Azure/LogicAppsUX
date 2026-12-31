@@ -39,6 +39,7 @@ export interface NativeObservation {
         mode: 'file' | 'command' | 'encoded-command' | 'encoded-arguments' | 'conflicting' | 'none';
         noProfile: boolean;
         nonInteractive: boolean;
+        noLogo: boolean;
         noExit: boolean;
         executionPolicyState: 'bypass' | 'other' | 'missing' | 'duplicate';
         fileCount: number;
@@ -48,6 +49,18 @@ export interface NativeObservation {
         ordered: boolean;
         forbiddenMode: boolean;
         unexpectedArgumentCount: number;
+        dotnetInstallCommand: null | {
+          tls12Preamble: boolean;
+          callOperatorCount: number;
+          scriptPath: string;
+          installDirPath: string;
+          versionState: 'valid' | 'unavailable';
+          verboseCount: number;
+          runtimeState: 'dotnet' | 'aspnetcore' | 'missing';
+          architectureState: 'x64' | 'x86' | 'arm' | 'arm64' | 'missing';
+          ordered: boolean;
+          unexpectedTokenCount: number;
+        };
       };
       argv0Path: string;
       payloadPaths: string[];

@@ -170,6 +170,12 @@ const projectDir = fs.existsSync(path.join(__dirname, '..', '..', 'package.json'
   : path.resolve(__dirname, '..', '..', '..');
 const { stageLifecycleObserverFiles }: { stageLifecycleObserverFiles(options: { sourceRoot: string; targetRoot: string }): string[] } =
   require(path.join(projectDir, 'scripts', 'vscode-lifecycle-fixture-files.js'));
+const {
+  DOTNET_RUNTIME_EXTENSION,
+  DOTNET_RUNTIME_EXTENSION_VERSION,
+}: { DOTNET_RUNTIME_EXTENSION: string; DOTNET_RUNTIME_EXTENSION_VERSION: string } = require(
+  path.join(projectDir, 'scripts', 'prepare-e2e-extension-dependencies.js')
+);
 const distDir = path.join(projectDir, 'dist');
 const sourceUiTestDir = path.join(projectDir, 'src', 'test', 'ui');
 
@@ -555,7 +561,7 @@ function installExtensionWithCli(cliBase: string, dep: string, label: string = d
 }
 
 function getMarketplaceExtensionReference(dep: string): string {
-  return dep;
+  return dep.toLowerCase() === DOTNET_RUNTIME_EXTENSION ? `${DOTNET_RUNTIME_EXTENSION}@${DOTNET_RUNTIME_EXTENSION_VERSION}` : dep;
 }
 
 function getVsCodeCliProxyOptions(): { args: string; env: NodeJS.ProcessEnv } {
@@ -626,7 +632,7 @@ function downloadExtensionVsix(dep: string): string {
   const targetPlatform = getMarketplaceTargetPlatform();
   const vsixDir = path.join(os.tmpdir(), 'test-resources', 'vsix-cache');
   fs.mkdirSync(vsixDir, { recursive: true });
-  const versionSegment = 'latest';
+  const versionSegment = dep.toLowerCase() === DOTNET_RUNTIME_EXTENSION ? DOTNET_RUNTIME_EXTENSION_VERSION : 'latest';
   const cacheName = versionSegment === 'latest' ? dep : `${dep}-${versionSegment}`;
   const candidates = [
     {

@@ -60,26 +60,42 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
   const setups = wrappers.filter((wrapper) => wrapper.role === 'dotnet-sdk-setup');
   const consoles = wrappers.filter((wrapper) => wrapper.role === 'console-host-for-dotnet-sdk-setup');
   if (setups.length === 0 && consoles.length === 0) return;
+  assert.equal(setups.length, 1, 'Expected exactly one inventory-proven .NET setup wrapper');
+  assert.equal(consoles.length, 1, 'Expected exactly one conhost paired with the .NET setup wrapper');
   const validated = resolveValidatedDotNetSetupScript(env, platform);
   for (const setup of setups) {
     assert.equal(setup.installedScriptExtensionId, validated.extensionId);
+    assert.equal(setup.installedScriptExtensionVersion, validated.extensionVersion);
     assert.equal(normalizedPath(setup.installedScriptPath, platform), normalizedPath(validated.installedPath, platform));
     assert.equal(setup.installedScriptSHA256, validated.sha256);
     assert.equal(setup.installedScriptRelativePath, validated.relativePath);
-    assert.equal(setup.commandArgumentCount, 9, 'DotNetSDK setup command shape differs');
+    assert.equal(setup.commandArgumentCount, 8, '.NET setup command shape differs');
     assert.deepEqual(setup.powerShellShape, {
-      mode: 'file',
+      mode: 'command',
       noProfile: true,
       nonInteractive: true,
+      noLogo: true,
       noExit: false,
       executionPolicyState: 'bypass',
-      fileCount: 1,
-      installDirCount: 1,
-      filePath: validated.installedPath,
-      installDirPath: path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'),
+      fileCount: 0,
+      installDirCount: 0,
+      filePath: '',
+      installDirPath: '',
       ordered: true,
       forbiddenMode: false,
       unexpectedArgumentCount: 0,
+      dotnetInstallCommand: {
+        tls12Preamble: true,
+        callOperatorCount: 2,
+        scriptPath: validated.installedPath,
+        installDirPath: path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'),
+        versionState: 'valid',
+        verboseCount: 1,
+        runtimeState: 'missing',
+        architectureState: process.arch === 'arm64' ? 'arm64' : 'x64',
+        ordered: true,
+        unexpectedTokenCount: 0,
+      },
     });
     assert.deepEqual(
       setup.commandScriptBasenames.filter((basename) => /\.ps1$/i.test(basename)),
@@ -100,6 +116,14 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
       )
     );
   }
+  assert.equal(consoles[0].parentPid, setups[0].parentPid, '.NET setup wrapper and conhost parent differ');
+  const intermediateParents = lineage.processes.filter((record) => record.pid === setups[0].parentPid);
+  assert.equal(intermediateParents.length, 1, 'Expected one exact intermediate cmd parent for the .NET setup wrapper');
+  assert.equal(
+    normalizedPath(intermediateParents[0].executablePath, platform),
+    normalizedPath(path.join(env.SystemRoot || process.env.SystemRoot, 'System32', 'cmd.exe'), platform),
+    '.NET setup wrapper intermediate parent is not the exact Windows cmd host'
+  );
   for (const consoleHost of consoles) {
     assert.equal(
       setups.filter((setup) => setup.parentPid === consoleHost.parentPid).length,

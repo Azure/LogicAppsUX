@@ -113,6 +113,16 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     assert.ok(!source.includes('.code.getCodeFolder'), 'No private ExTester CodeUtil access');
   });
 
+  it('pins the reviewed .NET runtime extension in both Marketplace and VSIX fallback paths', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/run-e2e.ts'), 'utf8');
+    assert.ok(source.includes('DOTNET_RUNTIME_EXTENSION_VERSION'));
+    assert.ok(source.includes('`${DOTNET_RUNTIME_EXTENSION}@${DOTNET_RUNTIME_EXTENSION_VERSION}`'));
+    assert.ok(
+      source.includes("dep.toLowerCase() === DOTNET_RUNTIME_EXTENSION ? DOTNET_RUNTIME_EXTENSION_VERSION : 'latest'"),
+      'The VSIX fallback must use the same reviewed runtime version instead of mutable latest'
+    );
+  });
+
   it('runs modern and legacy codeful creation in separate retained-lifecycle sessions', () => {
     const runner = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/run-e2e.ts'), 'utf8');
     const behavior = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/createWorkspace.behavior.test.ts'), 'utf8');

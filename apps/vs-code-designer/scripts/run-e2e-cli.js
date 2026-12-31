@@ -1579,6 +1579,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
             !['file', 'command', 'encoded-command', 'encoded-arguments', 'conflicting', 'none'].includes(powerShellShape.mode) ||
             typeof powerShellShape.noProfile !== 'boolean' ||
             typeof powerShellShape.nonInteractive !== 'boolean' ||
+            typeof powerShellShape.noLogo !== 'boolean' ||
             typeof powerShellShape.noExit !== 'boolean' ||
             typeof powerShellShape.ordered !== 'boolean' ||
             typeof powerShellShape.forbiddenMode !== 'boolean' ||
@@ -1589,7 +1590,24 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
             typeof powerShellShape.filePath !== 'string' ||
             typeof powerShellShape.installDirPath !== 'string' ||
             (powerShellShape.filePath !== '' && !safeOwnershipPath(powerShellShape.filePath)) ||
-            (powerShellShape.installDirPath !== '' && !safeOwnershipPath(powerShellShape.installDirPath)))) ||
+            (powerShellShape.installDirPath !== '' && !safeOwnershipPath(powerShellShape.installDirPath)) ||
+            (powerShellShape.dotnetInstallCommand !== null &&
+              (!powerShellShape.dotnetInstallCommand ||
+                typeof powerShellShape.dotnetInstallCommand !== 'object' ||
+                typeof powerShellShape.dotnetInstallCommand.tls12Preamble !== 'boolean' ||
+                !Number.isInteger(powerShellShape.dotnetInstallCommand.callOperatorCount) ||
+                typeof powerShellShape.dotnetInstallCommand.scriptPath !== 'string' ||
+                typeof powerShellShape.dotnetInstallCommand.installDirPath !== 'string' ||
+                !['valid', 'unavailable'].includes(powerShellShape.dotnetInstallCommand.versionState) ||
+                !Number.isInteger(powerShellShape.dotnetInstallCommand.verboseCount) ||
+                !['dotnet', 'aspnetcore', 'missing'].includes(powerShellShape.dotnetInstallCommand.runtimeState) ||
+                !['x64', 'x86', 'arm', 'arm64', 'missing'].includes(powerShellShape.dotnetInstallCommand.architectureState) ||
+                typeof powerShellShape.dotnetInstallCommand.ordered !== 'boolean' ||
+                !Number.isInteger(powerShellShape.dotnetInstallCommand.unexpectedTokenCount) ||
+                (powerShellShape.dotnetInstallCommand.scriptPath !== '' &&
+                  !safeOwnershipPath(powerShellShape.dotnetInstallCommand.scriptPath)) ||
+                (powerShellShape.dotnetInstallCommand.installDirPath !== '' &&
+                  !safeOwnershipPath(powerShellShape.dotnetInstallCommand.installDirPath)))))) ||
         typeof summary.sha256 !== 'string' ||
         !/^[0-9a-f]{64}$/.test(summary.sha256) ||
         typeof summary.argv0Path !== 'string' ||
@@ -1610,6 +1628,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
                 mode: powerShellShape.mode,
                 noProfile: powerShellShape.noProfile,
                 nonInteractive: powerShellShape.nonInteractive,
+                noLogo: powerShellShape.noLogo,
                 noExit: powerShellShape.noExit,
                 executionPolicyState: powerShellShape.executionPolicyState,
                 fileCount: powerShellShape.fileCount,
@@ -1619,6 +1638,20 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
                 ordered: powerShellShape.ordered,
                 forbiddenMode: powerShellShape.forbiddenMode,
                 unexpectedArgumentCount: powerShellShape.unexpectedArgumentCount,
+                dotnetInstallCommand: powerShellShape.dotnetInstallCommand
+                  ? {
+                      tls12Preamble: powerShellShape.dotnetInstallCommand.tls12Preamble,
+                      callOperatorCount: powerShellShape.dotnetInstallCommand.callOperatorCount,
+                      scriptPath: powerShellShape.dotnetInstallCommand.scriptPath,
+                      installDirPath: powerShellShape.dotnetInstallCommand.installDirPath,
+                      versionState: powerShellShape.dotnetInstallCommand.versionState,
+                      verboseCount: powerShellShape.dotnetInstallCommand.verboseCount,
+                      runtimeState: powerShellShape.dotnetInstallCommand.runtimeState,
+                      architectureState: powerShellShape.dotnetInstallCommand.architectureState,
+                      ordered: powerShellShape.dotnetInstallCommand.ordered,
+                      unexpectedTokenCount: powerShellShape.dotnetInstallCommand.unexpectedTokenCount,
+                    }
+                  : null,
               },
             }
           : {}),
