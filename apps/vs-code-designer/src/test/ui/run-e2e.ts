@@ -3501,15 +3501,26 @@ namespace ${namespaceName}
         process.exit(0);
       }
 
-      await downloadExTesterAssets();
-      const lspEpermDepsRoot = prepareLspEpermDependencyRoot();
-      writeTestSettings({
-        validateDependencies: false,
-        autoStartDesignTime: false,
-        runtimeDependenciesPathOverride: lspEpermDepsRoot,
-      });
-      await prepareFreshSession('lspeperm-only');
-      const lspEpermExit = await runPhase('Manual: LSP SDK EPERM repro', lspEpermFiles);
+      const priorEnvironment = { ...process.env };
+      let lspEpermExit = 1;
+      try {
+        await downloadExTesterAssets();
+        const lspEpermDepsRoot = prepareLspEpermDependencyRoot();
+        writeTestSettings({
+          validateDependencies: false,
+          autoStartDesignTime: false,
+          runtimeDependenciesPathOverride: lspEpermDepsRoot,
+        });
+        await prepareFreshSession('lspeperm-only');
+        lspEpermExit = await runPhase('Manual: LSP SDK EPERM repro', lspEpermFiles);
+      } finally {
+        for (const key of Object.keys(process.env)) {
+          if (!Object.hasOwn(priorEnvironment, key)) {
+            delete process.env[key];
+          }
+        }
+        Object.assign(process.env, priorEnvironment);
+      }
       process.exit(lspEpermExit);
     }
 

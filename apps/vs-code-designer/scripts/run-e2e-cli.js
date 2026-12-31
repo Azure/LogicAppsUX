@@ -3073,29 +3073,7 @@ function managedRuntimeDependenciesAreCold(root) {
 }
 
 function assertSafeRuntimeDependenciesRoot(root) {
-  const resolvedRoot = path.resolve(root);
-  const userCacheRoot = path.resolve(os.homedir(), '.azurelogicapps', 'dependencies');
-
-  if (path.relative(userCacheRoot, resolvedRoot) === '') {
-    throw new Error(`[runtime-deps] Refusing to use the user's Azure Logic Apps dependency cache as an isolated root: ${resolvedRoot}`);
-  }
-
-  const provisionPath = path.join(resolvedRoot, stagedDotnet.provisionFileName);
-  const admissionPath = path.join(resolvedRoot, stagedDotnet.admissionFileName);
-  const proofPath = fs.existsSync(admissionPath) ? admissionPath : provisionPath;
-  assert.ok(fs.existsSync(proofPath), `[runtime-deps] Job-owned runtime root lacks provisioning/admission identity: ${resolvedRoot}`);
-  const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'));
-  const normalize = (value) => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value));
-  assert.strictEqual(
-    normalize(proof.runtimeRoot),
-    normalize(resolvedRoot),
-    '[runtime-deps] Runtime ownership proof names a different root'
-  );
-  const expectedOwner = fs.existsSync(admissionPath) ? process.env.LA_E2E_DOTNET_STAGE_OWNER : process.env.LA_E2E_DOTNET_PROVISION_OWNER;
-  assert.ok(
-    proof.ownerToken && proof.ownerToken === expectedOwner,
-    '[runtime-deps] Runtime ownership proof belongs to another job/session'
-  );
+  stagedDotnet.assertSafeRuntimeRoot(root, process.env);
 }
 
 function getFuncCoreToolsBinaryPath(runtimeDependenciesRoot) {

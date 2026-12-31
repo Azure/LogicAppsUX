@@ -12,6 +12,7 @@ const { performance } = require('node:perf_hooks');
 const { removePathWithRetry } = require('./e2e-cli-path-cleanup');
 const { CONTENT_MANIFEST_NAME, verify: verifyPreparedExtensionDependencies } = require('./prepare-e2e-extension-dependencies');
 const { isProcessCleanupAccepted } = require('./vscode-lifecycle-acceptance');
+const stagedDotnet = require('./vscode-staged-dotnet');
 
 const BATCH_SCHEMA_VERSION = 1;
 const DEFAULT_SUITE_TIMEOUT_MS = 45 * 60 * 1000;
@@ -266,14 +267,38 @@ function createBatchRoot(options = {}) {
   return fs.mkdtempSync(path.join(rootParent, 'la-e2e-cli-batch-'));
 }
 
-function createSuiteContext({ batchRoot, suite, index, total, now = Date.now(), runtimeRoot: admittedRuntimeRoot }) {
+function createSuiteContext({
+  batchRoot,
+  suite,
+  index,
+  total,
+  now = Date.now(),
+  runtimeRoot: admittedRuntimeRoot,
+  runtimeEnvironment: admittedRuntimeEnvironment = {},
+}) {
   const suiteRoot = fs.mkdtempSync(path.join(batchRoot, `${String(index + 1).padStart(2, '0')}-${sanitizeSegment(suite.id)}-`));
   const tempRoot = ensureDirectory(path.join(suiteRoot, 'temp'));
   const runtimeRoot = ensureDirectory(
     admittedRuntimeRoot ||
       process.env.LA_E2E_RUNTIME_DEPS_ROOT ||
       process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
-      path.join(suiteRoot, 'runtime-dependencies')
+      stagedDotnet.resolveRuntimeDependenciesRoot({ ...process.env, ...admittedRuntimeEnvironment }).root
+  );
+  const runtimeSourceEnvironment = { ...process.env, ...admittedRuntimeEnvironment };
+  const runtimeEnvironment = Object.fromEntries(
+    [
+      'LA_E2E_RUNTIME_DEPS_ROOT',
+      'LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT',
+      'LA_E2E_DOTNET_PROVISION_OWNER',
+      'LA_E2E_DOTNET_STAGE_OWNER',
+      'LA_E2E_RUNTIME_ROOT_LIFETIME',
+      'LA_E2E_DOTNET_INSTALL_ROOT',
+      'LA_E2E_DOTNET_SOURCE_ROOT',
+      'DOTNET_INSTALL_DIR',
+      'DOTNET_ROOT',
+    ]
+      .map((key) => [key, runtimeSourceEnvironment[key]])
+      .filter(([, value]) => value !== undefined)
   );
   const userDataParent = ensureDirectory(path.join(suiteRoot, 'profiles'));
   const extensionsDir = path.join(suiteRoot, 'extensions');
@@ -296,6 +321,9 @@ function createSuiteContext({ batchRoot, suite, index, total, now = Date.now(), 
     suiteRoot,
     tempRoot,
     runtimeRoot,
+    runtimeRootExternal: true,
+    runtimeRootLifetime: runtimeEnvironment.LA_E2E_RUNTIME_ROOT_LIFETIME || 'job',
+    runtimeEnvironment,
     userDataParent,
     extensionsDir,
     workspaceRoot,
@@ -375,6 +403,7 @@ function buildSuiteEnvironment(baseEnv, context, extraEnv = {}, { diagnosticOnly
   return {
     ...env,
     ...scopedExtraEnv,
+    ...context.runtimeEnvironment,
     ...(context.id === 'workspaceArtifactRegeneration' && diagnosticOnly === true ? { LA_E2E_CLI_DIAGNOSTIC_ONLY: 'true' } : {}),
     ...(context.id === 'workspaceArtifactRegeneration'
       ? { LA_E2E_CLI_REGENERATION_DIAGNOSTICS_DIR: path.join(context.reportsRoot, 'workspace-regeneration') }
@@ -693,6 +722,7 @@ async function runBatchSuites({
       index,
       total: suites.length,
       runtimeRoot: baseEnv.LA_E2E_RUNTIME_DEPS_ROOT || baseEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+      runtimeEnvironment: baseEnv,
     });
     const timeoutMs = Number(process.env.LA_E2E_CLI_SUITE_TIMEOUT_MS) || DEFAULT_SUITE_TIMEOUT_MS;
     const executionUserDataParent = getBatchExecutionUserDataParent(baseEnv, context.userDataParent, { platform });
@@ -921,14 +951,7 @@ function buildDirectoryIntegrityManifest(root) {
 function verifySuiteRootContainment(context) {
   const suiteRoot = path.resolve(context.suiteRoot);
   const realSuiteRoot = fs.realpathSync.native(suiteRoot);
-  for (const directory of [
-    context.tempRoot,
-    context.runtimeRoot,
-    context.userDataParent,
-    context.workspaceRoot,
-    context.reportsRoot,
-    context.lifecycleRoot,
-  ]) {
+  for (const directory of [context.tempRoot, context.userDataParent, context.workspaceRoot, context.reportsRoot, context.lifecycleRoot]) {
     const resolved = path.resolve(directory);
     const relative = path.relative(suiteRoot, resolved);
     if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
@@ -940,17 +963,19 @@ function verifySuiteRootContainment(context) {
       throw new Error(`[batch] cleanup/isolation breach: suite directory realpath escaped suite root: ${realResolved}`);
     }
   }
+  if (context.runtimeRootExternal) {
+    stagedDotnet.assertSafeRuntimeRoot(context.runtimeRoot, {
+      ...process.env,
+      ...context.runtimeEnvironment,
+      LA_E2E_RUNTIME_DEPS_ROOT: context.runtimeRoot,
+      LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: context.runtimeRoot,
+    });
+  }
 }
 
 async function cleanupSuiteTransientRoots(context) {
-  const transientRoots = [
-    context.tempRoot,
-    context.runtimeRoot,
-    context.userDataParent,
-    context.workspaceRoot,
-    context.extensionsDir,
-    context.lifecycleRoot,
-  ];
+  const transientRoots = [context.tempRoot, context.userDataParent, context.workspaceRoot, context.extensionsDir, context.lifecycleRoot];
+  if (!context.runtimeRootExternal && context.runtimeRootLifetime === 'session') transientRoots.push(context.runtimeRoot);
   for (const root of transientRoots) {
     await removePathWithRetry(root, {
       onRetry: ({ attempts, code, elapsedMs }) =>
@@ -992,4 +1017,5 @@ module.exports = {
   mintAzureAccessTokenForSuite,
   parseAzureDate,
   validateAzureAccessTokenFreshness,
+  verifySuiteRootContainment,
 };

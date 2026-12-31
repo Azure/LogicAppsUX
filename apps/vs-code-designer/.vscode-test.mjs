@@ -64,6 +64,9 @@ const stagedDotnetAdmission =
       }
     : stagedDotnet.ensureStagedDotnetSdk(dependencyRoot, process.env);
 const dotnetEnvironment = stagedDotnet.stagedDotnetEnvironment(stagedDotnetAdmission, process.env);
+if (process.env.LA_E2E_CONFIG_INSPECTION_ONLY === '1') {
+  process.once('exit', () => fs.rmSync(dependencyRoot, { recursive: true, force: true }));
+}
 
 prepareUserSettings(userDataDir);
 

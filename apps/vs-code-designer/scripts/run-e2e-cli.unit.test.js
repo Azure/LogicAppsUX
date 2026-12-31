@@ -85,6 +85,7 @@ const {
   prepareSuiteExtensionsDirectory,
   runBatchSuites,
   SUITE_REGISTRY,
+  verifySuiteRootContainment,
 } = require('./e2e-cli-batch.js');
 const {
   _test: { buildAggregate: buildSummaryAggregate, buildSingleSummary, parseMochaLog, writeSingleResult },
@@ -102,6 +103,24 @@ const {
 const TEST_CS_DEV_KIT_VERSION = '3.99.0';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'run-e2e-cli-unit-'));
+const unitRuntimeRoot = path.join(tempRoot, 'job-owned-runtime');
+const unitRuntimeOwner = 'run-e2e-cli-unit-owner';
+fs.mkdirSync(path.join(unitRuntimeRoot, 'DotNetSDK'), { recursive: true });
+fs.writeFileSync(
+  path.join(unitRuntimeRoot, '.e2e-dotnet-provision.json'),
+  JSON.stringify({
+    schemaVersion: 1,
+    runtimeRoot: unitRuntimeRoot,
+    requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'],
+    ownerToken: unitRuntimeOwner,
+  })
+);
+Object.assign(process.env, {
+  LA_E2E_RUNTIME_DEPS_ROOT: unitRuntimeRoot,
+  LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: unitRuntimeRoot,
+  LA_E2E_DOTNET_PROVISION_OWNER: unitRuntimeOwner,
+  LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
+});
 
 function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}) {
   const sourceContract = readSourceContract();
@@ -213,6 +232,7 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
     testSanitizesInheritedGitCommandConfigEnv();
     testBatchSuiteRegistryValidation();
     testBatchSuiteEnvironmentIsolation();
+    await testExternalRuntimeRootContainmentAndCleanup();
     testRegenerationDiagnosticEnvironmentIsolation();
     await testBatchRegenerationDiagnosticPropagation();
     await testBatchRejectsInvalidExtensionSeedBeforeLaunch();
@@ -2078,6 +2098,50 @@ function testBatchSuiteEnvironmentIsolation() {
     }),
     'suite-local extension registry should be rebuilt with target-local absolute paths'
   );
+}
+
+async function testExternalRuntimeRootContainmentAndCleanup() {
+  const batchRoot = path.join(tempRoot, 'batch-external-runtime');
+  const runtimeRoot = path.join(tempRoot, 'job-owned-runtime');
+  const ownerToken = 'batch-job-owner';
+  fs.mkdirSync(path.join(runtimeRoot, 'DotNetSDK'), { recursive: true });
+  fs.writeFileSync(
+    path.join(runtimeRoot, '.e2e-dotnet-provision.json'),
+    JSON.stringify({ schemaVersion: 1, runtimeRoot, requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'], ownerToken })
+  );
+  const runtimeEnvironment = {
+    LA_E2E_RUNTIME_DEPS_ROOT: runtimeRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeRoot,
+    LA_E2E_DOTNET_PROVISION_OWNER: ownerToken,
+    LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
+  };
+  const context = createSuiteContext({
+    batchRoot,
+    suite: SUITE_REGISTRY.unitTests,
+    index: 0,
+    total: 1,
+    runtimeRoot,
+    runtimeEnvironment,
+  });
+  verifySuiteRootContainment(context);
+  await cleanupSuiteTransientRoots(context);
+  assert.strictEqual(fs.existsSync(runtimeRoot), true, 'External job root must survive suite cleanup');
+
+  const sessionRoot = path.join(context.suiteRoot, 'session-runtime');
+  fs.mkdirSync(sessionRoot, { recursive: true });
+  await cleanupSuiteTransientRoots({
+    ...context,
+    runtimeRoot: sessionRoot,
+    runtimeRootExternal: false,
+    runtimeRootLifetime: 'session',
+    tempRoot: path.join(context.suiteRoot, 'already-cleaned-temp'),
+    userDataParent: path.join(context.suiteRoot, 'already-cleaned-profile'),
+    workspaceRoot: path.join(context.suiteRoot, 'already-cleaned-workspace'),
+    extensionsDir: path.join(context.suiteRoot, 'already-cleaned-extensions'),
+    lifecycleRoot: path.join(context.suiteRoot, 'already-cleaned-lifecycle'),
+  });
+  assert.strictEqual(fs.existsSync(sessionRoot), false, 'Session-owned runtime root must be removed');
+  fs.rmSync(runtimeRoot, { recursive: true, force: true });
 }
 
 function diagnosticEnvironmentKeys(env) {

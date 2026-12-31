@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
 const staged = require('./vscode-staged-dotnet');
 
@@ -91,6 +91,7 @@ test('local root uses a stable version-keyed cache, provisions once, and never f
   let provisions = 0;
   const dependencies = {
     localCacheRoot: root,
+    execFileSync: fakeExec,
     provisionDotnet: (dotnetRoot, versions) => {
       provisions++;
       fs.writeFileSync(path.join(dotnetRoot, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'), 'dotnet-host');
@@ -108,17 +109,23 @@ test('local root uses a stable version-keyed cache, provisions once, and never f
     for (const key of keys) delete process.env[key];
     const second = staged.resolveRuntimeDependenciesRoot({}, dependencies);
     const secondAdmission = staged.stageDotnetSdk(second.root, process.env, { execFileSync: fakeExec });
-    assert.equal(first.root, second.root);
+    assert.notEqual(first.root, second.root);
     assert.equal(first.localCache, true);
     assert.equal(provisions, 1);
     assert.notEqual(firstAdmission.ownerToken, secondAdmission.ownerToken);
     assert.equal(
       process.env.LA_E2E_DOTNET_PROVISION_OWNER,
-      JSON.parse(fs.readFileSync(path.join(root, staged.provisionFileName))).ownerToken
+      JSON.parse(fs.readFileSync(path.join(first.root, staged.provisionFileName))).ownerToken
     );
     assert.ok(first.root.startsWith(os.tmpdir()));
     assert.ok(!first.root.includes(path.join(os.homedir(), '.azurelogicapps')));
-    assert.ok(fs.existsSync(path.join(root, staged.provisionFileName)));
+    assert.ok(fs.existsSync(path.join(root, staged.cacheCompletionFileName)));
+    fs.rmSync(path.join(root, 'DotNetSDK', 'sdk', '8.0.428'), { recursive: true, force: true });
+    staged._test.resetForTests();
+    for (const key of keys) delete process.env[key];
+    const third = staged.resolveRuntimeDependenciesRoot({}, dependencies);
+    assert.equal(provisions, 2, 'Interrupted/corrupt local SDK cache must self-heal under the provisioning lock');
+    for (const overlay of [first.root, second.root, third.root]) fs.rmSync(overlay, { recursive: true, force: true });
   } finally {
     for (const [key, value] of Object.entries(prior)) {
       if (value === undefined) delete process.env[key];
@@ -159,6 +166,7 @@ test('warm managed dependency caches are retained only at the exact pinned Funct
     staged.prepareManagedDependencyCache(root, {
       execFileSync: (file) => (path.basename(file).toLowerCase().startsWith('func') ? '4.0.7000\n' : 'v24.22.1\n'),
     });
+
     assert.equal(fs.existsSync(path.join(root, 'FuncCoreTools')), false);
     assert.equal(fs.existsSync(path.join(root, 'NodeJs')), false);
 
@@ -169,10 +177,58 @@ test('warm managed dependency caches are retained only at the exact pinned Funct
     staged.prepareManagedDependencyCache(root, {
       execFileSync: (file) => (path.basename(file).toLowerCase().startsWith('func') ? '4.0.7030\n' : 'v24.22.2\n'),
     });
+
+    assert.equal(fs.existsSync(path.join(root, 'FuncCoreTools')), true);
+    assert.equal(fs.existsSync(path.join(root, 'NodeJs')), true);
+    assert.throws(
+      () =>
+        staged.prepareManagedDependencyCache(root, {
+          execFileSync: () => {
+            throw new Error('probe timeout');
+          },
+        }),
+      /leaving it unchanged/
+    );
     assert.equal(fs.existsSync(path.join(root, 'FuncCoreTools')), true);
     assert.equal(fs.existsSync(path.join(root, 'NodeJs')), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('provisioning lock serializes processes and recovers a stale owner', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-provision-lock-'));
+  const helper = path.join(__dirname, 'vscode-staged-dotnet.js');
+  const completion = path.join(root, 'completed');
+  const count = path.join(root, 'count');
+  const script = [
+    `const fs=require('fs'),h=require(${JSON.stringify(helper)});`,
+    `h.withProvisionLock(${JSON.stringify(root)},()=>{`,
+    `if(!fs.existsSync(${JSON.stringify(completion)})){`,
+    `fs.appendFileSync(${JSON.stringify(count)},'1');`,
+    `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,150);`,
+    `fs.writeFileSync(${JSON.stringify(completion)},'done');`,
+    `}});`,
+  ].join('');
+  const run = () =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['-e', script]);
+      child.once('error', reject);
+      child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`lock child exited ${code}`))));
+    });
+  try {
+    await Promise.all([run(), run()]);
+    assert.equal(fs.readFileSync(count, 'utf8'), '1');
+    fs.rmSync(completion, { force: true });
+    fs.writeFileSync(`${root}.provision.lock`, JSON.stringify({ pid: 2147483647, createdAt: 0 }));
+    let recovered = false;
+    staged.withProvisionLock(root, () => {
+      recovered = true;
+    });
+    assert.equal(recovered, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(`${root}.provision.lock`, { force: true });
   }
 });
 
@@ -432,17 +488,16 @@ test('cleanup retries failures and process signal cleanup removes owned roots wi
   const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.equal(fs.existsSync(childRoot), false);
-
-  const cacheParent = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-cache-survives-'));
-  const cacheFixture = provisionFixture(cacheParent);
-  const cacheScript = [
+  const interruptRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-cleanup-interrupt-'));
+  const interruptScript = [
     `const h=require(${JSON.stringify(helper)});`,
-    `h.ensureLocalProvisionedRuntime({LA_E2E_LOCAL_RUNTIME_CACHE_ROOT:${JSON.stringify(cacheFixture.runtimeRoot)}});`,
+    `h.registerOwnedRuntimeRoot(${JSON.stringify(interruptRoot)});`,
+    `process.emit('SIGINT');`,
+    `setTimeout(()=>{},1000);`,
   ].join('');
-  const cacheResult = spawnSync(process.execPath, ['-e', cacheScript], { encoding: 'utf8' });
-  assert.equal(cacheResult.status, 0, cacheResult.stderr);
-  assert.equal(fs.existsSync(cacheFixture.runtimeRoot), true, 'Stable provisioned cache must not be deleted on process exit');
-  fs.rmSync(cacheParent, { recursive: true, force: true });
+  const interrupt = spawnSync(process.execPath, ['-e', interruptScript], { encoding: 'utf8' });
+  assert.notEqual(interrupt.status, 0);
+  assert.equal(fs.existsSync(interruptRoot), false);
 });
 
 test('.vscode-test config inspection never provisions or leaks a local runtime cache', () => {
@@ -465,11 +520,60 @@ test('.vscode-test config inspection never provisions or leaks a local runtime c
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(
-      fs.readdirSync(temporary).filter((entry) => entry.startsWith('logicapps-e2e-local-cache')),
+      fs.readdirSync(temporary).filter((entry) => entry.startsWith('logicapps-e2e-')),
       []
     );
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('batch containment preserves external job roots and removes session-owned runtime roots', async () => {
+  const { cleanupSuiteTransientRoots, createBatchRoot, createSuiteContext, SUITE_REGISTRY, verifySuiteRootContainment } =
+    require('./e2e-cli-batch');
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'batch-runtime-ownership-'));
+  const jobRoot = path.join(parent, 'job-runtime');
+  const ownerToken = 'focused-batch-owner';
+  fs.mkdirSync(path.join(jobRoot, 'DotNetSDK'), { recursive: true });
+  fs.writeFileSync(
+    path.join(jobRoot, staged.provisionFileName),
+    JSON.stringify({ schemaVersion: 1, runtimeRoot: jobRoot, requiredSdkVersions: [...staged.requiredSdkVersions], ownerToken })
+  );
+  try {
+    const batchRoot = createBatchRoot({ batchRoot: parent });
+    const context = createSuiteContext({
+      batchRoot,
+      suite: SUITE_REGISTRY.unitTests,
+      index: 0,
+      total: 1,
+      runtimeRoot: jobRoot,
+      runtimeEnvironment: {
+        LA_E2E_RUNTIME_DEPS_ROOT: jobRoot,
+        LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: jobRoot,
+        LA_E2E_DOTNET_PROVISION_OWNER: ownerToken,
+        LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
+      },
+    });
+    verifySuiteRootContainment(context);
+    await cleanupSuiteTransientRoots(context);
+    assert.equal(fs.existsSync(jobRoot), true);
+
+    const sessionRoot = path.join(context.suiteRoot, 'session-runtime');
+    fs.mkdirSync(sessionRoot, { recursive: true });
+    await cleanupSuiteTransientRoots({
+      ...context,
+      runtimeRoot: sessionRoot,
+      runtimeRootExternal: false,
+      runtimeRootLifetime: 'session',
+      tempRoot: path.join(context.suiteRoot, 'gone-temp'),
+      userDataParent: path.join(context.suiteRoot, 'gone-profile'),
+      workspaceRoot: path.join(context.suiteRoot, 'gone-workspace'),
+      extensionsDir: path.join(context.suiteRoot, 'gone-extensions'),
+      lifecycleRoot: path.join(context.suiteRoot, 'gone-lifecycle'),
+    });
+    assert.equal(fs.existsSync(sessionRoot), false);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
   }
 });
 
@@ -480,6 +584,7 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   const cli = fs.readFileSync(path.join(projectRoot, 'scripts', 'run-e2e-cli.js'), 'utf8');
   const extester = fs.readFileSync(path.join(projectRoot, 'src', 'test', 'ui', 'run-e2e.ts'), 'utf8');
   const observer = fs.readFileSync(path.join(projectRoot, 'scripts', 'vscode-lifecycle-observer.js'), 'utf8');
+  const stagedHelper = fs.readFileSync(path.join(projectRoot, 'scripts', 'vscode-staged-dotnet.js'), 'utf8');
   const productConstants = fs.readFileSync(path.join(projectRoot, 'src', 'constants.ts'), 'utf8');
   const adoSetup = fs.readFileSync(path.join(repoRoot, '.azure-pipelines', 'templates', 'vscode-e2e-cli-setup.yml'), 'utf8');
   const adoRunSuite = fs.readFileSync(path.join(repoRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8');
@@ -491,6 +596,18 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   assert.match(cli, /resolveRuntimeDependenciesRoot/);
   assert.match(extester, /resolveRuntimeDependenciesRoot/);
   assert.match(observer, /LA_E2E_REQUIRE_STAGED_DOTNET === '1'/);
+  for (const family of [
+    'runHttpTimeoutLifecycle',
+    'runRunAfterPersistenceLifecycle',
+    'runStatelessVariablesLifecycle',
+    'runMsnWeatherLifecycle',
+    'runWorkspaceArtifactRegeneration',
+  ]) {
+    assert.match(cli, new RegExp(`(?:async )?function ${family}`), `${family} must remain registered`);
+  }
+  assert.match(cli, /runDirectFamily\('workspaceMultiRoot'\)/);
+  assert.ok((cli.match(/LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot/g) || []).length >= 3);
+  assert.match(cli, /LA_E2E_RUNTIME_ROOT_LIFETIME === 'session'/);
   for (const version of staged.requiredSdkVersions) {
     assert.match(adoSetup, new RegExp(version.replaceAll('.', '\\.')));
     assert.match(action, new RegExp(version.replaceAll('.', '\\.')));
@@ -502,6 +619,7 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   assert.doesNotMatch(adoRunSuite, /Agent\.TempDirectory[\\/]runtime-dependencies/);
   assert.match(action, /actions\/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1/);
   assert.doesNotMatch(action, /dotnet-install\.(?:ps1|sh)|LASTEXITCODE/);
+  assert.doesNotMatch(stagedHelper, /https:\/\/dot\.net\/v1\/dotnet-install/);
   assert.match(action, /DOTNET_INSTALL_DIR: \$\{\{ runner\.temp \}\}\/logicapps-e2e-runtime\/DotNetSDK/);
   assert.match(action, /runner\.temp/);
   assert.match(action, /\$IsWindows/);
