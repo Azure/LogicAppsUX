@@ -191,6 +191,53 @@ function validDotNetPowerShellShape(inventory) {
   };
 }
 
+function summarizeDotNetSetupCandidates(classified, inventory, target) {
+  const expectedExecutable = path.join(process.env.SystemRoot || '', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return classified
+    .filter(({ record }) => path.basename(record.executablePath || '').toLowerCase() === 'powershell.exe')
+    .map(({ record, role }) => ({
+      role,
+      parentPid: record.parentPid,
+      metadataStatus: record.metadataStatus,
+      executableMatches:
+        typeof record.executablePath === 'string' &&
+        path.resolve(record.executablePath).toLowerCase() === path.resolve(expectedExecutable).toLowerCase(),
+      argumentCount: record.commandSummary?.argumentCount,
+      scriptBasenames: record.commandSummary?.scriptOrModuleBasenames,
+      scriptPathCount: record.commandSummary?.scriptPaths?.length,
+      scriptPathMatches:
+        record.commandSummary?.scriptPaths?.length === 1 &&
+        path.resolve(record.commandSummary.scriptPaths[0]).toLowerCase() === path.resolve(inventory.script).toLowerCase(),
+      payloadPathCount: record.commandSummary?.payloadPaths?.length,
+      payloadScriptMatches:
+        record.commandSummary?.payloadPaths?.some(
+          (file) => path.resolve(file).toLowerCase() === path.resolve(inventory.script).toLowerCase()
+        ) === true,
+      payloadTargetMatches:
+        record.commandSummary?.payloadPaths?.some((file) => path.resolve(file).toLowerCase() === path.resolve(target).toLowerCase()) ===
+        true,
+      powerShellShape: record.commandSummary?.powerShellShape
+        ? {
+            mode: record.commandSummary.powerShellShape.mode,
+            noProfile: record.commandSummary.powerShellShape.noProfile,
+            nonInteractive: record.commandSummary.powerShellShape.nonInteractive,
+            noExit: record.commandSummary.powerShellShape.noExit,
+            executionPolicyState: record.commandSummary.powerShellShape.executionPolicyState,
+            fileCount: record.commandSummary.powerShellShape.fileCount,
+            installDirCount: record.commandSummary.powerShellShape.installDirCount,
+            ordered: record.commandSummary.powerShellShape.ordered,
+            forbiddenMode: record.commandSummary.powerShellShape.forbiddenMode,
+            unexpectedArgumentCount: record.commandSummary.powerShellShape.unexpectedArgumentCount,
+            filePathMatches:
+              path.resolve(record.commandSummary.powerShellShape.filePath || '').toLowerCase() ===
+              path.resolve(inventory.script).toLowerCase(),
+            installDirPathMatches:
+              path.resolve(record.commandSummary.powerShellShape.installDirPath || '').toLowerCase() === path.resolve(target).toLowerCase(),
+          }
+        : undefined,
+    }));
+}
+
 function productLog(project, port, pid) {
   return [
     `Launching design-time host for project "${project}" from "${path.join(project, 'workflow-designtime')}" on port ${port}.`,
@@ -2291,6 +2338,83 @@ test('DotNetSDK setup ownership requires exact inventory, payload, pairing, and 
 });
 
 test(
+  'artifact-shaped cp.exec DotNetSDK record rejects unavailable relative-script resolution and admits the exact absolute script',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-setup-artifact-replay-'));
+    try {
+      const inventory = dotnetSetupInventory(root);
+      const systemRoot = process.env.SystemRoot;
+      const target = path.join(inventory.runtimeRoot, 'DotNetSDK');
+      const owner = {
+        ...nativeRecord(949, '949'),
+        parentPid: process.pid,
+        executablePath: process.execPath,
+      };
+      const intermediate = {
+        ...nativeRecord(950, '950'),
+        parentPid: owner.pid,
+        executablePath: path.join(systemRoot, 'System32', 'cmd.exe'),
+      };
+      const unresolved = {
+        ...nativeRecord(951, '951'),
+        parentPid: intermediate.pid,
+        executablePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        commandSummary: {
+          sha256: 'a'.repeat(64),
+          argumentCount: 9,
+          safeMarkers: [],
+          scriptOrModuleBasenames: ['powershell.exe', 'DotNetSDK.ps1'],
+          scriptPaths: [],
+          payloadPaths: [target],
+          powerShellShape: {
+            ...validDotNetPowerShellShape(inventory),
+            filePath: '',
+          },
+          argv0Path: '',
+        },
+      };
+      const consoleHost = {
+        ...nativeRecord(952, '952'),
+        parentPid: intermediate.pid,
+        executablePath: path.join(systemRoot, 'System32', 'conhost.exe'),
+      };
+      const environment = { ...inventory.env, SystemRoot: systemRoot };
+      const unresolvedRecords = classifyWrapperRecords([owner, intermediate, unresolved, consoleHost], environment);
+      const safeDiagnostic = JSON.stringify(summarizeDotNetSetupCandidates(unresolvedRecords, inventory, target));
+      assert.equal(safeDiagnostic.includes(root), false, 'DotNet setup mismatch diagnostics must not serialize temporary paths');
+      assert.equal(
+        safeDiagnostic.includes(inventory.script),
+        false,
+        'DotNet setup mismatch diagnostics must not serialize the script path'
+      );
+      assert.equal(safeDiagnostic.includes(target), false, 'DotNet setup mismatch diagnostics must not serialize the install target');
+      assert.equal(
+        unresolvedRecords.find(({ record }) => record.pid === unresolved.pid).role,
+        'unrelated-extension-host-descendant',
+        'A relative -File argument without authoritative current-directory resolution must remain fail closed'
+      );
+      assert.equal(unresolvedRecords.find(({ record }) => record.pid === consoleHost.pid).role, 'unrelated-extension-host-descendant');
+
+      const absolute = {
+        ...unresolved,
+        commandSummary: {
+          ...unresolved.commandSummary,
+          scriptPaths: [inventory.script],
+          payloadPaths: [inventory.script, target],
+          powerShellShape: validDotNetPowerShellShape(inventory),
+        },
+      };
+      const absoluteRecords = classifyWrapperRecords([owner, intermediate, absolute, consoleHost], environment);
+      assert.equal(absoluteRecords.find(({ record }) => record.pid === absolute.pid).role, 'dotnet-sdk-setup');
+      assert.equal(absoluteRecords.find(({ record }) => record.pid === consoleHost.pid).role, 'console-host-for-dotnet-sdk-setup');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
   'wrapper release polls live identity to exit and fails closed when the same protected identity never exits',
   { skip: process.platform !== 'win32' },
   async () => {
@@ -2426,7 +2550,7 @@ test(
     const inventory = dotnetSetupInventory(root, { readyFile, releaseFile });
     const systemRoot = process.env.SystemRoot;
     const target = path.join(inventory.runtimeRoot, 'DotNetSDK');
-    const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File DotNetSDK.ps1 -InstallDir "${target}"`;
+    const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${inventory.script}" -InstallDir "${target}"`;
     const childScript = [
       "const {exec}=require('node:child_process');",
       `setTimeout(()=>exec(${JSON.stringify(command)},{cwd:${JSON.stringify(path.dirname(inventory.script))}}),250);`,
@@ -2464,7 +2588,12 @@ test(
         }
       } while (!classified.some(({ role }) => role === 'dotnet-sdk-setup') && Date.now() < classificationDeadline);
       const setup = classified.find(({ role }) => role === 'dotnet-sdk-setup');
-      assert.ok(setup, 'Real cp.exec DotNetSDK setup was not classified');
+      assert.ok(
+        setup,
+        `Real cp.exec DotNetSDK setup was not classified. Safe candidates=${JSON.stringify(
+          summarizeDotNetSetupCandidates(classified, inventory, target)
+        )}`
+      );
       assert.equal(setup.ownership.dotnetSetupScript.installedPath, inventory.script);
       assert.deepEqual(
         setup.record.commandSummary.scriptOrModuleBasenames.filter((basename) => /\.ps1$/i.test(basename)),
@@ -2478,6 +2607,10 @@ test(
       const setupWrappers = classified
         .filter(({ role }) => ['dotnet-sdk-setup', 'console-host-for-dotnet-sdk-setup'].includes(role))
         .map(({ record }) => record);
+      const intermediate = classified.find(({ record }) => record.pid === setup.record.parentPid)?.record;
+      assert.ok(intermediate, 'Real cp.exec DotNetSDK setup intermediate parent was not retained');
+      assert.equal(path.basename(intermediate.executablePath || '').toLowerCase(), 'cmd.exe');
+      assert.equal(intermediate.parentPid, line.pid, 'Real cp.exec DotNetSDK setup intermediate parent did not belong to the test owner');
       fs.writeFileSync(releaseFile, 'release');
       const released = await waitForWrapperRelease({ directory: line.directory, originals: setupWrappers });
       assert.ok(
