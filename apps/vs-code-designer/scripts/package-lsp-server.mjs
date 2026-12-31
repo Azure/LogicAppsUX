@@ -12,12 +12,14 @@ const lspRoot = path.join(extensionRoot, 'lsp-server');
 const assetDirectory = path.join(extensionRoot, 'src', 'assets', 'LSPServer');
 const artifactDirectory = path.join(lspRoot, 'artifacts');
 const publishDirectory = path.join(artifactDirectory, 'LSPServer');
+const rendererPublishDirectory = path.join(publishDirectory, 'WorkflowRenderer');
 const stagedServerArchivePath = path.join(artifactDirectory, 'LSPServer.zip');
 const serverArchivePath = path.join(assetDirectory, 'LSPServer.zip');
 const manifestPath = path.join(assetDirectory, 'lsp-assets.json');
 const stagedManifestPath = path.join(artifactDirectory, 'lsp-assets.json');
 const testProject = path.join(lspRoot, 'Server.Tests', 'LogicAppsLanguageServer.Tests.csproj');
 const serverProject = path.join(lspRoot, 'Server', 'LogicAppsLanguageServer.csproj');
+const rendererProject = path.join(lspRoot, 'WorkflowRenderer', 'LogicAppsWorkflowRenderer.csproj');
 const nugetConfig = path.join(lspRoot, 'NuGet.config');
 const dotnetCommand = process.env.DOTNET_HOST_PATH || 'dotnet';
 const portableDirectoryMode = 0o040755;
@@ -35,6 +37,7 @@ runDotNet(['test', testProject, '--configuration', 'Release', '--no-build', '--n
 rmSync(artifactDirectory, { recursive: true, force: true });
 mkdirSync(publishDirectory, { recursive: true });
 runDotNet(['publish', serverProject, '--configuration', 'Release', '--no-restore', '--output', publishDirectory]);
+runDotNet(['publish', rendererProject, '--configuration', 'Release', '--no-restore', '--output', rendererPublishDirectory]);
 
 const publishedServerPath = path.join(publishDirectory, 'LogicAppsLanguageServer.dll');
 if (!existsSync(publishedServerPath)) {
@@ -44,6 +47,29 @@ if (!existsSync(publishedServerPath)) {
 const runtimeConfigPath = path.join(publishDirectory, 'LogicAppsLanguageServer.runtimeconfig.json');
 if (!existsSync(runtimeConfigPath)) {
   throw new Error(`Published LSP server is missing '${runtimeConfigPath}'.`);
+}
+
+const rendererPath = path.join(rendererPublishDirectory, 'LogicAppsWorkflowRenderer.dll');
+if (!existsSync(rendererPath)) {
+  throw new Error(`Published workflow renderer is missing '${rendererPath}'.`);
+}
+
+const rendererRuntimeConfigPath = path.join(rendererPublishDirectory, 'LogicAppsWorkflowRenderer.runtimeconfig.json');
+if (!existsSync(rendererRuntimeConfigPath)) {
+  throw new Error(`Published workflow renderer is missing '${rendererRuntimeConfigPath}'.`);
+}
+
+const rendererRuntimeConfig = JSON.parse(readFileSync(rendererRuntimeConfigPath, 'utf8'));
+if (rendererRuntimeConfig.runtimeOptions?.tfm !== 'net10.0') {
+  throw new Error(`Published workflow renderer targets '${rendererRuntimeConfig.runtimeOptions?.tfm ?? 'unknown'}' instead of 'net10.0'.`);
+}
+
+const rendererRuntimeFrameworks = rendererRuntimeConfig.runtimeOptions.frameworks ?? [rendererRuntimeConfig.runtimeOptions.framework];
+for (const frameworkName of ['Microsoft.NETCore.App', 'Microsoft.AspNetCore.App']) {
+  const framework = rendererRuntimeFrameworks.find((candidate) => candidate?.name === frameworkName);
+  if (!framework?.version?.startsWith('10.')) {
+    throw new Error(`Published workflow renderer requires '${frameworkName} ${framework?.version ?? 'unknown'}' instead of version 10.`);
+  }
 }
 
 const runtimeConfig = JSON.parse(readFileSync(runtimeConfigPath, 'utf8'));
@@ -68,6 +94,9 @@ archive.writeZip(stagedServerArchivePath);
 const verificationArchive = new AdmZip(stagedServerArchivePath);
 if (!verificationArchive.getEntry('LSPServer/LogicAppsLanguageServer.dll')) {
   throw new Error(`Archive '${stagedServerArchivePath}' does not contain 'LSPServer/LogicAppsLanguageServer.dll'.`);
+}
+if (!verificationArchive.getEntry('LSPServer/WorkflowRenderer/LogicAppsWorkflowRenderer.dll')) {
+  throw new Error(`Archive '${stagedServerArchivePath}' does not contain the workflow renderer.`);
 }
 validateArchivePermissions(verificationArchive);
 

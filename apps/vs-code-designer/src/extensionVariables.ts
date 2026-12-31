@@ -90,6 +90,7 @@ export namespace ext {
     export: 'export',
     overview: 'overview',
     connectionView: 'connectionView',
+    renderedWorkflows: 'renderedWorkflows',
     createWorkspace: 'createWorkspace',
     createWorkspaceFromPackage: 'createWorkspaceFromPackage',
     createLogicApp: 'createLogicApp',
@@ -112,6 +113,7 @@ export namespace ext {
     [webViewKey.createWorkflow]: {},
     [webViewKey.overview]: {},
     [webViewKey.connectionView]: {},
+    [webViewKey.renderedWorkflows]: {},
   };
 
   export const showError = (errMsg: string, options?: MessageOptions) => {

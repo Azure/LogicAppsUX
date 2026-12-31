@@ -418,6 +418,11 @@
         "category": "Azure Logic Apps"
       },
       {
+        "command": "azureLogicAppsStandard.viewRenderedWorkflows",
+        "title": "View rendered workflows",
+        "category": "Azure Logic Apps"
+      },
+      {
         "command": "azureLogicAppsStandard.enableDevContainer",
         "title": "Enable Dev Container For Project",
         "category": "Azure Logic Apps"
@@ -874,6 +879,10 @@
         },
         {
           "command": "azureLogicAppsStandard.openLanguageServerConnectionView",
+          "when": "never"
+        },
+        {
+          "command": "azureLogicAppsStandard.viewRenderedWorkflows",
           "when": "never"
         }
       ]

@@ -81,6 +81,7 @@ import { toggleDesignTimeNodeWorker } from './toggleDesignTimeNodeWorker';
 import { enableLocalManagedIdentityAuth } from '../utils/managedIdentity';
 import { runProjectConsistencyCheck } from './runProjectConsistencyCheck';
 import { addCustomCode } from './addCustomCode/addCustomCode';
+import { viewRenderedWorkflows } from './workflows/renderedWorkflows/viewRenderedWorkflows';
 
 export function registerCommands(): void {
   registerCommandWithTreeNodeUnwrapping(extensionCommand.openDesigner, openDesigner);
@@ -186,6 +187,7 @@ export function registerCommands(): void {
 
   // Connections
   registerCommand(extensionCommand.openLanguageServerConnectionView, openConnectionView);
+  registerCommand(extensionCommand.viewRenderedWorkflows, viewRenderedWorkflows);
 
   // Error handler
   registerErrorHandler((errorContext: IErrorHandlerContext): void => {

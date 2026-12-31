@@ -346,6 +346,28 @@ describe.skipIf(!sdkPackagePath || (!process.env.SDK_NUPKG_PATH && !existsSync(s
     expect(managedConnectorLens?.command?.arguments?.[3]).toBe('ApiManagement');
   }, 60_000);
 
+  it('returns the rendered workflows CodeLens for IWorkflowProvider', async () => {
+    lspProcess = await startBundledLspServer();
+    const documentUri = pathToFileURL(path.join(await createTempDirectory(), 'WeatherWorkflow.cs')).toString();
+    lspProcess.notify('textDocument/didOpen', {
+      textDocument: {
+        uri: documentUri,
+        languageId: 'csharp',
+        version: 1,
+        text: managedWorkflowSource,
+      },
+    });
+
+    const codeLenses = await lspProcess.request<CodeLensResult[]>('textDocument/codeLens', {
+      textDocument: { uri: documentUri },
+    });
+    const renderedWorkflowsLens = codeLenses.find((lens) => lens.command?.title === 'View rendered workflows');
+
+    expect(renderedWorkflowsLens, JSON.stringify(codeLenses)).toBeDefined();
+    expect(renderedWorkflowsLens?.command?.command).toBe('azureLogicAppsStandard.viewRenderedWorkflows');
+    expect(renderedWorkflowsLens?.command?.arguments?.[1]).toBe('WeatherWorkflow');
+  }, 60_000);
+
   it('returns symbol metadata for repeated hover requests', async () => {
     lspProcess = await startBundledLspServer();
     const documentUri = pathToFileURL(path.join(await createTempDirectory(), 'AgentWorkflow.cs')).toString();

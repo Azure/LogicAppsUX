@@ -112,6 +112,23 @@ describe('graph initialization orchestration', () => {
     await settleInitialization();
   });
 
+  it('skips dynamic data initialization when the host disables it', async () => {
+    const { state, createStore } = setup();
+    state.designerOptions.readOnly = true;
+    state.designerOptions.isMonitoringView = false;
+    state.designerOptions.hostOptions = {
+      ...state.designerOptions.hostOptions,
+      skipDynamicDataInitialization: true,
+    };
+    const store = createStore();
+
+    await store.dispatch(initializeGraphState({ workflowDefinition: workflow, runInstance: null })).unwrap();
+    await settleInitialization();
+
+    expect(metadata.initializeOperationMetadata).toHaveBeenCalledOnce();
+    expect(metadata.initializeDynamicDataInNodes).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, 'CNCF'] as const)('rejects unsupported workflow specification %s without initializing services', async (spec) => {
     const { state, createStore } = setup();
     state.workflow.workflowSpec = spec;

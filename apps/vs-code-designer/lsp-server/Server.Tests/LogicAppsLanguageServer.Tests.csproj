@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Server\LogicAppsLanguageServer.csproj" />
+    <ProjectReference Include="..\WorkflowRenderer\LogicAppsWorkflowRenderer.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>

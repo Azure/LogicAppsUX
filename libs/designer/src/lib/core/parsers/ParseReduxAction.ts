@@ -136,7 +136,9 @@ export const initializeGraphState = createAsyncThunk<
               ),
               getConnectionsApiAndMapping(deserializedWorkflow, dispatch),
             ]);
-            await initializeDynamicDataInNodes(getState, dispatch);
+            if (!designerOptions.hostOptions?.skipDynamicDataInitialization) {
+              await initializeDynamicDataInNodes(getState, dispatch);
+            }
 
             LoggerService().endTrace(traceId, { status: Status.Success });
           } catch (error) {

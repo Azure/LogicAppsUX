@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acknowledgeRunSelection, designerSlice, initializeDesigner, selectRun } from '../DesignerSlice';
+import { acknowledgeRunSelection, designerSlice, initializeDesigner, selectRenderedWorkflow, selectRun } from '../DesignerSlice';
 
 const reducer = designerSlice.reducer;
 
@@ -62,6 +62,42 @@ describe('DesignerSlice', () => {
       expect(nextState.baseUrl).toBe('http://localhost:7071');
       expect(nextState.isLocal).toBe(true);
       expect(nextState.panelMetaData?.workflowName).toBe('myWorkflow');
+    });
+
+    it('selects a rendered workflow and updates the active designer workflow', () => {
+      const initializedState = reducer(
+        undefined,
+        initializeDesigner({
+          panelMetadata: {
+            workflowName: 'first',
+            standardApp: { name: 'first', kind: 'Stateful', definition: { triggers: {}, actions: {} } },
+            renderedWorkflows: [
+              { name: 'first', kind: 'Stateful', definition: { triggers: {}, actions: {} } },
+              { name: 'second', kind: 'Stateless', definition: { triggers: { manual: {} }, actions: {} } },
+            ],
+          },
+          connectionData: {},
+          baseUrl: 'http://localhost:8000',
+          workflowRuntimeBaseUrl: '',
+          apiVersion: '2019-10-01',
+          apiHubServiceDetails: {},
+          readOnly: true,
+          isLocal: true,
+          isMonitoringView: false,
+          runId: '',
+          oauthRedirectUrl: '',
+          hostVersion: '1.0.0',
+        })
+      );
+
+      const nextState = reducer(initializedState, selectRenderedWorkflow('second'));
+
+      expect(nextState.panelMetaData?.workflowName).toBe('second');
+      expect(nextState.panelMetaData?.standardApp).toMatchObject({
+        name: 'second',
+        kind: 'Stateless',
+        stateful: false,
+      });
     });
   });
 });

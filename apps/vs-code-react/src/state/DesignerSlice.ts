@@ -129,6 +129,23 @@ export const designerSlice: Slice<DesignerState> = createSlice({
     acknowledgeRunSelection: (state) => {
       state.runId = '';
     },
+    selectRenderedWorkflow: (state, action: PayloadAction<string>) => {
+      const selectedWorkflow = state.panelMetaData?.renderedWorkflows?.find((workflow) => workflow.name === action.payload);
+      if (!state.panelMetaData || !selectedWorkflow) {
+        return;
+      }
+
+      state.panelMetaData = {
+        ...state.panelMetaData,
+        workflowName: selectedWorkflow.name,
+        standardApp: {
+          name: selectedWorkflow.name,
+          definition: selectedWorkflow.definition,
+          kind: selectedWorkflow.kind,
+          stateful: selectedWorkflow.kind.toLowerCase() === 'stateful',
+        },
+      };
+    },
   },
 });
 
@@ -142,4 +159,5 @@ export const {
   updateDesignerAccessToken,
   selectRun,
   acknowledgeRunSelection,
+  selectRenderedWorkflow,
 } = designerSlice.actions;
