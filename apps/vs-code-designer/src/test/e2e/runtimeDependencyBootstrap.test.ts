@@ -15,8 +15,9 @@ const stagedDotnet = require('../../../scripts/vscode-staged-dotnet') as {
   ): {
     binaryPath: string;
     stagedRoot: string;
-    version: string;
-    inventory: Array<{ relativePath: string; size: number; sha256: string }>;
+    defaultVersion: string;
+    requiredSdkVersions: string[];
+    inventory: Record<string, unknown>[];
   };
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
 };
@@ -39,6 +40,9 @@ suite('Runtime Dependency Bootstrap', function () {
     assert.ok(runtimeDependenciesRoot, 'LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT must be set for dependency bootstrap');
 
     const resolvedRoot = path.resolve(runtimeDependenciesRoot);
+    const dotnetStageRoot = path.resolve(
+      process.env.LA_E2E_DOTNET_STAGE_ROOT || assert.fail('LA_E2E_DOTNET_STAGE_ROOT must identify the isolated admitted SDK root')
+    );
     const familyBootstrap = bootstrapRequest(process.env);
     if (familyBootstrap) {
       assert.strictEqual(
@@ -59,14 +63,10 @@ suite('Runtime Dependency Bootstrap', function () {
         '1',
         'The wrapper must confirm the isolated dependency root was empty before VS Code launched'
       );
-      log('Wrapper confirmed dependency root started empty before the owned .NET SDK was staged');
+      log('Wrapper confirmed dependency root started empty before product dependency bootstrap');
     }
-    const dotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(resolvedRoot, process.env);
-    assert.deepStrictEqual(
-      fs.readdirSync(resolvedRoot).sort(),
-      ['DotNetSDK', stagedDotnet.admissionFileName].sort(),
-      'Only the admitted staged .NET SDK may exist before dependency bootstrap starts'
-    );
+    const dotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(dotnetStageRoot, process.env);
+    assert.deepStrictEqual(fs.readdirSync(resolvedRoot), [], 'Product dependency root must start empty');
     const expectedDotnetSettings = stagedDotnet.stagedDotnetSettings(dotnetAdmission);
     const acquisitionConfiguration = vscode.workspace.getConfiguration('dotnetAcquisitionExtension');
     assert.strictEqual(
@@ -81,7 +81,7 @@ suite('Runtime Dependency Bootstrap', function () {
     assert.strictEqual(process.env.DOTNET_ROOT, dotnetAdmission.stagedRoot);
     assert.strictEqual(process.env.LA_E2E_STAGED_DOTNET_BINARY, dotnetAdmission.binaryPath);
     log(
-      `Staged .NET SDK verified before product bootstrap: version=${dotnetAdmission.version} inventory=${dotnetAdmission.inventory.length}`
+      `Staged .NET SDK verified before product bootstrap: versions=${dotnetAdmission.requiredSdkVersions.join(',')} default=${dotnetAdmission.defaultVersion} inventory=${dotnetAdmission.inventory.length}`
     );
 
     const extension = vscode.extensions.getExtension(logicAppsExtensionId);
@@ -95,7 +95,11 @@ suite('Runtime Dependency Bootstrap', function () {
 
     log(`Executing ${validateDependenciesCommand}`);
     await vscode.commands.executeCommand(validateDependenciesCommand);
-    stagedDotnet.verifyStagedDotnetSdk(resolvedRoot, process.env);
+    stagedDotnet.verifyStagedDotnetSdk(dotnetStageRoot, process.env);
+    assert.ok(
+      !fs.existsSync(path.join(resolvedRoot, 'DotNetSDK')),
+      'Dependency bootstrap attempted product-owned .NET acquisition despite the admitted staged SDK'
+    );
 
     const config = vscode.workspace.getConfiguration('azureLogicAppsStandard');
     const configuredFuncPath = config.get<string>('funcCoreToolsBinaryPath');

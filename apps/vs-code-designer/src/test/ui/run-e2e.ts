@@ -49,7 +49,7 @@ type RuntimeDependencyPaths = {
   dotnetBinary: string;
   nodeBinary: string;
   dotnetSettings: Record<string, unknown>;
-  dotnetAdmission: { version: string; inventory: Array<{ relativePath: string; size: number; sha256: string }> };
+  dotnetAdmission: { defaultVersion: string; requiredSdkVersions: string[]; inventory: Record<string, unknown>[] };
 };
 type TestSettingsOptions = {
   validateDependencies?: boolean;
@@ -173,16 +173,16 @@ const projectDir = fs.existsSync(path.join(__dirname, '..', '..', 'package.json'
 const { stageLifecycleObserverFiles }: { stageLifecycleObserverFiles(options: { sourceRoot: string; targetRoot: string }): string[] } =
   require(path.join(projectDir, 'scripts', 'vscode-lifecycle-fixture-files.js'));
 const stagedDotnet: {
-  stageDotnetSdk(
+  ensureStagedDotnetSdk(
     root: string,
     env?: NodeJS.ProcessEnv
   ): {
     stagedRoot: string;
     binaryPath: string;
-    version: string;
-    inventory: Array<{ relativePath: string; size: number; sha256: string }>;
+    defaultVersion: string;
+    requiredSdkVersions: string[];
+    inventory: Record<string, unknown>[];
   };
-  inspectDotnetRoot(root: string): { version: string; inventory: Array<{ relativePath: string; size: number; sha256: string }> };
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
   stagedDotnetEnvironment(admission: unknown, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 } = require(path.join(projectDir, 'scripts', 'vscode-staged-dotnet.js'));
@@ -1539,8 +1539,14 @@ async function main(): Promise<void> {
           LA_E2E_DOTNET_SOURCE_ROOT: path.dirname(canonicalizeDotNetBinary(configuredDotnet, 'CUSTOMCODE_DOTNET_BINARY_PATH')),
         }
       : process.env;
-    const dotnetAdmission = stagedDotnet.stageDotnetSdk(depsRoot, stageEnvironment);
+    const explicitDotnetStageRoot = process.env.LA_E2E_DOTNET_STAGE_ROOT;
+    const dotnetStageRoot = explicitDotnetStageRoot || path.join(os.tmpdir(), `logicapps-e2e-dotnet-${process.pid}-${mode}`);
+    const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(dotnetStageRoot, stageEnvironment);
     Object.assign(process.env, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env));
+    process.env.LA_E2E_DOTNET_STAGE_ROOT = dotnetStageRoot;
+    if (!explicitDotnetStageRoot) {
+      process.once('exit', () => fs.rmSync(dotnetStageRoot, { recursive: true, force: true }));
+    }
     const nodeJsDir = resolveNodeBinDir(depsRoot);
     const funcToolsDir = path.join(depsRoot, 'FuncCoreTools');
     const funcExecutable = process.platform === 'win32' ? 'func.exe' : 'func';
@@ -1747,14 +1753,7 @@ async function main(): Promise<void> {
         ...dotnetSettings,
         'azureLogicAppsStandard.nodeJsBinaryPath': nodeBinary,
       });
-      if (resolvedDotnetBinaryPathOverride) {
-        const overrideProof = stagedDotnet.inspectDotnetRoot(path.dirname(fs.realpathSync(resolvedDotnetBinaryPathOverride)));
-        assert.deepStrictEqual(
-          { version: overrideProof.version, inventory: overrideProof.inventory },
-          { version: dotnetAdmission.version, inventory: dotnetAdmission.inventory },
-          'Custom-code .NET override inventory must match the exact staged SDK'
-        );
-      }
+      assert.deepStrictEqual(dotnetAdmission.requiredSdkVersions, ['6.0.428', '8.0.428', '10.0.405']);
     }
     fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2));
     console.log(

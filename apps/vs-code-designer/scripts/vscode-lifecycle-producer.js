@@ -525,7 +525,8 @@ function produceLifecycleEvidence(closure, launch) {
           assert.equal(record.resources.stagedDotnet.stagedRoot, launch.env.LA_E2E_STAGED_DOTNET_ROOT);
           assert.equal(record.resources.stagedDotnet.binaryPath, launch.env.LA_E2E_STAGED_DOTNET_BINARY);
           assert.equal(record.resources.stagedDotnet.version, launch.env.LA_E2E_STAGED_DOTNET_VERSION);
-          assert.ok(record.resources.stagedDotnet.inventory.length >= 4, 'Staged .NET SDK inventory proof is incomplete');
+          assert.deepEqual(record.resources.stagedDotnet.requiredSdkVersions, launch.env.LA_E2E_STAGED_DOTNET_VERSIONS.split(','));
+          assert.ok(record.resources.stagedDotnet.inventory.length > 100, 'Staged .NET SDK full-tree inventory proof is incomplete');
         }
         for (const wrapper of wrappers) {
           assert.ok(

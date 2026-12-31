@@ -662,6 +662,7 @@ test('actual CLI config import exposes private labels only for explicit process 
             LA_E2E_CLI_BATCH_MODE: '0',
             LA_E2E_LIFECYCLE_DIR: '',
             LA_E2E_LIFECYCLE_INVOCATION: '',
+            LA_E2E_CONFIG_INSPECTION_ONLY: '1',
           },
           encoding: 'utf8',
           timeout: 30000,

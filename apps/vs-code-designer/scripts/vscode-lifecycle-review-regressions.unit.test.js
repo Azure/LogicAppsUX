@@ -1840,6 +1840,62 @@ test('installer candidate is an explicit bootstrap failure and never a releasabl
   );
 });
 
+test('cross-platform shell installer candidates fail classification without retaining command text', () => {
+  for (const installerScript of ['logicapps-dotnet-sdk', 'dotnet-install', 'ambiguous']) {
+    const record = {
+      ...nativeRecord(950, '950'),
+      executablePath: path.resolve(process.platform === 'win32' ? 'C:\\Windows\\System32\\wsl.exe' : '/bin/sh'),
+      commandSummary: {
+        sha256: 'c'.repeat(64),
+        argumentCount: 3,
+        safeMarkers: [],
+        scriptOrModuleBasenames: [],
+        payloadPaths: [],
+        argv0Path: '',
+        installerScript,
+      },
+    };
+    assert.equal(classifyWrapperRecords([record], {}).at(0)?.role, 'dependency-bootstrap-installer');
+    assert.ok(!JSON.stringify(record.commandSummary).includes('TOP-SECRET-CREDENTIAL'));
+  }
+  const linuxHostSource = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  assert.match(linuxHostSource, /DotNetSDK\.sh/);
+  assert.match(linuxHostSource, /dotnet-install\.sh/);
+  assert.match(linuxHostSource, /\\"installerScript\\"/);
+  const sanitized = sanitizeContainedProcessDiagnostics(
+    [
+      {
+        pid: 951,
+        parentPid: 1,
+        startTimeTicks: '951',
+        identity: {
+          platform: 'linux',
+          kind: 'linux-proc-start',
+          startTimeTicks: '951',
+          bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+          clockTicksPerSecond: 100,
+        },
+        metadataStatus: 'captured',
+        executablePath: '/owned/bin/sh',
+        commandSummary: {
+          sha256: 'd'.repeat(64),
+          hashEncoding: 'linux-proc-cmdline-nul-bytes',
+          argumentCount: 3,
+          safeMarkers: [],
+          scriptOrModuleBasenames: [],
+          installerScript: 'dotnet-install',
+          argv0Path: '/owned/bin/sh',
+          payloadPaths: ['/owned/bin/sh'],
+        },
+      },
+    ],
+    { LA_E2E_RUNTIME_DEPS_ROOT: '/owned' },
+    'linux'
+  );
+  assert.equal(sanitized.valid, true);
+  assert.equal(sanitized.processes[0].commandSummary.installerScript, 'dotnet-install');
+});
+
 test(
   'wrapper release polls live identity to exit and fails closed when the same protected identity never exits',
   { skip: process.platform !== 'win32' },

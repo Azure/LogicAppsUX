@@ -92,6 +92,8 @@ describe('validateAndInstallBinaries', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    delete process.env.LA_E2E_RUNTIME_DEPENDENCY_VERSIONS;
+    process.env.VSCODE_RUNNING_TESTS = '1';
     context = {
       telemetry: { properties: {}, measurements: {}, suppressIfSuccessful: false, suppressAll: false },
       errorHandling: { suppressDisplay: false, rethrow: false, issueProperties: {} },
@@ -111,6 +113,7 @@ describe('validateAndInstallBinaries', () => {
       funcCoreTools: '4.0.0',
       dotnetVersions: '8.0.100',
     });
+
     (runWithTimeout as Mock).mockImplementation(async (validator: () => Promise<void>) => {
       await validator();
     });
@@ -122,6 +125,34 @@ describe('validateAndInstallBinaries', () => {
     (setFunctionsCommand as Mock).mockResolvedValue(undefined);
     (setDotNetCommand as Mock).mockResolvedValue(undefined);
     (ensureExtensionBundleHealthy as Mock).mockResolvedValue(undefined);
+  });
+
+  it('uses the deterministic E2E dependency contract without reading the network feed', async () => {
+    process.env.LA_E2E_RUNTIME_DEPENDENCY_VERSIONS = JSON.stringify({
+      dotnet: '6,8,10',
+      dotnetVersions: '6,8,10',
+      funcCoreTools: '4',
+      nodejs: '24',
+    });
+
+    await validateAndInstallBinaries(context);
+
+    expect(getBundleDependencyFeed).not.toHaveBeenCalled();
+    expect(validateDotNetIsLatest).toHaveBeenCalledWith(expect.anything(), '6,8,10');
+    expect(validateFuncCoreToolsIsLatest).toHaveBeenCalledWith(expect.anything(), '4');
+    expect(validateNodeJsIsLatest).toHaveBeenCalledWith(expect.anything(), '24');
+  });
+
+  it('fails before validation when the E2E dependency contract drifts', async () => {
+    process.env.LA_E2E_RUNTIME_DEPENDENCY_VERSIONS = JSON.stringify({
+      dotnetVersions: '8,10',
+      funcCoreTools: '4',
+      nodejs: '24',
+    });
+
+    await expect(validateAndInstallBinaries(context)).rejects.toThrow('Invalid E2E runtime dependency version contract');
+    expect(getBundleDependencyFeed).not.toHaveBeenCalled();
+    expect(validateDotNetIsLatest).not.toHaveBeenCalled();
   });
 
   it('orchestrates dependency validation, command setup, and success logging', async () => {

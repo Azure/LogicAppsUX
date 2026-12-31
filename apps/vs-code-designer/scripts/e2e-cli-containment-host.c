@@ -188,6 +188,7 @@ typedef struct {
   char command_hash[65];
   char payload[4096];
   int argument_count;
+  char installer_script[32];
 } process_diagnostic;
 
 // Never enumerate /proc. Traverse only children of this retained native owner,
@@ -299,6 +300,7 @@ static void capture_process(process_diagnostic *record) {
   record->captured = 0;
   record->payload[0] = '\0';
   record->argument_count = 0;
+  strcpy(record->installer_script, "none");
   // Revalidate pinned native ancestry before inspecting a command. A child-link
   // race must not admit an unrelated process that reused the numeric PID.
   if (exited(record) || !admitted_ancestry(record->pid)) return;
@@ -325,6 +327,18 @@ static void capture_process(process_diagnostic *record) {
   close(descriptor);
   if (length == 0 || length >= capacity || command[length - 1] != '\0' || count < 0) goto finish;
   for (size_t i = 0; i < length; i++) if (!command[i]) record->argument_count++;
+  int logicapps_installer_count = 0;
+  int dotnet_installer_count = 0;
+  for (size_t offset = 0; offset < length;) {
+    const char *argument = (const char *)&command[offset];
+    if (strcasestr(argument, "DotNetSDK.ps1") || strcasestr(argument, "DotNetSDK.sh")) logicapps_installer_count++;
+    if (strcasestr(argument, "dotnet-install.ps1") || strcasestr(argument, "dotnet-install.sh")) dotnet_installer_count++;
+    offset += strlen(argument) + 1;
+  }
+  strcpy(record->installer_script,
+         logicapps_installer_count > 0 && dotnet_installer_count == 0 ? "logicapps-dotnet-sdk" :
+         dotnet_installer_count > 0 && logicapps_installer_count == 0 ? "dotnet-install" :
+         logicapps_installer_count == 0 && dotnet_installer_count == 0 ? "none" : "ambiguous");
   // Retain argv[0] only; arbitrary secret-bearing arguments are hashed, not emitted.
   if (command[0] == '/' && strlen((char *)command) < sizeof(record->payload) && approved_command_path((char *)command))
     strcpy(record->payload, (char *)command);
@@ -473,8 +487,10 @@ static void write_process_diagnostic(FILE *stream, process_diagnostic record, in
   json_string(stream, boot_id);
   fprintf(stream, ",\"clockTicksPerSecond\":%ld},\"executablePath\":", sysconf(_SC_CLK_TCK));
   json_string(stream, record.executable);
-  fprintf(stream, ",\"commandSummary\":{\"argumentCount\":%d,\"safeMarkers\":[],\"scriptOrModuleBasenames\":[],"
-          "\"sha256\":", record.argument_count);
+  fprintf(stream, ",\"commandSummary\":{\"argumentCount\":%d,\"safeMarkers\":[],\"scriptOrModuleBasenames\":[],\"installerScript\":",
+          record.argument_count);
+  json_string(stream, record.installer_script);
+  fprintf(stream, ",\"sha256\":");
   json_string(stream, record.command_hash);
   fprintf(stream, ",\"hashEncoding\":\"linux-proc-cmdline-nul-bytes\",\"argv0Path\":");
   json_string(stream, record.payload);

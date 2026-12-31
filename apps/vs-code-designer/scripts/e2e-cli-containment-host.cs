@@ -615,9 +615,10 @@ public static class E2eCliContainmentHost
         var dotnetInstallerCount = 0;
         foreach (var argument in arguments)
         {
-            logicAppsInstallerCount += CountIgnoreCase(argument, "DotNetSDK.ps1");
-            dotnetInstallerCount += CountIgnoreCase(argument, "dotnet-install.ps1");
+            logicAppsInstallerCount += CountIgnoreCase(argument, "DotNetSDK.ps1") + CountIgnoreCase(argument, "DotNetSDK.sh");
+            dotnetInstallerCount += CountIgnoreCase(argument, "dotnet-install.ps1") + CountIgnoreCase(argument, "dotnet-install.sh");
         }
+
         var installerScript = logicAppsInstallerCount == 1 && dotnetInstallerCount == 0
             ? "logicapps-dotnet-sdk"
             : dotnetInstallerCount == 1 && logicAppsInstallerCount == 0
@@ -632,6 +633,24 @@ public static class E2eCliContainmentHost
             ",\"executionPolicyState\":" + JsonString(executionPolicyState) +
             ",\"forbiddenMode\":" + (forbidden ? "true" : "false") +
             ",\"installerScript\":" + JsonString(installerScript) + "}";
+    }
+
+    private static string SafeInstallerScript(List<string> arguments)
+    {
+        var logicAppsInstallerCount = 0;
+        var dotnetInstallerCount = 0;
+        foreach (var argument in arguments)
+        {
+            logicAppsInstallerCount += CountIgnoreCase(argument, "DotNetSDK.ps1") + CountIgnoreCase(argument, "DotNetSDK.sh");
+            dotnetInstallerCount += CountIgnoreCase(argument, "dotnet-install.ps1") + CountIgnoreCase(argument, "dotnet-install.sh");
+        }
+        return logicAppsInstallerCount > 0 && dotnetInstallerCount == 0
+            ? "logicapps-dotnet-sdk"
+            : dotnetInstallerCount > 0 && logicAppsInstallerCount == 0
+            ? "dotnet-install"
+            : logicAppsInstallerCount == 0 && dotnetInstallerCount == 0
+            ? "none"
+            : "ambiguous";
     }
 
     private static string SafeCommandSummary(string commandLine, string currentDirectory)
@@ -693,6 +712,7 @@ public static class E2eCliContainmentHost
             ",\"scriptOrModuleBasenames\":" + JsonStringArray(moduleBasenames) +
             ",\"scriptPaths\":" + JsonStringArray(scriptPaths) +
             ",\"payloadPaths\":" + JsonStringArray(payloadPaths) +
+            ",\"installerScript\":" + JsonString(SafeInstallerScript(arguments)) +
             ",\"powerShellShape\":" + SafePowerShellShape(arguments) +
             ",\"argv0Path\":" + JsonString(arguments.Count > 0 && SafeOwnedPath(arguments[0]) ? arguments[0] : "") +
             ",\"sha256\":" + JsonString(Sha256(commandLine)) + "}";

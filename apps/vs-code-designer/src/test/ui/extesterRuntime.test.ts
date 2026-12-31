@@ -116,7 +116,9 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
   it('stages and proves the owned SDK before every ExTester phase instead of accepting installer wrappers', () => {
     const source = fs.readFileSync(path.resolve(__dirname, '../../src/test/ui/run-e2e.ts'), 'utf8');
     assert.ok(source.includes("require(path.join(projectDir, 'scripts', 'vscode-staged-dotnet.js'))"));
-    assert.ok(source.includes('stagedDotnet.stageDotnetSdk(depsRoot'));
+    assert.ok(source.includes('stagedDotnet.ensureStagedDotnetSdk(dotnetStageRoot'));
+    assert.ok(source.includes('LA_E2E_DOTNET_STAGE_ROOT'));
+    assert.ok(source.includes("process.once('exit'"));
     assert.ok(source.includes('stagedDotnet.stagedDotnetSettings(dotnetAdmission)'));
     assert.ok(source.includes('stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env)'));
     assert.ok(!source.includes('DOTNET_RUNTIME_EXTENSION_VERSION'));

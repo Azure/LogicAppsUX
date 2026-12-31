@@ -11,10 +11,16 @@ describe('dependencies', () => {
   let globalStateGet: Mock;
   let globalStateUpdate: Mock;
   let originalStrictValidation: string | undefined;
+  let originalDisableUpdateCheck: string | undefined;
+  let originalVscodeRunningTests: string | undefined;
 
   beforeEach(() => {
     originalStrictValidation = process.env.LA_E2E_STRICT_DEPENDENCY_VALIDATION;
+    originalDisableUpdateCheck = process.env.LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK;
+    originalVscodeRunningTests = process.env.VSCODE_RUNNING_TESTS;
     delete process.env.LA_E2E_STRICT_DEPENDENCY_VALIDATION;
+    delete process.env.LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK;
+    process.env.VSCODE_RUNNING_TESTS = '1';
     globalStateGet = vi.fn();
     globalStateUpdate = vi.fn().mockResolvedValue(undefined);
     (ext as any).context = {
@@ -31,6 +37,23 @@ describe('dependencies', () => {
     } else {
       process.env.LA_E2E_STRICT_DEPENDENCY_VALIDATION = originalStrictValidation;
     }
+    if (originalDisableUpdateCheck === undefined) {
+      delete process.env.LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK;
+    } else {
+      process.env.LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK = originalDisableUpdateCheck;
+    }
+    if (originalVscodeRunningTests === undefined) {
+      delete process.env.VSCODE_RUNNING_TESTS;
+    } else {
+      process.env.VSCODE_RUNNING_TESTS = originalVscodeRunningTests;
+    }
+  });
+
+  it('deterministically disables network update checks for admitted E2E runtimes', () => {
+    process.env.LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK = '1';
+    globalStateGet.mockReturnValue(undefined);
+    expect(shouldCheckForDependencyUpdates()).toBe(false);
+    expect(globalStateGet).not.toHaveBeenCalled();
   });
 
   describe.each([undefined, '0', '1'])('shouldCheckForDependencyUpdates with strict validation %s', (strictValidation) => {

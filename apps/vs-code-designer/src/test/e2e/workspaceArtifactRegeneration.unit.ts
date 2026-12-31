@@ -4,7 +4,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 const stagedDotnet = require('../../../scripts/vscode-staged-dotnet') as {
-  stageDotnetSdk(root: string, env?: NodeJS.ProcessEnv): { binaryPath: string };
+  stageDotnetSdk(
+    root: string,
+    env?: NodeJS.ProcessEnv,
+    dependencies?: { execFileSync?: () => string }
+  ): { binaryPath: string; ownerToken: string };
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
 };
 import {
@@ -632,7 +636,22 @@ async function main(): Promise<void> {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `unit-only-${path.basename(path.dirname(file))}`);
     }
-    const dotnetAdmission = stagedDotnet.stageDotnetSdk(dependencyRoot, process.env);
+    const dotnetSource = path.join(root, 'dotnet-source');
+    fs.mkdirSync(dotnetSource);
+    fs.writeFileSync(path.join(dotnetSource, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'), 'unit-dotnet-host');
+    for (const version of ['6.0.428', '8.0.428', '10.0.405']) {
+      const sdk = path.join(dotnetSource, 'sdk', version);
+      fs.mkdirSync(sdk, { recursive: true });
+      fs.writeFileSync(path.join(sdk, 'dotnet.dll'), `unit-${version}`);
+    }
+    const dotnetStageRoot = path.join(root, 'admitted-dotnet');
+    const dotnetAdmission = stagedDotnet.stageDotnetSdk(
+      dotnetStageRoot,
+      { ...process.env, LA_E2E_DOTNET_SOURCE_ROOT: dotnetSource, LA_E2E_DOTNET_STAGE_OWNER: 'regeneration-unit' },
+      { execFileSync: () => '10.0.405\n' }
+    );
+    process.env.LA_E2E_DOTNET_STAGE_ROOT = dotnetStageRoot;
+    process.env.LA_E2E_DOTNET_STAGE_OWNER = dotnetAdmission.ownerToken;
     const sourceSettingsPath = path.join(root, 'creating-profile', 'User', 'settings.json');
     fs.mkdirSync(path.dirname(sourceSettingsPath), { recursive: true });
     const runtimeSettings: Record<string, unknown> = {

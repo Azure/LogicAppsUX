@@ -45,8 +45,25 @@ const dependencyRoot =
   (process.env.LA_E2E_CLI_BATCH_MODE === '1'
     ? failBatchRuntimeDependencyRoot()
     : path.join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.azurelogicapps', 'dependencies'));
-const stagedDotnetAdmission = stagedDotnet.stageDotnetSdk(dependencyRoot, process.env);
+const explicitDotnetStageRoot = process.env.LA_E2E_DOTNET_STAGE_ROOT;
+const dotnetStageRoot = explicitDotnetStageRoot ?? path.join(tmpdir(), `logicapps-e2e-dotnet-${process.pid}-${checkoutHash}`);
+const stagedDotnetAdmission =
+  process.env.LA_E2E_CONFIG_INSPECTION_ONLY === '1'
+    ? {
+        admissionPath: path.join(dotnetStageRoot, '.e2e-staged-dotnet.json'),
+        stagedRoot: path.join(dotnetStageRoot, 'DotNetSDK'),
+        binaryPath: path.join(dotnetStageRoot, 'DotNetSDK', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'),
+        defaultVersion: '10.0.405',
+        requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'],
+        sourceRoot: path.join(dotnetStageRoot, 'inspection-source'),
+        ownerToken: 'config-inspection',
+      }
+    : stagedDotnet.ensureStagedDotnetSdk(dotnetStageRoot, process.env);
 const dotnetEnvironment = stagedDotnet.stagedDotnetEnvironment(stagedDotnetAdmission, process.env);
+dotnetEnvironment.LA_E2E_DOTNET_STAGE_ROOT = dotnetStageRoot;
+if (!explicitDotnetStageRoot && process.env.LA_E2E_CONFIG_INSPECTION_ONLY !== '1') {
+  process.once('exit', () => fs.rmSync(dotnetStageRoot, { recursive: true, force: true }));
+}
 
 prepareUserSettings(userDataDir);
 

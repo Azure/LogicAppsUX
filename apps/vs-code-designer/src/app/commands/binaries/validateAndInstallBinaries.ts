@@ -54,12 +54,25 @@ export async function validateAndInstallBinaries(context: IActionContext) {
       context.telemetry.properties.lastStep = 'getBundleDependencyFeed';
       progress.report({ increment: 10, message: 'Get dependency version from CDN' });
       let dependenciesVersions: IRuntimeDependencyVersions;
-      try {
-        dependenciesVersions = await getBundleDependencyFeed(context);
-        context.telemetry.properties.dependenciesVersions = JSON.stringify(dependenciesVersions);
-      } catch (error) {
-        // Unable to get dependency.json, will default to fallback versions
-        console.log(error);
+      const e2eDependencyVersions = process.env.VSCODE_RUNNING_TESTS === '1' ? process.env.LA_E2E_RUNTIME_DEPENDENCY_VERSIONS : undefined;
+      if (e2eDependencyVersions) {
+        dependenciesVersions = JSON.parse(e2eDependencyVersions) as IRuntimeDependencyVersions;
+        if (
+          dependenciesVersions.dotnetVersions !== '6,8,10' ||
+          dependenciesVersions.funcCoreTools !== '4' ||
+          dependenciesVersions.nodejs !== '24'
+        ) {
+          throw new Error('Invalid E2E runtime dependency version contract');
+        }
+        context.telemetry.properties.dependenciesVersionsSource = 'e2e-owned';
+      } else {
+        try {
+          dependenciesVersions = await getBundleDependencyFeed(context);
+          context.telemetry.properties.dependenciesVersions = JSON.stringify(dependenciesVersions);
+        } catch (error) {
+          // Unable to get dependency.json, will default to fallback versions
+          console.log(error);
+        }
       }
 
       context.telemetry.properties.lastStep = 'validateDependencies';

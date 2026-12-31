@@ -58,9 +58,6 @@ parameters:
   - name: nodeVersion
     type: string
     default: '22.x'
-  - name: dotnetVersion
-    type: string
-    default: '8.0.x'
   - name: timeoutInMinutes
     type: number
     default: 90
@@ -236,7 +233,6 @@ jobs:
         parameters:
           feedBaseUrl: ${{ parameters.feedBaseUrl }}
           nodeVersion: ${{ parameters.nodeVersion }}
-          dotnetVersion: ${{ parameters.dotnetVersion }}
           includeDotNet: true
           includeLinuxDisplayDependencies: ${{ eq(parameters.platform, 'linux') }}
 

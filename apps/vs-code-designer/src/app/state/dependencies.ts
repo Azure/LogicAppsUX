@@ -15,6 +15,9 @@ import { dependencyUpdateCheckIntervalMs, lastDependencyUpdateCheckKey } from '.
  * @returns {boolean} True if the network update checks should run.
  */
 export function shouldCheckForDependencyUpdates(now: number = Date.now()): boolean {
+  if (process.env.VSCODE_RUNNING_TESTS === '1' && process.env.LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK === '1') {
+    return false;
+  }
   const lastCheck = ext.context?.globalState.get<number>(lastDependencyUpdateCheckKey);
   if (typeof lastCheck !== 'number' || Number.isNaN(lastCheck)) {
     return true;

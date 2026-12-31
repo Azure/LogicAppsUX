@@ -34,6 +34,7 @@ export interface NativeObservation {
       argumentCount: number;
       safeMarkers: string[];
       scriptOrModuleBasenames: string[];
+      installerScript?: 'logicapps-dotnet-sdk' | 'dotnet-install' | 'none' | 'ambiguous';
       scriptPaths?: string[];
       powerShellShape?: {
         mode: 'file' | 'command' | 'encoded-command' | 'encoded-arguments' | 'conflicting' | 'none';

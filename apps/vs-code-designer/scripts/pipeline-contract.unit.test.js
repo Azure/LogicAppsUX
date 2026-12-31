@@ -1496,13 +1496,22 @@ function testStagedDotnetLaunchParityContract() {
   const extester = fs.readFileSync(path.join(repoRoot, 'apps', 'vs-code-designer', 'src', 'test', 'ui', 'run-e2e.ts'), 'utf8');
   const ado = fs.readFileSync(path.join(repoRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8');
   const github = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'vscode-e2e.yml'), 'utf8');
-  assert.match(config, /stageDotnetSdk\(dependencyRoot/);
-  assert.match(cli, /stageDotnetSdk\(path\.resolve\(runtimeDependenciesRoot\)/);
-  assert.match(extester, /stagedDotnet\.stageDotnetSdk\(depsRoot/);
+  const adoSetup = fs.readFileSync(path.join(repoRoot, '.azure-pipelines', 'templates', 'vscode-e2e-cli-setup.yml'), 'utf8');
+  assert.match(config, /ensureStagedDotnetSdk\(dotnetStageRoot/);
+  assert.match(cli, /ensureStagedDotnetSdk\(path\.resolve\(dotnetStageRoot\)/);
+  assert.match(extester, /stagedDotnet\.ensureStagedDotnetSdk\(dotnetStageRoot/);
   assert.match(ado, /LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT:/);
   assert.match(ado, /run-e2e-cli\.js/);
   assert.match(github, /src\/test\/ui\/run-e2e\.js|out\/test\/run-e2e\.js/);
   assert.match(github, /scripts\/run-e2e-cli\.js/);
+  for (const version of ['6.0.428', '8.0.428', '10.0.405']) {
+    assert.ok(adoSetup.includes(version) && github.includes(version), `CI SDK provisioning is missing ${version}`);
+  }
+  assert.equal(
+    github.match(/dotnet-version:\s*\|\r?\n\s+6\.0\.428\r?\n\s+8\.0\.428\r?\n\s+10\.0\.405/g)?.length || 0,
+    github.match(/uses: actions\/setup-dotnet@/g)?.length || 0,
+    'Every GitHub setup-dotnet invocation must provision the exact admitted SDK set'
+  );
   assert.doesNotMatch(`${config}\n${cli}\n${extester}`, /TF_BUILD.*STAGED_DOTNET|STAGED_DOTNET.*TF_BUILD/);
 }
 

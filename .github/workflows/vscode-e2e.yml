@@ -117,7 +117,10 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: |
+            6.0.428
+            8.0.428
+            10.0.405
 
       # Cache the pnpm content-addressed store so matrix shards can rehydrate
       # node_modules faster on warm runs. The setup-extension-build job warms
@@ -214,8 +217,9 @@ jobs:
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
-            8.0.x
-            10.0.x
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Use system .NET SDK for custom-code workspaces
         run: echo "CUSTOMCODE_DOTNET_BINARY_PATH=$(command -v dotnet)" >> "$GITHUB_ENV"
@@ -252,10 +256,12 @@ jobs:
       - name: Cache Logic Apps runtime dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Run fixtures scenario (p41a-fixtures)
         run: |
@@ -464,8 +470,9 @@ jobs:
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
-            8.0.x
-            10.0.x
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Use system .NET SDK for custom-code workspaces
         if: matrix.shard == 'workspace-creation'
@@ -537,10 +544,12 @@ jobs:
       - name: Cache Logic Apps runtime dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Run scenario group (${{ matrix.shard }})
         # Each shard runs one or more scenarios (comma-separated in
@@ -677,10 +686,12 @@ jobs:
         with:
           # %USERPROFILE%\.azurelogicapps on Windows; ~ resolves correctly under
           # the job's bash shell.
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Run scenario (${{ matrix.shard }})
         run: |
@@ -1023,7 +1034,10 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: |
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Setup pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
@@ -1050,10 +1064,12 @@ jobs:
         id: la-deps-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Report runtime dependency cache state
         run: |
@@ -1089,7 +1105,7 @@ jobs:
         run: |
           DEPS_DIR="${HOME}/.azurelogicapps/dependencies"
           ok=true
-          for d in FuncCoreTools DotNetSDK NodeJs; do
+          for d in FuncCoreTools NodeJs; do
             if [ -d "$DEPS_DIR/$d" ]; then
               echo "present: $d"
             else
@@ -1110,8 +1126,10 @@ jobs:
         if: always() && steps.la-deps-cache.outputs.cache-hit != 'true' && steps.deps-check.outputs.ok == 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
 
       - name: Upload test screenshots (always)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -1145,7 +1163,7 @@ jobs:
   #
   # Restore-only cache: the Linux entry is kept warm by setup-fixtures and the
   # vscode-e2e scenario matrix, so this job never needs to save. That also avoids
-  # adding another writer to `la-runtime-deps-Linux-v1`.
+  # adding another writer to `la-runtime-deps-Linux-v2`.
   vscode-e2e-azurite:
     name: vscode-e2e-azurite (ubuntu-latest, ${{ matrix.kind }})
     needs: setup-extension-build
@@ -1195,7 +1213,10 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: |
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Setup pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
@@ -1236,10 +1257,12 @@ jobs:
         id: la-deps-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Report runtime dependency cache state
         run: |
@@ -1315,10 +1338,13 @@ jobs:
 
       # The net10 leg creates a custom-code project. The net8 leg only verifies
       # that the option is hidden from the real wizard.
-      - name: Setup .NET SDK 10
+      - name: Setup admitted .NET SDK set
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Setup pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
@@ -1345,10 +1371,12 @@ jobs:
         id: la-deps-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Report runtime dependency cache state
         run: |
@@ -1400,7 +1428,7 @@ jobs:
   #      played by `setup-fixtures` (LA_E2E_STRICT_DEPENDENCY_VALIDATION=1 forces
   #      the full FuncCoreTools + DotNetSDK + NodeJs hydration) and by the
   #      `vscode-e2e` scenario matrix — both download the deps AND pass, so they
-  #      write `la-runtime-deps-Linux-v1` every run. Note that
+  #      write `la-runtime-deps-Linux-v2` every run. Note that
   #      `vscode-e2e-codeful-ubuntu` only needs `setup-extension-build` too: it is
   #      green purely because those OTHER ubuntu jobs keep the cache warm for it.
   #      `setup-extension-build` is a cross-platform JS build whose only caches are
@@ -1421,7 +1449,7 @@ jobs:
   # on `vscode-e2e-windows`, which IS gated.
   #
   # It stays advisory permanently, by design — this is a cache-SEEDING job. Once
-  # la-runtime-deps-Windows-v1 exists it is refreshed on every access, so a
+  # la-runtime-deps-Windows-v2 exists it is refreshed on every access, so a
   # transient failure here still leaves the (now blocking) codeful leg with a warm
   # restore. Just as important: continue-on-error keeps this job's result
   # "success" for `needs:` purposes, so vscode-e2e-codeful-windows always RUNS
@@ -1459,8 +1487,9 @@ jobs:
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
-            8.0.x
-            10.0.x
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Use system .NET SDK for custom-code workspaces
         shell: pwsh
@@ -1494,10 +1523,12 @@ jobs:
         id: la-deps-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Report runtime dependency cache state
         run: |
@@ -1537,7 +1568,7 @@ jobs:
         run: |
           DEPS_DIR="${HOME}/.azurelogicapps/dependencies"
           ok=true
-          for d in FuncCoreTools DotNetSDK NodeJs; do
+          for d in FuncCoreTools NodeJs; do
             if [ -d "$DEPS_DIR/$d" ]; then
               echo "present: $d"
             else
@@ -1563,8 +1594,10 @@ jobs:
         if: always() && steps.la-deps-cache.outputs.cache-hit != 'true' && steps.deps-check.outputs.ok == 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
 
       - name: Upload bootstrap screenshots on failure
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -1580,11 +1613,11 @@ jobs:
   vscode-e2e-codeful-windows:
     name: vscode-e2e-codeful (windows-latest)
     # Depends on the Windows runtime-dependency bootstrap so this job restores a
-    # WARM la-runtime-deps-Windows-v1 cache instead of hydrating from cold.
+    # WARM la-runtime-deps-Windows-v2 cache instead of hydrating from cold.
     #
     # This leg used to fail 100% of the time with buildStart:0 / waitForTaskChain
     # timeout, which we wrongly attributed to Windows func-host provisioning. The
-    # real cause was the cold cache: la-runtime-deps-Windows-v1 could never be
+    # real cause was the cold cache: la-runtime-deps-Windows-v2 could never be
     # saved (no bootstrap job + actions/cache being post-if: success()), so every
     # run hydrated dependencies underneath the already-running test. With a warm
     # restore the full chain completes — buildStart:1/buildExit:0, publish and func
@@ -1626,7 +1659,10 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: |
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Setup pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
@@ -1648,10 +1684,12 @@ jobs:
         id: la-deps-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Report runtime dependency cache state
         run: |
@@ -1695,7 +1733,7 @@ jobs:
         run: |
           DEPS_DIR="${HOME}/.azurelogicapps/dependencies"
           ok=true
-          for d in FuncCoreTools DotNetSDK NodeJs; do
+          for d in FuncCoreTools NodeJs; do
             if [ -d "$DEPS_DIR/$d" ]; then
               echo "present: $d"
             else
@@ -1716,8 +1754,10 @@ jobs:
         if: always() && steps.la-deps-cache.outputs.cache-hit != 'true' && steps.deps-check.outputs.ok == 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
 
       - name: Upload test screenshots (always)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -1789,7 +1829,10 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: |
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Setup pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
@@ -1827,10 +1870,12 @@ jobs:
         id: la-deps-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Report runtime dependency cache state
         run: |
@@ -1918,7 +1963,7 @@ jobs:
     # cold-cache-sensitive job in the workflow: p414-funcrepair is the only scenario
     # that downloads the Func Core Tools package TWICE (the initial managed install,
     # then the repair after it has been corrupted). vscode-e2e-codeful-windows used to
-    # fail 100% of the time purely because la-runtime-deps-Windows-v1 was cold and
+    # fail 100% of the time purely because la-runtime-deps-Windows-v2 was cold and
     # hydrated underneath the already-running test. Here a cold cache is worse than
     # merely slow: an activation-time install ends in startAllDesignTimeApis()
     # (binaries.ts:213 — which does NOT honour autoStartDesignTime), and the resulting
@@ -1975,8 +2020,9 @@ jobs:
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: |
-            8.0.x
-            10.0.x
+            6.0.428
+            8.0.428
+            10.0.405
 
       - name: Use system .NET SDK for custom-code workspaces
         shell: pwsh
@@ -2007,7 +2053,7 @@ jobs:
       # vscode-e2e-windows shard's. This job DELIBERATELY CORRUPTS the managed func
       # binaries; funcRepair.test.ts restores the pristine bytes in afterEach, but a
       # crashed session can leave a corrupted or partially-restored tree behind.
-      # Saving that onto la-runtime-deps-Windows-v1 would be unrecoverable: every
+      # Saving that onto la-runtime-deps-Windows-v2 would be unrecoverable: every
       # later run would restore it as an EXACT-key HIT, and the hydrating jobs'
       # `cache-hit != 'true'` save guard would suppress the repair. The existing
       # `deps-check` guard on the other Windows jobs is not sufficient protection
@@ -2022,10 +2068,12 @@ jobs:
         id: la-deps-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ~/.azurelogicapps/dependencies
-          key: la-runtime-deps-${{ runner.os }}-v1
+          path: |
+            ~/.azurelogicapps/dependencies/FuncCoreTools
+            ~/.azurelogicapps/dependencies/NodeJs
+          key: la-runtime-deps-${{ runner.os }}-v2
           restore-keys: |
-            la-runtime-deps-${{ runner.os }}-
+            la-runtime-deps-${{ runner.os }}-v2
 
       - name: Report runtime dependency cache state
         run: |
@@ -2283,7 +2331,7 @@ jobs:
           echo "vscode-e2e-azurite-windows: ${{ needs.vscode-e2e-azurite-windows.result }}"
           echo "vscode-e2e-funcselfheal-windows: skipped (legacy fixture-dependent ExTester path)"
           echo "vscode-e2e-customcode-dotnet: ${{ needs.vscode-e2e-customcode-dotnet.result }}"
-          echo "setup-runtime-deps-windows: ${{ needs.setup-runtime-deps-windows.result }} (advisory, not gated: seeds la-runtime-deps-Windows-v1)"
+          echo "setup-runtime-deps-windows: ${{ needs.setup-runtime-deps-windows.result }} (advisory, not gated: seeds la-runtime-deps-Windows-v2)"
           echo "compat matrix:              ${{ needs.vscode-e2e-compat.result }}"
           if [ "${{ needs.setup-extension-build.result }}" != "success" ] || \
              [ "${{ needs.vscode-e2e-windows.result }}" != "success" ] || \
@@ -2314,7 +2362,7 @@ jobs:
           #
           # setup-runtime-deps-windows is deliberately NOT gated and stays
           # continue-on-error. It is a cache-seeding job: once
-          # la-runtime-deps-Windows-v1 exists it is refreshed on access, so a
+          # la-runtime-deps-Windows-v2 exists it is refreshed on access, so a
           # transient bootstrap failure still leaves the codeful leg with a warm
           # restore. Keeping it continue-on-error also guarantees the Windows jobs
           # that depend on it (vscode-e2e-codeful-windows, vscode-e2e-azurite-windows,

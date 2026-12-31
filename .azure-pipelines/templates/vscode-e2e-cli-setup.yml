@@ -4,9 +4,6 @@ parameters:
   - name: nodeVersion
     type: string
     default: '24.x'
-  - name: dotnetVersion
-    type: string
-    default: '8.0.x'
   - name: includeDotNet
     type: boolean
     default: false
@@ -22,10 +19,20 @@ steps:
 
   - ${{ if eq(parameters.includeDotNet, true) }}:
       - task: UseDotNet@2
-        displayName: Use .NET SDK ${{ parameters.dotnetVersion }}
+        displayName: Use .NET SDK 6.0.428
         inputs:
           packageType: sdk
-          version: ${{ parameters.dotnetVersion }}
+          version: 6.0.428
+      - task: UseDotNet@2
+        displayName: Use .NET SDK 8.0.428
+        inputs:
+          packageType: sdk
+          version: 8.0.428
+      - task: UseDotNet@2
+        displayName: Use .NET SDK 10.0.405
+        inputs:
+          packageType: sdk
+          version: 10.0.405
 
   - bash: |
       set -euo pipefail

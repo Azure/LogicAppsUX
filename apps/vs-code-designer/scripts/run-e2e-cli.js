@@ -26,6 +26,10 @@ const {
 } = require('./vscode-lifecycle-acceptance');
 const { prepareLifecycleLaunch, produceLifecycleEvidence } = require('./vscode-lifecycle-producer');
 const stagedDotnet = require('./vscode-staged-dotnet');
+const ownedDotnetStageRoots = new Set();
+process.once('exit', () => {
+  for (const root of ownedDotnetStageRoots) fs.rmSync(root, { recursive: true, force: true });
+});
 const {
   createBatchRoot,
   createSuiteContext,
@@ -1570,6 +1574,8 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         !Array.isArray(summary.scriptOrModuleBasenames) ||
         summary.scriptOrModuleBasenames.length > 16 ||
         !summary.scriptOrModuleBasenames.every((basename) => typeof basename === 'string' && safeModulePattern.test(basename)) ||
+        (summary.installerScript !== undefined &&
+          !['logicapps-dotnet-sdk', 'dotnet-install', 'none', 'ambiguous'].includes(summary.installerScript)) ||
         (summary.scriptPaths !== undefined &&
           (!Array.isArray(summary.scriptPaths) ||
             summary.scriptPaths.length > 4 ||
@@ -1597,6 +1603,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         argumentCount: summary.argumentCount,
         safeMarkers: [...summary.safeMarkers],
         scriptOrModuleBasenames: [...summary.scriptOrModuleBasenames],
+        ...(summary.installerScript ? { installerScript: summary.installerScript } : {}),
         ...(Array.isArray(summary.scriptPaths) ? { scriptPaths: [...summary.scriptPaths] } : {}),
         ...(powerShellShape
           ? {
@@ -3381,8 +3388,14 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
   const runtimeDependenciesRoot =
     childEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT ||
     path.join(childEnv.USERPROFILE || childEnv.HOME || os.homedir(), '.azurelogicapps', 'dependencies');
-  const dotnetAdmission = stagedDotnet.stageDotnetSdk(path.resolve(runtimeDependenciesRoot), childEnv);
+  const explicitDotnetStageRoot = childEnv.LA_E2E_DOTNET_STAGE_ROOT;
+  const dotnetStageRoot = explicitDotnetStageRoot || path.join(os.tmpdir(), `logicapps-e2e-dotnet-${process.pid}`);
+  if (!explicitDotnetStageRoot) ownedDotnetStageRoots.add(dotnetStageRoot);
+  const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(path.resolve(dotnetStageRoot), childEnv);
+  process.env.LA_E2E_DOTNET_STAGE_ROOT = dotnetStageRoot;
+  process.env.LA_E2E_DOTNET_STAGE_OWNER = dotnetAdmission.ownerToken;
   Object.assign(childEnv, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, childEnv), {
+    LA_E2E_DOTNET_STAGE_ROOT: path.resolve(dotnetStageRoot),
     LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: path.resolve(runtimeDependenciesRoot),
     LA_E2E_RUNTIME_DEPS_ROOT: path.resolve(runtimeDependenciesRoot),
   });

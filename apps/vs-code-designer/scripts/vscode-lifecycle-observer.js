@@ -398,12 +398,14 @@ function classifyWrapperRecords(records, env) {
       .filter(
         (record) =>
           trustedCommandIdentity(record) &&
-          ['powershell.exe', 'pwsh.exe'].includes(path.basename(record.executablePath).toLowerCase()) &&
-          (record.commandSummary?.powerShellShape?.installerScript === 'logicapps-dotnet-sdk' ||
+          (record.commandSummary?.installerScript === 'logicapps-dotnet-sdk' ||
+            record.commandSummary?.installerScript === 'dotnet-install' ||
+            record.commandSummary?.installerScript === 'ambiguous' ||
+            record.commandSummary?.powerShellShape?.installerScript === 'logicapps-dotnet-sdk' ||
             record.commandSummary?.powerShellShape?.installerScript === 'dotnet-install' ||
             record.commandSummary?.powerShellShape?.installerScript === 'ambiguous' ||
             record.commandSummary?.scriptOrModuleBasenames?.some((basename) =>
-              ['dotnetsdk.ps1', 'dotnet-install.ps1'].includes(basename.toLowerCase())
+              ['dotnetsdk.ps1', 'dotnetsdk.sh', 'dotnet-install.ps1', 'dotnet-install.sh'].includes(basename.toLowerCase())
             ))
       )
       .map((record) => record.pid)
@@ -637,13 +639,14 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   assert.equal(normalize(producerBinding.profile), normalize(env.LA_E2E_CLI_USER_DATA_DIR || ''));
   let stagedDotnetAdmission;
   if (env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
-    const runtimeRoot = env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT || env.LA_E2E_RUNTIME_DEPS_ROOT;
+    const runtimeRoot = env.LA_E2E_DOTNET_STAGE_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT || env.LA_E2E_RUNTIME_DEPS_ROOT;
     stagedDotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(runtimeRoot, env);
     const stagedSettings = stagedDotnet.stagedDotnetSettings(stagedDotnetAdmission);
     assert.equal(env.LA_E2E_STAGED_DOTNET_ADMISSION, stagedDotnetAdmission.admissionPath);
     assert.equal(env.LA_E2E_STAGED_DOTNET_ROOT, stagedDotnetAdmission.stagedRoot);
     assert.equal(env.LA_E2E_STAGED_DOTNET_BINARY, stagedDotnetAdmission.binaryPath);
-    assert.equal(env.LA_E2E_STAGED_DOTNET_VERSION, stagedDotnetAdmission.version);
+    assert.equal(env.LA_E2E_STAGED_DOTNET_VERSION, stagedDotnetAdmission.defaultVersion);
+    assert.equal(env.LA_E2E_STAGED_DOTNET_VERSIONS, stagedDotnetAdmission.requiredSdkVersions.join(','));
     assert.equal(
       vscode.workspace.getConfiguration('dotnetAcquisitionExtension').get('sharedExistingDotnetPath'),
       stagedSettings['dotnetAcquisitionExtension.sharedExistingDotnetPath']
@@ -945,6 +948,17 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       await Promise.all(taskCapturePromises);
       await lineageCapturePromise?.catch(reportLineageCaptureError);
       await captureDescendantLineage(true);
+      if (stagedDotnetAdmission) {
+        const finalAdmission = stagedDotnet.verifyStagedDotnetSdk(
+          env.LA_E2E_DOTNET_STAGE_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT || env.LA_E2E_RUNTIME_DEPS_ROOT,
+          env
+        );
+        assert.deepEqual(
+          finalAdmission.inventory,
+          stagedDotnetAdmission.inventory,
+          'Staged .NET SDK tree changed during product execution'
+        );
+      }
       before = await trace.run('scoped-process-capture', () => observeProcesses(directory, [...resources.pids, ...taskPids]));
       if (['win32', 'linux'].includes(process.platform)) {
         descendantLineageBefore = descendantLineageObservations.at(-1);
@@ -1138,7 +1152,8 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           ? {
               stagedDotnet: {
                 verified: true,
-                version: stagedDotnetAdmission.version,
+                version: stagedDotnetAdmission.defaultVersion,
+                requiredSdkVersions: stagedDotnetAdmission.requiredSdkVersions,
                 stagedRoot: stagedDotnetAdmission.stagedRoot,
                 binaryPath: stagedDotnetAdmission.binaryPath,
                 admissionPath: stagedDotnetAdmission.admissionPath,
