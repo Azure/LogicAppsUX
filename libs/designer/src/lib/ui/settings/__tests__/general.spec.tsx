@@ -53,18 +53,25 @@ vi.mock('../settingsection', () => ({
       (setting) => setting.settingType === 'SettingToggle' && setting.settingProp?.ariaLabel === 'Limit'
     );
 
+    const maximumWaitingRuns = settings.find(
+      (setting) => setting.settingType === 'SettingTextField' && setting.settingProp?.ariaLabel === 'Maximum waiting runs'
+    );
+
     if (!concurrencyToggle) {
       return null;
     }
 
     return (
-      <button
-        type="button"
-        aria-pressed={concurrencyToggle.settingProp.checked ? 'true' : 'false'}
-        onClick={() => concurrencyToggle.settingProp.onToggleInputChange(undefined, !concurrencyToggle.settingProp.checked)}
-      >
-        {concurrencyToggle.settingProp.ariaLabel}
-      </button>
+      <>
+        <button
+          type="button"
+          aria-pressed={concurrencyToggle.settingProp.checked ? 'true' : 'false'}
+          onClick={() => concurrencyToggle.settingProp.onToggleInputChange(undefined, !concurrencyToggle.settingProp.checked)}
+        >
+          {concurrencyToggle.settingProp.ariaLabel}
+        </button>
+        {maximumWaitingRuns?.visible ? <span data-testid="maximum-waiting-runs-setting" /> : null}
+      </>
     );
   },
 }));
@@ -186,6 +193,33 @@ describe('ui/settings/sections/general', () => {
     expect(screen.queryByRole('alertdialog', { name: concurrencyDialogTitle })).not.toBeInTheDocument();
     expect(props.onConcurrencyToggle).toHaveBeenCalledTimes(1);
     expect(props.onConcurrencyToggle).toHaveBeenCalledWith(false);
+  });
+
+  it('should show the maximum waiting runs setting for a trigger with concurrency enabled', () => {
+    renderGeneral({
+      concurrency: { isSupported: true, value: { enabled: true, runs: 25, maximumWaitingRuns: 10 } } as any,
+    });
+
+    expect(screen.getByTestId('maximum-waiting-runs-setting')).toBeInTheDocument();
+  });
+
+  it('should hide the maximum waiting runs setting for the Recurrence trigger', () => {
+    mocks.useOperationInfo.mockReturnValue({ type: 'Recurrence', kind: undefined });
+    renderGeneral({
+      concurrency: { isSupported: true, value: { enabled: true, runs: 25, maximumWaitingRuns: 10 } } as any,
+    });
+
+    expect(getConcurrencyToggle()).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('maximum-waiting-runs-setting')).not.toBeInTheDocument();
+  });
+
+  it('should hide the maximum waiting runs setting for an action', () => {
+    mocks.isTrigger = false;
+    renderGeneral({
+      concurrency: { isSupported: true, value: { enabled: true, runs: 25, maximumWaitingRuns: 10 } } as any,
+    });
+
+    expect(screen.queryByTestId('maximum-waiting-runs-setting')).not.toBeInTheDocument();
   });
 
   it('should close the confirmation dialog without calling onConcurrencyToggle when nodeId changes', async () => {
