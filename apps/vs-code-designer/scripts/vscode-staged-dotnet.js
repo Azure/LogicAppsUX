@@ -754,6 +754,7 @@ function stagedDotnetEnvironment(admission, env = process.env) {
     LA_E2E_STAGED_DOTNET_VERSION: admission.defaultVersion,
     LA_E2E_STAGED_DOTNET_VERSIONS: admission.requiredSdkVersions.join(','),
     [runtimeRootVariable]: admission.runtimeRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: admission.runtimeRoot,
     [ownerTokenVariable]: admission.ownerToken,
     LA_E2E_REQUIRE_STAGED_DOTNET: '1',
     LA_E2E_DISABLE_DEPENDENCY_UPDATE_CHECK: '1',

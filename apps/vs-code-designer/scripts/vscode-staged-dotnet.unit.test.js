@@ -458,6 +458,7 @@ test('direct provisioning writes one immutable full-tree admission with modes an
     });
     assert.equal(environment.PATH.split(path.delimiter).filter((entry) => entry === admission.stagedRoot).length, 1);
     assert.equal(environment.LA_E2E_RUNTIME_DEPS_ROOT, fixture.runtimeRoot);
+    assert.equal(environment.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, fixture.runtimeRoot);
     assert.equal(environment.DOTNET_CLI_HOME, path.join(fixture.runtimeRoot, '.dotnet-cli-home'));
     assert.equal(environment.DOTNET_SKIP_FIRST_TIME_EXPERIENCE, '1');
     assert.equal(environment.DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE, '1');

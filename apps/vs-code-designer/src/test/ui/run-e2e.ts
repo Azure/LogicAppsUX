@@ -1548,6 +1548,7 @@ async function main(): Promise<void> {
           }
         : process.env
     );
+    Object.assign(process.env, stageEnvironment);
     const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(depsRoot, stageEnvironment);
     Object.assign(process.env, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env));
     const nodeJsDir = resolveNodeBinDir(depsRoot);

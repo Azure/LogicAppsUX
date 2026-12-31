@@ -119,6 +119,11 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
     assert.ok(source.includes('stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root'));
     assert.ok(source.includes('stagedDotnet.ensureStagedDotnetSdk(depsRoot'));
     assert.ok(source.includes('LA_E2E_RUNTIME_DEPS_ROOT'));
+    assert.ok(
+      source.indexOf('Object.assign(process.env, stageEnvironment)') <
+        source.indexOf('stagedDotnet.ensureStagedDotnetSdk(depsRoot, stageEnvironment)')
+    );
+    assert.ok(source.includes('normalizeProvisionedEnvironment('));
     assert.ok(source.includes('stagedDotnet.stagedDotnetSettings(dotnetAdmission)'));
     assert.ok(source.includes('stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env)'));
     assert.ok(!source.includes('DOTNET_RUNTIME_EXTENSION_VERSION'));
