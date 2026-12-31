@@ -17,6 +17,13 @@ const { getSuiteDescriptor } = require('./vscode-e2e-evidence-plans');
 const { publishProductDiagnostics, regenerationDiagnosticIdentity } = require('./regeneration-diagnostic-publication');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
+const LIFECYCLE_OBSERVER_FIXTURE_FILES = Object.freeze([
+  'vscode-lifecycle-observer.js',
+  'vscode-lifecycle-identity.js',
+  'e2e-cli-diagnostics.js',
+  'vscode-lifecycle-installed-script.js',
+  'prepare-e2e-extension-dependencies.js',
+]);
 const CANONICAL_FULL_GATE_SUITES = [
   ['linux_unit_tests', 'linuxUnitTestsResult', 'linux-unit-tests', 'unitTests', 1, false],
   [
@@ -193,6 +200,7 @@ testRootNpmrcSourceGuardAllowsGeneratedRuntimeFile();
 testLocalAzureToolsWrapperContractIfAvailable();
 testConsumerAdmissionContract();
 testAdoUnitLifecycleControlContract();
+testLifecycleObserverFixtureDependencyClosure();
 testVSStablePoolContract();
 testFullRollupNodeProvisioningContract();
 testDownloadedVSCodeRuntimeCleanupContract();
@@ -1426,6 +1434,25 @@ function testAdoUnitLifecycleControlContract() {
   assert.strictEqual((artifactTemplate.match(/run build:ui/g) ?? []).length, 1);
   assert.strictEqual((artifactTemplate.match(/apps\/vs-code-designer\/out\/test\/run-e2e\.js/g) ?? []).length, 1);
   assert.ok(packageManifest.scripts['test:e2e-cli:build'].endsWith('pnpm run test:e2e-cli:unit'));
+}
+
+function localScriptDependencyClosure(entry, visited = new Set()) {
+  if (visited.has(entry)) return visited;
+  visited.add(entry);
+  const source = read(`apps/vs-code-designer/scripts/${entry}`);
+  for (const match of source.matchAll(/require\(['"]\.\/([^'"]+)['"]\)/g)) {
+    const dependency = match[1].endsWith('.js') ? match[1] : `${match[1]}.js`;
+    localScriptDependencyClosure(dependency, visited);
+  }
+  return visited;
+}
+
+function testLifecycleObserverFixtureDependencyClosure() {
+  assert.deepStrictEqual(
+    [...localScriptDependencyClosure('vscode-lifecycle-observer.js')].sort(),
+    [...LIFECYCLE_OBSERVER_FIXTURE_FILES].sort(),
+    'Pipeline fixture staging must include every local require reachable from vscode-lifecycle-observer.js'
+  );
 }
 
 function testConsumerAdmissionContract() {
@@ -2948,14 +2975,11 @@ function testDiagnosticsStagingScriptHandlesDirectSuiteLayout(options = {}) {
       'vscode-e2e-evidence-plans.js',
       'stage-vscode-e2e-evidence.js',
       'e2e-cli-batch.js',
-      'prepare-e2e-extension-dependencies.js',
       'e2e-cli-path-cleanup.js',
       'family-lifecycle-terminal.js',
       'vscode-lifecycle-acceptance.js',
       'vscode-lifecycle-producer.js',
-      'vscode-lifecycle-observer.js',
-      'vscode-lifecycle-identity.js',
-      'e2e-cli-diagnostics.js',
+      ...LIFECYCLE_OBSERVER_FIXTURE_FILES,
       ...(options.privatePlatform || options.msn
         ? ['enrich-e2e-traceability.js', 'ogf-e2e-registry.js', 'e2e-cli-terminal.js', 'workspace-prompt-cancel.js']
         : []),
@@ -3468,15 +3492,12 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
         'vscode-e2e-evidence-report.js',
         'vscode-lifecycle-acceptance.js',
         'vscode-lifecycle-producer.js',
-        'vscode-lifecycle-observer.js',
-        'vscode-lifecycle-identity.js',
-        'e2e-cli-diagnostics.js',
         'vscode-e2e-evidence-manifest.js',
         'vscode-e2e-evidence-plans.js',
         'stage-vscode-e2e-evidence.js',
         'e2e-cli-batch.js',
-        'prepare-e2e-extension-dependencies.js',
         'e2e-cli-path-cleanup.js',
+        ...LIFECYCLE_OBSERVER_FIXTURE_FILES,
       ]) {
         fs.copyFileSync(path.join(__dirname, file), path.join(scriptsRoot, file));
       }
@@ -3785,15 +3806,12 @@ function testDiagnosticsStagingScriptPreservesEvidenceBeforeFailing() {
       'vscode-e2e-evidence-report.js',
       'vscode-lifecycle-acceptance.js',
       'vscode-lifecycle-producer.js',
-      'vscode-lifecycle-observer.js',
-      'vscode-lifecycle-identity.js',
-      'e2e-cli-diagnostics.js',
       'vscode-e2e-evidence-manifest.js',
       'vscode-e2e-evidence-plans.js',
       'stage-vscode-e2e-evidence.js',
       'e2e-cli-batch.js',
-      'prepare-e2e-extension-dependencies.js',
       'e2e-cli-path-cleanup.js',
+      ...LIFECYCLE_OBSERVER_FIXTURE_FILES,
     ]) {
       fs.copyFileSync(path.join(__dirname, file), path.join(scriptsRoot, file));
     }
