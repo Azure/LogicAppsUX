@@ -2112,7 +2112,7 @@ function testBatchSuiteEnvironmentIsolation() {
 async function testExternalRuntimeRootContainmentAndCleanup() {
   const batchRoot = path.join(tempRoot, 'batch-external-runtime');
   fs.mkdirSync(batchRoot, { recursive: true });
-  const runtimeRoot = path.join(tempRoot, 'job-owned-runtime');
+  const runtimeRoot = path.join(tempRoot, 'batch-external-job-root');
   const ownerToken = 'batch-job-owner';
   fs.mkdirSync(path.join(runtimeRoot, 'DotNetSDK'), { recursive: true });
   fs.writeFileSync(
