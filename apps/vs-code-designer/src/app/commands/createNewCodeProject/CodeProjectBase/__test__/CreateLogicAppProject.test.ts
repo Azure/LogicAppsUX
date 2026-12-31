@@ -1810,7 +1810,7 @@ local.settings.json`
       const csprojContent = await fse.readFile(csprojFilePath, 'utf-8');
       expect(csprojContent).toContain('net472');
       expect(csprojContent).toContain('TestLogicApp');
-      expect(csprojContent).toContain('Microsoft.Azure.Workflows.WebJobs.Sdk');
+      expect(csprojContent).toContain('<PackageReference Include="Microsoft.Azure.Workflows.WebJobs.Sdk" Version="1.*" />');
       expect(csprojContent).toContain('Microsoft.Azure.Workflows.RulesEngine');
     });
 
