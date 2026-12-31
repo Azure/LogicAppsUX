@@ -105,6 +105,15 @@ const getComparableOperation = (nodeId: string, metadata: NodesMetadata, actionD
   return stripScopeChildren(op);
 };
 
+const areComparableOperationsEqual = (before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined): boolean => {
+  // Live serialization can materialize optional object properties as undefined, but workflow JSON omits them.
+  // Compare their wire values without changing the before/after data used by Compare panels.
+  return (
+    isEqual(before, after) ||
+    (before !== undefined && after !== undefined && isEqual(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))))
+  );
+};
+
 const isTrackableNode = (node: WorkflowNode, metadata: NodesMetadata): boolean => {
   if (node.id === 'root' || isStructuralNodeType(node.type) || isPlaceholderTriggerId(node.id) || containsIdTag(node.id)) {
     return false;
@@ -349,7 +358,7 @@ const mergeCompareGraphCore = (
         if (computeDiff && isTrackableNode(draftChild, draft.nodesMetadata)) {
           const before = getComparableOperation(draftChild.id, prod.nodesMetadata, prodActionData ?? {});
           const after = getComparableOperation(draftChild.id, draft.nodesMetadata, draftActionData ?? {});
-          const status: CompareStatus = isEqual(before, after) ? 'unchanged' : 'modified';
+          const status: CompareStatus = areComparableOperationsEqual(before, after) ? 'unchanged' : 'modified';
           const meta = draft.nodesMetadata[draftChild.id];
           nodesDiff[draftChild.id] = {
             nodeId: draftChild.id,
