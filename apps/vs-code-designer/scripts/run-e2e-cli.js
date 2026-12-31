@@ -3391,6 +3391,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
   );
   childEnv = applyControlledFuncEnvironment(childEnv, options.controlledFuncDirectory);
   const runtimeDependenciesRoot = stagedDotnet.resolveRuntimeDependenciesRoot(childEnv).root;
+  childEnv = stagedDotnet.normalizeProvisionedEnvironment(runtimeDependenciesRoot, childEnv);
   const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(runtimeDependenciesRoot, childEnv);
   process.env.LA_E2E_RUNTIME_DEPS_ROOT = runtimeDependenciesRoot;
   process.env.LA_E2E_DOTNET_STAGE_OWNER = dotnetAdmission.ownerToken;

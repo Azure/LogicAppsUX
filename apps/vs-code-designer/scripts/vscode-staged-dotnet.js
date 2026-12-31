@@ -32,6 +32,20 @@ function normalizedPath(value, pathImplementation = path) {
   return process.platform === 'win32' && pathImplementation === path ? resolved.toLowerCase() : resolved;
 }
 
+function normalizeProvisionedEnvironment(runtimeRoot, env = process.env) {
+  const resolvedRoot = path.resolve(runtimeRoot);
+  const dotnetRoot = path.join(resolvedRoot, 'DotNetSDK');
+  return {
+    ...env,
+    LA_E2E_RUNTIME_DEPS_ROOT: resolvedRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: resolvedRoot,
+    LA_E2E_DOTNET_SOURCE_ROOT: dotnetRoot,
+    LA_E2E_DOTNET_INSTALL_ROOT: dotnetRoot,
+    DOTNET_INSTALL_DIR: dotnetRoot,
+    DOTNET_ROOT: dotnetRoot,
+  };
+}
+
 function samePath(left, right, pathImplementation = path) {
   return normalizedPath(left, pathImplementation) === normalizedPath(right, pathImplementation);
 }
@@ -766,6 +780,7 @@ module.exports = {
   cacheCompletionFileName,
   provisionFileName,
   prepareManagedDependencyCache,
+  normalizeProvisionedEnvironment,
   requiredSdkVersions,
   requiredFuncCoreToolsVersion,
   requiredNodeJsVersion,

@@ -48,6 +48,8 @@ const dependencyRoot =
         !process.env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT
       ? failBatchRuntimeDependencyRoot()
       : stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root;
+const normalizedProvisioningEnvironment = stagedDotnet.normalizeProvisionedEnvironment(dependencyRoot, process.env);
+Object.assign(process.env, normalizedProvisioningEnvironment);
 const stagedDotnetAdmission =
   process.env.LA_E2E_CONFIG_INSPECTION_ONLY === '1'
     ? {
@@ -62,7 +64,7 @@ const stagedDotnetAdmission =
         provisionOwnerToken: 'config-inspection',
         rootLifetime: 'session',
       }
-    : stagedDotnet.ensureStagedDotnetSdk(dependencyRoot, process.env);
+    : stagedDotnet.ensureStagedDotnetSdk(dependencyRoot, normalizedProvisioningEnvironment);
 const dotnetEnvironment = stagedDotnet.stagedDotnetEnvironment(stagedDotnetAdmission, process.env);
 if (process.env.LA_E2E_CONFIG_INSPECTION_ONLY === '1') {
   process.once('exit', () => fs.rmSync(dependencyRoot, { recursive: true, force: true }));

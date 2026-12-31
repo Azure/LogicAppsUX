@@ -403,6 +403,27 @@ test('explicit source, custom-code, DOTNET_ROOT, and PATH precedence must all re
   }
 });
 
+test('consumer job normalization overrides every producer-job SDK path before config admission', () => {
+  const producerRoot = path.resolve('producer-job', 'runtime');
+  const consumerRoot = path.resolve('consumer-job', 'runtime');
+  const normalized = staged.normalizeProvisionedEnvironment(consumerRoot, {
+    LA_E2E_RUNTIME_DEPS_ROOT: producerRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: producerRoot,
+    LA_E2E_DOTNET_SOURCE_ROOT: path.join(producerRoot, 'DotNetSDK'),
+    LA_E2E_DOTNET_INSTALL_ROOT: path.join(producerRoot, 'DotNetSDK'),
+    DOTNET_INSTALL_DIR: path.join(producerRoot, 'DotNetSDK'),
+    DOTNET_ROOT: path.join(producerRoot, 'DotNetSDK'),
+    LA_E2E_DOTNET_STAGE_OWNER: 'consumer-owner',
+  });
+  const expectedDotnet = path.join(consumerRoot, 'DotNetSDK');
+  assert.equal(normalized.LA_E2E_RUNTIME_DEPS_ROOT, consumerRoot);
+  assert.equal(normalized.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, consumerRoot);
+  for (const key of ['LA_E2E_DOTNET_SOURCE_ROOT', 'LA_E2E_DOTNET_INSTALL_ROOT', 'DOTNET_INSTALL_DIR', 'DOTNET_ROOT']) {
+    assert.equal(normalized[key], expectedDotnet);
+  }
+  assert.equal(normalized.LA_E2E_DOTNET_STAGE_OWNER, 'consumer-owner');
+});
+
 test('direct provisioning writes one immutable full-tree admission with modes and no second copy', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-valid-'));
   try {
@@ -787,12 +808,17 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   const stagedHelper = fs.readFileSync(path.join(projectRoot, 'scripts', 'vscode-staged-dotnet.js'), 'utf8');
   const productConstants = fs.readFileSync(path.join(projectRoot, 'src', 'constants.ts'), 'utf8');
   const adoSetup = fs.readFileSync(path.join(repoRoot, '.azure-pipelines', 'templates', 'vscode-e2e-cli-setup.yml'), 'utf8');
+  const adoArtifact = fs.readFileSync(path.join(repoRoot, '.azure-pipelines', 'templates', 'vscode-e2e-cli-build-artifacts.yml'), 'utf8');
   const adoRunSuite = fs.readFileSync(path.join(repoRoot, '.config', 'templates', 'vscode-e2e-cli-run-suite.yml'), 'utf8');
   const adoPipeline = fs.readFileSync(path.join(repoRoot, '.config', 'vscode-e2e-cli.1es.yml'), 'utf8');
   const github = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'vscode-e2e.yml'), 'utf8');
   const action = fs.readFileSync(path.join(repoRoot, '.github', 'actions', 'setup-vscode-e2e-runtime', 'action.yml'), 'utf8');
 
   assert.match(config, /resolveRuntimeDependenciesRoot/);
+  assert.ok(
+    config.indexOf('normalizeProvisionedEnvironment(dependencyRoot') < config.indexOf('ensureStagedDotnetSdk(dependencyRoot'),
+    '.vscode-test config must normalize consumer-job paths before SDK admission'
+  );
   assert.match(cli, /resolveRuntimeDependenciesRoot/);
   assert.match(extester, /resolveRuntimeDependenciesRoot/);
   assert.match(observer, /LA_E2E_REQUIRE_STAGED_DOTNET === '1'/);
@@ -817,6 +843,7 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   assert.match(adoRunSuite, /vscode-e2e-cli-setup\.yml@self[\s\S]*includeDotNet: true/);
   assert.match(adoPipeline, /vscode-e2e-cli-setup\.yml@self[\s\S]*includeDotNet: true/);
   assert.doesNotMatch(adoRunSuite, /Agent\.TempDirectory[\\/]runtime-dependencies/);
+  assert.doesNotMatch(adoArtifact, /\.e2e-(?:staged-dotnet|dotnet-provision)|LA_E2E_DOTNET_(?:SOURCE|INSTALL)_ROOT/);
   assert.match(action, /actions\/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1/);
   assert.doesNotMatch(action, /dotnet-install\.(?:ps1|sh)|LASTEXITCODE/);
   assert.doesNotMatch(stagedHelper, /https:\/\/dot\.net\/v1\/dotnet-install/);

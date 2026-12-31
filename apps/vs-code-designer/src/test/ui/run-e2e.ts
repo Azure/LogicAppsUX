@@ -187,6 +187,7 @@ const stagedDotnet: {
   };
   resolveRuntimeDependenciesRoot(env?: NodeJS.ProcessEnv): { root: string; owned: boolean };
   ensureLocalProvisionedRuntime(env?: NodeJS.ProcessEnv): string;
+  normalizeProvisionedEnvironment(root: string, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
   registerOwnedRuntimeRoot(root: string): void;
   stagedDotnetSettings(admission: unknown): Record<string, unknown>;
   stagedDotnetEnvironment(admission: unknown, env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
@@ -1538,12 +1539,15 @@ async function main(): Promise<void> {
   const getRuntimeDependencyPaths = (depsRootOverride?: string): RuntimeDependencyPaths => {
     const depsRoot = depsRootOverride ? path.resolve(depsRootOverride) : stagedDotnet.resolveRuntimeDependenciesRoot(process.env).root;
     const configuredDotnet = process.env.CUSTOMCODE_DOTNET_BINARY_PATH?.trim();
-    const stageEnvironment = configuredDotnet
-      ? {
-          ...process.env,
-          LA_E2E_DOTNET_SOURCE_ROOT: path.dirname(canonicalizeDotNetBinary(configuredDotnet, 'CUSTOMCODE_DOTNET_BINARY_PATH')),
-        }
-      : process.env;
+    const stageEnvironment = stagedDotnet.normalizeProvisionedEnvironment(
+      depsRoot,
+      configuredDotnet
+        ? {
+            ...process.env,
+            LA_E2E_DOTNET_SOURCE_ROOT: path.dirname(canonicalizeDotNetBinary(configuredDotnet, 'CUSTOMCODE_DOTNET_BINARY_PATH')),
+          }
+        : process.env
+    );
     const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(depsRoot, stageEnvironment);
     Object.assign(process.env, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env));
     const nodeJsDir = resolveNodeBinDir(depsRoot);
