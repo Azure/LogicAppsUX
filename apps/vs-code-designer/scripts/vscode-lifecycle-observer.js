@@ -218,6 +218,24 @@ function assertParentChildLifetime(parent, child) {
   }
 }
 
+function selectParentRecordForChild(records, parentPid, child, platform = process.platform) {
+  const candidates = records.filter((candidate) => {
+    if (candidate.pid !== parentPid || !validOriginalIdentity(candidate, platform)) return false;
+    if (BigInt(candidate.startTimeTicks) > BigInt(child.startTimeTicks)) return false;
+    if (candidate.historicalRecord === true) {
+      return (
+        /^[0-9]{1,24}$/.test(candidate.historicalExitTimeTicks) &&
+        candidate.exitProof?.source === 'GetProcessTimes' &&
+        candidate.exitProof.exitTimeTicks === candidate.historicalExitTimeTicks &&
+        BigInt(child.startTimeTicks) < BigInt(candidate.historicalExitTimeTicks)
+      );
+    }
+    return true;
+  });
+  assert.ok(candidates.length <= 1, 'Native historical parent identity is ambiguous for child creation');
+  return candidates[0];
+}
+
 async function observeProcessTree(directory, rootPid, platform = process.platform) {
   assert.ok(Number.isSafeInteger(rootPid) && rootPid > 0, 'Invalid scoped process-tree root');
   const deadline = Date.now() + 500;
@@ -242,12 +260,13 @@ async function observeProcessTree(directory, rootPid, platform = process.platfor
       assert.notEqual(native.treeCompleteness, 'unknown', 'Native process-tree completeness remains best-effort/unknown');
       assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native process-tree timestamp unavailable');
       assert.ok(Array.isArray(native.processes), 'Native process-tree records unavailable');
-      const root = native.processes.find((record) => record.pid === rootPid);
+      const rootCandidates = native.processes.filter((record) => record.pid === rootPid && record.historicalRecord !== true);
+      assert.equal(rootCandidates.length, 1, 'Native process-tree root identity is ambiguous');
+      const root = rootCandidates[0];
       assert.ok(
         root?.metadataStatus === 'captured' && validOriginalIdentity(root, platform),
         'Native process-tree root identity unavailable'
       );
-      const records = new Map(native.processes.map((record) => [record.pid, record]));
       for (const record of native.processes) {
         assert.ok(
           ['captured', 'exited'].includes(record.metadataStatus) &&
@@ -263,7 +282,7 @@ async function observeProcessTree(directory, rootPid, platform = process.platfor
         while (current.pid !== rootPid) {
           assert.ok(!visited.has(current.pid), 'Native process-tree ancestry cycle');
           visited.add(current.pid);
-          const parent = records.get(current.parentPid);
+          const parent = selectParentRecordForChild(native.processes, current.parentPid, current, platform);
           assert.ok(parent, 'Native process-tree intermediate parent unavailable');
           assertParentChildLifetime(parent, current);
           current = parent;
@@ -392,6 +411,18 @@ function classifyWrapperRecords(records, env, suppliedOwnership = {}) {
           trustedCommandIdentity(record) &&
           exactOwnedRelativePath(record.executablePath, systemRoot, /^System32\/WindowsPowerShell\/v1\.0\/powershell\.exe$/i) &&
           record.commandSummary?.argumentCount === 9 &&
+          record.commandSummary.powerShellShape?.mode === 'file' &&
+          record.commandSummary.powerShellShape.noProfile === true &&
+          record.commandSummary.powerShellShape.nonInteractive === true &&
+          record.commandSummary.powerShellShape.noExit === false &&
+          record.commandSummary.powerShellShape.executionPolicy === 'bypass' &&
+          record.commandSummary.powerShellShape.fileCount === 1 &&
+          record.commandSummary.powerShellShape.installDirCount === 1 &&
+          record.commandSummary.powerShellShape.ordered === true &&
+          record.commandSummary.powerShellShape.forbiddenMode === false &&
+          record.commandSummary.powerShellShape.unexpectedArgumentCount === 0 &&
+          record.commandSummary.powerShellShape.filePath === dotnetSetupScript.installedPath &&
+          normalize(record.commandSummary.powerShellShape.installDirPath) === normalize(path.join(runtimeRoot, 'DotNetSDK')) &&
           Array.isArray(record.commandSummary.scriptOrModuleBasenames) &&
           record.commandSummary.scriptOrModuleBasenames.filter((basename) => /\.ps1$/i.test(basename)).length === 1 &&
           record.commandSummary.scriptOrModuleBasenames.some(
@@ -1121,6 +1152,7 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
           commandArgumentCount: record.commandSummary.argumentCount,
           commandScriptBasenames: record.commandSummary.scriptOrModuleBasenames,
           commandScriptPaths: record.commandSummary.scriptPaths,
+          powerShellShape: record.commandSummary.powerShellShape,
           argv0Path: record.commandSummary.argv0Path,
           commandPayloadPaths: record.commandSummary.payloadPaths,
           role,
@@ -1194,6 +1226,7 @@ module.exports = {
   observeCurrentRuntime,
   observeProcesses,
   assertParentChildLifetime,
+  selectParentRecordForChild,
   observeProcessTree,
   probeReleasedPort,
   readMsnRuntimeCandidates,

@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { verify, CONTENT_MANIFEST_NAME } = require('./prepare-e2e-extension-dependencies');
 const { validOriginalIdentity, sameOriginalIdentity, originalProcessReleased } = require('./vscode-lifecycle-identity');
-const { currentRuntimeProof, currentLogScope, loggedResources } = require('./vscode-lifecycle-observer');
+const { currentRuntimeProof, currentLogScope, loggedResources, selectParentRecordForChild } = require('./vscode-lifecycle-observer');
 const { resolveValidatedDotNetSetupScript } = require('./vscode-lifecycle-installed-script');
 
 const launches = [];
@@ -61,13 +61,26 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
   const consoles = wrappers.filter((wrapper) => wrapper.role === 'console-host-for-dotnet-sdk-setup');
   if (setups.length === 0 && consoles.length === 0) return;
   const validated = resolveValidatedDotNetSetupScript(env, platform);
-  const byPid = new Map(lineage.processes.map((candidate) => [candidate.pid, candidate]));
   for (const setup of setups) {
     assert.equal(setup.installedScriptExtensionId, validated.extensionId);
     assert.equal(normalizedPath(setup.installedScriptPath, platform), normalizedPath(validated.installedPath, platform));
     assert.equal(setup.installedScriptSHA256, validated.sha256);
     assert.equal(setup.installedScriptRelativePath, validated.relativePath);
     assert.equal(setup.commandArgumentCount, 9, 'DotNetSDK setup command shape differs');
+    assert.deepEqual(setup.powerShellShape, {
+      mode: 'file',
+      noProfile: true,
+      nonInteractive: true,
+      noExit: false,
+      executionPolicy: 'bypass',
+      fileCount: 1,
+      installDirCount: 1,
+      filePath: validated.installedPath,
+      installDirPath: path.join(env.LA_E2E_RUNTIME_DEPS_ROOT, 'DotNetSDK'),
+      ordered: true,
+      forbiddenMode: false,
+      unexpectedArgumentCount: 0,
+    });
     assert.deepEqual(
       setup.commandScriptBasenames.filter((basename) => /\.ps1$/i.test(basename)),
       [validated.scriptBasename]
@@ -96,7 +109,7 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
   }
   for (const wrapper of [...setups, ...consoles]) {
     let child = wrapper;
-    let parent = byPid.get(wrapper.parentPid);
+    let parent = selectParentRecordForChild(lineage.processes, wrapper.parentPid, child, platform);
     const visited = new Set();
     while (parent && parent.pid !== extensionHostPid) {
       assert.ok(!visited.has(parent.pid), 'DotNetSDK setup parent lineage cycle');
@@ -117,7 +130,7 @@ function assertDotNetSetupWrapperOwnership(wrappers, lineage, extensionHostPid, 
         );
       }
       child = parent;
-      parent = byPid.get(parent.parentPid);
+      parent = selectParentRecordForChild(lineage.processes, parent.parentPid, child, platform);
     }
     assert.equal(parent?.pid, extensionHostPid, 'DotNetSDK setup lineage does not reach the exact extension host');
   }

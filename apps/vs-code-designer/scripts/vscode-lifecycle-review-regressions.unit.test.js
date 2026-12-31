@@ -19,6 +19,7 @@ const {
   observeProcesses,
   observeProcessTree,
   assertParentChildLifetime,
+  selectParentRecordForChild,
   wrapperProcessReleased,
   waitForWrapperRelease,
   compilerIsolationProof,
@@ -155,6 +156,23 @@ function dotnetSetupInventory(root) {
     runtimeRoot,
     script: path.join(installed, relativeLocation, ...relativePath.split('/')),
     ownership: resolveValidatedDotNetSetupScript(env),
+  };
+}
+
+function validDotNetPowerShellShape(inventory) {
+  return {
+    mode: 'file',
+    noProfile: true,
+    nonInteractive: true,
+    noExit: false,
+    executionPolicy: 'bypass',
+    fileCount: 1,
+    installDirCount: 1,
+    filePath: inventory.script,
+    installDirPath: path.join(inventory.runtimeRoot, 'DotNetSDK'),
+    ordered: true,
+    forbiddenMode: false,
+    unexpectedArgumentCount: 0,
   };
 }
 
@@ -1369,6 +1387,7 @@ test(
         safeMarkers: [],
         scriptOrModuleBasenames: ['DotNetSDK.ps1'],
         scriptPaths: [inventory.script],
+        powerShellShape: validDotNetPowerShellShape(inventory),
         argv0Path: '',
         payloadPaths: [inventory.script, path.join(inventory.runtimeRoot, 'DotNetSDK')],
       },
@@ -1690,6 +1709,28 @@ test('historical Windows parent lifetime requires exact creation/exit overlap bo
   assert.throws(() => assertParentChildLifetime({ ...currentParent, startTimeTicks: '151' }, nativeRecord(951, '150')));
 });
 
+test('historical parent selection chooses one exact PID lifetime and rejects gaps or overlaps', () => {
+  const history = (startTimeTicks, exitTimeTicks) => ({
+    ...nativeRecord(960, startTimeTicks),
+    historicalRecord: true,
+    historicalExitTimeTicks: exitTimeTicks,
+    exitProof: { source: 'GetProcessTimes', exitTimeTicks },
+  });
+  const old = history('100', '130');
+  const exact = history('140', '200');
+  const child = nativeRecord(961, '150');
+  assert.equal(selectParentRecordForChild([old, exact], 960, child), exact);
+  assert.equal(selectParentRecordForChild([old], 960, child), undefined);
+  assert.throws(() => selectParentRecordForChild([exact, history('145', '210')], 960, child), /ambiguous/);
+  assert.equal(selectParentRecordForChild([history('100', '150')], 960, child), undefined, 'Parent exit boundary is exclusive');
+  assert.equal(selectParentRecordForChild([history('151', '220')], 960, child), undefined, 'Parent creation cannot postdate child');
+  assert.equal(
+    selectParentRecordForChild([{ ...history('100', '220'), historicalExitTimeTicks: undefined, exitProof: undefined }], 960, child),
+    undefined,
+    'Missed authoritative exit proof cannot select a historical parent'
+  );
+});
+
 test('poll lineage rejection remains diagnostic and a later forced pre-deactivation capture succeeds', async () => {
   const f = fixture();
   let allowComplete = false;
@@ -1888,6 +1929,7 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
         argumentCount: 9,
         scriptOrModuleBasenames: ['DotNetSDK.ps1'],
         scriptPaths: [inventory.script],
+        powerShellShape: validDotNetPowerShellShape(inventory),
         argv0Path: '',
         payloadPaths: [inventory.script, path.join(inventory.runtimeRoot, 'DotNetSDK')],
       },
@@ -2002,6 +2044,50 @@ test('wrapper admission rejects wrong scripts and unrelated PowerShell/conhost w
         { pid: 928, role: 'unrelated-extension-host-descendant' },
       ]
     );
+    for (const [name, shape] of [
+      [
+        'command-comment-spoof',
+        {
+          ...validDotNetPowerShellShape(inventory),
+          mode: 'command',
+          fileCount: 0,
+          ordered: false,
+          forbiddenMode: true,
+          unexpectedArgumentCount: 9,
+        },
+      ],
+      [
+        'encoded-command',
+        {
+          ...validDotNetPowerShellShape(inventory),
+          mode: 'encoded-command',
+          fileCount: 0,
+          ordered: false,
+          forbiddenMode: true,
+          unexpectedArgumentCount: 9,
+        },
+      ],
+      ['no-exit', { ...validDotNetPowerShellShape(inventory), noExit: true, forbiddenMode: true }],
+      ['duplicate-file', { ...validDotNetPowerShellShape(inventory), fileCount: 2, ordered: false, unexpectedArgumentCount: 2 }],
+      ['missing-install-dir', { ...validDotNetPowerShellShape(inventory), installDirCount: 0, ordered: false, unexpectedArgumentCount: 7 }],
+      ['trailing-path', { ...validDotNetPowerShellShape(inventory), ordered: false, unexpectedArgumentCount: 10 }],
+    ]) {
+      const spoof = {
+        ...dotnetSetup,
+        pid: 940,
+        commandSummary: {
+          ...dotnetSetup.commandSummary,
+          powerShellShape: shape,
+          scriptPaths: [inventory.script],
+          payloadPaths: [inventory.script, path.join(inventory.runtimeRoot, 'DotNetSDK')],
+        },
+      };
+      assert.equal(
+        classifyWrapperRecords([spoof], { ...inventory.env, SystemRoot: systemRoot })[0].role,
+        'unrelated-extension-host-descendant',
+        name
+      );
+    }
     assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-job' }), true);
     assert.equal(wrapperProcessReleased(powershell, { pid: 910, metadataStatus: 'not-in-containment' }), true);
     const reuseCases = [
@@ -2106,6 +2192,30 @@ test('validated DotNetSDK setup inventory rejects wrong installed path and hash'
   }
 });
 
+test('validated DotNetSDK setup inventory rejects installed script symlink/junction escape', (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-setup-link-escape-'));
+  try {
+    const inventory = dotnetSetupInventory(root);
+    const scriptsDirectory = path.dirname(inventory.script);
+    const foreignDirectory = path.join(root, 'foreign-scripts');
+    fs.mkdirSync(foreignDirectory);
+    fs.copyFileSync(inventory.script, path.join(foreignDirectory, 'DotNetSDK.ps1'));
+    fs.rmSync(scriptsDirectory, { recursive: true, force: true });
+    try {
+      fs.symlinkSync(foreignDirectory, scriptsDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (error) {
+      if (process.platform === 'win32' && ['EPERM', 'EACCES', 'UNKNOWN'].includes(error.code)) {
+        context.skip('This Windows account cannot create a directory junction for the setup-script escape control');
+        return;
+      }
+      throw error;
+    }
+    assert.throws(() => resolveValidatedDotNetSetupScript(inventory.env), /must not traverse a link|path is foreign/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('DotNetSDK setup ownership requires exact inventory, payload, pairing, and parent lineage', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-setup-ownership-'));
   try {
@@ -2123,6 +2233,7 @@ test('DotNetSDK setup ownership requires exact inventory, payload, pairing, and 
       commandArgumentCount: 9,
       commandScriptBasenames: ['DotNetSDK.ps1'],
       commandScriptPaths: [inventory.script],
+      powerShellShape: validDotNetPowerShellShape(inventory),
       commandPayloadPaths: [inventory.script, path.join(inventory.runtimeRoot, 'DotNetSDK')],
     };
     const consoleHost = {
@@ -2354,6 +2465,61 @@ test(
           )
         )
       );
+    } finally {
+      launch.child.stdin.end('close');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  'real PowerShell command-comment spoof cannot claim verified DotNetSDK setup paths',
+  { skip: process.platform !== 'win32', timeout: 30_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-exec-dotnet-spoof-'));
+    const inventory = dotnetSetupInventory(root);
+    const target = path.join(inventory.runtimeRoot, 'DotNetSDK');
+    const commandText = `Start-Sleep -Milliseconds 700 # ${inventory.script} ${target}`;
+    const command = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${commandText}"`;
+    const childScript = [
+      "const {exec}=require('node:child_process');",
+      `setTimeout(()=>exec(${JSON.stringify(command)}),200);`,
+      'console.log(JSON.stringify({pid:process.pid,directory:process.env.LA_E2E_LIFECYCLE_DIR}));',
+      'process.stdin.once("data",()=>process.exit(0));',
+      'process.stdin.resume();',
+    ].join('');
+    const environment = { ...process.env, ...inventory.env, SystemRoot: process.env.SystemRoot };
+    const launch = spawnContainedProcess(process.execPath, ['-e', childScript], { env: environment });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    try {
+      const line = await new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error('PowerShell command spoof control did not start')), 10_000);
+        launch.child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('\n')) {
+            clearTimeout(timer);
+            resolve(JSON.parse(output.split('\n')[0]));
+          }
+        });
+      });
+      const deadline = Date.now() + 2_000;
+      let powershell;
+      do {
+        const tree = await observeProcessTree(line.directory, line.pid);
+        powershell = tree.processes.find(
+          (record) =>
+            path.basename(record.executablePath || '').toLowerCase() === 'powershell.exe' &&
+            record.commandSummary?.powerShellShape?.mode === 'command'
+        );
+        if (!powershell) await new Promise((resolve) => setTimeout(resolve, 50));
+      } while (!powershell && Date.now() < deadline);
+      assert.ok(powershell, 'Real PowerShell command spoof was not observed');
+      assert.equal(powershell.commandSummary.powerShellShape.forbiddenMode, true);
+      assert.notEqual(classifyWrapperRecords([powershell], environment)[0].role, 'dotnet-sdk-setup');
+      await waitForWrapperRelease({ directory: line.directory, originals: [powershell] });
     } finally {
       launch.child.stdin.end('close');
       const { code, signal } = await closed;

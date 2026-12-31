@@ -546,6 +546,89 @@ public static class E2eCliContainmentHost
         }
     }
 
+    private static string SafePowerShellShape(List<string> arguments, string currentDirectory)
+    {
+        if (arguments.Count == 0 ||
+            !Path.GetFileName(arguments[0]).Equals("powershell.exe", StringComparison.OrdinalIgnoreCase))
+            return "{}";
+        var fileCount = 0;
+        var installDirCount = 0;
+        var commandCount = 0;
+        var encodedCommandCount = 0;
+        var encodedArgumentsCount = 0;
+        var noExit = false;
+        var noProfile = false;
+        var nonInteractive = false;
+        var executionPolicy = "";
+        var filePath = "";
+        var installDirPath = "";
+        for (var index = 1; index < arguments.Count; index++)
+        {
+            var argument = arguments[index];
+            if (argument.Equals("-NoProfile", StringComparison.OrdinalIgnoreCase)) noProfile = true;
+            else if (argument.Equals("-NonInteractive", StringComparison.OrdinalIgnoreCase)) nonInteractive = true;
+            else if (argument.Equals("-NoExit", StringComparison.OrdinalIgnoreCase)) noExit = true;
+            else if (argument.Equals("-Command", StringComparison.OrdinalIgnoreCase)) commandCount++;
+            else if (argument.Equals("-EncodedCommand", StringComparison.OrdinalIgnoreCase)) encodedCommandCount++;
+            else if (argument.Equals("-EncodedArguments", StringComparison.OrdinalIgnoreCase)) encodedArgumentsCount++;
+            else if (argument.Equals("-ExecutionPolicy", StringComparison.OrdinalIgnoreCase) && index + 1 < arguments.Count)
+                executionPolicy = arguments[++index].ToLowerInvariant();
+            else if (argument.Equals("-File", StringComparison.OrdinalIgnoreCase) && index + 1 < arguments.Count)
+            {
+                fileCount++;
+                filePath = ResolveSafeScriptArgument(arguments[++index], currentDirectory);
+            }
+            else if (argument.Equals("-InstallDir", StringComparison.OrdinalIgnoreCase) && index + 1 < arguments.Count)
+            {
+                installDirCount++;
+                var candidate = arguments[++index];
+                try
+                {
+                    if (Path.IsPathRooted(candidate) &&
+                        String.Equals(Path.GetFullPath(candidate), candidate, StringComparison.Ordinal) &&
+                        SafeOwnedPath(candidate))
+                        installDirPath = candidate;
+                }
+                catch
+                {
+                    installDirPath = "";
+                }
+            }
+        }
+        var modeCount = (fileCount > 0 ? 1 : 0) +
+            (commandCount > 0 ? 1 : 0) +
+            (encodedCommandCount > 0 ? 1 : 0) +
+            (encodedArgumentsCount > 0 ? 1 : 0);
+        var mode = modeCount > 1
+            ? "conflicting"
+            : fileCount > 0 ? "file"
+            : commandCount > 0 ? "command"
+            : encodedCommandCount > 0 ? "encoded-command"
+            : encodedArgumentsCount > 0 ? "encoded-arguments"
+            : "none";
+        var ordered = arguments.Count == 9 &&
+            arguments[1].Equals("-NoProfile", StringComparison.OrdinalIgnoreCase) &&
+            arguments[2].Equals("-NonInteractive", StringComparison.OrdinalIgnoreCase) &&
+            arguments[3].Equals("-ExecutionPolicy", StringComparison.OrdinalIgnoreCase) &&
+            arguments[4].Equals("Bypass", StringComparison.OrdinalIgnoreCase) &&
+            arguments[5].Equals("-File", StringComparison.OrdinalIgnoreCase) &&
+            arguments[7].Equals("-InstallDir", StringComparison.OrdinalIgnoreCase);
+        var forbidden = noExit || commandCount > 0 || encodedCommandCount > 0 || encodedArgumentsCount > 0 || mode != "file";
+        var expectedArguments = ordered ? 9 : 0;
+        return "{\"mode\":" + JsonString(mode) +
+            ",\"noProfile\":" + (noProfile ? "true" : "false") +
+            ",\"nonInteractive\":" + (nonInteractive ? "true" : "false") +
+            ",\"noExit\":" + (noExit ? "true" : "false") +
+            ",\"executionPolicy\":" + JsonString(executionPolicy) +
+            ",\"fileCount\":" + fileCount +
+            ",\"installDirCount\":" + installDirCount +
+            ",\"filePath\":" + JsonString(filePath) +
+            ",\"installDirPath\":" + JsonString(installDirPath) +
+            ",\"ordered\":" + (ordered ? "true" : "false") +
+            ",\"forbiddenMode\":" + (forbidden ? "true" : "false") +
+            ",\"unexpectedArgumentCount\":" + (arguments.Count - expectedArguments) + "}";
+    }
+
     private static string SafeCommandSummary(string commandLine, string currentDirectory)
     {
         var arguments = ParseCommandLine(commandLine);
@@ -605,6 +688,7 @@ public static class E2eCliContainmentHost
             ",\"scriptOrModuleBasenames\":" + JsonStringArray(moduleBasenames) +
             ",\"scriptPaths\":" + JsonStringArray(scriptPaths) +
             ",\"payloadPaths\":" + JsonStringArray(payloadPaths) +
+            ",\"powerShellShape\":" + SafePowerShellShape(arguments, currentDirectory) +
             ",\"argv0Path\":" + JsonString(arguments.Count > 0 && SafeOwnedPath(arguments[0]) ? arguments[0] : "") +
             ",\"sha256\":" + JsonString(Sha256(commandLine)) + "}";
     }

@@ -35,6 +35,20 @@ export interface NativeObservation {
       safeMarkers: string[];
       scriptOrModuleBasenames: string[];
       scriptPaths?: string[];
+      powerShellShape?: {
+        mode: 'file' | 'command' | 'encoded-command' | 'encoded-arguments' | 'conflicting' | 'none';
+        noProfile: boolean;
+        nonInteractive: boolean;
+        noExit: boolean;
+        executionPolicy: string;
+        fileCount: number;
+        installDirCount: number;
+        filePath: string;
+        installDirPath: string;
+        ordered: boolean;
+        forbiddenMode: boolean;
+        unexpectedArgumentCount: number;
+      };
       argv0Path: string;
       payloadPaths: string[];
     };

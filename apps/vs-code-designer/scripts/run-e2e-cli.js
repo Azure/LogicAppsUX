@@ -1551,6 +1551,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
     if (entry.metadataStatus === 'captured') {
       const summary = entry.commandSummary;
       const sanitizedArgv0Path = safeOwnershipPath(summary?.argv0Path) ? summary.argv0Path : '';
+      const powerShellShape = summary?.powerShellShape;
       if (
         !summary ||
         typeof summary !== 'object' ||
@@ -1572,6 +1573,23 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
           (!Array.isArray(summary.scriptPaths) ||
             summary.scriptPaths.length > 4 ||
             !summary.scriptPaths.every((file) => safeOwnershipPath(file)))) ||
+        (powerShellShape !== undefined &&
+          (!powerShellShape ||
+            typeof powerShellShape !== 'object' ||
+            !['file', 'command', 'encoded-command', 'encoded-arguments', 'conflicting', 'none'].includes(powerShellShape.mode) ||
+            typeof powerShellShape.noProfile !== 'boolean' ||
+            typeof powerShellShape.nonInteractive !== 'boolean' ||
+            typeof powerShellShape.noExit !== 'boolean' ||
+            typeof powerShellShape.ordered !== 'boolean' ||
+            typeof powerShellShape.forbiddenMode !== 'boolean' ||
+            typeof powerShellShape.executionPolicy !== 'string' ||
+            !Number.isInteger(powerShellShape.fileCount) ||
+            !Number.isInteger(powerShellShape.installDirCount) ||
+            !Number.isInteger(powerShellShape.unexpectedArgumentCount) ||
+            typeof powerShellShape.filePath !== 'string' ||
+            typeof powerShellShape.installDirPath !== 'string' ||
+            (powerShellShape.filePath !== '' && !safeOwnershipPath(powerShellShape.filePath)) ||
+            (powerShellShape.installDirPath !== '' && !safeOwnershipPath(powerShellShape.installDirPath)))) ||
         typeof summary.sha256 !== 'string' ||
         !/^[0-9a-f]{64}$/.test(summary.sha256) ||
         typeof summary.argv0Path !== 'string' ||
@@ -1586,6 +1604,24 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
         safeMarkers: [...summary.safeMarkers],
         scriptOrModuleBasenames: [...summary.scriptOrModuleBasenames],
         ...(Array.isArray(summary.scriptPaths) ? { scriptPaths: [...summary.scriptPaths] } : {}),
+        ...(powerShellShape
+          ? {
+              powerShellShape: {
+                mode: powerShellShape.mode,
+                noProfile: powerShellShape.noProfile,
+                nonInteractive: powerShellShape.nonInteractive,
+                noExit: powerShellShape.noExit,
+                executionPolicy: powerShellShape.executionPolicy,
+                fileCount: powerShellShape.fileCount,
+                installDirCount: powerShellShape.installDirCount,
+                filePath: powerShellShape.filePath,
+                installDirPath: powerShellShape.installDirPath,
+                ordered: powerShellShape.ordered,
+                forbiddenMode: powerShellShape.forbiddenMode,
+                unexpectedArgumentCount: powerShellShape.unexpectedArgumentCount,
+              },
+            }
+          : {}),
         argv0Path: sanitizedArgv0Path,
         sha256: summary.sha256,
         ...(nativePlatform === 'linux' && summary.hashEncoding === 'linux-proc-cmdline-nul-bytes'
