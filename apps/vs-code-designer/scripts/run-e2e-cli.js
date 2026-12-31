@@ -2300,6 +2300,7 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
     throw new Error('Stateless lifecycle requires a fresh isolated wrapper phase journal');
   }
   const dependencyRoot = createIsolatedRuntimeDependenciesRoot('statelessVariablesLifecycle');
+  const dependencyRootIsSessionOwned = process.env.LA_E2E_RUNTIME_ROOT_LIFETIME === 'session';
   const lifecycleDir = getLifecycleArtifactDir('stateless-variables-lifecycle');
   fs.mkdirSync(lifecycleDir, { recursive: true });
   const workspaceParent = createOwnedWorkspaceParent('stateless-variables-lifecycle');
@@ -2415,7 +2416,8 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
     failures.push(error);
   }
   if (lifecycleSucceeded) {
-    for (const root of [workspaceParent, dependencyRoot]) {
+    const cleanupRoots = [workspaceParent, ...(dependencyRootIsSessionOwned ? [dependencyRoot] : [])];
+    for (const root of cleanupRoots) {
       try {
         await cleanupOwnedWorkspaceParent(root, 'stateless variables lifecycle', true);
       } catch (error) {
@@ -2428,7 +2430,8 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
   const complete =
     lifecycleSucceeded &&
     failures.length === 0 &&
-    getOwnedRootCleanupVerified([workspaceParent, dependencyRoot]) &&
+    getOwnedRootCleanupVerified([workspaceParent, ...(dependencyRootIsSessionOwned ? [dependencyRoot] : [])]) &&
+    (dependencyRootIsSessionOwned || fs.existsSync(dependencyRoot)) &&
     getDirectSuiteComplete('statelessVariablesLifecycle', readJsonLinesIfExists(phaseResultsPath));
   if (!complete) {
     throw new AggregateError(failures, 'Stateless four-phase lifecycle evidence is inadmissible');
