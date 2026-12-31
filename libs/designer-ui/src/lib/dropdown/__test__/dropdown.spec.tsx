@@ -1,7 +1,8 @@
 import { TokenType } from '@microsoft/logic-apps-shared';
 import { DropdownEditor } from '../index';
 import { setIconOptions } from '@fluentui/react';
-import { render, fireEvent, act, waitFor } from '@testing-library/react';
+import { render, fireEvent, act, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import renderer from 'react-test-renderer';
 import { describe, vi, beforeEach, beforeAll, it, expect } from 'vitest';
@@ -104,6 +105,38 @@ describe('lib/dropdown', () => {
       )
       .toJSON();
     expect(tree).toMatchSnapshot();
+  });
+
+  it('preserves a multi-select search on input click and serializes the selected options', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <TestWrapper>
+        <DropdownEditor
+          {...defaultProps}
+          initialValue={[createLiteralValueSegment('["one"]')]}
+          multiSelect
+          serialization={{ valueType: 'array' }}
+          onChange={onChange}
+        />
+      </TestWrapper>
+    );
+    const combobox = screen.getByRole('combobox', { name: 'Test Dropdown' });
+    expect(combobox).toHaveValue('Option One');
+
+    await user.click(combobox);
+    await user.clear(combobox);
+    await user.keyboard('tw');
+    await user.click(combobox);
+
+    expect(combobox).toHaveValue('tw');
+    expect(combobox).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Option One' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Option Two' }));
+
+    expect(combobox).toHaveValue('Option One, Option Two');
+    expect(combobox).toHaveAttribute('aria-expanded', 'true');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ value: [expect.objectContaining({ value: '["one","two"]' })] });
   });
 
   it('filters options based on search input', async () => {

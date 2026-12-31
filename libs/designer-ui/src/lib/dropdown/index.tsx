@@ -3,7 +3,9 @@ import type { ValueSegment } from '../editor';
 import { ValueSegmentType } from '../editor';
 import type { ChangeHandler } from '../editor/base';
 import { createLiteralValueSegment } from '../editor/base/utils/helper';
+import type { ComboboxOpenChangeData, ComboboxOpenEvents } from '@fluentui/react-components';
 import { Combobox, mergeClasses, Option } from '@fluentui/react-components';
+import type { FormEvent } from 'react';
 import { useMemo, useState } from 'react';
 import { useDropdownStyles } from './styles';
 import { useIntl } from 'react-intl';
@@ -15,6 +17,7 @@ interface SerializationOptions {
 
 export interface DropdownEditorProps {
   className?: string;
+  id?: string;
   initialValue: ValueSegment[];
   options: DropdownItem[];
   // Appearance
@@ -25,6 +28,7 @@ export interface DropdownEditorProps {
   // Behavior
   multiSelect?: boolean;
   readonly?: boolean;
+  required?: boolean;
   isCaseSensitive?: boolean;
   flexibleWidth?: boolean; // Allow parent container to control width instead of forcing 100%
   // Event Handlers
@@ -46,6 +50,7 @@ export interface DropdownItem {
 
 export const DropdownEditor = ({
   className,
+  id,
   initialValue,
   options,
   placeholder,
@@ -54,6 +59,7 @@ export const DropdownEditor = ({
   fontSize,
   multiSelect,
   readonly,
+  required,
   isCaseSensitive,
   flexibleWidth = false,
   onChange,
@@ -67,7 +73,8 @@ export const DropdownEditor = ({
   const [selectedKeys, setSelectedKeys] = useState<string[]>(
     multiSelect ? getSelectedKeys(options, initialValue, serialization, isCaseSensitive) : []
   );
-  const [searchValue, setSearchValue] = useState<string>('');
+  const [searchValue, setSearchValue] = useState<string>();
+  const [isOpen, setIsOpen] = useState(false);
 
   const filteredOptions = useMemo(() => {
     if (!searchValue) {
@@ -92,7 +99,7 @@ export const DropdownEditor = ({
     const option = options.find((opt) => opt.key === optionValue);
     if (option) {
       setSelectedKey(option.key);
-      setSearchValue(''); // Clear search on selection
+      resetSearch();
       onChange?.({ value: [createLiteralValueSegment(option.value)] });
       customOnChangeHandler?.(option.key, option.displayName);
     }
@@ -105,7 +112,7 @@ export const DropdownEditor = ({
       const newKeys = isSelected ? selectedKeys.filter((key) => key !== option.key) : [...selectedKeys, option.key];
 
       setSelectedKeys(newKeys);
-      setSearchValue(''); // Clear search on selection
+      resetSearch();
 
       const selectedValues = newKeys.map((key) => getSelectedValue(options, key));
       onChange?.({
@@ -147,6 +154,10 @@ export const DropdownEditor = ({
         .join(', ')
     : options.find((opt) => opt.key === selectedKey)?.displayName || '';
 
+  const resetSearch = (): void => {
+    setSearchValue(undefined);
+  };
+
   const comboboxStyle = {
     height: height ? `${height}px` : '32px',
     fontSize: fontSize ? `${fontSize}px` : '14px',
@@ -154,8 +165,10 @@ export const DropdownEditor = ({
   };
 
   const comboboxProps = {
+    id,
     'aria-label': label,
     'aria-disabled': readonly ? true : undefined,
+    'aria-required': required ? true : undefined,
     disabled: readonly,
     placeholder:
       placeholder ??
@@ -164,7 +177,8 @@ export const DropdownEditor = ({
         id: 'WP8egw',
         description: 'Placeholder text for dropdown editor',
       }),
-    value: searchValue || selectedValue,
+    value: searchValue ?? selectedValue,
+    open: isOpen,
     selectedOptions: multiSelect ? selectedKeys : selectedKey ? [selectedKey] : [],
     multiselect: multiSelect,
     onOptionSelect: (_event: any, data: any) => {
@@ -172,9 +186,19 @@ export const DropdownEditor = ({
         multiSelect ? handleMultiSelect(data.optionValue) : handleOptionSelect(data.optionValue);
       }
     },
-    onInput: (event: any) => {
-      const value = (event.target as HTMLInputElement).value;
-      setSearchValue(value);
+    onInput: (event: FormEvent<HTMLInputElement>) => {
+      setSearchValue(event.currentTarget.value);
+    },
+    onBlur: resetSearch,
+    onOpenChange: (event: ComboboxOpenEvents, { open }: ComboboxOpenChangeData) => {
+      // Fluent toggles on input clicks; while editing, a click can just move the caret.
+      if (!open && searchValue !== undefined && event.type === 'click' && event.currentTarget instanceof HTMLInputElement) {
+        return;
+      }
+      setIsOpen(open);
+      if (!open) {
+        resetSearch();
+      }
     },
     style: comboboxStyle,
     'data-automation-id': dataAutomationId,

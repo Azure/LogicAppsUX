@@ -1,46 +1,18 @@
 import type { StaticResultRootSchemaType } from '..';
 import { RequiredMarkerSide, Label } from '..';
 import constants from '../constants';
+import { DropdownEditor, type DropdownItem } from '../dropdown';
+import { createLiteralValueSegment } from '../editor/base/utils/helper';
+import { useId } from '../useId';
 import { StaticResult } from './StaticResult';
 import { PropertyEditor } from './propertyEditor';
 import { initializePropertyValueInput } from './util';
-import type { IDropdownOption, IDropdownStyles, ITextFieldStyles } from '@fluentui/react';
-import { Dropdown, TextField } from '@fluentui/react';
+import type { ITextFieldStyles } from '@fluentui/react';
+import { TextField } from '@fluentui/react';
 import { ExtensionProperties, type OpenAPIV2 } from '@microsoft/logic-apps-shared';
 import { useMountEffect, useUpdateEffect } from '@react-hookz/web';
 import React, { useState } from 'react';
 import { useIntl } from 'react-intl';
-
-const dropdownStyles: Partial<IDropdownStyles> = {
-  root: {
-    minHeight: '30px',
-    fontSize: '14px',
-  },
-  dropdown: {
-    minHeight: '30px',
-  },
-  title: {
-    height: '30px',
-    fontSize: '14px',
-    lineHeight: '30px',
-  },
-  caretDownWrapper: {
-    paddingTop: '4px',
-  },
-};
-
-const dropdownRootStyles: Partial<IDropdownStyles> = {
-  ...dropdownStyles,
-  root: {
-    minHeight: '30px',
-    fontSize: '14px',
-    label: {
-      fontSize: '14px',
-      fontWeight: 600,
-      lineHeight: '40px',
-    },
-  },
-};
 
 export const textFieldStyles: Partial<ITextFieldStyles> = {
   fieldGroup: { width: '100%', fontSize: 14, minHeight: 30 },
@@ -56,10 +28,11 @@ interface StaticResultPropertyProps {
   updateParentProperties: (newPropertyValue: any) => void;
 }
 
-const onRenderLabel = (text: string, required?: boolean, isRoot?: boolean): JSX.Element => {
+const onRenderLabel = (text: string, required?: boolean, isRoot?: boolean, htmlFor?: string): JSX.Element => {
   return (
     <Label
       text={text}
+      htmlFor={htmlFor}
       isRequiredField={required}
       requiredMarkerSide={RequiredMarkerSide.LEFT}
       className={isRoot ? 'msla-static-result-label' : undefined}
@@ -76,9 +49,10 @@ function WrappedStaticResultProperty({
   updateParentProperties,
 }: StaticResultPropertyProps): JSX.Element {
   const intl = useIntl();
-  const [inputValue, setInputValue] = useState<string>('');
+  const [inputValue, setInputValue] = useState(() => initializePropertyValueInput(properties ?? {}, schema));
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [currProperties, setCurrProperties] = useState<OpenAPIV2.SchemaObject>(properties ?? {});
+  const enumDropdownId = useId('msla-static-result-enum');
 
   // only done on initialization - when a dropdown is selected and a component is rendered, to update
   // the parent with required/default value
@@ -94,23 +68,17 @@ function WrappedStaticResultProperty({
     updateParentProperties(currProperties);
   }, [currProperties]);
 
-  const getEnumValues = (): IDropdownOption[] => {
+  const getEnumValues = (): DropdownItem[] => {
     if (!schema.enum) {
       return [];
     }
-    return schema.enum.map((value) => {
-      return {
-        key: value,
-        text: value,
-      };
-    });
-  };
-
-  const selectDropdownKey = (_event: React.FormEvent<HTMLDivElement>, option?: IDropdownOption) => {
-    if (option) {
-      setInputValue(option.key as string);
-      updateParentProperties(option.key);
-    }
+    return [...schema.enum]
+      .map((value, index) => ({
+        key: `${index}`,
+        value,
+        displayName: String(value),
+      }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
   };
 
   const dropdownPlaceHolder = intl.formatMessage({
@@ -161,16 +129,28 @@ function WrappedStaticResultProperty({
       case constants.SWAGGER.TYPE.STRING: {
         if (schema.enum) {
           return (
-            <Dropdown
-              className="msla-static-result-property-dropdown"
-              styles={isRoot ? dropdownRootStyles : dropdownStyles}
-              options={getEnumValues()}
-              selectedKey={inputValue}
-              onChange={selectDropdownKey}
-              label={schema.title}
-              required={required}
-              placeholder={dropdownPlaceHolder}
-            />
+            <>
+              {onRenderLabel(schema.title ?? title, required, isRoot, enumDropdownId)}
+              <DropdownEditor
+                className="msla-static-result-property-dropdown"
+                id={enumDropdownId}
+                options={getEnumValues()}
+                initialValue={[createLiteralValueSegment(String(inputValue))]}
+                onChange={({ value }) => {
+                  const selectedValue = value[0]?.value;
+                  if (selectedValue !== undefined) {
+                    setInputValue(String(selectedValue));
+                    updateParentProperties(selectedValue);
+                  }
+                }}
+                label={schema.title ?? title}
+                placeholder={dropdownPlaceHolder}
+                isCaseSensitive
+                required={required}
+                height={30}
+                fontSize={14}
+              />
+            </>
           );
         }
         return (
