@@ -2718,7 +2718,8 @@ async function testDirectRegenerationRetainsRejectedClosureDiagnostics() {
       fs.readdirSync(batch).find((name) => name.startsWith('01-'))
     );
     assert.strictEqual(fs.existsSync(path.join(suiteRoot, 'workspaces', 'original-workspace', 'original.txt')), true);
-    assert.strictEqual(fs.existsSync(path.join(suiteRoot, 'runtime-dependencies')), true);
+    assert.strictEqual(fs.existsSync(unitRuntimeRoot), true);
+    assert.strictEqual(fs.existsSync(path.join(unitRuntimeRoot, '.e2e-dotnet-provision.json')), true);
     assert.strictEqual(fs.readFileSync(path.join(destination, 'final-result.json'), 'utf8'), rawResult);
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(destination, 'prompt-observations.jsonl'), 'utf8')), {
       phase: 'vscode-single',
