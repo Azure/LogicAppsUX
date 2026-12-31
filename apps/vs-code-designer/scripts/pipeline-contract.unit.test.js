@@ -5,6 +5,7 @@ const fs = require('fs');
 const { createRequire } = require('module');
 const os = require('os');
 const path = require('path');
+const ts = require('typescript');
 const { SUITE_ALIASES, SUITE_REGISTRY } = require('./e2e-cli-batch');
 const { OGF_E2E_SCENARIOS, getOgfScenariosForPhase } = require('./ogf-e2e-registry');
 const {
@@ -201,6 +202,7 @@ testLocalAzureToolsWrapperContractIfAvailable();
 testConsumerAdmissionContract();
 testAdoUnitLifecycleControlContract();
 testLifecycleObserverFixtureDependencyClosure();
+testLifecycleObserverFixtureDependencyParserControls();
 testVSStablePoolContract();
 testFullRollupNodeProvisioningContract();
 testDownloadedVSCodeRuntimeCleanupContract();
@@ -1436,15 +1438,59 @@ function testAdoUnitLifecycleControlContract() {
   assert.ok(packageManifest.scripts['test:e2e-cli:build'].endsWith('pnpm run test:e2e-cli:unit'));
 }
 
-function localScriptDependencyClosure(entry, visited = new Set()) {
-  if (visited.has(entry)) return visited;
-  visited.add(entry);
-  const source = read(`apps/vs-code-designer/scripts/${entry}`);
-  for (const match of source.matchAll(/require\(['"]\.\/([^'"]+)['"]\)/g)) {
-    const dependency = match[1].endsWith('.js') ? match[1] : `${match[1]}.js`;
-    localScriptDependencyClosure(dependency, visited);
+function resolveFixtureModule(scriptsRoot, requiringFile, specifier) {
+  let resolved;
+  try {
+    resolved = require.resolve(path.resolve(path.dirname(requiringFile), specifier));
+  } catch (error) {
+    throw new Error(`Missing static fixture dependency '${specifier}' from '${requiringFile}': ${error.message}`);
   }
-  return visited;
+  const canonicalRoot = fs.realpathSync(scriptsRoot);
+  const canonical = fs.realpathSync(resolved);
+  const relative = path.relative(canonicalRoot, canonical);
+  assert.ok(
+    relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
+    `Static fixture dependency escapes scripts root: ${specifier} from ${requiringFile}`
+  );
+  assert.equal(path.extname(canonical), '.js', `Static fixture dependency must resolve to JavaScript: ${canonical}`);
+  return canonical;
+}
+
+function staticCommonJsRequires(file) {
+  const source = fs.readFileSync(file, 'utf8');
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  assert.equal(sourceFile.parseDiagnostics.length, 0, `Fixture dependency source must parse cleanly: ${file}`);
+  const dependencies = [];
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+      assert.equal(node.arguments.length, 1, `Dynamic/invalid require arity is forbidden in fixture dependency closure: ${file}`);
+      const argument = node.arguments[0];
+      assert.ok(
+        ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument),
+        `Dynamic require is forbidden in fixture dependency closure: ${file}`
+      );
+      if (argument.text.startsWith('./') || argument.text.startsWith('../')) dependencies.push(argument.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return dependencies;
+}
+
+function localScriptDependencyClosure(entry, options = {}) {
+  const scriptsRoot = fs.realpathSync(options.scriptsRoot ?? path.join(repoRoot, 'apps', 'vs-code-designer', 'scripts'));
+  const entryFile = resolveFixtureModule(scriptsRoot, path.join(scriptsRoot, '__entry__.js'), `./${entry}`);
+  const visited = new Set();
+  const visit = (file) => {
+    const canonical = fs.realpathSync(file);
+    if (visited.has(canonical)) return;
+    visited.add(canonical);
+    for (const specifier of staticCommonJsRequires(canonical)) {
+      visit(resolveFixtureModule(scriptsRoot, canonical, specifier));
+    }
+  };
+  visit(entryFile);
+  return new Set([...visited].map((file) => path.relative(scriptsRoot, file).replace(/\\/g, '/')));
 }
 
 function testLifecycleObserverFixtureDependencyClosure() {
@@ -1453,6 +1499,54 @@ function testLifecycleObserverFixtureDependencyClosure() {
     [...LIFECYCLE_OBSERVER_FIXTURE_FILES].sort(),
     'Pipeline fixture staging must include every local require reachable from vscode-lifecycle-observer.js'
   );
+}
+
+function testLifecycleObserverFixtureDependencyParserControls() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-require-closure-'));
+  const scriptsRoot = path.join(root, 'scripts');
+  const writeFixture = (relative, source) => {
+    const file = path.join(scriptsRoot, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, source);
+  };
+  try {
+    writeFixture(
+      'entry.js',
+      [
+        "// require('./comment-ghost')",
+        'const ghost = "require(\'./string-ghost\')";',
+        "require('./nested/child');",
+        "require('./directory');",
+        "require('./cycle-a');",
+      ].join('\n')
+    );
+    writeFixture('nested/child.js', "require('../shared');");
+    writeFixture('shared.js', 'module.exports = true;');
+    writeFixture('directory/index.js', 'module.exports = true;');
+    writeFixture('cycle-a.js', "require('./cycle-b');");
+    writeFixture('cycle-b.js', "require('./cycle-a');");
+    fs.realpathSync(scriptsRoot);
+    assert.deepStrictEqual([...localScriptDependencyClosure('entry.js', { scriptsRoot })].sort(), [
+      'cycle-a.js',
+      'cycle-b.js',
+      'directory/index.js',
+      'entry.js',
+      'nested/child.js',
+      'shared.js',
+    ]);
+
+    writeFixture('dynamic.js', 'const target = "./shared"; require(target);');
+    assert.throws(() => localScriptDependencyClosure('dynamic.js', { scriptsRoot }), /Dynamic require is forbidden/);
+
+    writeFixture('missing.js', "require('./not-created');");
+    assert.throws(() => localScriptDependencyClosure('missing.js', { scriptsRoot }), /Missing static fixture dependency/);
+
+    fs.writeFileSync(path.join(root, 'outside.js'), 'module.exports = true;');
+    writeFixture('outside-attempt.js', "require('./../outside');");
+    assert.throws(() => localScriptDependencyClosure('outside-attempt.js', { scriptsRoot }), /escapes scripts root/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 function testConsumerAdmissionContract() {
