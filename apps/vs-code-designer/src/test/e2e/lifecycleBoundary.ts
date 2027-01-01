@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { shutdownLifecycleHosts } from './lifecycleShutdown';
 
 let observer: { shutdown(): Promise<void>; receipt?: string } | undefined;
 suiteSetup(async function () {
@@ -18,5 +19,12 @@ suiteSetup(async function () {
 });
 suiteTeardown(async function () {
   this.timeout(30_000);
-  await observer?.shutdown();
+  const directory = process.env.LA_E2E_LIFECYCLE_DIR;
+  if (!directory) {
+    return;
+  }
+  if (!observer?.receipt) {
+    throw new Error('Current-host lifecycle recorder receipt unavailable');
+  }
+  await shutdownLifecycleHosts({ directory, currentHostReceipt: observer.receipt });
 });

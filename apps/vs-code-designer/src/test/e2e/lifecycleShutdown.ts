@@ -1,0 +1,148 @@
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
+
+type NativeIdentity = {
+  startTimeTicks?: unknown;
+  identity?: {
+    startTimeTicks?: unknown;
+  };
+};
+
+export type LifecycleBoundaryRecord = NativeIdentity & {
+  kind?: unknown;
+  extensionHostPid?: unknown;
+  nativeIdentity?: {
+    processes?: Array<NativeIdentity & { pid?: unknown }>;
+  };
+  productDeactivationFailed?: unknown;
+};
+
+export type LifecycleShutdownResult = {
+  targetHostKeys: string[];
+  terminalHostKeys: string[];
+};
+
+type LifecycleShutdownOptions = {
+  directory: string;
+  currentHostReceipt: string;
+  timeoutMs?: number;
+  pollIntervalMs?: number;
+};
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function identityKey(record: NativeIdentity & { pid?: unknown }): string | undefined {
+  if (!Number.isSafeInteger(record.pid) || (record.pid as number) <= 0) {
+    return undefined;
+  }
+  const ticks = record.identity?.startTimeTicks ?? record.startTimeTicks;
+  if (typeof ticks !== 'string' || ticks.length === 0) {
+    return undefined;
+  }
+  return `${record.pid}:${ticks}`;
+}
+
+function extensionHostIdentity(record: LifecycleBoundaryRecord): string | undefined {
+  if (!Number.isSafeInteger(record.extensionHostPid) || (record.extensionHostPid as number) <= 0) {
+    return undefined;
+  }
+  const host = record.nativeIdentity?.processes?.find((process) => process.pid === record.extensionHostPid);
+  return host ? identityKey(host) : undefined;
+}
+
+function readLifecycleBoundaryFile(file: string): LifecycleBoundaryRecord[] {
+  const value = fs.readFileSync(file, 'utf8');
+  const lines = value.split('\n');
+  if (lines.at(-1) !== '') {
+    lines.pop();
+  }
+  return lines.filter(Boolean).map((line) => JSON.parse(line) as LifecycleBoundaryRecord);
+}
+
+export function readLifecycleBoundaryRecords(directory: string): LifecycleBoundaryRecord[] {
+  return fs
+    .readdirSync(directory)
+    .filter((entry) => entry.endsWith('.observer.jsonl'))
+    .flatMap((entry) => readLifecycleBoundaryFile(path.join(directory, entry)));
+}
+
+export function summarizeLifecycleShutdownCoverage(records: LifecycleBoundaryRecord[]): {
+  startedHostKeys: string[];
+  terminalHostKeys: string[];
+  pendingHostKeys: string[];
+} {
+  const started = new Set<string>();
+  const terminal = new Set<string>();
+
+  for (const record of records) {
+    const key = extensionHostIdentity(record);
+    if (!key) {
+      continue;
+    }
+    if (record.kind === 'startup') {
+      started.add(key);
+    } else if (record.kind === 'shutdown' || record.kind === 'error') {
+      terminal.add(key);
+    }
+  }
+
+  const startedHostKeys = [...started].sort();
+  const terminalHostKeys = [...terminal].filter((key) => started.has(key)).sort();
+  const pendingHostKeys = startedHostKeys.filter((key) => !terminal.has(key));
+  return { startedHostKeys, terminalHostKeys, pendingHostKeys };
+}
+
+/**
+ * Broadcast shutdown while the owner-local trigger remains present, and wait
+ * for terminal proof from every exact PID + creation identity admitted before
+ * or during teardown. Keeping the trigger prevents a late-starting owned host
+ * from escaping shutdown after the test-running host has completed.
+ */
+export async function shutdownLifecycleHosts({
+  directory,
+  currentHostReceipt,
+  timeoutMs = 25_000,
+  pollIntervalMs = 100,
+}: LifecycleShutdownOptions): Promise<LifecycleShutdownResult> {
+  assert.ok(path.isAbsolute(directory), 'Lifecycle owner directory must be absolute');
+  assert.ok(path.isAbsolute(currentHostReceipt), 'Current lifecycle receipt must be absolute');
+  const relativeReceipt = path.relative(directory, currentHostReceipt);
+  assert.ok(
+    relativeReceipt && !relativeReceipt.startsWith('..') && !path.isAbsolute(relativeReceipt),
+    'Current lifecycle receipt escaped the native owner'
+  );
+
+  const currentCoverage = summarizeLifecycleShutdownCoverage(readLifecycleBoundaryFile(currentHostReceipt));
+  assert.strictEqual(currentCoverage.startedHostKeys.length, 1, 'Current extension-host identity is unavailable or ambiguous');
+  const currentHostKey = currentCoverage.startedHostKeys[0];
+  const initialCoverage = summarizeLifecycleShutdownCoverage(readLifecycleBoundaryRecords(directory));
+  assert.ok(initialCoverage.startedHostKeys.includes(currentHostKey), 'Current extension host was not admitted by the native owner');
+
+  const targetHostKeys = new Set(initialCoverage.startedHostKeys);
+  const trigger = path.join(directory, 'shutdown.trigger');
+  fs.writeFileSync(trigger, '', { flag: 'wx' });
+  const deadline = Date.now() + timeoutMs;
+
+  for (;;) {
+    const records = readLifecycleBoundaryRecords(directory);
+    assert.ok(
+      !records.some((record) => record.kind === 'error' && record.productDeactivationFailed === true),
+      'Actual original product deactivation failed'
+    );
+    const coverage = summarizeLifecycleShutdownCoverage(records);
+    for (const hostKey of coverage.startedHostKeys) {
+      targetHostKeys.add(hostKey);
+    }
+    const terminalHostKeys = new Set(coverage.terminalHostKeys);
+    const pendingHostKeys = [...targetHostKeys].filter((hostKey) => !terminalHostKeys.has(hostKey));
+    if (pendingHostKeys.length === 0) {
+      return {
+        targetHostKeys: [...targetHostKeys].sort(),
+        terminalHostKeys: [...terminalHostKeys].filter((hostKey) => targetHostKeys.has(hostKey)).sort(),
+      };
+    }
+    assert.ok(Date.now() < deadline, `Exact extension-host shutdown proof unavailable: ${pendingHostKeys.sort().join(', ')}`);
+    await delay(pollIntervalMs);
+  }
+}
