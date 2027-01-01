@@ -1715,11 +1715,34 @@ test('Linux root child defers its baseline until the expected exec replaces the 
   const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
   const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
   assert.ok(source.includes('static char self_executable[PATH_MAX];'));
+  assert.ok(source.includes('static pid_t launched_root_pid;'));
+  assert.ok(source.includes('static unsigned long long launched_root_started;'));
   assert.ok(source.includes('readlink("/proc/self/exe", self_executable, sizeof(self_executable) - 1)'));
-  const defer = 'if (!record->captured && record->parent == (unsigned long)getpid() && !strcmp(candidate.executable, self_executable))';
-  assert.ok(capture.includes(defer));
-  assert.ok(capture.indexOf(defer) < capture.indexOf('strcmp(candidate.executable, record->executable) != 0'));
-  assert.ok(capture.indexOf(defer) < capture.indexOf('candidate.captured = 1;'));
+  assert.ok(source.includes('launched_root_pid = root_pid;'));
+  assert.ok(source.includes('syscall(SYS_pidfd_open, root_pid, 0)'));
+  assert.ok(source.includes('read_stat(root_pid, &launched_root) == 0 && !exited(&launched_root)'));
+  assert.ok(source.includes('launched_root_started = launched_root.started;'));
+  const rootCheck = 'record->pid == launched_root_pid';
+  const startCheck = 'record->started == launched_root_started';
+  const selfCheck = '!strcmp(candidate.executable, self_executable)';
+  assert.ok(capture.includes(rootCheck));
+  assert.ok(capture.includes(startCheck));
+  assert.ok(capture.includes(selfCheck));
+  assert.ok(capture.indexOf(rootCheck) < capture.indexOf('strcmp(candidate.executable, record->executable) != 0'));
+  assert.ok(capture.indexOf(startCheck) < capture.indexOf('candidate.captured = 1;'));
+  const shouldDefer = (record, executable) =>
+    !record.captured && record.pid === 101 && record.started === '12345' && executable === '/native/containment-host';
+  assert.equal(shouldDefer({ pid: 101, started: '12345', captured: false }, '/native/containment-host'), true);
+  assert.equal(
+    shouldDefer({ pid: 202, parentPid: 1, started: '22345', captured: false }, '/native/containment-host'),
+    false,
+    'A subreaper-adopted direct child cannot receive the root exemption'
+  );
+  assert.equal(
+    shouldDefer({ pid: 101, started: '99999', captured: false }, '/native/containment-host'),
+    false,
+    'A reused root PID cannot receive the exemption'
+  );
 });
 
 test('Linux observed executable or command transition invalidates the retained identity', () => {

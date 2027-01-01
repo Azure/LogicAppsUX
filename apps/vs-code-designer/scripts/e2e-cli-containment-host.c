@@ -200,6 +200,8 @@ static int original_count;
 static int ownership_failed;
 static char boot_id[64];
 static char self_executable[PATH_MAX];
+static pid_t launched_root_pid;
+static unsigned long long launched_root_started;
 static const char *lifecycle_directory;
 
 #define HISTORY_BUCKETS 32771
@@ -318,7 +320,10 @@ static void capture_process(process_diagnostic *record) {
   ssize_t size = readlinkat(proc, "exe", candidate.executable, sizeof(candidate.executable) - 1);
   if (size <= 0 || size >= (ssize_t)sizeof(candidate.executable) - 1) { close(proc); return; }
   candidate.executable[size] = '\0';
-  if (!record->captured && record->parent == (unsigned long)getpid() && !strcmp(candidate.executable, self_executable)) {
+  if (!record->captured &&
+      record->pid == launched_root_pid &&
+      record->started == launched_root_started &&
+      !strcmp(candidate.executable, self_executable)) {
     close(proc);
     return;
   }
@@ -902,6 +907,14 @@ int main(int argc, char **argv) {
   if (setpgid(root_pid, root_pid) != 0 && errno != EACCES && errno != ESRCH) {
     kill(root_pid, SIGKILL);
     return 126;
+  }
+  launched_root_pid = root_pid;
+  process_diagnostic launched_root = { .pid = root_pid, .pidfd = (int)syscall(SYS_pidfd_open, root_pid, 0) };
+  if (launched_root.pidfd >= 0) {
+    if (read_stat(root_pid, &launched_root) == 0 && !exited(&launched_root)) {
+      launched_root_started = launched_root.started;
+    }
+    close(launched_root.pidfd);
   }
 
   int root_status = 0;
