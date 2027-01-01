@@ -31,6 +31,7 @@ export type LifecycleRecorderApi = {
 type LifecycleShutdownOptions = {
   directory: string;
   currentHostReceipt: string;
+  target?: 'all-admitted-hosts' | 'current-host';
   timeoutMs?: number;
   pollIntervalMs?: number;
   stabilizationMs?: number;
@@ -110,7 +111,7 @@ export async function finalizeLifecycleBoundary(directory: string, recorderApi: 
   const receipt = await recorderApi.getReceipt();
   assert.ok(receipt, 'Current-host lifecycle recorder receipt unavailable');
   const currentShutdown = recorderApi.shutdown();
-  const exactHostShutdown = shutdownLifecycleHosts({ directory, currentHostReceipt: receipt });
+  const exactHostShutdown = shutdownLifecycleHosts({ directory, currentHostReceipt: receipt, target: 'current-host' });
   const [, result] = await Promise.all([currentShutdown, exactHostShutdown]);
   return result;
 }
@@ -124,6 +125,7 @@ export async function finalizeLifecycleBoundary(directory: string, recorderApi: 
 export async function shutdownLifecycleHosts({
   directory,
   currentHostReceipt,
+  target = 'all-admitted-hosts',
   timeoutMs = 25_000,
   pollIntervalMs = 100,
   stabilizationMs = 500,
@@ -145,7 +147,7 @@ export async function shutdownLifecycleHosts({
   const initialCoverage = summarizeLifecycleShutdownCoverage(readLifecycleBoundaryRecords(directory));
   assert.ok(initialCoverage.startedHostKeys.includes(currentHostKey), 'Current extension host was not admitted by the native owner');
 
-  const targetHostKeys = new Set(initialCoverage.startedHostKeys);
+  const targetHostKeys = new Set(target === 'current-host' ? [currentHostKey] : initialCoverage.startedHostKeys);
   const trigger = path.join(directory, 'shutdown.trigger');
   fs.writeFileSync(trigger, '', { flag: 'wx' });
   const deadline = now() + timeoutMs;
@@ -167,8 +169,10 @@ export async function shutdownLifecycleHosts({
       'Actual original product deactivation failed'
     );
     const coverage = summarizeLifecycleShutdownCoverage(records);
-    for (const hostKey of coverage.startedHostKeys) {
-      targetHostKeys.add(hostKey);
+    if (target === 'all-admitted-hosts') {
+      for (const hostKey of coverage.startedHostKeys) {
+        targetHostKeys.add(hostKey);
+      }
     }
     const terminalHostKeys = new Set(coverage.terminalHostKeys);
     const pendingHostKeys = [...targetHostKeys].filter((hostKey) => !terminalHostKeys.has(hostKey));

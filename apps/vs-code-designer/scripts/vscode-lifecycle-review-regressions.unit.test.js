@@ -906,7 +906,7 @@ test('MSN actual observer records hashed exact debug identity and preserves prod
   }
 });
 
-function cliRecorderHarness(f, install) {
+function cliRecorderHarness(f, install, controls = {}) {
   const exports = {};
   vm.runInNewContext(
     fs.readFileSync(path.join(__dirname, 'fixtures/lifecycle-recorder/extension.js'), 'utf8'),
@@ -918,7 +918,8 @@ function cliRecorderHarness(f, install) {
           : id === '../../vscode-lifecycle-observer'
             ? { installLifecycleObserver: install }
             : id === '../../../src/test/ui/codefulTaskRecorderExtension/lifecycleShutdownTrigger'
-              ? require(path.join(__dirname, '../src/test/ui/codefulTaskRecorderExtension/lifecycleShutdownTrigger'))
+              ? (controls.lifecycleShutdownTrigger ??
+                require(path.join(__dirname, '../src/test/ui/codefulTaskRecorderExtension/lifecycleShutdownTrigger')))
               : require(id),
       process: { env: f.launch.environment },
       console: { error() {} },
@@ -1032,10 +1033,14 @@ test('CLI recorder real reload hook awaits pending observer installation and ori
   }
 });
 
-test('generic lifecycle teardown drives real recorder APIs and exact terminal proof for every host', async () => {
+test('generic lifecycle teardown proves the current host without deadlocking a blocked sibling host', async () => {
   const f = fixture();
-  const { finalizeLifecycleBoundary } = require('../out/test/e2e/lifecycleShutdown');
-  const createRecorder = (pid, startTimeTicks) => {
+  const {
+    finalizeLifecycleBoundary,
+    readLifecycleBoundaryRecords,
+    summarizeLifecycleShutdownCoverage,
+  } = require('../out/test/e2e/lifecycleShutdown');
+  const createRecorder = (pid, startTimeTicks, controls) => {
     const receipt = path.join(f.launch.directory, `${pid}.observer.jsonl`);
     const nativeIdentity = {
       processes: [
@@ -1055,21 +1060,25 @@ test('generic lifecycle teardown drives real recorder APIs and exact terminal pr
       })}\n`
     );
     let shutdowns = 0;
-    const recorder = cliRecorderHarness(f, async () => ({
-      receipt,
-      shutdown: async () => {
-        shutdowns++;
-        fs.appendFileSync(
-          receipt,
-          `${JSON.stringify({
-            kind: 'shutdown',
-            extensionHostPid: pid,
-            nativeIdentity,
-          })}\n`
-        );
-      },
-      dispose() {},
-    }));
+    const recorder = cliRecorderHarness(
+      f,
+      async () => ({
+        receipt,
+        shutdown: async () => {
+          shutdowns++;
+          fs.appendFileSync(
+            receipt,
+            `${JSON.stringify({
+              kind: 'shutdown',
+              extensionHostPid: pid,
+              nativeIdentity,
+            })}\n`
+          );
+        },
+        dispose() {},
+      }),
+      controls
+    );
     return {
       api: recorder.activate(f.context),
       get shutdowns() {
@@ -1078,14 +1087,28 @@ test('generic lifecycle teardown drives real recorder APIs and exact terminal pr
     };
   };
   const current = createRecorder(101, 'current-filetime');
-  const sibling = createRecorder(202, 'sibling-filetime');
+  const sibling = createRecorder(202, 'sibling-filetime', {
+    // Replays the ADO condition: the secondary extension host is unresponsive
+    // while Mocha teardown runs, so it cannot poll the shared trigger yet.
+    lifecycleShutdownTrigger: {
+      watchLifecycleShutdownTrigger: () => ({ dispose() {} }),
+    },
+  });
   try {
     assert.deepEqual(await finalizeLifecycleBoundary(f.launch.directory, current.api), {
-      targetHostKeys: ['101:current-filetime', '202:sibling-filetime'],
-      terminalHostKeys: ['101:current-filetime', '202:sibling-filetime'],
+      targetHostKeys: ['101:current-filetime'],
+      terminalHostKeys: ['101:current-filetime'],
     });
     assert.equal(current.shutdowns, 1, 'Generic teardown must directly shut down the current recorder host');
-    assert.equal(sibling.shutdowns, 1, 'Owner-local broadcast must shut down the sibling recorder host');
+    assert.equal(sibling.shutdowns, 0, 'Mocha teardown must not deadlock waiting for an unresponsive sibling host');
+    assert.ok(fs.existsSync(path.join(f.launch.directory, 'shutdown.trigger')), 'The broadcast must remain for sibling teardown');
+    await sibling.api.shutdown();
+    assert.equal(sibling.shutdowns, 1, 'VS Code host termination must invoke the sibling recorder shutdown');
+    assert.deepEqual(summarizeLifecycleShutdownCoverage(readLifecycleBoundaryRecords(f.launch.directory)), {
+      startedHostKeys: ['101:current-filetime', '202:sibling-filetime'],
+      terminalHostKeys: ['101:current-filetime', '202:sibling-filetime'],
+      pendingHostKeys: [],
+    });
   } finally {
     await Promise.allSettled([current.api.shutdown(), sibling.api.shutdown()]);
     f.cleanup();
