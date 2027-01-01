@@ -124,6 +124,57 @@ function nativeRecord(pid, startTimeTicks = '123456789') {
   };
 }
 
+test('one-shot task PID capture retries provisional identity until captured and fails if it never stabilizes', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'provisional-pid-observer-'));
+  const pid = 801;
+  const responders = [];
+  const responder = (recordForAttempt) => {
+    let attempts = 0;
+    const timer = setInterval(() => {
+      for (const entry of fs.readdirSync(root).filter((file) => file.endsWith('.request'))) {
+        const request = path.join(root, entry);
+        const response = `${request}.response`;
+        if (fs.existsSync(response)) continue;
+        attempts++;
+        const record = recordForAttempt(attempts);
+        fs.writeFileSync(
+          `${response}.tmp`,
+          JSON.stringify({
+            observedAtUtc: new Date().toISOString(),
+            ownershipComplete: true,
+            processes: [record],
+          })
+        );
+        fs.renameSync(`${response}.tmp`, response);
+        fs.rmSync(request, { force: true });
+      }
+    }, 5);
+    const control = { attempts: () => attempts, stop: () => clearInterval(timer) };
+    responders.push(control);
+    return control;
+  };
+  try {
+    const stabilizing = responder((attempt) => (attempt === 1 ? { pid, metadataStatus: 'identity-provisional' } : nativeRecord(pid)));
+    const captured = await observeProcesses(root, [pid], [], { stabilizationTimeoutMs: 500 });
+    stabilizing.stop();
+    assert.equal(stabilizing.attempts(), 2);
+    assert.equal(captured.processes[0].metadataStatus, 'captured');
+    assert.equal(fs.readdirSync(root).filter((file) => file.endsWith('.response')).length, 1);
+    fs.rmSync(captured.receipt, { force: true });
+
+    const neverStable = responder(() => ({ pid, metadataStatus: 'identity-provisional' }));
+    await assert.rejects(
+      observeProcesses(root, [pid], [], { stabilizationTimeoutMs: 120 }),
+      /did not stabilize before the dedicated deadline/
+    );
+    neverStable.stop();
+    assert.ok(neverStable.attempts() >= 2);
+  } finally {
+    for (const control of responders) control.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function fixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'la-review-controls-')));
   const profile = path.join(root, 'profile');

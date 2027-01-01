@@ -62,6 +62,10 @@ blocked/failed. Do not waive a process by executable/module basename.
    it. Without a transition, the stable identity locks only when the window
    closes. A second change, post-window/post-capture transition, PID reuse or
    exit before final stabilization cannot authorize lineage.
+   One-shot native PID observers (including task-process starts) re-request an
+   `identity-provisional` PID for a dedicated 2.5-second stabilization deadline;
+   captured or terminal/identity-changed status returns immediately, while a
+   never-stable PID fails explicitly. This does not extend suite timeouts.
    Indirect, reused, non-overlapping, ambiguous or foreign parents fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate

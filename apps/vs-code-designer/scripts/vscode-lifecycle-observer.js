@@ -172,37 +172,61 @@ function readRealJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-async function observeProcesses(directory, pids, ports = []) {
-  const request = path.join(directory, `${crypto.randomUUID()}.request`);
+async function observeProcesses(directory, pids, ports = [], options = {}) {
   const ids = [...new Set(pids)];
+  const expectedIds = [...ids].sort((a, b) => a - b);
+  const pause = options.delay ?? delay;
+  const stabilizationTimeoutMs = options.stabilizationTimeoutMs ?? 2500;
   assert.ok(ids.length <= 64 && ids.every((pid) => Number.isSafeInteger(pid) && pid > 0), 'Invalid scoped PID request');
   assert.ok(ports.length <= 64 && ports.every((port) => Number.isSafeInteger(port) && port > 0 && port <= 65535));
-  // Publish a complete request atomically; the retained owner polls concurrently.
-  fs.writeFileSync(`${request}.tmp`, [...ids, ...ports.map((port) => `port:${port}`)].join('\n'), { flag: 'wx' });
-  fs.renameSync(`${request}.tmp`, request);
-  const response = `${request}.response`;
-  const deadline = Date.now() + 10_000;
-  while (!fs.existsSync(response)) {
-    assert.ok(Date.now() < deadline, 'Retained native owner did not answer the scoped PID request');
-    await delay(50);
+  let stabilizationDeadline;
+  for (;;) {
+    const request = path.join(directory, `${crypto.randomUUID()}.request`);
+    // Publish a complete request atomically; the retained owner polls concurrently.
+    fs.writeFileSync(`${request}.tmp`, [...ids, ...ports.map((port) => `port:${port}`)].join('\n'), { flag: 'wx' });
+    fs.renameSync(`${request}.tmp`, request);
+    const response = `${request}.response`;
+    const responseDeadline = stabilizationDeadline ?? Date.now() + 10_000;
+    while (!fs.existsSync(response)) {
+      if (Date.now() >= responseDeadline) {
+        fs.rmSync(request, { force: true });
+        fs.rmSync(response, { force: true });
+        assert.fail(
+          stabilizationDeadline
+            ? 'Native PID identity did not stabilize before the dedicated deadline'
+            : 'Retained native owner did not answer the scoped PID request'
+        );
+      }
+      await pause(50);
+    }
+    const native = readRealJson(response);
+    if (stabilizationDeadline && Date.now() >= stabilizationDeadline) {
+      fs.rmSync(response, { force: true });
+      assert.fail('Native PID identity did not stabilize before the dedicated deadline');
+    }
+    assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native observation timestamp unavailable');
+    assert.ok(Array.isArray(native.processes) && native.processes.length === ids.length, 'Native observer returned incomplete PID data');
+    assert.deepEqual(
+      native.processes.map((record) => record.pid).sort((a, b) => a - b),
+      expectedIds,
+      'Native observer returned different PIDs'
+    );
+    assert.ok(
+      process.platform === 'linux' ? native.ownershipComplete === true : native.ownershipComplete !== false,
+      'Native retained ancestry observation is incomplete'
+    );
+    if (ports.length) {
+      assert.deepEqual(native.requestedPorts, ports, 'Native current listener proof unavailable');
+      assert.ok(Array.isArray(native.listeners), 'Native current listener proof unavailable');
+    }
+    if (!native.processes.some((record) => record.metadataStatus === 'identity-provisional')) {
+      return { receipt: response, ...native };
+    }
+    fs.rmSync(response, { force: true });
+    stabilizationDeadline ??= Date.now() + stabilizationTimeoutMs;
+    assert.ok(Date.now() < stabilizationDeadline, 'Native PID identity did not stabilize before the dedicated deadline');
+    await pause(50);
   }
-  const native = readRealJson(response);
-  assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native observation timestamp unavailable');
-  assert.ok(Array.isArray(native.processes) && native.processes.length === ids.length, 'Native observer returned incomplete PID data');
-  assert.deepEqual(
-    native.processes.map((record) => record.pid).sort((a, b) => a - b),
-    ids.sort((a, b) => a - b),
-    'Native observer returned different PIDs'
-  );
-  assert.ok(
-    process.platform === 'linux' ? native.ownershipComplete === true : native.ownershipComplete !== false,
-    'Native retained ancestry observation is incomplete'
-  );
-  if (ports.length) {
-    assert.deepEqual(native.requestedPorts, ports, 'Native current listener proof unavailable');
-    assert.ok(Array.isArray(native.listeners), 'Native current listener proof unavailable');
-  }
-  return { receipt: response, ...native };
 }
 
 function assertParentChildLifetime(parent, child) {

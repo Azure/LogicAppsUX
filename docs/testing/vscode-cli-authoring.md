@@ -44,6 +44,10 @@ repeated host identity remains provisional until the bounded startup window
 closes; it cannot authorize lineage early. A second transition,
 post-window/post-capture change, PID reuse or exit before final stabilization
 remains unavailable/invalid. Numeric PID equality is insufficient.
+One-shot PID requests, including `onDidStartTaskProcess`, retry only
+`identity-provisional` responses within a dedicated 2.5-second deadline aligned
+to this window. Captured or terminal/changed status returns immediately; deadline
+expiry fails closed without increasing a generic suite timeout.
 This is not a basename exception or cleanup waiver; indirect, reused,
 non-overlapping, ambiguous or foreign lineage still fails, and recovery plus
 real subsequent startup remain mandatory.
