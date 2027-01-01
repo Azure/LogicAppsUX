@@ -24,11 +24,7 @@ import AdmZip from 'adm-zip';
 import { DEFAULT_STORAGE_FOLDER, ExTester } from 'vscode-extension-tester';
 import { getExTesterCliEnvironment, resolveCachedExTesterRuntime } from './extesterRuntime';
 import { isExecutableFile } from './runtimeBinaryCheck';
-import {
-  isLifecyclePhaseRollupAccepted,
-  lifecycleCompilerIsolationEnvironment,
-  patchCodefulTasksFileForSharedCompilation,
-} from './lifecycleFinalizationShared';
+import { isLifecyclePhaseRollupAccepted, lifecycleCompilerIsolationEnvironment } from './lifecycleFinalizationShared';
 import {
   type CustomCodeDotNetTarget,
   canonicalizeDotNetBinary,
@@ -2538,8 +2534,6 @@ namespace ${namespaceName}
     }
     fs.writeFileSync(programFile, patchedProgram, 'utf8');
 
-    const patchedTaskLabels = patchCodefulTasksFileForSharedCompilation(tasksFile);
-
     for (const connectionArtifact of ['connections.json', 'parameters.json']) {
       const artifactPath = path.join(entry.appDir, connectionArtifact);
       if (fs.existsSync(artifactPath)) {
@@ -2549,7 +2543,7 @@ namespace ${namespaceName}
     }
 
     console.log(`  Patched ${variant} generated codeful workflow to built-in HTTP trigger + Response: ${workflowFile}`);
-    console.log(`  Disabled shared compilation for ${variant} codeful tasks: ${patchedTaskLabels.join(', ')}`);
+    console.log(`  Preserved canonical ${variant} tasks.json; compiler isolation is supplied by the contained phase environment`);
   };
 
   const removeDesignTimeEvidence = async (entry: CodefulWorkspaceEntry, variant: string): Promise<void> => {

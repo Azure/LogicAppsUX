@@ -152,6 +152,10 @@ describe('ExTester cached runtime controls (no downloads or native launch)', () 
       spawn.indexOf('...lifecycleCompilerIsolationEnvironment') > spawn.indexOf('...process.env'),
       'Compiler isolation must override ambient ExTester/Code environment values'
     );
+    assert.ok(
+      !runner.includes('patchCodefulTasksFileForSharedCompilation(tasksFile)'),
+      'Compiler isolation must not mutate generated tasks.json and trigger project consistency regeneration'
+    );
   });
 
   it('proves the real ExTester phase worker observes the exact compiler-isolation environment at runtime', () => {
