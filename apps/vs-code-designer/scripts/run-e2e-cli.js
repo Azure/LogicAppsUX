@@ -1672,6 +1672,7 @@ function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePl
     'not-in-job',
     'not-in-containment',
     'inspection-failed',
+    'identity-changed',
   ]);
   const safeMarkerPattern = /^(?:--type|--utility-sub-type)=[A-Za-z0-9._-]{1,128}$/;
   const safeModulePattern = /^[^\\/:*?"<>|]{1,128}\.(?:c?js|mjs|dll|exe|ps1)$/i;

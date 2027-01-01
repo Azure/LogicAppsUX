@@ -199,6 +199,7 @@ static process_diagnostic originals[16384];
 static int original_count;
 static int ownership_failed;
 static char boot_id[64];
+static char self_executable[PATH_MAX];
 static const char *lifecycle_directory;
 
 #define HISTORY_BUCKETS 32771
@@ -317,6 +318,10 @@ static void capture_process(process_diagnostic *record) {
   ssize_t size = readlinkat(proc, "exe", candidate.executable, sizeof(candidate.executable) - 1);
   if (size <= 0 || size >= (ssize_t)sizeof(candidate.executable) - 1) { close(proc); return; }
   candidate.executable[size] = '\0';
+  if (!record->captured && record->parent == (unsigned long)getpid() && !strcmp(candidate.executable, self_executable)) {
+    close(proc);
+    return;
+  }
   if (record->captured && strcmp(candidate.executable, record->executable) != 0) {
     record->captured = 0;
     record->identity_changed = 1;
@@ -860,6 +865,11 @@ int main(int argc, char **argv) {
   }
   const char *receipt_path = argv[1];
   lifecycle_directory = getenv("LA_E2E_LIFECYCLE_DIR");
+  ssize_t self_executable_size = readlink("/proc/self/exe", self_executable, sizeof(self_executable) - 1);
+  if (self_executable_size <= 0 || self_executable_size >= (ssize_t)sizeof(self_executable) - 1) {
+    return 126;
+  }
+  self_executable[self_executable_size] = '\0';
   FILE *boot = fopen("/proc/sys/kernel/random/boot_id", "r");
   if (boot) { if (!fgets(boot_id, sizeof(boot_id), boot)) boot_id[0] = '\0'; fclose(boot); }
   boot_id[strcspn(boot_id, "\r\n")] = '\0';

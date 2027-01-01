@@ -1711,6 +1711,17 @@ test('Linux process refresh preserves the prior captured identity when the paren
   assert.ok(capture.indexOf('*record = candidate;') > capture.indexOf('strcmp(executable_after, candidate.executable) == 0'));
 });
 
+test('Linux root child defers its baseline until the expected exec replaces the containment-host image', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
+  assert.ok(source.includes('static char self_executable[PATH_MAX];'));
+  assert.ok(source.includes('readlink("/proc/self/exe", self_executable, sizeof(self_executable) - 1)'));
+  const defer = 'if (!record->captured && record->parent == (unsigned long)getpid() && !strcmp(candidate.executable, self_executable))';
+  assert.ok(capture.includes(defer));
+  assert.ok(capture.indexOf(defer) < capture.indexOf('strcmp(candidate.executable, record->executable) != 0'));
+  assert.ok(capture.indexOf(defer) < capture.indexOf('candidate.captured = 1;'));
+});
+
 test('Linux observed executable or command transition invalidates the retained identity', () => {
   const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
   const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
@@ -1720,6 +1731,45 @@ test('Linux observed executable or command transition invalidates the retained i
   assert.equal((capture.match(/record->identity_changed = 1;/g) ?? []).length, 2);
   assert.equal((capture.match(/record->captured = 0;/g) ?? []).length, 2);
   assert.ok(source.includes('\\"metadataStatus\\":\\"identity-changed\\"'));
+});
+
+test('identity-changed survivor remains explicit but cannot become a captured identity', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-changed-receipt-'));
+  try {
+    const receiptPath = path.join(root, 'containment.json');
+    fs.writeFileSync(
+      receiptPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        mechanism: process.platform === 'win32' ? 'windows-job-object' : 'linux-subreaper',
+        containmentEstablished: true,
+        ownershipComplete: true,
+        rootPid: 101,
+        rootExitCode: 0,
+        rootSignal: null,
+        containmentEmpty: false,
+        retainedOriginalIdentitiesVerified: false,
+        escapedDescendants: [],
+        activeContainedProcessCount: 1,
+        activeContainedProcesses: [{ pid: 102, metadataStatus: 'identity-changed' }],
+        activeContainedProcessParents: [{ pid: 102, parent: null, ambiguous: true }],
+        activeContainedProcessesTruncated: false,
+        metadataCapturedAtUtc: new Date().toISOString(),
+        forcedTerminationAttempted: true,
+        forcedTerminationSucceeded: true,
+        forcedTerminationError: 0,
+        postTerminationActiveProcessCount: 0,
+      })
+    );
+    const closure = readContainmentReceipt(receiptPath, 125, null, undefined, {});
+    assert.equal(closure.receiptValidated, true);
+    assert.equal(closure.activeContainedProcessesDiagnosticsValid, true);
+    assert.deepEqual(closure.activeContainedProcesses, [{ pid: 102, metadataStatus: 'identity-changed' }]);
+    assert.equal(closure.verified, false);
+    assert.equal(closure.infrastructureCleanupVerified, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('lineage observation ring drops oldest samples while always retaining the forced final capture', () => {

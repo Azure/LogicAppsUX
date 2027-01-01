@@ -55,8 +55,10 @@ blocked/failed. Do not waive a process by executable/module basename.
    pidfd exit proof. Linux metadata refresh is transactional: an exit or
    inspection race preserves the prior complete retained snapshot instead of
    clearing it; a successfully observed executable or full-command transition
-   invalidates that identity. Indirect, reused, non-overlapping, ambiguous or
-   foreign parents fail closed.
+   invalidates that identity. The direct root child is not baselined while it is
+   still the exact containment-host `/proc/self/exe`; capture retries until the
+   expected initial `exec` image appears. Later exec transitions remain invalid.
+   Indirect, reused, non-overlapping, ambiguous or foreign parents fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate
    is required. Never recapture the immutable seed after recovery.
