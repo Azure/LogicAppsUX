@@ -607,7 +607,7 @@ function produceLifecycleEvidence(closure, launch) {
     }
     const last = shutdowns.reduce((a, b) => (a.resources.observedAt > b.resources.observedAt ? a : b));
     const ownedProcesses = shutdowns.flatMap((record) => record.shutdown.ownedProcesses);
-    const survivorOwners = installedPayloadOwners(closure, launch);
+    const survivorOwners = closure.activeContainedProcesses.length > 0 ? installedPayloadOwners(closure, launch) : [];
     const survivorLineages = retainedSurvivorLineages(closure.activeContainedProcesses, shutdowns);
     return {
       schemaVersion: 1,

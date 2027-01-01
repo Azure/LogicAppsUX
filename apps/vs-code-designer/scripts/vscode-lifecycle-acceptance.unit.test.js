@@ -263,6 +263,19 @@ test('verified natural closure cannot bypass failed subsequent startup evidence'
   assert.equal(evaluateLifecycleAcceptance(closure, closure.lifecycleEvidence).reason, 'subsequent-startup-verification-failed');
 });
 
+test('verified natural closure cannot treat invalid lifecycle records as absent evidence', () => {
+  const closure = fixture();
+  closure.verified = true;
+  closure.retainedOriginalIdentitiesVerified = true;
+  closure.forcedTerminationAttempted = false;
+  closure.lifecycleEvidenceProductionAttempted = true;
+  closure.lifecycleProducerError = 'started extension host lacks shutdown proof';
+  delete closure.lifecycleEvidence;
+
+  assert.equal(isProcessCleanupAccepted(closure), false);
+  assert.equal(canContinueAfterProcessCleanup(closure), false);
+});
+
 test('dependency exception requires all proofs; Roslyn basename cannot waive blocking effects or unknown ownership', () => {
   for (const mutate of [
     (c) => {

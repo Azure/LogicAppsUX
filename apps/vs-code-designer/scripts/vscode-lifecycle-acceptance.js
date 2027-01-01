@@ -224,6 +224,13 @@ function isProcessCleanupAccepted(closure) {
   if (closure.lifecycleEvidence !== undefined) {
     return evaluateLifecycleAcceptance(closure, closure.lifecycleEvidence).accepted;
   }
+  if (
+    closure.lifecycleEvidenceProductionAttempted === true &&
+    typeof closure.lifecycleProducerError === 'string' &&
+    closure.lifecycleProducerError.trim()
+  ) {
+    return false;
+  }
 
   return closure.verified === true && closure.forcedTerminationAttempted !== true;
 }

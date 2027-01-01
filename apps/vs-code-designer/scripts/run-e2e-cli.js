@@ -1144,8 +1144,8 @@ function runSuiteWrapperProcess({ suite, context, env, visibleDelayMs, timeoutMs
       finalizeContainedStagedDotnetVerification(processCleanup, launch.lifecycleLaunch.env);
       bindContainedStagedDotnetVerification(processCleanup, launch.lifecycleLaunch);
       launch.lifecycleLaunch.closed = true;
-      if (!processCleanup.verified) {
-        const evidence = produceContainedLifecycleEvidence(processCleanup, launch.lifecycleLaunch);
+      const evidence = produceContainedLifecycleEvidence(processCleanup, launch.lifecycleLaunch);
+      if (evidence) {
         processCleanup.lifecycleAcceptance = evaluateLifecycleAcceptance(processCleanup, evidence);
         launch.lifecycleLaunch.requiresStartup = processCleanup.lifecycleAcceptance.product === 'pending-startup';
       }
@@ -1321,8 +1321,8 @@ function spawnContainedProcess(executable, args, options) {
       finalizeContainedStagedDotnetVerification(closure, lifecycleLaunch.env);
       bindContainedStagedDotnetVerification(closure, lifecycleLaunch);
       lifecycleLaunch.closed = true;
-      if (!closure.verified) {
-        const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch);
+      const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch);
+      if (evidence) {
         closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
         lifecycleLaunch.requiresStartup = closure.lifecycleAcceptance.product === 'pending-startup';
       }
