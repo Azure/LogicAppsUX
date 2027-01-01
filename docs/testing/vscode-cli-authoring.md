@@ -28,6 +28,11 @@ that executable's identity. Do not require the installed directory's newly
 generated inventory to equal the original seed, and do not rebaseline the seed.
 No warmup, freeze, automatic cache preparation or new provisioning mode is needed.
 
+Staged-.NET admission remains extension-host-bound, but the forced final
+full-tree verification belongs to the retained native owner after contained host
+closure. Keep that scan outside Mocha/extension-host teardown; a changed SDK tree
+must still fail infrastructure cleanup explicitly.
+
 The additive `lifecycleStartupProof` diagnostic is available only through explicit
 `--label NAME` or `--label=NAME` argv, never default/coverage config. It is not
 canonical full-suite coverage. Missing original Logic Apps shutdown/resource

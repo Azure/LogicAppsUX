@@ -617,11 +617,71 @@ test('product producer correlates capture/release before recovery and does not a
         wrapperRelease: { processes: [], observedAtUtc: new Date(29).toISOString() },
       },
     };
+    const stagedInventory = Array.from({ length: 101 }, (_, index) => ({
+      relativePath: `sdk/file-${index}`,
+      type: 'file',
+      size: index + 1,
+      sha256: String(index).padStart(64, '0'),
+    }));
+    Object.assign(fixture.launch.env, {
+      LA_E2E_REQUIRE_STAGED_DOTNET: '1',
+      LA_E2E_STAGED_DOTNET_ADMISSION: path.join(fixture.root, '.e2e-staged-dotnet.json'),
+      LA_E2E_STAGED_DOTNET_ROOT: path.join(fixture.root, 'DotNetSDK'),
+      LA_E2E_STAGED_DOTNET_BINARY: path.join(fixture.root, 'DotNetSDK', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'),
+      LA_E2E_STAGED_DOTNET_VERSION: '10.0.405',
+      LA_E2E_STAGED_DOTNET_VERSIONS: '6.0.428,8.0.428,10.0.405',
+    });
+    shutdown.resources.stagedDotnet = {
+      verified: true,
+      version: fixture.launch.env.LA_E2E_STAGED_DOTNET_VERSION,
+      requiredSdkVersions: fixture.launch.env.LA_E2E_STAGED_DOTNET_VERSIONS.split(','),
+      stagedRoot: fixture.launch.env.LA_E2E_STAGED_DOTNET_ROOT,
+      binaryPath: fixture.launch.env.LA_E2E_STAGED_DOTNET_BINARY,
+      admissionPath: fixture.launch.env.LA_E2E_STAGED_DOTNET_ADMISSION,
+      inventory: stagedInventory,
+      inventoryDurationMs: 100,
+      inventorySha256: 'a'.repeat(64),
+      receiptSha256: 'b'.repeat(64),
+      finalVerificationOwner: 'native-containment-producer',
+    };
     const file = path.join(directory, 'synthetic.observer.jsonl');
     const write = () => fs.writeFileSync(file, `${JSON.stringify(startup)}\n${JSON.stringify(shutdown)}\n`);
     write();
-    const closure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };
+    const closure = {
+      ...fixture.closure,
+      rootPid: 900,
+      metadataCapturedAtUtc: new Date(50).toISOString(),
+      stagedDotnetFinalVerification: {
+        verified: true,
+        admissionPath: fixture.launch.env.LA_E2E_STAGED_DOTNET_ADMISSION,
+        stagedRoot: fixture.launch.env.LA_E2E_STAGED_DOTNET_ROOT,
+        binaryPath: fixture.launch.env.LA_E2E_STAGED_DOTNET_BINARY,
+        version: fixture.launch.env.LA_E2E_STAGED_DOTNET_VERSION,
+        requiredSdkVersions: fixture.launch.env.LA_E2E_STAGED_DOTNET_VERSIONS.split(','),
+        inventorySha256: shutdown.resources.stagedDotnet.inventorySha256,
+        receiptSha256: shutdown.resources.stagedDotnet.receiptSha256,
+        finalVerificationDurationMs: 31_000,
+        owner: 'native-containment-producer',
+      },
+    };
     assert.equal(produceLifecycleEvidence(closure, fixture.launch).requiredStartupDomain, 'design-time');
+    const mismatchedSdkClosure = {
+      ...closure,
+      stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification, inventorySha256: 'c'.repeat(64) },
+    };
+    assert.equal(produceLifecycleEvidence(mismatchedSdkClosure, fixture.launch), undefined);
+    assert.match(mismatchedSdkClosure.lifecycleProducerError, /inventorySha256/);
+    for (const key of [
+      'LA_E2E_REQUIRE_STAGED_DOTNET',
+      'LA_E2E_STAGED_DOTNET_ADMISSION',
+      'LA_E2E_STAGED_DOTNET_ROOT',
+      'LA_E2E_STAGED_DOTNET_BINARY',
+      'LA_E2E_STAGED_DOTNET_VERSION',
+      'LA_E2E_STAGED_DOTNET_VERSIONS',
+    ]) {
+      delete fixture.launch.env[key];
+    }
+    delete shutdown.resources.stagedDotnet;
     shutdown.resources.taskLineageRecords[0].task = 'func: host start';
     write();
     const stoppedTaskClosure = { ...fixture.closure, rootPid: 900, metadataCapturedAtUtc: new Date(50).toISOString() };

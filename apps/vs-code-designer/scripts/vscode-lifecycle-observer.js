@@ -643,7 +643,6 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
   assert.equal(producerBinding.invocation, binding.invocation);
   assert.equal(normalize(producerBinding.profile), normalize(env.LA_E2E_CLI_USER_DATA_DIR || ''));
   let stagedDotnetAdmission;
-  let stagedDotnetFinalAdmission;
   if (env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
     const runtimeRoot = env.LA_E2E_RUNTIME_DEPS_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT;
     stagedDotnetAdmission = stagedDotnet.verifyStagedDotnetSdk(runtimeRoot, { full: false });
@@ -954,18 +953,6 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
       await Promise.all(taskCapturePromises);
       await lineageCapturePromise?.catch(reportLineageCaptureError);
       await captureDescendantLineage(true);
-      if (stagedDotnetAdmission) {
-        const finalAdmission = stagedDotnet.verifyStagedDotnetSdk(
-          env.LA_E2E_RUNTIME_DEPS_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
-          { full: true, force: true }
-        );
-        assert.deepEqual(
-          finalAdmission.inventory,
-          stagedDotnetAdmission.inventory,
-          'Staged .NET SDK tree changed during product execution'
-        );
-        stagedDotnetFinalAdmission = finalAdmission;
-      }
       before = await trace.run('scoped-process-capture', () => observeProcesses(directory, [...resources.pids, ...taskPids]));
       if (['win32', 'linux'].includes(process.platform)) {
         descendantLineageBefore = descendantLineageObservations.at(-1);
@@ -1166,7 +1153,9 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
                 admissionPath: stagedDotnetAdmission.admissionPath,
                 inventory: stagedDotnetAdmission.inventory,
                 inventoryDurationMs: stagedDotnetAdmission.inventoryDurationMs,
-                finalVerificationDurationMs: stagedDotnetFinalAdmission?.finalVerificationDurationMs,
+                inventorySha256: stagedDotnetAdmission.inventorySha256,
+                receiptSha256: stagedDotnetAdmission.receiptSha256,
+                finalVerificationOwner: 'native-containment-producer',
               },
             }
           : {}),

@@ -1141,6 +1141,7 @@ function runSuiteWrapperProcess({ suite, context, env, visibleDelayMs, timeoutMs
       process.off('SIGINT', forwardSignal);
       process.off('SIGTERM', forwardSignal);
       const processCleanup = readContainmentReceipt(containmentReceiptPath, exitCode, signal, undefined, launch.lifecycleLaunch.env);
+      finalizeContainedStagedDotnetVerification(processCleanup, launch.lifecycleLaunch.env);
       launch.lifecycleLaunch.closed = true;
       if (!processCleanup.verified) {
         const evidence = produceLifecycleEvidence(processCleanup, launch.lifecycleLaunch);
@@ -1317,6 +1318,7 @@ function spawnContainedProcess(executable, args, options) {
     },
     readClosure(code, signal) {
       const closure = readContainmentReceipt(containmentReceiptPath, code, signal, undefined, lifecycleLaunch.env);
+      finalizeContainedStagedDotnetVerification(closure, lifecycleLaunch.env);
       lifecycleLaunch.closed = true;
       if (!closure.verified) {
         const evidence = produceLifecycleEvidence(closure, lifecycleLaunch);
@@ -1330,6 +1332,44 @@ function spawnContainedProcess(executable, args, options) {
       return closure;
     },
   };
+}
+
+function finalizeContainedStagedDotnetVerification(closure, env, dependencies = stagedDotnet) {
+  if (env.LA_E2E_REQUIRE_STAGED_DOTNET !== '1') {
+    return closure;
+  }
+
+  try {
+    const admission = dependencies.verifyStagedDotnetSdk(env.LA_E2E_RUNTIME_DEPS_ROOT || env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, {
+      full: true,
+      force: true,
+    });
+    closure.stagedDotnetFinalVerification = {
+      verified: true,
+      admissionPath: admission.admissionPath,
+      stagedRoot: admission.stagedRoot,
+      binaryPath: admission.binaryPath,
+      version: admission.defaultVersion,
+      requiredSdkVersions: admission.requiredSdkVersions,
+      inventorySha256: admission.inventorySha256,
+      receiptSha256: admission.receiptSha256,
+      finalVerificationDurationMs: admission.finalVerificationDurationMs,
+      owner: 'native-containment-producer',
+    };
+  } catch (error) {
+    const message = `Staged .NET SDK final verification failed after contained host closure: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+    closure.stagedDotnetFinalVerification = {
+      verified: false,
+      owner: 'native-containment-producer',
+      error: message,
+    };
+    closure.verified = false;
+    closure.infrastructureCleanupVerified = false;
+    closure.error = [closure.error, message].filter(Boolean).join('; ');
+  }
+  return closure;
 }
 
 function reportOwnedProcessClosure(closure) {
@@ -4722,6 +4762,7 @@ module.exports = {
     getDirectFamilyUserDataParent,
     getDirectRegenerationDiagnosticsDestination,
     resolveBatchRuntimeEnvironment,
+    finalizeContainedStagedDotnetVerification,
     beginDirectRegenerationEvidence,
     writeDirectRegenerationEvidence,
     publishRegenerationStageEvidence,

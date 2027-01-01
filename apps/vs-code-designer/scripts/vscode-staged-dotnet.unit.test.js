@@ -840,6 +840,63 @@ test('top-level batch runtime resolution provisions once and forwards both autho
   assert.equal(explicit.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, root);
 });
 
+test('contained host closure owns the final full-tree SDK verification outside the lifecycle hook', () => {
+  const {
+    _test: { finalizeContainedStagedDotnetVerification },
+  } = require('./run-e2e-cli');
+  const root = path.join(os.tmpdir(), 'contained-final-sdk-verification');
+  const admission = {
+    admissionPath: path.join(root, '.e2e-staged-dotnet.json'),
+    stagedRoot: path.join(root, 'DotNetSDK'),
+    binaryPath: path.join(root, 'DotNetSDK', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'),
+    defaultVersion: '10.0.405',
+    requiredSdkVersions: ['6.0.428', '8.0.428', '10.0.405'],
+    inventorySha256: 'a'.repeat(64),
+    receiptSha256: 'b'.repeat(64),
+    finalVerificationDurationMs: 31_000,
+  };
+  const calls = [];
+  const closure = { verified: true, infrastructureCleanupVerified: true };
+  finalizeContainedStagedDotnetVerification(
+    closure,
+    { LA_E2E_REQUIRE_STAGED_DOTNET: '1', LA_E2E_RUNTIME_DEPS_ROOT: root },
+    {
+      verifyStagedDotnetSdk: (actualRoot, options) => {
+        calls.push({ actualRoot, options });
+        return admission;
+      },
+    }
+  );
+  assert.deepEqual(calls, [{ actualRoot: root, options: { full: true, force: true } }]);
+  assert.deepEqual(closure.stagedDotnetFinalVerification, {
+    verified: true,
+    admissionPath: admission.admissionPath,
+    stagedRoot: admission.stagedRoot,
+    binaryPath: admission.binaryPath,
+    version: admission.defaultVersion,
+    requiredSdkVersions: admission.requiredSdkVersions,
+    inventorySha256: admission.inventorySha256,
+    receiptSha256: admission.receiptSha256,
+    finalVerificationDurationMs: admission.finalVerificationDurationMs,
+    owner: 'native-containment-producer',
+  });
+
+  const failed = { verified: true, infrastructureCleanupVerified: true };
+  finalizeContainedStagedDotnetVerification(
+    failed,
+    { LA_E2E_REQUIRE_STAGED_DOTNET: '1', LA_E2E_RUNTIME_DEPS_ROOT: root },
+    {
+      verifyStagedDotnetSdk: () => {
+        throw new Error('synthetic immutable inventory mismatch');
+      },
+    }
+  );
+  assert.equal(failed.verified, false);
+  assert.equal(failed.infrastructureCleanupVerified, false);
+  assert.equal(failed.stagedDotnetFinalVerification.verified, false);
+  assert.match(failed.error, /synthetic immutable inventory mismatch/);
+});
+
 test('ADO and every GitHub launch job directly provision the exact SDK set into the product-visible root', () => {
   const repoRoot = path.resolve(__dirname, '..', '..', '..');
   const projectRoot = path.resolve(__dirname, '..');
@@ -864,6 +921,13 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   assert.match(cli, /resolveRuntimeDependenciesRoot/);
   assert.match(extester, /resolveRuntimeDependenciesRoot/);
   assert.match(observer, /LA_E2E_REQUIRE_STAGED_DOTNET === '1'/);
+  assert.doesNotMatch(
+    observer,
+    /verifyStagedDotnetSdk\([^)]*\{ full: true, force: true \}/,
+    'Extension-host teardown must not synchronously hash the full SDK tree'
+  );
+  assert.match(cli, /finalizeContainedStagedDotnetVerification\(processCleanup, launch\.lifecycleLaunch\.env\)/);
+  assert.match(cli, /finalizeContainedStagedDotnetVerification\(closure, lifecycleLaunch\.env\)/);
   for (const family of [
     'runHttpTimeoutLifecycle',
     'runRunAfterPersistenceLifecycle',

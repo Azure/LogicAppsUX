@@ -520,7 +520,9 @@ function produceLifecycleEvidence(closure, launch) {
           'Compiler isolation failed: VBCSCompiler/conhost reached lifecycle finalization'
         );
         if (launch.env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
+          const finalVerification = closure.stagedDotnetFinalVerification;
           assert.equal(record.resources.stagedDotnet?.verified, true, 'Contained extension host did not verify the staged .NET SDK');
+          assert.equal(record.resources.stagedDotnet.finalVerificationOwner, 'native-containment-producer');
           assert.equal(record.resources.stagedDotnet.admissionPath, launch.env.LA_E2E_STAGED_DOTNET_ADMISSION);
           assert.equal(record.resources.stagedDotnet.stagedRoot, launch.env.LA_E2E_STAGED_DOTNET_ROOT);
           assert.equal(record.resources.stagedDotnet.binaryPath, launch.env.LA_E2E_STAGED_DOTNET_BINARY);
@@ -528,7 +530,25 @@ function produceLifecycleEvidence(closure, launch) {
           assert.deepEqual(record.resources.stagedDotnet.requiredSdkVersions, launch.env.LA_E2E_STAGED_DOTNET_VERSIONS.split(','));
           assert.ok(record.resources.stagedDotnet.inventory.length > 100, 'Staged .NET SDK full-tree inventory proof is incomplete');
           assert.ok(Number.isFinite(record.resources.stagedDotnet.inventoryDurationMs));
-          assert.ok(Number.isFinite(record.resources.stagedDotnet.finalVerificationDurationMs));
+          assert.equal(finalVerification?.verified, true, 'Native containment owner did not complete staged .NET SDK final verification');
+          assert.equal(finalVerification.owner, 'native-containment-producer');
+          assert.equal(finalVerification.admissionPath, record.resources.stagedDotnet.admissionPath);
+          assert.equal(finalVerification.stagedRoot, record.resources.stagedDotnet.stagedRoot);
+          assert.equal(finalVerification.binaryPath, record.resources.stagedDotnet.binaryPath);
+          assert.equal(finalVerification.version, record.resources.stagedDotnet.version);
+          assert.deepEqual(finalVerification.requiredSdkVersions, record.resources.stagedDotnet.requiredSdkVersions);
+          assert.equal(
+            finalVerification.inventorySha256,
+            record.resources.stagedDotnet.inventorySha256,
+            'Staged .NET SDK final inventorySha256 differs from extension-host admission'
+          );
+          assert.equal(
+            finalVerification.receiptSha256,
+            record.resources.stagedDotnet.receiptSha256,
+            'Staged .NET SDK final receiptSha256 differs from extension-host admission'
+          );
+          assert.ok(Number.isFinite(finalVerification.finalVerificationDurationMs));
+          record.resources.stagedDotnet.finalVerificationDurationMs = finalVerification.finalVerificationDurationMs;
         }
         for (const wrapper of wrappers) {
           assert.ok(

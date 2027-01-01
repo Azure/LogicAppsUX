@@ -80,6 +80,10 @@ recovery clears anything.
   NUL-separated command with kernel AF_ALG. Listener requests inspect only owned
   processes and requested ports, retaining runtime-to-launcher ancestry.
   Recovery affects only retained owners and never rewrites original survivors.
+  The extension host records the immutable staged-.NET admission, while the
+  retained native owner performs the forced final full-tree comparison after
+  host closure. A mismatch fails infrastructure cleanup; SDK hashing must not
+  consume the extension-host teardown deadline.
 - `vscode-lifecycle-producer.js` verifies seed/installed executable bytes,
   correlates original capture/release receipts, requires shutdown from every
   started host across reloads, and embeds resolved subsequent startup evidence.
