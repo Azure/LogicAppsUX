@@ -150,8 +150,8 @@ async function isValidVSCodeConfig(
     const actualSettingsJson = await fse.readJson(settingsJsonPath);
     const actualExtensionsJson = await fse.readJson(extensionsJsonPath);
     const tasksJsonMatchesCurrentEnvironment = isDeepEqual(expectedConfig.tasksJson, actualTasksJson);
-    const portableTasksJson = tasksJsonMatchesCurrentEnvironment ? undefined : getPortableTasksJsonWhenFuncIsInstalled(projectConfig);
-    const tasksJsonMatchesAlternateFuncState = !!portableTasksJson && isDeepEqual(portableTasksJson, actualTasksJson);
+    const alternateFuncStateTasksJson = tasksJsonMatchesCurrentEnvironment ? undefined : getAlternateFuncStateTasksJson(projectConfig);
+    const tasksJsonMatchesAlternateFuncState = !!alternateFuncStateTasksJson && isDeepEqual(alternateFuncStateTasksJson, actualTasksJson);
 
     return (
       (tasksJsonMatchesCurrentEnvironment || tasksJsonMatchesAlternateFuncState) &&
@@ -164,8 +164,8 @@ async function isValidVSCodeConfig(
   }
 }
 
-function getPortableTasksJsonWhenFuncIsInstalled(projectConfig: VSCodeProjectConfig): ReturnType<typeof generateTasksJson> | undefined {
-  return projectConfig.hasFuncBinaries ? generateTasksJson({ ...projectConfig, hasFuncBinaries: false }) : undefined;
+function getAlternateFuncStateTasksJson(projectConfig: VSCodeProjectConfig): ReturnType<typeof generateTasksJson> {
+  return generateTasksJson({ ...projectConfig, hasFuncBinaries: !projectConfig.hasFuncBinaries });
 }
 
 /**

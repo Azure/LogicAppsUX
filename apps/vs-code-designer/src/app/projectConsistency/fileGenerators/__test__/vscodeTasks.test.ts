@@ -56,7 +56,13 @@ describe('generateTasksJson', () => {
 
       expect(funcTask.type).toBe('func');
       expect(funcTask.command).toBe('host start');
-      expect(funcTask.args).toBeUndefined();
+      expect(funcTask).not.toHaveProperty('args');
+    });
+
+    it.each([true, false])('should match its persisted JSON shape when Func binaries exist=%s', (hasFuncBinaries) => {
+      const result = generateTasksJson({ ...baseConfig, hasFuncBinaries });
+
+      expect(JSON.parse(JSON.stringify(result))).toEqual(result);
     });
 
     it('should include platform-keyed env options when binaries exist', () => {

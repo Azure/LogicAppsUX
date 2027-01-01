@@ -317,7 +317,7 @@ describe('vscodeConsistency', () => {
     );
   });
 
-  it('accepts portable tasks generated before Func Core Tools are installed', async () => {
+  it('accepts persisted cold tasks after Func Core Tools are installed', async () => {
     const folder = createWorkspaceFolder(projectPath, 'logicapp');
     const currentConfig = {
       projectType: ProjectType.logicApp,
@@ -330,7 +330,7 @@ describe('vscodeConsistency', () => {
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
       const fileName = String(filePath);
       if (fileName.endsWith(tasksFileName)) {
-        return generateTasksJson({ ...currentConfig, hasFuncBinaries: false });
+        return persistJson(generateTasksJson({ ...currentConfig, hasFuncBinaries: false }));
       }
       if (fileName.endsWith(launchFileName)) {
         return generateLaunchJson(currentConfig);
@@ -347,9 +347,9 @@ describe('vscodeConsistency', () => {
     expect(writeFormattedJson).not.toHaveBeenCalled();
   });
 
-  it('rejects shell tasks when Func Core Tools are not installed', async () => {
+  it('accepts persisted warm tasks while Func Core Tools are not installed', async () => {
     const folder = createWorkspaceFolder(projectPath, 'logicapp');
-    const portableConfig = {
+    const currentConfig = {
       projectType: ProjectType.logicApp,
       projectPackageType: ProjectPackageType.Bundle,
       hasFuncBinaries: false,
@@ -361,21 +361,21 @@ describe('vscodeConsistency', () => {
     vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
       const fileName = String(filePath);
       if (fileName.endsWith(tasksFileName)) {
-        return generateTasksJson({ ...portableConfig, hasFuncBinaries: true });
+        return persistJson(generateTasksJson({ ...currentConfig, hasFuncBinaries: true }));
       }
       if (fileName.endsWith(launchFileName)) {
-        return generateLaunchJson(portableConfig);
+        return generateLaunchJson(currentConfig);
       }
       if (fileName.endsWith(settingsFileName)) {
-        return generateSettingsJson(portableConfig);
+        return generateSettingsJson(currentConfig);
       }
       return generateExtensionsJson();
     });
-    showWarningMessage.mockResolvedValue(DialogResponses.no);
 
     await ensureVSCodeFiles(context);
 
-    expect(showWarningMessage).toHaveBeenCalledOnce();
+    expect(showWarningMessage).not.toHaveBeenCalled();
+    expect(writeFormattedJson).not.toHaveBeenCalled();
   });
 
   it('disables future freshness prompts when the user selects dont ask again', async () => {
@@ -394,4 +394,8 @@ function createWorkspaceFolder(fsPath: string, name: string): WorkspaceFolder {
     name,
     index: 0,
   };
+}
+
+function persistJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }

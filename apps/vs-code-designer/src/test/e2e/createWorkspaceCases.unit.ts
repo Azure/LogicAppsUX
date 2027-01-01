@@ -5,10 +5,12 @@ import {
   getPreviewCreationCases,
   getWorkflowTemplateContract,
 } from './createWorkspaceCases';
+import type { WorkspaceCreationCase } from './createWorkspaceTypes';
 
 function main(): void {
   testPreviewCasesUseAgentWorkflowWithIndependentSiblingProjects();
   testStatefulAndStatelessCasesRetainLocalProjectTemplates();
+  testCoreAndPreviewMatricesBeginWithStandardProjects();
   testCodefulCasesRetainCodefulContract();
   console.log('[createWorkspaceCases.unit] all tests passed');
 }
@@ -50,6 +52,18 @@ function testStatefulAndStatelessCasesRetainLocalProjectTemplates(): void {
   }
 }
 
+function testCoreAndPreviewMatricesBeginWithStandardProjects(): void {
+  const firstCoreCase = getCoreCreationCases()[0];
+  const firstPreviewCase = getPreviewCreationCases()[0];
+
+  assert.strictEqual(firstCoreCase?.label, 'standard-stateful');
+  assert.strictEqual(firstCoreCase?.appType, 'standard');
+  assert.strictEqual(firstCoreCase?.additionalProject, undefined);
+  assert.strictEqual(firstPreviewCase?.label, 'standard-autonomous-agent');
+  assert.strictEqual(firstPreviewCase?.appType, 'standard');
+  assert.strictEqual(firstPreviewCase?.additionalProject, undefined);
+}
+
 function testCodefulCasesRetainCodefulContract(): void {
   for (const creationCase of getCodefulCreationCases()) {
     assert.strictEqual(creationCase.baseWorkflowType, 'codeful');
@@ -69,7 +83,7 @@ function assertPreviewSiblingProject(
   assert.ok(creationCase.functionName, `${label} should define the sibling project function`);
 }
 
-function requiredCase(cases: ReturnType<typeof getPreviewCreationCases>, label: string) {
+function requiredCase(cases: WorkspaceCreationCase[], label: string): WorkspaceCreationCase {
   const creationCase = cases.find((candidate) => candidate.label === label);
   assert.ok(creationCase, `Expected create-workspace case ${label}`);
   return creationCase;

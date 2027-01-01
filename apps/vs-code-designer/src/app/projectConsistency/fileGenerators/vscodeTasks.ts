@@ -117,7 +117,7 @@ function getFuncHostStartTask(config: VSCodeProjectConfig, options?: { dependsOn
     label: 'func: host start',
     type: hasFuncBinaries ? 'shell' : func,
     command: hasFuncBinaries ? FUNC_BINARY_PATH : hostStartCommand,
-    args: hasFuncBinaries ? ['host', 'start'] : undefined,
+    ...(hasFuncBinaries ? { args: ['host', 'start'] } : {}),
     ...(envOptions ?? {}),
     problemMatcher: funcWatchProblemMatcher,
     isBackground: true,
