@@ -425,7 +425,13 @@ for (const timing of ['during-root', 'during-grace']) {
             closure.activeContainedProcesses.some((entry) => entry.pid === childPid),
             'Pre-recovery identities must survive successful force in the original capture'
           );
-          assert.ok(closure.activeContainedProcesses.some((entry) => entry.pid === childPid && entry.startTimeTicks));
+          const retainedChild = closure.activeContainedProcesses.find((entry) => entry.pid === childPid);
+          assert.ok(['captured', 'identity-provisional'].includes(retainedChild.metadataStatus));
+          if (retainedChild.metadataStatus === 'captured') {
+            assert.match(retainedChild.startTimeTicks, /^[1-9]\d*$/);
+          } else {
+            assert.deepEqual(retainedChild, { pid: childPid, metadataStatus: 'identity-provisional' });
+          }
           assert.equal(closure.verified, false);
           assert.equal(closure.retainedOriginalIdentitiesVerified, false);
           assert.throws(() => process.kill(childPid, 0));

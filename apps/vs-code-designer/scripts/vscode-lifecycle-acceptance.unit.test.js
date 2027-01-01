@@ -560,30 +560,28 @@ test('registered direct runner and outer terminal producer consume the same reta
             },
           },
         ],
-        ...(process.platform === 'win32'
-          ? {
-              activeContainedProcessParents: [
-                {
-                  pid: model.activeContainedProcesses[0].pid,
-                  ambiguous: false,
-                  parent: {
-                    ...model.lifecycleEvidence.survivorLineages[0].processes[1],
-                    metadataStatus: 'captured',
-                    commandSummary: {
-                      argumentCount: 1,
-                      safeMarkers: [],
-                      scriptOrModuleBasenames: ['extension-host.exe'],
-                      argv0Path: model.lifecycleEvidence.survivorLineages[0].processes[1].executablePath,
-                      sha256: model.lifecycleEvidence.survivorLineages[0].processes[1].commandSha256,
-                    },
-                    historicalRecord: true,
-                    historicalExitTimeTicks: '12348',
-                    exitProof: { source: 'GetProcessTimes', exitTimeTicks: '12348' },
-                  },
-                },
-              ],
-            }
-          : {}),
+        activeContainedProcessParents: [
+          {
+            pid: model.activeContainedProcesses[0].pid,
+            ambiguous: false,
+            parent: {
+              ...model.lifecycleEvidence.survivorLineages[0].processes[1],
+              metadataStatus: 'captured',
+              commandSummary: {
+                argumentCount: 1,
+                safeMarkers: [],
+                scriptOrModuleBasenames: ['extension-host.exe'],
+                argv0Path: model.lifecycleEvidence.survivorLineages[0].processes[1].executablePath,
+                sha256: model.lifecycleEvidence.survivorLineages[0].processes[1].commandSha256,
+                ...(process.platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
+              },
+              historicalRecord: true,
+              ...(process.platform === 'win32' ? { historicalExitTimeTicks: '12348' } : {}),
+              exitProof:
+                process.platform === 'win32' ? { source: 'GetProcessTimes', exitTimeTicks: '12348' } : { source: 'pidfd-readable' },
+            },
+          },
+        ],
         metadataCapturedAtUtc: model.metadataCapturedAtUtc,
         forcedTerminationAttempted: true,
         forcedTerminationSucceeded: true,

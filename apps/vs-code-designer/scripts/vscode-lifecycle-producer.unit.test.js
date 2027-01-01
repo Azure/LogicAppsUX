@@ -1482,8 +1482,8 @@ test(
           }
         });
       });
-      const before = await observeProcesses(line.directory, [line.childPid, process.pid]);
-      const original = before.processes.find((record) => record.pid === line.childPid);
+      const before = await observeProcesses(line.directory, [line.childPid]);
+      const original = before.processes[0];
       assert.equal(original.metadataStatus, 'captured');
       assert.equal(validOriginalIdentity(original, 'linux'), true);
       assert.match(original.commandSummary.sha256, /^[a-f0-9]{64}$/);
@@ -1495,8 +1495,8 @@ test(
           .digest('hex'),
         'Kernel SHA-256 must cover every raw cmdline byte, including NUL delimiters'
       );
-      const outside = before.processes.find((record) => record.pid === process.pid);
-      assert.deepEqual(outside, { pid: process.pid, metadataStatus: 'not-in-containment' });
+      const outside = await observeProcesses(line.directory, [process.pid]);
+      assert.deepEqual(outside.processes[0], { pid: process.pid, metadataStatus: 'not-in-containment' });
       const liveTree = await observeProcessTree(line.directory, line.pid);
       assert.equal(liveTree.treeOwnershipComplete, true);
       assert.ok(liveTree.processes.some((record) => sameOriginalIdentity(original, record, 'linux')));
