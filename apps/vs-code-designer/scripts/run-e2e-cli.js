@@ -1372,16 +1372,29 @@ function finalizeContainedStagedDotnetVerification(closure, env, dependencies = 
   return closure;
 }
 
-function bindContainedStagedDotnetVerification(closure, lifecycleLaunch, produce = produceLifecycleEvidence) {
+function bindContainedStagedDotnetVerification(closure, lifecycleLaunch) {
   if (lifecycleLaunch.env.LA_E2E_REQUIRE_STAGED_DOTNET !== '1' || closure.stagedDotnetFinalVerification?.verified !== true) {
     return closure;
   }
 
   try {
-    const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch, produce);
-    if (!evidence) {
-      throw new Error(closure.lifecycleProducerError || 'Authenticated lifecycle evidence unavailable');
-    }
+    const nativeAdmission = closure.nativeStagedDotnetAdmission;
+    assert.equal(closure.admittedExtensionHostsDiagnosticsValid, true, 'Native containment extension-host diagnostics are invalid');
+    assert.equal(closure.admittedExtensionHostsTruncated, false, 'Native containment extension-host diagnostics are truncated');
+    assert.ok(
+      Array.isArray(closure.admittedExtensionHosts) && closure.admittedExtensionHosts.length > 0,
+      'Native containment receipt lacks admitted extension hosts'
+    );
+    assert.equal(
+      nativeAdmission?.inventorySha256,
+      closure.stagedDotnetFinalVerification.inventorySha256,
+      'Native containment staged .NET inventory digest differs from final scan'
+    );
+    assert.equal(
+      nativeAdmission?.receiptSha256,
+      closure.stagedDotnetFinalVerification.receiptSha256,
+      'Native containment staged .NET receipt digest differs from final scan'
+    );
   } catch (error) {
     const message = `Staged .NET SDK final verification is not bound to retained extension-host admission: ${
       error instanceof Error ? error.message : String(error)
@@ -1441,7 +1454,41 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
     const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
     const escapedDescendants = Array.isArray(receipt.escapedDescendants) ? receipt.escapedDescendants : [];
     const processDiagnostics = sanitizeContainedProcessDiagnostics(receipt.activeContainedProcesses, metadataScope);
+    const admittedExtensionHosts = sanitizeContainedProcessDiagnostics(receipt.admittedExtensionHosts, metadataScope);
     if (receipt.ownershipComplete === false) processDiagnostics.valid = false;
+    if (receipt.ownershipComplete === false || receipt.admittedExtensionHostsTruncated === true) admittedExtensionHosts.valid = false;
+    if (
+      !admittedExtensionHosts.processes.every(
+        (process) =>
+          process.metadataStatus === 'captured' &&
+          process.identity &&
+          process.commandSummary &&
+          (process.commandSummary.safeMarkers.includes('--type=extensionHost') ||
+            process.commandSummary.scriptOrModuleBasenames.some((name) => name.toLowerCase() === 'extensionhostprocess.js'))
+      )
+    ) {
+      admittedExtensionHosts.valid = false;
+    }
+    const requiresStagedDotnet = metadataScope?.LA_E2E_REQUIRE_STAGED_DOTNET === '1';
+    const nativeStagedDotnetAdmission =
+      receipt.stagedDotnetAdmission &&
+      typeof receipt.stagedDotnetAdmission === 'object' &&
+      /^[a-f0-9]{64}$/.test(receipt.stagedDotnetAdmission.inventorySha256) &&
+      /^[a-f0-9]{64}$/.test(receipt.stagedDotnetAdmission.receiptSha256)
+        ? {
+            inventorySha256: receipt.stagedDotnetAdmission.inventorySha256,
+            receiptSha256: receipt.stagedDotnetAdmission.receiptSha256,
+          }
+        : undefined;
+    const nativeStagedDotnetBound =
+      !requiresStagedDotnet ||
+      Boolean(
+        nativeStagedDotnetAdmission &&
+          nativeStagedDotnetAdmission.inventorySha256 === metadataScope.LA_E2E_STAGED_DOTNET_INVENTORY_SHA256 &&
+          nativeStagedDotnetAdmission.receiptSha256 === metadataScope.LA_E2E_STAGED_DOTNET_RECEIPT_SHA256 &&
+          admittedExtensionHosts.valid &&
+          admittedExtensionHosts.processes.length > 0
+      );
     const rootSignalNumber = receipt.rootSignal === null ? null : signalNumber(receipt.rootSignal);
     const expectedHostExitCode =
       receipt.forcedTerminationAttempted === true
@@ -1460,6 +1507,7 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       Number.isSafeInteger(receipt.rootPid) &&
       receipt.rootPid > 0 &&
       Number.isInteger(receipt.rootExitCode) &&
+      nativeStagedDotnetBound &&
       (receipt.rootSignal === null || Number.isInteger(rootSignalNumber));
     const containmentEmpty =
       receipt.containmentEmpty === true &&
@@ -1487,6 +1535,10 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       activeContainedProcesses: processDiagnostics.processes,
       activeContainedProcessesDiagnosticsValid: processDiagnostics.valid,
       activeContainedProcessesTruncated: receipt.activeContainedProcessesTruncated === true,
+      admittedExtensionHosts: admittedExtensionHosts.processes,
+      admittedExtensionHostsDiagnosticsValid: admittedExtensionHosts.valid,
+      admittedExtensionHostsTruncated: receipt.admittedExtensionHostsTruncated === true,
+      nativeStagedDotnetAdmission,
       metadataCapturedAtUtc:
         typeof receipt.metadataCapturedAtUtc === 'string' && receipt.metadataCapturedAtUtc.length <= 64
           ? receipt.metadataCapturedAtUtc

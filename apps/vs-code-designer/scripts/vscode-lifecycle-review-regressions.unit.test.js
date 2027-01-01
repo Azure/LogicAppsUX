@@ -32,6 +32,7 @@ const {
 const { originalProcessReleased } = require('./vscode-lifecycle-identity');
 const { evaluateLifecycleAcceptance } = require('./vscode-lifecycle-acceptance');
 const {
+  spawnContainedSuiteProcess,
   _test: { spawnContainedProcess, sanitizeContainedProcessDiagnostics },
 } = require('./run-e2e-cli');
 
@@ -67,6 +68,41 @@ test('CLI config and log collector share short isolated defaults without rewriti
     resolveTestUserDataDir(project, { ...env, LA_E2E_CLI_USER_DATA_PARENT: explicit }),
     path.join(explicit, 'user-data-current-owner')
   );
+});
+
+test('native containment receipt authenticates admitted extension-host identity and staged SDK digests', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-extension-host-admission-'));
+  try {
+    const inventorySha256 = 'a'.repeat(64);
+    const receiptSha256 = 'b'.repeat(64);
+    const launch = spawnContainedSuiteProcess({
+      executable: process.execPath,
+      childArgs: ['-e', 'setTimeout(() => {}, 500)', 'extensionHostProcess.js'],
+      env: {
+        ...process.env,
+        LA_E2E_STAGED_DOTNET_INVENTORY_SHA256: inventorySha256,
+        LA_E2E_STAGED_DOTNET_RECEIPT_SHA256: receiptSha256,
+      },
+      cwd: root,
+      reportsRoot: root,
+    });
+    const { code, signal } = await new Promise((resolve) =>
+      launch.child.once('close', (exitCode, exitSignal) => resolve({ code: exitCode, signal: exitSignal }))
+    );
+    assert.equal(code, 0);
+    assert.equal(signal, null);
+    const receipt = JSON.parse(fs.readFileSync(launch.containmentReceiptPath, 'utf8'));
+    assert.equal(receipt.containmentEmpty, true);
+    assert.equal(receipt.admittedExtensionHostsTruncated, false);
+    assert.ok(Array.isArray(receipt.admittedExtensionHosts) && receipt.admittedExtensionHosts.length === 1);
+    assert.ok(
+      receipt.admittedExtensionHosts[0].commandSummary?.scriptOrModuleBasenames?.includes('extensionHostProcess.js') ||
+        receipt.admittedExtensionHosts[0].commandSummary?.safeMarkers?.includes('--type=extensionHost')
+    );
+    assert.deepEqual(receipt.stagedDotnetAdmission, { inventorySha256, receiptSha256 });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 function nativeRecord(pid, startTimeTicks = '123456789') {
@@ -1579,6 +1615,9 @@ test('Linux containment source fails tree completeness on global overflow, trave
   assert.ok(source.includes('int tree_complete = !invalid && !ownership_failed;'));
   assert.ok(source.includes('if (original_count == 16384) { ownership_failed = 1; return; }'));
   assert.ok(source.includes('if (depth > 256) { ownership_failed = 1; return; }'));
+  assert.ok(source.includes('if (!strcasecmp(basename, "extensionHostProcess.js")) record->extension_host_script = 1;'));
+  assert.ok(source.includes('if (!strcasecmp(argument, "--type=extensionHost")) record->extension_host_type = 1;'));
+  assert.ok(!source.includes('strcasestr(argument, "extensionHostProcess.js")'));
   assert.ok(source.includes('if (count < 0) { ownership_failed = 1; return; }'));
   assert.ok(source.includes('if (tree_count == TREE_RESPONSE_CAPACITY) { tree_complete = 0; break; }'));
 });

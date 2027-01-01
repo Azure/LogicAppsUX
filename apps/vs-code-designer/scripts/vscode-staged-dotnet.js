@@ -764,6 +764,8 @@ function stagedDotnetEnvironment(admission, env = process.env) {
     LA_E2E_STAGED_DOTNET_BINARY: admission.binaryPath,
     LA_E2E_STAGED_DOTNET_VERSION: admission.defaultVersion,
     LA_E2E_STAGED_DOTNET_VERSIONS: admission.requiredSdkVersions.join(','),
+    LA_E2E_STAGED_DOTNET_INVENTORY_SHA256: admission.inventorySha256,
+    LA_E2E_STAGED_DOTNET_RECEIPT_SHA256: admission.receiptSha256,
     [runtimeRootVariable]: admission.runtimeRoot,
     LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: admission.runtimeRoot,
     [ownerTokenVariable]: admission.ownerToken,

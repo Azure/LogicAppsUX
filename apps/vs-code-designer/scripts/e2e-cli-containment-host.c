@@ -188,6 +188,8 @@ typedef struct {
   char command_hash[65];
   char payload[4096];
   int argument_count;
+  int extension_host_script;
+  int extension_host_type;
   char installer_script[32];
 } process_diagnostic;
 
@@ -300,6 +302,8 @@ static void capture_process(process_diagnostic *record) {
   record->captured = 0;
   record->payload[0] = '\0';
   record->argument_count = 0;
+  record->extension_host_script = 0;
+  record->extension_host_type = 0;
   strcpy(record->installer_script, "none");
   // Revalidate pinned native ancestry before inspecting a command. A child-link
   // race must not admit an unrelated process that reused the numeric PID.
@@ -333,6 +337,10 @@ static void capture_process(process_diagnostic *record) {
     const char *argument = (const char *)&command[offset];
     if (strcasestr(argument, "DotNetSDK.ps1") || strcasestr(argument, "DotNetSDK.sh")) logicapps_installer_count++;
     if (strcasestr(argument, "dotnet-install.ps1") || strcasestr(argument, "dotnet-install.sh")) dotnet_installer_count++;
+    const char *basename = strrchr(argument, '/');
+    basename = basename ? basename + 1 : argument;
+    if (!strcasecmp(basename, "extensionHostProcess.js")) record->extension_host_script = 1;
+    if (!strcasecmp(argument, "--type=extensionHost")) record->extension_host_type = 1;
     offset += strlen(argument) + 1;
   }
   strcpy(record->installer_script,
@@ -487,8 +495,11 @@ static void write_process_diagnostic(FILE *stream, process_diagnostic record, in
   json_string(stream, boot_id);
   fprintf(stream, ",\"clockTicksPerSecond\":%ld},\"executablePath\":", sysconf(_SC_CLK_TCK));
   json_string(stream, record.executable);
-  fprintf(stream, ",\"commandSummary\":{\"argumentCount\":%d,\"safeMarkers\":[],\"scriptOrModuleBasenames\":[],\"installerScript\":",
-          record.argument_count);
+  fprintf(stream, ",\"commandSummary\":{\"argumentCount\":%d,\"safeMarkers\":[", record.argument_count);
+  if (record.extension_host_type) fprintf(stream, "\"--type=extensionHost\"");
+  fprintf(stream, "],\"scriptOrModuleBasenames\":[");
+  if (record.extension_host_script) fprintf(stream, "\"extensionHostProcess.js\"");
+  fprintf(stream, "],\"installerScript\":");
   json_string(stream, record.installer_script);
   fprintf(stream, ",\"sha256\":");
   json_string(stream, record.command_hash);
@@ -762,8 +773,32 @@ static int write_receipt(const char *path, pid_t root_pid, int root_exit_code, i
     process_diagnostic record = diagnostics[index].pid == escaped[index] ? diagnostics[index] : read_process_diagnostic(escaped[index]);
     write_process_diagnostic(stream, record, 0);
   }
+  fprintf(stream, "],\"admittedExtensionHosts\":[");
+  int extension_host_count = 0;
+  int extension_hosts_truncated = 0;
+  for (int index = 0; index < original_count; index++) {
+    if (!originals[index].captured || (!originals[index].extension_host_script && !originals[index].extension_host_type)) continue;
+    if (extension_host_count == 32) { extension_hosts_truncated = 1; break; }
+    if (extension_host_count++ > 0) fprintf(stream, ",");
+    write_process_diagnostic(stream, originals[index], 0);
+  }
+  const char *inventory_sha256 = getenv("LA_E2E_STAGED_DOTNET_INVENTORY_SHA256");
+  const char *receipt_sha256 = getenv("LA_E2E_STAGED_DOTNET_RECEIPT_SHA256");
+  int staged_admission_valid = inventory_sha256 && strlen(inventory_sha256) == 64 && receipt_sha256 && strlen(receipt_sha256) == 64;
   fprintf(stream,
-          "],\"activeContainedProcessesTruncated\":%s,\"activeContainedProcessCount\":%d,"
+          "],\"admittedExtensionHostsTruncated\":%s,\"stagedDotnetAdmission\":",
+          extension_hosts_truncated ? "true" : "false");
+  if (staged_admission_valid) {
+    fprintf(stream, "{\"inventorySha256\":");
+    json_string(stream, inventory_sha256);
+    fprintf(stream, ",\"receiptSha256\":");
+    json_string(stream, receipt_sha256);
+    fprintf(stream, "}");
+  } else {
+    fprintf(stream, "null");
+  }
+  fprintf(stream,
+          ",\"activeContainedProcessesTruncated\":%s,\"activeContainedProcessCount\":%d,"
           "\"forcedTerminationAttempted\":%s,\"forcedTerminationSucceeded\":%s,\"postTerminationActiveProcessCount\":%d}\n",
           escaped_count > 32 ? "true" : "false", escaped_count,
           recovery_attempted ? "true" : "false",

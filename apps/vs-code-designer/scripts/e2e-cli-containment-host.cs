@@ -1443,6 +1443,32 @@ public static class E2eCliContainmentHost
             processDescriptions.Append(activeProcessDescriptions[index]);
         }
         processDescriptions.Append(']');
+        var extensionHosts = new StringBuilder("[");
+        var extensionHostCount = 0;
+        var extensionHostsTruncated = false;
+        foreach (var historical in ProcessHistory)
+        {
+            if (!historical.Description.Contains("\"extensionHostProcess.js\"") &&
+                !historical.Description.Contains("\"--type=extensionHost\""))
+            {
+                continue;
+            }
+            if (extensionHostCount == 32)
+            {
+                extensionHostsTruncated = true;
+                break;
+            }
+            if (extensionHostCount++ > 0) extensionHosts.Append(',');
+            extensionHosts.Append(historical.Description);
+        }
+        extensionHosts.Append(']');
+        var inventorySha256 = Environment.GetEnvironmentVariable("LA_E2E_STAGED_DOTNET_INVENTORY_SHA256");
+        var receiptSha256 = Environment.GetEnvironmentVariable("LA_E2E_STAGED_DOTNET_RECEIPT_SHA256");
+        var stagedDotnetAdmission =
+            !String.IsNullOrEmpty(inventorySha256) && inventorySha256.Length == 64 &&
+            !String.IsNullOrEmpty(receiptSha256) && receiptSha256.Length == 64
+                ? "{\"inventorySha256\":" + JsonString(inventorySha256) + ",\"receiptSha256\":" + JsonString(receiptSha256) + "}"
+                : "null";
         var content =
             "{\"schemaVersion\":1,\"mechanism\":\"windows-job-object\",\"containmentEstablished\":true," +
             "\"rootPid\":" + rootPid + ",\"rootExitCode\":" + rootExitCode + ",\"rootSignal\":null," +
@@ -1450,6 +1476,9 @@ public static class E2eCliContainmentHost
             "\"escapedDescendants\":[],\"activeContainedProcessCount\":" + activeProcesses + "," +
             "\"activeContainedProcesses\":" + processDescriptions + "," +
             "\"activeContainedProcessesTruncated\":" + (activeProcessDescriptionsTruncated ? "true" : "false") + "," +
+            "\"admittedExtensionHosts\":" + extensionHosts + "," +
+            "\"admittedExtensionHostsTruncated\":" + (extensionHostsTruncated ? "true" : "false") + "," +
+            "\"stagedDotnetAdmission\":" + stagedDotnetAdmission + "," +
             "\"metadataCapturedAtUtc\":" + JsonString(metadataCapturedAtUtc) + "," +
             "\"forcedTerminationAttempted\":" + (forcedTerminationAttempted ? "true" : "false") + "," +
             "\"forcedTerminationSucceeded\":" + (forcedTerminationSucceeded ? "true" : "false") + "," +
@@ -1554,6 +1583,7 @@ public static class E2eCliContainmentHost
                 return 126;
             }
 
+            UpdateProcessHistory(job);
             uint active = ActiveProcesses(job);
             for (var attempt = 0; attempt < 50 && active > 0; attempt++)
             {

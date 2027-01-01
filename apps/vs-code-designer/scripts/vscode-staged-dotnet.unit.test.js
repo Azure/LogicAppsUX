@@ -912,38 +912,47 @@ test('contained host closure owns the final full-tree SDK verification outside t
     finalVerificationDurationMs: admission.finalVerificationDurationMs,
     owner: 'native-containment-producer',
   });
-  const lifecycleLaunch = { env: { LA_E2E_REQUIRE_STAGED_DOTNET: '1' } };
-  let bound = 0;
-  bindContainedStagedDotnetVerification(closure, lifecycleLaunch, () => {
-    bound++;
-    return { schemaVersion: 1, authenticated: true };
-  });
-  assert.equal(bound, 1);
+  const lifecycleLaunch = {
+    env: {
+      LA_E2E_REQUIRE_STAGED_DOTNET: '1',
+      LA_E2E_STAGED_DOTNET_INVENTORY_SHA256: admission.inventorySha256,
+      LA_E2E_STAGED_DOTNET_RECEIPT_SHA256: admission.receiptSha256,
+    },
+  };
+  closure.nativeStagedDotnetAdmission = {
+    inventorySha256: admission.inventorySha256,
+    receiptSha256: admission.receiptSha256,
+  };
+  closure.admittedExtensionHostsDiagnosticsValid = true;
+  closure.admittedExtensionHostsTruncated = false;
+  closure.admittedExtensionHosts = [{ pid: 101, metadataStatus: 'captured' }];
+  bindContainedStagedDotnetVerification(closure, lifecycleLaunch);
   assert.equal(closure.verified, true);
-  assert.deepEqual(closure.lifecycleEvidence, { schemaVersion: 1, authenticated: true });
+  assert.equal(closure.lifecycleEvidence, undefined, 'Natural closure binding must not depend on extension-authored lifecycle files');
 
   const replaced = {
     verified: true,
     infrastructureCleanupVerified: true,
     stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification },
+    nativeStagedDotnetAdmission: { ...closure.nativeStagedDotnetAdmission, inventorySha256: 'c'.repeat(64) },
+    admittedExtensionHostsDiagnosticsValid: true,
+    admittedExtensionHostsTruncated: false,
+    admittedExtensionHosts: [...closure.admittedExtensionHosts],
   };
-  bindContainedStagedDotnetVerification(replaced, lifecycleLaunch, () => {
-    replaced.lifecycleProducerError = 'synthetic replaced tree and receipt differ from retained host admission';
-    return undefined;
-  });
+  bindContainedStagedDotnetVerification(replaced, lifecycleLaunch);
   assert.equal(replaced.verified, false);
   assert.equal(replaced.infrastructureCleanupVerified, false);
   assert.equal(replaced.stagedDotnetFinalVerification.verified, false);
-  assert.match(replaced.error, /replaced tree and receipt/);
+  assert.match(replaced.error, /inventory digest differs/);
 
-  const failedContainment = { verified: false, stagedDotnetFinalVerification: { verified: true } };
+  const failedContainment = { verified: false };
   let productionCalls = 0;
   const produce = () => {
     productionCalls++;
     failedContainment.lifecycleProducerError = 'synthetic evidence failure';
     return undefined;
   };
-  bindContainedStagedDotnetVerification(failedContainment, lifecycleLaunch, produce);
+  produceContainedLifecycleEvidence(failedContainment, lifecycleLaunch, produce);
   produceContainedLifecycleEvidence(failedContainment, lifecycleLaunch, produce);
   assert.equal(productionCalls, 1, 'Natural binding and failed containment fallback must share one producer call');
 
@@ -961,6 +970,97 @@ test('contained host closure owns the final full-tree SDK verification outside t
   assert.equal(failed.infrastructureCleanupVerified, false);
   assert.equal(failed.stagedDotnetFinalVerification.verified, false);
   assert.match(failed.error, /synthetic immutable inventory mismatch/);
+});
+
+test('natural staged SDK closure is bound only to the native containment receipt', () => {
+  const {
+    _test: { readContainmentReceipt },
+  } = require('./run-e2e-cli');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-staged-admission-'));
+  try {
+    const extensionsRoot = path.join(root, 'extensions');
+    const executablePath = path.join(extensionsRoot, process.platform === 'win32' ? 'Code.exe' : 'code');
+    fs.mkdirSync(path.dirname(executablePath), { recursive: true });
+    fs.writeFileSync(executablePath, 'native extension host fixture');
+    const inventorySha256 = 'a'.repeat(64);
+    const receiptSha256 = 'b'.repeat(64);
+    const startTimeTicks = '123456789';
+    const admittedHost = {
+      pid: 101,
+      parentPid: 100,
+      startTimeTicks,
+      identity:
+        process.platform === 'linux'
+          ? {
+              platform: 'linux',
+              kind: 'linux-proc-start',
+              startTimeTicks,
+              bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+              clockTicksPerSecond: 100,
+            }
+          : { platform: 'win32', kind: 'windows-filetime', startTimeTicks },
+      metadataStatus: 'captured',
+      executablePath,
+      commandSummary: {
+        argumentCount: 2,
+        safeMarkers: process.platform === 'win32' ? ['--type=extensionHost'] : [],
+        scriptOrModuleBasenames: ['extensionHostProcess.js'],
+        installerScript: 'none',
+        argv0Path: executablePath,
+        sha256: 'c'.repeat(64),
+        ...(process.platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
+      },
+    };
+    const receipt = {
+      schemaVersion: 1,
+      mechanism: process.platform === 'win32' ? 'windows-job-object' : 'linux-subreaper',
+      containmentEstablished: true,
+      ownershipComplete: true,
+      rootPid: 100,
+      rootExitCode: 0,
+      rootSignal: null,
+      containmentEmpty: true,
+      retainedOriginalIdentitiesVerified: true,
+      escapedDescendants: [],
+      activeContainedProcessCount: 0,
+      activeContainedProcesses: [],
+      activeContainedProcessesTruncated: false,
+      admittedExtensionHosts: [admittedHost],
+      admittedExtensionHostsTruncated: false,
+      stagedDotnetAdmission: { inventorySha256, receiptSha256 },
+      metadataCapturedAtUtc: new Date().toISOString(),
+      forcedTerminationAttempted: false,
+      forcedTerminationSucceeded: false,
+      postTerminationActiveProcessCount: 0,
+    };
+    const receiptPath = path.join(root, 'containment.json');
+    const env = {
+      ...process.env,
+      LA_E2E_REQUIRE_STAGED_DOTNET: '1',
+      LA_E2E_CLI_EXTENSIONS_DIR: extensionsRoot,
+      LA_E2E_STAGED_DOTNET_INVENTORY_SHA256: inventorySha256,
+      LA_E2E_STAGED_DOTNET_RECEIPT_SHA256: receiptSha256,
+    };
+    const read = (value) => {
+      fs.writeFileSync(receiptPath, JSON.stringify(value));
+      return readContainmentReceipt(receiptPath, 0, null, undefined, env);
+    };
+
+    assert.equal(read(receipt).verified, true);
+    fs.writeFileSync(path.join(root, 'forged.observer.jsonl'), JSON.stringify({ stagedDotnetAdmission: receipt.stagedDotnetAdmission }));
+    assert.equal(
+      read({ ...receipt, admittedExtensionHosts: [] }).verified,
+      false,
+      'Extension-authored files cannot replace native admission'
+    );
+    assert.equal(
+      read({ ...receipt, stagedDotnetAdmission: { ...receipt.stagedDotnetAdmission, inventorySha256: 'd'.repeat(64) } }).verified,
+      false
+    );
+    assert.equal(read({ ...receipt, stagedDotnetAdmission: undefined }).verified, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('ADO and every GitHub launch job directly provision the exact SDK set into the product-visible root', () => {
