@@ -716,10 +716,8 @@ function prependPathOnce(currentPath, directory) {
 }
 
 function getEnvironmentPath(env) {
-  if (process.platform === 'win32' && env.Path !== undefined) return env.Path;
-  if (env.PATH !== undefined) return env.PATH;
-  const entry = Object.entries(env).find(([key]) => key.toLowerCase() === 'path');
-  return entry?.[1];
+  const entries = Object.entries(env).filter(([key]) => key.toLowerCase() === 'path');
+  return entries.at(-1)?.[1];
 }
 
 function stagedDotnetEnvironment(admission, env = process.env) {

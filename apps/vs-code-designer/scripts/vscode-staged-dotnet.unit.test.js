@@ -491,6 +491,12 @@ test('direct provisioning writes one immutable full-tree admission with modes an
       assert.equal(windowsEnvironment.PATH, undefined);
       assert.ok(windowsEnvironment.Path.includes('workspace-bin'));
       assert.ok(windowsEnvironment.Path.includes('tool-bin'));
+      const mergedEnvironment = staged.stagedDotnetEnvironment(admission, {
+        Path: 'inherited-bin',
+        PATH: `workspace-bin${path.delimiter}inherited-bin`,
+      });
+      assert.equal(mergedEnvironment.PATH, undefined);
+      assert.ok(mergedEnvironment.Path.includes('workspace-bin'));
     }
     assert.equal(environment.LA_E2E_RUNTIME_DEPS_ROOT, fixture.runtimeRoot);
     assert.equal(environment.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, fixture.runtimeRoot);
