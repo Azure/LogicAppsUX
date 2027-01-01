@@ -26,7 +26,12 @@ const {
   validateStagedDotnetFinalVerification,
   assertTaskLifecycle,
 } = require('./vscode-lifecycle-producer');
-const { observeProcesses, observeProcessTree, probeReleasedPort } = require('./vscode-lifecycle-observer');
+const {
+  observeProcesses,
+  observeProcessTree,
+  probeReleasedPort,
+  _test: { forcedProcessTreeIncompleteRetryTimeoutMs },
+} = require('./vscode-lifecycle-observer');
 const { validOriginalIdentity, sameOriginalIdentity, originalProcessReleased } = require('./vscode-lifecycle-identity');
 const {
   _test: { spawnContainedProcess, sanitizeContainedProcessDiagnostics },
@@ -1518,7 +1523,9 @@ test(
         });
       });
       await new Promise((resolve) => setTimeout(resolve, 100));
-      const tree = await observeProcessTree(line.directory, line.pid);
+      const tree = await observeProcessTree(line.directory, line.pid, process.platform, {
+        incompleteTreeStabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
+      });
       assert.equal(tree.treeOwnershipComplete, true);
       assert.ok(tree.processes.some((record) => record.pid === line.pid && record.metadataStatus === 'captured'));
       assert.ok(

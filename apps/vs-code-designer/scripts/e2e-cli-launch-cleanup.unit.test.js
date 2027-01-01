@@ -121,6 +121,7 @@ test(
   'actual phase finalization waits for original descendants before deleting; forced recovery cannot pass',
   { timeout: 30_000 },
   async () => {
+    const cleanupFailurePrefix = 'Required lifecycle/process cleanup failed: ';
     const root = fs.mkdtempSync(path.join(controlsRoot, 'phase-finalization-'));
     const previousEnv = { ...process.env };
     try {
@@ -156,6 +157,7 @@ test(
         // Native ownership, diagnostics, deletion, and phase finalization are real.
         const remove = fs.rmSync;
         let removalAttempts = 0;
+        let rejectionMessage;
         fs.rmSync = (candidate, options) => {
           if (path.resolve(candidate) === workspace) {
             removalAttempts += 1;
@@ -184,7 +186,13 @@ test(
           if (mode === 'natural') {
             assert.equal(await execution, 0);
           } else {
-            await assert.rejects(execution, /Required original workspace\/profile diagnostics failed/);
+            await assert.rejects(execution, (error) => {
+              assert.equal(error instanceof AggregateError, true);
+              assert.match(error.message, /^Required lifecycle\/process cleanup failed: /);
+              assert.ok(error.errors.some((nested) => nested instanceof Error && nested.message === error.message));
+              rejectionMessage = error.message;
+              return true;
+            });
           }
         } finally {
           fs.rmSync = remove;
@@ -198,6 +206,12 @@ test(
         assert.equal(phase.cleanupVerified, mode === 'natural');
         assert.equal(phase.processCleanup.rootExitCode, 0, 'Both original launcher roots exit zero');
         assert.equal(phase.processCleanup.verified, mode === 'natural');
+        if (mode === 'lingering') {
+          assert.notEqual(phase.exitCode, 0, 'Failed containment must retain a nonzero phase result');
+          assert.equal(phase.lifecycleError, rejectionMessage);
+          assert.equal(phase.diagnosticsError, rejectionMessage);
+          assert.equal(rejectionMessage, `${cleanupFailurePrefix}${phase.processCleanup.error}`);
+        }
         if (mode === 'lingering' && process.platform === 'win32') {
           assert.equal(phase.processCleanup.forcedTerminationAttempted, true);
           assert.equal(phase.processCleanup.postTerminationActiveProcessCount, 0);
