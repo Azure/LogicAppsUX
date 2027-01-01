@@ -27,6 +27,13 @@ observed file-replacement/mutation races. Added runtime cache files do not chang
 that executable's identity. Do not require the installed directory's newly
 generated inventory to equal the original seed, and do not rebaseline the seed.
 No warmup, freeze, automatic cache preparation or new provisioning mode is needed.
+Prefer the observer's final pre-deactivation native tree for parent lineage. If
+Roslyn starts during extension-host termination after that snapshot, the final
+containment receipt may prove only an exact direct-child relationship to the
+authenticated shutdown host, with matching PID/creation/path/command identity
+and platform clock domain. This is not a basename exception or cleanup waiver;
+indirect, reused, ambiguous or foreign lineage still fails, and recovery plus
+real subsequent startup remain mandatory.
 
 Staged-.NET integrity is a containment-wide launch invariant. The parent
 recomputes the admission's embedded inventory and receipt digests before launch,

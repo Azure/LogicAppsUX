@@ -328,7 +328,7 @@ function retainedBoundaryRecords(directory, binding, visited = new Set()) {
   return records;
 }
 
-function retainedSurvivorLineages(survivors, shutdowns, platform = process.platform) {
+function retainedSurvivorLineages(survivors, shutdowns, platform = process.platform, closure) {
   return survivors.map((survivor) => {
     const matches = shutdowns
       .flatMap((record) =>
@@ -344,18 +344,64 @@ function retainedSurvivorLineages(survivors, shutdowns, platform = process.platf
           }))
       )
       .filter((entry) => entry.survivor);
-    assert.ok(matches.length > 0, 'Retained survivor lacks exact pre-deactivation lineage');
-    const selected = matches.at(-1);
+    let selected = matches.at(-1);
+    let finalNativeDirectChild = false;
+    if (!selected) {
+      assert.ok(closure?.nativeContainmentReceipt, 'Retained survivor lacks exact pre-deactivation lineage');
+      const nativeReceipt = read(closure.nativeContainmentReceipt);
+      assert.equal(nativeReceipt.containmentEmpty, false, 'Final native lineage requires an original survivor');
+      assert.equal(nativeReceipt.ownershipComplete, true, 'Final native lineage ownership is incomplete');
+      assert.equal(nativeReceipt.activeContainedProcessesTruncated, false, 'Final native survivor identities are truncated');
+      const nativeSurvivors = (nativeReceipt.activeContainedProcesses ?? []).filter(
+        (candidate) =>
+          sameOriginalIdentity(candidate, survivor, platform) &&
+          candidate.commandSummary?.sha256 === survivor.commandSummary?.sha256 &&
+          candidate.executablePath === survivor.executablePath &&
+          candidate.parentPid === survivor.parentPid
+      );
+      assert.equal(nativeSurvivors.length, 1, 'Retained survivor differs from final native containment receipt');
+      const directHosts = shutdowns
+        .map((record) => ({
+          record,
+          host: record.nativeIdentity?.processes?.find(
+            (candidate) =>
+              candidate.pid === record.extensionHostPid &&
+              candidate.metadataStatus === 'captured' &&
+              validOriginalIdentity(candidate, platform)
+          ),
+        }))
+        .filter(
+          ({ record, host }) =>
+            host &&
+            survivor.parentPid === record.extensionHostPid &&
+            BigInt(host.startTimeTicks) <= BigInt(survivor.startTimeTicks) &&
+            (platform !== 'linux' ||
+              (host.identity.bootId === survivor.identity.bootId &&
+                host.identity.clockTicksPerSecond === survivor.identity.clockTicksPerSecond))
+        );
+      assert.equal(directHosts.length, 1, 'Retained survivor lacks one exact native direct extension-host parent');
+      selected = {
+        record: directHosts[0].record,
+        observation: {
+          receipt: closure.nativeContainmentReceipt,
+          processes: [nativeSurvivors[0], directHosts[0].host],
+        },
+        survivor: nativeSurvivors[0],
+      };
+      finalNativeDirectChild = true;
+    }
     const { record, observation } = selected;
-    const relativeReceipt = path.relative(record.nativeOwnerDirectory, observation.receipt);
-    assert.ok(
-      relativeReceipt && !relativeReceipt.startsWith('..') && !path.isAbsolute(relativeReceipt),
-      'Retained survivor lineage receipt escaped native owner'
-    );
-    const lineageReceipt = read(observation.receipt);
-    const inlineLineage = { ...observation };
-    delete inlineLineage.receipt;
-    assert.deepEqual(lineageReceipt, inlineLineage, 'Retained survivor lineage differs from native receipt');
+    if (!finalNativeDirectChild) {
+      const relativeReceipt = path.relative(record.nativeOwnerDirectory, observation.receipt);
+      assert.ok(
+        relativeReceipt && !relativeReceipt.startsWith('..') && !path.isAbsolute(relativeReceipt),
+        'Retained survivor lineage receipt escaped native owner'
+      );
+      const lineageReceipt = read(observation.receipt);
+      const inlineLineage = { ...observation };
+      delete inlineLineage.receipt;
+      assert.deepEqual(lineageReceipt, inlineLineage, 'Retained survivor lineage differs from native receipt');
+    }
     const byPid = new Map(observation.processes.map((entry) => [entry.pid, entry]));
     const chain = [];
     let current = selected.survivor;
@@ -396,6 +442,7 @@ function retainedSurvivorLineages(survivors, shutdowns, platform = process.platf
       nativeOwnerInvocation: record.nativeOwnerInvocation,
       extensionHostPid: record.extensionHostPid,
       receipt: observation.receipt,
+      source: finalNativeDirectChild ? 'final-native-direct-child' : 'pre-deactivation-native-tree',
       processes: chain,
     };
   });
@@ -611,7 +658,7 @@ function produceLifecycleEvidence(closure, launch) {
     const last = shutdowns.reduce((a, b) => (a.resources.observedAt > b.resources.observedAt ? a : b));
     const ownedProcesses = shutdowns.flatMap((record) => record.shutdown.ownedProcesses);
     const survivorOwners = closure.activeContainedProcesses.length > 0 ? installedPayloadOwners(closure, launch) : [];
-    const survivorLineages = retainedSurvivorLineages(closure.activeContainedProcesses, shutdowns);
+    const survivorLineages = retainedSurvivorLineages(closure.activeContainedProcesses, shutdowns, process.platform, closure);
     return {
       schemaVersion: 1,
       invocation: launch.invocation,

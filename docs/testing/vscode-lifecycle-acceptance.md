@@ -43,6 +43,13 @@ blocked/failed. Do not waive a process by executable/module basename.
    directory inventory need not equal the seed. No cache warmup/freeze subsystem
    or rebaseline is required. Linked paths, foreign/modified executable bytes,
    incomplete metadata and observed replacement/mutation races fail closed.
+   Normally retain the exact pre-deactivation native tree to its extension host.
+   A Roslyn process born during host termination can postdate that final observer
+   snapshot; only then may its final native containment record supply a direct
+   child lineage, provided PID/creation/path/full-command identity exactly matches
+   the survivor and its recorded parent is the one authenticated shutdown host
+   in the same platform identity domain. Indirect, reused, ambiguous or foreign
+   parents fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate
    is required. Never recapture the immutable seed after recovery.

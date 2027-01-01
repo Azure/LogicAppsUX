@@ -129,6 +129,7 @@ function evaluateLifecycleAcceptance(closure, evidence) {
       typeof lineage.receipt !== 'string' ||
       !lineage.receipt ||
       lineage.nativeOwnerInvocation !== evidence.invocation ||
+      !['pre-deactivation-native-tree', 'final-native-direct-child'].includes(lineage.source) ||
       !Number.isSafeInteger(lineage.extensionHostPid) ||
       lineage.extensionHostPid <= 0 ||
       !Array.isArray(lineage.processes) ||

@@ -1,4 +1,4 @@
-/* global __dirname, clearTimeout, process, require, setTimeout */
+/* global __dirname, clearTimeout, process, require, setTimeout, structuredClone */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -245,6 +245,7 @@ test('retained survivor lineage requires every intermediate parent and installed
       nativeOwnerInvocation: 'lineage-control',
       nativeOwnerDirectory: root,
       extensionHostPid: 303,
+      nativeIdentity: { processes: [host] },
       resources: {
         descendantLineageBefore: lineageObservation,
       },
@@ -278,6 +279,65 @@ test('retained survivor lineage requires every intermediate parent and installed
       [301, 304, 303],
       'The selected latest matching observation must supply the traversed survivor and reject a reused PID'
     );
+    const lateSurvivor = record(305, 303, '305', executable);
+    const nativeContainmentReceipt = path.join(root, 'final-containment.json');
+    fs.writeFileSync(
+      nativeContainmentReceipt,
+      JSON.stringify({
+        ownershipComplete: true,
+        containmentEmpty: false,
+        activeContainedProcessesTruncated: false,
+        activeContainedProcesses: [lateSurvivor],
+      })
+    );
+    const lateShutdowns = [{ ...shutdowns[0], resources: {} }];
+    const lateLineage = retainedSurvivorLineages([lateSurvivor], lateShutdowns, platform, { nativeContainmentReceipt })[0];
+    assert.equal(lateLineage.source, 'final-native-direct-child');
+    assert.deepEqual(
+      lateLineage.processes.map(({ pid, role }) => ({ pid, role })),
+      [
+        { pid: 305, role: 'retained-survivor' },
+        { pid: 303, role: 'extension-host' },
+      ]
+    );
+    for (const mutate of [
+      (copy) => {
+        copy.survivor.parentPid = 999;
+      },
+      (copy) => {
+        copy.shutdowns[0].nativeIdentity.processes[0].startTimeTicks = '999';
+        copy.shutdowns[0].nativeIdentity.processes[0].identity.startTimeTicks = '999';
+      },
+      (copy) => {
+        copy.receipt.activeContainedProcesses[0].commandSummary.sha256 = 'f'.repeat(64);
+      },
+    ]) {
+      const copy = {
+        survivor: structuredClone(lateSurvivor),
+        shutdowns: structuredClone(lateShutdowns),
+        receipt: {
+          ownershipComplete: true,
+          containmentEmpty: false,
+          activeContainedProcessesTruncated: false,
+          activeContainedProcesses: [structuredClone(lateSurvivor)],
+        },
+      };
+      mutate(copy);
+      fs.writeFileSync(nativeContainmentReceipt, JSON.stringify(copy.receipt));
+      assert.throws(
+        () => retainedSurvivorLineages([copy.survivor], copy.shutdowns, platform, { nativeContainmentReceipt }),
+        /lineage|survivor|parent/
+      );
+    }
+    fs.writeFileSync(
+      nativeContainmentReceipt,
+      JSON.stringify({
+        ownershipComplete: true,
+        containmentEmpty: false,
+        activeContainedProcessesTruncated: false,
+        activeContainedProcesses: [lateSurvivor],
+      })
+    );
     for (const mutate of [
       (copy) => {
         delete copy[0].resources.descendantLineageBefore.processes[1].executablePath;
@@ -304,6 +364,86 @@ test('retained survivor lineage requires every intermediate parent and installed
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('final native receipt binds late direct-child Roslyn lineage on Windows and Linux', () => {
+  for (const platform of ['win32', 'linux']) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `late-roslyn-${platform}-`));
+    try {
+      const record = (pid, parentPid, startTimeTicks, executablePath) => ({
+        pid,
+        parentPid,
+        ...identityFields(startTimeTicks, platform),
+        metadataStatus: 'captured',
+        executablePath,
+        commandSummary: {
+          sha256: String(pid).padStart(64, 'a').slice(-64),
+          ...(platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
+        },
+      });
+      const host = record(703, 700, '703', path.join(root, platform === 'win32' ? 'extensionHost.exe' : 'extensionHost'));
+      const survivor = record(
+        705,
+        703,
+        '705',
+        path.join(root, platform === 'win32' ? 'Microsoft.CodeAnalysis.LanguageServer.exe' : 'Microsoft.CodeAnalysis.LanguageServer')
+      );
+      const nativeContainmentReceipt = path.join(root, 'containment.json');
+      const receipt = {
+        ownershipComplete: true,
+        containmentEmpty: false,
+        activeContainedProcessesTruncated: false,
+        activeContainedProcesses: [survivor],
+      };
+      fs.writeFileSync(nativeContainmentReceipt, JSON.stringify(receipt));
+      const shutdowns = [
+        {
+          nativeOwnerInvocation: 'late-roslyn-control',
+          nativeOwnerDirectory: root,
+          extensionHostPid: 703,
+          nativeIdentity: { processes: [host] },
+          resources: {},
+        },
+      ];
+      const lineage = retainedSurvivorLineages([survivor], shutdowns, platform, { nativeContainmentReceipt })[0];
+      assert.equal(lineage.source, 'final-native-direct-child');
+      assert.deepEqual(
+        lineage.processes.map(({ pid }) => pid),
+        [705, 703]
+      );
+
+      for (const mutate of [
+        (copy) => {
+          copy.survivor.parentPid = 999;
+        },
+        (copy) => {
+          copy.host.startTimeTicks = '706';
+          copy.host.identity.startTimeTicks = '706';
+        },
+        (copy) => {
+          copy.receipt.activeContainedProcesses[0].startTimeTicks = '999';
+          copy.receipt.activeContainedProcesses[0].identity.startTimeTicks = '999';
+        },
+      ]) {
+        const copy = {
+          survivor: structuredClone(survivor),
+          host: structuredClone(host),
+          receipt: structuredClone(receipt),
+        };
+        mutate(copy);
+        fs.writeFileSync(nativeContainmentReceipt, JSON.stringify(copy.receipt));
+        assert.throws(
+          () =>
+            retainedSurvivorLineages([copy.survivor], [{ ...shutdowns[0], nativeIdentity: { processes: [copy.host] } }], platform, {
+              nativeContainmentReceipt,
+            }),
+          /lineage|survivor|parent/
+        );
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 

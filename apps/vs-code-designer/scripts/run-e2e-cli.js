@@ -1519,6 +1519,7 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       activeContainedProcessesDiagnosticsValid: processDiagnostics.valid,
       activeContainedProcessesTruncated: receipt.activeContainedProcessesTruncated === true,
       nativeStagedDotnetAdmission,
+      nativeContainmentReceipt: receiptPath,
       metadataCapturedAtUtc:
         typeof receipt.metadataCapturedAtUtc === 'string' && receipt.metadataCapturedAtUtc.length <= 64
           ? receipt.metadataCapturedAtUtc

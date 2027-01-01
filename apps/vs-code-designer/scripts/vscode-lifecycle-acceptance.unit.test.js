@@ -69,6 +69,7 @@ function fixture(platform = 'win32') {
         nativeOwnerInvocation: invocation,
         extensionHostPid: 104,
         receipt: 'original-survivor-lineage-receipt',
+        source: 'pre-deactivation-native-tree',
         processes: [
           {
             pid: 102,
@@ -343,6 +344,9 @@ test('dependency exception requires all proofs; Roslyn basename cannot waive blo
     },
     (c) => {
       delete c.lifecycleEvidence.survivorLineages;
+    },
+    (c) => {
+      delete c.lifecycleEvidence.survivorLineages[0].source;
     },
     (c) => {
       delete c.lifecycleEvidence.survivorLineages[0].processes[1].executablePath;

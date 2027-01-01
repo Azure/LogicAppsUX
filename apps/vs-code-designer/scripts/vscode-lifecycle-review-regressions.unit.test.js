@@ -216,6 +216,7 @@ function exceptionFixture(evidence) {
           extensionHostPid: 901,
           receipt: 'synthetic-survivor-lineage',
           nativeOwnerInvocation: evidence.invocation,
+          source: 'pre-deactivation-native-tree',
           processes: [
             {
               ...survivor,
