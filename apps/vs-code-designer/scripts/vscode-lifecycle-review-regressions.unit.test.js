@@ -142,7 +142,7 @@ test('one-shot task PID capture retries provisional identity until captured and 
           JSON.stringify({
             observedAtUtc: new Date().toISOString(),
             ownershipComplete: true,
-            processes: [record],
+            processes: Array.isArray(record) ? record : [record],
           })
         );
         fs.renameSync(`${response}.tmp`, response);
@@ -162,6 +162,20 @@ test('one-shot task PID capture retries provisional identity until captured and 
     assert.equal(fs.readdirSync(root).filter((file) => file.endsWith('.response')).length, 1);
     fs.rmSync(captured.receipt, { force: true });
 
+    const mixedTerminal = responder(() => [
+      { pid, metadataStatus: 'identity-provisional' },
+      { pid: 802, metadataStatus: 'identity-changed' },
+    ]);
+    const mixed = await observeProcesses(root, [pid, 802], [], { stabilizationTimeoutMs: 500 });
+    mixedTerminal.stop();
+    assert.equal(mixedTerminal.attempts(), 1);
+    assert.deepEqual(
+      mixed.processes.map(({ metadataStatus }) => metadataStatus),
+      ['identity-provisional', 'identity-changed']
+    );
+    assert.equal(fs.existsSync(mixed.receipt), true, 'Mixed terminal response receipt must be preserved');
+    fs.rmSync(mixed.receipt, { force: true });
+
     const neverStable = responder(() => ({ pid, metadataStatus: 'identity-provisional' }));
     await assert.rejects(
       observeProcesses(root, [pid], [], { stabilizationTimeoutMs: 120 }),
@@ -173,6 +187,74 @@ test('one-shot task PID capture retries provisional identity until captured and 
     for (const control of responders) control.stop();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('provisional PID timeout leaves in-flight files for native completion and owner cleanup', { timeout: 5000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'provisional-pid-timeout-'));
+  const pid = 801;
+  const handled = new Set();
+  let attempts = 0;
+  let delayedError;
+  let delayedResponse;
+  let finishDelayed;
+  const delayedCompleted = new Promise((resolve) => {
+    finishDelayed = resolve;
+  });
+  const timer = setInterval(() => {
+    for (const entry of fs.readdirSync(root).filter((file) => file.endsWith('.request') && !handled.has(file))) {
+      handled.add(entry);
+      attempts++;
+      const request = path.join(root, entry);
+      const response = `${request}.response`;
+      if (attempts === 1) {
+        fs.writeFileSync(
+          `${response}.tmp`,
+          JSON.stringify({
+            observedAtUtc: new Date().toISOString(),
+            ownershipComplete: true,
+            processes: [{ pid, metadataStatus: 'identity-provisional' }],
+          })
+        );
+        fs.renameSync(`${response}.tmp`, response);
+        fs.rmSync(request, { force: true });
+        continue;
+      }
+      const held = fs.openSync(request, 'r');
+      setTimeout(() => {
+        try {
+          fs.closeSync(held);
+          fs.writeFileSync(
+            `${response}.tmp`,
+            JSON.stringify({
+              observedAtUtc: new Date().toISOString(),
+              ownershipComplete: true,
+              processes: [nativeRecord(pid)],
+            })
+          );
+          fs.renameSync(`${response}.tmp`, response);
+          fs.rmSync(request, { force: true });
+          delayedResponse = response;
+        } catch (error) {
+          delayedError = error;
+        } finally {
+          finishDelayed();
+        }
+      }, 180);
+    }
+  }, 5);
+  try {
+    await assert.rejects(
+      observeProcesses(root, [pid], [], { stabilizationTimeoutMs: 80 }),
+      /did not stabilize before the dedicated deadline/
+    );
+    await delayedCompleted;
+    assert.equal(delayedError, undefined, 'Native delayed completion must not be masked by timeout cleanup');
+    assert.equal(fs.existsSync(delayedResponse), true, 'Late UUID-scoped response remains for owner cleanup');
+  } finally {
+    clearInterval(timer);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  assert.equal(fs.existsSync(root), false, 'Owner-directory cleanup removes late request/response files');
 });
 
 function fixture() {

@@ -189,8 +189,6 @@ async function observeProcesses(directory, pids, ports = [], options = {}) {
     const responseDeadline = stabilizationDeadline ?? Date.now() + 10_000;
     while (!fs.existsSync(response)) {
       if (Date.now() >= responseDeadline) {
-        fs.rmSync(request, { force: true });
-        fs.rmSync(response, { force: true });
         assert.fail(
           stabilizationDeadline
             ? 'Native PID identity did not stabilize before the dedicated deadline'
@@ -201,7 +199,6 @@ async function observeProcesses(directory, pids, ports = [], options = {}) {
     }
     const native = readRealJson(response);
     if (stabilizationDeadline && Date.now() >= stabilizationDeadline) {
-      fs.rmSync(response, { force: true });
       assert.fail('Native PID identity did not stabilize before the dedicated deadline');
     }
     assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native observation timestamp unavailable');
@@ -219,7 +216,9 @@ async function observeProcesses(directory, pids, ports = [], options = {}) {
       assert.deepEqual(native.requestedPorts, ports, 'Native current listener proof unavailable');
       assert.ok(Array.isArray(native.listeners), 'Native current listener proof unavailable');
     }
-    if (!native.processes.some((record) => record.metadataStatus === 'identity-provisional')) {
+    const hasProvisional = native.processes.some((record) => record.metadataStatus === 'identity-provisional');
+    const retryable = native.processes.every((record) => ['captured', 'identity-provisional'].includes(record.metadataStatus));
+    if (!hasProvisional || !retryable) {
       return { receipt: response, ...native };
     }
     fs.rmSync(response, { force: true });

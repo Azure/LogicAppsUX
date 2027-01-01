@@ -46,8 +46,11 @@ post-window/post-capture change, PID reuse or exit before final stabilization
 remains unavailable/invalid. Numeric PID equality is insufficient.
 One-shot PID requests, including `onDidStartTaskProcess`, retry only
 `identity-provisional` responses within a dedicated 2.5-second deadline aligned
-to this window. Captured or terminal/changed status returns immediately; deadline
-expiry fails closed without increasing a generic suite timeout.
+to this window and only when every record is captured/provisional. A mixed
+terminal/refused/changed response returns immediately with its receipt preserved.
+Deadline expiry fails closed without deleting in-flight UUID-scoped files; the
+native owner may finish safely and owner-directory cleanup removes them after
+closure. No generic suite timeout is increased.
 This is not a basename exception or cleanup waiver; indirect, reused,
 non-overlapping, ambiguous or foreign lineage still fails, and recovery plus
 real subsequent startup remain mandatory.
