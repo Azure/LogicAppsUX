@@ -31,7 +31,9 @@ No warmup, freeze, automatic cache preparation or new provisioning mode is neede
 Staged-.NET admission remains extension-host-bound, but the forced final
 full-tree verification belongs to the retained native owner after contained host
 closure. Keep that scan outside Mocha/extension-host teardown; a changed SDK tree
-must still fail infrastructure cleanup explicitly.
+must still fail infrastructure cleanup explicitly. Recompute the admission's
+embedded inventory and receipt digests, and bind every natural closure to the
+retained host admission before accepting it.
 
 The additive `lifecycleStartupProof` diagnostic is available only through explicit
 `--label NAME` or `--label=NAME` argv, never default/coverage config. It is not

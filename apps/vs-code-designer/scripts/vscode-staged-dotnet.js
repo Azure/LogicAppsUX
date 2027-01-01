@@ -592,6 +592,11 @@ function verifyStagedDotnetSdk(runtimeRoot, options = {}) {
   const canonicalRuntimeRoot = path.resolve(runtimeRoot);
   const { admissionPath, receiptBytes, receipt } = readAdmission(canonicalRuntimeRoot);
   assert.equal(receipt.schemaVersion, 3, 'Staged .NET SDK admission schema differs');
+  const observedInventorySha256 = crypto.createHash('sha256').update(JSON.stringify(receipt.inventory)).digest('hex');
+  assert.equal(receipt.inventorySha256, observedInventorySha256, 'Staged .NET SDK admission inventory digest differs');
+  const { receiptSha256, ...canonicalReceipt } = receipt;
+  const observedReceiptSha256 = crypto.createHash('sha256').update(JSON.stringify(canonicalReceipt)).digest('hex');
+  assert.equal(receiptSha256, observedReceiptSha256, 'Staged .NET SDK admission receipt digest differs');
   assert.equal(receipt.runtimeRoot, canonicalRuntimeRoot);
   assert.equal(receipt.stagedRoot, path.join(canonicalRuntimeRoot, 'DotNetSDK'));
   assert.deepEqual(receipt.requiredSdkVersions, [...requiredSdkVersions], 'Staged .NET SDK required-version contract differs');
@@ -600,7 +605,7 @@ function verifyStagedDotnetSdk(runtimeRoot, options = {}) {
   assert.deepEqual(fs.readFileSync(admissionPath), receiptBytes, 'Staged .NET SDK receipt changed during verification');
   if (options.full) {
     const cached = fullVerificationCache.get(canonicalRuntimeRoot);
-    if (!options.force && cached?.receiptSha256 === receipt.receiptSha256) return cached.admission;
+    if (!options.force && cached?.receiptSha256 === receiptSha256) return cached.admission;
     const started = Date.now();
     assert.deepEqual(
       inventoryTree(receipt.stagedRoot, options),
@@ -608,7 +613,7 @@ function verifyStagedDotnetSdk(runtimeRoot, options = {}) {
       'Staged .NET SDK tree changed after immutable admission'
     );
     const admission = Object.freeze({ ...receipt, admissionPath, finalVerificationDurationMs: Date.now() - started });
-    fullVerificationCache.set(canonicalRuntimeRoot, { receiptSha256: receipt.receiptSha256, admission });
+    fullVerificationCache.set(canonicalRuntimeRoot, { receiptSha256, admission });
     return admission;
   }
   return Object.freeze({ ...receipt, admissionPath });

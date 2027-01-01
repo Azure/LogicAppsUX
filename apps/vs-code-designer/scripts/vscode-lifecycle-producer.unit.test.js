@@ -21,6 +21,7 @@ const {
   resolveSubsequentStartup,
   retainedBoundaryRecords,
   produceLifecycleEvidence,
+  validateStagedDotnetFinalVerification,
   assertTaskLifecycle,
 } = require('./vscode-lifecycle-producer');
 const { observeProcesses, observeProcessTree, probeReleasedPort } = require('./vscode-lifecycle-observer');
@@ -665,6 +666,7 @@ test('product producer correlates capture/release before recovery and does not a
       },
     };
     assert.equal(produceLifecycleEvidence(closure, fixture.launch).requiredStartupDomain, 'design-time');
+    validateStagedDotnetFinalVerification(closure, fixture.launch);
     const mismatchedSdkClosure = {
       ...closure,
       stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification, inventorySha256: 'c'.repeat(64) },

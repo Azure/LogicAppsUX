@@ -411,6 +411,7 @@ function produceLifecycleEvidence(closure, launch) {
     assert.equal(errors.length, 0, `Lifecycle observer errors: ${errors.map((record) => record.reason).join(', ')}`);
     const shutdowns = records.filter((record) => record.kind === 'shutdown');
     assert.ok(shutdowns.length > 0, 'Awaited native Logic Apps deactivation/resource receipt unavailable');
+    validateStagedDotnetFinalVerification(closure, launch, shutdowns);
     // Multiple extension hosts (reload/multi-root) all have to finish; selecting
     // one successful host must not hide a missing or failed sibling shutdown.
     const startups = records.filter((record) => record.kind === 'startup');
@@ -519,37 +520,6 @@ function produceLifecycleEvidence(closure, launch) {
           0,
           'Compiler isolation failed: VBCSCompiler/conhost reached lifecycle finalization'
         );
-        if (launch.env.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
-          const finalVerification = closure.stagedDotnetFinalVerification;
-          assert.equal(record.resources.stagedDotnet?.verified, true, 'Contained extension host did not verify the staged .NET SDK');
-          assert.equal(record.resources.stagedDotnet.finalVerificationOwner, 'native-containment-producer');
-          assert.equal(record.resources.stagedDotnet.admissionPath, launch.env.LA_E2E_STAGED_DOTNET_ADMISSION);
-          assert.equal(record.resources.stagedDotnet.stagedRoot, launch.env.LA_E2E_STAGED_DOTNET_ROOT);
-          assert.equal(record.resources.stagedDotnet.binaryPath, launch.env.LA_E2E_STAGED_DOTNET_BINARY);
-          assert.equal(record.resources.stagedDotnet.version, launch.env.LA_E2E_STAGED_DOTNET_VERSION);
-          assert.deepEqual(record.resources.stagedDotnet.requiredSdkVersions, launch.env.LA_E2E_STAGED_DOTNET_VERSIONS.split(','));
-          assert.ok(record.resources.stagedDotnet.inventory.length > 100, 'Staged .NET SDK full-tree inventory proof is incomplete');
-          assert.ok(Number.isFinite(record.resources.stagedDotnet.inventoryDurationMs));
-          assert.equal(finalVerification?.verified, true, 'Native containment owner did not complete staged .NET SDK final verification');
-          assert.equal(finalVerification.owner, 'native-containment-producer');
-          assert.equal(finalVerification.admissionPath, record.resources.stagedDotnet.admissionPath);
-          assert.equal(finalVerification.stagedRoot, record.resources.stagedDotnet.stagedRoot);
-          assert.equal(finalVerification.binaryPath, record.resources.stagedDotnet.binaryPath);
-          assert.equal(finalVerification.version, record.resources.stagedDotnet.version);
-          assert.deepEqual(finalVerification.requiredSdkVersions, record.resources.stagedDotnet.requiredSdkVersions);
-          assert.equal(
-            finalVerification.inventorySha256,
-            record.resources.stagedDotnet.inventorySha256,
-            'Staged .NET SDK final inventorySha256 differs from extension-host admission'
-          );
-          assert.equal(
-            finalVerification.receiptSha256,
-            record.resources.stagedDotnet.receiptSha256,
-            'Staged .NET SDK final receiptSha256 differs from extension-host admission'
-          );
-          assert.ok(Number.isFinite(finalVerification.finalVerificationDurationMs));
-          record.resources.stagedDotnet.finalVerificationDurationMs = finalVerification.finalVerificationDurationMs;
-        }
         for (const wrapper of wrappers) {
           assert.ok(
             [
@@ -645,6 +615,56 @@ function produceLifecycleEvidence(closure, launch) {
   } catch (error) {
     closure.lifecycleProducerError = error instanceof Error ? error.message : String(error);
     return undefined;
+  }
+}
+
+function validateStagedDotnetFinalVerification(closure, launch, shutdowns) {
+  if (launch.env.LA_E2E_REQUIRE_STAGED_DOTNET !== '1') {
+    return;
+  }
+
+  if (!shutdowns) {
+    const binding = read(path.join(launch.directory, 'binding.json'));
+    assert.equal(binding.rootPid, closure.rootPid, 'Native lifecycle binding root differs from containment receipt');
+    assert.equal(binding.invocation, launch.invocation);
+    const records = retainedBoundaryRecords(launch.directory, binding);
+    const errors = records.filter((record) => record.kind === 'error');
+    assert.equal(errors.length, 0, `Lifecycle observer errors: ${errors.map((record) => record.reason).join(', ')}`);
+    shutdowns = records.filter((record) => record.kind === 'shutdown');
+  }
+
+  const finalVerification = closure.stagedDotnetFinalVerification;
+  assert.equal(finalVerification?.verified, true, 'Native containment owner did not complete staged .NET SDK final verification');
+  assert.equal(finalVerification.owner, 'native-containment-producer');
+  assert.ok(shutdowns.length > 0, 'Staged .NET SDK final verification lacks retained extension-host admission');
+  for (const record of shutdowns) {
+    const admission = record.resources.stagedDotnet;
+    assert.equal(admission?.verified, true, 'Contained extension host did not admit the staged .NET SDK');
+    assert.equal(admission.finalVerificationOwner, 'native-containment-producer');
+    assert.equal(admission.admissionPath, launch.env.LA_E2E_STAGED_DOTNET_ADMISSION);
+    assert.equal(admission.stagedRoot, launch.env.LA_E2E_STAGED_DOTNET_ROOT);
+    assert.equal(admission.binaryPath, launch.env.LA_E2E_STAGED_DOTNET_BINARY);
+    assert.equal(admission.version, launch.env.LA_E2E_STAGED_DOTNET_VERSION);
+    assert.deepEqual(admission.requiredSdkVersions, launch.env.LA_E2E_STAGED_DOTNET_VERSIONS.split(','));
+    assert.ok(admission.inventory.length > 100, 'Staged .NET SDK full-tree inventory proof is incomplete');
+    assert.ok(Number.isFinite(admission.inventoryDurationMs));
+    assert.equal(finalVerification.admissionPath, admission.admissionPath);
+    assert.equal(finalVerification.stagedRoot, admission.stagedRoot);
+    assert.equal(finalVerification.binaryPath, admission.binaryPath);
+    assert.equal(finalVerification.version, admission.version);
+    assert.deepEqual(finalVerification.requiredSdkVersions, admission.requiredSdkVersions);
+    assert.equal(
+      finalVerification.inventorySha256,
+      admission.inventorySha256,
+      'Staged .NET SDK final inventorySha256 differs from extension-host admission'
+    );
+    assert.equal(
+      finalVerification.receiptSha256,
+      admission.receiptSha256,
+      'Staged .NET SDK final receiptSha256 differs from extension-host admission'
+    );
+    assert.ok(Number.isFinite(finalVerification.finalVerificationDurationMs));
+    admission.finalVerificationDurationMs = finalVerification.finalVerificationDurationMs;
   }
 }
 
@@ -838,6 +858,7 @@ module.exports = {
   bindLifecycleProfile,
   prepareLifecycleLaunch,
   produceLifecycleEvidence,
+  validateStagedDotnetFinalVerification,
   resolveSubsequentStartup,
   installedPayloadOwners,
   retainedSurvivorLineages,

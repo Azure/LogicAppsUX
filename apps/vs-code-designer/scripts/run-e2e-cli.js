@@ -24,7 +24,7 @@ const {
   isTerminalProcessClosureAccepted,
   canContinueAfterProcessCleanup,
 } = require('./vscode-lifecycle-acceptance');
-const { prepareLifecycleLaunch, produceLifecycleEvidence } = require('./vscode-lifecycle-producer');
+const { prepareLifecycleLaunch, produceLifecycleEvidence, validateStagedDotnetFinalVerification } = require('./vscode-lifecycle-producer');
 const stagedDotnet = require('./vscode-staged-dotnet');
 const {
   createBatchRoot,
@@ -1142,6 +1142,7 @@ function runSuiteWrapperProcess({ suite, context, env, visibleDelayMs, timeoutMs
       process.off('SIGTERM', forwardSignal);
       const processCleanup = readContainmentReceipt(containmentReceiptPath, exitCode, signal, undefined, launch.lifecycleLaunch.env);
       finalizeContainedStagedDotnetVerification(processCleanup, launch.lifecycleLaunch.env);
+      bindContainedStagedDotnetVerification(processCleanup, launch.lifecycleLaunch);
       launch.lifecycleLaunch.closed = true;
       if (!processCleanup.verified) {
         const evidence = produceLifecycleEvidence(processCleanup, launch.lifecycleLaunch);
@@ -1319,6 +1320,7 @@ function spawnContainedProcess(executable, args, options) {
     readClosure(code, signal) {
       const closure = readContainmentReceipt(containmentReceiptPath, code, signal, undefined, lifecycleLaunch.env);
       finalizeContainedStagedDotnetVerification(closure, lifecycleLaunch.env);
+      bindContainedStagedDotnetVerification(closure, lifecycleLaunch);
       lifecycleLaunch.closed = true;
       if (!closure.verified) {
         const evidence = produceLifecycleEvidence(closure, lifecycleLaunch);
@@ -1363,6 +1365,29 @@ function finalizeContainedStagedDotnetVerification(closure, env, dependencies = 
     closure.stagedDotnetFinalVerification = {
       verified: false,
       owner: 'native-containment-producer',
+      error: message,
+    };
+    closure.verified = false;
+    closure.infrastructureCleanupVerified = false;
+    closure.error = [closure.error, message].filter(Boolean).join('; ');
+  }
+  return closure;
+}
+
+function bindContainedStagedDotnetVerification(closure, lifecycleLaunch, validate = validateStagedDotnetFinalVerification) {
+  if (lifecycleLaunch.env.LA_E2E_REQUIRE_STAGED_DOTNET !== '1' || closure.stagedDotnetFinalVerification?.verified !== true) {
+    return closure;
+  }
+
+  try {
+    validate(closure, lifecycleLaunch);
+  } catch (error) {
+    const message = `Staged .NET SDK final verification is not bound to retained extension-host admission: ${
+      error instanceof Error ? error.message : String(error)
+    }`;
+    closure.stagedDotnetFinalVerification = {
+      ...closure.stagedDotnetFinalVerification,
+      verified: false,
       error: message,
     };
     closure.verified = false;
@@ -4763,6 +4788,7 @@ module.exports = {
     getDirectRegenerationDiagnosticsDestination,
     resolveBatchRuntimeEnvironment,
     finalizeContainedStagedDotnetVerification,
+    bindContainedStagedDotnetVerification,
     beginDirectRegenerationEvidence,
     writeDirectRegenerationEvidence,
     publishRegenerationStageEvidence,

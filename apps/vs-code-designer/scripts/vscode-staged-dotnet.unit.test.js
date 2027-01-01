@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
@@ -650,6 +651,37 @@ test('receipt tampering and rebase attempts fail without rewriting the existing 
   }
 });
 
+test('embedded admission digests are recomputed before staged SDK verification returns', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-embedded-digests-'));
+  try {
+    const fixture = provisionFixture(root);
+    const admission = staged.stageDotnetSdk(fixture.runtimeRoot, admissionEnv(fixture), { execFileSync: fakeExec });
+    const originalBytes = fs.readFileSync(admission.admissionPath);
+    const original = JSON.parse(originalBytes);
+
+    fs.writeFileSync(admission.admissionPath, JSON.stringify({ ...original, inventorySha256: '0'.repeat(64) }));
+    staged._test.resetForTests();
+    assert.throws(() => staged.verifyStagedDotnetSdk(fixture.runtimeRoot, { full: false }), /inventory digest differs/);
+
+    fs.writeFileSync(admission.admissionPath, JSON.stringify({ ...original, receiptSha256: '1'.repeat(64) }));
+    staged._test.resetForTests();
+    assert.throws(() => staged.verifyStagedDotnetSdk(fixture.runtimeRoot, { full: false }), /receipt digest differs/);
+
+    const forgedInventory = JSON.parse(JSON.stringify(original));
+    forgedInventory.inventory[0] = { ...forgedInventory.inventory[0], mode: 'forged-mode' };
+    forgedInventory.inventorySha256 = createHash('sha256').update(JSON.stringify(forgedInventory.inventory)).digest('hex');
+    fs.writeFileSync(admission.admissionPath, JSON.stringify(forgedInventory));
+    staged._test.resetForTests();
+    assert.throws(() => staged.verifyStagedDotnetSdk(fixture.runtimeRoot, { full: false }), /receipt digest differs/);
+
+    fs.writeFileSync(admission.admissionPath, originalBytes);
+    staged._test.resetForTests();
+    assert.equal(staged.verifyStagedDotnetSdk(fixture.runtimeRoot, { full: true }).inventorySha256, original.inventorySha256);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('cleanup retries failures and process signal cleanup removes owned roots without a zero exit', () => {
   let attempts = 0;
   assert.equal(
@@ -842,7 +874,7 @@ test('top-level batch runtime resolution provisions once and forwards both autho
 
 test('contained host closure owns the final full-tree SDK verification outside the lifecycle hook', () => {
   const {
-    _test: { finalizeContainedStagedDotnetVerification },
+    _test: { bindContainedStagedDotnetVerification, finalizeContainedStagedDotnetVerification },
   } = require('./run-e2e-cli');
   const root = path.join(os.tmpdir(), 'contained-final-sdk-verification');
   const admission = {
@@ -880,6 +912,22 @@ test('contained host closure owns the final full-tree SDK verification outside t
     finalVerificationDurationMs: admission.finalVerificationDurationMs,
     owner: 'native-containment-producer',
   });
+  const lifecycleLaunch = { env: { LA_E2E_REQUIRE_STAGED_DOTNET: '1' } };
+  let bound = 0;
+  bindContainedStagedDotnetVerification(closure, lifecycleLaunch, () => {
+    bound++;
+  });
+  assert.equal(bound, 1);
+  assert.equal(closure.verified, true);
+
+  const replaced = { ...closure, stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification } };
+  bindContainedStagedDotnetVerification(replaced, lifecycleLaunch, () => {
+    throw new Error('synthetic replaced tree and receipt differ from retained host admission');
+  });
+  assert.equal(replaced.verified, false);
+  assert.equal(replaced.infrastructureCleanupVerified, false);
+  assert.equal(replaced.stagedDotnetFinalVerification.verified, false);
+  assert.match(replaced.error, /replaced tree and receipt/);
 
   const failed = { verified: true, infrastructureCleanupVerified: true };
   finalizeContainedStagedDotnetVerification(
@@ -928,6 +976,8 @@ test('ADO and every GitHub launch job directly provision the exact SDK set into 
   );
   assert.match(cli, /finalizeContainedStagedDotnetVerification\(processCleanup, launch\.lifecycleLaunch\.env\)/);
   assert.match(cli, /finalizeContainedStagedDotnetVerification\(closure, lifecycleLaunch\.env\)/);
+  assert.match(cli, /bindContainedStagedDotnetVerification\(processCleanup, launch\.lifecycleLaunch\)/);
+  assert.match(cli, /bindContainedStagedDotnetVerification\(closure, lifecycleLaunch\)/);
   for (const family of [
     'runHttpTimeoutLifecycle',
     'runRunAfterPersistenceLifecycle',
