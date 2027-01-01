@@ -880,7 +880,13 @@ function cliRecorderHarness(f, install) {
     {
       exports,
       require: (id) =>
-        id === 'vscode' ? {} : id === '../../vscode-lifecycle-observer' ? { installLifecycleObserver: install } : require(id),
+        id === 'vscode'
+          ? {}
+          : id === '../../vscode-lifecycle-observer'
+            ? { installLifecycleObserver: install }
+            : id === '../../../src/test/ui/codefulTaskRecorderExtension/lifecycleShutdownTrigger'
+              ? require(path.join(__dirname, '../src/test/ui/codefulTaskRecorderExtension/lifecycleShutdownTrigger'))
+              : require(id),
       process: { env: f.launch.environment },
       console: { error() {} },
     },
@@ -989,6 +995,66 @@ test('CLI recorder real reload hook awaits pending observer installation and ori
   } finally {
     observer?.dispose();
     stop();
+    f.cleanup();
+  }
+});
+
+test('generic lifecycle teardown drives real recorder APIs and exact terminal proof for every host', async () => {
+  const f = fixture();
+  const { finalizeLifecycleBoundary } = require('../out/test/e2e/lifecycleShutdown');
+  const createRecorder = (pid, startTimeTicks) => {
+    const receipt = path.join(f.launch.directory, `${pid}.observer.jsonl`);
+    const nativeIdentity = {
+      processes: [
+        {
+          pid,
+          startTimeTicks,
+          identity: { platform: 'win32', kind: 'windows-filetime', startTimeTicks },
+        },
+      ],
+    };
+    fs.writeFileSync(
+      receipt,
+      `${JSON.stringify({
+        kind: 'startup',
+        extensionHostPid: pid,
+        nativeIdentity,
+      })}\n`
+    );
+    let shutdowns = 0;
+    const recorder = cliRecorderHarness(f, async () => ({
+      receipt,
+      shutdown: async () => {
+        shutdowns++;
+        fs.appendFileSync(
+          receipt,
+          `${JSON.stringify({
+            kind: 'shutdown',
+            extensionHostPid: pid,
+            nativeIdentity,
+          })}\n`
+        );
+      },
+      dispose() {},
+    }));
+    return {
+      api: recorder.activate(f.context),
+      get shutdowns() {
+        return shutdowns;
+      },
+    };
+  };
+  const current = createRecorder(101, 'current-filetime');
+  const sibling = createRecorder(202, 'sibling-filetime');
+  try {
+    assert.deepEqual(await finalizeLifecycleBoundary(f.launch.directory, current.api), {
+      targetHostKeys: ['101:current-filetime', '202:sibling-filetime'],
+      terminalHostKeys: ['101:current-filetime', '202:sibling-filetime'],
+    });
+    assert.equal(current.shutdowns, 1, 'Generic teardown must directly shut down the current recorder host');
+    assert.equal(sibling.shutdowns, 1, 'Owner-local broadcast must shut down the sibling recorder host');
+  } finally {
+    await Promise.allSettled([current.api.shutdown(), sibling.api.shutdown()]);
     f.cleanup();
   }
 });

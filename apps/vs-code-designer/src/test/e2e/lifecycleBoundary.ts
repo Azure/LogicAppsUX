@@ -1,10 +1,5 @@
 import * as vscode from 'vscode';
-import { shutdownLifecycleHosts } from './lifecycleShutdown';
-
-type LifecycleRecorderApi = {
-  shutdown(): Promise<void>;
-  getReceipt(): Promise<string | undefined>;
-};
+import { finalizeLifecycleBoundary, type LifecycleRecorderApi } from './lifecycleShutdown';
 
 let recorderApi: LifecycleRecorderApi | undefined;
 suiteSetup(async function () {
@@ -29,9 +24,8 @@ suiteTeardown(async function () {
   if (!directory) {
     return;
   }
-  const receipt = await recorderApi?.getReceipt();
-  if (!receipt) {
-    throw new Error('Current-host lifecycle recorder receipt unavailable');
+  if (!recorderApi) {
+    throw new Error('Current-host lifecycle recorder API unavailable');
   }
-  await shutdownLifecycleHosts({ directory, currentHostReceipt: receipt });
+  await finalizeLifecycleBoundary(directory, recorderApi);
 });

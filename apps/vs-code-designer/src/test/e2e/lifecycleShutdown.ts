@@ -23,6 +23,11 @@ export type LifecycleShutdownResult = {
   terminalHostKeys: string[];
 };
 
+export type LifecycleRecorderApi = {
+  shutdown(): Promise<void>;
+  getReceipt(): Promise<string | undefined>;
+};
+
 type LifecycleShutdownOptions = {
   directory: string;
   currentHostReceipt: string;
@@ -99,6 +104,15 @@ export function summarizeLifecycleShutdownCoverage(records: LifecycleBoundaryRec
   const terminalHostKeys = [...terminal].filter((key) => started.has(key)).sort();
   const pendingHostKeys = startedHostKeys.filter((key) => !terminal.has(key));
   return { startedHostKeys, terminalHostKeys, pendingHostKeys };
+}
+
+export async function finalizeLifecycleBoundary(directory: string, recorderApi: LifecycleRecorderApi): Promise<LifecycleShutdownResult> {
+  const receipt = await recorderApi.getReceipt();
+  assert.ok(receipt, 'Current-host lifecycle recorder receipt unavailable');
+  const currentShutdown = recorderApi.shutdown();
+  const exactHostShutdown = shutdownLifecycleHosts({ directory, currentHostReceipt: receipt });
+  const [, result] = await Promise.all([currentShutdown, exactHostShutdown]);
+  return result;
 }
 
 /**
