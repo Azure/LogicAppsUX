@@ -16,9 +16,11 @@ const {
 const TEST_CS_DEV_KIT_VERSION = '3.99.0';
 const {
   installedPayloadOwners,
+  bindLifecycleProfile,
   prepareLifecycleLaunch,
   retainedSurvivorLineages,
   resolveSubsequentStartup,
+  resolveActualLaunchResource,
   retainedBoundaryRecords,
   produceLifecycleEvidence,
   validateStagedDotnetFinalVerification,
@@ -551,6 +553,73 @@ test('replacement and in-place mutation races during executable hashing fail clo
   }
 });
 
+test('actual CLI workspace resource is retained for MultiRoot-style launches and cannot disagree with explicit evidence', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'la-policy-cli-resource-'));
+  try {
+    const profile = path.join(root, 'profile');
+    const workspaceParent = path.join(root, 'workspaces');
+    const workspaceDir = path.join(workspaceParent, 'workspace');
+    const appDir = path.join(workspaceDir, 'app');
+    const workspaceFile = path.join(workspaceDir, 'workspace.code-workspace');
+    fs.mkdirSync(profile);
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'host.json'), '{}\n');
+    fs.writeFileSync(workspaceFile, `${JSON.stringify({ folders: [{ path: './app' }] })}\n`);
+    const launch = prepareLifecycleLaunch(root, {
+      LA_E2E_CLI_USER_DATA_DIR: profile,
+      LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: appDir,
+      UseSharedCompilation: 'false',
+      DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+      MSBUILDDISABLENODEREUSE: '1',
+    });
+    fs.writeFileSync(path.join(launch.directory, 'binding.json'), JSON.stringify({ invocation: launch.invocation, rootPid: 100 }));
+    const args = [`--user-data-dir=${profile}`, '--disable-updates', workspaceFile];
+    assert.equal(resolveActualLaunchResource(launch.environment, args), fs.realpathSync.native(workspaceFile));
+    const bound = bindLifecycleProfile(launch.environment, args);
+    const receipt = JSON.parse(fs.readFileSync(bound.LA_E2E_LIFECYCLE_PRODUCER_BINDING, 'utf8'));
+    assert.equal(receipt.startupResource, fs.realpathSync.native(workspaceFile));
+    assert.equal(receipt.requiredWorkspace, appDir);
+    assert.equal(bound.LA_E2E_CLI_STARTUP_RESOURCE, undefined);
+    assert.throws(
+      () => bindLifecycleProfile({ ...launch.environment, LA_E2E_CLI_STARTUP_RESOURCE: appDir }, args),
+      /differs from the actual CLI launch resource/
+    );
+
+    const aliasSegment = path.join(workspaceDir, 'alias-segment');
+    fs.mkdirSync(aliasSegment);
+    const aliasWorkspace = path.join(aliasSegment, '..', path.basename(workspaceFile));
+    const aliasLaunch = prepareLifecycleLaunch(root, {
+      LA_E2E_CLI_USER_DATA_DIR: profile,
+      LA_E2E_CLI_STARTUP_RESOURCE: aliasWorkspace,
+      LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: appDir,
+      UseSharedCompilation: 'false',
+      DOTNET_CLI_USE_MSBUILD_SERVER: '0',
+      MSBUILDDISABLENODEREUSE: '1',
+    });
+    const aliasBinding = JSON.parse(fs.readFileSync(path.join(aliasLaunch.directory, 'producer-binding.json'), 'utf8'));
+    assert.equal(
+      aliasLaunch.environment.LA_E2E_CLI_STARTUP_RESOURCE,
+      aliasWorkspace,
+      'Child environment must preserve raw resource spelling'
+    );
+    assert.equal(
+      aliasBinding.startupResource,
+      fs.realpathSync.native(workspaceFile),
+      'Evidence binding must retain canonical resource identity'
+    );
+    fs.writeFileSync(
+      path.join(aliasLaunch.directory, 'binding.json'),
+      JSON.stringify({ invocation: aliasLaunch.invocation, rootPid: 101 })
+    );
+    const aliasBound = bindLifecycleProfile(aliasLaunch.environment, [`--user-data-dir=${profile}`, aliasWorkspace]);
+    const aliasReceipt = JSON.parse(fs.readFileSync(aliasBound.LA_E2E_LIFECYCLE_PRODUCER_BINDING, 'utf8'));
+    assert.equal(aliasBound.LA_E2E_CLI_STARTUP_RESOURCE, aliasWorkspace, 'Profile binding must preserve raw launch spelling');
+    assert.equal(aliasReceipt.startupResource, fs.realpathSync.native(workspaceFile), 'Profile receipt must retain canonical identity');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('next startup is a separate owner-bound observation, never a fabricated success flag', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'la-policy-startup-'));
   try {
@@ -614,6 +683,12 @@ test('next startup is a separate owner-bound observation, never a fabricated suc
     native.processes[0].metadataStatus = 'not-in-job';
     fs.writeFileSync(receipt, JSON.stringify(native));
     assert.match(resolveSubsequentStartup(evidence).startupResolutionError, /differs/);
+
+    const verifier = prepareLifecycleLaunch(root, {}, { verificationOnly: true });
+    verifier.closed = true;
+    verifier.requiresStartup = true;
+    prepareLifecycleLaunch(root, {});
+    assert.equal(fs.existsSync(verifier.nextStartupLink), false, 'Verification-only launch must never link a later phase');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -815,7 +890,15 @@ test('product producer correlates capture/release before recovery and does not a
         owner: 'native-containment-producer',
       },
     };
-    assert.equal(produceLifecycleEvidence(closure, fixture.launch).requiredStartupDomain, 'design-time');
+    fixture.launch.env.LA_E2E_CLI_STARTUP_RESOURCE = path.join(fixture.root, 'owned.code-workspace');
+    fixture.launch.env.LA_E2E_CLI_WORKSPACE_PARENT = fixture.root;
+    fixture.launch.env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE = fixture.root;
+    fs.writeFileSync(fixture.launch.env.LA_E2E_CLI_STARTUP_RESOURCE, '{"folders":[]}\n');
+    const evidence = produceLifecycleEvidence(closure, fixture.launch);
+    assert.equal(evidence.requiredStartupDomain, 'design-time');
+    assert.equal(evidence.startupResource, fixture.launch.env.LA_E2E_CLI_STARTUP_RESOURCE);
+    assert.equal(evidence.requiredWorkspace, fixture.root);
+    assert.equal(evidence.ownedWorkspaceParent, fixture.root);
     validateStagedDotnetFinalVerification(closure, fixture.launch);
     fs.writeFileSync(file, `${JSON.stringify(shutdown)}\n`);
     const shutdownOnlyClosure = { ...closure };

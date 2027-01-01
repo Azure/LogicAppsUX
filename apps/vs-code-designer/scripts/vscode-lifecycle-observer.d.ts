@@ -51,7 +51,12 @@ export interface NativeObservation {
   }>;
 }
 export function observeProcesses(directory: string, pids: number[], ports?: number[]): Promise<NativeObservation>;
-export function observeProcessTree(directory: string, rootPid: number): Promise<NativeObservation>;
+export function observeProcessTree(
+  directory: string,
+  rootPid: number,
+  platform?: NodeJS.Platform,
+  options?: { incompleteTreeStabilizationTimeoutMs?: number; delay?: (ms: number) => Promise<void> }
+): Promise<NativeObservation>;
 export function installLifecycleObserver(
   api: typeof vscode,
   env?: NodeJS.ProcessEnv,

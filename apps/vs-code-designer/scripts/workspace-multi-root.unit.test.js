@@ -38,6 +38,16 @@ const phaseFixtures = () =>
     diagnosticsError: '',
   }));
 
+test('regular MultiRoot Code launch binds the exact workspace CLI resource and correlated app directory', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'workspace-multi-root.js'), 'utf8');
+  const bindStart = source.indexOf("require('./vscode-lifecycle-producer').bindLifecycleProfile(");
+  const bindEnd = source.indexOf('stdio:', bindStart);
+  assert.ok(bindStart >= 0 && bindEnd > bindStart);
+  const binding = source.slice(bindStart, bindEnd);
+  assert.match(binding, /LA_E2E_CLI_STARTUP_RESOURCE:\s*entry\.wsFilePath/);
+  assert.match(binding, /LA_E2E_LIFECYCLE_STARTUP_WORKSPACE:\s*entry\.appDir/);
+});
+
 test('owning design-time receipt retention preserves bounded original bytes and cannot replace a primary verdict', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-receipt-unit-'));
   const destination = path.join(root, 'staged');

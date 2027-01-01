@@ -13,6 +13,12 @@ const extensionId = 'ms-azuretools.vscode-azurelogicapps';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const runtimeStartupTimeoutMs = 120_000;
 const lineageObservationCapacity = 64;
+const backgroundProcessTreeIncompleteRetryTimeoutMs = 500;
+const nativeStartupIdentityWindowPolls = 20;
+const nativeOwnedTreeObservationIntervalMs = 100;
+const forcedProcessTreeIncompleteRetryMarginMs = 500;
+const forcedProcessTreeIncompleteRetryTimeoutMs =
+  nativeStartupIdentityWindowPolls * nativeOwnedTreeObservationIntervalMs + forcedProcessTreeIncompleteRetryMarginMs;
 const compilerIsolationEnvironment = Object.freeze({
   UseSharedCompilation: 'false',
   DOTNET_CLI_USE_MSBUILD_SERVER: '0',
@@ -259,10 +265,16 @@ function selectParentRecordForChild(records, parentPid, child, platform = proces
   return candidates[0];
 }
 
-async function observeProcessTree(directory, rootPid, platform = process.platform) {
+async function observeProcessTree(directory, rootPid, platform = process.platform, options = {}) {
   assert.ok(Number.isSafeInteger(rootPid) && rootPid > 0, 'Invalid scoped process-tree root');
-  const deadline = Date.now() + 500;
-  let lastError;
+  const pause = options.delay ?? delay;
+  const incompleteTreeStabilizationTimeoutMs =
+    options.incompleteTreeStabilizationTimeoutMs ?? backgroundProcessTreeIncompleteRetryTimeoutMs;
+  assert.ok(
+    Number.isFinite(incompleteTreeStabilizationTimeoutMs) && incompleteTreeStabilizationTimeoutMs >= 0,
+    'Invalid process-tree stabilization timeout'
+  );
+  const incompleteTreeDeadline = Date.now() + incompleteTreeStabilizationTimeoutMs;
   for (;;) {
     const request = path.join(directory, `${crypto.randomUUID()}.request`);
     fs.writeFileSync(`${request}.tmp`, `tree:${rootPid}`, { flag: 'wx' });
@@ -271,53 +283,54 @@ async function observeProcessTree(directory, rootPid, platform = process.platfor
     const responseDeadline = Date.now() + 10_000;
     while (!fs.existsSync(response)) {
       assert.ok(Date.now() < responseDeadline, 'Retained native owner did not answer the scoped process-tree request');
-      await delay(50);
+      await pause(50);
     }
-    try {
-      const native = readRealJson(response);
-      assert.deepEqual(native.requestedTrees, [rootPid], 'Native process-tree root differs');
-      if (platform === 'linux') {
-        assert.equal(native.ownershipComplete, true, 'Native process-tree inventory is globally incomplete');
+    const native = readRealJson(response);
+    assert.deepEqual(native.requestedTrees, [rootPid], 'Native process-tree root differs');
+    if (platform === 'linux') {
+      assert.equal(native.ownershipComplete, true, 'Native process-tree inventory is globally incomplete');
+    }
+    if (native.treeOwnershipComplete === false) {
+      if (Date.now() >= incompleteTreeDeadline) {
+        assert.equal(native.treeOwnershipComplete, true, 'Native process-tree ancestry is incomplete');
       }
-      assert.equal(native.treeOwnershipComplete, true, 'Native process-tree ancestry is incomplete');
-      assert.notEqual(native.treeCompleteness, 'unknown', 'Native process-tree completeness remains best-effort/unknown');
-      assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native process-tree timestamp unavailable');
-      assert.ok(Array.isArray(native.processes), 'Native process-tree records unavailable');
-      const rootCandidates = native.processes.filter((record) => record.pid === rootPid && record.historicalRecord !== true);
-      assert.equal(rootCandidates.length, 1, 'Native process-tree root identity is ambiguous');
-      const root = rootCandidates[0];
-      assert.ok(
-        root?.metadataStatus === 'captured' && validOriginalIdentity(root, platform),
-        'Native process-tree root identity unavailable'
-      );
-      for (const record of native.processes) {
-        assert.ok(
-          ['captured', 'exited'].includes(record.metadataStatus) &&
-            validOriginalIdentity(record, platform) &&
-            typeof record.executablePath === 'string' &&
-            path.isAbsolute(record.executablePath) &&
-            /^[a-f0-9]{64}$/.test(record.commandSummary?.sha256),
-          'Native process-tree identity incomplete'
-        );
-        if (record.pid === rootPid) continue;
-        const visited = new Set();
-        let current = record;
-        while (current.pid !== rootPid) {
-          assert.ok(!visited.has(current.pid), 'Native process-tree ancestry cycle');
-          visited.add(current.pid);
-          const parent = selectParentRecordForChild(native.processes, current.parentPid, current, platform);
-          assert.ok(parent, 'Native process-tree intermediate parent unavailable');
-          assertParentChildLifetime(parent, current);
-          current = parent;
-        }
-      }
-      return { receipt: response, ...native };
-    } catch (error) {
-      lastError = error;
-      if (Date.now() >= deadline) throw lastError;
       fs.rmSync(response, { force: true });
-      await delay(25);
+      await pause(25);
+      continue;
     }
+    assert.equal(native.treeOwnershipComplete, true, 'Native process-tree ancestry is incomplete');
+    assert.notEqual(native.treeCompleteness, 'unknown', 'Native process-tree completeness remains best-effort/unknown');
+    assert.ok(Number.isFinite(Date.parse(native.observedAtUtc)), 'Native process-tree timestamp unavailable');
+    assert.ok(Array.isArray(native.processes), 'Native process-tree records unavailable');
+    const rootCandidates = native.processes.filter((record) => record.pid === rootPid && record.historicalRecord !== true);
+    assert.equal(rootCandidates.length, 1, 'Native process-tree root identity is ambiguous');
+    const root = rootCandidates[0];
+    assert.ok(
+      root?.metadataStatus === 'captured' && validOriginalIdentity(root, platform),
+      'Native process-tree root identity unavailable'
+    );
+    for (const record of native.processes) {
+      assert.ok(
+        ['captured', 'exited'].includes(record.metadataStatus) &&
+          validOriginalIdentity(record, platform) &&
+          typeof record.executablePath === 'string' &&
+          path.isAbsolute(record.executablePath) &&
+          /^[a-f0-9]{64}$/.test(record.commandSummary?.sha256),
+        'Native process-tree identity incomplete'
+      );
+      if (record.pid === rootPid) continue;
+      const visited = new Set();
+      let current = record;
+      while (current.pid !== rootPid) {
+        assert.ok(!visited.has(current.pid), 'Native process-tree ancestry cycle');
+        visited.add(current.pid);
+        const parent = selectParentRecordForChild(native.processes, current.parentPid, current, platform);
+        assert.ok(parent, 'Native process-tree intermediate parent unavailable');
+        assertParentChildLifetime(parent, current);
+        current = parent;
+      }
+    }
+    return { receipt: response, ...native };
   }
 }
 
@@ -840,7 +853,12 @@ async function installLifecycleObserver(vscode, env = process.env, context) {
     if (!['win32', 'linux'].includes(process.platform)) return Promise.resolve();
     if (lineageCapturePromise) return lineageCapturePromise;
     lineageCapturePromise = (async () => {
-      const observation = await observeProcessTree(directory, process.pid);
+      const observation = await observeProcessTree(
+        directory,
+        process.pid,
+        process.platform,
+        force ? { incompleteTreeStabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs } : undefined
+      );
       const signature = observation.processes
         .map((record) => `${record.pid}:${record.startTimeTicks}:${record.parentPid}:${record.commandSummary?.sha256}`)
         .sort()
@@ -1270,4 +1288,11 @@ module.exports = {
   waitForWrapperRelease,
   compilerIsolationProof,
   retainLineageObservation,
+  _test: {
+    backgroundProcessTreeIncompleteRetryTimeoutMs,
+    nativeStartupIdentityWindowPolls,
+    nativeOwnedTreeObservationIntervalMs,
+    forcedProcessTreeIncompleteRetryMarginMs,
+    forcedProcessTreeIncompleteRetryTimeoutMs,
+  },
 };

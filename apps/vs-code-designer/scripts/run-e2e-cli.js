@@ -24,7 +24,7 @@ const {
   isTerminalProcessClosureAccepted,
   canContinueAfterProcessCleanup,
 } = require('./vscode-lifecycle-acceptance');
-const { prepareLifecycleLaunch, produceLifecycleEvidence } = require('./vscode-lifecycle-producer');
+const { prepareLifecycleLaunch, produceLifecycleEvidence, resolveSubsequentStartup } = require('./vscode-lifecycle-producer');
 const stagedDotnet = require('./vscode-staged-dotnet');
 const {
   createBatchRoot,
@@ -1255,13 +1255,20 @@ function getContainmentHost() {
   return hostPath;
 }
 
-function spawnContainedSuiteProcess({ childArgs, cwd, env, reportsRoot, executable = process.execPath }) {
+function spawnContainedSuiteProcess({
+  childArgs,
+  cwd,
+  env,
+  reportsRoot,
+  executable = process.execPath,
+  lifecycleVerificationOnly = false,
+}) {
   const isolatedEnv = { ...env, ...compilerIsolationEnvironment };
   require('./vscode-lifecycle-producer').assertLaunchProfile(isolatedEnv, childArgs);
   const hostPath = getContainmentHost();
   const containmentReceiptPath = path.join(reportsRoot, `.containment-${process.pid}-${randomUUID()}.json`);
   fs.mkdirSync(path.dirname(containmentReceiptPath), { recursive: true });
-  const lifecycleLaunch = prepareLifecycleLaunch(reportsRoot, isolatedEnv);
+  const lifecycleLaunch = prepareLifecycleLaunch(reportsRoot, isolatedEnv, { verificationOnly: lifecycleVerificationOnly });
   const child = spawn(hostPath, [containmentReceiptPath, executable, ...childArgs], {
     env: lifecycleLaunch.environment,
     cwd,
@@ -1308,6 +1315,7 @@ function spawnContainedProcess(executable, args, options) {
     env: options.env,
     cwd: options.cwd,
     reportsRoot: evidenceRoot,
+    lifecycleVerificationOnly: options.lifecycleVerificationOnly === true,
   });
   return {
     child,
@@ -1324,7 +1332,8 @@ function spawnContainedProcess(executable, args, options) {
       const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch);
       if (evidence) {
         closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
-        lifecycleLaunch.requiresStartup = closure.lifecycleAcceptance.product === 'pending-startup';
+        lifecycleLaunch.requiresStartup =
+          lifecycleLaunch.verificationOnly !== true && closure.lifecycleAcceptance.product === 'pending-startup';
       }
       reportOwnedProcessClosure(closure);
       fs.writeFileSync(path.join(evidenceRoot, `${randomUUID()}.json`), `${JSON.stringify(closure, null, 2)}\n`);
@@ -2126,6 +2135,7 @@ async function runWorkspaceLifecycle(visibleDelayMs) {
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE: 'run',
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE: JSON.stringify(entry),
         LA_E2E_CLI_STARTUP_RESOURCE: entry.appDir,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
       },
     });
   }
@@ -2274,6 +2284,7 @@ async function runHttpTimeoutLifecycle({
         LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '1',
         LA_E2E_CLI_USER_DATA_SUFFIX: `${suiteId}-run-${Date.now()}`,
         LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
       },
     });
     if (runExit !== 0) {
@@ -2414,6 +2425,7 @@ async function runRunAfterPersistenceLifecycle({
         LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '1',
         LA_E2E_CLI_USER_DATA_SUFFIX: `${suiteId}-author-${Date.now()}`,
         LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
       },
     });
     if (authorExit !== 0) {
@@ -2433,6 +2445,7 @@ async function runRunAfterPersistenceLifecycle({
         LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '1',
         LA_E2E_CLI_USER_DATA_SUFFIX: `${suiteId}-reopen-${Date.now()}`,
         LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
       },
     });
     if (reopenExit !== 0) {
@@ -2556,6 +2569,7 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE: 'stateless-variables-prepare',
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE: JSON.stringify(entry),
         LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
         LA_E2E_CLI_AUTO_START_DESIGN_TIME: '0',
         LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
         LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '1',
@@ -2574,6 +2588,7 @@ async function runStatelessVariablesLifecycle(visibleDelayMs, operations = { run
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE: 'stateless-variables-run',
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE: JSON.stringify(entry),
         LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
         // This family proves the product's real activation-time startup path.
         // The test exposes the product Output channel before its bounded
         // consistency, fixture-binding and Designer assertions continue.
@@ -2646,6 +2661,7 @@ async function runNugetConversionLifecycle(visibleDelayMs) {
       LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE: 'nuget-run',
       LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE: JSON.stringify(entry),
       LA_E2E_CLI_STARTUP_RESOURCE: entry.appDir,
+      LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
     },
   });
 
@@ -2702,6 +2718,7 @@ function getCodefulDebugTasksRunExtraEnv({ workspaceParent, entry, now = Date.no
     LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE: 'codeful-run',
     LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE: JSON.stringify(entry),
     LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+    LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
   };
 }
 
@@ -2937,6 +2954,7 @@ async function runVariablesPickerLifecycle(visibleDelayMs) {
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE: 'variables-picker-run',
         LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE: JSON.stringify(entry),
         LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
       },
     });
   } finally {
@@ -2960,6 +2978,7 @@ function getMsnWeatherLifecycleRunExtraEnv({ commonEnv, workspaceParent, lifecyc
     LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE: 'msn-weather-run',
     LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE: JSON.stringify(entry),
     LA_E2E_CLI_STARTUP_RESOURCE: entry.workspaceFilePath,
+    LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
     ...azureEnv,
   };
 }
@@ -3472,22 +3491,160 @@ function applyControlledFuncEnvironment(env, controlledFuncDirectory) {
   return controlledFuncEnvironment(controlledFuncDirectory, env, process.platform);
 }
 
-async function verifySubsequentLifecycleStartup(processCleanup, { env = process.env, controlledFuncDirectory } = {}) {
-  if (
-    !processCleanup.lifecycleEvidence ||
-    evaluateLifecycleAcceptance(processCleanup, processCleanup.lifecycleEvidence).product !== 'pending-startup'
-  )
+function canonicalPathKey(filePath) {
+  const resolved = path.resolve(filePath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function assertPathWithinOwnedParent(candidate, parent, description) {
+  const relative = path.relative(parent, candidate);
+  assert.ok(
+    relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
+    `${description} escapes the owned workspace parent`
+  );
+}
+
+function resolveDesignTimeStartupBinding(evidence) {
+  const startupResource = evidence?.startupResource;
+  assert.ok(typeof startupResource === 'string' && startupResource.trim(), 'Design-time startup resource is unavailable');
+  assert.ok(path.isAbsolute(startupResource), 'Design-time startup resource must be absolute');
+  assert.ok(fs.existsSync(startupResource), 'Design-time startup resource is missing');
+
+  const ownedParent = evidence?.ownedWorkspaceParent;
+  assert.ok(typeof ownedParent === 'string' && ownedParent.trim(), 'Design-time owned workspace parent is unavailable');
+  assert.ok(path.isAbsolute(ownedParent), 'Design-time owned workspace parent must be absolute');
+  assert.ok(fs.existsSync(ownedParent), 'Design-time owned workspace parent is missing');
+  assert.ok(fs.statSync(ownedParent).isDirectory(), 'Design-time owned workspace parent is not a directory');
+
+  const startupResourceReal = fs.realpathSync.native(startupResource);
+  const ownedParentReal = fs.realpathSync.native(ownedParent);
+  assertPathWithinOwnedParent(startupResourceReal, ownedParentReal, 'Design-time startup resource');
+
+  const requiredWorkspace = evidence?.requiredWorkspace;
+  assert.ok(typeof requiredWorkspace === 'string' && requiredWorkspace.trim(), 'Design-time required workspace is unavailable');
+  assert.ok(path.isAbsolute(requiredWorkspace), 'Design-time required workspace must be absolute');
+  assert.ok(fs.existsSync(requiredWorkspace), 'Design-time required workspace is missing');
+  const requiredWorkspaceReal = fs.realpathSync.native(requiredWorkspace);
+  assert.ok(fs.statSync(requiredWorkspaceReal).isDirectory(), 'Design-time required workspace is not a directory');
+  assertPathWithinOwnedParent(requiredWorkspaceReal, ownedParentReal, 'Design-time required workspace');
+  assert.ok(fs.existsSync(path.join(requiredWorkspaceReal, 'host.json')), 'Design-time required workspace is not a Logic App project');
+
+  const originalResources = evidence?.resources?.workspaceResources;
+  assert.ok(Array.isArray(originalResources) && originalResources.length > 0, 'Original design-time workspace resources are unavailable');
+  const matchingOriginalResources = originalResources.flatMap((resource) => {
+    try {
+      if (typeof resource !== 'string' || !path.isAbsolute(resource) || !fs.existsSync(resource)) return [];
+      const real = fs.realpathSync.native(resource);
+      return fs.statSync(real).isDirectory() && canonicalPathKey(real) === canonicalPathKey(requiredWorkspaceReal) ? [real] : [];
+    } catch {
+      return [];
+    }
+  });
+  assert.equal(
+    matchingOriginalResources.length,
+    1,
+    `Design-time required workspace must appear exactly once in original workspace resources; found ${matchingOriginalResources.length}`
+  );
+
+  const startupStat = fs.statSync(startupResourceReal);
+  if (startupStat.isDirectory()) {
+    assert.equal(
+      canonicalPathKey(startupResourceReal),
+      canonicalPathKey(requiredWorkspaceReal),
+      'Design-time folder startup resource differs from the exact required workspace'
+    );
+    return { startupResource: startupResourceReal, startupWorkspace: requiredWorkspaceReal };
+  }
+  assert.ok(startupStat.isFile(), 'Design-time startup resource is neither a workspace file nor a folder');
+  assert.equal(path.extname(startupResourceReal).toLowerCase(), '.code-workspace', 'Design-time startup file must be a .code-workspace');
+
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(startupResourceReal, 'utf8'));
+  } catch (error) {
+    throw new Error(`Design-time startup workspace file is unreadable: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
+  assert.ok(Array.isArray(parsed?.folders) && parsed.folders.length > 0, 'Design-time startup workspace has no folders');
+
+  const requiredFolderMatches = parsed.folders.flatMap((folder) => {
+    try {
+      if (!folder || typeof folder !== 'object' || typeof folder.path !== 'string' || !folder.path.trim()) return [];
+      const candidate = path.resolve(path.dirname(startupResourceReal), folder.path);
+      if (!fs.existsSync(candidate)) return [];
+      const real = fs.realpathSync.native(candidate);
+      return fs.statSync(real).isDirectory() && canonicalPathKey(real) === canonicalPathKey(requiredWorkspaceReal) ? [real] : [];
+    } catch {
+      return [];
+    }
+  });
+  assert.equal(
+    requiredFolderMatches.length,
+    1,
+    `Design-time required workspace must appear exactly once in the startup workspace folders; found ${requiredFolderMatches.length}`
+  );
+  return { startupResource: startupResourceReal, startupWorkspace: requiredWorkspaceReal };
+}
+
+function boundedErrorDetails(error, depth = 0) {
+  if (depth > 2) return undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  const details = {
+    name: error instanceof Error && error.name ? error.name.slice(0, 80) : 'Error',
+    message: message.slice(0, 1024),
+  };
+  if (error instanceof AggregateError) {
+    details.errors = [...error.errors].slice(0, 8).map((nested) => boundedErrorDetails(nested, depth + 1));
+  } else if (error instanceof Error && error.cause !== undefined) {
+    details.cause = boundedErrorDetails(error.cause, depth + 1);
+  }
+  return details;
+}
+
+function lifecycleCleanupError(processCleanup) {
+  const message =
+    processCleanup?.error ||
+    processCleanup?.lifecycleProducerError ||
+    processCleanup?.lifecycleEvidence?.startupResolutionError ||
+    processCleanup?.lifecycleAcceptance?.reason;
+  return new Error(message ? `Required lifecycle/process cleanup failed: ${message}` : 'Required lifecycle/process cleanup failed');
+}
+
+function mergeRequiredFailures(diagnosticsErrors, processCleanupError) {
+  return [...diagnosticsErrors, processCleanupError].filter(Boolean);
+}
+
+function isLifecycleVerificationClosureAccepted(processCleanup) {
+  return (
+    processCleanup?.receiptValidated === true &&
+    processCleanup.hostOutcomeMatches === true &&
+    processCleanup.infrastructureCleanupVerified === true &&
+    processCleanup.containmentEmpty === true &&
+    Array.isArray(processCleanup.escapedDescendants) &&
+    processCleanup.escapedDescendants.length === 0 &&
+    processCleanup.rootExitCode === 0 &&
+    processCleanup.rootSignal === null &&
+    processCleanup.forcedTerminationAttempted !== true
+  );
+}
+
+async function verifySubsequentLifecycleStartup(
+  processCleanup,
+  {
+    env = process.env,
+    controlledFuncDirectory,
+    run = runVscodeTest,
+    evaluate = evaluateLifecycleAcceptance,
+    isAccepted = isProcessCleanupAccepted,
+  } = {}
+) {
+  if (!processCleanup.lifecycleEvidence || evaluate(processCleanup, processCleanup.lifecycleEvidence).product !== 'pending-startup')
     return processCleanup;
   try {
     const domain = processCleanup.lifecycleEvidence.requiredStartupDomain;
-    const resource = domain === 'design-time' ? processCleanup.lifecycleEvidence.resources.workspaceResources?.[0] : undefined;
-    if (domain === 'design-time') {
-      assert.ok(
-        resource && fs.statSync(resource).isDirectory(),
-        'Actual runtime restart requires the observer-retained existing workspace'
-      );
-    }
-    const verificationCode = await runVscodeTest(['--label', 'lifecycleStartupProof'], {
+    const binding = domain === 'design-time' ? resolveDesignTimeStartupBinding(processCleanup.lifecycleEvidence) : undefined;
+    const verificationCode = await run(['--label', 'lifecycleStartupProof'], {
       lifecycleVerificationOnly: true,
       controlledFuncDirectory,
       extraEnv: {
@@ -3497,11 +3654,11 @@ async function verifySubsequentLifecycleStartup(processCleanup, { env = process.
         LA_E2E_LIFECYCLE_INVOCATION: '',
         LA_E2E_LIFECYCLE_PARENT_DIR: '',
         LA_E2E_LIFECYCLE_PARENT_INVOCATION: '',
-        LA_E2E_CLI_STARTUP_RESOURCE: resource || '',
+        LA_E2E_CLI_STARTUP_RESOURCE: binding?.startupResource || '',
         LA_E2E_CLI_AUTO_START_DESIGN_TIME: domain === 'design-time' ? '1' : '0',
         LA_E2E_CLI_VALIDATE_DEPENDENCIES: '0',
         LA_E2E_LIFECYCLE_STARTUP_DOMAIN: domain,
-        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: resource || '',
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: binding?.startupWorkspace || '',
         LA_E2E_CLI_CREATE_WORKSPACE_CASE: '',
         LA_E2E_CLI_CANCEL_CONTEXT: '',
         LA_E2E_CLI_CANCEL_HANDOFF_PATH: '',
@@ -3514,11 +3671,17 @@ async function verifySubsequentLifecycleStartup(processCleanup, { env = process.
       },
     });
     assert.equal(verificationCode, 0, 'Actual subsequent native startup verification failed');
-    processCleanup.lifecycleAcceptance = evaluateLifecycleAcceptance(processCleanup, processCleanup.lifecycleEvidence);
-    assert.equal(isProcessCleanupAccepted(processCleanup), true, 'Actual next startup did not satisfy the original lifecycle evidence');
+    processCleanup.lifecycleEvidence = resolveSubsequentStartup(processCleanup.lifecycleEvidence);
+    processCleanup.lifecycleAcceptance = evaluate(processCleanup, processCleanup.lifecycleEvidence);
+    if (!isAccepted(processCleanup)) {
+      throw new Error(
+        processCleanup.lifecycleEvidence.startupResolutionError || 'Actual next startup did not satisfy the original lifecycle evidence'
+      );
+    }
   } catch (error) {
     processCleanup.lifecycleEvidence.startupResolutionError = error instanceof Error ? error.message : String(error);
-    processCleanup.lifecycleAcceptance = evaluateLifecycleAcceptance(processCleanup, processCleanup.lifecycleEvidence);
+    processCleanup.lifecycleEvidence.startupResolutionErrorDetails = boundedErrorDetails(error);
+    processCleanup.lifecycleAcceptance = evaluate(processCleanup, processCleanup.lifecycleEvidence);
   }
   return processCleanup;
 }
@@ -3541,6 +3704,9 @@ function resolveActiveVscodeExtensionsDir(env = process.env, exists = fs.existsS
 
 async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTestCommand } = {}) {
   const label = getLabelArg(args);
+  if (options.lifecycleVerificationOnly === true) {
+    assert.equal(label, 'lifecycleStartupProof', 'Lifecycle verification-only execution is reserved for the internal startup verifier');
+  }
   const userDataSuffix =
     options.extraEnv?.LA_E2E_CLI_USER_DATA_SUFFIX ?? process.env.LA_E2E_CLI_USER_DATA_SUFFIX ?? `run-${Date.now()}-${process.pid}`;
   const effectiveEnv = { ...process.env, ...(options.extraEnv ?? {}) };
@@ -3649,7 +3815,10 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
     });
   }
   const wizardEnv = Object.fromEntries(Object.entries(childEnv).filter(([key]) => key.toUpperCase() !== 'LA_E2E_CLI_DIAGNOSTIC_ONLY'));
-  const launch = spawnContainedProcess(command, commandArgs, { env: wizardEnv });
+  const launch = spawnContainedProcess(command, commandArgs, {
+    env: wizardEnv,
+    lifecycleVerificationOnly: options.lifecycleVerificationOnly === true,
+  });
   const { child } = launch;
 
   let output = '';
@@ -3684,21 +3853,25 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
       ) {
         await verifySubsequentLifecycleStartup(processCleanup, { env: childEnv, controlledFuncDirectory: options.controlledFuncDirectory });
       }
+      const lifecycleVerificationClosureAccepted =
+        options.lifecycleVerificationOnly === true && isLifecycleVerificationClosureAccepted(processCleanup);
+      const processCleanupCanContinue = canContinueAfterProcessCleanup(processCleanup) || lifecycleVerificationClosureAccepted;
       // Pending startup permits the real next phase to execute, never terminal
       // acceptance. Keep native host outcomes on the closure, including 125.
-      const code = canContinueAfterProcessCleanup(processCleanup) ? processCleanup.rootExitCode : hostCode;
-      const signal = canContinueAfterProcessCleanup(processCleanup) ? processCleanup.rootSignal : hostSignal;
+      const code = processCleanupCanContinue ? processCleanup.rootExitCode : hostCode;
+      const signal = processCleanupCanContinue ? processCleanup.rootSignal : hostSignal;
       const remainingOutput = outputFilter.flush();
       if (remainingOutput) {
         process.stdout.write(remainingOutput);
       }
       let diagnosticsError;
       const diagnosticsErrors = [];
-      if (!canContinueAfterProcessCleanup(processCleanup)) {
-        diagnosticsError = new Error(processCleanup.error);
-        diagnosticsErrors.push(diagnosticsError);
+      let processCleanupError;
+      if (!processCleanupCanContinue) {
+        processCleanupError = lifecycleCleanupError(processCleanup);
         markOwnedWorkspaceParentsWithDiagnosticFailure(childEnv, [deferredWorkspaceParent].filter(Boolean));
       }
+      const requiredFailures = () => mergeRequiredFailures(diagnosticsErrors, processCleanupError);
       let cleanupLedger;
       let cancelResult;
       let cancelError;
@@ -3813,7 +3986,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
       if (regenerationContext && regenerationResult && regenerationApi) {
         try {
           regenerationApi.assertWorkspaceArtifactRegenerationEvidence(regenerationContext, regenerationResult, [
-            ...diagnosticsErrors,
+            ...requiredFailures(),
             ...(regenerationError ? [regenerationError] : []),
             ...(matchedPattern ? [matchedPattern.name] : []),
           ]);
@@ -3855,10 +4028,13 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
           ? diagnosticsError.message
           : String(diagnosticsError)
         : '';
+      const requiredFailureMessage = requiredFailures()
+        .map((error) => (error instanceof Error ? error.message : String(error)))
+        .join('; ');
       if (cancelContext) {
         try {
           cancelResult.originalWizardClose = { code, signal };
-          cancelCheck.finalizeCancelResult(cancelContext, cancelResult, cleanupLedger, diagnosticsErrors);
+          cancelCheck.finalizeCancelResult(cancelContext, cancelResult, cleanupLedger, requiredFailures());
           cancelCheck.assertCancelResult(cancelResult, cancelContext.root, cancelContext.identity);
         } catch (error) {
           cancelError = error;
@@ -3869,7 +4045,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
         try {
           assert.equal(regenerationEvidenceVerified, true, 'Pre-cleanup regeneration evidence was not verified');
           regenerationApi.finalizeWorkspaceArtifactRegeneration(regenerationContext, regenerationResult, cleanupLedger, [
-            ...diagnosticsErrors,
+            ...requiredFailures(),
             ...(regenerationError ? [regenerationError] : []),
             ...(matchedPattern ? [matchedPattern.name] : []),
           ]);
@@ -3879,10 +4055,16 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
         }
       }
       const phasePassed =
-        code === 0 && cleanupLedger.verified === true && !diagnosticsError && !matchedPattern && !cancelError && !regenerationError;
+        code === 0 &&
+        cleanupLedger.verified === true &&
+        !diagnosticsError &&
+        !processCleanupError &&
+        !matchedPattern &&
+        !cancelError &&
+        !regenerationError;
       if (regenerationContext) {
         const errors = [
-          ...diagnosticsErrors.map(String),
+          ...requiredFailures().map(String),
           ...(regenerationError ? [String(regenerationError)] : []),
           ...(matchedPattern ? [matchedPattern.name] : []),
           ...(regenerationResult?.errors || []),
@@ -3948,7 +4130,8 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
           exitCode: code,
           signal,
           cleanupVerified: cleanupLedger.verified,
-          diagnosticsError: diagnosticsErrorMessage,
+          diagnosticsError: requiredFailureMessage || diagnosticsErrorMessage,
+          lifecycleError: processCleanupError?.message || '',
           complete: phasePassed,
           cleanupLedger,
           processCleanup,
@@ -3958,8 +4141,13 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
         });
       }
 
-      if (diagnosticsError) {
-        reject(new AggregateError(diagnosticsErrors, 'Required original workspace/profile diagnostics failed'));
+      if (diagnosticsError || processCleanupError) {
+        reject(
+          new AggregateError(
+            requiredFailures(),
+            diagnosticsError ? 'Required original workspace/profile diagnostics or lifecycle cleanup failed' : processCleanupError.message
+          )
+        );
         return;
       }
       if (cancelError) {
@@ -4893,6 +5081,10 @@ module.exports = {
     spawnContainedProcess,
     runVscodeTest,
     verifySubsequentLifecycleStartup,
+    resolveDesignTimeStartupBinding,
+    isLifecycleVerificationClosureAccepted,
+    boundedErrorDetails,
+    mergeRequiredFailures,
     getDirectRegenerationEvidencePaths,
     getDirectFamilyUserDataParent,
     getDirectRegenerationDiagnosticsDestination,

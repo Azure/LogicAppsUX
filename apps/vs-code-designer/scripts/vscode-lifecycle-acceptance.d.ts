@@ -31,7 +31,17 @@ export interface LifecycleEvidence {
   rootPid: number;
   beforeRecoveryAt?: number;
   nextStartupLink?: string;
+  startupResource?: string;
+  requiredWorkspace?: string;
+  ownedWorkspaceParent?: string;
   requiredStartupDomain?: 'extension-host' | 'design-time';
+  startupResolutionError?: string;
+  startupResolutionErrorDetails?: {
+    name: string;
+    message: string;
+    errors?: unknown[];
+    cause?: unknown;
+  };
   shutdown: ProductProof & { ownedProcesses: OriginalProcessIdentity[] };
   resources: ProductProof & { checked: Array<'runtime' | 'design-time' | 'ports' | 'locks'> };
   startup?: ProductProof & {

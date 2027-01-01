@@ -25,6 +25,7 @@ const {
     copyAzureLogicAppsChannelLogs,
     createIsolatedRuntimeDependenciesRoot,
     managedRuntimeDependenciesAreCold,
+    mergeRequiredFailures,
     findAzureLogicAppsChannelLogs,
     getCodefulDebugTasksRunExtraEnv,
     getFuncCoreToolsCandidatePaths,
@@ -54,6 +55,7 @@ const {
     readContainmentReceipt,
     requiresDirectFamilyWrapper,
     resolveActiveVscodeExtensionsDir,
+    resolveDesignTimeStartupBinding,
     resolveVscodeTestExtensionsDir,
     finalizeOuterRegenerationStageEvidence,
     publishRegenerationDiagnostics,
@@ -63,10 +65,14 @@ const {
     runHttpTimeoutLifecycle,
     runRunAfterPersistenceLifecycle,
     runSuiteWrapperProcess,
+    runVscodeTest,
     shouldFinalizeRegenerationStageEvidence,
     shouldRetainDeferredWorkspaceForOuterContainment,
     createLinePrefixer,
     sanitizeInheritedGitCommandConfigEnv,
+    verifySubsequentLifecycleStartup,
+    isLifecycleVerificationClosureAccepted,
+    boundedErrorDetails,
     verifyFuncCoreToolsAtDependencyRoot,
     writeSuitePhaseResult,
     writeSuiteFinalEvidence,
@@ -197,6 +203,14 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
   try {
     await testUnconfirmedCancelClosePreservesExistingApp();
     testDeferredWorkspaceCleanupOwnership();
+    await testSubsequentStartupUsesOwnedWorkspaceFileAndProject();
+    testExistingFolderDesignTimeLanesRetainActualLaunchResource();
+    await testSubsequentStartupFailsClosedForInvalidDesignTimeOwnership();
+    await testSubsequentStartupRejectsMismatchedOriginalResolution();
+    testLifecycleVerificationClosureRequirements();
+    await testLifecycleVerificationModeIsInternalOnly();
+    testBoundedNestedLifecycleErrors();
+    testLifecycleFailurePropagationAndTerminalCause();
     await testRegenerationDiagnosticsPublication();
     testRegenerationPromptObservationRetention();
     testDiagnosticRegenerationFailurePublication();
@@ -1671,6 +1685,9 @@ async function testRunAfterPersistenceLifecycleUsesFreshOfficialHosts() {
   assert.strictEqual(create.env.LA_E2E_CLI_STARTUP_RESOURCE, '');
   assert.ok(author.env.LA_E2E_CLI_STARTUP_RESOURCE.endsWith('.code-workspace'));
   assert.strictEqual(reopen.env.LA_E2E_CLI_STARTUP_RESOURCE, author.env.LA_E2E_CLI_STARTUP_RESOURCE);
+  const runAfterEntry = JSON.parse(author.env.LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE);
+  assert.strictEqual(author.env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE, runAfterEntry.appDir);
+  assert.strictEqual(reopen.env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE, runAfterEntry.appDir);
   assert.strictEqual(reopen.env.LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE, author.env.LA_E2E_CLI_WORKSPACE_LIFECYCLE_CASE);
   assert.strictEqual(reopen.env.LA_E2E_CLI_RUN_AFTER_PERSISTENCE_HANDOFF, author.env.LA_E2E_CLI_RUN_AFTER_PERSISTENCE_HANDOFF);
   assert.strictEqual(new Set(calls.map((call) => call.env.LA_E2E_CLI_USER_DATA_SUFFIX)).size, 4);
@@ -1774,6 +1791,343 @@ async function testRunAfterLifecycleFinalizationRejectsFailedOrMissingPhases() {
       }
     }
   }
+}
+
+function createDesignTimeStartupFixture(name = 'design-time-startup') {
+  const ownedParent = fs.mkdtempSync(path.join(tempRoot, `${name}-`));
+  const workspaceDir = path.join(ownedParent, 'workspace');
+  const appDir = path.join(workspaceDir, 'logic-app');
+  const secondAppDir = path.join(workspaceDir, 'second-logic-app');
+  const siblingDir = path.join(workspaceDir, 'functions');
+  fs.mkdirSync(appDir, { recursive: true });
+  fs.mkdirSync(secondAppDir, { recursive: true });
+  fs.mkdirSync(siblingDir, { recursive: true });
+  fs.writeFileSync(path.join(appDir, 'host.json'), '{}\n');
+  fs.writeFileSync(path.join(secondAppDir, 'host.json'), '{}\n');
+  const workspaceFilePath = path.join(workspaceDir, 'workspace.code-workspace');
+  fs.writeFileSync(
+    workspaceFilePath,
+    `${JSON.stringify({ folders: [{ path: './functions' }, { path: './logic-app' }, { path: './second-logic-app' }] }, null, 2)}\n`
+  );
+  return { ownedParent, workspaceDir, workspaceFilePath, appDir, secondAppDir, siblingDir };
+}
+
+async function testSubsequentStartupUsesOwnedWorkspaceFileAndProject() {
+  const fixture = createDesignTimeStartupFixture();
+  const evidence = {
+    requiredStartupDomain: 'design-time',
+    startupResource: fixture.workspaceFilePath,
+    requiredWorkspace: fixture.appDir,
+    ownedWorkspaceParent: fixture.ownedParent,
+    resources: {
+      workspaceResources: [
+        path.join(fixture.ownedParent, 'missing-unrelated-folder'),
+        fixture.siblingDir,
+        fixture.appDir,
+        fixture.secondAppDir,
+      ],
+    },
+  };
+  const binding = resolveDesignTimeStartupBinding(evidence);
+  assert.strictEqual(binding.startupResource, fs.realpathSync.native(fixture.workspaceFilePath));
+  assert.strictEqual(binding.startupWorkspace, fs.realpathSync.native(fixture.appDir));
+
+  const processCleanup = { lifecycleEvidence: evidence };
+  const calls = [];
+  await verifySubsequentLifecycleStartup(processCleanup, {
+    env: { LA_E2E_CLI_STARTUP_RESOURCE: 'must-not-survive' },
+    run: async (_args, options) => {
+      calls.push(options);
+      return 0;
+    },
+    evaluate: () => ({ product: 'pending-startup' }),
+    isAccepted: () => true,
+  });
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].lifecycleVerificationOnly, true);
+  assert.strictEqual(calls[0].extraEnv.LA_E2E_CLI_STARTUP_RESOURCE, fs.realpathSync.native(fixture.workspaceFilePath));
+  assert.strictEqual(calls[0].extraEnv.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE, fs.realpathSync.native(fixture.appDir));
+
+  const folderEvidence = {
+    requiredStartupDomain: 'design-time',
+    startupResource: fixture.appDir,
+    requiredWorkspace: fixture.appDir,
+    ownedWorkspaceParent: fixture.ownedParent,
+    resources: { workspaceResources: [fixture.appDir] },
+  };
+  const folderBinding = resolveDesignTimeStartupBinding(folderEvidence);
+  assert.strictEqual(folderBinding.startupResource, fs.realpathSync.native(fixture.appDir));
+  assert.strictEqual(folderBinding.startupWorkspace, fs.realpathSync.native(fixture.appDir));
+  const folderCalls = [];
+  await verifySubsequentLifecycleStartup(
+    { lifecycleEvidence: folderEvidence },
+    {
+      run: async (_args, options) => {
+        folderCalls.push(options);
+        return 0;
+      },
+      evaluate: () => ({ product: 'pending-startup' }),
+      isAccepted: () => true,
+    }
+  );
+  assert.strictEqual(folderCalls[0].extraEnv.LA_E2E_CLI_STARTUP_RESOURCE, fs.realpathSync.native(fixture.appDir));
+  assert.strictEqual(folderCalls[0].extraEnv.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE, fs.realpathSync.native(fixture.appDir));
+
+  const runtimeCleanup = { lifecycleEvidence: { requiredStartupDomain: 'extension-host' } };
+  const runtimeCalls = [];
+  await verifySubsequentLifecycleStartup(runtimeCleanup, {
+    run: async (_args, options) => {
+      runtimeCalls.push(options);
+      return 0;
+    },
+    evaluate: () => ({ product: 'pending-startup' }),
+    isAccepted: () => true,
+  });
+  assert.strictEqual(runtimeCalls[0].extraEnv.LA_E2E_CLI_STARTUP_RESOURCE, '');
+  assert.strictEqual(runtimeCalls[0].extraEnv.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE, '');
+}
+
+function testExistingFolderDesignTimeLanesRetainActualLaunchResource() {
+  const folderLaunches = runE2eCliSource.match(/LA_E2E_CLI_STARTUP_RESOURCE:\s*entry\.appDir/g) ?? [];
+  assert.ok(folderLaunches.length >= 2, 'Workspace lifecycle and NuGet design-time launches must retain their actual app-folder resource');
+}
+
+async function testSubsequentStartupFailsClosedForInvalidDesignTimeOwnership() {
+  const fixture = createDesignTimeStartupFixture('invalid-design-time-startup');
+  const outside = fs.mkdtempSync(path.join(tempRoot, 'foreign-design-time-startup-'));
+  const foreignWorkspace = path.join(outside, 'foreign.code-workspace');
+  fs.writeFileSync(foreignWorkspace, `${JSON.stringify({ folders: [{ path: fixture.appDir }] })}\n`);
+  const foreignApp = path.join(outside, 'foreign-app');
+  fs.mkdirSync(foreignApp);
+  fs.writeFileSync(path.join(foreignApp, 'host.json'), '{}\n');
+  const duplicateWorkspace = path.join(fixture.workspaceDir, 'duplicate.code-workspace');
+  fs.writeFileSync(duplicateWorkspace, `${JSON.stringify({ folders: [{ path: './logic-app' }, { path: './logic-app' }] })}\n`);
+
+  for (const [name, evidence, pattern] of [
+    [
+      'missing',
+      { requiredStartupDomain: 'design-time', startupResource: '', ownedWorkspaceParent: fixture.ownedParent, resources: {} },
+      /startup resource is unavailable/,
+    ],
+    [
+      'foreign',
+      {
+        requiredStartupDomain: 'design-time',
+        startupResource: foreignWorkspace,
+        requiredWorkspace: fixture.appDir,
+        ownedWorkspaceParent: fixture.ownedParent,
+        resources: { workspaceResources: [fixture.appDir] },
+      },
+      /escapes the owned workspace parent/,
+    ],
+    [
+      'missing-required-workspace',
+      {
+        requiredStartupDomain: 'design-time',
+        startupResource: fixture.workspaceFilePath,
+        requiredWorkspace: '',
+        ownedWorkspaceParent: fixture.ownedParent,
+        resources: { workspaceResources: [fixture.appDir, fixture.secondAppDir] },
+      },
+      /required workspace is unavailable/,
+    ],
+    [
+      'foreign-required-workspace',
+      {
+        requiredStartupDomain: 'design-time',
+        startupResource: fixture.workspaceFilePath,
+        requiredWorkspace: foreignApp,
+        ownedWorkspaceParent: fixture.ownedParent,
+        resources: { workspaceResources: [fixture.appDir, foreignApp] },
+      },
+      /required workspace escapes the owned workspace parent/,
+    ],
+    [
+      'duplicate-required-workspace',
+      {
+        requiredStartupDomain: 'design-time',
+        startupResource: duplicateWorkspace,
+        requiredWorkspace: fixture.appDir,
+        ownedWorkspaceParent: fixture.ownedParent,
+        resources: { workspaceResources: [fixture.appDir, fixture.secondAppDir] },
+      },
+      /required workspace must appear exactly once in the startup workspace folders; found 2/,
+    ],
+    [
+      'zero-match',
+      {
+        requiredStartupDomain: 'design-time',
+        startupResource: fixture.workspaceFilePath,
+        requiredWorkspace: fixture.appDir,
+        ownedWorkspaceParent: fixture.ownedParent,
+        resources: { workspaceResources: [fixture.siblingDir] },
+      },
+      /required workspace must appear exactly once in original workspace resources; found 0/,
+    ],
+  ]) {
+    let runs = 0;
+    const processCleanup = { lifecycleEvidence: evidence };
+    await verifySubsequentLifecycleStartup(processCleanup, {
+      run: async () => {
+        runs += 1;
+        return 0;
+      },
+      evaluate: () => ({ product: 'pending-startup' }),
+      isAccepted: () => false,
+    });
+    assert.strictEqual(runs, 0, `${name} design-time ownership must fail before launch`);
+    assert.match(processCleanup.lifecycleEvidence.startupResolutionError, pattern);
+    assert.match(processCleanup.lifecycleEvidence.startupResolutionErrorDetails.message, pattern);
+  }
+}
+
+async function testSubsequentStartupRejectsMismatchedOriginalResolution() {
+  const root = fs.mkdtempSync(path.join(tempRoot, 'mismatched-original-startup-'));
+  const nextDirectory = path.join(root, 'next');
+  const nextStartupLink = path.join(root, 'next-startup.json');
+  fs.mkdirSync(nextDirectory);
+  const invocation = '11111111-1111-4111-8111-111111111111';
+  const nextInvocation = '22222222-2222-4222-8222-222222222222';
+  const proof = (source, observedAt) => ({ source, invocation, observedAt, receipt: `${source}.json`, verified: true });
+  const processCleanup = {
+    mechanism: process.platform === 'linux' ? 'linux-subreaper' : 'windows-job-object',
+    rootPid: 101,
+    rootExitCode: 0,
+    rootSignal: null,
+    receiptValidated: true,
+    hostOutcomeMatches: true,
+    infrastructureCleanupVerified: true,
+    forcedTerminationAttempted: false,
+    escapedDescendants: [],
+    activeContainedProcessCount: 0,
+    activeContainedProcesses: [],
+    activeContainedProcessesDiagnosticsValid: true,
+    activeContainedProcessesTruncated: false,
+    lifecycleEvidence: {
+      schemaVersion: 1,
+      invocation,
+      rootPid: 101,
+      shutdown: { ...proof('logicapps-owned-shutdown', 10), ownedProcesses: [] },
+      resources: { ...proof('logicapps-resource-probe', 20), checked: ['runtime', 'design-time', 'ports', 'locks'] },
+      survivorOwners: [],
+      survivorLineages: [],
+      nextStartupLink,
+      requiredStartupDomain: 'extension-host',
+    },
+  };
+  await verifySubsequentLifecycleStartup(processCleanup, {
+    run: async (_args, options) => {
+      assert.strictEqual(options.lifecycleVerificationOnly, true);
+      fs.writeFileSync(nextStartupLink, JSON.stringify({ directory: nextDirectory, invocation: nextInvocation }));
+      fs.writeFileSync(path.join(nextDirectory, 'binding.json'), JSON.stringify({ invocation: nextInvocation, rootPid: 201 }));
+      fs.writeFileSync(
+        path.join(nextDirectory, 'startup.observer.jsonl'),
+        `${JSON.stringify({
+          schemaVersion: 1,
+          invocation: nextInvocation,
+          rootPid: 201,
+          kind: 'startup',
+          source: 'logicapps-subsequent-startup',
+          domain: 'extension-host',
+          verified: true,
+          extensionHostPid: 202,
+          observedAt: 30,
+          launchId: `${nextInvocation}:202`,
+        })}\n`
+      );
+      return 0;
+    },
+  });
+  assert.match(processCleanup.lifecycleEvidence.startupResolutionError, /native extension-host identity capture/);
+  assert.strictEqual(processCleanup.lifecycleAcceptance.reason, 'subsequent-startup-verification-failed');
+}
+
+function testLifecycleVerificationClosureRequirements() {
+  const accepted = {
+    receiptValidated: true,
+    hostOutcomeMatches: true,
+    infrastructureCleanupVerified: true,
+    containmentEmpty: true,
+    escapedDescendants: [],
+    rootExitCode: 0,
+    rootSignal: null,
+    forcedTerminationAttempted: false,
+  };
+  assert.strictEqual(isLifecycleVerificationClosureAccepted(accepted), true);
+  for (const mutation of [
+    { receiptValidated: false },
+    { hostOutcomeMatches: false },
+    { infrastructureCleanupVerified: false },
+    { containmentEmpty: false },
+    { escapedDescendants: [{ pid: 1 }] },
+    { rootExitCode: 1 },
+    { rootSignal: 'SIGTERM' },
+    { forcedTerminationAttempted: true },
+  ]) {
+    assert.strictEqual(isLifecycleVerificationClosureAccepted({ ...accepted, ...mutation }), false);
+  }
+}
+
+async function testLifecycleVerificationModeIsInternalOnly() {
+  await assert.rejects(
+    runVscodeTest(['--label', 'unitTests'], { lifecycleVerificationOnly: true }),
+    /reserved for the internal startup verifier/
+  );
+}
+
+function testBoundedNestedLifecycleErrors() {
+  const nested = new AggregateError(
+    Array.from({ length: 12 }, (_value, index) => new Error(`nested-${index}-${'x'.repeat(1200)}`)),
+    'outer-lifecycle-control'
+  );
+  const details = boundedErrorDetails(nested);
+  assert.strictEqual(details.message, 'outer-lifecycle-control');
+  assert.strictEqual(details.errors.length, 8);
+  assert.ok(details.errors.every((entry) => entry.message.length <= 1024));
+}
+
+function testLifecycleFailurePropagationAndTerminalCause() {
+  const diagnostic = new Error('profile-diagnostic-control');
+  const cleanup = new Error('lifecycle-cleanup-control');
+  assert.deepStrictEqual(mergeRequiredFailures([diagnostic], cleanup), [diagnostic, cleanup]);
+  assert.match(runE2eCliSource, /finalizeCancelResult\(cancelContext,\s*cancelResult,\s*cleanupLedger,\s*requiredFailures\(\)\)/);
+  assert.match(
+    runE2eCliSource,
+    /finalizeWorkspaceArtifactRegeneration\(regenerationContext,\s*regenerationResult,\s*cleanupLedger,\s*\[\s*\.\.\.requiredFailures\(\)/
+  );
+  assert.match(runE2eCliSource, /const errors = \[\s*\.\.\.requiredFailures\(\)\.map\(String\)/);
+  assert.match(runE2eCliSource, /new AggregateError\(\s*requiredFailures\(\)/);
+
+  const suite = SUITE_REGISTRY.runAfterPersistenceLifecycle;
+  const root = fs.mkdtempSync(path.join(tempRoot, 'lifecycle-terminal-cause-'));
+  const context = {
+    expectedPhaseIds: suite.expectedPhases,
+    phaseResultsPath: path.join(root, 'phases.jsonl'),
+    cleanupLedgerPath: path.join(root, 'cleanup.json'),
+    terminalResultPath: path.join(root, 'terminal.json'),
+  };
+  const phases = suite.expectedPhases.map((phaseId, index) => ({
+    phaseId,
+    complete: index !== 0,
+    exitCode: 0,
+    signal: null,
+    cleanupVerified: true,
+    diagnosticsError: index === 0 ? cleanup.message : '',
+    lifecycleError: index === 0 ? cleanup.message : '',
+  }));
+  fs.writeFileSync(context.phaseResultsPath, phases.map((phase) => JSON.stringify(phase)).join('\n'));
+  writeSuiteFinalEvidence({
+    context,
+    suite,
+    exitCode: 0,
+    signal: null,
+    processCleanup: { verified: true, retainedOriginalIdentitiesVerified: true },
+  });
+  const terminal = JSON.parse(fs.readFileSync(context.terminalResultPath, 'utf8'));
+  assert.strictEqual(terminal.complete, false);
+  assert.match(terminal.diagnosticsError, /lifecycle-cleanup-control/);
+  assert.strictEqual(terminal.phaseResults[0].complete, false);
+  assert.match(terminal.phaseResults[0].diagnosticsError, /lifecycle-cleanup-control/);
 }
 
 function testCodefulDebugTasksRunEnvCarriesOwnedRoot() {
@@ -2082,6 +2436,7 @@ function testBatchSuiteEnvironmentIsolation() {
   assert.ok(env.LA_E2E_CLI_USER_DATA_PARENT.startsWith(context.suiteRoot));
   assert.ok(env.LA_E2E_CLI_EXTENSIONS_DIR.startsWith(context.suiteRoot));
   assert.ok(env.LA_E2E_CLI_WORKSPACE_ROOT.startsWith(context.suiteRoot));
+  assert.strictEqual(env.LA_E2E_CLI_VSCODE_LOG_ARTIFACT_LABEL, context.id);
   assert.ok(env.LA_E2E_CLI_VSCODE_LOG_DIR.startsWith(context.reportsRoot));
   assert.ok(env.LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR.startsWith(context.reportsRoot));
   assert.ok(env.LA_E2E_CLI_CREATE_WORKSPACE_FIXTURE_MANIFEST.startsWith(context.workspaceRoot));

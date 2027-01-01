@@ -84,29 +84,95 @@ function bindLifecycleProfile(env, args) {
   if (!env.LA_E2E_LIFECYCLE_DIR) return env;
   const binding = read(path.join(env.LA_E2E_LIFECYCLE_DIR, 'binding.json'));
   assert.equal(binding.invocation, env.LA_E2E_LIFECYCLE_INVOCATION);
+  const startupResource = resolveActualLaunchResource(env, args);
+  const requiredWorkspace = resolveActualRequiredWorkspace(env, startupResource);
   const receipt = path.join(env.LA_E2E_LIFECYCLE_DIR, `${crypto.randomUUID()}.profile.launch.json`);
   fs.writeFileSync(
     receipt,
     JSON.stringify({
       invocation: binding.invocation,
       profile: env.LA_E2E_CLI_USER_DATA_DIR || '',
-      requiredWorkspace: env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE || '',
+      requiredWorkspace,
+      startupResource,
     }),
     { flag: 'wx' }
   );
-  return { ...env, LA_E2E_LIFECYCLE_PRODUCER_BINDING: receipt };
+  return {
+    ...env,
+    LA_E2E_LIFECYCLE_PRODUCER_BINDING: receipt,
+  };
 }
 
-function prepareLifecycleLaunch(reportsRoot, env = process.env) {
+function resolveActualLaunchResource(env, args) {
+  const explicit = env.LA_E2E_CLI_STARTUP_RESOURCE?.trim() || '';
+  const optionValues = new Set([
+    '--user-data-dir',
+    '--extensions-dir',
+    '--extensionDevelopmentPath',
+    '--locale',
+    '--remote-debugging-port',
+    '--remote-debugging-address',
+  ]);
+  const positional = args.filter((argument, index) => {
+    const previous = args[index - 1];
+    return (
+      typeof argument === 'string' &&
+      !argument.startsWith('-') &&
+      !optionValues.has(previous) &&
+      path.isAbsolute(argument) &&
+      fs.existsSync(argument)
+    );
+  });
+  assert.ok(positional.length <= 1, 'Lifecycle launch contains multiple positional startup resources');
+  const positionalResource = positional[0] ? fs.realpathSync.native(positional[0]) : '';
+  if (explicit) {
+    assert.ok(path.isAbsolute(explicit) && fs.existsSync(explicit), 'Configured lifecycle startup resource is missing or not absolute');
+    const explicitResource = fs.realpathSync.native(explicit);
+    if (positionalResource) {
+      assert.equal(
+        normalizedPath(positionalResource),
+        normalizedPath(explicitResource),
+        'Configured lifecycle startup resource differs from the actual CLI launch resource'
+      );
+    }
+    return explicitResource;
+  }
+  return positionalResource;
+}
+
+function resolveActualRequiredWorkspace(env, startupResource) {
+  const explicit = env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE?.trim() || '';
+  if (explicit) {
+    assert.ok(path.isAbsolute(explicit) && fs.existsSync(explicit), 'Configured lifecycle startup workspace is missing or not absolute');
+    const real = fs.realpathSync.native(explicit);
+    assert.ok(fs.statSync(real).isDirectory(), 'Configured lifecycle startup workspace is not a directory');
+    return real;
+  }
+  if (startupResource && fs.statSync(startupResource).isDirectory() && fs.existsSync(path.join(startupResource, 'host.json'))) {
+    return startupResource;
+  }
+  return '';
+}
+
+function prepareLifecycleLaunch(reportsRoot, env = process.env, options = {}) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(reportsRoot, '.lifecycle-')));
   const invocation = crypto.randomUUID();
-  const launch = { directory, invocation, env, nextStartupLink: path.join(directory, 'next-startup.json') };
+  const startupResource = resolveActualLaunchResource(env, []);
+  const requiredWorkspace = resolveActualRequiredWorkspace(env, startupResource);
+  const launch = {
+    directory,
+    invocation,
+    env,
+    nextStartupLink: path.join(directory, 'next-startup.json'),
+    verificationOnly: options.verificationOnly === true,
+  };
   fs.writeFileSync(
     path.join(directory, 'producer-binding.json'),
     JSON.stringify({
       invocation,
       profile: env.LA_E2E_CLI_USER_DATA_DIR || '',
-      requiredWorkspace: env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE || '',
+      requiredWorkspace,
+      startupResource,
     }),
     { flag: 'wx' }
   );
@@ -127,7 +193,9 @@ function prepareLifecycleLaunch(reportsRoot, env = process.env) {
     );
   }
   // Link only the immediately subsequent real launch, not a success flag.
-  for (const previous of launches.filter((candidate) => candidate.closed && candidate.requiresStartup && !candidate.linked)) {
+  for (const previous of launches.filter(
+    (candidate) => candidate.verificationOnly !== true && candidate.closed && candidate.requiresStartup && !candidate.linked
+  )) {
     fs.writeFileSync(previous.nextStartupLink, JSON.stringify({ directory, invocation }), { flag: 'wx' });
     previous.linked = true;
   }
@@ -671,6 +739,64 @@ function produceLifecycleEvidence(closure, launch) {
     const ownedProcesses = shutdowns.flatMap((record) => record.shutdown.ownedProcesses);
     const survivorOwners = closure.activeContainedProcesses.length > 0 ? installedPayloadOwners(closure, launch) : [];
     const survivorLineages = retainedSurvivorLineages(closure.activeContainedProcesses, shutdowns, process.platform, closure);
+    const requiredStartupDomain = shutdowns.some(
+      (record) => record.shutdown.ownedProcesses.length > 0 || record.resources.ports.length > 0 || record.resources.taskRecords?.length > 0
+    )
+      ? 'design-time'
+      : 'extension-host';
+    let startupResource = launch.env.LA_E2E_CLI_STARTUP_RESOURCE || '';
+    let requiredWorkspace = resolveActualRequiredWorkspace(
+      launch.env,
+      startupResource && fs.existsSync(startupResource) ? startupResource : ''
+    );
+    if (requiredStartupDomain === 'design-time') {
+      const designTimeBindings = startups
+        .filter((record) => record.domain === 'design-time')
+        .map((record) => record.producerBinding)
+        .filter(Boolean);
+      const observedStartupResources = [
+        ...new Set(
+          designTimeBindings
+            .map((binding) => binding.startupResource)
+            .filter(Boolean)
+            .map((resource) => fs.realpathSync.native(resource))
+        ),
+      ];
+      const observedRequiredWorkspaces = [
+        ...new Set(
+          designTimeBindings
+            .map((binding) => binding.requiredWorkspace)
+            .filter(Boolean)
+            .map((resource) => fs.realpathSync.native(resource))
+        ),
+      ];
+      assert.ok(observedStartupResources.length <= 1, 'Design-time hosts used ambiguous startup resources');
+      assert.ok(observedRequiredWorkspaces.length <= 1, 'Design-time hosts used ambiguous required workspaces');
+      if (observedStartupResources.length === 1) {
+        if (startupResource) {
+          assert.equal(
+            normalizedPath(fs.realpathSync.native(startupResource)),
+            normalizedPath(observedStartupResources[0]),
+            'Design-time observed startup resource differs from the native launch'
+          );
+        }
+        startupResource = observedStartupResources[0];
+      }
+      if (observedRequiredWorkspaces.length === 1) {
+        if (requiredWorkspace) {
+          assert.equal(
+            normalizedPath(requiredWorkspace),
+            normalizedPath(observedRequiredWorkspaces[0]),
+            'Design-time observed required workspace differs from the native launch'
+          );
+        }
+        requiredWorkspace = observedRequiredWorkspaces[0];
+      }
+      assert.ok(startupResource, 'Design-time launch did not record its actual startup resource');
+      assert.ok(requiredWorkspace, 'Design-time launch did not record its exact required workspace');
+      startupResource = fs.realpathSync.native(startupResource);
+      requiredWorkspace = fs.realpathSync.native(requiredWorkspace);
+    }
     return {
       schemaVersion: 1,
       invocation: launch.invocation,
@@ -697,12 +823,10 @@ function produceLifecycleEvidence(closure, launch) {
       survivorOwners,
       survivorLineages,
       nextStartupLink: launch.nextStartupLink,
-      requiredStartupDomain: shutdowns.some(
-        (record) =>
-          record.shutdown.ownedProcesses.length > 0 || record.resources.ports.length > 0 || record.resources.taskRecords?.length > 0
-      )
-        ? 'design-time'
-        : 'extension-host',
+      startupResource,
+      requiredWorkspace,
+      ownedWorkspaceParent: launch.env.LA_E2E_CLI_WORKSPACE_PARENT || launch.env.LA_E2E_CLI_WORKSPACE_ROOT || '',
+      requiredStartupDomain,
     };
   } catch (error) {
     closure.lifecycleProducerError = error instanceof Error ? error.message : String(error);
@@ -791,6 +915,17 @@ function validateEmbeddedRuntimeStartup(startup, evidence) {
   const binding = startup.producerBinding;
   assert.equal(binding?.invocation, startup.actualInvocation || startup.invocation, 'Embedded current startup invocation differs');
   assert.ok(binding.profile && binding.requiredWorkspace, 'Embedded current startup profile/workspace unavailable');
+  assert.ok(binding.startupResource, 'Embedded current startup workspace file unavailable');
+  assert.equal(
+    normalizedPath(binding.startupResource),
+    normalizedPath(evidence.startupResource || ''),
+    'Embedded current startup workspace file differs'
+  );
+  assert.equal(
+    normalizedPath(binding.requiredWorkspace),
+    normalizedPath(evidence.requiredWorkspace || ''),
+    'Embedded current startup required workspace differs'
+  );
   assert.ok(
     evidence.resources?.workspaceResources?.some((workspace) => normalizedPath(workspace) === normalizedPath(binding.requiredWorkspace)),
     'Embedded current startup required workspace differs'
@@ -895,6 +1030,17 @@ function resolveSubsequentStartup(evidence) {
       assert.deepEqual(startup.producerBinding, producerBinding, 'Current startup producer binding differs');
       assert.equal(producerBinding.invocation, binding.invocation);
       assert.ok(producerBinding.profile && producerBinding.requiredWorkspace, 'Current startup profile/workspace binding unavailable');
+      assert.ok(producerBinding.startupResource, 'Current startup workspace file unavailable');
+      assert.equal(
+        normalizedPath(producerBinding.startupResource),
+        normalizedPath(evidence.startupResource || ''),
+        'Current startup workspace file differs from the previous product workspace'
+      );
+      assert.equal(
+        normalizedPath(producerBinding.requiredWorkspace),
+        normalizedPath(evidence.requiredWorkspace || ''),
+        'Current startup required workspace differs from the previous producer binding'
+      );
       assert.ok(
         evidence.resources?.workspaceResources?.some(
           (workspace) => normalizedPath(workspace) === normalizedPath(producerBinding.requiredWorkspace)
@@ -946,6 +1092,7 @@ function resolveSubsequentStartup(evidence) {
 
 module.exports = {
   resolveTestUserDataDir,
+  resolveActualLaunchResource,
   assertLaunchProfile,
   bindLifecycleProfile,
   prepareLifecycleLaunch,

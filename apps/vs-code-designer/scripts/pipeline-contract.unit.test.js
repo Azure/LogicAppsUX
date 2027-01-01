@@ -258,6 +258,7 @@ testDiagnosticsStagingScriptHandlesDirectSuiteLayout({
 testPrivateTraceabilityConfigurationContract();
 testGenericEvidencePipelineContract();
 testAllPlatformLaneEvidenceStagingFixtures();
+testMultiRootBootstrapOnlyStagingContract();
 testRegenerationDiagnosticStagingFixtures();
 testDiagnosticsStagingScriptPreservesEvidenceBeforeFailing();
 
@@ -1528,6 +1529,10 @@ function testPipelineFixtureBuildersUseSharedLifecycleStaging() {
     ),
     source.slice(
       source.lastIndexOf('function testAllPlatformLaneEvidenceStagingFixtures'),
+      source.lastIndexOf('function testMultiRootBootstrapOnlyStagingContract')
+    ),
+    source.slice(
+      source.lastIndexOf('function testMultiRootBootstrapOnlyStagingContract'),
       source.lastIndexOf('function testRegenerationDiagnosticStagingFixtures')
     ),
     source.slice(
@@ -3543,7 +3548,9 @@ function testGitHubCoreCancelContract() {
 
 function testAllPlatformLaneEvidenceStagingFixtures() {
   const template = read('.config/templates/vscode-e2e-cli-run-suite.yml');
-  const script = extractStageDiagnosticsScript(template);
+  const script = extractStageDiagnosticsScript(template)
+    .replaceAll('$(Build.SourceVersion)', 'a'.repeat(40))
+    .replaceAll('$(System.JobId)', '44444444-4444-4444-8444-444444444444');
   const lanes = Object.values(SUITE_REGISTRY).flatMap((suite) => suite.platforms.map((platform) => ({ suiteId: suite.id, platform })));
   assert.strictEqual(lanes.length, 23);
   assert.deepStrictEqual(
@@ -3646,10 +3653,34 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
       }
       if (lane.suiteId === 'workspaceMultiRoot') {
         const invocationRoot = path.join(extensionRoot, '.vscode-test', 'lifecycle', 'workspaceMultiRoot', 'multi-root-fixture');
+        const multiRootIdentity = {
+          source: 'a'.repeat(40),
+          run: '42',
+          job: '44444444-4444-4444-8444-444444444444',
+          platform: lane.platform,
+        };
         fs.mkdirSync(invocationRoot, { recursive: true });
         for (const name of ['invocation.json', 'func-bootstrap.json', 'wizard-handoff.json']) {
           fs.writeFileSync(path.join(invocationRoot, name), '{}\n');
         }
+        fs.writeFileSync(
+          path.join(invocationRoot, 'invocation-sanitized.json'),
+          `${JSON.stringify({ schemaVersion: 1, suiteId: 'workspaceMultiRoot', invocation: 'unit-invocation', identity: multiRootIdentity })}\n`
+        );
+        fs.writeFileSync(
+          path.join(invocationRoot, 'phase-starts.jsonl'),
+          ['runtimeDependencyBootstrap:bootstrap', 'workspaceMultiRoot:create', 'workspaceMultiRoot:reopen']
+            .map((phaseId) =>
+              JSON.stringify({
+                schemaVersion: 1,
+                suiteId: 'workspaceMultiRoot',
+                invocation: 'unit-invocation',
+                identity: multiRootIdentity,
+                phaseId,
+              })
+            )
+            .join('\n') + '\n'
+        );
         fs.writeFileSync(
           path.join(invocationRoot, 'debug-events.jsonl'),
           '{"kind":"activation","boot":"original-generated-boot","roots":[]}\n'
@@ -3668,6 +3699,10 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
           path.join(invocationRoot, 'final-result.json'),
           `${JSON.stringify(
             {
+              schemaVersion: 1,
+              suiteId: 'workspaceMultiRoot',
+              invocation: 'unit-invocation',
+              identity: multiRootIdentity,
               complete: true,
               observationPassed: true,
               evidenceVerified: true,
@@ -3689,6 +3724,12 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
         fs.mkdirSync(path.join(invocationRoot, 'screenshots'));
         fs.mkdirSync(path.join(invocationRoot, 'vscode-logs'));
         fs.writeFileSync(path.join(invocationRoot, 'vscode-logs', 'private.log'), 'credential=must-not-stage\n');
+        const bootstrapProfile = path.join(vscodeLogsRoot, 'workspace-multi-root-bootstrap__unit');
+        const verifierProfile = path.join(vscodeLogsRoot, 'lifecycle-startup-unit');
+        fs.mkdirSync(bootstrapProfile, { recursive: true });
+        fs.mkdirSync(verifierProfile, { recursive: true });
+        fs.writeFileSync(path.join(bootstrapProfile, 'profile-log-index.md'), '# bootstrap profile\n');
+        fs.writeFileSync(path.join(verifierProfile, 'profile-log-index.md'), '# verifier profile\n');
       }
 
       const result = runPowerShellScript(
@@ -3715,6 +3756,7 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
         assert.doesNotMatch(JSON.stringify(projection), /private|runtimeRoot|targetId/);
         const invocationRoot = path.join(extensionRoot, '.vscode-test', 'lifecycle', 'workspaceMultiRoot', 'multi-root-fixture');
         for (const preserved of [
+          'phase-starts.jsonl',
           'func-bootstrap.json',
           'debug-events.jsonl',
           'population-observations.jsonl',
@@ -3726,13 +3768,673 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
             `Original ${preserved} must survive a rejected family's projection byte-for-byte`
           );
         }
-        for (const omitted of ['invocation.json', 'wizard-handoff.json', 'code.log', 'vscode-logs', 'not-allowlisted.json']) {
+        assert.deepStrictEqual(
+          JSON.parse(fs.readFileSync(path.join(multiRootDestination, 'invocation.json'), 'utf8')),
+          JSON.parse(fs.readFileSync(path.join(invocationRoot, 'invocation-sanitized.json'), 'utf8'))
+        );
+        const diagnosticStatus = JSON.parse(fs.readFileSync(path.join(multiRootDestination, 'diagnostic-status.json'), 'utf8'));
+        assert.deepStrictEqual(diagnosticStatus.phaseStartIds, [
+          'runtimeDependencyBootstrap:bootstrap',
+          'workspaceMultiRoot:create',
+          'workspaceMultiRoot:reopen',
+        ]);
+        assert.strictEqual(diagnosticStatus.files['wizard-handoff.json'], 'available');
+        assert.strictEqual(diagnosticStatus.files['debug-events.jsonl'], 'available');
+        assert.strictEqual(diagnosticStatus.notReachedCanSatisfyCompleteness, false);
+        assert.strictEqual(diagnosticStatus.producerSanitizedProfileEvidence.length, 2);
+        for (const omitted of ['wizard-handoff.json', 'code.log', 'vscode-logs', 'not-allowlisted.json']) {
           assert.ok(!fs.existsSync(path.join(multiRootDestination, omitted)), `Raw multi-root ${omitted} must not be staged`);
         }
       }
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
+  }
+}
+
+function testMultiRootBootstrapOnlyStagingContract() {
+  const template = read('.config/templates/vscode-e2e-cli-run-suite.yml');
+  const script = extractStageDiagnosticsScript(template)
+    .replaceAll('$(Build.SourceVersion)', 'a'.repeat(40))
+    .replaceAll('$(System.JobId)', '44444444-4444-4444-8444-444444444444');
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-multi-root-bootstrap-only-'));
+  try {
+    const sourcesDirectory = path.join(tempRoot, 'sources');
+    const agentTempDirectory = path.join(tempRoot, 'agent-temp');
+    const artifactStagingDirectory = path.join(tempRoot, 'artifact-staging');
+    const artifactName = 'linux-workspace-multi-root';
+    const suiteId = 'workspaceMultiRoot';
+    const extensionRoot = path.join(sourcesDirectory, 'apps', 'vs-code-designer');
+    const scriptsRoot = path.join(extensionRoot, 'scripts');
+    const resultRoot = path.join(extensionRoot, '.vscode-test', 'results');
+    const vscodeLogsRoot = path.join(extensionRoot, '.vscode-test', 'vscode-logs', 'cli', suiteId);
+    const workspaceRoot = path.join(extensionRoot, '.vscode-test', 'generated-workspaces', suiteId);
+    const screenshotsRoot = path.join(extensionRoot, '.vscode-test', 'screenshots', 'cli', suiteId);
+    const invocationRoot = path.join(extensionRoot, '.vscode-test', 'lifecycle', suiteId, 'multi-root-bootstrap-only');
+    for (const directory of [scriptsRoot, resultRoot, vscodeLogsRoot, workspaceRoot, screenshotsRoot, invocationRoot, agentTempDirectory]) {
+      fs.mkdirSync(directory, { recursive: true });
+    }
+    stagePipelineFixtureScripts(scriptsRoot, [
+      'vscode-e2e-evidence-report.js',
+      'vscode-lifecycle-acceptance.js',
+      'vscode-lifecycle-producer.js',
+      'vscode-e2e-evidence-manifest.js',
+      'vscode-e2e-evidence-plans.js',
+      'stage-vscode-e2e-evidence.js',
+      'e2e-cli-batch.js',
+      'e2e-cli-path-cleanup.js',
+    ]);
+    fs.writeFileSync(
+      path.join(resultRoot, `${suiteId}.json`),
+      `${JSON.stringify({ label: suiteId, outcome: 'failure', total: 2, passing: 1, failing: 1, pending: 0 })}\n`
+    );
+    fs.writeFileSync(path.join(resultRoot, `${suiteId}.junit.xml`), '<testsuite tests="2" failures="1" />\n');
+    fs.writeFileSync(path.join(resultRoot, `${suiteId}.summary.md`), '# bootstrap-only failure\n');
+    fs.writeFileSync(
+      path.join(resultRoot, `${suiteId}.terminal-result.json`),
+      `${JSON.stringify({
+        suiteId,
+        complete: false,
+        cleanupVerified: false,
+        exitCode: 1,
+        phaseResults: [
+          {
+            phaseId: 'runtimeDependencyBootstrap:bootstrap',
+            complete: false,
+            cleanupVerified: true,
+            exitCode: 0,
+            diagnosticsError: '',
+          },
+        ],
+      })}\n`
+    );
+    fs.writeFileSync(
+      path.join(resultRoot, `admission-context-${suiteId}.json`),
+      `${JSON.stringify({ sourceSHA: 'a'.repeat(40), resolvedVSCodeBuild: '1.151.1' })}\n`
+    );
+    fs.writeFileSync(path.join(resultRoot, `${suiteId}.log`), 'sanitized bootstrap-only log\n');
+    fs.writeFileSync(path.join(workspaceRoot, 'index.md'), '# no workspace created\n');
+    const bootstrapProfile = path.join(vscodeLogsRoot, 'workspace-multi-root-bootstrap__unit');
+    const verifierProfile = path.join(vscodeLogsRoot, 'lifecycle-startup-unit');
+    fs.mkdirSync(bootstrapProfile, { recursive: true });
+    fs.mkdirSync(verifierProfile, { recursive: true });
+    fs.writeFileSync(path.join(bootstrapProfile, 'profile-log-index.md'), '# bootstrap\n');
+    fs.writeFileSync(path.join(verifierProfile, 'profile-log-index.md'), '# verifier\n');
+    const screenshotFixture = writeScreenshotSidecarFixture(screenshotsRoot);
+    writeOrderedEvidenceFixture({ extensionRoot, suiteId, outcome: 'failure', diagnosticFixture: screenshotFixture });
+    const resetOrderedEvidence = () => {
+      fs.rmSync(path.join(extensionRoot, '.vscode-test', 'evidence', suiteId), { recursive: true, force: true });
+      writeOrderedEvidenceFixture({ extensionRoot, suiteId, outcome: 'failure', diagnosticFixture: screenshotFixture });
+    };
+    const runStagingScenario = (name) => {
+      const stagingDirectory = path.join(tempRoot, `artifact-staging-${name}`);
+      const result = runPowerShellScript(
+        script
+          .replaceAll('$(Build.ArtifactStagingDirectory)', stagingDirectory)
+          .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+          .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+          .replaceAll('$(Build.BuildId)', '42')
+          .replaceAll('${{ parameters.platform }}', 'linux')
+          .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+          .replaceAll('${{ parameters.artifactName }}', artifactName)
+          .replaceAll('${{ parameters.suiteId }}', suiteId)
+      );
+      return {
+        result,
+        familyRoot: path.join(stagingDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root'),
+      };
+    };
+
+    fs.writeFileSync(
+      path.join(invocationRoot, 'invocation-sanitized.json'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        suiteId,
+        invocation: 'bootstrap-only-invocation',
+        identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+      })}\n`
+    );
+    fs.writeFileSync(
+      path.join(invocationRoot, 'phase-starts.jsonl'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        suiteId,
+        invocation: 'bootstrap-only-invocation',
+        identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+        phaseId: 'runtimeDependencyBootstrap:bootstrap',
+      })}\n`
+    );
+    fs.writeFileSync(
+      path.join(invocationRoot, 'func-bootstrap.json'),
+      '{"schemaVersion":1,"phaseId":"runtimeDependencyBootstrap:bootstrap"}\n'
+    );
+    fs.writeFileSync(
+      path.join(invocationRoot, 'final-result.json'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        suiteId,
+        invocation: 'bootstrap-only-invocation',
+        identity: {
+          source: 'a'.repeat(40),
+          run: '42',
+          job: '44444444-4444-4444-8444-444444444444',
+          platform: 'linux',
+        },
+        complete: false,
+        observationPassed: false,
+        evidenceVerified: false,
+        diagnosticsVerified: false,
+        cleanupVerified: false,
+        lifecycleFinalized: true,
+        exitCode: 1,
+        signal: null,
+        expectedPhaseIds: SUITE_REGISTRY[suiteId].expectedPhases,
+        observedPhaseIds: ['runtimeDependencyBootstrap:bootstrap'],
+        observation: { roots: [] },
+      })}\n`
+    );
+
+    const result = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', artifactStagingDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.strictEqual(result.status, 0, result.output);
+
+    const diagnosticsRoot = path.join(artifactStagingDirectory, 'vscode-e2e-cli', artifactName);
+    const familyDestination = path.join(diagnosticsRoot, 'workspace-multi-root');
+    assert.ok(fs.existsSync(path.join(familyDestination, 'invocation.json')));
+    assert.ok(fs.existsSync(path.join(familyDestination, 'func-bootstrap.json')));
+    assert.ok(fs.existsSync(path.join(familyDestination, 'phase-starts.jsonl')));
+    assert.ok(
+      fs.existsSync(path.join(diagnosticsRoot, 'log', 'vscode-logs', 'workspace-multi-root-bootstrap__unit', 'profile-log-index.md'))
+    );
+    assert.ok(fs.existsSync(path.join(diagnosticsRoot, 'log', 'vscode-logs', 'lifecycle-startup-unit', 'profile-log-index.md')));
+    for (const later of ['wizard-handoff.json', 'debug-events.jsonl', 'code.log', 'vscode-logs']) {
+      assert.ok(!fs.existsSync(path.join(familyDestination, later)), `${later} must not be fabricated for bootstrap-only failure`);
+    }
+    const status = JSON.parse(fs.readFileSync(path.join(familyDestination, 'diagnostic-status.json'), 'utf8'));
+    assert.deepStrictEqual(status.phaseStartIds, ['runtimeDependencyBootstrap:bootstrap']);
+    assert.strictEqual(status.files['wizard-handoff.json'], 'not-reached-create');
+    assert.strictEqual(status.files['debug-events.jsonl'], 'not-reached-reopen');
+    assert.strictEqual(status.files['code.log'], 'not-reached-reopen');
+    assert.strictEqual(status.files['vscode-logs'], 'not-reached-reopen');
+    assert.strictEqual(status.notReachedCanSatisfyCompleteness, false);
+    assert.strictEqual(status.complete, false);
+    const stagedResult = JSON.parse(fs.readFileSync(path.join(diagnosticsRoot, 'results', `${suiteId}.json`), 'utf8'));
+    assert.strictEqual(stagedResult.outcome, 'failure');
+    assert.strictEqual(stagedResult.passing, 1);
+    assert.strictEqual(stagedResult.failing, 1);
+
+    fs.writeFileSync(
+      path.join(invocationRoot, 'phase-starts.jsonl'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        suiteId,
+        invocation: 'foreign-invocation',
+        identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+        phaseId: 'runtimeDependencyBootstrap:bootstrap',
+      })}\n`
+    );
+    resetOrderedEvidence();
+    const rejectedStagingDirectory = path.join(tempRoot, 'artifact-staging-rejected');
+    const rejected = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', rejectedStagingDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(rejected.status, 0);
+    assert.match(rejected.output, /phase-start marker is stale, malformed or bound to another invocation/);
+    const rejectedStatus = JSON.parse(
+      fs.readFileSync(
+        path.join(rejectedStagingDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root', 'diagnostic-status.json'),
+        'utf8'
+      )
+    );
+    assert.ok(rejectedStatus.validationErrors.some((error) => /phase-start marker is stale/.test(error)));
+
+    fs.writeFileSync(
+      path.join(invocationRoot, 'phase-starts.jsonl'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        suiteId,
+        invocation: 'bootstrap-only-invocation',
+        identity: {},
+        phaseId: 'runtimeDependencyBootstrap:bootstrap',
+      })}\n`
+    );
+    resetOrderedEvidence();
+    const emptyPhaseIdentityDirectory = path.join(tempRoot, 'artifact-staging-empty-phase-identity');
+    const emptyPhaseIdentity = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', emptyPhaseIdentityDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(emptyPhaseIdentity.status, 0);
+    assert.match(emptyPhaseIdentity.output, /phase-start marker is stale, malformed or bound to another invocation/);
+    const emptyPhaseIdentityStatus = JSON.parse(
+      fs.readFileSync(
+        path.join(emptyPhaseIdentityDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root', 'diagnostic-status.json'),
+        'utf8'
+      )
+    );
+    assert.strictEqual(emptyPhaseIdentityStatus.complete, false);
+    assert.ok(emptyPhaseIdentityStatus.validationErrors.some((error) => /phase-start marker is stale/.test(error)));
+
+    fs.writeFileSync(
+      path.join(invocationRoot, 'phase-starts.jsonl'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        suiteId,
+        invocation: 'bootstrap-only-invocation',
+        identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+        phaseId: 'runtimeDependencyBootstrap:bootstrap',
+      })}\n`
+    );
+    const completeFinal = JSON.parse(fs.readFileSync(path.join(invocationRoot, 'final-result.json'), 'utf8'));
+    completeFinal.complete = true;
+    fs.writeFileSync(path.join(invocationRoot, 'final-result.json'), `${JSON.stringify(completeFinal)}\n`);
+    resetOrderedEvidence();
+    const truncatedCompleteStagingDirectory = path.join(tempRoot, 'artifact-staging-truncated-complete');
+    const truncatedComplete = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', truncatedCompleteStagingDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(truncatedComplete.status, 0);
+    assert.match(truncatedComplete.output, /Complete multi-root evidence requires the full ordered phase-start sequence/);
+    const truncatedStatus = JSON.parse(
+      fs.readFileSync(
+        path.join(truncatedCompleteStagingDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root', 'diagnostic-status.json'),
+        'utf8'
+      )
+    );
+    assert.ok(truncatedStatus.validationErrors.some((error) => /full ordered phase-start sequence/.test(error)));
+    assert.strictEqual(truncatedStatus.complete, false);
+    const truncatedProjection = JSON.parse(
+      fs.readFileSync(
+        path.join(truncatedCompleteStagingDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root', 'final-result.json'),
+        'utf8'
+      )
+    );
+    assert.strictEqual(truncatedProjection.complete, false);
+
+    fs.writeFileSync(
+      path.join(invocationRoot, 'phase-starts.jsonl'),
+      ['runtimeDependencyBootstrap:bootstrap', 'workspaceMultiRoot:create', 'workspaceMultiRoot:reopen']
+        .map((phaseId) =>
+          JSON.stringify({
+            schemaVersion: 1,
+            suiteId,
+            invocation: 'bootstrap-only-invocation',
+            identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+            phaseId,
+          })
+        )
+        .join('\n') + '\n'
+    );
+    completeFinal.complete = true;
+    fs.writeFileSync(path.join(invocationRoot, 'final-result.json'), `${JSON.stringify(completeFinal)}\n`);
+    resetOrderedEvidence();
+    const completeMissingEvidenceDirectory = path.join(tempRoot, 'artifact-staging-complete-missing-evidence');
+    const completeMissingEvidence = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', completeMissingEvidenceDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(completeMissingEvidence.status, 0);
+    assert.match(completeMissingEvidence.output, /wizard-handoff\.json/);
+    const completeMissingEvidenceRoot = path.join(completeMissingEvidenceDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root');
+    const completeMissingStatus = JSON.parse(fs.readFileSync(path.join(completeMissingEvidenceRoot, 'diagnostic-status.json'), 'utf8'));
+    const completeMissingProjection = JSON.parse(fs.readFileSync(path.join(completeMissingEvidenceRoot, 'final-result.json'), 'utf8'));
+    assert.strictEqual(completeMissingStatus.complete, false);
+    assert.strictEqual(completeMissingProjection.complete, false);
+    assert.strictEqual(completeMissingStatus.files['wizard-handoff.json'], 'missing-after-phase-start');
+
+    const validIdentity = {
+      source: 'a'.repeat(40),
+      run: '42',
+      job: '44444444-4444-4444-8444-444444444444',
+      platform: 'linux',
+    };
+    const writeBoundProvenance = (identity, finalOverrides = {}) => {
+      fs.writeFileSync(
+        path.join(invocationRoot, 'invocation-sanitized.json'),
+        `${JSON.stringify({ schemaVersion: 1, suiteId, invocation: 'bootstrap-only-invocation', identity })}\n`
+      );
+      fs.writeFileSync(
+        path.join(invocationRoot, 'phase-starts.jsonl'),
+        ['runtimeDependencyBootstrap:bootstrap', 'workspaceMultiRoot:create', 'workspaceMultiRoot:reopen']
+          .map((phaseId) =>
+            JSON.stringify({
+              schemaVersion: 1,
+              suiteId,
+              invocation: 'bootstrap-only-invocation',
+              identity,
+              phaseId,
+            })
+          )
+          .join('\n') + '\n'
+      );
+      fs.writeFileSync(
+        path.join(invocationRoot, 'final-result.json'),
+        `${JSON.stringify({ ...completeFinal, complete: true, invocation: 'bootstrap-only-invocation', identity, ...finalOverrides })}\n`
+      );
+    };
+    fs.writeFileSync(path.join(invocationRoot, 'wizard-handoff.json'), '{}\n');
+    fs.writeFileSync(path.join(invocationRoot, 'debug-events.jsonl'), '{"kind":"activation"}\n');
+    fs.writeFileSync(path.join(invocationRoot, 'code.log'), 'sanitized code log\n');
+    fs.mkdirSync(path.join(invocationRoot, 'vscode-logs'));
+
+    writeBoundProvenance(validIdentity);
+    const validInvocation = JSON.parse(fs.readFileSync(path.join(invocationRoot, 'invocation-sanitized.json'), 'utf8'));
+    fs.writeFileSync(path.join(invocationRoot, 'invocation-sanitized.json'), `${JSON.stringify([validInvocation])}\n`);
+    resetOrderedEvidence();
+    const arrayInvocation = runStagingScenario('array-invocation');
+    assert.notStrictEqual(arrayInvocation.result.status, 0);
+    assert.match(arrayInvocation.result.output, /sanitized invocation is malformed or unbound/);
+    const arrayInvocationStatus = JSON.parse(fs.readFileSync(path.join(arrayInvocation.familyRoot, 'diagnostic-status.json'), 'utf8'));
+    const arrayInvocationProjection = JSON.parse(fs.readFileSync(path.join(arrayInvocation.familyRoot, 'final-result.json'), 'utf8'));
+    assert.strictEqual(arrayInvocationStatus.complete, false);
+    assert.strictEqual(arrayInvocationProjection.complete, false);
+
+    writeBoundProvenance(validIdentity);
+    const bootstrapMarker = {
+      schemaVersion: 1,
+      suiteId,
+      invocation: 'bootstrap-only-invocation',
+      identity: validIdentity,
+      phaseId: 'runtimeDependencyBootstrap:bootstrap',
+    };
+    fs.writeFileSync(path.join(invocationRoot, 'phase-starts.jsonl'), `${JSON.stringify([bootstrapMarker])}\n`);
+    resetOrderedEvidence();
+    const arrayPhaseMarker = runStagingScenario('array-phase-marker');
+    assert.notStrictEqual(arrayPhaseMarker.result.status, 0);
+    assert.match(arrayPhaseMarker.result.output, /phase-start marker must be one non-array object/);
+    const arrayPhaseMarkerStatus = JSON.parse(fs.readFileSync(path.join(arrayPhaseMarker.familyRoot, 'diagnostic-status.json'), 'utf8'));
+    const arrayPhaseMarkerProjection = JSON.parse(fs.readFileSync(path.join(arrayPhaseMarker.familyRoot, 'final-result.json'), 'utf8'));
+    assert.strictEqual(arrayPhaseMarkerStatus.complete, false);
+    assert.strictEqual(arrayPhaseMarkerProjection.complete, false);
+
+    writeBoundProvenance(validIdentity);
+    const validFinalResult = JSON.parse(fs.readFileSync(path.join(invocationRoot, 'final-result.json'), 'utf8'));
+    fs.writeFileSync(path.join(invocationRoot, 'final-result.json'), `${JSON.stringify([validFinalResult])}\n`);
+    resetOrderedEvidence();
+    const arrayFinalResult = runStagingScenario('array-final-result');
+    assert.notStrictEqual(arrayFinalResult.result.status, 0);
+    assert.match(arrayFinalResult.result.output, /final result must be one non-array object/);
+    const arrayFinalResultStatus = JSON.parse(fs.readFileSync(path.join(arrayFinalResult.familyRoot, 'diagnostic-status.json'), 'utf8'));
+    assert.strictEqual(arrayFinalResultStatus.complete, false);
+    assert.strictEqual(arrayFinalResultStatus.finalResult, 'invalid-shape');
+
+    for (const invalidKind of ['identity-array', 'numeric-run', 'run-array']) {
+      for (const target of ['invocation', 'phase', 'final']) {
+        writeBoundProvenance(validIdentity);
+        const invalidIdentity =
+          invalidKind === 'identity-array' ? [validIdentity] : { ...validIdentity, run: invalidKind === 'numeric-run' ? 42 : ['42'] };
+        if (target === 'invocation') {
+          const value = JSON.parse(fs.readFileSync(path.join(invocationRoot, 'invocation-sanitized.json'), 'utf8'));
+          value.identity = invalidIdentity;
+          fs.writeFileSync(path.join(invocationRoot, 'invocation-sanitized.json'), `${JSON.stringify(value)}\n`);
+        } else if (target === 'phase') {
+          const values = fs.readFileSync(path.join(invocationRoot, 'phase-starts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+          values[0].identity = invalidIdentity;
+          fs.writeFileSync(path.join(invocationRoot, 'phase-starts.jsonl'), `${values.map((value) => JSON.stringify(value)).join('\n')}\n`);
+        } else {
+          const value = JSON.parse(fs.readFileSync(path.join(invocationRoot, 'final-result.json'), 'utf8'));
+          value.identity = invalidIdentity;
+          fs.writeFileSync(path.join(invocationRoot, 'final-result.json'), `${JSON.stringify(value)}\n`);
+        }
+        resetOrderedEvidence();
+        const invalidNestedProvenance = runStagingScenario(`${invalidKind}-${target}`);
+        assert.notStrictEqual(invalidNestedProvenance.result.status, 0);
+        const invalidNestedStatus = JSON.parse(
+          fs.readFileSync(path.join(invalidNestedProvenance.familyRoot, 'diagnostic-status.json'), 'utf8')
+        );
+        const invalidNestedProjection = JSON.parse(
+          fs.readFileSync(path.join(invalidNestedProvenance.familyRoot, 'final-result.json'), 'utf8')
+        );
+        assert.strictEqual(invalidNestedStatus.complete, false);
+        assert.strictEqual(invalidNestedProjection.complete, false);
+        assert.ok(invalidNestedStatus.validationErrors.length > 0);
+      }
+    }
+
+    for (const [name, overrides, invalidField] of [
+      ['string-complete', { complete: 'true' }, 'complete'],
+      ['numeric-complete', { complete: 1 }, 'complete'],
+      ['numeric-evidence', { evidenceVerified: 1 }, 'evidenceVerified'],
+    ]) {
+      writeBoundProvenance(validIdentity, overrides);
+      resetOrderedEvidence();
+      const truthyBoolean = runStagingScenario(name);
+      assert.notStrictEqual(truthyBoolean.result.status, 0);
+      assert.match(truthyBoolean.result.output, /boolean fields must be JSON booleans/);
+      const truthyBooleanStatus = JSON.parse(fs.readFileSync(path.join(truthyBoolean.familyRoot, 'diagnostic-status.json'), 'utf8'));
+      const truthyBooleanProjection = JSON.parse(fs.readFileSync(path.join(truthyBoolean.familyRoot, 'final-result.json'), 'utf8'));
+      assert.strictEqual(truthyBooleanStatus.complete, false);
+      assert.strictEqual(truthyBooleanProjection.complete, false);
+      assert.strictEqual(typeof truthyBooleanProjection[invalidField], 'boolean');
+      assert.strictEqual(truthyBooleanProjection[invalidField], false);
+    }
+
+    writeBoundProvenance(validIdentity, { invocation: undefined, identity: undefined });
+    resetOrderedEvidence();
+    const missingFinalProvenance = runStagingScenario('missing-final-provenance');
+    assert.notStrictEqual(missingFinalProvenance.result.status, 0);
+    assert.match(missingFinalProvenance.result.output, /final result provenance is missing/);
+    const missingFinalProvenanceStatus = JSON.parse(
+      fs.readFileSync(path.join(missingFinalProvenance.familyRoot, 'diagnostic-status.json'), 'utf8')
+    );
+    const missingFinalProvenanceProjection = JSON.parse(
+      fs.readFileSync(path.join(missingFinalProvenance.familyRoot, 'final-result.json'), 'utf8')
+    );
+    assert.strictEqual(missingFinalProvenanceStatus.complete, false);
+    assert.strictEqual(missingFinalProvenanceProjection.complete, false);
+
+    for (const [name, identity] of [
+      ['source', { ...validIdentity, source: 'b'.repeat(40) }],
+      ['run', { ...validIdentity, run: '43' }],
+      ['job', { ...validIdentity, job: '55555555-5555-4555-8555-555555555555' }],
+      ['platform', { ...validIdentity, platform: 'win32' }],
+    ]) {
+      writeBoundProvenance(identity);
+      resetOrderedEvidence();
+      const foreign = runStagingScenario(`foreign-${name}`);
+      assert.notStrictEqual(foreign.result.status, 0);
+      assert.match(foreign.result.output, /does not match the current pipeline source, run, job and lane/);
+      const foreignStatus = JSON.parse(fs.readFileSync(path.join(foreign.familyRoot, 'diagnostic-status.json'), 'utf8'));
+      const foreignProjection = JSON.parse(fs.readFileSync(path.join(foreign.familyRoot, 'final-result.json'), 'utf8'));
+      assert.strictEqual(foreignStatus.complete, false);
+      assert.strictEqual(foreignProjection.complete, false);
+    }
+
+    writeBoundProvenance(validIdentity);
+    fs.rmSync(path.join(invocationRoot, 'final-result.json'));
+    fs.mkdirSync(path.join(invocationRoot, 'final-result.json'));
+    resetOrderedEvidence();
+    const directoryFinal = runStagingScenario('directory-final');
+    assert.notStrictEqual(directoryFinal.result.status, 0);
+    const directoryFinalStatus = JSON.parse(fs.readFileSync(path.join(directoryFinal.familyRoot, 'diagnostic-status.json'), 'utf8'));
+    assert.strictEqual(directoryFinalStatus.finalResult, 'invalid-object-type');
+    assert.strictEqual(directoryFinalStatus.complete, false);
+
+    fs.rmSync(path.join(invocationRoot, 'final-result.json'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(invocationRoot, 'final-result.json'), '{"malformed":');
+    resetOrderedEvidence();
+    const malformedFinal = runStagingScenario('malformed-final');
+    assert.notStrictEqual(malformedFinal.result.status, 0);
+    const malformedFinalStatus = JSON.parse(fs.readFileSync(path.join(malformedFinal.familyRoot, 'diagnostic-status.json'), 'utf8'));
+    assert.strictEqual(malformedFinalStatus.finalResult, 'invalid-json');
+    assert.strictEqual(malformedFinalStatus.complete, false);
+
+    writeBoundProvenance(validIdentity);
+    fs.rmSync(path.join(invocationRoot, 'wizard-handoff.json'), { force: true });
+    fs.mkdirSync(path.join(invocationRoot, 'wizard-handoff.json'));
+    fs.rmSync(path.join(invocationRoot, 'vscode-logs'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(invocationRoot, 'vscode-logs'), 'wrong object type\n');
+    resetOrderedEvidence();
+    const wrongObjectTypesDirectory = path.join(tempRoot, 'artifact-staging-wrong-object-types');
+    const wrongObjectTypes = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', wrongObjectTypesDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(wrongObjectTypes.status, 0);
+    assert.match(wrongObjectTypes.output, /expected Leaf/);
+    assert.match(wrongObjectTypes.output, /expected Container/);
+    const wrongObjectTypesRoot = path.join(wrongObjectTypesDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root');
+    const wrongObjectTypesStatus = JSON.parse(fs.readFileSync(path.join(wrongObjectTypesRoot, 'diagnostic-status.json'), 'utf8'));
+    const wrongObjectTypesProjection = JSON.parse(fs.readFileSync(path.join(wrongObjectTypesRoot, 'final-result.json'), 'utf8'));
+    assert.strictEqual(wrongObjectTypesStatus.files['wizard-handoff.json'], 'invalid-object-type-after-phase-start');
+    assert.strictEqual(wrongObjectTypesStatus.files['vscode-logs'], 'invalid-object-type-after-phase-start');
+    assert.strictEqual(wrongObjectTypesStatus.complete, false);
+    assert.strictEqual(wrongObjectTypesProjection.complete, false);
+    fs.rmSync(path.join(invocationRoot, 'wizard-handoff.json'), { recursive: true, force: true });
+    fs.rmSync(path.join(invocationRoot, 'debug-events.jsonl'), { force: true });
+    fs.rmSync(path.join(invocationRoot, 'code.log'), { force: true });
+    fs.rmSync(path.join(invocationRoot, 'vscode-logs'), { force: true });
+
+    fs.writeFileSync(
+      path.join(invocationRoot, 'phase-starts.jsonl'),
+      ['runtimeDependencyBootstrap:bootstrap', 'workspaceMultiRoot:create']
+        .map((phaseId) =>
+          JSON.stringify({
+            schemaVersion: 1,
+            suiteId,
+            invocation: 'bootstrap-only-invocation',
+            identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+            phaseId,
+          })
+        )
+        .join('\n') + '\n'
+    );
+    completeFinal.complete = false;
+    fs.writeFileSync(path.join(invocationRoot, 'final-result.json'), `${JSON.stringify(completeFinal)}\n`);
+    resetOrderedEvidence();
+    const missingCreateEvidenceDirectory = path.join(tempRoot, 'artifact-staging-create-started-missing-handoff');
+    const missingCreateEvidence = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', missingCreateEvidenceDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(missingCreateEvidence.status, 0);
+    assert.match(missingCreateEvidence.output, /wizard-handoff\.json/);
+    const missingCreateStatus = JSON.parse(
+      fs.readFileSync(
+        path.join(missingCreateEvidenceDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root', 'diagnostic-status.json'),
+        'utf8'
+      )
+    );
+    assert.strictEqual(missingCreateStatus.files['wizard-handoff.json'], 'missing-after-phase-start');
+    assert.notStrictEqual(missingCreateStatus.files['wizard-handoff.json'], 'not-reached-create');
+
+    fs.writeFileSync(
+      path.join(invocationRoot, 'phase-starts.jsonl'),
+      `${JSON.stringify({
+        schemaVersion: 1,
+        suiteId,
+        invocation: 'bootstrap-only-invocation',
+        identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+        phaseId: 'runtimeDependencyBootstrap:bootstrap',
+      })}\n`
+    );
+    fs.rmSync(path.join(invocationRoot, 'final-result.json'));
+    resetOrderedEvidence();
+    const missingFinalDirectory = path.join(tempRoot, 'artifact-staging-missing-final');
+    const missingFinal = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', missingFinalDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(missingFinal.status, 0);
+    assert.match(missingFinal.output, /final-result\.json/);
+    const missingFinalStatus = JSON.parse(
+      fs.readFileSync(
+        path.join(missingFinalDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root', 'diagnostic-status.json'),
+        'utf8'
+      )
+    );
+    assert.strictEqual(missingFinalStatus.finalResult, 'missing');
+    assert.strictEqual(missingFinalStatus.complete, false);
+
+    fs.writeFileSync(path.join(invocationRoot, 'final-result.json'), `${JSON.stringify(completeFinal)}\n`);
+    fs.writeFileSync(
+      path.join(invocationRoot, 'invocation-sanitized.json'),
+      `${JSON.stringify({ schemaVersion: 1, suiteId, invocation: 'bootstrap-only-invocation', identity: {} })}\n`
+    );
+    resetOrderedEvidence();
+    const malformedInvocationDirectory = path.join(tempRoot, 'artifact-staging-malformed-invocation');
+    const malformedInvocation = runPowerShellScript(
+      script
+        .replaceAll('$(Build.ArtifactStagingDirectory)', malformedInvocationDirectory)
+        .replaceAll('$(Build.SourcesDirectory)', sourcesDirectory)
+        .replaceAll('$(Agent.TempDirectory)', agentTempDirectory)
+        .replaceAll('$(Build.BuildId)', '42')
+        .replaceAll('${{ parameters.platform }}', 'linux')
+        .replaceAll('${{ parameters.shortName }}', 'linux-workspace-multi-root')
+        .replaceAll('${{ parameters.artifactName }}', artifactName)
+        .replaceAll('${{ parameters.suiteId }}', suiteId)
+    );
+    assert.notStrictEqual(malformedInvocation.status, 0);
+    assert.match(malformedInvocation.output, /sanitized invocation is malformed or unbound/);
+    const malformedInvocationStatus = JSON.parse(
+      fs.readFileSync(
+        path.join(malformedInvocationDirectory, 'vscode-e2e-cli', artifactName, 'workspace-multi-root', 'diagnostic-status.json'),
+        'utf8'
+      )
+    );
+    assert.ok(malformedInvocationStatus.validationErrors.some((error) => /sanitized invocation is malformed/.test(error)));
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 }
 

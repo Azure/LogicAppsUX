@@ -414,6 +414,7 @@ function buildSuiteEnvironment(baseEnv, context, extraEnv = {}, { diagnosticOnly
     LA_E2E_CLI_USER_DATA_PARENT: context.userDataParent,
     LA_E2E_CLI_EXTENSIONS_DIR: context.extensionsDir,
     LA_E2E_CLI_WORKSPACE_ROOT: context.workspaceRoot,
+    LA_E2E_CLI_VSCODE_LOG_ARTIFACT_LABEL: context.id,
     LA_E2E_CLI_VSCODE_LOG_DIR: baseEnv.LA_E2E_CLI_VSCODE_LOG_DIR || path.join(context.reportsRoot, 'vscode-logs'),
     LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR:
       baseEnv.LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR || path.join(context.reportsRoot, 'generated-workspaces'),

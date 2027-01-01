@@ -774,7 +774,7 @@ jobs:
             }
           }
 
-          if (Test-Path $vscodeLogsRoot) {
+          if (Test-Path -LiteralPath $vscodeLogsRoot -PathType Container) {
             $vscodeLogDestination = Join-Path $logDestination 'vscode-logs'
             New-Item -ItemType Directory -Force -Path $vscodeLogDestination | Out-Null
             Copy-Item (Join-Path $vscodeLogsRoot '*') -Destination $vscodeLogDestination -Recurse -Force -ErrorAction Stop
@@ -900,19 +900,177 @@ jobs:
             } else {
               $familyDestination = Join-Path $diagnosticsRoot 'workspace-multi-root'
               New-Item -ItemType Directory -Force -Path $familyDestination | Out-Null
-              $requiredMultiRootEvidence = @(
-                'invocation.json',
-                'func-bootstrap.json',
-                'wizard-handoff.json',
-                'debug-events.jsonl',
-                'code.log',
-                'final-result.json',
-                'vscode-logs'
-              )
-              foreach ($name in $requiredMultiRootEvidence) {
-                $source = Join-Path $familyRoots[0].FullName $name
-                if (-not (Test-Path $source)) {
+              $multiRootValidationErrors = @()
+              $multiRootMissingRequiredStart = $missingRequiredFiles.Count
+              $expectedMultiRootIdentity = [ordered]@{
+                source = '$(Build.SourceVersion)'
+                run = '$(Build.BuildId)'
+                job = '$(System.JobId)'
+                platform = if ('${{ parameters.platform }}' -eq 'windows') { 'win32' } else { 'linux' }
+              }
+              $phaseStartsSource = Join-Path $familyRoots[0].FullName 'phase-starts.jsonl'
+              $sanitizedInvocationSource = Join-Path $familyRoots[0].FullName 'invocation-sanitized.json'
+              $multiRootFinalSource = Join-Path $familyRoots[0].FullName 'final-result.json'
+              foreach ($source in @($phaseStartsSource, $sanitizedInvocationSource, $multiRootFinalSource)) {
+                if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
                   $missingRequiredFiles += $source
+                }
+              }
+              $sanitizedInvocation = $null
+              if (Test-Path -LiteralPath $sanitizedInvocationSource -PathType Leaf) {
+                try {
+                  $sanitizedInvocation = Get-Content -LiteralPath $sanitizedInvocationSource -Raw | ConvertFrom-Json -NoEnumerate
+                  $sanitizedIdentity = $sanitizedInvocation.identity
+                  $sanitizedInvocationShapeValid = (
+                    -not ($sanitizedInvocation -is [System.Array]) -and
+                    $sanitizedInvocation -is [System.Management.Automation.PSCustomObject] -and
+                    $sanitizedInvocation.schemaVersion -is [long] -and
+                    $sanitizedInvocation.schemaVersion -eq 1 -and
+                    $sanitizedInvocation.suiteId -is [string] -and
+                    $sanitizedInvocation.suiteId -eq 'workspaceMultiRoot' -and
+                    $sanitizedInvocation.invocation -is [string] -and
+                    -not [string]::IsNullOrWhiteSpace($sanitizedInvocation.invocation)
+                  )
+                  $sanitizedIdentityShapeValid = (
+                    -not ($sanitizedIdentity -is [System.Array]) -and
+                    $sanitizedIdentity -is [System.Management.Automation.PSCustomObject] -and
+                    $sanitizedIdentity.source -is [string] -and
+                    $sanitizedIdentity.run -is [string] -and
+                    $sanitizedIdentity.job -is [string] -and
+                    $sanitizedIdentity.platform -is [string] -and
+                    $sanitizedIdentity.source -match '^[a-f0-9]{40}$' -and
+                    $sanitizedIdentity.run -match '^[1-9][0-9]*$' -and
+                    $sanitizedIdentity.job -match '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -and
+                    $sanitizedIdentity.platform -in @('linux', 'win32')
+                  )
+                  if (-not $sanitizedInvocationShapeValid -or -not $sanitizedIdentityShapeValid) {
+                    $multiRootValidationErrors += 'Multi-root sanitized invocation is malformed or unbound.'
+                    $sanitizedInvocation = $null
+                  } elseif ($sanitizedInvocation.identity.source -ne $expectedMultiRootIdentity.source -or
+                      $sanitizedInvocation.identity.run -ne $expectedMultiRootIdentity.run -or
+                      $sanitizedInvocation.identity.job -ne $expectedMultiRootIdentity.job -or
+                      $sanitizedInvocation.identity.platform -ne $expectedMultiRootIdentity.platform) {
+                    $multiRootValidationErrors += 'Multi-root sanitized invocation does not match the current pipeline source, run, job and lane.'
+                  }
+                } catch {
+                  $multiRootValidationErrors += "Multi-root sanitized invocation is malformed or unbound: $($_.Exception.Message)"
+                }
+              }
+              $phaseStartIds = @()
+              if (Test-Path -LiteralPath $phaseStartsSource -PathType Leaf) {
+                $phaseStartRecords = @()
+                foreach ($phaseStartLine in @(Get-Content -LiteralPath $phaseStartsSource | Where-Object { $_.Trim() })) {
+                  try {
+                    $phaseStart = $phaseStartLine | ConvertFrom-Json -NoEnumerate
+                    if ($phaseStart -is [System.Array] -or
+                        -not ($phaseStart -is [System.Management.Automation.PSCustomObject])) {
+                      $multiRootValidationErrors += 'Multi-root phase-start marker must be one non-array object.'
+                    } else {
+                      $phaseStartRecords += ,$phaseStart
+                    }
+                  } catch {
+                    $multiRootValidationErrors += "Multi-root phase-start journal is malformed: $($_.Exception.Message)"
+                  }
+                }
+                $phaseStartIds = @($phaseStartRecords | ForEach-Object { [string]$_.phaseId })
+                foreach ($phaseStart in $phaseStartRecords) {
+                  $phaseIdentity = $phaseStart.identity
+                  $phaseStartShapeValid = (
+                    $phaseStart.schemaVersion -is [long] -and
+                    $phaseStart.schemaVersion -eq 1 -and
+                    $phaseStart.suiteId -is [string] -and
+                    $phaseStart.suiteId -eq 'workspaceMultiRoot' -and
+                    $phaseStart.invocation -is [string] -and
+                    -not [string]::IsNullOrWhiteSpace($phaseStart.invocation) -and
+                    $phaseStart.phaseId -is [string] -and
+                    -not [string]::IsNullOrWhiteSpace($phaseStart.phaseId)
+                  )
+                  $phaseIdentityShapeValid = (
+                    -not ($phaseIdentity -is [System.Array]) -and
+                    $phaseIdentity -is [System.Management.Automation.PSCustomObject] -and
+                    $phaseIdentity.source -is [string] -and
+                    $phaseIdentity.run -is [string] -and
+                    $phaseIdentity.job -is [string] -and
+                    $phaseIdentity.platform -is [string] -and
+                    $phaseIdentity.source -match '^[a-f0-9]{40}$' -and
+                    $phaseIdentity.run -match '^[1-9][0-9]*$' -and
+                    $phaseIdentity.job -match '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -and
+                    $phaseIdentity.platform -in @('linux', 'win32')
+                  )
+                  if ($null -eq $sanitizedInvocation -or
+                      -not $phaseStartShapeValid -or
+                      -not $phaseIdentityShapeValid -or
+                      $phaseStart.invocation -ne $sanitizedInvocation.invocation -or
+                      $phaseIdentity.source -ne $sanitizedInvocation.identity.source -or
+                      $phaseIdentity.run -ne $sanitizedInvocation.identity.run -or
+                      $phaseIdentity.job -ne $sanitizedInvocation.identity.job -or
+                      $phaseIdentity.platform -ne $sanitizedInvocation.identity.platform -or
+                      $phaseIdentity.source -ne $expectedMultiRootIdentity.source -or
+                      $phaseIdentity.run -ne $expectedMultiRootIdentity.run -or
+                      $phaseIdentity.job -ne $expectedMultiRootIdentity.job -or
+                      $phaseIdentity.platform -ne $expectedMultiRootIdentity.platform) {
+                    $multiRootValidationErrors += 'Multi-root phase-start marker is stale, malformed or bound to another invocation.'
+                  }
+                }
+                $knownMultiRootPhases = @(
+                  'runtimeDependencyBootstrap:bootstrap',
+                  'workspaceMultiRoot:create',
+                  'workspaceMultiRoot:reopen'
+                )
+                $expectedPrefix = @($knownMultiRootPhases | Select-Object -First $phaseStartIds.Count)
+                if ($phaseStartIds.Count -lt 1 -or
+                    $phaseStartIds.Count -gt $knownMultiRootPhases.Count -or
+                    (Compare-Object $expectedPrefix $phaseStartIds -SyncWindow 0)) {
+                  $multiRootValidationErrors += "Multi-root phase-start markers are missing, duplicated, unknown or out of order: $($phaseStartIds -join ', ')"
+                }
+                Copy-Item -LiteralPath $phaseStartsSource -Destination (Join-Path $familyDestination 'phase-starts.jsonl') -Force
+              }
+              if (Test-Path -LiteralPath $sanitizedInvocationSource -PathType Leaf) {
+                Copy-Item -LiteralPath $sanitizedInvocationSource -Destination (Join-Path $familyDestination 'invocation.json') -Force
+              }
+              $bootstrapStarted = $phaseStartIds -contains 'runtimeDependencyBootstrap:bootstrap'
+              $createStarted = $phaseStartIds -contains 'workspaceMultiRoot:create'
+              $reopenStarted = $phaseStartIds -contains 'workspaceMultiRoot:reopen'
+              $multiRootFileStatus = [ordered]@{
+                invocation = if (Test-Path -LiteralPath $sanitizedInvocationSource -PathType Leaf) { 'available' } else { 'missing' }
+                phaseStarts = if (Test-Path -LiteralPath $phaseStartsSource -PathType Leaf) { 'available' } else { 'missing' }
+                bootstrap = if ($bootstrapStarted) { 'started' } else { 'not-started' }
+                create = if ($createStarted) { 'started' } else { 'not-reached' }
+                reopen = if ($reopenStarted) { 'started' } else { 'not-reached' }
+              }
+              $phaseOwnedEvidence = @(
+                [pscustomobject]@{ Name = 'func-bootstrap.json'; Started = $bootstrapStarted; Phase = 'bootstrap'; PathType = 'Leaf' },
+                [pscustomobject]@{ Name = 'wizard-handoff.json'; Started = $createStarted; Phase = 'create'; PathType = 'Leaf' },
+                [pscustomobject]@{ Name = 'debug-events.jsonl'; Started = $reopenStarted; Phase = 'reopen'; PathType = 'Leaf' },
+                [pscustomobject]@{ Name = 'code.log'; Started = $reopenStarted; Phase = 'reopen'; PathType = 'Leaf' },
+                [pscustomobject]@{ Name = 'vscode-logs'; Started = $reopenStarted; Phase = 'reopen'; PathType = 'Container' }
+              )
+              foreach ($evidence in $phaseOwnedEvidence) {
+                $source = Join-Path $familyRoots[0].FullName $evidence.Name
+                if ($evidence.Started) {
+                  if (Test-Path -LiteralPath $source -PathType $evidence.PathType) {
+                    $multiRootFileStatus[$evidence.Name] = 'available'
+                  } elseif (Test-Path -LiteralPath $source) {
+                    $multiRootFileStatus[$evidence.Name] = 'invalid-object-type-after-phase-start'
+                    $missingRequiredFiles += "$source (expected $($evidence.PathType))"
+                  } else {
+                    $multiRootFileStatus[$evidence.Name] = 'missing-after-phase-start'
+                    $missingRequiredFiles += $source
+                  }
+                } else {
+                  $multiRootFileStatus[$evidence.Name] = "not-reached-$($evidence.Phase)"
+                }
+              }
+              $profileEvidence = @()
+              if ($bootstrapStarted) {
+                if (Test-Path -LiteralPath $vscodeLogsRoot -PathType Container) {
+                  $profileEvidence = @(
+                    Get-ChildItem -LiteralPath $vscodeLogsRoot -Recurse -File -Filter 'profile-log-index.md' -ErrorAction Stop |
+                      ForEach-Object { [IO.Path]::GetRelativePath($vscodeLogsRoot, $_.FullName) }
+                  )
+                }
+                if ($profileEvidence.Count -eq 0) {
+                  $missingRequiredFiles += "Producer-sanitized multi-root bootstrap/verifier profile evidence: $vscodeLogsRoot"
                 }
               }
               # Preserve original generated bootstrap/debug receipts, not an
@@ -924,9 +1082,95 @@ jobs:
                   Copy-Item -LiteralPath $source -Destination (Join-Path $familyDestination $name) -Force
                 }
               }
-              $multiRootFinalSource = Join-Path $familyRoots[0].FullName 'final-result.json'
-              if (Test-Path -LiteralPath $multiRootFinalSource) {
-                $multiRootFinal = Get-Content -LiteralPath $multiRootFinalSource -Raw | ConvertFrom-Json
+              $multiRootProjectionComplete = $false
+              $multiRootFinalStatus = 'missing'
+              $multiRootFinal = $null
+              if (Test-Path -LiteralPath $multiRootFinalSource -PathType Leaf) {
+                try {
+                  $multiRootFinal = Get-Content -LiteralPath $multiRootFinalSource -Raw | ConvertFrom-Json -NoEnumerate
+                  if ($multiRootFinal -is [System.Array] -or
+                      -not ($multiRootFinal -is [System.Management.Automation.PSCustomObject])) {
+                    $multiRootFinalStatus = 'invalid-shape'
+                    $multiRootValidationErrors += 'Multi-root final result must be one non-array object.'
+                    $multiRootFinal = $null
+                  } else {
+                    $multiRootFinalStatus = 'available'
+                  }
+                } catch {
+                  $multiRootFinalStatus = 'invalid-json'
+                  $multiRootValidationErrors += "Multi-root final result is malformed JSON: $($_.Exception.Message)"
+                }
+              } elseif (Test-Path -LiteralPath $multiRootFinalSource) {
+                $multiRootFinalStatus = 'invalid-object-type'
+                $multiRootValidationErrors += 'Multi-root final result must be a regular file.'
+              }
+              if ($null -ne $multiRootFinal) {
+                $multiRootBooleanFields = @(
+                  'complete',
+                  'observationPassed',
+                  'evidenceVerified',
+                  'diagnosticsVerified',
+                  'cleanupVerified',
+                  'lifecycleFinalized'
+                )
+                $typedMultiRootFlags = [ordered]@{}
+                $invalidMultiRootBooleanFields = @()
+                foreach ($field in $multiRootBooleanFields) {
+                  $value = $multiRootFinal.$field
+                  if ($value -is [bool]) {
+                    $typedMultiRootFlags[$field] = $value
+                  } else {
+                    $typedMultiRootFlags[$field] = $false
+                    $invalidMultiRootBooleanFields += $field
+                  }
+                }
+                if ($invalidMultiRootBooleanFields.Count -gt 0) {
+                  $multiRootValidationErrors += "Multi-root final result boolean fields must be JSON booleans: $($invalidMultiRootBooleanFields -join ', ')"
+                }
+                $finalIdentity = $multiRootFinal.identity
+                $multiRootFinalShapeValid = (
+                  $multiRootFinal.schemaVersion -is [long] -and
+                  $multiRootFinal.schemaVersion -eq 1 -and
+                  $multiRootFinal.suiteId -is [string] -and
+                  $multiRootFinal.suiteId -eq 'workspaceMultiRoot' -and
+                  $multiRootFinal.invocation -is [string] -and
+                  -not [string]::IsNullOrWhiteSpace($multiRootFinal.invocation)
+                )
+                $finalIdentityShapeValid = (
+                  -not ($finalIdentity -is [System.Array]) -and
+                  $finalIdentity -is [System.Management.Automation.PSCustomObject] -and
+                  $finalIdentity.source -is [string] -and
+                  $finalIdentity.run -is [string] -and
+                  $finalIdentity.job -is [string] -and
+                  $finalIdentity.platform -is [string] -and
+                  $finalIdentity.source -match '^[a-f0-9]{40}$' -and
+                  $finalIdentity.run -match '^[1-9][0-9]*$' -and
+                  $finalIdentity.job -match '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -and
+                  $finalIdentity.platform -in @('linux', 'win32')
+                )
+                if (-not $multiRootFinalShapeValid -or
+                    -not $finalIdentityShapeValid -or
+                    $null -eq $sanitizedInvocation -or
+                    $multiRootFinal.invocation -ne $sanitizedInvocation.invocation -or
+                    $finalIdentity.source -ne $sanitizedInvocation.identity.source -or
+                    $finalIdentity.run -ne $sanitizedInvocation.identity.run -or
+                    $finalIdentity.job -ne $sanitizedInvocation.identity.job -or
+                    $finalIdentity.platform -ne $sanitizedInvocation.identity.platform -or
+                    $finalIdentity.source -ne $expectedMultiRootIdentity.source -or
+                    $finalIdentity.run -ne $expectedMultiRootIdentity.run -or
+                    $finalIdentity.job -ne $expectedMultiRootIdentity.job -or
+                    $finalIdentity.platform -ne $expectedMultiRootIdentity.platform) {
+                  $multiRootValidationErrors += 'Multi-root final result provenance is missing, malformed or bound to another invocation.'
+                }
+                $fullMultiRootPhaseSequence = @(
+                  'runtimeDependencyBootstrap:bootstrap',
+                  'workspaceMultiRoot:create',
+                  'workspaceMultiRoot:reopen'
+                )
+                if ($typedMultiRootFlags.complete -and
+                    (Compare-Object $fullMultiRootPhaseSequence $phaseStartIds -SyncWindow 0)) {
+                  $multiRootValidationErrors += 'Complete multi-root evidence requires the full ordered phase-start sequence.'
+                }
                 $rootNames = @(
                   @($multiRootFinal.observation.roots) |
                     ForEach-Object {
@@ -935,15 +1179,21 @@ jobs:
                     } |
                     Where-Object { $_ }
                 )
+                $multiRootRequiredEvidenceFailed = $missingRequiredFiles.Count -gt $multiRootMissingRequiredStart
+                $multiRootProjectionComplete = (
+                  $typedMultiRootFlags.complete -and
+                  $multiRootValidationErrors.Count -eq 0 -and
+                  -not $multiRootRequiredEvidenceFailed
+                )
                 $multiRootProjection = [ordered]@{
                   schemaVersion = 1
                   suiteId = 'workspaceMultiRoot'
-                  complete = $multiRootFinal.complete -eq $true
-                  observationPassed = $multiRootFinal.observationPassed -eq $true
-                  evidenceVerified = $multiRootFinal.evidenceVerified -eq $true
-                  diagnosticsVerified = $multiRootFinal.diagnosticsVerified -eq $true
-                  cleanupVerified = $multiRootFinal.cleanupVerified -eq $true
-                  lifecycleFinalized = $multiRootFinal.lifecycleFinalized -eq $true
+                  complete = $multiRootProjectionComplete
+                  observationPassed = $typedMultiRootFlags.observationPassed
+                  evidenceVerified = $typedMultiRootFlags.evidenceVerified
+                  diagnosticsVerified = $typedMultiRootFlags.diagnosticsVerified
+                  cleanupVerified = $typedMultiRootFlags.cleanupVerified
+                  lifecycleFinalized = $typedMultiRootFlags.lifecycleFinalized
                   exitCode = $multiRootFinal.exitCode
                   signal = $multiRootFinal.signal
                   expectedPhaseIds = @($multiRootFinal.expectedPhaseIds)
@@ -954,6 +1204,20 @@ jobs:
                   ConvertTo-Json -Depth 5 |
                   Set-Content -LiteralPath (Join-Path $familyDestination 'final-result.json') -Encoding utf8
               }
+              [ordered]@{
+                schemaVersion = 1
+                suiteId = 'workspaceMultiRoot'
+                complete = $multiRootProjectionComplete
+                finalResult = $multiRootFinalStatus
+                phaseStartIds = $phaseStartIds
+                files = $multiRootFileStatus
+                producerSanitizedProfileEvidence = $profileEvidence
+                validationErrors = $multiRootValidationErrors
+                notReachedCanSatisfyCompleteness = $false
+              } |
+                ConvertTo-Json -Depth 8 |
+                Set-Content -LiteralPath (Join-Path $familyDestination 'diagnostic-status.json') -Encoding utf8
+              $missingRequiredFiles += $multiRootValidationErrors
             }
           }
 

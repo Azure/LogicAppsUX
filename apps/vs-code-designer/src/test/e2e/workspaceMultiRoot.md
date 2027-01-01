@@ -491,11 +491,33 @@ original complete global count, exact launcher path/hash, stability, metadata
 and deadline assertions are unchanged. Paths, births and workspace identifiers
 in this stream are hashed; no full commands or environment are collected.
 
-The ADO staging allowlist preserves this stream and the original generated
-`func-bootstrap.json` / `debug-events.jsonl` byte-for-byte, including rejected
-families. It does not recursively copy `code.log`, profiles, arbitrary files or
-environment. The final-result projection and all existing acceptance gates
-remain authoritative and unchanged.
+The ADO staging contract is phase-start driven and fail-closed:
+
+- the producer writes `phase-starts.jsonl` immediately before bootstrap,
+  create, and reopen launch;
+- `workspace-multi-root/invocation.json` is the producer-written sanitized
+  invocation projection, never the raw path-bearing invocation;
+- bootstrap-start requires the original `func-bootstrap.json` and at least one
+  producer-sanitized profile index under the suite-owned
+  `log/vscode-logs/` tree. A verifier profile is staged there when subsequent
+  startup verification ran;
+- create-start requires `wizard-handoff.json`; reopen-start requires
+  `debug-events.jsonl`, `code.log`, and the family `vscode-logs` producer
+  directory to exist before staging can succeed;
+- when the fresh, ordered `phase-starts.jsonl` positively shows that create or
+  reopen never started, `diagnostic-status.json` marks only that later evidence
+  `not-reached-*`. Missing result files alone never authorize `not-reached`;
+- `final-result.complete: true` requires the full exact bootstrap/create/reopen
+  phase-start sequence and every phase-owned evidence prerequisite. A complete
+  result with a truncated marker journal is rejected before publication;
+- raw handoff, raw aggregate Code output, raw family profiles, arbitrary files,
+  commands, and environment remain excluded. The original safe
+  `func-bootstrap.json`, `debug-events.jsonl`,
+  `population-observations.jsonl`, and `design-time-observations.jsonl` remain
+  byte-for-byte allowlisted;
+- `not-reached` is diagnostic state only. It never satisfies native
+  completeness, cleanup, phase totals, or pass totals. The failed native result,
+  terminal result, and final-result projection remain failed.
 
 Prompt failures also use the existing bounded operation stream:
 `azure-fixture-prompt`, `azure-fixture-prompt-observation` and

@@ -17,6 +17,40 @@ function createMultiRootDiagnosticRoot(parent) {
   return fs.mkdtempSync(path.join(parent, 'multi-root-'));
 }
 
+function writeSanitizedInvocation(root, context) {
+  fs.writeFileSync(
+    path.join(root, 'invocation-sanitized.json'),
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        suiteId,
+        invocation: context.invocation,
+        identity: context.identity,
+        startedUtc: context.startedUtc,
+        requestedVersion: context.requestedVersion,
+      },
+      null,
+      2
+    )}\n`,
+    { flag: 'wx' }
+  );
+}
+
+function recordPhaseStart(file, context, phaseId) {
+  assert.ok(expectedPhases.includes(phaseId), `Unknown multi-root phase start: ${phaseId}`);
+  fs.appendFileSync(
+    file,
+    `${JSON.stringify({
+      schemaVersion: 1,
+      suiteId,
+      invocation: context.invocation,
+      identity: context.identity,
+      phaseId,
+      startedUtc: new Date().toISOString(),
+    })}\n`
+  );
+}
+
 const nativeCleanupBlocker =
   'workspaceMultiRoot native finalization blocked: missing live retained Code/Func/task/Azurite identities; post-exit ancestry is not exit proof';
 function caseExecutionMode(env) {
@@ -287,9 +321,11 @@ async function runWorkspaceMultiRoot(
     extensionsDir: env.LA_E2E_CLI_EXTENSIONS_DIR,
   };
   fs.writeFileSync(path.join(diagnosticRoot, 'invocation.json'), JSON.stringify(context), { flag: 'wx' });
+  writeSanitizedInvocation(diagnosticRoot, context);
   const handoffPath = path.join(diagnosticRoot, 'wizard-handoff.json');
   const eventsFile = path.join(diagnosticRoot, 'debug-events.jsonl');
   const bootstrapAttestationPath = path.join(diagnosticRoot, 'func-bootstrap.json');
+  const phaseStartsPath = path.join(diagnosticRoot, 'phase-starts.jsonl');
   const phaseFile = env.LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH || path.join(diagnosticRoot, 'phases.jsonl');
   assertFreshPhaseJournal(phaseFile);
   const phaseEnv = { ...env, LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: phaseFile };
@@ -320,6 +356,7 @@ async function runWorkspaceMultiRoot(
     // A prepared direct root may be nonempty; only a genuinely empty batch root
     // is reported as starting empty.
     const runtimeEmpty = fs.readdirSync(env.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT).length === 0;
+    recordPhaseStart(phaseStartsPath, context, 'runtimeDependencyBootstrap:bootstrap');
     const bootstrapCode = await runVscodeTest(['--label', 'runtimeDependencyBootstrap'], {
       extraEnv: {
         ...phaseEnv,
@@ -346,6 +383,7 @@ async function runWorkspaceMultiRoot(
     }
     const { executable: funcExecutable, sha256: funcSha256 } = bootstrap.binary;
     result.funcAdmission = { source: 'successful-native-bootstrap', attestationPath: bootstrapAttestationPath, binary: bootstrap.binary };
+    recordPhaseStart(phaseStartsPath, context, 'workspaceMultiRoot:create');
     const code = await runVscodeTest(['--label', 'createWorkspaceCoreMatrix'], {
       workspaceParent: root,
       retainWorkspaceForSupplement: true,
@@ -367,6 +405,7 @@ async function runWorkspaceMultiRoot(
     if (process.platform === 'linux') {
       assert.ok(Buffer.byteLength(path.join(profile, 'main.sock')) < 100, 'Native profile socket path exceeds byte budget');
     }
+    recordPhaseStart(phaseStartsPath, context, 'workspaceMultiRoot:reopen');
     fs.mkdirSync(path.join(profile, 'User'));
     const regularLaunch = multiRootRegularLaunch(bootstrap, env, profile);
     fs.writeFileSync(path.join(profile, 'User/settings.json'), JSON.stringify(regularLaunch.settings));
@@ -395,6 +434,8 @@ async function runWorkspaceMultiRoot(
       env: require('./vscode-lifecycle-producer').bindLifecycleProfile(
         {
           ...regularLaunch.env,
+          LA_E2E_CLI_STARTUP_RESOURCE: entry.wsFilePath,
+          LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
           LA_E2E_CLI_MULTI_ROOT_EVENTS: eventsFile,
           LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
           LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '0',

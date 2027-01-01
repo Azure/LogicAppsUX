@@ -21,6 +21,13 @@ const {
   wrapperProcessReleased,
   waitForWrapperRelease,
   retainLineageObservation,
+  _test: {
+    backgroundProcessTreeIncompleteRetryTimeoutMs,
+    nativeStartupIdentityWindowPolls,
+    nativeOwnedTreeObservationIntervalMs,
+    forcedProcessTreeIncompleteRetryMarginMs,
+    forcedProcessTreeIncompleteRetryTimeoutMs,
+  },
 } = require('./vscode-lifecycle-observer');
 const {
   resolveTestUserDataDir,
@@ -262,6 +269,7 @@ function fixture() {
   const profile = path.join(root, 'profile');
   const workspace = path.join(root, 'current-project');
   fs.mkdirSync(workspace);
+  fs.writeFileSync(path.join(workspace, 'host.json'), '{}');
   const host = path.join(profile, 'logs', 'current-session', 'window1', 'exthost');
   fs.mkdirSync(path.join(host, 'recorder'), { recursive: true });
   fs.writeFileSync(path.join(host, 'exthost.log'), `[info] Extension host with pid ${process.pid} started.`);
@@ -270,6 +278,8 @@ function fixture() {
   fs.writeFileSync(log, '');
   const launch = prepareLifecycleLaunch(root, {
     LA_E2E_CLI_USER_DATA_DIR: profile,
+    LA_E2E_CLI_STARTUP_RESOURCE: workspace,
+    LA_E2E_CLI_WORKSPACE_PARENT: root,
     LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: workspace,
     UseSharedCompilation: 'false',
     DOTNET_CLI_USE_MSBUILD_SERVER: '0',
@@ -519,6 +529,9 @@ test('foreign HTTP 200 is rejected; synthetic current positive requires native i
     const evidence = {
       invocation: 'previous-invocation',
       nextStartupLink: link,
+      startupResource: f.workspace,
+      requiredWorkspace: f.workspace,
+      ownedWorkspaceParent: f.root,
       requiredStartupDomain: 'design-time',
       resources: { workspaceResources: [f.workspace] },
     };
@@ -1726,8 +1739,133 @@ test('scoped tree observer retries an incomplete native snapshot and accepts onl
   }
 });
 
+test('forced tree stabilization budget covers the native startup window while background polling remains bounded', () => {
+  const observerSource = fs.readFileSync(path.join(__dirname, 'vscode-lifecycle-observer.js'), 'utf8');
+  const nativeSource = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  const nativeWindow = Number(nativeSource.match(/#define STARTUP_IDENTITY_WINDOW_POLLS (\d+)/)?.[1]);
+  const nativeObservationLoop = nativeSource.slice(
+    nativeSource.indexOf('static int wait_for_root'),
+    nativeSource.indexOf('static int wait_for_natural_descendant_exit')
+  );
+  assert.equal(nativeWindow, nativeStartupIdentityWindowPolls);
+  assert.ok(nativeObservationLoop.includes('observe_owned_tree();'));
+  assert.ok(nativeObservationLoop.includes('sleep_milliseconds(100);'));
+  assert.equal(nativeOwnedTreeObservationIntervalMs, 100);
+  assert.equal(backgroundProcessTreeIncompleteRetryTimeoutMs, 500);
+  assert.equal(forcedProcessTreeIncompleteRetryMarginMs, 500);
+  assert.equal(
+    forcedProcessTreeIncompleteRetryTimeoutMs,
+    nativeStartupIdentityWindowPolls * nativeOwnedTreeObservationIntervalMs + forcedProcessTreeIncompleteRetryMarginMs
+  );
+  assert.equal(forcedProcessTreeIncompleteRetryTimeoutMs, 2500);
+  assert.ok(
+    observerSource.includes('force ? { incompleteTreeStabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs } : undefined')
+  );
+});
+
+test('extended tree stabilization admits only the complete late sibling or descendant replacement', async () => {
+  const f = fixture();
+  const responders = [];
+  const run = async (finalProcesses) => {
+    let attempts = 0;
+    const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) => {
+      if (!trees.length) return {};
+      attempts++;
+      return attempts < 4 ? { treeOwnershipComplete: false } : { processes: finalProcesses };
+    });
+    responders.push(stop);
+    try {
+      const observation = await observeProcessTree(f.launch.directory, process.pid, process.platform, {
+        incompleteTreeStabilizationTimeoutMs: 500,
+      });
+      assert.equal(attempts, 4);
+      fs.rmSync(observation.receipt, { force: true });
+      return observation;
+    } finally {
+      stop();
+    }
+  };
+  try {
+    const sibling = nativeRecord(802);
+    const siblingObservation = await run([nativeRecord(process.pid)]);
+    assert.deepEqual(
+      siblingObservation.processes.map(({ pid }) => pid),
+      [process.pid],
+      'A stabilized sibling outside the requested tree must not enter its lineage'
+    );
+    assert.equal(
+      siblingObservation.processes.some(({ pid }) => pid === sibling.pid),
+      false
+    );
+
+    const descendant = { ...nativeRecord(802), parentPid: process.pid };
+    const descendantObservation = await run([nativeRecord(process.pid), descendant]);
+    assert.ok(descendantObservation.processes.some(({ pid }) => pid === descendant.pid));
+  } finally {
+    for (const stop of responders) stop();
+    f.cleanup();
+  }
+});
+
+test('process-tree observation retries only incomplete ancestry and preserves permanent or structural failures', async () => {
+  const f = fixture();
+  const stops = [];
+  try {
+    let incompleteRequests = 0;
+    stops.push(
+      scopedNativeReply(f.launch.directory, (_ids, _ports, trees) => {
+        if (trees.length) incompleteRequests++;
+        return trees.length ? { treeOwnershipComplete: false } : {};
+      })
+    );
+    await assert.rejects(
+      observeProcessTree(f.launch.directory, process.pid, process.platform, {
+        incompleteTreeStabilizationTimeoutMs: 80,
+      }),
+      /Native process-tree ancestry is incomplete/
+    );
+    assert.ok(incompleteRequests > 1, 'Permanent incomplete ancestry must consume only its bounded retry budget');
+    stops.pop()();
+
+    for (const { records, error } of [
+      {
+        records: [nativeRecord(process.pid), { ...nativeRecord(802), parentPid: 802 }],
+        error: /Native process-tree ancestry cycle/,
+      },
+      {
+        records: [
+          nativeRecord(process.pid, '1'),
+          { ...nativeRecord(801, '100'), parentPid: process.pid },
+          { ...nativeRecord(801, '101'), parentPid: process.pid },
+          { ...nativeRecord(802, '150'), parentPid: 801 },
+        ],
+        error: /Native historical parent identity is ambiguous/,
+      },
+    ]) {
+      let requests = 0;
+      const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) => {
+        if (trees.length) requests++;
+        return trees.length ? { processes: records } : {};
+      });
+      stops.push(stop);
+      await assert.rejects(
+        observeProcessTree(f.launch.directory, process.pid, process.platform, {
+          incompleteTreeStabilizationTimeoutMs: 500,
+        }),
+        error
+      );
+      assert.equal(requests, 1, 'Structural ancestry failures must not be retried');
+      stops.pop()();
+    }
+  } finally {
+    for (const stop of stops) stop();
+    f.cleanup();
+  }
+});
+
 test('Linux scoped tree refuses globally incomplete native inventory even when the requested subtree claims completeness', async () => {
   const f = fixture();
+  let requests = 0;
   const linuxRecord = {
     pid: process.pid,
     parentPid: 1,
@@ -1747,17 +1885,19 @@ test('Linux scoped tree refuses globally incomplete native inventory even when t
       argv0Path: '',
     },
   };
-  const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) =>
-    trees.length
+  const stop = scopedNativeReply(f.launch.directory, (_ids, _ports, trees) => {
+    if (trees.length) requests++;
+    return trees.length
       ? {
           ownershipComplete: false,
           treeOwnershipComplete: true,
           processes: [linuxRecord],
         }
-      : {}
-  );
+      : {};
+  });
   try {
     await assert.rejects(observeProcessTree(f.launch.directory, process.pid, 'linux'), /globally incomplete/);
+    assert.equal(requests, 1, 'Global ownership failure must not be retried');
   } finally {
     stop();
     f.cleanup();
