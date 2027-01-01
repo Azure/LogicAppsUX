@@ -24,6 +24,7 @@ async function main(): Promise<void> {
   testCdpTargetIdentity();
   testUniqueWorkbenchTarget();
   testAmbiguousWorkbenchTargets();
+  testWorkspaceOwnedWorkbenchTarget();
   testNonWorkbenchTargetsRejected();
   testSocketCloseInvalidatesGeneration();
   testMainDocumentTracking();
@@ -515,6 +516,36 @@ function testAmbiguousWorkbenchTargets(): void {
   ];
 
   assert.strictEqual(chooseVsCodeWorkbenchTargetForCapture(targets), undefined);
+}
+
+function testWorkspaceOwnedWorkbenchTarget(): void {
+  const targets: CdpTarget[] = [
+    {
+      id: 'empty-window',
+      type: 'page',
+      title: 'Visual Studio Code [Extension Development Host]',
+      url: 'vscode-file://vscode-app/out/vs/workbench/workbench.html',
+      webSocketDebuggerUrl: 'ws://127.0.0.1/empty-window',
+    },
+    {
+      id: 'generated-workspace',
+      type: 'page',
+      title: 'CLICODEMODERNWS (Workspace) [Extension Development Host]',
+      url: 'vscode-file://vscode-app/out/vs/workbench/workbench.html',
+      webSocketDebuggerUrl: 'ws://127.0.0.1/generated-workspace',
+    },
+  ];
+
+  assert.strictEqual(
+    chooseVsCodeWorkbenchTargetForCapture(targets, ['clicodemodernws'])?.id,
+    'generated-workspace',
+    'Reopened-workbench cleanup must select the current workspace owner while the empty window is still closing'
+  );
+  assert.strictEqual(
+    chooseVsCodeWorkbenchTargetForCapture(targets, ['unrelated-workspace']),
+    undefined,
+    'Owner-specific discovery must fail closed when no workbench title matches'
+  );
 }
 
 function testNonWorkbenchTargetsRejected(): void {

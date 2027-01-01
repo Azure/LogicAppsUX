@@ -731,7 +731,7 @@ export async function connectToVsCodeCdpByText(options: {
 }
 
 export async function connectToVsCodeWorkbenchCdp(
-  options: { activate?: boolean; timeoutMs?: number; waitForServer?: boolean } = {}
+  options: { activate?: boolean; timeoutMs?: number; waitForServer?: boolean; titleIncludes?: string[] } = {}
 ): Promise<CdpConnection> {
   const port = process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT;
   assert.ok(port, 'LA_E2E_CLI_REMOTE_DEBUGGING_PORT must be set for workbench DOM smoke tests');
@@ -761,7 +761,7 @@ export async function connectToVsCodeWorkbenchCdp(
       await delay(Math.min(250, remaining(deadline)));
       continue;
     }
-    const workbenchTarget = chooseVsCodeWorkbenchTargetForCapture(targets);
+    const workbenchTarget = chooseVsCodeWorkbenchTargetForCapture(targets, options.titleIncludes);
 
     if (workbenchTarget?.webSocketDebuggerUrl) {
       if (options.activate !== false && workbenchTarget.id) {
@@ -779,13 +779,15 @@ export async function connectToVsCodeWorkbenchCdp(
   assert.fail(`Unable to find VS Code workbench CDP target. Targets: ${JSON.stringify(targets)}`);
 }
 
-export function chooseVsCodeWorkbenchTargetForCapture(targets: CdpTarget[]): CdpTarget | undefined {
+export function chooseVsCodeWorkbenchTargetForCapture(targets: CdpTarget[], titleIncludes: string[] = []): CdpTarget | undefined {
+  const normalizedTitleIncludes = titleIncludes.map((value) => value.trim().toLowerCase()).filter(Boolean);
   const workbenchTargets = targets.filter(
     (target) =>
       target.type === 'page' &&
       target.webSocketDebuggerUrl &&
       target.url?.includes('/workbench/workbench.html') &&
-      target.title?.includes('[Extension Development Host]')
+      target.title?.includes('[Extension Development Host]') &&
+      normalizedTitleIncludes.every((value) => target.title?.toLowerCase().includes(value))
   );
 
   return workbenchTargets.length === 1 ? workbenchTargets[0] : undefined;

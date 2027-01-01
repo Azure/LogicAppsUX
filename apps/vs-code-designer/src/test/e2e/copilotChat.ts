@@ -1,3 +1,4 @@
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { connectToVsCodeWorkbenchCdp } from './cdpClient';
 import { closeCopilotChatIfVisibleWithAttachRetry } from './copilotChatController';
@@ -8,10 +9,11 @@ export async function closeCopilotChatIfVisible(
   stage: string,
   options: { timeoutMs?: number; absentSettleMs?: number } = {}
 ): Promise<void> {
+  const titleIncludes = currentWorkbenchTitleIncludes();
   await closeCopilotChatIfVisibleWithAttachRetry(
     stage,
     {
-      connect: (timeoutMs) => connectToVsCodeWorkbenchCdp({ activate: false, timeoutMs }),
+      connect: (timeoutMs) => connectToVsCodeWorkbenchCdp({ activate: false, timeoutMs, titleIncludes }),
       createCloseHost: (cdp) => ({
         closeEditorTabs: () => closeCopilotChatEditorTabs(stage),
         executeCommand: async (command) => {
@@ -28,6 +30,17 @@ export async function closeCopilotChatIfVisible(
     },
     options
   );
+}
+
+function currentWorkbenchTitleIncludes(): string[] | undefined {
+  const workspaceFile = vscode.workspace.workspaceFile;
+  if (workspaceFile?.scheme === 'file') {
+    const workspaceTitle = path.basename(workspaceFile.fsPath, path.extname(workspaceFile.fsPath)).trim();
+    return workspaceTitle ? [workspaceTitle] : undefined;
+  }
+
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  return folders.length === 1 && folders[0]?.name.trim() ? [folders[0].name.trim()] : undefined;
 }
 
 async function closeCopilotChatEditorTabs(stage: string): Promise<void> {
