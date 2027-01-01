@@ -64,6 +64,7 @@ export interface LifecycleEvidence {
     nativeOwnerInvocation: string;
     extensionHostPid: number;
     receipt: string;
+    source: 'pre-deactivation-native-tree' | 'final-native-direct-child';
     processes: Array<
       OriginalProcessIdentity & {
         parentPid?: number;

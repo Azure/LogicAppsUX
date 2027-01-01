@@ -1448,6 +1448,7 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
     const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
     const escapedDescendants = Array.isArray(receipt.escapedDescendants) ? receipt.escapedDescendants : [];
     const processDiagnostics = sanitizeContainedProcessDiagnostics(receipt.activeContainedProcesses, metadataScope);
+    const processParents = sanitizeContainedProcessParents(receipt.activeContainedProcessParents, metadataScope);
     if (receipt.ownershipComplete === false) processDiagnostics.valid = false;
     const requiresStagedDotnet = metadataScope?.LA_E2E_REQUIRE_STAGED_DOTNET === '1';
     const nativeStagedDotnetAdmission =
@@ -1487,6 +1488,11 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       Number.isInteger(receipt.rootExitCode) &&
       Array.isArray(receipt.escapedDescendants) &&
       Array.isArray(receipt.activeContainedProcesses) &&
+      (expectedMechanism !== 'windows-job-object' ||
+        receipt.activeContainedProcessCount === 0 ||
+        (Array.isArray(receipt.activeContainedProcessParents) &&
+          processParents.valid &&
+          processParents.relations.length === processDiagnostics.processes.length)) &&
       nativeStagedDotnetBound &&
       (receipt.rootSignal === null || Number.isInteger(rootSignalNumber));
     const containmentEmpty =
@@ -1518,6 +1524,8 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       activeContainedProcesses: processDiagnostics.processes,
       activeContainedProcessesDiagnosticsValid: processDiagnostics.valid,
       activeContainedProcessesTruncated: receipt.activeContainedProcessesTruncated === true,
+      activeContainedProcessParents: processParents.relations,
+      activeContainedProcessParentsDiagnosticsValid: processParents.valid,
       nativeStagedDotnetAdmission,
       nativeContainmentReceipt: receiptPath,
       metadataCapturedAtUtc:
@@ -1573,6 +1581,51 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       checkedAt: new Date().toISOString(),
     };
   }
+}
+
+function sanitizeContainedProcessParents(value, metadataScope = {}, nativePlatform = process.platform) {
+  if (value === undefined) {
+    return { relations: [], valid: true };
+  }
+  if (!Array.isArray(value) || value.length > 32) {
+    return { relations: [], valid: false };
+  }
+  const relations = [];
+  let valid = true;
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || !Number.isSafeInteger(entry.pid) || entry.pid <= 0 || typeof entry.ambiguous !== 'boolean') {
+      valid = false;
+      continue;
+    }
+    if (entry.parent === null) {
+      relations.push({ pid: entry.pid, parent: null, ambiguous: entry.ambiguous });
+      continue;
+    }
+    const sanitized = sanitizeContainedProcessDiagnostics([entry.parent], metadataScope, nativePlatform);
+    if (
+      !sanitized.valid ||
+      sanitized.processes.length !== 1 ||
+      entry.parent.historicalRecord !== true ||
+      !/^[0-9]{1,24}$/.test(entry.parent.historicalExitTimeTicks) ||
+      entry.parent.exitProof?.source !== 'GetProcessTimes' ||
+      entry.parent.exitProof.exitTimeTicks !== entry.parent.historicalExitTimeTicks ||
+      BigInt(entry.parent.historicalExitTimeTicks) <= BigInt(entry.parent.startTimeTicks)
+    ) {
+      valid = false;
+      continue;
+    }
+    relations.push({
+      pid: entry.pid,
+      ambiguous: entry.ambiguous,
+      parent: {
+        ...sanitized.processes[0],
+        historicalRecord: true,
+        historicalExitTimeTicks: entry.parent.historicalExitTimeTicks,
+        exitProof: { ...entry.parent.exitProof },
+      },
+    });
+  }
+  return { relations, valid };
 }
 
 function sanitizeContainedProcessDiagnostics(value, metadataScope = {}, nativePlatform = process.platform) {

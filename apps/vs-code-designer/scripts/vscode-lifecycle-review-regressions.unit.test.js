@@ -33,7 +33,7 @@ const { originalProcessReleased } = require('./vscode-lifecycle-identity');
 const { evaluateLifecycleAcceptance } = require('./vscode-lifecycle-acceptance');
 const {
   spawnContainedSuiteProcess,
-  _test: { spawnContainedProcess, sanitizeContainedProcessDiagnostics },
+  _test: { spawnContainedProcess, sanitizeContainedProcessDiagnostics, readContainmentReceipt },
 } = require('./run-e2e-cli');
 
 test('CLI config and log collector share short isolated defaults without rewriting explicit profiles', () => {
@@ -2535,6 +2535,73 @@ test(
       }
       trace.summary(bodyPassed ? 'passed' : 'failed', code === 0 && signal === null ? 'passed' : 'failed');
       assert.equal(launch.readClosure(code, signal).verified, true);
+    }
+  }
+);
+
+test(
+  'Windows Job final receipt proves active child historical parent lifetime overlap',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 20_000,
+  },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'windows-active-parent-overlap-'));
+    try {
+      const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const script = [
+        '$info = New-Object System.Diagnostics.ProcessStartInfo;',
+        `$info.FileName = '${powershell.replace(/'/g, "''")}';`,
+        `$info.Arguments = '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 30"';`,
+        '$info.UseShellExecute = $false;',
+        '$child = New-Object System.Diagnostics.Process; $child.StartInfo = $info; [void]$child.Start();',
+        '@{pid=$child.Id} | ConvertTo-Json -Compress;',
+        'Start-Sleep -Seconds 1;',
+      ].join(' ');
+      const launch = spawnContainedSuiteProcess({
+        executable: powershell,
+        childArgs: ['-NoProfile', '-NonInteractive', '-Command', script],
+        env: { ...process.env },
+        cwd: root,
+        reportsRoot: root,
+      });
+      const line = await new Promise((resolve, reject) => {
+        let output = '';
+        const timeout = setTimeout(() => reject(new Error('Active child PID was not reported')), 10_000);
+        launch.child.stdout.on('data', (chunk) => {
+          output += chunk;
+          const newline = output.indexOf('\n');
+          if (newline < 0) return;
+          clearTimeout(timeout);
+          resolve(output.slice(0, newline));
+        });
+      });
+      const { pid } = JSON.parse(line);
+      const { code, signal } = await new Promise((resolve) =>
+        launch.child.once('close', (exitCode, exitSignal) => resolve({ code: exitCode, signal: exitSignal }))
+      );
+      assert.equal(code, 125);
+      assert.equal(signal, null);
+      const receipt = JSON.parse(fs.readFileSync(launch.containmentReceiptPath, 'utf8'));
+      assert.equal(receipt.activeContainedProcessCount, 1);
+      assert.equal(receipt.activeContainedProcesses[0].pid, pid);
+      assert.equal(receipt.activeContainedProcessParents.length, 1);
+      const relation = receipt.activeContainedProcessParents[0];
+      assert.equal(relation.pid, pid);
+      assert.equal(relation.ambiguous, false);
+      assert.equal(relation.parent.pid, receipt.rootPid);
+      assert.equal(relation.parent.historicalRecord, true);
+      assert.equal(relation.parent.exitProof.source, 'GetProcessTimes');
+      assert.ok(BigInt(relation.parent.startTimeTicks) <= BigInt(receipt.activeContainedProcesses[0].startTimeTicks));
+      assert.ok(BigInt(receipt.activeContainedProcesses[0].startTimeTicks) < BigInt(relation.parent.historicalExitTimeTicks));
+      const closure = readContainmentReceipt(launch.containmentReceiptPath, 125, null, undefined, {
+        ...process.env,
+      });
+      assert.equal(closure.receiptValidated, true);
+      assert.equal(closure.activeContainedProcessParentsDiagnosticsValid, true);
+      assert.equal(closure.activeContainedProcessParents[0].parent.historicalExitTimeTicks, relation.parent.historicalExitTimeTicks);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   }
 );

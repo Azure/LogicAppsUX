@@ -1435,6 +1435,7 @@ public static class E2eCliContainmentHost
         uint rootExitCode,
         uint activeProcesses,
         List<string> activeProcessDescriptions,
+        List<string> activeProcessParentDescriptions,
         bool activeProcessDescriptionsTruncated,
         string metadataCapturedAtUtc,
         bool forcedTerminationAttempted,
@@ -1453,6 +1454,7 @@ public static class E2eCliContainmentHost
             processDescriptions.Append(activeProcessDescriptions[index]);
         }
         processDescriptions.Append(']');
+        var processParentDescriptions = "[" + String.Join(",", activeProcessParentDescriptions.ToArray()) + "]";
         var inventorySha256 = Environment.GetEnvironmentVariable("LA_E2E_STAGED_DOTNET_INVENTORY_SHA256");
         var receiptSha256 = Environment.GetEnvironmentVariable("LA_E2E_STAGED_DOTNET_RECEIPT_SHA256");
         var stagedDotnetAdmission =
@@ -1466,6 +1468,7 @@ public static class E2eCliContainmentHost
             "\"containmentEmpty\":" + empty + ",\"retainedOriginalIdentitiesVerified\":" + empty + "," +
             "\"escapedDescendants\":[],\"activeContainedProcessCount\":" + activeProcesses + "," +
             "\"activeContainedProcesses\":" + processDescriptions + "," +
+            "\"activeContainedProcessParents\":" + processParentDescriptions + "," +
             "\"activeContainedProcessesTruncated\":" + (activeProcessDescriptionsTruncated ? "true" : "false") + "," +
             "\"stagedDotnetAdmission\":" + stagedDotnetAdmission + "," +
             "\"metadataCapturedAtUtc\":" + JsonString(metadataCapturedAtUtc) + "," +
@@ -1579,6 +1582,7 @@ public static class E2eCliContainmentHost
                 Thread.Sleep(100);
                 active = ActiveProcesses(job);
             }
+            UpdateProcessHistory(job);
             var activeProcessIds = new List<uint>();
             var activeProcessDescriptionsTruncated = false;
             if (active > 0)
@@ -1598,6 +1602,25 @@ public static class E2eCliContainmentHost
                 }
             }
             var activeProcessDescriptions = DescribeProcesses(job, activeProcessIds);
+            var activeProcessParentDescriptions = new List<string>();
+            foreach (var activeProcessId in activeProcessIds)
+            {
+                var activeRecords = ProcessHistory.FindAll(record =>
+                    record.Pid == activeProcessId &&
+                    record.ExitTime == 0 &&
+                    record.Handle != IntPtr.Zero);
+                HistoricalProcess parent = null;
+                var ambiguous = activeRecords.Count != 1;
+                if (!ambiguous)
+                {
+                    parent = HistoricalParentDuring(activeRecords[0].ParentPid, activeRecords[0].CreationTime, out ambiguous);
+                }
+                var parentDescription = !ambiguous && parent != null ? HistoricalDescription(parent) : "";
+                activeProcessParentDescriptions.Add(
+                    "{\"pid\":" + activeProcessId +
+                    ",\"parent\":" + (String.IsNullOrEmpty(parentDescription) ? "null" : parentDescription) +
+                    ",\"ambiguous\":" + (ambiguous ? "true" : "false") + "}");
+            }
             // Retain the observation boundary before TerminateJobObject can hide
             // a product survivor. WriteReceipt runs after recovery.
             var metadataCapturedAtUtc = DateTime.UtcNow.ToString("o");
@@ -1624,6 +1647,7 @@ public static class E2eCliContainmentHost
                 rootExitCode,
                 active,
                 activeProcessDescriptions,
+                activeProcessParentDescriptions,
                 activeProcessDescriptionsTruncated,
                 metadataCapturedAtUtc,
                 forcedTerminationAttempted,

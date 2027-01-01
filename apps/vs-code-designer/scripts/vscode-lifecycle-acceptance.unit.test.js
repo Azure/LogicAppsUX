@@ -82,7 +82,7 @@ function fixture(platform = 'win32') {
           {
             pid: 104,
             parentPid: 101,
-            startTimeTicks: '12347',
+            startTimeTicks: '12344',
             executablePath: path.join(__dirname, 'fixtures', 'extension-host.exe'),
             commandSha256: 'f'.repeat(64),
             role: 'extension-host',
@@ -112,6 +112,7 @@ function fixture(platform = 'win32') {
     activeContainedProcesses: [
       {
         pid: 102,
+        parentPid: 104,
         startTimeTicks: '12345',
         metadataStatus: 'captured',
         imageName: 'Roslyn.exe',
@@ -559,6 +560,30 @@ test('registered direct runner and outer terminal producer consume the same reta
             },
           },
         ],
+        ...(process.platform === 'win32'
+          ? {
+              activeContainedProcessParents: [
+                {
+                  pid: model.activeContainedProcesses[0].pid,
+                  ambiguous: false,
+                  parent: {
+                    ...model.lifecycleEvidence.survivorLineages[0].processes[1],
+                    metadataStatus: 'captured',
+                    commandSummary: {
+                      argumentCount: 1,
+                      safeMarkers: [],
+                      scriptOrModuleBasenames: ['extension-host.exe'],
+                      argv0Path: model.lifecycleEvidence.survivorLineages[0].processes[1].executablePath,
+                      sha256: model.lifecycleEvidence.survivorLineages[0].processes[1].commandSha256,
+                    },
+                    historicalRecord: true,
+                    historicalExitTimeTicks: '12348',
+                    exitProof: { source: 'GetProcessTimes', exitTimeTicks: '12348' },
+                  },
+                },
+              ],
+            }
+          : {}),
         metadataCapturedAtUtc: model.metadataCapturedAtUtc,
         forcedTerminationAttempted: true,
         forcedTerminationSucceeded: true,

@@ -31,8 +31,10 @@ Prefer the observer's final pre-deactivation native tree for parent lineage. If
 Roslyn starts during extension-host termination after that snapshot, the final
 containment receipt may prove only an exact direct-child relationship to the
 authenticated shutdown host, with matching PID/creation/path/command identity
-and platform clock domain. This is not a basename exception or cleanup waiver;
-indirect, reused, ambiguous or foreign lineage still fails, and recovery plus
+and platform clock domain. Windows must also use retained Job history to prove
+`hostCreation <= childCreation < hostExit`; numeric PID equality is insufficient.
+This is not a basename exception or cleanup waiver; indirect, reused,
+non-overlapping, ambiguous or foreign lineage still fails, and recovery plus
 real subsequent startup remain mandatory.
 
 Staged-.NET integrity is a containment-wide launch invariant. The parent

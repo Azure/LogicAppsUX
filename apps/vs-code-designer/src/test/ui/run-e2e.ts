@@ -131,6 +131,14 @@ type ExtensionJsonEntry = {
 };
 type EnvOverride = { key: string; prev: string | undefined };
 type ProcessClosure = Record<string, unknown> & { lifecycleEvidence?: LifecycleEvidence };
+type Assert<T extends true> = T;
+export type LifecycleLineageSourceContract = Assert<
+  [LifecycleEvidence['survivorLineages'][number]['source']] extends ['pre-deactivation-native-tree' | 'final-native-direct-child']
+    ? ['pre-deactivation-native-tree' | 'final-native-direct-child'] extends [LifecycleEvidence['survivorLineages'][number]['source']]
+      ? true
+      : false
+    : false
+>;
 type ExTesterPhaseRunner = {
   _test: {
     spawnContainedProcess(

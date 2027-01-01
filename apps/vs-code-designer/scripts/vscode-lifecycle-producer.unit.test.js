@@ -279,65 +279,6 @@ test('retained survivor lineage requires every intermediate parent and installed
       [301, 304, 303],
       'The selected latest matching observation must supply the traversed survivor and reject a reused PID'
     );
-    const lateSurvivor = record(305, 303, '305', executable);
-    const nativeContainmentReceipt = path.join(root, 'final-containment.json');
-    fs.writeFileSync(
-      nativeContainmentReceipt,
-      JSON.stringify({
-        ownershipComplete: true,
-        containmentEmpty: false,
-        activeContainedProcessesTruncated: false,
-        activeContainedProcesses: [lateSurvivor],
-      })
-    );
-    const lateShutdowns = [{ ...shutdowns[0], resources: {} }];
-    const lateLineage = retainedSurvivorLineages([lateSurvivor], lateShutdowns, platform, { nativeContainmentReceipt })[0];
-    assert.equal(lateLineage.source, 'final-native-direct-child');
-    assert.deepEqual(
-      lateLineage.processes.map(({ pid, role }) => ({ pid, role })),
-      [
-        { pid: 305, role: 'retained-survivor' },
-        { pid: 303, role: 'extension-host' },
-      ]
-    );
-    for (const mutate of [
-      (copy) => {
-        copy.survivor.parentPid = 999;
-      },
-      (copy) => {
-        copy.shutdowns[0].nativeIdentity.processes[0].startTimeTicks = '999';
-        copy.shutdowns[0].nativeIdentity.processes[0].identity.startTimeTicks = '999';
-      },
-      (copy) => {
-        copy.receipt.activeContainedProcesses[0].commandSummary.sha256 = 'f'.repeat(64);
-      },
-    ]) {
-      const copy = {
-        survivor: structuredClone(lateSurvivor),
-        shutdowns: structuredClone(lateShutdowns),
-        receipt: {
-          ownershipComplete: true,
-          containmentEmpty: false,
-          activeContainedProcessesTruncated: false,
-          activeContainedProcesses: [structuredClone(lateSurvivor)],
-        },
-      };
-      mutate(copy);
-      fs.writeFileSync(nativeContainmentReceipt, JSON.stringify(copy.receipt));
-      assert.throws(
-        () => retainedSurvivorLineages([copy.survivor], copy.shutdowns, platform, { nativeContainmentReceipt }),
-        /lineage|survivor|parent/
-      );
-    }
-    fs.writeFileSync(
-      nativeContainmentReceipt,
-      JSON.stringify({
-        ownershipComplete: true,
-        containmentEmpty: false,
-        activeContainedProcessesTruncated: false,
-        activeContainedProcesses: [lateSurvivor],
-      })
-    );
     for (const mutate of [
       (copy) => {
         delete copy[0].resources.descendantLineageBefore.processes[1].executablePath;
@@ -396,6 +337,12 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
         activeContainedProcessesTruncated: false,
         activeContainedProcesses: [survivor],
       };
+      const historicalHost = {
+        ...host,
+        historicalRecord: true,
+        historicalExitTimeTicks: '706',
+        exitProof: { source: 'GetProcessTimes', exitTimeTicks: '706' },
+      };
       fs.writeFileSync(nativeContainmentReceipt, JSON.stringify(receipt));
       const shutdowns = [
         {
@@ -406,7 +353,12 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
           resources: {},
         },
       ];
-      const lineage = retainedSurvivorLineages([survivor], shutdowns, platform, { nativeContainmentReceipt })[0];
+      const closure = {
+        nativeContainmentReceipt,
+        activeContainedProcessParentsDiagnosticsValid: true,
+        activeContainedProcessParents: platform === 'win32' ? [{ pid: survivor.pid, parent: historicalHost, ambiguous: false }] : [],
+      };
+      const lineage = retainedSurvivorLineages([survivor], shutdowns, platform, closure)[0];
       assert.equal(lineage.source, 'final-native-direct-child');
       assert.deepEqual(
         lineage.processes.map(({ pid }) => pid),
@@ -429,6 +381,7 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
         const copy = {
           survivor: structuredClone(survivor),
           host: structuredClone(host),
+          historicalHost: structuredClone(historicalHost),
           receipt: structuredClone(receipt),
         };
         mutate(copy);
@@ -437,8 +390,43 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
           () =>
             retainedSurvivorLineages([copy.survivor], [{ ...shutdowns[0], nativeIdentity: { processes: [copy.host] } }], platform, {
               nativeContainmentReceipt,
+              activeContainedProcessParentsDiagnosticsValid: true,
+              activeContainedProcessParents:
+                platform === 'win32' ? [{ pid: copy.survivor.pid, parent: copy.historicalHost, ambiguous: false }] : [],
             }),
           /lineage|survivor|parent/
+        );
+      }
+      if (platform === 'win32') {
+        for (const historicalExitTimeTicks of ['705', '702']) {
+          const noOverlapParent = {
+            ...historicalHost,
+            historicalExitTimeTicks,
+            exitProof: { source: 'GetProcessTimes', exitTimeTicks: historicalExitTimeTicks },
+          };
+          assert.throws(
+            () =>
+              retainedSurvivorLineages([survivor], shutdowns, platform, {
+                nativeContainmentReceipt,
+                activeContainedProcessParentsDiagnosticsValid: true,
+                activeContainedProcessParents: [{ pid: survivor.pid, parent: noOverlapParent, ambiguous: false }],
+              }),
+            /parent|survivor/
+          );
+        }
+        const reusedParent = {
+          ...historicalHost,
+          startTimeTicks: '700',
+          identity: { ...historicalHost.identity, startTimeTicks: '700' },
+        };
+        assert.throws(
+          () =>
+            retainedSurvivorLineages([survivor], shutdowns, platform, {
+              nativeContainmentReceipt,
+              activeContainedProcessParentsDiagnosticsValid: true,
+              activeContainedProcessParents: [{ pid: survivor.pid, parent: reusedParent, ambiguous: false }],
+            }),
+          /parent|survivor/
         );
       }
     } finally {
