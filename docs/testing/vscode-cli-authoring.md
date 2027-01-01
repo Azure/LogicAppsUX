@@ -34,9 +34,11 @@ authenticated shutdown host, with matching PID/creation/path/command identity
 and platform clock domain. Windows must also use retained Job history to prove
 `hostCreation <= childCreation < hostExit`; Linux must use the exact pidfd-pinned
 retained parent with matching boot/start/clock identity and pidfd exit proof.
-Numeric PID equality is insufficient. This is not a basename exception or
-cleanup waiver; indirect, reused, non-overlapping, ambiguous or foreign lineage
-still fails, and recovery plus real subsequent startup remain mandatory.
+Linux command/image refresh replaces a retained snapshot only after the complete
+race check succeeds; exit or inspection failure preserves the previous captured
+identity. Numeric PID equality is insufficient. This is not a basename exception
+or cleanup waiver; indirect, reused, non-overlapping, ambiguous or foreign
+lineage still fails, and recovery plus real subsequent startup remain mandatory.
 
 Staged-.NET integrity is a containment-wide launch invariant. The parent
 recomputes the admission's embedded inventory and receipt digests before launch,

@@ -52,8 +52,10 @@ blocked/failed. Do not waive a process by executable/module basename.
    retained historical FILETIME proof that host creation precedes child creation
    and child creation precedes host exit. Linux requires the subreaper's
    pidfd-pinned retained parent identity, matching boot/start/clock domain and
-   pidfd exit proof. Indirect, reused, non-overlapping, ambiguous or foreign
-   parents fail closed.
+   pidfd exit proof. Linux metadata refresh is transactional: an exit or
+   inspection race preserves the prior complete retained snapshot instead of
+   clearing it. Indirect, reused, non-overlapping, ambiguous or foreign parents
+   fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate
    is required. Never recapture the immutable seed after recovery.

@@ -1696,6 +1696,18 @@ test('Linux final survivor parent sanitizer requires exact pidfd-pinned historic
   }
 });
 
+test('Linux process refresh preserves the prior captured identity when the parent exits during inspection', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
+  assert.ok(capture.includes('process_diagnostic candidate = *record;'));
+  assert.ok(capture.includes('candidate.captured = 0;'));
+  assert.ok(capture.includes('if (exited(record) || !admitted_ancestry(record->pid)) return;'));
+  assert.ok(capture.includes('candidate.captured = 1;'));
+  assert.ok(capture.includes('*record = candidate;'));
+  assert.ok(!capture.includes('record->captured = 0;'));
+  assert.ok(capture.indexOf('*record = candidate;') > capture.indexOf('strcmp(executable_after, candidate.executable) == 0'));
+});
+
 test('lineage observation ring drops oldest samples while always retaining the forced final capture', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lineage-ring-control-'));
   try {

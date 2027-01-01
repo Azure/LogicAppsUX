@@ -297,10 +297,11 @@ static int admitted_ancestry(pid_t pid) {
 }
 
 static void capture_process(process_diagnostic *record) {
-  record->captured = 0;
-  record->payload[0] = '\0';
-  record->argument_count = 0;
-  strcpy(record->installer_script, "none");
+  process_diagnostic candidate = *record;
+  candidate.captured = 0;
+  candidate.payload[0] = '\0';
+  candidate.argument_count = 0;
+  strcpy(candidate.installer_script, "none");
   // Revalidate pinned native ancestry before inspecting a command. A child-link
   // race must not admit an unrelated process that reused the numeric PID.
   if (exited(record) || !admitted_ancestry(record->pid)) return;
@@ -311,9 +312,9 @@ static void capture_process(process_diagnostic *record) {
   // pidfd is still live after opening it, before reading executable/command.
   if (proc < 0) return;
   if (exited(record)) { close(proc); return; }
-  ssize_t size = readlinkat(proc, "exe", record->executable, sizeof(record->executable) - 1);
-  if (size <= 0 || size >= (ssize_t)sizeof(record->executable) - 1) { close(proc); return; }
-  record->executable[size] = '\0';
+  ssize_t size = readlinkat(proc, "exe", candidate.executable, sizeof(candidate.executable) - 1);
+  if (size <= 0 || size >= (ssize_t)sizeof(candidate.executable) - 1) { close(proc); return; }
+  candidate.executable[size] = '\0';
   int descriptor = openat(proc, "cmdline", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (descriptor < 0) { close(proc); return; }
   size_t capacity = 4 * 1024 * 1024;
@@ -326,7 +327,7 @@ static void capture_process(process_diagnostic *record) {
   }
   close(descriptor);
   if (length == 0 || length >= capacity || command[length - 1] != '\0' || count < 0) goto finish;
-  for (size_t i = 0; i < length; i++) if (!command[i]) record->argument_count++;
+  for (size_t i = 0; i < length; i++) if (!command[i]) candidate.argument_count++;
   int logicapps_installer_count = 0;
   int dotnet_installer_count = 0;
   for (size_t offset = 0; offset < length;) {
@@ -335,22 +336,24 @@ static void capture_process(process_diagnostic *record) {
     if (strcasestr(argument, "dotnet-install.ps1") || strcasestr(argument, "dotnet-install.sh")) dotnet_installer_count++;
     offset += strlen(argument) + 1;
   }
-  strcpy(record->installer_script,
+  strcpy(candidate.installer_script,
          logicapps_installer_count > 0 && dotnet_installer_count == 0 ? "logicapps-dotnet-sdk" :
          dotnet_installer_count > 0 && logicapps_installer_count == 0 ? "dotnet-install" :
          logicapps_installer_count == 0 && dotnet_installer_count == 0 ? "none" : "ambiguous");
   // Retain argv[0] only; arbitrary secret-bearing arguments are hashed, not emitted.
-  if (command[0] == '/' && strlen((char *)command) < sizeof(record->payload) && approved_command_path((char *)command))
-    strcpy(record->payload, (char *)command);
+  if (command[0] == '/' && strlen((char *)command) < sizeof(candidate.payload) && approved_command_path((char *)command))
+    strcpy(candidate.payload, (char *)command);
   process_diagnostic after = {0};
   char executable_after[4096];
   ssize_t executable_size = readlinkat(proc, "exe", executable_after, sizeof(executable_after) - 1);
   if (executable_size <= 0 || executable_size >= (ssize_t)sizeof(executable_after) - 1) goto finish;
   executable_after[executable_size] = '\0';
-  if (hash_command(command, length, record->command_hash) == 0 &&
+  if (hash_command(command, length, candidate.command_hash) == 0 &&
       read_stat(record->pid, &after) == 0 && after.started == record->started &&
-      strcmp(executable_after, record->executable) == 0 && !exited(record) && boot_id[0])
-    record->captured = 1;
+      strcmp(executable_after, candidate.executable) == 0 && !exited(record) && boot_id[0]) {
+    candidate.captured = 1;
+    *record = candidate;
+  }
 finish:
   free(command);
   close(proc);
