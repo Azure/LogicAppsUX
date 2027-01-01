@@ -316,6 +316,67 @@ describe('vscodeConsistency', () => {
     );
   });
 
+  it('accepts portable tasks generated before Func Core Tools are installed', async () => {
+    const folder = createWorkspaceFolder(projectPath, 'logicapp');
+    const currentConfig = {
+      projectType: ProjectType.logicApp,
+      projectPackageType: ProjectPackageType.Bundle,
+      hasFuncBinaries: true,
+      funcVersion: FuncVersion.v4,
+      language: ProjectLanguage.JavaScript,
+      logicAppName: folder.name,
+    };
+    vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
+      const fileName = String(filePath);
+      if (fileName.endsWith(tasksFileName)) {
+        return generateTasksJson({ ...currentConfig, hasFuncBinaries: false });
+      }
+      if (fileName.endsWith(launchFileName)) {
+        return generateLaunchJson(currentConfig);
+      }
+      if (fileName.endsWith(settingsFileName)) {
+        return generateSettingsJson(currentConfig);
+      }
+      return generateExtensionsJson();
+    });
+
+    await ensureVSCodeFiles(context);
+
+    expect(showWarningMessage).not.toHaveBeenCalled();
+    expect(writeFormattedJson).not.toHaveBeenCalled();
+  });
+
+  it('rejects shell tasks when Func Core Tools are not installed', async () => {
+    const folder = createWorkspaceFolder(projectPath, 'logicapp');
+    const portableConfig = {
+      projectType: ProjectType.logicApp,
+      projectPackageType: ProjectPackageType.Bundle,
+      hasFuncBinaries: false,
+      funcVersion: FuncVersion.v4,
+      language: ProjectLanguage.JavaScript,
+      logicAppName: folder.name,
+    };
+    vi.mocked(binariesExistSync).mockReturnValue(false);
+    vi.mocked(fse.readJson).mockImplementation(async (filePath) => {
+      const fileName = String(filePath);
+      if (fileName.endsWith(tasksFileName)) {
+        return generateTasksJson({ ...portableConfig, hasFuncBinaries: true });
+      }
+      if (fileName.endsWith(launchFileName)) {
+        return generateLaunchJson(portableConfig);
+      }
+      if (fileName.endsWith(settingsFileName)) {
+        return generateSettingsJson(portableConfig);
+      }
+      return generateExtensionsJson();
+    });
+    showWarningMessage.mockResolvedValue(DialogResponses.no);
+
+    await ensureVSCodeFiles(context);
+
+    expect(showWarningMessage).toHaveBeenCalledOnce();
+  });
+
   it('disables future freshness prompts when the user selects dont ask again', async () => {
     vi.mocked(fse.readJson).mockResolvedValue({ version: 'stale', tasks: [] });
     showWarningMessage.mockResolvedValue(DialogResponses.dontWarnAgain);

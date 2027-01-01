@@ -143,9 +143,12 @@ async function isValidVSCodeConfig(projectPath: string, expectedConfig?: VSCodeC
     const actualLaunchJson = await fse.readJson(launchJsonPath);
     const actualSettingsJson = await fse.readJson(settingsJsonPath);
     const actualExtensionsJson = await fse.readJson(extensionsJsonPath);
+    const tasksJsonMatchesCurrentEnvironment = isDeepEqual(expectedConfig.tasksJson, actualTasksJson);
+    const portableTasksJson = tasksJsonMatchesCurrentEnvironment ? undefined : await getPortableTasksJsonWhenFuncIsInstalled(projectPath);
+    const tasksJsonMatchesAlternateFuncState = !!portableTasksJson && isDeepEqual(portableTasksJson, actualTasksJson);
 
     return (
-      isDeepEqual(expectedConfig.tasksJson, actualTasksJson) &&
+      (tasksJsonMatchesCurrentEnvironment || tasksJsonMatchesAlternateFuncState) &&
       isDeepEqual(expectedConfig.launchJson, actualLaunchJson) &&
       isExpectedSubset(expectedConfig.settingsJson, actualSettingsJson) &&
       containsExpectedExtensions(expectedConfig.extensionsJson, actualExtensionsJson)
@@ -153,6 +156,11 @@ async function isValidVSCodeConfig(projectPath: string, expectedConfig?: VSCodeC
   } catch {
     return false;
   }
+}
+
+async function getPortableTasksJsonWhenFuncIsInstalled(projectPath: string): Promise<ReturnType<typeof generateTasksJson> | undefined> {
+  const projectConfig = await getProjectConfig(projectPath);
+  return projectConfig.hasFuncBinaries ? generateTasksJson({ ...projectConfig, hasFuncBinaries: false }) : undefined;
 }
 
 /**
