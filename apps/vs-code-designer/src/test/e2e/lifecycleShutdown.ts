@@ -28,6 +28,12 @@ type LifecycleShutdownOptions = {
   currentHostReceipt: string;
   timeoutMs?: number;
   pollIntervalMs?: number;
+  stabilizationMs?: number;
+  onCoverage?: (coverage: {
+    targetHostKeys: string[];
+    terminalHostKeys: string[];
+    pendingHostKeys: string[];
+  }) => void;
 };
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -104,6 +110,8 @@ export async function shutdownLifecycleHosts({
   currentHostReceipt,
   timeoutMs = 25_000,
   pollIntervalMs = 100,
+  stabilizationMs = 500,
+  onCoverage,
 }: LifecycleShutdownOptions): Promise<LifecycleShutdownResult> {
   assert.ok(path.isAbsolute(directory), 'Lifecycle owner directory must be absolute');
   assert.ok(path.isAbsolute(currentHostReceipt), 'Current lifecycle receipt must be absolute');
@@ -123,6 +131,8 @@ export async function shutdownLifecycleHosts({
   const trigger = path.join(directory, 'shutdown.trigger');
   fs.writeFileSync(trigger, '', { flag: 'wx' });
   const deadline = Date.now() + timeoutMs;
+  let completedSignature = '';
+  let completedAt = 0;
 
   for (;;) {
     const records = readLifecycleBoundaryRecords(directory);
@@ -136,13 +146,37 @@ export async function shutdownLifecycleHosts({
     }
     const terminalHostKeys = new Set(coverage.terminalHostKeys);
     const pendingHostKeys = [...targetHostKeys].filter((hostKey) => !terminalHostKeys.has(hostKey));
+    onCoverage?.({
+      targetHostKeys: [...targetHostKeys].sort(),
+      terminalHostKeys: [...terminalHostKeys].filter((hostKey) => targetHostKeys.has(hostKey)).sort(),
+      pendingHostKeys: [...pendingHostKeys].sort(),
+    });
     if (pendingHostKeys.length === 0) {
-      return {
-        targetHostKeys: [...targetHostKeys].sort(),
-        terminalHostKeys: [...terminalHostKeys].filter((hostKey) => targetHostKeys.has(hostKey)).sort(),
-      };
+      const completedTargetHostKeys = [...targetHostKeys].sort();
+      const completedTerminalHostKeys = [...terminalHostKeys].filter((hostKey) => targetHostKeys.has(hostKey)).sort();
+      const signature = JSON.stringify({
+        targetHostKeys: completedTargetHostKeys,
+        terminalHostKeys: completedTerminalHostKeys,
+      });
+      if (signature !== completedSignature) {
+        completedSignature = signature;
+        completedAt = Date.now();
+      } else if (Date.now() - completedAt >= stabilizationMs) {
+        return {
+          targetHostKeys: completedTargetHostKeys,
+          terminalHostKeys: completedTerminalHostKeys,
+        };
+      }
+    } else {
+      completedSignature = '';
+      completedAt = 0;
     }
-    assert.ok(Date.now() < deadline, `Exact extension-host shutdown proof unavailable: ${pendingHostKeys.sort().join(', ')}`);
+    assert.ok(
+      Date.now() < deadline,
+      `Exact extension-host shutdown proof unavailable: ${
+        pendingHostKeys.length > 0 ? pendingHostKeys.sort().join(', ') : 'admission did not stabilize'
+      }`
+    );
     await delay(pollIntervalMs);
   }
 }

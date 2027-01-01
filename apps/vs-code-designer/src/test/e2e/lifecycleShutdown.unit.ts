@@ -36,11 +36,31 @@ async function testTargetsEveryExactAdmittedHostAndRetainsBroadcastForLateHosts(
       nativeIdentity: nativeIdentity(202, 'sibling-filetime'),
     });
 
+    let injectedAfterCompleteScan = false;
+    let completedLateHost = false;
     const shutdown = shutdownLifecycleHosts({
       directory,
       currentHostReceipt: currentReceipt,
       timeoutMs: 2_000,
       pollIntervalMs: 5,
+      stabilizationMs: 20,
+      onCoverage: ({ pendingHostKeys }) => {
+        if (!injectedAfterCompleteScan && pendingHostKeys.length === 0) {
+          injectedAfterCompleteScan = true;
+          append(siblingReceipt, {
+            kind: 'startup',
+            extensionHostPid: 303,
+            nativeIdentity: nativeIdentity(303, 'late-filetime'),
+          });
+        } else if (injectedAfterCompleteScan && !completedLateHost && pendingHostKeys.includes('303:late-filetime')) {
+          completedLateHost = true;
+          append(siblingReceipt, {
+            kind: 'shutdown',
+            extensionHostPid: 303,
+            nativeIdentity: nativeIdentity(303, 'late-filetime'),
+          });
+        }
+      },
     });
     const trigger = path.join(directory, 'shutdown.trigger');
     await waitForFile(trigger);
@@ -51,26 +71,17 @@ async function testTargetsEveryExactAdmittedHostAndRetainsBroadcastForLateHosts(
       nativeIdentity: nativeIdentity(101, 'current-filetime'),
     });
     append(siblingReceipt, {
-      kind: 'startup',
-      extensionHostPid: 303,
-      nativeIdentity: nativeIdentity(303, 'late-filetime'),
-    });
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    append(siblingReceipt, {
       kind: 'shutdown',
       extensionHostPid: 202,
       nativeIdentity: nativeIdentity(202, 'sibling-filetime'),
-    });
-    append(siblingReceipt, {
-      kind: 'shutdown',
-      extensionHostPid: 303,
-      nativeIdentity: nativeIdentity(303, 'late-filetime'),
     });
 
     assert.deepStrictEqual(await shutdown, {
       targetHostKeys: ['101:current-filetime', '202:sibling-filetime', '303:late-filetime'],
       terminalHostKeys: ['101:current-filetime', '202:sibling-filetime', '303:late-filetime'],
     });
+    assert.strictEqual(injectedAfterCompleteScan, true, 'The control must inject a host only after an empty pending scan');
+    assert.strictEqual(completedLateHost, true, 'The late host must publish terminal proof before completion');
     assert.ok(fs.existsSync(trigger), 'The owner-local broadcast must remain for hosts that start after suite teardown');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
@@ -98,6 +109,7 @@ async function testPidReuseCannotSatisfyExactHostShutdown(): Promise<void> {
         currentHostReceipt: currentReceipt,
         timeoutMs: 40,
         pollIntervalMs: 5,
+        stabilizationMs: 10,
       }),
       /101:original-filetime/
     );
