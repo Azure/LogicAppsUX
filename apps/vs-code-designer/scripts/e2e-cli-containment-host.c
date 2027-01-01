@@ -183,6 +183,9 @@ typedef struct {
   int captured;
   int admitted;
   int identity_changed;
+  int provisional;
+  int provisional_polls;
+  int provisional_transitions;
   int pidfd;
   char state;
   char executable[4096];
@@ -199,12 +202,10 @@ static process_diagnostic originals[16384];
 static int original_count;
 static int ownership_failed;
 static char boot_id[64];
-static char self_executable[PATH_MAX];
-static pid_t launched_root_pid;
-static unsigned long long launched_root_started;
 static const char *lifecycle_directory;
 
 #define HISTORY_BUCKETS 32771
+#define PROVISIONAL_CAPTURE_POLL_LIMIT 20
 #define TREE_RESPONSE_CAPACITY 1024
 
 static int read_stat(pid_t pid, process_diagnostic *result) {
@@ -302,6 +303,11 @@ static int admitted_ancestry(pid_t pid) {
 
 static void capture_process(process_diagnostic *record) {
   if (record->identity_changed) return;
+  if (record->provisional && ++record->provisional_polls > PROVISIONAL_CAPTURE_POLL_LIMIT) {
+    record->provisional = 0;
+    record->identity_changed = 1;
+    return;
+  }
   process_diagnostic candidate = *record;
   candidate.captured = 0;
   candidate.payload[0] = '\0';
@@ -320,19 +326,6 @@ static void capture_process(process_diagnostic *record) {
   ssize_t size = readlinkat(proc, "exe", candidate.executable, sizeof(candidate.executable) - 1);
   if (size <= 0 || size >= (ssize_t)sizeof(candidate.executable) - 1) { close(proc); return; }
   candidate.executable[size] = '\0';
-  if (!record->captured &&
-      record->pid == launched_root_pid &&
-      record->started == launched_root_started &&
-      !strcmp(candidate.executable, self_executable)) {
-    close(proc);
-    return;
-  }
-  if (record->captured && strcmp(candidate.executable, record->executable) != 0) {
-    record->captured = 0;
-    record->identity_changed = 1;
-    close(proc);
-    return;
-  }
   int descriptor = openat(proc, "cmdline", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (descriptor < 0) { close(proc); return; }
   size_t capacity = 4 * 1024 * 1024;
@@ -367,15 +360,37 @@ static void capture_process(process_diagnostic *record) {
   if (executable_size <= 0 || executable_size >= (ssize_t)sizeof(executable_after) - 1) goto finish;
   executable_after[executable_size] = '\0';
   int command_hashed = hash_command(command, length, candidate.command_hash);
-  if (command_hashed == 0 && record->captured && strcmp(candidate.command_hash, record->command_hash) != 0) {
-    record->captured = 0;
-    record->identity_changed = 1;
-    goto finish;
-  }
   if (command_hashed == 0 && read_stat(record->pid, &after) == 0 && after.started == record->started &&
       strcmp(executable_after, candidate.executable) == 0 && !exited(record) && boot_id[0]) {
-    candidate.captured = 1;
-    *record = candidate;
+    int identity_matches =
+        !strcmp(candidate.executable, record->executable) &&
+        !strcmp(candidate.command_hash, record->command_hash);
+    if (record->captured) {
+      if (!identity_matches) {
+        record->captured = 0;
+        record->identity_changed = 1;
+      } else {
+        candidate.captured = 1;
+        candidate.provisional = 0;
+        *record = candidate;
+      }
+    } else if (!record->provisional) {
+      candidate.provisional = 1;
+      candidate.provisional_polls = 0;
+      candidate.provisional_transitions = 0;
+      *record = candidate;
+    } else if (identity_matches) {
+      candidate.captured = 1;
+      candidate.provisional = 0;
+      *record = candidate;
+    } else if (record->provisional_transitions == 0) {
+      candidate.provisional = 1;
+      candidate.provisional_transitions = 1;
+      *record = candidate;
+    } else {
+      record->provisional = 0;
+      record->identity_changed = 1;
+    }
   }
 finish:
   free(command);
@@ -503,6 +518,10 @@ static int signal_owned(pid_t pid, int signal_number) {
 static void write_process_diagnostic(FILE *stream, process_diagnostic record, int live_probe) {
   if (record.identity_changed) {
     fprintf(stream, "{\"pid\":%d,\"metadataStatus\":\"identity-changed\"}", record.pid);
+    return;
+  }
+  if (record.provisional) {
+    fprintf(stream, "{\"pid\":%d,\"metadataStatus\":\"identity-provisional\"}", record.pid);
     return;
   }
   if (live_probe && record.pidfd >= 0 && exited(&record)) {
@@ -870,11 +889,6 @@ int main(int argc, char **argv) {
   }
   const char *receipt_path = argv[1];
   lifecycle_directory = getenv("LA_E2E_LIFECYCLE_DIR");
-  ssize_t self_executable_size = readlink("/proc/self/exe", self_executable, sizeof(self_executable) - 1);
-  if (self_executable_size <= 0 || self_executable_size >= (ssize_t)sizeof(self_executable) - 1) {
-    return 126;
-  }
-  self_executable[self_executable_size] = '\0';
   FILE *boot = fopen("/proc/sys/kernel/random/boot_id", "r");
   if (boot) { if (!fgets(boot_id, sizeof(boot_id), boot)) boot_id[0] = '\0'; fclose(boot); }
   boot_id[strcspn(boot_id, "\r\n")] = '\0';
@@ -908,15 +922,6 @@ int main(int argc, char **argv) {
     kill(root_pid, SIGKILL);
     return 126;
   }
-  launched_root_pid = root_pid;
-  process_diagnostic launched_root = { .pid = root_pid, .pidfd = (int)syscall(SYS_pidfd_open, root_pid, 0) };
-  if (launched_root.pidfd >= 0) {
-    if (read_stat(root_pid, &launched_root) == 0 && !exited(&launched_root)) {
-      launched_root_started = launched_root.started;
-    }
-    close(launched_root.pidfd);
-  }
-
   int root_status = 0;
   if (wait_for_root(root_pid, &root_status) != 0) {
     return 126;

@@ -55,11 +55,12 @@ blocked/failed. Do not waive a process by executable/module basename.
    pidfd exit proof. Linux metadata refresh is transactional: an exit or
    inspection race preserves the prior complete retained snapshot instead of
    clearing it; a successfully observed executable or full-command transition
-   invalidates that identity. Only the exact initial fork PID with its pinned
-   start ticks is not baselined while it is still the containment-host
-   `/proc/self/exe`; capture retries until the expected initial `exec` image
-   appears. A subreaper-adopted descendant never receives this exemption, and
-   later exec transitions remain invalid.
+   invalidates that identity. Every newly admitted PID/start identity uses a
+   bounded provisional baseline: the first complete identity is provisional, a
+   matching observation promotes it, and one pre-capture change may replace it
+   for normal fork-to-exec before the replacement must stabilize. A second
+   change, poll-budget exhaustion, post-capture transition, PID reuse or exit
+   before stabilization cannot authorize lineage.
    Indirect, reused, non-overlapping, ambiguous or foreign parents fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate

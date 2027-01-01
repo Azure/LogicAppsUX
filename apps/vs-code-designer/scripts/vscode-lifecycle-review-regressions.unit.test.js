@@ -1704,92 +1704,105 @@ test('Linux process refresh preserves the prior captured identity when the paren
   assert.ok(capture.includes('if (exited(record) || !admitted_ancestry(record->pid)) return;'));
   assert.ok(capture.includes('candidate.captured = 1;'));
   assert.ok(capture.includes('*record = candidate;'));
-  assert.ok(
-    capture.indexOf('if (exited(record) || !admitted_ancestry(record->pid)) return;') <
-      capture.indexOf('if (record->captured && strcmp(candidate.executable, record->executable) != 0)')
-  );
+  assert.ok(capture.indexOf('if (exited(record) || !admitted_ancestry(record->pid)) return;') < capture.indexOf('int identity_matches ='));
   assert.ok(capture.indexOf('*record = candidate;') > capture.indexOf('strcmp(executable_after, candidate.executable) == 0'));
 });
 
-test('Linux root child defers its baseline until the expected exec replaces the containment-host image', () => {
+test('Linux provisional baseline handles stable and delayed fork-exec identities but rejects repeated exec', () => {
   const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
   const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
-  assert.ok(source.includes('static char self_executable[PATH_MAX];'));
-  assert.ok(source.includes('static pid_t launched_root_pid;'));
-  assert.ok(source.includes('static unsigned long long launched_root_started;'));
-  assert.ok(source.includes('readlink("/proc/self/exe", self_executable, sizeof(self_executable) - 1)'));
-  assert.ok(source.includes('launched_root_pid = root_pid;'));
-  assert.ok(source.includes('syscall(SYS_pidfd_open, root_pid, 0)'));
-  assert.ok(source.includes('read_stat(root_pid, &launched_root) == 0 && !exited(&launched_root)'));
-  assert.ok(source.includes('launched_root_started = launched_root.started;'));
-  const rootCheck = 'record->pid == launched_root_pid';
-  const startCheck = 'record->started == launched_root_started';
-  const selfCheck = '!strcmp(candidate.executable, self_executable)';
-  assert.ok(capture.includes(rootCheck));
-  assert.ok(capture.includes(startCheck));
-  assert.ok(capture.includes(selfCheck));
-  assert.ok(capture.indexOf(rootCheck) < capture.indexOf('strcmp(candidate.executable, record->executable) != 0'));
-  assert.ok(capture.indexOf(startCheck) < capture.indexOf('candidate.captured = 1;'));
-  const shouldDefer = (record, executable) =>
-    !record.captured && record.pid === 101 && record.started === '12345' && executable === '/native/containment-host';
-  assert.equal(shouldDefer({ pid: 101, started: '12345', captured: false }, '/native/containment-host'), true);
-  assert.equal(
-    shouldDefer({ pid: 202, parentPid: 1, started: '22345', captured: false }, '/native/containment-host'),
-    false,
-    'A subreaper-adopted direct child cannot receive the root exemption'
-  );
-  assert.equal(
-    shouldDefer({ pid: 101, started: '99999', captured: false }, '/native/containment-host'),
-    false,
-    'A reused root PID cannot receive the exemption'
-  );
-});
-
-test('Linux observed executable or command transition invalidates the retained identity', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
-  const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
+  assert.ok(source.includes('int provisional;'));
+  assert.ok(source.includes('int provisional_polls;'));
+  assert.ok(source.includes('int provisional_transitions;'));
+  assert.ok(source.includes('#define PROVISIONAL_CAPTURE_POLL_LIMIT 20'));
+  assert.ok(capture.includes('else if (!record->provisional)'));
+  assert.ok(capture.includes('else if (identity_matches)'));
+  assert.ok(capture.includes('else if (record->provisional_transitions == 0)'));
   assert.ok(capture.includes('if (record->identity_changed) return;'));
-  assert.ok(capture.includes('strcmp(candidate.executable, record->executable) != 0'));
-  assert.ok(capture.includes('strcmp(candidate.command_hash, record->command_hash) != 0'));
-  assert.equal((capture.match(/record->identity_changed = 1;/g) ?? []).length, 2);
-  assert.equal((capture.match(/record->captured = 0;/g) ?? []).length, 2);
+  assert.ok(!source.includes('launched_root_pid'));
+  assert.ok(!source.includes('self_executable'));
+  assert.ok(source.includes('\\"metadataStatus\\":\\"identity-provisional\\"'));
   assert.ok(source.includes('\\"metadataStatus\\":\\"identity-changed\\"'));
+
+  const observe = (state, sample) => {
+    if (!state || state.pid !== sample.pid || state.started !== sample.started) {
+      state = { pid: sample.pid, started: sample.started, captured: false, provisional: false, polls: 0, transitions: 0 };
+    }
+    if (state.identityChanged) return state;
+    if (state.provisional && ++state.polls > 20) return { ...state, provisional: false, identityChanged: true };
+    const same = state.executable === sample.executable && state.command === sample.command;
+    if (state.captured) return same ? state : { ...state, captured: false, identityChanged: true };
+    if (!state.provisional) return { ...state, ...sample, provisional: true, polls: 0, transitions: 0 };
+    if (same) return { ...state, captured: true, provisional: false };
+    if (state.transitions === 0) return { ...state, ...sample, provisional: true, transitions: 1 };
+    return { ...state, provisional: false, identityChanged: true };
+  };
+  const sample = (executable, command, pid = 201, started = '12345') => ({ pid, started, executable, command });
+
+  let stable = observe(undefined, sample('/bin/stable', 'a'));
+  assert.equal(stable.provisional, true);
+  stable = observe(stable, sample('/bin/stable', 'a'));
+  assert.equal(stable.captured, true, 'A stable no-exec process captures after two complete observations');
+
+  let delayedExec = observe(undefined, sample('/native/host', 'host', 202, '22345'));
+  delayedExec = observe(delayedExec, sample('/bin/child', 'child', 202, '22345'));
+  assert.equal(delayedExec.provisional, true);
+  delayedExec = observe(delayedExec, sample('/bin/child', 'child', 202, '22345'));
+  assert.equal(delayedExec.captured, true, 'A delayed descendant fork-exec stabilizes without a root-only exemption');
+
+  let repeatedExec = observe(undefined, sample('/native/host', 'host'));
+  repeatedExec = observe(repeatedExec, sample('/bin/first', 'first'));
+  repeatedExec = observe(repeatedExec, sample('/bin/second', 'second'));
+  assert.equal(repeatedExec.identityChanged, true, 'A second pre-capture exec is rejected');
+
+  const exitBeforeStable = observe(undefined, sample('/bin/short', 'short'));
+  assert.equal(exitBeforeStable.captured, false, 'Exit before a second stable observation remains unavailable');
+
+  const exhausted = observe({ ...exitBeforeStable, polls: 20 }, sample('/bin/short', 'short'));
+  assert.equal(exhausted.identityChanged, true, 'A provisional identity cannot outlive its bounded poll budget');
+
+  const reused = observe(exitBeforeStable, sample('/bin/reused', 'reused', 201, '99999'));
+  assert.equal(reused.provisional, true);
+  assert.equal(reused.started, '99999');
+  assert.equal(reused.transitions, 0, 'PID reuse starts a new provisional identity');
 });
 
-test('identity-changed survivor remains explicit but cannot become a captured identity', () => {
+test('provisional and identity-changed survivors remain explicit but cannot become captured identities', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-changed-receipt-'));
   try {
-    const receiptPath = path.join(root, 'containment.json');
-    fs.writeFileSync(
-      receiptPath,
-      JSON.stringify({
-        schemaVersion: 1,
-        mechanism: process.platform === 'win32' ? 'windows-job-object' : 'linux-subreaper',
-        containmentEstablished: true,
-        ownershipComplete: true,
-        rootPid: 101,
-        rootExitCode: 0,
-        rootSignal: null,
-        containmentEmpty: false,
-        retainedOriginalIdentitiesVerified: false,
-        escapedDescendants: [],
-        activeContainedProcessCount: 1,
-        activeContainedProcesses: [{ pid: 102, metadataStatus: 'identity-changed' }],
-        activeContainedProcessParents: [{ pid: 102, parent: null, ambiguous: true }],
-        activeContainedProcessesTruncated: false,
-        metadataCapturedAtUtc: new Date().toISOString(),
-        forcedTerminationAttempted: true,
-        forcedTerminationSucceeded: true,
-        forcedTerminationError: 0,
-        postTerminationActiveProcessCount: 0,
-      })
-    );
-    const closure = readContainmentReceipt(receiptPath, 125, null, undefined, {});
-    assert.equal(closure.receiptValidated, true);
-    assert.equal(closure.activeContainedProcessesDiagnosticsValid, true);
-    assert.deepEqual(closure.activeContainedProcesses, [{ pid: 102, metadataStatus: 'identity-changed' }]);
-    assert.equal(closure.verified, false);
-    assert.equal(closure.infrastructureCleanupVerified, true);
+    for (const metadataStatus of ['identity-provisional', 'identity-changed']) {
+      const receiptPath = path.join(root, `${metadataStatus}.json`);
+      fs.writeFileSync(
+        receiptPath,
+        JSON.stringify({
+          schemaVersion: 1,
+          mechanism: process.platform === 'win32' ? 'windows-job-object' : 'linux-subreaper',
+          containmentEstablished: true,
+          ownershipComplete: true,
+          rootPid: 101,
+          rootExitCode: 0,
+          rootSignal: null,
+          containmentEmpty: false,
+          retainedOriginalIdentitiesVerified: false,
+          escapedDescendants: [],
+          activeContainedProcessCount: 1,
+          activeContainedProcesses: [{ pid: 102, metadataStatus }],
+          activeContainedProcessParents: [{ pid: 102, parent: null, ambiguous: true }],
+          activeContainedProcessesTruncated: false,
+          metadataCapturedAtUtc: new Date().toISOString(),
+          forcedTerminationAttempted: true,
+          forcedTerminationSucceeded: true,
+          forcedTerminationError: 0,
+          postTerminationActiveProcessCount: 0,
+        })
+      );
+      const closure = readContainmentReceipt(receiptPath, 125, null, undefined, {});
+      assert.equal(closure.receiptValidated, true);
+      assert.equal(closure.activeContainedProcessesDiagnosticsValid, true);
+      assert.deepEqual(closure.activeContainedProcesses, [{ pid: 102, metadataStatus }]);
+      assert.equal(closure.verified, false);
+      assert.equal(closure.infrastructureCleanupVerified, true);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

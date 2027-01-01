@@ -37,14 +37,15 @@ retained parent with matching boot/start/clock identity and pidfd exit proof.
 Linux command/image refresh replaces a retained snapshot only after the complete
 race check succeeds; exit or inspection failure preserves the previous captured
 identity, while a successfully observed executable or full-command transition
-invalidates it. Only the exact PID returned by the initial fork, with matching
-pinned start ticks, remains unbaselined while its executable is the containment
-host's `/proc/self/exe`, so normal initial `execvp` establishes rather than
-changes identity. A subreaper-adopted descendant and a reused root PID cannot
-receive the exemption; later exec transitions are invalid. Numeric PID equality
-is insufficient. This is not a basename exception or cleanup waiver; indirect,
-reused, non-overlapping, ambiguous or foreign lineage still fails, and recovery
-plus real subsequent startup remain mandatory.
+invalidates it. Every newly admitted exact PID/start identity begins with a
+bounded provisional baseline. One matching complete observation promotes a
+stable no-exec process; one pre-capture image/command change is allowed for
+normal fork-to-exec, but that replacement must then stabilize. A second change,
+poll-budget exhaustion, post-capture transition, PID reuse or exit before
+stabilization remains unavailable/invalid. Numeric PID equality is insufficient.
+This is not a basename exception or cleanup waiver; indirect, reused,
+non-overlapping, ambiguous or foreign lineage still fails, and recovery plus
+real subsequent startup remain mandatory.
 
 This trusted-repository E2E harness does not attempt invasive kernel exec
 tracing. A same-user malicious process that changes image and exits entirely
