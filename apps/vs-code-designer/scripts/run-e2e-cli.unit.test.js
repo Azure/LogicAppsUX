@@ -3054,6 +3054,7 @@ function testContainmentReceiptMustMatchHostOutcome() {
       schemaVersion: 1,
       mechanism: process.platform === 'win32' ? 'windows-job-object' : 'linux-subreaper',
       containmentEstablished: true,
+      ownershipComplete: true,
       rootPid: 1234,
       rootExitCode: 0,
       rootSignal: null,
@@ -3061,6 +3062,8 @@ function testContainmentReceiptMustMatchHostOutcome() {
       retainedOriginalIdentitiesVerified: true,
       escapedDescendants: [],
       activeContainedProcessCount: 0,
+      activeContainedProcesses: [],
+      activeContainedProcessesTruncated: false,
     })
   );
   const cleanup = readContainmentReceipt(receiptPath, 126, null);
