@@ -476,7 +476,7 @@ static int signal_owned(pid_t pid, int signal_number) {
 
 static void write_process_diagnostic(FILE *stream, process_diagnostic record, int live_probe) {
   if (live_probe && record.pidfd >= 0 && exited(&record)) {
-    if (live_probe == 2 && record.captured) {
+    if ((live_probe == 2 || live_probe == 3) && record.captured) {
       /* Retained exited intermediates may close a live requested-root chain. */
     } else {
       fprintf(stream, "{\"pid\":%d,\"metadataStatus\":\"exited-before-inspection\"}", record.pid);
@@ -504,7 +504,11 @@ static void write_process_diagnostic(FILE *stream, process_diagnostic record, in
   json_string(stream, record.payload);
   fprintf(stream, ",\"payloadPaths\":[");
   if (record.payload[0]) json_string(stream, record.payload);
-  fprintf(stream, "]}}");
+  fprintf(stream, "]}");
+  if (live_probe == 3) {
+    fprintf(stream, ",\"historicalRecord\":true,\"exitProof\":{\"source\":\"pidfd-readable\"}");
+  }
+  fprintf(stream, "}");
 }
 
 // Search fd links only for already retained identities, never enumerate /proc.
@@ -769,6 +773,30 @@ static int write_receipt(const char *path, pid_t root_pid, int root_exit_code, i
     if (index > 0) fprintf(stream, ",");
     process_diagnostic record = diagnostics[index].pid == escaped[index] ? diagnostics[index] : read_process_diagnostic(escaped[index]);
     write_process_diagnostic(stream, record, 0);
+  }
+  int heads[HISTORY_BUCKETS];
+  int next[16384];
+  for (int index = 0; index < HISTORY_BUCKETS; index++) heads[index] = -1;
+  for (int index = 0; index < original_count; index++) {
+    unsigned int bucket = history_bucket(originals[index].pid);
+    next[index] = heads[bucket];
+    heads[bucket] = index;
+  }
+  fprintf(stream, "],\"activeContainedProcessParents\":[");
+  for (int index = 0; index < diagnostic_count; index++) {
+    if (index) fputc(',', stream);
+    process_diagnostic child = diagnostics[index].pid == escaped[index] ? diagnostics[index] : read_process_diagnostic(escaped[index]);
+    int parent_index = child.captured ? indexed_parent_before((pid_t)child.parent, child.started, heads, next) : -1;
+    int valid_parent = parent_index >= 0 && originals[parent_index].captured && exited(&originals[parent_index]);
+    for (int candidate_index = 0; valid_parent && candidate_index < original_count; candidate_index++) {
+      process_diagnostic *candidate = &originals[candidate_index];
+      if (candidate->pid != (pid_t)child.parent || candidate->started > child.started || candidate_index == parent_index) continue;
+      if (candidate->started >= originals[parent_index].started) valid_parent = 0;
+    }
+    fprintf(stream, "{\"pid\":%d,\"parent\":", child.pid);
+    if (valid_parent) write_process_diagnostic(stream, originals[parent_index], 3);
+    else fprintf(stream, "null");
+    fprintf(stream, ",\"ambiguous\":%s}", valid_parent ? "false" : "true");
   }
   const char *inventory_sha256 = getenv("LA_E2E_STAGED_DOTNET_INVENTORY_SHA256");
   const char *receipt_sha256 = getenv("LA_E2E_STAGED_DOTNET_RECEIPT_SHA256");

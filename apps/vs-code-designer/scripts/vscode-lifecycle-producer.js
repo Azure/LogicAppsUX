@@ -360,9 +360,7 @@ function retainedSurvivorLineages(survivors, shutdowns, platform = process.platf
           candidate.parentPid === survivor.parentPid
       );
       assert.equal(nativeSurvivors.length, 1, 'Retained survivor differs from final native containment receipt');
-      if (platform === 'win32') {
-        assert.equal(closure.activeContainedProcessParentsDiagnosticsValid, true, 'Final native survivor parent identities are invalid');
-      }
+      assert.equal(closure.activeContainedProcessParentsDiagnosticsValid, true, 'Final native survivor parent identities are invalid');
       const directHosts = shutdowns
         .map((record) => ({
           record,
@@ -372,26 +370,25 @@ function retainedSurvivorLineages(survivors, shutdowns, platform = process.platf
               candidate.metadataStatus === 'captured' &&
               validOriginalIdentity(candidate, platform)
           ),
-          parentProof:
-            platform === 'win32'
-              ? closure.activeContainedProcessParents?.find(
-                  (relation) => relation.pid === survivor.pid && relation.ambiguous === false && relation.parent
-                )?.parent
-              : undefined,
+          parentProof: closure.activeContainedProcessParents?.find(
+            (relation) => relation.pid === survivor.pid && relation.ambiguous === false && relation.parent
+          )?.parent,
         }))
         .filter(
           ({ record, host, parentProof }) =>
             host &&
+            parentProof &&
             survivor.parentPid === record.extensionHostPid &&
             BigInt(host.startTimeTicks) <= BigInt(survivor.startTimeTicks) &&
+            sameOriginalIdentity(parentProof, host, platform) &&
+            parentProof.commandSummary?.sha256 === host.commandSummary?.sha256 &&
+            parentProof.executablePath === host.executablePath &&
+            BigInt(parentProof.startTimeTicks) <= BigInt(survivor.startTimeTicks) &&
             (platform === 'linux'
-              ? host.identity.bootId === survivor.identity.bootId &&
-                host.identity.clockTicksPerSecond === survivor.identity.clockTicksPerSecond
-              : parentProof &&
-                sameOriginalIdentity(parentProof, host, platform) &&
-                parentProof.commandSummary?.sha256 === host.commandSummary?.sha256 &&
-                parentProof.executablePath === host.executablePath &&
-                BigInt(parentProof.startTimeTicks) <= BigInt(survivor.startTimeTicks) &&
+              ? parentProof.exitProof?.source === 'pidfd-readable' &&
+                parentProof.identity.bootId === survivor.identity.bootId &&
+                parentProof.identity.clockTicksPerSecond === survivor.identity.clockTicksPerSecond
+              : parentProof.exitProof?.source === 'GetProcessTimes' &&
                 BigInt(survivor.startTimeTicks) < BigInt(parentProof.historicalExitTimeTicks))
         );
       assert.equal(directHosts.length, 1, 'Retained survivor lacks one exact native direct extension-host parent');
@@ -399,7 +396,7 @@ function retainedSurvivorLineages(survivors, shutdowns, platform = process.platf
         record: directHosts[0].record,
         observation: {
           receipt: closure.nativeContainmentReceipt,
-          processes: [nativeSurvivors[0], directHosts[0].parentProof ?? directHosts[0].host],
+          processes: [nativeSurvivors[0], directHosts[0].parentProof],
         },
         survivor: nativeSurvivors[0],
       };

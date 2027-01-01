@@ -1488,8 +1488,7 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       Number.isInteger(receipt.rootExitCode) &&
       Array.isArray(receipt.escapedDescendants) &&
       Array.isArray(receipt.activeContainedProcesses) &&
-      (expectedMechanism !== 'windows-job-object' ||
-        receipt.activeContainedProcessCount === 0 ||
+      (receipt.activeContainedProcessCount === 0 ||
         (Array.isArray(receipt.activeContainedProcessParents) &&
           processParents.valid &&
           processParents.relations.length === processDiagnostics.processes.length)) &&
@@ -1602,14 +1601,19 @@ function sanitizeContainedProcessParents(value, metadataScope = {}, nativePlatfo
       continue;
     }
     const sanitized = sanitizeContainedProcessDiagnostics([entry.parent], metadataScope, nativePlatform);
+    const windowsHistoricalValid =
+      nativePlatform !== 'win32' ||
+      (/^[0-9]{1,24}$/.test(entry.parent.historicalExitTimeTicks) &&
+        entry.parent.exitProof?.source === 'GetProcessTimes' &&
+        entry.parent.exitProof.exitTimeTicks === entry.parent.historicalExitTimeTicks &&
+        BigInt(entry.parent.historicalExitTimeTicks) > BigInt(entry.parent.startTimeTicks));
+    const linuxHistoricalValid = nativePlatform !== 'linux' || entry.parent.exitProof?.source === 'pidfd-readable';
     if (
       !sanitized.valid ||
       sanitized.processes.length !== 1 ||
       entry.parent.historicalRecord !== true ||
-      !/^[0-9]{1,24}$/.test(entry.parent.historicalExitTimeTicks) ||
-      entry.parent.exitProof?.source !== 'GetProcessTimes' ||
-      entry.parent.exitProof.exitTimeTicks !== entry.parent.historicalExitTimeTicks ||
-      BigInt(entry.parent.historicalExitTimeTicks) <= BigInt(entry.parent.startTimeTicks)
+      !windowsHistoricalValid ||
+      !linuxHistoricalValid
     ) {
       valid = false;
       continue;
@@ -1620,7 +1624,7 @@ function sanitizeContainedProcessParents(value, metadataScope = {}, nativePlatfo
       parent: {
         ...sanitized.processes[0],
         historicalRecord: true,
-        historicalExitTimeTicks: entry.parent.historicalExitTimeTicks,
+        ...(nativePlatform === 'win32' ? { historicalExitTimeTicks: entry.parent.historicalExitTimeTicks } : {}),
         exitProof: { ...entry.parent.exitProof },
       },
     });
@@ -4880,6 +4884,7 @@ module.exports = {
   runDirectFamily,
   _test: {
     sanitizeContainedProcessDiagnostics,
+    sanitizeContainedProcessParents,
     resolveVscodeTestExtensionsDir,
     resolveActiveVscodeExtensionsDir,
     resolveOwnedWorkspacePath,

@@ -48,10 +48,12 @@ blocked/failed. Do not waive a process by executable/module basename.
    snapshot; only then may its final native containment record supply a direct
    child lineage, provided PID/creation/path/full-command identity exactly matches
    the survivor and its recorded parent is the one authenticated shutdown host
-   in the same platform identity domain. Windows additionally requires the
-   native Job's retained historical FILETIME proof that host creation precedes
-   child creation and child creation precedes host exit. Indirect, reused,
-   non-overlapping, ambiguous or foreign parents fail closed.
+   in the same platform identity domain. Windows requires the native Job's
+   retained historical FILETIME proof that host creation precedes child creation
+   and child creation precedes host exit. Linux requires the subreaper's
+   pidfd-pinned retained parent identity, matching boot/start/clock domain and
+   pidfd exit proof. Indirect, reused, non-overlapping, ambiguous or foreign
+   parents fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate
    is required. Never recapture the immutable seed after recovery.

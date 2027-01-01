@@ -33,7 +33,7 @@ const { originalProcessReleased } = require('./vscode-lifecycle-identity');
 const { evaluateLifecycleAcceptance } = require('./vscode-lifecycle-acceptance');
 const {
   spawnContainedSuiteProcess,
-  _test: { spawnContainedProcess, sanitizeContainedProcessDiagnostics, readContainmentReceipt },
+  _test: { spawnContainedProcess, sanitizeContainedProcessDiagnostics, sanitizeContainedProcessParents, readContainmentReceipt },
 } = require('./run-e2e-cli');
 
 test('CLI config and log collector share short isolated defaults without rewriting explicit profiles', () => {
@@ -1639,10 +1639,61 @@ test('Linux containment source fails tree completeness on global overflow, trave
   assert.ok(source.includes('getenv("LA_E2E_STAGED_DOTNET_INVENTORY_SHA256")'));
   assert.ok(source.includes('valid_sha256(inventory_sha256) && valid_sha256(receipt_sha256)'));
   assert.ok(source.includes('\\"stagedDotnetAdmission\\"'));
+  assert.ok(source.includes('\\"activeContainedProcessParents\\"'));
+  assert.ok(source.includes('\\"historicalRecord\\":true,\\"exitProof\\":{\\"source\\":\\"pidfd-readable\\"}'));
+  assert.ok(source.includes('indexed_parent_before((pid_t)child.parent, child.started, heads, next)'));
+  assert.ok(source.includes('candidate->started >= originals[parent_index].started'));
   assert.ok(!source.includes('admittedExtensionHosts'));
   assert.ok(!source.includes('extension_host_script'));
   assert.ok(source.includes('if (count < 0) { ownership_failed = 1; return; }'));
   assert.ok(source.includes('if (tree_count == TREE_RESPONSE_CAPACITY) { tree_complete = 0; break; }'));
+});
+
+test('Linux final survivor parent sanitizer requires exact pidfd-pinned historical identity', () => {
+  const root = '/tmp/logicapps-extensions';
+  const parent = {
+    pid: 703,
+    parentPid: 700,
+    startTimeTicks: '703',
+    identity: {
+      platform: 'linux',
+      kind: 'linux-proc-start',
+      startTimeTicks: '703',
+      bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      clockTicksPerSecond: 100,
+    },
+    metadataStatus: 'captured',
+    executablePath: `${root}/extensionHost`,
+    commandSummary: {
+      argumentCount: 1,
+      safeMarkers: [],
+      scriptOrModuleBasenames: [],
+      installerScript: 'none',
+      argv0Path: `${root}/extensionHost`,
+      sha256: 'a'.repeat(64),
+      hashEncoding: 'linux-proc-cmdline-nul-bytes',
+      payloadPaths: [`${root}/extensionHost`],
+    },
+    historicalRecord: true,
+    exitProof: { source: 'pidfd-readable' },
+  };
+  const relation = { pid: 705, parent, ambiguous: false };
+  const valid = sanitizeContainedProcessParents([relation], { LA_E2E_CLI_EXTENSIONS_DIR: root }, 'linux');
+  assert.equal(valid.valid, true);
+  assert.equal(valid.relations[0].parent.exitProof.source, 'pidfd-readable');
+  for (const changed of [
+    { ...relation, parent: { ...parent, historicalRecord: false } },
+    { ...relation, parent: { ...parent, exitProof: { source: 'GetProcessTimes' } } },
+    {
+      ...relation,
+      parent: {
+        ...parent,
+        identity: { ...parent.identity, startTimeTicks: '999' },
+      },
+    },
+  ]) {
+    assert.equal(sanitizeContainedProcessParents([changed], { LA_E2E_CLI_EXTENSIONS_DIR: root }, 'linux').valid, false);
+  }
 });
 
 test('lineage observation ring drops oldest samples while always retaining the forced final capture', () => {

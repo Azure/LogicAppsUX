@@ -32,10 +32,11 @@ Roslyn starts during extension-host termination after that snapshot, the final
 containment receipt may prove only an exact direct-child relationship to the
 authenticated shutdown host, with matching PID/creation/path/command identity
 and platform clock domain. Windows must also use retained Job history to prove
-`hostCreation <= childCreation < hostExit`; numeric PID equality is insufficient.
-This is not a basename exception or cleanup waiver; indirect, reused,
-non-overlapping, ambiguous or foreign lineage still fails, and recovery plus
-real subsequent startup remain mandatory.
+`hostCreation <= childCreation < hostExit`; Linux must use the exact pidfd-pinned
+retained parent with matching boot/start/clock identity and pidfd exit proof.
+Numeric PID equality is insufficient. This is not a basename exception or
+cleanup waiver; indirect, reused, non-overlapping, ambiguous or foreign lineage
+still fails, and recovery plus real subsequent startup remain mandatory.
 
 Staged-.NET integrity is a containment-wide launch invariant. The parent
 recomputes the admission's embedded inventory and receipt digests before launch,

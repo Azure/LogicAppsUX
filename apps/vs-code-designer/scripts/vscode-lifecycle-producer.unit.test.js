@@ -340,8 +340,8 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
       const historicalHost = {
         ...host,
         historicalRecord: true,
-        historicalExitTimeTicks: '706',
-        exitProof: { source: 'GetProcessTimes', exitTimeTicks: '706' },
+        ...(platform === 'win32' ? { historicalExitTimeTicks: '706' } : {}),
+        exitProof: platform === 'win32' ? { source: 'GetProcessTimes', exitTimeTicks: '706' } : { source: 'pidfd-readable' },
       };
       fs.writeFileSync(nativeContainmentReceipt, JSON.stringify(receipt));
       const shutdowns = [
@@ -356,7 +356,7 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
       const closure = {
         nativeContainmentReceipt,
         activeContainedProcessParentsDiagnosticsValid: true,
-        activeContainedProcessParents: platform === 'win32' ? [{ pid: survivor.pid, parent: historicalHost, ambiguous: false }] : [],
+        activeContainedProcessParents: [{ pid: survivor.pid, parent: historicalHost, ambiguous: false }],
       };
       const lineage = retainedSurvivorLineages([survivor], shutdowns, platform, closure)[0];
       assert.equal(lineage.source, 'final-native-direct-child');
@@ -391,8 +391,7 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
             retainedSurvivorLineages([copy.survivor], [{ ...shutdowns[0], nativeIdentity: { processes: [copy.host] } }], platform, {
               nativeContainmentReceipt,
               activeContainedProcessParentsDiagnosticsValid: true,
-              activeContainedProcessParents:
-                platform === 'win32' ? [{ pid: copy.survivor.pid, parent: copy.historicalHost, ambiguous: false }] : [],
+              activeContainedProcessParents: [{ pid: copy.survivor.pid, parent: copy.historicalHost, ambiguous: false }],
             }),
           /lineage|survivor|parent/
         );
@@ -414,21 +413,30 @@ test('final native receipt binds late direct-child Roslyn lineage on Windows and
             /parent|survivor/
           );
         }
-        const reusedParent = {
-          ...historicalHost,
-          startTimeTicks: '700',
-          identity: { ...historicalHost.identity, startTimeTicks: '700' },
-        };
-        assert.throws(
-          () =>
-            retainedSurvivorLineages([survivor], shutdowns, platform, {
-              nativeContainmentReceipt,
-              activeContainedProcessParentsDiagnosticsValid: true,
-              activeContainedProcessParents: [{ pid: survivor.pid, parent: reusedParent, ambiguous: false }],
-            }),
-          /parent|survivor/
-        );
       }
+      assert.throws(
+        () =>
+          retainedSurvivorLineages([survivor], shutdowns, platform, {
+            nativeContainmentReceipt,
+            activeContainedProcessParentsDiagnosticsValid: true,
+            activeContainedProcessParents: [{ pid: survivor.pid, parent: historicalHost, ambiguous: true }],
+          }),
+        /parent|survivor/
+      );
+      const reusedParent = {
+        ...historicalHost,
+        startTimeTicks: '700',
+        identity: { ...historicalHost.identity, startTimeTicks: '700' },
+      };
+      assert.throws(
+        () =>
+          retainedSurvivorLineages([survivor], shutdowns, platform, {
+            nativeContainmentReceipt,
+            activeContainedProcessParentsDiagnosticsValid: true,
+            activeContainedProcessParents: [{ pid: survivor.pid, parent: reusedParent, ambiguous: false }],
+          }),
+        /parent|survivor/
+      );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
