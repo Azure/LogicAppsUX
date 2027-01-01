@@ -39,10 +39,11 @@ race check succeeds; exit or inspection failure preserves the previous captured
 identity, while a successfully observed executable or full-command transition
 invalidates it. Every newly admitted exact PID/start identity begins with a
 bounded provisional baseline. One matching complete observation promotes a
-stable no-exec process; one pre-capture image/command change is allowed for
-normal fork-to-exec, but that replacement must then stabilize. A second change,
-poll-budget exhaustion, post-capture transition, PID reuse or exit before
-stabilization remains unavailable/invalid. Numeric PID equality is insufficient.
+replacement after one allowed fork-to-exec transition. Before any transition, a
+repeated host identity remains provisional until the bounded startup window
+closes; it cannot authorize lineage early. A second transition,
+post-window/post-capture change, PID reuse or exit before final stabilization
+remains unavailable/invalid. Numeric PID equality is insufficient.
 This is not a basename exception or cleanup waiver; indirect, reused,
 non-overlapping, ambiguous or foreign lineage still fails, and recovery plus
 real subsequent startup remain mandatory.

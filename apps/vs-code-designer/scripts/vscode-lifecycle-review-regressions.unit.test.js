@@ -1708,16 +1708,16 @@ test('Linux process refresh preserves the prior captured identity when the paren
   assert.ok(capture.indexOf('*record = candidate;') > capture.indexOf('strcmp(executable_after, candidate.executable) == 0'));
 });
 
-test('Linux provisional baseline handles stable and delayed fork-exec identities but rejects repeated exec', () => {
+test('Linux startup window handles delayed fork-exec identities and locks stable identities', () => {
   const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
   const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
   assert.ok(source.includes('int provisional;'));
-  assert.ok(source.includes('int provisional_polls;'));
-  assert.ok(source.includes('int provisional_transitions;'));
-  assert.ok(source.includes('#define PROVISIONAL_CAPTURE_POLL_LIMIT 20'));
+  assert.ok(source.includes('int startup_transition_used;'));
+  assert.ok(source.includes('int startup_window_remaining;'));
+  assert.ok(source.includes('#define STARTUP_IDENTITY_WINDOW_POLLS 20'));
   assert.ok(capture.includes('else if (!record->provisional)'));
-  assert.ok(capture.includes('else if (identity_matches)'));
-  assert.ok(capture.includes('else if (record->provisional_transitions == 0)'));
+  assert.ok(capture.includes('record->startup_transition_used || record->startup_window_remaining == 0'));
+  assert.ok(capture.includes('!record->startup_transition_used && record->startup_window_remaining > 0'));
   assert.ok(capture.includes('if (record->identity_changed) return;'));
   assert.ok(!source.includes('launched_root_pid'));
   assert.ok(!source.includes('self_executable'));
@@ -1726,15 +1726,16 @@ test('Linux provisional baseline handles stable and delayed fork-exec identities
 
   const observe = (state, sample) => {
     if (!state || state.pid !== sample.pid || state.started !== sample.started) {
-      state = { pid: sample.pid, started: sample.started, captured: false, provisional: false, polls: 0, transitions: 0 };
+      state = { pid: sample.pid, started: sample.started, captured: false, provisional: false, transitionUsed: false, window: 0 };
     }
     if (state.identityChanged) return state;
-    if (state.provisional && ++state.polls > 20) return { ...state, provisional: false, identityChanged: true };
+    if (state.provisional && state.window > 0) state.window--;
     const same = state.executable === sample.executable && state.command === sample.command;
     if (state.captured) return same ? state : { ...state, captured: false, identityChanged: true };
-    if (!state.provisional) return { ...state, ...sample, provisional: true, polls: 0, transitions: 0 };
-    if (same) return { ...state, captured: true, provisional: false };
-    if (state.transitions === 0) return { ...state, ...sample, provisional: true, transitions: 1 };
+    if (!state.provisional) return { ...state, ...sample, provisional: true, transitionUsed: false, window: 20 };
+    if (same && (state.transitionUsed || state.window === 0)) return { ...state, captured: true, provisional: false };
+    if (same) return { ...state, ...sample, provisional: true };
+    if (!state.transitionUsed && state.window > 0) return { ...state, ...sample, provisional: true, transitionUsed: true };
     return { ...state, provisional: false, identityChanged: true };
   };
   const sample = (executable, command, pid = 201, started = '12345') => ({ pid, started, executable, command });
@@ -1742,13 +1743,17 @@ test('Linux provisional baseline handles stable and delayed fork-exec identities
   let stable = observe(undefined, sample('/bin/stable', 'a'));
   assert.equal(stable.provisional, true);
   stable = observe(stable, sample('/bin/stable', 'a'));
-  assert.equal(stable.captured, true, 'A stable no-exec process captures after two complete observations');
+  assert.equal(stable.captured, false, 'A pre-transition identity cannot authorize lineage while the startup window remains');
+  while (!stable.captured) stable = observe(stable, sample('/bin/stable', 'a'));
+  assert.equal(stable.window, 0, 'A stable no-exec process locks only when the startup window closes');
 
   let delayedExec = observe(undefined, sample('/native/host', 'host', 202, '22345'));
+  delayedExec = observe(delayedExec, sample('/native/host', 'host', 202, '22345'));
+  assert.equal(delayedExec.captured, false, 'Repeated pre-exec host observations remain provisional');
   delayedExec = observe(delayedExec, sample('/bin/child', 'child', 202, '22345'));
   assert.equal(delayedExec.provisional, true);
   delayedExec = observe(delayedExec, sample('/bin/child', 'child', 202, '22345'));
-  assert.equal(delayedExec.captured, true, 'A delayed descendant fork-exec stabilizes without a root-only exemption');
+  assert.equal(delayedExec.captured, true, 'host -> host -> app -> app locks the replacement identity');
 
   let repeatedExec = observe(undefined, sample('/native/host', 'host'));
   repeatedExec = observe(repeatedExec, sample('/bin/first', 'first'));
@@ -1758,13 +1763,13 @@ test('Linux provisional baseline handles stable and delayed fork-exec identities
   const exitBeforeStable = observe(undefined, sample('/bin/short', 'short'));
   assert.equal(exitBeforeStable.captured, false, 'Exit before a second stable observation remains unavailable');
 
-  const exhausted = observe({ ...exitBeforeStable, polls: 20 }, sample('/bin/short', 'short'));
-  assert.equal(exhausted.identityChanged, true, 'A provisional identity cannot outlive its bounded poll budget');
-
   const reused = observe(exitBeforeStable, sample('/bin/reused', 'reused', 201, '99999'));
   assert.equal(reused.provisional, true);
   assert.equal(reused.started, '99999');
-  assert.equal(reused.transitions, 0, 'PID reuse starts a new provisional identity');
+  assert.equal(reused.transitionUsed, false, 'PID reuse starts a new provisional identity');
+
+  const postWindowChange = observe(stable, sample('/bin/changed', 'changed'));
+  assert.equal(postWindowChange.identityChanged, true, 'A post-window transition is rejected');
 });
 
 test('provisional and identity-changed survivors remain explicit but cannot become captured identities', () => {

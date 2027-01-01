@@ -184,8 +184,8 @@ typedef struct {
   int admitted;
   int identity_changed;
   int provisional;
-  int provisional_polls;
-  int provisional_transitions;
+  int startup_transition_used;
+  int startup_window_remaining;
   int pidfd;
   char state;
   char executable[4096];
@@ -205,7 +205,7 @@ static char boot_id[64];
 static const char *lifecycle_directory;
 
 #define HISTORY_BUCKETS 32771
-#define PROVISIONAL_CAPTURE_POLL_LIMIT 20
+#define STARTUP_IDENTITY_WINDOW_POLLS 20
 #define TREE_RESPONSE_CAPACITY 1024
 
 static int read_stat(pid_t pid, process_diagnostic *result) {
@@ -303,11 +303,7 @@ static int admitted_ancestry(pid_t pid) {
 
 static void capture_process(process_diagnostic *record) {
   if (record->identity_changed) return;
-  if (record->provisional && ++record->provisional_polls > PROVISIONAL_CAPTURE_POLL_LIMIT) {
-    record->provisional = 0;
-    record->identity_changed = 1;
-    return;
-  }
+  if (record->provisional && record->startup_window_remaining > 0) record->startup_window_remaining--;
   process_diagnostic candidate = *record;
   candidate.captured = 0;
   candidate.payload[0] = '\0';
@@ -376,16 +372,19 @@ static void capture_process(process_diagnostic *record) {
       }
     } else if (!record->provisional) {
       candidate.provisional = 1;
-      candidate.provisional_polls = 0;
-      candidate.provisional_transitions = 0;
+      candidate.startup_transition_used = 0;
+      candidate.startup_window_remaining = STARTUP_IDENTITY_WINDOW_POLLS;
       *record = candidate;
-    } else if (identity_matches) {
+    } else if (identity_matches && (record->startup_transition_used || record->startup_window_remaining == 0)) {
       candidate.captured = 1;
       candidate.provisional = 0;
       *record = candidate;
-    } else if (record->provisional_transitions == 0) {
+    } else if (identity_matches) {
       candidate.provisional = 1;
-      candidate.provisional_transitions = 1;
+      *record = candidate;
+    } else if (!record->startup_transition_used && record->startup_window_remaining > 0) {
+      candidate.provisional = 1;
+      candidate.startup_transition_used = 1;
       *record = candidate;
     } else {
       record->provisional = 0;

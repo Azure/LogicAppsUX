@@ -56,11 +56,12 @@ blocked/failed. Do not waive a process by executable/module basename.
    inspection race preserves the prior complete retained snapshot instead of
    clearing it; a successfully observed executable or full-command transition
    invalidates that identity. Every newly admitted PID/start identity uses a
-   bounded provisional baseline: the first complete identity is provisional, a
-   matching observation promotes it, and one pre-capture change may replace it
-   for normal fork-to-exec before the replacement must stabilize. A second
-   change, poll-budget exhaustion, post-capture transition, PID reuse or exit
-   before stabilization cannot authorize lineage.
+   bounded startup window: the first complete identity is provisional and cannot
+   authorize lineage while the window remains. One image/command change may
+   replace it for normal fork-to-exec; a matching replacement observation locks
+   it. Without a transition, the stable identity locks only when the window
+   closes. A second change, post-window/post-capture transition, PID reuse or
+   exit before final stabilization cannot authorize lineage.
    Indirect, reused, non-overlapping, ambiguous or foreign parents fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate
