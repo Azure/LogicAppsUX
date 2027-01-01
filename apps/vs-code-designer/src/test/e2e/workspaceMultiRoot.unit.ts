@@ -854,6 +854,7 @@ function folderMenuFixture(
     delayedProductionSubmenu?: boolean;
     collapseFirstSubmenuHover?: boolean;
     reopenedParentNotActive?: boolean;
+    reopenedParentShellFocused?: boolean;
     ambiguousReopenedParent?: boolean;
     changeRootAfterReopen?: boolean;
     swapRootResourceAfterReopen?: boolean;
@@ -1029,6 +1030,12 @@ function folderMenuFixture(
     }
     const parentCommands = Array.from(document.querySelectorAll('.context-view:last-of-type .action-menu-item')) as any[];
     const enabledParentCommands = parentCommands.filter((element) => !element.closest('[aria-disabled="true"], .disabled'));
+    const parentMenu = document.querySelector('.context-view:last-of-type .actions-container');
+    parentMenu.addEventListener('keyup', (event: any) => {
+      if (event.key === 'Home') {
+        enabledParentCommands[0].focus();
+      }
+    });
     for (const [index, command] of enabledParentCommands.entries()) {
       command.addEventListener('keyup', (event: any) => {
         if (event.key === 'Home') {
@@ -1040,7 +1047,9 @@ function folderMenuFixture(
     }
     const item = parentCommands.find((element) => element.querySelector('.action-label')?.textContent === 'Create Project (New)');
     assert.ok(item);
-    if (options.reopenedParentNotActive && contextMenuCount === 2) {
+    if (options.reopenedParentShellFocused && contextMenuCount === 2) {
+      parentMenu.focus();
+    } else if (options.reopenedParentNotActive && contextMenuCount === 2) {
       enabledParentCommands[0].focus();
     } else {
       item.focus();
@@ -1794,6 +1803,33 @@ test('Linux Mapper artifact replay focuses the unique reopened parent by its obs
       checkpoint: async () => undefined,
     });
     assert.equal(result.ownerHost, 'project', 'The activation must produce one new Mapper owner');
+    assert.equal(fixture.contextMenuCount(), 2, 'The artifact state permits exactly one recovery reopen');
+    assert.equal(fixture.commandActivationCount(), 1, 'The exact child command must activate once');
+    const keys = fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code);
+    assert.equal(keys.filter((code) => code === 'ContextMenu').length, 4);
+    assert.equal(keys.filter((code) => code === 'ArrowDown').length, 38, 'The parent is the twentieth enabled row after Home');
+    assert.deepEqual(
+      keys.filter((code) => code !== 'ContextMenu' && code !== 'ArrowDown'),
+      ['Home', 'Home', 'ArrowRight', 'ArrowRight', 'Home', 'Home', 'Enter', 'Enter']
+    );
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('Linux Mapper artifact replay accepts focus on the unique reopened parent menu shell before exact ordinal recovery', async () => {
+  const fixture = folderMenuFixture({
+    delayedProductionSubmenu: true,
+    collapseFirstSubmenuHover: true,
+    reopenedParentShellFocused: true,
+  });
+  try {
+    const result = await folderCreateNewProject(fixture.cdp, fixture.folder, Date.now() + 5000, {
+      workspaceFilePath: fixture.workspaceFilePath,
+      commandLabel: 'Add mapper',
+      checkpoint: async () => undefined,
+    });
+    assert.equal(result.ownerHost, 'project');
     assert.equal(fixture.contextMenuCount(), 2, 'The artifact state permits exactly one recovery reopen');
     assert.equal(fixture.commandActivationCount(), 1, 'The exact child command must activate once');
     const keys = fixture.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code);

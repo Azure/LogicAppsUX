@@ -538,7 +538,7 @@ export function readContextSubmenuState(cdp: CdpEvaluator, submenuLabel: string,
       };
       const active=document.activeElement;
       const activeItem=active?.closest?.('.action-menu-item');
-      const activeMenu=activeItem?.closest?.('.monaco-menu');
+      const activeMenu=active?.closest?.('.monaco-menu');
       const activeLabel=activeItem?.querySelector?.('.action-label');
       const activeLabels=[
         activeLabel ? text(activeLabel) : '',

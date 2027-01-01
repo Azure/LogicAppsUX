@@ -149,6 +149,12 @@ Require a unique physical menu owner after that retry. A nonzero ambiguous menu,
 changed focus/root set or new owner fails without redispatch or child
 activation.
 
+On the one recovery reopen, Code may focus either the exact parent action or
+the unique parent menu container. Treat both as focus inside that same physical
+menu, then use `Home` plus the observed enabled-row ordinal and reprove the
+exact parent label before opening the child. Focus outside the unique parent
+menu still fails closed.
+
 If that exact root set is already visible and the requested root is
 hit-testable, the helper goes directly to its real root gesture. It does not
 open a redundant command palette, whose focus can be displaced by a newly
