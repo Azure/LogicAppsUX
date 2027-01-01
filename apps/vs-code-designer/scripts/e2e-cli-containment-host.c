@@ -182,6 +182,7 @@ typedef struct {
   unsigned long long started;
   int captured;
   int admitted;
+  int identity_changed;
   int pidfd;
   char state;
   char executable[4096];
@@ -297,6 +298,7 @@ static int admitted_ancestry(pid_t pid) {
 }
 
 static void capture_process(process_diagnostic *record) {
+  if (record->identity_changed) return;
   process_diagnostic candidate = *record;
   candidate.captured = 0;
   candidate.payload[0] = '\0';
@@ -315,6 +317,12 @@ static void capture_process(process_diagnostic *record) {
   ssize_t size = readlinkat(proc, "exe", candidate.executable, sizeof(candidate.executable) - 1);
   if (size <= 0 || size >= (ssize_t)sizeof(candidate.executable) - 1) { close(proc); return; }
   candidate.executable[size] = '\0';
+  if (record->captured && strcmp(candidate.executable, record->executable) != 0) {
+    record->captured = 0;
+    record->identity_changed = 1;
+    close(proc);
+    return;
+  }
   int descriptor = openat(proc, "cmdline", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (descriptor < 0) { close(proc); return; }
   size_t capacity = 4 * 1024 * 1024;
@@ -348,8 +356,13 @@ static void capture_process(process_diagnostic *record) {
   ssize_t executable_size = readlinkat(proc, "exe", executable_after, sizeof(executable_after) - 1);
   if (executable_size <= 0 || executable_size >= (ssize_t)sizeof(executable_after) - 1) goto finish;
   executable_after[executable_size] = '\0';
-  if (hash_command(command, length, candidate.command_hash) == 0 &&
-      read_stat(record->pid, &after) == 0 && after.started == record->started &&
+  int command_hashed = hash_command(command, length, candidate.command_hash);
+  if (command_hashed == 0 && record->captured && strcmp(candidate.command_hash, record->command_hash) != 0) {
+    record->captured = 0;
+    record->identity_changed = 1;
+    goto finish;
+  }
+  if (command_hashed == 0 && read_stat(record->pid, &after) == 0 && after.started == record->started &&
       strcmp(executable_after, candidate.executable) == 0 && !exited(record) && boot_id[0]) {
     candidate.captured = 1;
     *record = candidate;
@@ -478,6 +491,10 @@ static int signal_owned(pid_t pid, int signal_number) {
 }
 
 static void write_process_diagnostic(FILE *stream, process_diagnostic record, int live_probe) {
+  if (record.identity_changed) {
+    fprintf(stream, "{\"pid\":%d,\"metadataStatus\":\"identity-changed\"}", record.pid);
+    return;
+  }
   if (live_probe && record.pidfd >= 0 && exited(&record)) {
     if ((live_probe == 2 || live_probe == 3) && record.captured) {
       /* Retained exited intermediates may close a live requested-root chain. */

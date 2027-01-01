@@ -1704,8 +1704,22 @@ test('Linux process refresh preserves the prior captured identity when the paren
   assert.ok(capture.includes('if (exited(record) || !admitted_ancestry(record->pid)) return;'));
   assert.ok(capture.includes('candidate.captured = 1;'));
   assert.ok(capture.includes('*record = candidate;'));
-  assert.ok(!capture.includes('record->captured = 0;'));
+  assert.ok(
+    capture.indexOf('if (exited(record) || !admitted_ancestry(record->pid)) return;') <
+      capture.indexOf('if (record->captured && strcmp(candidate.executable, record->executable) != 0)')
+  );
   assert.ok(capture.indexOf('*record = candidate;') > capture.indexOf('strcmp(executable_after, candidate.executable) == 0'));
+});
+
+test('Linux observed executable or command transition invalidates the retained identity', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  const capture = source.slice(source.indexOf('static void capture_process'), source.indexOf('static process_diagnostic *retained'));
+  assert.ok(capture.includes('if (record->identity_changed) return;'));
+  assert.ok(capture.includes('strcmp(candidate.executable, record->executable) != 0'));
+  assert.ok(capture.includes('strcmp(candidate.command_hash, record->command_hash) != 0'));
+  assert.equal((capture.match(/record->identity_changed = 1;/g) ?? []).length, 2);
+  assert.equal((capture.match(/record->captured = 0;/g) ?? []).length, 2);
+  assert.ok(source.includes('\\"metadataStatus\\":\\"identity-changed\\"'));
 });
 
 test('lineage observation ring drops oldest samples while always retaining the forced final capture', () => {

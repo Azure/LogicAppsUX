@@ -36,9 +36,15 @@ and platform clock domain. Windows must also use retained Job history to prove
 retained parent with matching boot/start/clock identity and pidfd exit proof.
 Linux command/image refresh replaces a retained snapshot only after the complete
 race check succeeds; exit or inspection failure preserves the previous captured
-identity. Numeric PID equality is insufficient. This is not a basename exception
-or cleanup waiver; indirect, reused, non-overlapping, ambiguous or foreign
-lineage still fails, and recovery plus real subsequent startup remain mandatory.
+identity, while a successfully observed executable or full-command transition
+invalidates it. Numeric PID equality is insufficient. This is not a basename
+exception or cleanup waiver; indirect, reused, non-overlapping, ambiguous or
+foreign lineage still fails, and recovery plus real subsequent startup remain
+mandatory.
+
+This trusted-repository E2E harness does not attempt invasive kernel exec
+tracing. A same-user malicious process that changes image and exits entirely
+between native observations is outside its threat model.
 
 Staged-.NET integrity is a containment-wide launch invariant. The parent
 recomputes the admission's embedded inventory and receipt digests before launch,

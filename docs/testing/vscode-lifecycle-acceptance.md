@@ -54,8 +54,9 @@ blocked/failed. Do not waive a process by executable/module basename.
    pidfd-pinned retained parent identity, matching boot/start/clock domain and
    pidfd exit proof. Linux metadata refresh is transactional: an exit or
    inspection race preserves the prior complete retained snapshot instead of
-   clearing it. Indirect, reused, non-overlapping, ambiguous or foreign parents
-   fail closed.
+   clearing it; a successfully observed executable or full-command transition
+   invalidates that identity. Indirect, reused, non-overlapping, ambiguous or
+   foreign parents fail closed.
    Only `csharp-roslyn-language-server`, role `independent-dependency`, qualifies;
    arbitrary C# programs and shared Func do not. No C# launch-receipt API gate
    is required. Never recapture the immutable seed after recovery.
@@ -135,6 +136,12 @@ The seed is an owner-captured byte inventory, not third-party cryptographic
 signing. CLI uses its already prepared dependency seed. `installationSHA256`
 identifies that prepared baseline; `payloadSHA256` identifies the exact known
 installed executable, not a new whole-installed-directory inventory.
+
+The harness assumes trusted repository/test code running as the current user.
+A same-user malicious process that execs to another image and exits entirely
+between native observations is outside this E2E threat model; covering that
+would require invasive kernel exec tracing rather than retained containment
+evidence and is intentionally not added here.
 
 ## Verdicts and reporting
 
