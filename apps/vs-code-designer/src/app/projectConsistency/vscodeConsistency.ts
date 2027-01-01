@@ -66,8 +66,9 @@ export async function ensureVSCodeFiles(context: IActionContext, projectPaths?: 
  */
 export async function ensureProjectVSCodeFiles(context: IActionContext, projectPath: string): Promise<boolean> {
   if (isProjectInitializedForVSCode(projectPath)) {
-    const expectedConfig = await getExpectedVSCodeConfigJson(projectPath);
-    const isValidConfig = await isValidVSCodeConfig(projectPath, expectedConfig);
+    const projectConfig = await getProjectConfig(projectPath);
+    const expectedConfig = await getExpectedVSCodeConfigJson(projectPath, projectConfig);
+    const isValidConfig = await isValidVSCodeConfig(projectPath, expectedConfig, projectConfig);
     if (isValidConfig) {
       return true;
     }
@@ -130,13 +131,18 @@ async function promptToInitializeProject(context: IActionContext, projectPath: s
  * @param {VSCodeConfigJson} [expectedConfig] - Optional expected configuration to compare against.
  * @returns {Promise<boolean>} A promise that resolves to `true` if the configuration is valid and up-to-date, `false` otherwise.
  */
-async function isValidVSCodeConfig(projectPath: string, expectedConfig?: VSCodeConfigJson): Promise<boolean> {
+async function isValidVSCodeConfig(
+  projectPath: string,
+  expectedConfig?: VSCodeConfigJson,
+  projectConfig?: VSCodeProjectConfig
+): Promise<boolean> {
   const [tasksJsonPath, launchJsonPath, settingsJsonPath, extensionsJsonPath] = getVSCodeFilePaths(projectPath);
   if (![tasksJsonPath, launchJsonPath, settingsJsonPath, extensionsJsonPath].every((filePath) => fse.existsSync(filePath))) {
     return false;
   }
 
-  expectedConfig = expectedConfig || (await getExpectedVSCodeConfigJson(projectPath));
+  projectConfig ??= await getProjectConfig(projectPath);
+  expectedConfig = expectedConfig || (await getExpectedVSCodeConfigJson(projectPath, projectConfig));
 
   try {
     const actualTasksJson = await fse.readJson(tasksJsonPath);
@@ -144,7 +150,7 @@ async function isValidVSCodeConfig(projectPath: string, expectedConfig?: VSCodeC
     const actualSettingsJson = await fse.readJson(settingsJsonPath);
     const actualExtensionsJson = await fse.readJson(extensionsJsonPath);
     const tasksJsonMatchesCurrentEnvironment = isDeepEqual(expectedConfig.tasksJson, actualTasksJson);
-    const portableTasksJson = tasksJsonMatchesCurrentEnvironment ? undefined : await getPortableTasksJsonWhenFuncIsInstalled(projectPath);
+    const portableTasksJson = tasksJsonMatchesCurrentEnvironment ? undefined : getPortableTasksJsonWhenFuncIsInstalled(projectConfig);
     const tasksJsonMatchesAlternateFuncState = !!portableTasksJson && isDeepEqual(portableTasksJson, actualTasksJson);
 
     return (
@@ -158,8 +164,7 @@ async function isValidVSCodeConfig(projectPath: string, expectedConfig?: VSCodeC
   }
 }
 
-async function getPortableTasksJsonWhenFuncIsInstalled(projectPath: string): Promise<ReturnType<typeof generateTasksJson> | undefined> {
-  const projectConfig = await getProjectConfig(projectPath);
+function getPortableTasksJsonWhenFuncIsInstalled(projectConfig: VSCodeProjectConfig): ReturnType<typeof generateTasksJson> | undefined {
   return projectConfig.hasFuncBinaries ? generateTasksJson({ ...projectConfig, hasFuncBinaries: false }) : undefined;
 }
 
@@ -215,9 +220,8 @@ async function writeConfigIfInvalid(filePath: string, expected: object, isValid:
   await writeFormattedJson(filePath, expected);
 }
 
-async function getExpectedVSCodeConfigJson(projectPath: string): Promise<VSCodeConfigJson> {
-  const projectConfig = await getProjectConfig(projectPath);
-
+async function getExpectedVSCodeConfigJson(projectPath: string, projectConfig?: VSCodeProjectConfig): Promise<VSCodeConfigJson> {
+  projectConfig ??= await getProjectConfig(projectPath);
   return {
     tasksJson: generateTasksJson(projectConfig),
     launchJson: generateLaunchJson(projectConfig),

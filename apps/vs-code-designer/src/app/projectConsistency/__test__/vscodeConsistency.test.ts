@@ -223,6 +223,7 @@ describe('vscodeConsistency', () => {
 
     expect(showWarningMessage).not.toHaveBeenCalled();
     expect(writeFormattedJson).not.toHaveBeenCalled();
+    expect(binariesExistSync).toHaveBeenCalledOnce();
   });
 
   it.each([
