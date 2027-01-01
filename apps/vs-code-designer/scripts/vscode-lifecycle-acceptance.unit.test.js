@@ -521,6 +521,7 @@ test('registered direct runner and outer terminal producer consume the same reta
         schemaVersion: 1,
         mechanism: model.mechanism,
         containmentEstablished: true,
+        ownershipComplete: true,
         rootPid: model.rootPid,
         rootExitCode: 0,
         rootSignal: null,

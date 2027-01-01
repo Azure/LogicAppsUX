@@ -80,17 +80,18 @@ recovery clears anything.
   NUL-separated command with kernel AF_ALG. Listener requests inspect only owned
   processes and requested ports, retaining runtime-to-launcher ancestry.
   Recovery affects only retained owners and never rewrites original survivors.
-  The extension host records the immutable staged-.NET admission, while the
-  retained native owner performs the forced final full-tree comparison after
-  host closure. A mismatch fails infrastructure cleanup; SDK hashing must not
-  consume the extension-host teardown deadline. Natural containment closure is
-  not preserved until the final inventory and receipt digests match every
-  retained extension-host admission whose exact PID/creation identity is proven
-  by the complete startup, shutdown and resource-receipt chain. A standalone
-  copied shutdown record is not an admission authority. Startup identity must
-  match its scoped native-owner receipt; inline PID/creation fields are not
-  sufficient. Once lifecycle evidence exists, its startup verdict takes
-  precedence over the ordinary containment-empty shortcut.
+  Staged-.NET integrity is scoped to the complete native containment launch, not
+  to individual extension hosts. The parent supplies its recomputed inventory
+  and receipt digests at launch; the Job/subreaper writes that exact pair into
+  its immutable final receipt. After native host exit, the parent performs the
+  forced full-tree comparison and requires exact digest equality before natural
+  closure remains verified. SDK hashing must not consume the extension-host
+  teardown deadline. Missing/mismatched launch admission, nonempty or truncated
+  containment, escapes, or final tree changes fail infrastructure cleanup.
+  Extension-host markers, observer files and reload/event accounting are not SDK
+  proof. Startup/shutdown/resource identity remains a separate exceptional
+  lifecycle contract, and once lifecycle evidence exists its startup verdict
+  takes precedence over the ordinary containment-empty shortcut.
 - `vscode-lifecycle-producer.js` verifies seed/installed executable bytes,
   correlates original capture/release receipts, requires shutdown from every
   started host across reloads, and embeds resolved subsequent startup evidence.

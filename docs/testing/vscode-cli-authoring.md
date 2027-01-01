@@ -28,16 +28,17 @@ that executable's identity. Do not require the installed directory's newly
 generated inventory to equal the original seed, and do not rebaseline the seed.
 No warmup, freeze, automatic cache preparation or new provisioning mode is needed.
 
-Staged-.NET admission remains extension-host-bound, but the forced final
-full-tree verification belongs to the retained native owner after contained host
-closure. Keep that scan outside Mocha/extension-host teardown; a changed SDK tree
-must still fail infrastructure cleanup explicitly. Recompute the admission's
-embedded inventory and receipt digests, and bind every natural closure to the
-retained host admission before accepting it. That admission is valid only
-through the full exact-identity startup-to-shutdown/resource chain; shutdown-only
-records cannot authenticate it. Require the startup's scoped native receipt and
-reuse the one lifecycle-evidence production attempt across natural binding and
-failed-containment finalization.
+Staged-.NET integrity is a containment-wide launch invariant. The parent
+recomputes the admission's embedded inventory and receipt digests before launch,
+and the native Job/subreaper records that exact digest pair in its immutable
+final receipt. After the native host exits, the parent performs the forced full
+tree verification and requires exact equality with the native launch admission.
+Keep that scan outside Mocha/extension-host teardown; a changed SDK tree must
+still fail infrastructure cleanup explicitly. Natural closure also requires
+complete, non-truncated, empty containment with no escapes. Extension-host
+markers, observer files, reload accounting, and writable request records are not
+SDK admission authorities. Exceptional lifecycle startup/shutdown/resource
+proof remains separate and reuses its one evidence-production attempt.
 
 The additive `lifecycleStartupProof` diagnostic is available only through explicit
 `--label NAME` or `--label=NAME` argv, never default/coverage config. It is not

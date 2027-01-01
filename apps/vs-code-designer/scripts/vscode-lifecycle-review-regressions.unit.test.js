@@ -70,14 +70,14 @@ test('CLI config and log collector share short isolated defaults without rewriti
   );
 });
 
-test('native containment receipt authenticates admitted extension-host identity and staged SDK digests', async () => {
+test('native containment receipt preserves containment-global staged SDK launch admission', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-extension-host-admission-'));
   try {
     const inventorySha256 = 'a'.repeat(64);
     const receiptSha256 = 'b'.repeat(64);
     const launch = spawnContainedSuiteProcess({
       executable: process.execPath,
-      childArgs: ['-e', 'setTimeout(() => {}, 500)', 'extensionHostProcess.js'],
+      childArgs: ['-e', 'setTimeout(() => {}, 500)'],
       env: {
         ...process.env,
         LA_E2E_STAGED_DOTNET_INVENTORY_SHA256: inventorySha256,
@@ -93,12 +93,9 @@ test('native containment receipt authenticates admitted extension-host identity 
     assert.equal(signal, null);
     const receipt = JSON.parse(fs.readFileSync(launch.containmentReceiptPath, 'utf8'));
     assert.equal(receipt.containmentEmpty, true);
-    assert.equal(receipt.admittedExtensionHostsTruncated, false);
-    assert.ok(Array.isArray(receipt.admittedExtensionHosts) && receipt.admittedExtensionHosts.length === 1);
-    assert.ok(
-      receipt.admittedExtensionHosts[0].commandSummary?.scriptOrModuleBasenames?.includes('extensionHostProcess.js') ||
-        receipt.admittedExtensionHosts[0].commandSummary?.safeMarkers?.includes('--type=extensionHost')
-    );
+    assert.equal(receipt.activeContainedProcessesTruncated, false);
+    assert.equal(receipt.activeContainedProcessCount, 0);
+    assert.equal(Object.hasOwn(receipt, 'admittedExtensionHosts'), false);
     assert.deepEqual(receipt.stagedDotnetAdmission, { inventorySha256, receiptSha256 });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -1615,9 +1612,11 @@ test('Linux containment source fails tree completeness on global overflow, trave
   assert.ok(source.includes('int tree_complete = !invalid && !ownership_failed;'));
   assert.ok(source.includes('if (original_count == 16384) { ownership_failed = 1; return; }'));
   assert.ok(source.includes('if (depth > 256) { ownership_failed = 1; return; }'));
-  assert.ok(source.includes('if (!strcasecmp(basename, "extensionHostProcess.js")) record->extension_host_script = 1;'));
-  assert.ok(source.includes('if (!strcasecmp(argument, "--type=extensionHost")) record->extension_host_type = 1;'));
-  assert.ok(!source.includes('strcasestr(argument, "extensionHostProcess.js")'));
+  assert.ok(source.includes('getenv("LA_E2E_STAGED_DOTNET_INVENTORY_SHA256")'));
+  assert.ok(source.includes('valid_sha256(inventory_sha256) && valid_sha256(receipt_sha256)'));
+  assert.ok(source.includes('\\"stagedDotnetAdmission\\"'));
+  assert.ok(!source.includes('admittedExtensionHosts'));
+  assert.ok(!source.includes('extension_host_script'));
   assert.ok(source.includes('if (count < 0) { ownership_failed = 1; return; }'));
   assert.ok(source.includes('if (tree_count == TREE_RESPONSE_CAPACITY) { tree_complete = 0; break; }'));
 });

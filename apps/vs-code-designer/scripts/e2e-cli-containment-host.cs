@@ -422,6 +422,16 @@ public static class E2eCliContainmentHost
         return result.Append(']').ToString();
     }
 
+    private static bool IsSha256(string value)
+    {
+        if (String.IsNullOrEmpty(value) || value.Length != 64) return false;
+        foreach (var character in value)
+        {
+            if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f'))) return false;
+        }
+        return true;
+    }
+
     private static bool SafeOwnedPath(string value)
     {
         if (String.IsNullOrEmpty(value) || !Path.IsPathRooted(value))
@@ -1443,41 +1453,20 @@ public static class E2eCliContainmentHost
             processDescriptions.Append(activeProcessDescriptions[index]);
         }
         processDescriptions.Append(']');
-        var extensionHosts = new StringBuilder("[");
-        var extensionHostCount = 0;
-        var extensionHostsTruncated = false;
-        foreach (var historical in ProcessHistory)
-        {
-            if (!historical.Description.Contains("\"extensionHostProcess.js\"") &&
-                !historical.Description.Contains("\"--type=extensionHost\""))
-            {
-                continue;
-            }
-            if (extensionHostCount == 32)
-            {
-                extensionHostsTruncated = true;
-                break;
-            }
-            if (extensionHostCount++ > 0) extensionHosts.Append(',');
-            extensionHosts.Append(historical.Description);
-        }
-        extensionHosts.Append(']');
         var inventorySha256 = Environment.GetEnvironmentVariable("LA_E2E_STAGED_DOTNET_INVENTORY_SHA256");
         var receiptSha256 = Environment.GetEnvironmentVariable("LA_E2E_STAGED_DOTNET_RECEIPT_SHA256");
         var stagedDotnetAdmission =
-            !String.IsNullOrEmpty(inventorySha256) && inventorySha256.Length == 64 &&
-            !String.IsNullOrEmpty(receiptSha256) && receiptSha256.Length == 64
+            IsSha256(inventorySha256) && IsSha256(receiptSha256)
                 ? "{\"inventorySha256\":" + JsonString(inventorySha256) + ",\"receiptSha256\":" + JsonString(receiptSha256) + "}"
                 : "null";
         var content =
             "{\"schemaVersion\":1,\"mechanism\":\"windows-job-object\",\"containmentEstablished\":true," +
+            "\"ownershipComplete\":" + (ProcessHistoryOverflow ? "false" : "true") + "," +
             "\"rootPid\":" + rootPid + ",\"rootExitCode\":" + rootExitCode + ",\"rootSignal\":null," +
             "\"containmentEmpty\":" + empty + ",\"retainedOriginalIdentitiesVerified\":" + empty + "," +
             "\"escapedDescendants\":[],\"activeContainedProcessCount\":" + activeProcesses + "," +
             "\"activeContainedProcesses\":" + processDescriptions + "," +
             "\"activeContainedProcessesTruncated\":" + (activeProcessDescriptionsTruncated ? "true" : "false") + "," +
-            "\"admittedExtensionHosts\":" + extensionHosts + "," +
-            "\"admittedExtensionHostsTruncated\":" + (extensionHostsTruncated ? "true" : "false") + "," +
             "\"stagedDotnetAdmission\":" + stagedDotnetAdmission + "," +
             "\"metadataCapturedAtUtc\":" + JsonString(metadataCapturedAtUtc) + "," +
             "\"forcedTerminationAttempted\":" + (forcedTerminationAttempted ? "true" : "false") + "," +

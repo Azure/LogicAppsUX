@@ -923,9 +923,6 @@ test('contained host closure owns the final full-tree SDK verification outside t
     inventorySha256: admission.inventorySha256,
     receiptSha256: admission.receiptSha256,
   };
-  closure.admittedExtensionHostsDiagnosticsValid = true;
-  closure.admittedExtensionHostsTruncated = false;
-  closure.admittedExtensionHosts = [{ pid: 101, metadataStatus: 'captured' }];
   bindContainedStagedDotnetVerification(closure, lifecycleLaunch);
   assert.equal(closure.verified, true);
   assert.equal(closure.lifecycleEvidence, undefined, 'Natural closure binding must not depend on extension-authored lifecycle files');
@@ -935,9 +932,6 @@ test('contained host closure owns the final full-tree SDK verification outside t
     infrastructureCleanupVerified: true,
     stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification },
     nativeStagedDotnetAdmission: { ...closure.nativeStagedDotnetAdmission, inventorySha256: 'c'.repeat(64) },
-    admittedExtensionHostsDiagnosticsValid: true,
-    admittedExtensionHostsTruncated: false,
-    admittedExtensionHosts: [...closure.admittedExtensionHosts],
   };
   bindContainedStagedDotnetVerification(replaced, lifecycleLaunch);
   assert.equal(replaced.verified, false);
@@ -972,45 +966,14 @@ test('contained host closure owns the final full-tree SDK verification outside t
   assert.match(failed.error, /synthetic immutable inventory mismatch/);
 });
 
-test('natural staged SDK closure is bound only to the native containment receipt', () => {
+test('natural staged SDK closure is bound to containment-global launch admission', () => {
   const {
     _test: { readContainmentReceipt },
   } = require('./run-e2e-cli');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-staged-admission-'));
   try {
-    const extensionsRoot = path.join(root, 'extensions');
-    const executablePath = path.join(extensionsRoot, process.platform === 'win32' ? 'Code.exe' : 'code');
-    fs.mkdirSync(path.dirname(executablePath), { recursive: true });
-    fs.writeFileSync(executablePath, 'native extension host fixture');
     const inventorySha256 = 'a'.repeat(64);
     const receiptSha256 = 'b'.repeat(64);
-    const startTimeTicks = '123456789';
-    const admittedHost = {
-      pid: 101,
-      parentPid: 100,
-      startTimeTicks,
-      identity:
-        process.platform === 'linux'
-          ? {
-              platform: 'linux',
-              kind: 'linux-proc-start',
-              startTimeTicks,
-              bootId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-              clockTicksPerSecond: 100,
-            }
-          : { platform: 'win32', kind: 'windows-filetime', startTimeTicks },
-      metadataStatus: 'captured',
-      executablePath,
-      commandSummary: {
-        argumentCount: 2,
-        safeMarkers: process.platform === 'win32' ? ['--type=extensionHost'] : [],
-        scriptOrModuleBasenames: ['extensionHostProcess.js'],
-        installerScript: 'none',
-        argv0Path: executablePath,
-        sha256: 'c'.repeat(64),
-        ...(process.platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
-      },
-    };
     const receipt = {
       schemaVersion: 1,
       mechanism: process.platform === 'win32' ? 'windows-job-object' : 'linux-subreaper',
@@ -1025,8 +988,6 @@ test('natural staged SDK closure is bound only to the native containment receipt
       activeContainedProcessCount: 0,
       activeContainedProcesses: [],
       activeContainedProcessesTruncated: false,
-      admittedExtensionHosts: [admittedHost],
-      admittedExtensionHostsTruncated: false,
       stagedDotnetAdmission: { inventorySha256, receiptSha256 },
       metadataCapturedAtUtc: new Date().toISOString(),
       forcedTerminationAttempted: false,
@@ -1037,7 +998,6 @@ test('natural staged SDK closure is bound only to the native containment receipt
     const env = {
       ...process.env,
       LA_E2E_REQUIRE_STAGED_DOTNET: '1',
-      LA_E2E_CLI_EXTENSIONS_DIR: extensionsRoot,
       LA_E2E_STAGED_DOTNET_INVENTORY_SHA256: inventorySha256,
       LA_E2E_STAGED_DOTNET_RECEIPT_SHA256: receiptSha256,
     };
@@ -1048,16 +1008,23 @@ test('natural staged SDK closure is bound only to the native containment receipt
 
     assert.equal(read(receipt).verified, true);
     fs.writeFileSync(path.join(root, 'forged.observer.jsonl'), JSON.stringify({ stagedDotnetAdmission: receipt.stagedDotnetAdmission }));
-    assert.equal(
-      read({ ...receipt, admittedExtensionHosts: [] }).verified,
-      false,
-      'Extension-authored files cannot replace native admission'
-    );
+    assert.equal(read(receipt).verified, true, 'Extension-authored files must be irrelevant to containment-global SDK proof');
     assert.equal(
       read({ ...receipt, stagedDotnetAdmission: { ...receipt.stagedDotnetAdmission, inventorySha256: 'd'.repeat(64) } }).verified,
       false
     );
     assert.equal(read({ ...receipt, stagedDotnetAdmission: undefined }).verified, false);
+    assert.equal(read({ ...receipt, activeContainedProcessesTruncated: true }).verified, false);
+    assert.equal(
+      read({
+        ...receipt,
+        containmentEmpty: false,
+        retainedOriginalIdentitiesVerified: false,
+        activeContainedProcessCount: 1,
+        activeContainedProcesses: [{ pid: 101, metadataStatus: 'inspection-failed' }],
+      }).verified,
+      false
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -1379,12 +1379,6 @@ function bindContainedStagedDotnetVerification(closure, lifecycleLaunch) {
 
   try {
     const nativeAdmission = closure.nativeStagedDotnetAdmission;
-    assert.equal(closure.admittedExtensionHostsDiagnosticsValid, true, 'Native containment extension-host diagnostics are invalid');
-    assert.equal(closure.admittedExtensionHostsTruncated, false, 'Native containment extension-host diagnostics are truncated');
-    assert.ok(
-      Array.isArray(closure.admittedExtensionHosts) && closure.admittedExtensionHosts.length > 0,
-      'Native containment receipt lacks admitted extension hosts'
-    );
     assert.equal(
       nativeAdmission?.inventorySha256,
       closure.stagedDotnetFinalVerification.inventorySha256,
@@ -1396,7 +1390,7 @@ function bindContainedStagedDotnetVerification(closure, lifecycleLaunch) {
       'Native containment staged .NET receipt digest differs from final scan'
     );
   } catch (error) {
-    const message = `Staged .NET SDK final verification is not bound to retained extension-host admission: ${
+    const message = `Staged .NET SDK final verification is not bound to native containment launch admission: ${
       error instanceof Error ? error.message : String(error)
     }`;
     closure.stagedDotnetFinalVerification = {
@@ -1454,21 +1448,7 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
     const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
     const escapedDescendants = Array.isArray(receipt.escapedDescendants) ? receipt.escapedDescendants : [];
     const processDiagnostics = sanitizeContainedProcessDiagnostics(receipt.activeContainedProcesses, metadataScope);
-    const admittedExtensionHosts = sanitizeContainedProcessDiagnostics(receipt.admittedExtensionHosts, metadataScope);
     if (receipt.ownershipComplete === false) processDiagnostics.valid = false;
-    if (receipt.ownershipComplete === false || receipt.admittedExtensionHostsTruncated === true) admittedExtensionHosts.valid = false;
-    if (
-      !admittedExtensionHosts.processes.every(
-        (process) =>
-          process.metadataStatus === 'captured' &&
-          process.identity &&
-          process.commandSummary &&
-          (process.commandSummary.safeMarkers.includes('--type=extensionHost') ||
-            process.commandSummary.scriptOrModuleBasenames.some((name) => name.toLowerCase() === 'extensionhostprocess.js'))
-      )
-    ) {
-      admittedExtensionHosts.valid = false;
-    }
     const requiresStagedDotnet = metadataScope?.LA_E2E_REQUIRE_STAGED_DOTNET === '1';
     const nativeStagedDotnetAdmission =
       receipt.stagedDotnetAdmission &&
@@ -1485,9 +1465,7 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       Boolean(
         nativeStagedDotnetAdmission &&
           nativeStagedDotnetAdmission.inventorySha256 === metadataScope.LA_E2E_STAGED_DOTNET_INVENTORY_SHA256 &&
-          nativeStagedDotnetAdmission.receiptSha256 === metadataScope.LA_E2E_STAGED_DOTNET_RECEIPT_SHA256 &&
-          admittedExtensionHosts.valid &&
-          admittedExtensionHosts.processes.length > 0
+          nativeStagedDotnetAdmission.receiptSha256 === metadataScope.LA_E2E_STAGED_DOTNET_RECEIPT_SHA256
       );
     const rootSignalNumber = receipt.rootSignal === null ? null : signalNumber(receipt.rootSignal);
     const expectedHostExitCode =
@@ -1503,10 +1481,12 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       receipt.schemaVersion === 1 &&
       receipt.mechanism === expectedMechanism &&
       receipt.containmentEstablished === true &&
-      receipt.ownershipComplete !== false &&
+      receipt.ownershipComplete === true &&
       Number.isSafeInteger(receipt.rootPid) &&
       receipt.rootPid > 0 &&
       Number.isInteger(receipt.rootExitCode) &&
+      Array.isArray(receipt.escapedDescendants) &&
+      Array.isArray(receipt.activeContainedProcesses) &&
       nativeStagedDotnetBound &&
       (receipt.rootSignal === null || Number.isInteger(rootSignalNumber));
     const containmentEmpty =
@@ -1514,7 +1494,10 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       receipt.retainedOriginalIdentitiesVerified === true &&
       receipt.forcedTerminationAttempted !== true &&
       escapedDescendants.length === 0 &&
-      (!Number.isInteger(receipt.activeContainedProcessCount) || receipt.activeContainedProcessCount === 0);
+      receipt.activeContainedProcessCount === 0 &&
+      processDiagnostics.valid &&
+      processDiagnostics.processes.length === 0 &&
+      receipt.activeContainedProcessesTruncated !== true;
     const verified = receiptShapeValid && containmentEmpty && hostOutcomeMatches;
     const verificationError = !receiptShapeValid
       ? 'Suite ownership containment receipt was malformed'
@@ -1535,9 +1518,6 @@ function readContainmentReceipt(receiptPath, hostExitCode, hostSignal, lifecycle
       activeContainedProcesses: processDiagnostics.processes,
       activeContainedProcessesDiagnosticsValid: processDiagnostics.valid,
       activeContainedProcessesTruncated: receipt.activeContainedProcessesTruncated === true,
-      admittedExtensionHosts: admittedExtensionHosts.processes,
-      admittedExtensionHostsDiagnosticsValid: admittedExtensionHosts.valid,
-      admittedExtensionHostsTruncated: receipt.admittedExtensionHostsTruncated === true,
       nativeStagedDotnetAdmission,
       metadataCapturedAtUtc:
         typeof receipt.metadataCapturedAtUtc === 'string' && receipt.metadataCapturedAtUtc.length <= 64
