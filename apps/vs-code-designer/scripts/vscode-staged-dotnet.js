@@ -715,6 +715,13 @@ function prependPathOnce(currentPath, directory) {
     .join(path.delimiter);
 }
 
+function getEnvironmentPath(env) {
+  if (process.platform === 'win32' && env.Path !== undefined) return env.Path;
+  if (env.PATH !== undefined) return env.PATH;
+  const entry = Object.entries(env).find(([key]) => key.toLowerCase() === 'path');
+  return entry?.[1];
+}
+
 function stagedDotnetEnvironment(admission, env = process.env) {
   const cliHome = path.join(admission.runtimeRoot, '.dotnet-cli-home');
   const nugetRoot = path.join(admission.runtimeRoot, '.nuget');
@@ -726,6 +733,7 @@ function stagedDotnetEnvironment(admission, env = process.env) {
   ]) {
     fs.mkdirSync(directory, { recursive: true });
   }
+  const normalizedPath = prependPathOnce(getEnvironmentPath(env), admission.stagedRoot);
   return {
     VSCODE_RUNNING_TESTS: '1',
     DOTNET_ROOT: admission.stagedRoot,
@@ -764,7 +772,7 @@ function stagedDotnetEnvironment(admission, env = process.env) {
       funcCoreTools: requiredFuncCoreToolsVersion,
       nodejs: requiredNodeJsVersion,
     }),
-    PATH: prependPathOnce(env.PATH, admission.stagedRoot),
+    ...(process.platform === 'win32' ? { Path: normalizedPath } : { PATH: normalizedPath }),
   };
 }
 

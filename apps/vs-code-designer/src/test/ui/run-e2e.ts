@@ -1550,7 +1550,13 @@ async function main(): Promise<void> {
     );
     Object.assign(process.env, stageEnvironment);
     const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(depsRoot, stageEnvironment);
-    Object.assign(process.env, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env));
+    const stagedEnvironment = stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, process.env);
+    for (const key of Object.keys(process.env)) {
+      if (key.toLowerCase() === 'path') {
+        delete process.env[key];
+      }
+    }
+    Object.assign(process.env, stagedEnvironment);
     const nodeJsDir = resolveNodeBinDir(depsRoot);
     const funcToolsDir = path.join(depsRoot, 'FuncCoreTools');
     const funcExecutable = process.platform === 'win32' ? 'func.exe' : 'func';

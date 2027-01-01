@@ -3398,7 +3398,11 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
   const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(runtimeDependenciesRoot, childEnv);
   process.env.LA_E2E_RUNTIME_DEPS_ROOT = runtimeDependenciesRoot;
   process.env.LA_E2E_DOTNET_STAGE_OWNER = dotnetAdmission.ownerToken;
-  Object.assign(childEnv, stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, childEnv), {
+  const stagedEnvironment = stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, childEnv);
+  for (const key of Object.keys(childEnv)) {
+    if (key.toLowerCase() === 'path') delete childEnv[key];
+  }
+  Object.assign(childEnv, stagedEnvironment, {
     LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
     LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot,
   });

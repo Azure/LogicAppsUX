@@ -415,6 +415,7 @@ test('consumer job normalization overrides every producer-job SDK path before co
     DOTNET_ROOT: path.join(producerRoot, 'DotNetSDK'),
     LA_E2E_DOTNET_STAGE_OWNER: 'consumer-owner',
   });
+
   const expectedDotnet = path.join(consumerRoot, 'DotNetSDK');
   assert.equal(normalized.LA_E2E_RUNTIME_DEPS_ROOT, consumerRoot);
   assert.equal(normalized.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, consumerRoot);
@@ -423,6 +424,33 @@ test('consumer job normalization overrides every producer-job SDK path before co
   }
   assert.equal(normalized.LA_E2E_DOTNET_STAGE_OWNER, 'consumer-owner');
 });
+
+test(
+  'Windows SDK normalization preserves workspace vscode-test resolution for process spawn',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-test-path-control-'));
+    try {
+      const fixture = provisionFixture(root);
+      const workspaceBin = path.join(root, 'workspace', 'node_modules', '.bin');
+      fs.mkdirSync(workspaceBin, { recursive: true });
+      fs.writeFileSync(path.join(workspaceBin, 'vscode-test.cmd'), '@echo off\r\necho resolved\r\n');
+      const admission = staged.stageDotnetSdk(fixture.runtimeRoot, admissionEnv(fixture), { execFileSync: fakeExec });
+      const environment = {
+        ...process.env,
+        ...staged.stagedDotnetEnvironment(admission, { ...process.env, Path: `${workspaceBin}${path.delimiter}${process.env.Path || ''}` }),
+      };
+      for (const key of Object.keys(environment)) {
+        if (key.toLowerCase() === 'path' && key !== 'Path') delete environment[key];
+      }
+      const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'vscode-test'], { env: environment, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /resolved/);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
 
 test('direct provisioning writes one immutable full-tree admission with modes and no second copy', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'staged-dotnet-valid-'));
@@ -456,7 +484,14 @@ test('direct provisioning writes one immutable full-tree admission with modes an
     const environment = staged.stagedDotnetEnvironment(admission, {
       PATH: `${admission.stagedRoot}${path.delimiter}other${path.delimiter}${admission.stagedRoot}`,
     });
-    assert.equal(environment.PATH.split(path.delimiter).filter((entry) => entry === admission.stagedRoot).length, 1);
+    const environmentPath = environment.Path || environment.PATH;
+    assert.equal(environmentPath.split(path.delimiter).filter((entry) => entry === admission.stagedRoot).length, 1);
+    if (process.platform === 'win32') {
+      const windowsEnvironment = staged.stagedDotnetEnvironment(admission, { Path: `workspace-bin${path.delimiter}tool-bin` });
+      assert.equal(windowsEnvironment.PATH, undefined);
+      assert.ok(windowsEnvironment.Path.includes('workspace-bin'));
+      assert.ok(windowsEnvironment.Path.includes('tool-bin'));
+    }
     assert.equal(environment.LA_E2E_RUNTIME_DEPS_ROOT, fixture.runtimeRoot);
     assert.equal(environment.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, fixture.runtimeRoot);
     assert.equal(environment.DOTNET_CLI_HOME, path.join(fixture.runtimeRoot, '.dotnet-cli-home'));
