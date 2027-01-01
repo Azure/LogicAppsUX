@@ -137,7 +137,7 @@ export function sameExplorerRootBackingIdentity(
 // The debug quick-access producer uses a configuration label and a separate
 // workspace description. The parenthesized label belongs to the debug toolbar
 // dropdown, not to Debug: Select and Start Debugging.
-export function readQuickInputState(cdp: CdpEvaluator, expected?: { name: string; workspace: string }) {
+export function readQuickInputState(cdp: CdpEvaluator, expected?: { name: string; workspace?: string }) {
   return cdp.evaluate<{
     quickInputVisible: boolean;
     text: string;
@@ -166,7 +166,8 @@ export function readQuickInputState(cdp: CdpEvaluator, expected?: { name: string
       const candidates=rows.map(read);
       const expected=${JSON.stringify(expected)};
       const matches=expected ? rows.filter((row,index) =>
-        candidates[index].text===expected.name && candidates[index].workspace===expected.workspace &&
+        candidates[index].text===expected.name &&
+        (expected.workspace===undefined || candidates[index].workspace===expected.workspace) &&
         candidates[index].enabled) : [];
       const enabledRows=rows.filter((row,index) => candidates[index].enabled);
       const matchIndex=matches.length===1 ? enabledRows.indexOf(matches[0]) : -1;
@@ -187,7 +188,7 @@ export function readQuickInputState(cdp: CdpEvaluator, expected?: { name: string
 
 // Diagnostics only: retain actual input/focus/candidate boundaries for this
 // family without changing shared command selection, input or acceptance.
-export async function command(cdp: CdpEvaluator, title: string, deadline: number): Promise<void> {
+function observeCommandInput(cdp: CdpEvaluator, title: string) {
   const capture = async (operationCode: number, error?: unknown) => {
     try {
       const state = await readQuickInputState(cdp);
@@ -209,10 +210,68 @@ export async function command(cdp: CdpEvaluator, title: string, deadline: number
       return result;
     },
   };
+  return { capture, observed };
+}
+
+export async function command(cdp: CdpEvaluator, title: string, deadline: number): Promise<void> {
+  const { capture, observed } = observeCommandInput(cdp, title);
   try {
     await workbenchCommand(observed, title, deadline);
   } catch (error) {
     await capture(3, error);
+    throw error;
+  }
+}
+
+export async function openFolderDebugConfigurationPicker(cdp: CdpEvaluator, deadline: number): Promise<void> {
+  const title = 'Debug: Select and Start Debugging';
+  const { capture, observed } = observeCommandInput(cdp, title);
+  const span = trace.start('multi-root-debug-command-pick', { title });
+  let state: Awaited<ReturnType<typeof readQuickInputState>> | undefined;
+  try {
+    for (const type of ['keyDown', 'keyUp']) {
+      await observed.send('Input.dispatchKeyEvent', {
+        type,
+        key: 'P',
+        code: 'KeyP',
+        modifiers: 10,
+        windowsVirtualKeyCode: 80,
+      });
+    }
+    await poll(
+      () => readQuickInputState(observed),
+      (value) => value.quickInputVisible && value.active,
+      deadline,
+      { operation: 'multi-root-debug-command-palette' }
+    );
+    await observed.send('Input.insertText', { text: title });
+    state = await poll(
+      () => readQuickInputState(observed, { name: title }),
+      (value) => value.matches === 1 && value.matchIndex >= 0,
+      deadline,
+      { operation: 'multi-root-debug-command-exact' }
+    );
+    await pressKey(observed, 'Home', 'Home', 36);
+    for (let index = 0; index < state.matchIndex; index++) {
+      await pressKey(observed, 'ArrowDown', 'ArrowDown', 40);
+    }
+    state = await poll(
+      () => readQuickInputState(observed, { name: title }),
+      (value) => value.matches === 1 && value.activeMatch,
+      deadline,
+      { operation: 'multi-root-debug-command-keyboard-exact' }
+    );
+    await pressKey(observed, 'Enter', 'Enter', 13);
+    state = await poll(
+      () => readQuickInputState(observed),
+      (value) => value.quickInputVisible && value.candidates.some((candidate) => candidate.workspace.length > 0),
+      deadline,
+      { operation: 'multi-root-debug-picker-open' }
+    );
+    span.end({ state });
+  } catch (error) {
+    await capture(3, error);
+    span.fail(error, { state });
     throw error;
   }
 }

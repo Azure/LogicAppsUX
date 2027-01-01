@@ -49,6 +49,7 @@ import {
   assertSequentialDebug,
   explorerRootBackingMatchesPhysicalPath,
   folderCreateNewProject,
+  openFolderDebugConfigurationPicker,
   poll,
   readQuickInputState,
   selectFolderDebugConfiguration,
@@ -1199,6 +1200,110 @@ function debugPickerFixture() {
   input.focus();
   return fixture;
 }
+
+function linuxDebugCommandPickerReplayFixture() {
+  const fixture = folderMenuFixture();
+  const widget = fixture.document.querySelector('.quick-input-widget');
+  const commandTitle = 'Debug: Select and Start Debugging';
+  let targetActivated = false;
+  const showDebugPicker = () => {
+    widget.innerHTML = `<input value="debug ">
+      <div class="quick-input-list"><div class="monaco-list" aria-activedescendant="">
+        <div id="other-debug-config" class="monaco-list-row" data-box="10,30,300,25">
+          <span class="label-name">Attach to Logic App</span><span class="label-description">Other root</span>
+        </div>
+        <div id="target-debug-config" class="monaco-list-row" data-box="10,60,300,25">
+          <span class="label-name">Attach to Logic App</span><span class="label-description">Root alias</span>
+        </div>
+      </div></div>`;
+    const input = widget.querySelector('input');
+    const list = widget.querySelector('.monaco-list');
+    const rows = Array.from(widget.querySelectorAll('.monaco-list-row')) as any[];
+    let activeIndex = -1;
+    const select = (index: number) => {
+      activeIndex = Math.max(0, Math.min(index, rows.length - 1));
+      rows.forEach((row, rowIndex) => {
+        row.classList.toggle('focused', rowIndex === activeIndex);
+        row.setAttribute('aria-selected', rowIndex === activeIndex ? 'true' : 'false');
+      });
+      list.setAttribute('aria-activedescendant', rows[activeIndex].id);
+    };
+    input.addEventListener('keyup', (event: any) => {
+      if (event.key === 'Home') {
+        select(0);
+      } else if (event.key === 'ArrowDown') {
+        select(activeIndex + 1);
+      } else if (event.key === 'Enter' && activeIndex >= 0) {
+        rows[activeIndex].click();
+      }
+    });
+    widget.querySelector('#target-debug-config').addEventListener('click', () => {
+      targetActivated = true;
+    });
+    input.focus();
+  };
+  const showCommandPalette = () => {
+    widget.innerHTML = `<input value=">">
+      <div class="quick-input-list"><div class="monaco-list" aria-activedescendant="">
+        <div id="debug-select-command" class="monaco-list-row" data-box="10,30,300,25">
+          <span class="label-name">${commandTitle}</span>
+        </div>
+      </div></div>`;
+    const input = widget.querySelector('input');
+    const list = widget.querySelector('.monaco-list');
+    const row = widget.querySelector('#debug-select-command');
+    input.addEventListener('keyup', (event: any) => {
+      if (event.key === 'Home') {
+        row.classList.add('focused');
+        row.setAttribute('aria-selected', 'true');
+        list.setAttribute('aria-activedescendant', row.id);
+      } else if (event.key === 'Enter' && row.getAttribute('aria-selected') === 'true') {
+        showDebugPicker();
+      }
+    });
+    row.addEventListener('click', () => {
+      widget.style.display = 'none';
+    });
+    input.focus();
+  };
+  fixture.document.addEventListener('keydown', (event: any) => {
+    if (event.code === 'KeyP') {
+      widget.style.display = 'block';
+      showCommandPalette();
+    }
+  });
+  return {
+    ...fixture,
+    targetActivated: () => targetActivated,
+  };
+}
+
+test('Linux 1.151.1 third-root command replay keyboard-activates the exact debug picker before exact config selection', async () => {
+  const f = linuxDebugCommandPickerReplayFixture();
+  try {
+    await multiRootCommand(f.cdp, 'Debug: Select and Start Debugging', Date.now() + 2000);
+    assert.equal((await readQuickInputState(f.cdp)).quickInputVisible, false, 'The captured pointer path closed without a debug picker');
+    f.sent.length = 0;
+    await openFolderDebugConfigurationPicker(f.cdp, Date.now() + 2000);
+    await selectFolderDebugConfiguration(
+      f.cdp,
+      { workspaceFilePath: f.workspaceFilePath, folder: f.folder, name: 'Attach to Logic App' },
+      Date.now() + 2000
+    );
+    assert.equal(f.targetActivated(), true);
+    assert.equal(
+      f.sent.some((entry) => entry.method === 'Input.dispatchMouseEvent'),
+      false,
+      'The Linux replay must not route command activation through the pointer path that only closed the palette'
+    );
+    assert.deepEqual(
+      f.sent.filter((entry) => entry.method === 'Input.dispatchKeyEvent').map((entry) => entry.params.code),
+      ['KeyP', 'KeyP', 'Home', 'Home', 'Enter', 'Enter', 'Home', 'Home', 'ArrowDown', 'ArrowDown', 'Enter', 'Enter']
+    );
+  } finally {
+    f.dispose();
+  }
+});
 
 test('real debug quick-access DOM binds separate exact configuration label and persisted physical-root description', async () => {
   const f = debugPickerFixture();

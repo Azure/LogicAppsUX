@@ -104,6 +104,11 @@ all public/private OGF mappings remain parent-owned and unchanged here.
    family retains bounded hash-only input/focus/candidate receipts; these
    cannot substitute for real session start, ownership, toolbar and termination
    evidence.
+   Open that list by keyboard-activating the exact enabled
+   **Debug: Select and Start Debugging** command at its observed command-palette
+   ordinal, then require a visible picker with folder-qualified candidates.
+   A pointer click that only closes the command palette is not picker-open
+   evidence and is not retried.
    Stop each session through the recorder extension that observed its exact
    native session ID. The harness writes a one-shot request bound to the current
    recorder boot, ID, configuration name, type and physical workspace folder;

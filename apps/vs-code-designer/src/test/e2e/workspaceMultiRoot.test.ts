@@ -16,6 +16,7 @@ import {
   command,
   debugEvents,
   folderCreateNewProject,
+  openFolderDebugConfigurationPicker,
   poll,
   readLogicAppRoots,
   readWorkbench,
@@ -224,7 +225,7 @@ export async function runWorkspaceMultiRootUi(options: MultiRootOptions) {
         ),
         'Duplicate debug request'
       );
-      await command(workbench, 'Debug: Select and Start Debugging', phase);
+      await openFolderDebugConfigurationPicker(workbench, phase);
       await selectFolderDebugConfiguration(workbench, { workspaceFilePath: workspace.wsFilePath, folder, name: config.name }, phase);
       let promptHandled = false;
       const debugState = await poll(
