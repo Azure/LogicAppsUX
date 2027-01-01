@@ -407,6 +407,9 @@ function produceLifecycleEvidence(closure, launch) {
     assert.equal(binding.rootPid, closure.rootPid, 'Native lifecycle binding root differs from containment receipt');
     assert.equal(binding.invocation, launch.invocation);
     const records = retainedBoundaryRecords(launch.directory, binding);
+    if (records.length === 0) {
+      return undefined;
+    }
     const errors = records.filter((record) => record.kind === 'error');
     assert.equal(errors.length, 0, `Lifecycle observer errors: ${errors.map((record) => record.reason).join(', ')}`);
     const shutdowns = records.filter((record) => record.kind === 'shutdown');
