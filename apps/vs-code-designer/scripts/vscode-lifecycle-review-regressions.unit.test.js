@@ -540,14 +540,14 @@ function recorderHarness(f, install) {
     },
     { filename: 'actual-codeful-recorder-main.js' }
   );
-  module.exports.activate(f.context);
+  const activation = module.exports.activate(f.context);
   const trigger = () => {
     fs.writeFileSync(path.join(f.launch.directory, 'shutdown.trigger'), '');
     const timer = [...intervals.values()].find((entry) => entry.ms === 100);
     assert.ok(timer);
     timer.callback();
   };
-  return { exports: module.exports, trigger, intervals };
+  return { activation, exports: module.exports, trigger, intervals };
 }
 
 function observerHarness(f, deactivate, appendFileSync, controls = {}) {
@@ -942,6 +942,7 @@ test('CLI recorder real reload hook awaits pending observer installation and ori
       installFinished = async () => {
         observer = await harness.install();
         resolve({
+          receipt: observer.receipt,
           shutdown: observer.shutdown,
           dispose: () => {
             disposals++;
@@ -954,11 +955,19 @@ test('CLI recorder real reload hook awaits pending observer installation and ori
   try {
     const activated = recorder.activate(f.context);
     assert.equal(activated.then, undefined, 'VS Code must register deactivate before the asynchronous observation completes');
+    assert.equal(typeof activated.getReceipt, 'function');
+    let receiptResolved = false;
+    const receipt = activated.getReceipt().then((value) => {
+      receiptResolved = true;
+      return value;
+    });
     const reload = recorder.deactivate();
     const teardown = activated.shutdown();
     assert.equal(reload, teardown, 'Reload and last teardown share the same awaited hook');
     assert.equal(calls, 0);
+    assert.equal(receiptResolved, false, 'Receipt access must await the original observer installation');
     await installFinished();
+    assert.equal(await receipt, observer.receipt);
     await started;
     assert.equal(calls, 1);
     assert.equal(disposals, 0);
@@ -2159,6 +2168,7 @@ test('actual recorder file-trigger/exported-deactivate race has one actual shutd
       },
     }));
     try {
+      assert.equal(typeof harness.activation.getReceipt, 'function');
       harness.trigger();
       const deactivation = harness.exports.deactivate();
       await started;

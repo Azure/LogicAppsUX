@@ -575,6 +575,11 @@ function activate(context) {
       return await runCommand(eventsFile, commandId, typeof requestId === 'string' ? requestId : '');
     })
   );
+
+  return {
+    shutdown: shutdownLifecycle,
+    getReceipt: async () => (await lifecycle)?.receipt,
+  };
 }
 
 function deactivate() {

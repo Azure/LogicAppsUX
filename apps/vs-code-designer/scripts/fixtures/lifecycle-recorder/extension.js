@@ -10,7 +10,10 @@ exports.activate = (context) => {
   // must await it, not silently skip an observer that is still being installed.
   installation = installLifecycleObserver(vscode, process.env, context);
   installation.catch((error) => console.error('[lifecycle-recorder] observer installation failed', error));
-  return { shutdown: exports.deactivate };
+  return {
+    shutdown: exports.deactivate,
+    getReceipt: async () => (await installation)?.receipt,
+  };
 };
 exports.deactivate = () => {
   if (!finishing) {
