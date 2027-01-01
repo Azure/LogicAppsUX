@@ -267,6 +267,7 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
     testOrderedEvidenceInitializationRejectsMismatchBeforeMutation();
     await testBatchSuiteScopedCredentials();
     await testBatchContinuesAfterOrdinaryFailure();
+    await testBatchStopsAfterRuntimePreflightFailure();
     await testBatchStopsAfterContainmentBreach();
     await testRunSuiteWrapperProcessWritesStructuredResults();
     await testBatchRegenerationRejectsMissingStagingEvidence();
@@ -2148,7 +2149,10 @@ async function testLifecycleEvidenceRouteFailureFailsRunAndTerminal() {
   fs.mkdirSync(path.join(profile, 'logs'), { recursive: true });
   fs.mkdirSync(runtimeRoot, { recursive: true });
   fs.writeFileSync(path.join(profile, 'logs', 'main.log'), 'unit profile log\n');
+  const previousRuntimeRoot = process.env.LA_E2E_RUNTIME_DEPS_ROOT;
+  const previousStageOwner = process.env.LA_E2E_DOTNET_STAGE_OWNER;
   let exitCode = 0;
+  let routeError;
   try {
     await runVscodeTest(
       ['--label', 'unitTests'],
@@ -2181,13 +2185,17 @@ async function testLifecycleEvidenceRouteFailureFailsRunAndTerminal() {
     );
   } catch (error) {
     exitCode = 1;
-    assert.match(String(error), /lifecycle routing/);
-    assert.match(
-      error.errors.map((entry) => (entry instanceof Error ? entry.message : String(entry))).join('; '),
-      /unit lifecycle route notification failed/
-    );
+    routeError = error;
+  } finally {
+    restoreProcessEnvironmentValue('LA_E2E_RUNTIME_DEPS_ROOT', previousRuntimeRoot);
+    restoreProcessEnvironmentValue('LA_E2E_DOTNET_STAGE_OWNER', previousStageOwner);
   }
   assert.strictEqual(exitCode, 1, 'Lifecycle route notification loss must make runVscodeTest fail');
+  assert.match(String(routeError), /lifecycle routing/);
+  assert.match(
+    routeError.errors.map((entry) => (entry instanceof Error ? entry.message : String(entry))).join('; '),
+    /unit lifecycle route notification failed/
+  );
   const terminal = JSON.parse(fs.readFileSync(terminalPath, 'utf8'));
   assert.strictEqual(terminal.complete, false);
   assert.match(terminal.diagnosticsError, /unit lifecycle route notification failed/);
@@ -2909,6 +2917,7 @@ async function testBatchContinuesAfterOrdinaryFailure() {
     suites,
     batchRoot,
     seedDir,
+    baseEnv: unitBatchRuntimeEnvironment(),
     runSuite: async ({ suite, context, env }) => {
       assert.strictEqual(fs.existsSync(path.join(context.extensionsDir, CONTENT_MANIFEST_NAME)), true);
       assert.strictEqual(env.LA_E2E_CLI_PREPARED_EXTENSIONS_DIR, seedDir);
@@ -2930,6 +2939,41 @@ async function testBatchContinuesAfterOrdinaryFailure() {
   );
 }
 
+async function testBatchStopsAfterRuntimePreflightFailure() {
+  const suites = [SUITE_REGISTRY.unitTests, SUITE_REGISTRY.createWorkspaceBehavior];
+  const batchRoot = path.join(tempRoot, 'batch-runtime-preflight-failure');
+  const seedDir = path.join(tempRoot, 'batch-runtime-preflight-seed');
+  const invalidRuntimeRoot = path.join(tempRoot, 'batch-runtime-preflight-unprovisioned');
+  fs.mkdirSync(seedDir, { recursive: true });
+  fs.mkdirSync(invalidRuntimeRoot, { recursive: true });
+  createPreparedExtensionsSeed(seedDir);
+  const launched = [];
+  const aggregate = await runBatchSuites({
+    suites,
+    batchRoot,
+    seedDir,
+    baseEnv: {
+      LA_E2E_RUNTIME_DEPS_ROOT: invalidRuntimeRoot,
+      LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: invalidRuntimeRoot,
+      LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
+    },
+    runSuite: async ({ suite, context }) => {
+      launched.push(suite.id);
+      writeSuiteTerminalAndCleanup(context, { exitCode: 1 });
+      return { exitCode: 1, signal: null, output: '1 failing\n' };
+    },
+  });
+
+  assert.deepStrictEqual(launched, ['unitTests']);
+  assert.strictEqual(aggregate.containmentBreach, true);
+  assert.strictEqual(aggregate.stoppedAfter, 'unitTests');
+  assert.match(aggregate.suites[0].reason, /lacks provisioning\/admission identity/);
+  assert.deepStrictEqual(
+    aggregate.suites.map((suite) => suite.finalOutcome),
+    ['infrastructureFailure', 'blocked']
+  );
+}
+
 async function testBatchStopsAfterContainmentBreach() {
   const suites = [SUITE_REGISTRY.unitTests, SUITE_REGISTRY.createWorkspaceBehavior];
   const batchRoot = path.join(tempRoot, 'batch-breach');
@@ -2941,6 +2985,7 @@ async function testBatchStopsAfterContainmentBreach() {
     suites,
     batchRoot,
     seedDir,
+    baseEnv: unitBatchRuntimeEnvironment(),
     runSuite: async ({ suite, context }) => {
       launched.push(suite.id);
       writeSuiteTerminalAndCleanup(context, { exitCode: 1, cleanupVerified: false });
@@ -3020,6 +3065,23 @@ async function testBatchStopsAfterContainmentBreach() {
     }).category,
     'containmentBreach'
   );
+}
+
+function unitBatchRuntimeEnvironment() {
+  return {
+    LA_E2E_RUNTIME_DEPS_ROOT: unitRuntimeRoot,
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: unitRuntimeRoot,
+    LA_E2E_DOTNET_PROVISION_OWNER: unitRuntimeOwner,
+    LA_E2E_RUNTIME_ROOT_LIFETIME: 'job',
+  };
+}
+
+function restoreProcessEnvironmentValue(name, value) {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
 }
 
 async function testRunSuiteWrapperProcessWritesStructuredResults() {
