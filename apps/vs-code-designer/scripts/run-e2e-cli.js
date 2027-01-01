@@ -1145,8 +1145,7 @@ function runSuiteWrapperProcess({ suite, context, env, visibleDelayMs, timeoutMs
       bindContainedStagedDotnetVerification(processCleanup, launch.lifecycleLaunch);
       launch.lifecycleLaunch.closed = true;
       if (!processCleanup.verified) {
-        const evidence = produceLifecycleEvidence(processCleanup, launch.lifecycleLaunch);
-        if (evidence) processCleanup.lifecycleEvidence = evidence;
+        const evidence = produceContainedLifecycleEvidence(processCleanup, launch.lifecycleLaunch);
         processCleanup.lifecycleAcceptance = evaluateLifecycleAcceptance(processCleanup, evidence);
         launch.lifecycleLaunch.requiresStartup = processCleanup.lifecycleAcceptance.product === 'pending-startup';
       }
@@ -1323,8 +1322,7 @@ function spawnContainedProcess(executable, args, options) {
       bindContainedStagedDotnetVerification(closure, lifecycleLaunch);
       lifecycleLaunch.closed = true;
       if (!closure.verified) {
-        const evidence = produceLifecycleEvidence(closure, lifecycleLaunch);
-        if (evidence) closure.lifecycleEvidence = evidence;
+        const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch);
         closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
         lifecycleLaunch.requiresStartup = closure.lifecycleAcceptance.product === 'pending-startup';
       }
@@ -1380,13 +1378,10 @@ function bindContainedStagedDotnetVerification(closure, lifecycleLaunch, produce
   }
 
   try {
-    const evidence = produce(closure, lifecycleLaunch);
+    const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch, produce);
     if (!evidence) {
       throw new Error(closure.lifecycleProducerError || 'Authenticated lifecycle evidence unavailable');
     }
-    closure.lifecycleEvidence = evidence;
-    closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
-    lifecycleLaunch.requiresStartup = closure.lifecycleAcceptance.product === 'pending-startup';
   } catch (error) {
     const message = `Staged .NET SDK final verification is not bound to retained extension-host admission: ${
       error instanceof Error ? error.message : String(error)
@@ -1403,6 +1398,20 @@ function bindContainedStagedDotnetVerification(closure, lifecycleLaunch, produce
     closure.error = [closure.error, message].filter(Boolean).join('; ');
   }
   return closure;
+}
+
+function produceContainedLifecycleEvidence(closure, lifecycleLaunch, produce = produceLifecycleEvidence) {
+  if (closure.lifecycleEvidenceProductionAttempted === true) {
+    return closure.lifecycleEvidence;
+  }
+  closure.lifecycleEvidenceProductionAttempted = true;
+  const evidence = produce(closure, lifecycleLaunch);
+  if (evidence) {
+    closure.lifecycleEvidence = evidence;
+    closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
+    lifecycleLaunch.requiresStartup = closure.lifecycleAcceptance.product === 'pending-startup';
+  }
+  return evidence;
 }
 
 function reportOwnedProcessClosure(closure) {
@@ -4797,6 +4806,7 @@ module.exports = {
     resolveBatchRuntimeEnvironment,
     finalizeContainedStagedDotnetVerification,
     bindContainedStagedDotnetVerification,
+    produceContainedLifecycleEvidence,
     beginDirectRegenerationEvidence,
     writeDirectRegenerationEvidence,
     publishRegenerationStageEvidence,

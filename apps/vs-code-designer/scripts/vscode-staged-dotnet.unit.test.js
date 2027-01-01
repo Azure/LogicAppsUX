@@ -874,7 +874,7 @@ test('top-level batch runtime resolution provisions once and forwards both autho
 
 test('contained host closure owns the final full-tree SDK verification outside the lifecycle hook', () => {
   const {
-    _test: { bindContainedStagedDotnetVerification, finalizeContainedStagedDotnetVerification },
+    _test: { bindContainedStagedDotnetVerification, finalizeContainedStagedDotnetVerification, produceContainedLifecycleEvidence },
   } = require('./run-e2e-cli');
   const root = path.join(os.tmpdir(), 'contained-final-sdk-verification');
   const admission = {
@@ -922,7 +922,11 @@ test('contained host closure owns the final full-tree SDK verification outside t
   assert.equal(closure.verified, true);
   assert.deepEqual(closure.lifecycleEvidence, { schemaVersion: 1, authenticated: true });
 
-  const replaced = { ...closure, stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification } };
+  const replaced = {
+    verified: true,
+    infrastructureCleanupVerified: true,
+    stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification },
+  };
   bindContainedStagedDotnetVerification(replaced, lifecycleLaunch, () => {
     replaced.lifecycleProducerError = 'synthetic replaced tree and receipt differ from retained host admission';
     return undefined;
@@ -931,6 +935,17 @@ test('contained host closure owns the final full-tree SDK verification outside t
   assert.equal(replaced.infrastructureCleanupVerified, false);
   assert.equal(replaced.stagedDotnetFinalVerification.verified, false);
   assert.match(replaced.error, /replaced tree and receipt/);
+
+  const failedContainment = { verified: false, stagedDotnetFinalVerification: { verified: true } };
+  let productionCalls = 0;
+  const produce = () => {
+    productionCalls++;
+    failedContainment.lifecycleProducerError = 'synthetic evidence failure';
+    return undefined;
+  };
+  bindContainedStagedDotnetVerification(failedContainment, lifecycleLaunch, produce);
+  produceContainedLifecycleEvidence(failedContainment, lifecycleLaunch, produce);
+  assert.equal(productionCalls, 1, 'Natural binding and failed containment fallback must share one producer call');
 
   const failed = { verified: true, infrastructureCleanupVerified: true };
   finalizeContainedStagedDotnetVerification(

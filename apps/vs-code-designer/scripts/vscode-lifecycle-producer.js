@@ -415,6 +415,34 @@ function produceLifecycleEvidence(closure, launch) {
     // Multiple extension hosts (reload/multi-root) all have to finish; selecting
     // one successful host must not hide a missing or failed sibling shutdown.
     const startups = records.filter((record) => record.kind === 'startup');
+    for (const startup of startups) {
+      assert.equal(startup.source, 'logicapps-subsequent-startup', 'Lifecycle startup source is not authenticated');
+      assert.equal(startup.verified, true, 'Lifecycle startup was not verified by the extension host');
+      assert.equal(startup.invocation, startup.nativeOwnerInvocation, 'Lifecycle startup invocation differs from its native owner');
+      const identity = startup.nativeIdentity;
+      assert.ok(identity?.receipt, 'Lifecycle startup lacks scoped native identity receipt');
+      const relativeIdentityReceipt = path.relative(startup.nativeOwnerDirectory, identity.receipt);
+      assert.ok(
+        relativeIdentityReceipt && !relativeIdentityReceipt.startsWith('..') && !path.isAbsolute(relativeIdentityReceipt),
+        'Lifecycle startup native identity receipt escaped its owner'
+      );
+      const nativeIdentity = read(identity.receipt);
+      const inlineIdentity = { ...identity };
+      delete inlineIdentity.receipt;
+      assert.deepEqual(nativeIdentity, inlineIdentity, 'Lifecycle startup inline identity differs from native receipt');
+      assert.equal(
+        process.platform === 'linux' ? nativeIdentity.ownershipComplete : nativeIdentity.ownershipComplete !== false,
+        true,
+        'Lifecycle startup native ownership is incomplete'
+      );
+      const originalHost = nativeIdentity.processes?.find((record) => record.pid === startup.extensionHostPid);
+      assert.ok(
+        originalHost?.metadataStatus === 'captured' &&
+          validOriginalIdentity(originalHost, process.platform) &&
+          /^[a-f0-9]{64}$/.test(originalHost.commandSummary?.sha256),
+        'Lifecycle startup host identity is not captured and complete'
+      );
+    }
     const sameHost = (startup, shutdown) =>
       shutdown.nativeOwnerInvocation === startup.nativeOwnerInvocation &&
       shutdown.extensionHostPid === startup.extensionHostPid &&

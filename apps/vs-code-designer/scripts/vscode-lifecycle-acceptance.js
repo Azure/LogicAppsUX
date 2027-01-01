@@ -221,7 +221,6 @@ function isProcessCleanupAccepted(closure) {
   if (!closure) {
     return false;
   }
-  if (closure.verified === true && closure.forcedTerminationAttempted !== true) return true;
   if (closure.lifecycleEvidence !== undefined) {
     return evaluateLifecycleAcceptance(closure, closure.lifecycleEvidence).accepted;
   }

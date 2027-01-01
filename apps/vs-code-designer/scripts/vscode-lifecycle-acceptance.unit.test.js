@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { SUITE_REGISTRY } = require('./e2e-cli-batch');
 const {
   evaluateLifecycleAcceptance,
+  canContinueAfterProcessCleanup,
   isProcessCleanupAccepted,
   isTerminalProcessClosureAccepted,
 } = require('./vscode-lifecycle-acceptance');
@@ -242,6 +243,24 @@ test('independent dependency with unaffected startup separates product pass from
   assert.equal(isProcessCleanupAccepted(closure), true);
   assert.equal(closure.verified, false, 'Recovery is not ordinary original closure');
   assert.equal(closure.retainedOriginalIdentitiesVerified, false);
+});
+
+test('verified natural closure cannot bypass failed subsequent startup evidence', () => {
+  const closure = fixture();
+  closure.verified = true;
+  closure.retainedOriginalIdentitiesVerified = true;
+  closure.forcedTerminationAttempted = false;
+  closure.forcedTerminationSucceeded = false;
+  closure.activeContainedProcessCount = 0;
+  closure.activeContainedProcesses = [];
+  closure.lifecycleEvidence.shutdown.ownedProcesses = [];
+  closure.lifecycleEvidence.survivorOwners = [];
+  closure.lifecycleEvidence.survivorLineages = [];
+  closure.lifecycleEvidence.startupResolutionError = 'synthetic subsequent startup failure';
+
+  assert.equal(isProcessCleanupAccepted(closure), false);
+  assert.equal(canContinueAfterProcessCleanup(closure), false);
+  assert.equal(evaluateLifecycleAcceptance(closure, closure.lifecycleEvidence).reason, 'subsequent-startup-verification-failed');
 });
 
 test('dependency exception requires all proofs; Roslyn basename cannot waive blocking effects or unknown ownership', () => {

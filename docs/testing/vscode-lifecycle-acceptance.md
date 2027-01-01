@@ -87,7 +87,10 @@ recovery clears anything.
   not preserved until the final inventory and receipt digests match every
   retained extension-host admission whose exact PID/creation identity is proven
   by the complete startup, shutdown and resource-receipt chain. A standalone
-  copied shutdown record is not an admission authority.
+  copied shutdown record is not an admission authority. Startup identity must
+  match its scoped native-owner receipt; inline PID/creation fields are not
+  sufficient. Once lifecycle evidence exists, its startup verdict takes
+  precedence over the ordinary containment-empty shortcut.
 - `vscode-lifecycle-producer.js` verifies seed/installed executable bytes,
   correlates original capture/release receipts, requires shutdown from every
   started host across reloads, and embeds resolved subsequent startup evidence.

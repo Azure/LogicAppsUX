@@ -548,7 +548,13 @@ test('product producer correlates capture/release before recovery and does not a
       executablePath: path.join(fixture.root, 'extension-host.exe'),
       commandSummary: { sha256: 'f'.repeat(64) },
     };
-    const host = { processes: [hostRecord] };
+    const hostIdentityReceipt = path.join(directory, 'host-identity.response');
+    const host = {
+      observedAtUtc: new Date(9).toISOString(),
+      ownershipComplete: true,
+      processes: [hostRecord],
+    };
+    fs.writeFileSync(hostIdentityReceipt, JSON.stringify(host));
     const lineagePath = path.join(directory, 'lineage.response');
     const lineageNative = {
       observedAtUtc: new Date(15).toISOString(),
@@ -570,7 +576,15 @@ test('product producer correlates capture/release before recovery and does not a
       processes: [{ pid: 904, metadataStatus: 'exited-before-inspection' }],
     };
     fs.writeFileSync(taskPath, JSON.stringify(taskNative));
-    const startup = { schemaVersion: 1, ...binding, kind: 'startup', extensionHostPid: 902, nativeIdentity: host };
+    const startup = {
+      schemaVersion: 1,
+      ...binding,
+      kind: 'startup',
+      source: 'logicapps-subsequent-startup',
+      verified: true,
+      extensionHostPid: 902,
+      nativeIdentity: { receipt: hostIdentityReceipt, ...host },
+    };
     const shutdown = {
       schemaVersion: 1,
       ...binding,
@@ -677,13 +691,14 @@ test('product producer correlates capture/release before recovery and does not a
       `${JSON.stringify({
         ...startup,
         nativeIdentity: {
+          ...startup.nativeIdentity,
           processes: startup.nativeIdentity.processes.map((record) => ({ ...record, startTimeTicks: 'mismatched-host-identity' })),
         },
       })}\n${JSON.stringify(shutdown)}\n`
     );
     const mismatchedHostClosure = { ...closure };
     assert.equal(produceLifecycleEvidence(mismatchedHostClosure, fixture.launch), undefined);
-    assert.match(mismatchedHostClosure.lifecycleProducerError, /started extension host lacks shutdown proof/i);
+    assert.match(mismatchedHostClosure.lifecycleProducerError, /inline identity differs from native receipt/i);
     write();
 
     const mismatchedSdkClosure = {
@@ -786,12 +801,19 @@ test('product producer correlates capture/release before recovery and does not a
       })}\n`
     );
     assert.equal(produceLifecycleEvidence(closure, fixture.launch), undefined);
-    assert.match(closure.lifecycleProducerError, /host lacks shutdown proof/, 'A successful final host cannot hide a missing reload host');
-    startup.nativeIdentity = { processes: [{ pid: 902, startTimeTicks: 'reused-host' }] };
+    assert.match(
+      closure.lifecycleProducerError,
+      /lacks scoped native identity receipt/,
+      'A successful final host cannot hide an unauthenticated reload host'
+    );
+    startup.nativeIdentity = {
+      ...startup.nativeIdentity,
+      processes: startup.nativeIdentity.processes.map((record) => ({ ...record, startTimeTicks: 'reused-host' })),
+    };
     write();
     assert.equal(produceLifecycleEvidence(closure, fixture.launch), undefined);
-    assert.match(closure.lifecycleProducerError, /host lacks shutdown proof/);
-    startup.nativeIdentity = host;
+    assert.match(closure.lifecycleProducerError, /inline identity differs from native receipt/);
+    startup.nativeIdentity = { receipt: hostIdentityReceipt, ...host };
     shutdown.resources.portProbes = [];
     write();
     assert.equal(produceLifecycleEvidence(closure, fixture.launch), undefined);
