@@ -29,6 +29,8 @@ type LifecycleShutdownOptions = {
   timeoutMs?: number;
   pollIntervalMs?: number;
   stabilizationMs?: number;
+  now?: () => number;
+  wait?: (ms: number) => Promise<void>;
   onCoverage?: (coverage: {
     targetHostKeys: string[];
     terminalHostKeys: string[];
@@ -111,6 +113,8 @@ export async function shutdownLifecycleHosts({
   timeoutMs = 25_000,
   pollIntervalMs = 100,
   stabilizationMs = 500,
+  now = Date.now,
+  wait = delay,
   onCoverage,
 }: LifecycleShutdownOptions): Promise<LifecycleShutdownResult> {
   assert.ok(path.isAbsolute(directory), 'Lifecycle owner directory must be absolute');
@@ -130,11 +134,19 @@ export async function shutdownLifecycleHosts({
   const targetHostKeys = new Set(initialCoverage.startedHostKeys);
   const trigger = path.join(directory, 'shutdown.trigger');
   fs.writeFileSync(trigger, '', { flag: 'wx' });
-  const deadline = Date.now() + timeoutMs;
+  const deadline = now() + timeoutMs;
   let completedSignature = '';
   let completedAt = 0;
+  let lastPendingHostKeys = initialCoverage.pendingHostKeys;
 
   for (;;) {
+    const observedAt = now();
+    assert.ok(
+      observedAt < deadline,
+      `Exact extension-host shutdown proof unavailable: ${
+        lastPendingHostKeys.length > 0 ? lastPendingHostKeys.sort().join(', ') : 'admission did not stabilize'
+      }`
+    );
     const records = readLifecycleBoundaryRecords(directory);
     assert.ok(
       !records.some((record) => record.kind === 'error' && record.productDeactivationFailed === true),
@@ -146,6 +158,7 @@ export async function shutdownLifecycleHosts({
     }
     const terminalHostKeys = new Set(coverage.terminalHostKeys);
     const pendingHostKeys = [...targetHostKeys].filter((hostKey) => !terminalHostKeys.has(hostKey));
+    lastPendingHostKeys = [...pendingHostKeys];
     onCoverage?.({
       targetHostKeys: [...targetHostKeys].sort(),
       terminalHostKeys: [...terminalHostKeys].filter((hostKey) => targetHostKeys.has(hostKey)).sort(),
@@ -160,8 +173,8 @@ export async function shutdownLifecycleHosts({
       });
       if (signature !== completedSignature) {
         completedSignature = signature;
-        completedAt = Date.now();
-      } else if (Date.now() - completedAt >= stabilizationMs) {
+        completedAt = observedAt;
+      } else if (observedAt - completedAt >= stabilizationMs) {
         return {
           targetHostKeys: completedTargetHostKeys,
           terminalHostKeys: completedTerminalHostKeys,
@@ -171,12 +184,6 @@ export async function shutdownLifecycleHosts({
       completedSignature = '';
       completedAt = 0;
     }
-    assert.ok(
-      Date.now() < deadline,
-      `Exact extension-host shutdown proof unavailable: ${
-        pendingHostKeys.length > 0 ? pendingHostKeys.sort().join(', ') : 'admission did not stabilize'
-      }`
-    );
-    await delay(pollIntervalMs);
+    await wait(pollIntervalMs);
   }
 }

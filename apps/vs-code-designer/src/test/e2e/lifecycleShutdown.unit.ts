@@ -118,9 +118,54 @@ async function testPidReuseCannotSatisfyExactHostShutdown(): Promise<void> {
   }
 }
 
+async function testDeadlinePrecedesStableSignatureSuccess(): Promise<void> {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lifecycle-shutdown-deadline-unit-'));
+  try {
+    const currentReceipt = path.join(directory, 'current.observer.jsonl');
+    append(currentReceipt, {
+      kind: 'startup',
+      extensionHostPid: 101,
+      nativeIdentity: nativeIdentity(101, 'deadline-filetime'),
+    });
+
+    let now = 0;
+    let waitCount = 0;
+    let shutdownPublished = false;
+    await assert.rejects(
+      shutdownLifecycleHosts({
+        directory,
+        currentHostReceipt: currentReceipt,
+        timeoutMs: 100,
+        pollIntervalMs: 5,
+        stabilizationMs: 50,
+        now: () => now,
+        wait: async () => {
+          waitCount++;
+          now = waitCount === 1 ? 90 : 101;
+        },
+        onCoverage: ({ pendingHostKeys }) => {
+          if (!shutdownPublished && pendingHostKeys.includes('101:deadline-filetime')) {
+            shutdownPublished = true;
+            append(currentReceipt, {
+              kind: 'shutdown',
+              extensionHostPid: 101,
+              nativeIdentity: nativeIdentity(101, 'deadline-filetime'),
+            });
+          }
+        },
+      }),
+      /admission did not stabilize/
+    );
+    assert.strictEqual(waitCount, 2, 'The control must cross the deadline only after stability begins near the deadline');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 async function main(): Promise<void> {
   await testTargetsEveryExactAdmittedHostAndRetainsBroadcastForLateHosts();
   await testPidReuseCannotSatisfyExactHostShutdown();
+  await testDeadlinePrecedesStableSignatureSuccess();
   console.log('[lifecycleShutdown.unit] all tests passed');
 }
 
