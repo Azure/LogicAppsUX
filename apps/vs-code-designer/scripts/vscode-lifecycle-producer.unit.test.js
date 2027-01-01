@@ -667,6 +667,25 @@ test('product producer correlates capture/release before recovery and does not a
     };
     assert.equal(produceLifecycleEvidence(closure, fixture.launch).requiredStartupDomain, 'design-time');
     validateStagedDotnetFinalVerification(closure, fixture.launch);
+    fs.writeFileSync(file, `${JSON.stringify(shutdown)}\n`);
+    const shutdownOnlyClosure = { ...closure };
+    assert.equal(produceLifecycleEvidence(shutdownOnlyClosure, fixture.launch), undefined);
+    assert.match(shutdownOnlyClosure.lifecycleProducerError, /no authenticated extension-host startup/);
+
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({
+        ...startup,
+        nativeIdentity: {
+          processes: startup.nativeIdentity.processes.map((record) => ({ ...record, startTimeTicks: 'mismatched-host-identity' })),
+        },
+      })}\n${JSON.stringify(shutdown)}\n`
+    );
+    const mismatchedHostClosure = { ...closure };
+    assert.equal(produceLifecycleEvidence(mismatchedHostClosure, fixture.launch), undefined);
+    assert.match(mismatchedHostClosure.lifecycleProducerError, /started extension host lacks shutdown proof/i);
+    write();
+
     const mismatchedSdkClosure = {
       ...closure,
       stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification, inventorySha256: 'c'.repeat(64) },

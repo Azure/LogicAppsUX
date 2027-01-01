@@ -24,7 +24,7 @@ const {
   isTerminalProcessClosureAccepted,
   canContinueAfterProcessCleanup,
 } = require('./vscode-lifecycle-acceptance');
-const { prepareLifecycleLaunch, produceLifecycleEvidence, validateStagedDotnetFinalVerification } = require('./vscode-lifecycle-producer');
+const { prepareLifecycleLaunch, produceLifecycleEvidence } = require('./vscode-lifecycle-producer');
 const stagedDotnet = require('./vscode-staged-dotnet');
 const {
   createBatchRoot,
@@ -1374,13 +1374,19 @@ function finalizeContainedStagedDotnetVerification(closure, env, dependencies = 
   return closure;
 }
 
-function bindContainedStagedDotnetVerification(closure, lifecycleLaunch, validate = validateStagedDotnetFinalVerification) {
+function bindContainedStagedDotnetVerification(closure, lifecycleLaunch, produce = produceLifecycleEvidence) {
   if (lifecycleLaunch.env.LA_E2E_REQUIRE_STAGED_DOTNET !== '1' || closure.stagedDotnetFinalVerification?.verified !== true) {
     return closure;
   }
 
   try {
-    validate(closure, lifecycleLaunch);
+    const evidence = produce(closure, lifecycleLaunch);
+    if (!evidence) {
+      throw new Error(closure.lifecycleProducerError || 'Authenticated lifecycle evidence unavailable');
+    }
+    closure.lifecycleEvidence = evidence;
+    closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
+    lifecycleLaunch.requiresStartup = closure.lifecycleAcceptance.product === 'pending-startup';
   } catch (error) {
     const message = `Staged .NET SDK final verification is not bound to retained extension-host admission: ${
       error instanceof Error ? error.message : String(error)
@@ -1390,6 +1396,8 @@ function bindContainedStagedDotnetVerification(closure, lifecycleLaunch, validat
       verified: false,
       error: message,
     };
+    delete closure.lifecycleEvidence;
+    delete closure.lifecycleAcceptance;
     closure.verified = false;
     closure.infrastructureCleanupVerified = false;
     closure.error = [closure.error, message].filter(Boolean).join('; ');

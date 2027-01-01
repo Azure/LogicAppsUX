@@ -916,13 +916,16 @@ test('contained host closure owns the final full-tree SDK verification outside t
   let bound = 0;
   bindContainedStagedDotnetVerification(closure, lifecycleLaunch, () => {
     bound++;
+    return { schemaVersion: 1, authenticated: true };
   });
   assert.equal(bound, 1);
   assert.equal(closure.verified, true);
+  assert.deepEqual(closure.lifecycleEvidence, { schemaVersion: 1, authenticated: true });
 
   const replaced = { ...closure, stagedDotnetFinalVerification: { ...closure.stagedDotnetFinalVerification } };
   bindContainedStagedDotnetVerification(replaced, lifecycleLaunch, () => {
-    throw new Error('synthetic replaced tree and receipt differ from retained host admission');
+    replaced.lifecycleProducerError = 'synthetic replaced tree and receipt differ from retained host admission';
+    return undefined;
   });
   assert.equal(replaced.verified, false);
   assert.equal(replaced.infrastructureCleanupVerified, false);

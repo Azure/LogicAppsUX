@@ -415,20 +415,22 @@ function produceLifecycleEvidence(closure, launch) {
     // Multiple extension hosts (reload/multi-root) all have to finish; selecting
     // one successful host must not hide a missing or failed sibling shutdown.
     const startups = records.filter((record) => record.kind === 'startup');
+    const sameHost = (startup, shutdown) =>
+      shutdown.nativeOwnerInvocation === startup.nativeOwnerInvocation &&
+      shutdown.extensionHostPid === startup.extensionHostPid &&
+      startup.nativeIdentity?.processes.some(
+        (original) =>
+          original.pid === startup.extensionHostPid &&
+          shutdown.nativeIdentity?.processes.some((released) => sameOriginalIdentity(released, original))
+      );
+    assert.ok(startups.length > 0, 'Lifecycle shutdown proof has no authenticated extension-host startup');
     assert.ok(
-      startups.every((startup) =>
-        shutdowns.some(
-          (record) =>
-            record.nativeOwnerInvocation === startup.nativeOwnerInvocation &&
-            record.extensionHostPid === startup.extensionHostPid &&
-            startup.nativeIdentity?.processes.some(
-              (original) =>
-                original.pid === startup.extensionHostPid &&
-                record.nativeIdentity?.processes.some((released) => sameOriginalIdentity(released, original))
-            )
-        )
-      ),
+      startups.every((startup) => shutdowns.some((shutdown) => sameHost(startup, shutdown))),
       'A started extension host lacks shutdown proof'
+    );
+    assert.ok(
+      shutdowns.every((shutdown) => startups.some((startup) => sameHost(startup, shutdown))),
+      'A lifecycle shutdown record lacks exact authenticated extension-host startup identity'
     );
     for (const record of shutdowns) {
       assert.equal(record.shutdown.invocation, record.nativeOwnerInvocation);

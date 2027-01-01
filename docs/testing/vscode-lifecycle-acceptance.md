@@ -85,7 +85,9 @@ recovery clears anything.
   host closure. A mismatch fails infrastructure cleanup; SDK hashing must not
   consume the extension-host teardown deadline. Natural containment closure is
   not preserved until the final inventory and receipt digests match every
-  retained extension-host admission.
+  retained extension-host admission whose exact PID/creation identity is proven
+  by the complete startup, shutdown and resource-receipt chain. A standalone
+  copied shutdown record is not an admission authority.
 - `vscode-lifecycle-producer.js` verifies seed/installed executable bytes,
   correlates original capture/release receipts, requires shutdown from every
   started host across reloads, and embeds resolved subsequent startup evidence.
