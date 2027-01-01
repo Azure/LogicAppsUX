@@ -1343,6 +1343,23 @@ function spawnContainedProcess(executable, args, options) {
   };
 }
 
+function notifyLifecycleEvidenceRoute(options, launch) {
+  if (typeof options.onLifecycleEvidenceRoute !== 'function') {
+    return undefined;
+  }
+  try {
+    options.onLifecycleEvidenceRoute(
+      Object.freeze({
+        directory: launch.diagnosticDirectory,
+        invocation: launch.diagnosticInvocation,
+      })
+    );
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+}
+
 function finalizeContainedStagedDotnetVerification(closure, env, dependencies = stagedDotnet) {
   if (env.LA_E2E_REQUIRE_STAGED_DOTNET !== '1') {
     return closure;
@@ -2383,7 +2400,9 @@ async function runRunAfterPersistenceLifecycle({
     if (bootstrapExit !== 0) {
       throw new Error(`${suiteId} runtime dependency bootstrap host failed`);
     }
+    const controlledFuncDirectory = path.dirname(getFuncCoreToolsBinaryPath(runtimeDependenciesRoot));
     const createExit = await run(['--label', suiteId], {
+      controlledFuncDirectory,
       extraEnv: {
         ...commonEnv,
         LA_E2E_CLI_RUN_AFTER_PERSISTENCE_MODE: 'create',
@@ -2415,6 +2434,7 @@ async function runRunAfterPersistenceLifecycle({
     }
     const workspaceCase = JSON.stringify(entry);
     const authorExit = await run(['--label', suiteId], {
+      controlledFuncDirectory,
       extraEnv: {
         ...commonEnv,
         LA_E2E_CLI_RUN_AFTER_PERSISTENCE_MODE: 'author',
@@ -2435,6 +2455,7 @@ async function runRunAfterPersistenceLifecycle({
       throw new Error(`${suiteId} author host did not publish the semantic hash handoff`);
     }
     const reopenExit = await run(['--label', suiteId], {
+      controlledFuncDirectory,
       extraEnv: {
         ...commonEnv,
         LA_E2E_CLI_RUN_AFTER_PERSISTENCE_MODE: 'reopen',
@@ -3491,6 +3512,17 @@ function applyControlledFuncEnvironment(env, controlledFuncDirectory) {
   return controlledFuncEnvironment(controlledFuncDirectory, env, process.platform);
 }
 
+function finalizeVscodeTestChildEnvironment(childEnv, stagedEnvironment, runtimeDependenciesRoot, controlledFuncDirectory) {
+  for (const key of Object.keys(childEnv)) {
+    if (key.toLowerCase() === 'path') delete childEnv[key];
+  }
+  Object.assign(childEnv, stagedEnvironment, {
+    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
+    LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot,
+  });
+  return applyControlledFuncEnvironment(childEnv, controlledFuncDirectory);
+}
+
 function canonicalPathKey(filePath) {
   const resolved = path.resolve(filePath);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -3702,7 +3734,7 @@ function resolveActiveVscodeExtensionsDir(env = process.env, exists = fs.existsS
   return path.resolve(__dirname, '..', '.vscode-test', 'extensions');
 }
 
-async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTestCommand } = {}) {
+async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTestCommand, stagedDotnetApi = stagedDotnet } = {}) {
   const label = getLabelArg(args);
   if (options.lifecycleVerificationOnly === true) {
     assert.equal(label, 'lifecycleStartupProof', 'Lifecycle verification-only execution is reserved for the internal startup verifier');
@@ -3732,20 +3764,13 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
       ...(options.extraEnv ?? {}),
     })
   );
-  childEnv = applyControlledFuncEnvironment(childEnv, options.controlledFuncDirectory);
-  const runtimeDependenciesRoot = stagedDotnet.resolveRuntimeDependenciesRoot(childEnv).root;
-  childEnv = stagedDotnet.normalizeProvisionedEnvironment(runtimeDependenciesRoot, childEnv);
-  const dotnetAdmission = stagedDotnet.ensureStagedDotnetSdk(runtimeDependenciesRoot, childEnv);
+  const runtimeDependenciesRoot = stagedDotnetApi.resolveRuntimeDependenciesRoot(childEnv).root;
+  childEnv = stagedDotnetApi.normalizeProvisionedEnvironment(runtimeDependenciesRoot, childEnv);
+  const dotnetAdmission = stagedDotnetApi.ensureStagedDotnetSdk(runtimeDependenciesRoot, childEnv);
   process.env.LA_E2E_RUNTIME_DEPS_ROOT = runtimeDependenciesRoot;
   process.env.LA_E2E_DOTNET_STAGE_OWNER = dotnetAdmission.ownerToken;
-  const stagedEnvironment = stagedDotnet.stagedDotnetEnvironment(dotnetAdmission, childEnv);
-  for (const key of Object.keys(childEnv)) {
-    if (key.toLowerCase() === 'path') delete childEnv[key];
-  }
-  Object.assign(childEnv, stagedEnvironment, {
-    LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeDependenciesRoot,
-    LA_E2E_RUNTIME_DEPS_ROOT: runtimeDependenciesRoot,
-  });
+  const stagedEnvironment = stagedDotnetApi.stagedDotnetEnvironment(dotnetAdmission, childEnv);
+  childEnv = finalizeVscodeTestChildEnvironment(childEnv, stagedEnvironment, runtimeDependenciesRoot, options.controlledFuncDirectory);
   const cancelRequired =
     cancelCheck.required(childEnv) &&
     label === 'createWorkspaceCoreMatrix' &&
@@ -3820,6 +3845,12 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
     lifecycleVerificationOnly: options.lifecycleVerificationOnly === true,
   });
   const { child } = launch;
+  const lifecycleEvidenceRouteError = notifyLifecycleEvidenceRoute(options, launch);
+  const profileLogEnv = {
+    ...childEnv,
+    LA_E2E_CLI_PROFILE_ROLE: options.lifecycleVerificationOnly === true ? 'verifier' : 'primary',
+    LA_E2E_CLI_PROFILE_LIFECYCLE_INVOCATION: launch.diagnosticInvocation,
+  };
 
   let output = '';
 
@@ -3866,6 +3897,9 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
       }
       let diagnosticsError;
       const diagnosticsErrors = [];
+      if (lifecycleEvidenceRouteError) {
+        diagnosticsErrors.push(lifecycleEvidenceRouteError);
+      }
       let processCleanupError;
       if (!processCleanupCanContinue) {
         processCleanupError = lifecycleCleanupError(processCleanup);
@@ -3971,7 +4005,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
         );
       }
       try {
-        collectVscodeProfileLogs(label, childEnv);
+        collectVscodeProfileLogs(label, profileLogEnv);
       } catch (error) {
         diagnosticsError = error;
         diagnosticsErrors.push(error);
@@ -4028,7 +4062,8 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
           ? diagnosticsError.message
           : String(diagnosticsError)
         : '';
-      const requiredFailureMessage = requiredFailures()
+      const requiredFailureList = requiredFailures();
+      const requiredFailureMessage = requiredFailureList
         .map((error) => (error instanceof Error ? error.message : String(error)))
         .join('; ');
       if (cancelContext) {
@@ -4057,8 +4092,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
       const phasePassed =
         code === 0 &&
         cleanupLedger.verified === true &&
-        !diagnosticsError &&
-        !processCleanupError &&
+        requiredFailureList.length === 0 &&
         !matchedPattern &&
         !cancelError &&
         !regenerationError;
@@ -4141,12 +4175,9 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
         });
       }
 
-      if (diagnosticsError || processCleanupError) {
+      if (requiredFailureList.length > 0) {
         reject(
-          new AggregateError(
-            requiredFailures(),
-            diagnosticsError ? 'Required original workspace/profile diagnostics or lifecycle cleanup failed' : processCleanupError.message
-          )
+          new AggregateError(requiredFailureList, 'Required original workspace/profile diagnostics, lifecycle routing or cleanup failed')
         );
         return;
       }
@@ -4863,6 +4894,15 @@ function collectVscodeProfileLogs(label, env) {
   writeVscodeProfileLogIndex(destination, {
     label: label ?? 'default',
     phase: env.LA_E2E_CLI_PROFILE_PHASE ?? '',
+    role: env.LA_E2E_CLI_PROFILE_ROLE ?? 'primary',
+    familyInvocation: env.LA_E2E_CLI_PROFILE_FAMILY_INVOCATION ?? '',
+    lifecycleInvocation: env.LA_E2E_CLI_PROFILE_LIFECYCLE_INVOCATION ?? '',
+    identity: {
+      source: env.BUILD_SOURCEVERSION ?? '',
+      run: env.BUILD_BUILDID ?? '',
+      job: env.SYSTEM_JOBID ?? '',
+      platform: process.platform,
+    },
     userDataSuffix: env.LA_E2E_CLI_USER_DATA_SUFFIX ?? '',
     sourceLogsDir,
     userDataDir,
@@ -4871,6 +4911,7 @@ function collectVscodeProfileLogs(label, env) {
     expectAzureLogicAppsChannel,
   });
   console.log(`[vscode-test-cli] Captured VS Code profile logs: ${sourceLogsDir} -> ${destination}`);
+  return destination;
 }
 
 function copyAzureLogicAppsChannelLogs(sourceLogsDir, destination) {
@@ -4971,6 +5012,13 @@ function writeVscodeProfileLogIndex(destination, details) {
     '',
     `Label: ${details.label}`,
     `Phase: ${details.phase || '<not set>'}`,
+    `Role: ${details.role || '<not set>'}`,
+    `Family invocation: ${details.familyInvocation || '<not set>'}`,
+    `Lifecycle invocation: ${details.lifecycleInvocation || '<not set>'}`,
+    `Source SHA: ${details.identity?.source || '<not set>'}`,
+    `Run: ${details.identity?.run || '<not set>'}`,
+    `Job: ${details.identity?.job || '<not set>'}`,
+    `Platform: ${details.identity?.platform || '<not set>'}`,
     `User data suffix: ${details.userDataSuffix || '<not set>'}`,
     `User data dir: ${details.userDataDir}`,
     `Original logs dir: ${details.sourceLogsDir}`,
@@ -5079,6 +5127,8 @@ module.exports = {
     resolveActiveVscodeExtensionsDir,
     resolveOwnedWorkspacePath,
     spawnContainedProcess,
+    finalizeVscodeTestChildEnvironment,
+    notifyLifecycleEvidenceRoute,
     runVscodeTest,
     verifySubsequentLifecycleStartup,
     resolveDesignTimeStartupBinding,

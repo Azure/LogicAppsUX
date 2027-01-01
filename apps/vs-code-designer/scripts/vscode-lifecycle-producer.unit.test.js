@@ -1542,6 +1542,187 @@ test(
 );
 
 test(
+  'Linux native tree ignores a provisional late sibling outside the requested root',
+  { skip: process.platform !== 'linux', timeout: 30_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linux-tree-late-sibling-'));
+    const source = path.join(root, 'late-sibling.c');
+    const executable = path.join(root, 'late-sibling');
+    fs.writeFileSync(
+      source,
+      [
+        '#include <signal.h>',
+        '#include <stdio.h>',
+        '#include <stdlib.h>',
+        '#include <sys/types.h>',
+        '#include <sys/wait.h>',
+        '#include <unistd.h>',
+        'static void hold(void) { for (;;) pause(); }',
+        'int main(void) {',
+        '  int control[2], status[2];',
+        '  if (pipe(control) != 0 || pipe(status) != 0) return 2;',
+        '  pid_t requested = fork();',
+        '  if (requested < 0) return 3;',
+        '  if (requested == 0) hold();',
+        '  pid_t sibling = fork();',
+        '  if (sibling < 0) return 4;',
+        '  if (sibling == 0) {',
+        '    close(control[1]); close(status[0]);',
+        '    char command;',
+        '    if (read(control[0], &command, 1) != 1) _exit(5);',
+        '    pid_t late = fork();',
+        '    if (late < 0) _exit(6);',
+        '    if (late == 0) hold();',
+        '    usleep(300000);',
+        '    if (write(status[1], &late, sizeof(late)) != sizeof(late)) _exit(7);',
+        '    hold();',
+        '  }',
+        '  close(control[0]); close(status[1]);',
+        '  printf("{\\"requestedPid\\":%d,\\"siblingPid\\":%d,\\"directory\\":\\"%s\\"}\\n", requested, sibling, getenv("LA_E2E_LIFECYCLE_DIR"));',
+        '  fflush(stdout);',
+        '  if (getchar() == EOF || write(control[1], "s", 1) != 1) return 8;',
+        '  pid_t late;',
+        '  if (read(status[0], &late, sizeof(late)) != sizeof(late)) return 9;',
+        '  printf("{\\"latePid\\":%d}\\n", late);',
+        '  fflush(stdout);',
+        '  getchar();',
+        '  kill(requested, SIGTERM); kill(sibling, SIGTERM); kill(late, SIGTERM);',
+        '  waitpid(requested, NULL, 0); waitpid(sibling, NULL, 0); waitpid(late, NULL, 0);',
+        '  return 0;',
+        '}',
+      ].join('\n')
+    );
+    execFileSync(process.env.CC || 'cc', ['-O2', '-Wall', '-Wextra', source, '-o', executable]);
+    const launch = spawnContainedProcess(executable, [], { env: { ...process.env } });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    const readLine = (failure) =>
+      new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error(failure)), 10_000);
+        const onData = (chunk) => {
+          output += chunk;
+          if (!output.includes('\n')) return;
+          clearTimeout(timer);
+          launch.child.stdout.off('data', onData);
+          resolve(JSON.parse(output.split('\n')[0]));
+        };
+        launch.child.stdout.on('data', onData);
+      });
+    try {
+      const line = await readLine('Linux late-sibling control did not start');
+      const baseline = await observeProcessTree(line.directory, line.requestedPid, process.platform, {
+        incompleteTreeStabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
+      });
+      fs.rmSync(baseline.receipt, { force: true });
+      launch.child.stdin.write('spawn\n');
+      const late = await readLine('Linux late-sibling descendant did not start');
+      const tree = await observeProcessTree(line.directory, line.requestedPid, process.platform, {
+        incompleteTreeStabilizationTimeoutMs: 500,
+      });
+      assert.equal(tree.treeOwnershipComplete, true);
+      assert.deepEqual(
+        tree.processes.map((record) => record.pid),
+        [line.requestedPid],
+        'A provisional sibling lineage outside the requested root must not enter or poison its tree'
+      );
+      assert.ok(!tree.processes.some((record) => [line.siblingPid, late.latePid].includes(record.pid)));
+    } finally {
+      launch.child.stdin.end('\n');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  'Linux native tree rejects a provisional late descendant inside the requested root',
+  { skip: process.platform !== 'linux', timeout: 30_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linux-tree-late-descendant-'));
+    const source = path.join(root, 'late-descendant.c');
+    const executable = path.join(root, 'late-descendant');
+    fs.writeFileSync(
+      source,
+      [
+        '#include <signal.h>',
+        '#include <stdio.h>',
+        '#include <stdlib.h>',
+        '#include <sys/types.h>',
+        '#include <sys/wait.h>',
+        '#include <unistd.h>',
+        'static void hold(void) { for (;;) pause(); }',
+        'int main(void) {',
+        '  int control[2], status[2];',
+        '  if (pipe(control) != 0 || pipe(status) != 0) return 2;',
+        '  pid_t requested = fork();',
+        '  if (requested < 0) return 3;',
+        '  if (requested == 0) {',
+        '    close(control[1]); close(status[0]);',
+        '    char command;',
+        '    if (read(control[0], &command, 1) != 1) _exit(4);',
+        '    pid_t late = fork();',
+        '    if (late < 0) _exit(5);',
+        '    if (late == 0) hold();',
+        '    usleep(300000);',
+        '    if (write(status[1], &late, sizeof(late)) != sizeof(late)) _exit(6);',
+        '    hold();',
+        '  }',
+        '  close(control[0]); close(status[1]);',
+        '  printf("{\\"requestedPid\\":%d,\\"directory\\":\\"%s\\"}\\n", requested, getenv("LA_E2E_LIFECYCLE_DIR"));',
+        '  fflush(stdout);',
+        '  if (getchar() == EOF || write(control[1], "s", 1) != 1) return 7;',
+        '  pid_t late;',
+        '  if (read(status[0], &late, sizeof(late)) != sizeof(late)) return 8;',
+        '  printf("{\\"latePid\\":%d}\\n", late);',
+        '  fflush(stdout);',
+        '  getchar();',
+        '  kill(requested, SIGTERM); kill(late, SIGTERM);',
+        '  waitpid(requested, NULL, 0); waitpid(late, NULL, 0);',
+        '  return 0;',
+        '}',
+      ].join('\n')
+    );
+    execFileSync(process.env.CC || 'cc', ['-O2', '-Wall', '-Wextra', source, '-o', executable]);
+    const launch = spawnContainedProcess(executable, [], { env: { ...process.env } });
+    const closed = new Promise((resolve) => launch.child.once('close', (code, signal) => resolve({ code, signal })));
+    const readLine = (failure) =>
+      new Promise((resolve, reject) => {
+        let output = '';
+        const timer = setTimeout(() => reject(new Error(failure)), 10_000);
+        const onData = (chunk) => {
+          output += chunk;
+          if (!output.includes('\n')) return;
+          clearTimeout(timer);
+          launch.child.stdout.off('data', onData);
+          resolve(JSON.parse(output.split('\n')[0]));
+        };
+        launch.child.stdout.on('data', onData);
+      });
+    try {
+      const line = await readLine('Linux late-descendant control did not start');
+      const baseline = await observeProcessTree(line.directory, line.requestedPid, process.platform, {
+        incompleteTreeStabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
+      });
+      fs.rmSync(baseline.receipt, { force: true });
+      launch.child.stdin.write('spawn\n');
+      await readLine('Linux requested-root descendant did not start');
+      await assert.rejects(
+        observeProcessTree(line.directory, line.requestedPid, process.platform, {
+          incompleteTreeStabilizationTimeoutMs: 500,
+        }),
+        /Native process-tree ancestry is incomplete/
+      );
+    } finally {
+      launch.child.stdin.end('\n');
+      const { code, signal } = await closed;
+      assert.equal(launch.readClosure(code, signal).verified, true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
   'Linux native owner retains original descendant identity across parent exit and rejects an outside PID without command data',
   { skip: process.platform !== 'linux', timeout: 30_000 },
   async () => {

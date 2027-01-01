@@ -35,6 +35,8 @@ async function main(): Promise<void> {
   testRejectsFalsePositiveStatusMatching();
   await testHashTracksExactSavedBytes();
   testLifecycleUsesProductWizardAndFreshHostContract();
+  testLifecyclePinsPostBootstrapFuncResolution();
+  testFinalChildEnvironmentKeepsAdmittedFuncAtPathHead();
   console.log('[runAfterPersistenceLifecycle.unit] all tests passed');
 }
 
@@ -248,6 +250,94 @@ function testLifecycleUsesProductWizardAndFreshHostContract(): void {
   const reopenBody = source.slice(source.indexOf('async function reopenAndVerify'), source.indexOf('async function openExactDesignerV2'));
   assert.doesNotMatch(reopenBody, /\.save\(/, 'Fresh reopen verification must never save');
   assert.doesNotMatch(source, /writeFileSync\(entry\.workflowJsonPath/, 'Lifecycle must never synthesize workflow.json');
+}
+
+function testLifecyclePinsPostBootstrapFuncResolution(): void {
+  const runnerPath = path.resolve(__dirname, '..', '..', '..', 'scripts', 'run-e2e-cli.js');
+  const source = fs.readFileSync(runnerPath, 'utf8');
+  const start = source.indexOf('async function runRunAfterPersistenceLifecycle(');
+  const end = source.indexOf('\nasync function runStatelessVariablesLifecycle(', start);
+  assert.ok(start >= 0 && end > start, 'Run After lifecycle runner source must be available');
+  const lifecycle = source.slice(start, end);
+  const bootstrapComplete = lifecycle.indexOf('if (bootstrapExit !== 0)');
+  const controlledDirectory = lifecycle.indexOf(
+    'const controlledFuncDirectory = path.dirname(getFuncCoreToolsBinaryPath(runtimeDependenciesRoot));'
+  );
+  const create = lifecycle.indexOf("const createExit = await run(['--label', suiteId]");
+  assert.ok(
+    bootstrapComplete >= 0 && controlledDirectory > bootstrapComplete && create > controlledDirectory,
+    'Run After must bind Func resolution only after the admitted bootstrap completes and before post-bootstrap hosts launch'
+  );
+  assert.strictEqual(
+    (lifecycle.match(/\n\s+controlledFuncDirectory,\n\s+extraEnv:/g) ?? []).length,
+    3,
+    'Create, author, and reopen hosts must all carry the admitted Func directory into their subsequent-startup verifier'
+  );
+  const authorStart = lifecycle.indexOf("const authorExit = await run(['--label', suiteId]");
+  const reopenStart = lifecycle.indexOf("const reopenExit = await run(['--label', suiteId]");
+  assert.ok(authorStart > create && reopenStart > authorStart, 'Run After author and reopen orchestration blocks must be available');
+  for (const [phase, block] of [
+    ['author', lifecycle.slice(authorStart, reopenStart)],
+    ['reopen', lifecycle.slice(reopenStart)],
+  ]) {
+    assert.match(block, /LA_E2E_CLI_MINIMAL_ACTIVATION: '0'/, `${phase} must use full Logic Apps activation`);
+    assert.match(block, /LA_E2E_CLI_VALIDATE_DEPENDENCIES: '1'/, `${phase} must validate admitted runtime dependencies`);
+    assert.match(block, /LA_E2E_STRICT_DEPENDENCY_VALIDATION: '1'/, `${phase} must keep dependency validation fail-closed`);
+  }
+}
+
+function testFinalChildEnvironmentKeepsAdmittedFuncAtPathHead(): void {
+  const { finalizeVscodeTestChildEnvironment } = require(path.resolve(__dirname, '..', '..', '..', 'scripts', 'run-e2e-cli.js'))._test as {
+    finalizeVscodeTestChildEnvironment(
+      childEnv: NodeJS.ProcessEnv,
+      stagedEnvironment: NodeJS.ProcessEnv,
+      runtimeDependenciesRoot: string,
+      controlledFuncDirectory: string
+    ): NodeJS.ProcessEnv;
+  };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'run-after-final-env-unit-'));
+  try {
+    const funcDirectory = path.join(root, 'FuncCoreTools');
+    const stagedDotnetRoot = path.join(root, 'DotNetSDK');
+    fs.mkdirSync(funcDirectory);
+    fs.mkdirSync(stagedDotnetRoot);
+    const funcExecutable = path.join(funcDirectory, process.platform === 'win32' ? 'func.exe' : 'func');
+    const stagedDotnetBinary = path.join(stagedDotnetRoot, process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
+    fs.writeFileSync(funcExecutable, 'unit-func');
+    fs.writeFileSync(stagedDotnetBinary, 'unit-dotnet');
+    const inheritedDirectory = path.join(root, 'inherited');
+    fs.mkdirSync(inheritedDirectory);
+    const pathKey = process.platform === 'win32' ? 'Path' : 'PATH';
+    const finalEnvironment = finalizeVscodeTestChildEnvironment(
+      { [pathKey]: inheritedDirectory, RUN_AFTER_SENTINEL: 'preserved' },
+      {
+        [pathKey]: [stagedDotnetRoot, inheritedDirectory].join(path.delimiter),
+        DOTNET_ROOT: stagedDotnetRoot,
+        LA_E2E_STAGED_DOTNET_BINARY: stagedDotnetBinary,
+        LA_E2E_REQUIRE_STAGED_DOTNET: '1',
+      },
+      root,
+      funcDirectory
+    );
+    const pathKeys = Object.keys(finalEnvironment).filter((key) => key.toLowerCase() === 'path');
+    assert.strictEqual(pathKeys.length, 1, 'Final Run After child environment must contain one PATH key');
+    const pathEntries = String(finalEnvironment[pathKeys[0]]).split(path.delimiter);
+    assert.strictEqual(pathEntries[0], funcDirectory, 'Admitted Func directory must remain final PATH head');
+    assert.strictEqual(
+      fs.realpathSync.native(path.join(pathEntries[0], path.basename(funcExecutable))),
+      fs.realpathSync.native(funcExecutable),
+      'Final PATH head must resolve the exact admitted Func executable'
+    );
+    assert.ok(pathEntries.includes(stagedDotnetRoot), 'Staged .NET root must remain available after Func PATH control');
+    assert.strictEqual(finalEnvironment.DOTNET_ROOT, stagedDotnetRoot);
+    assert.strictEqual(finalEnvironment.LA_E2E_STAGED_DOTNET_BINARY, stagedDotnetBinary);
+    assert.strictEqual(finalEnvironment.LA_E2E_REQUIRE_STAGED_DOTNET, '1');
+    assert.strictEqual(finalEnvironment.RUN_AFTER_SENTINEL, 'preserved');
+    assert.strictEqual(finalEnvironment.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT, root);
+    assert.strictEqual(finalEnvironment.LA_E2E_RUNTIME_DEPS_ROOT, root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 main().catch((error) => {

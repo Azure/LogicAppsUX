@@ -22,14 +22,48 @@ function fixture(name) {
   const destination = path.join(root, 'staged');
   const profileRoot = path.join(root, 'profiles');
   fs.mkdirSync(invocationRoot, { recursive: true });
-  fs.mkdirSync(path.join(profileRoot, 'bootstrap'), { recursive: true });
-  fs.mkdirSync(path.join(profileRoot, 'verifier'), { recursive: true });
-  fs.writeFileSync(path.join(profileRoot, 'bootstrap', 'profile-log-index.md'), '# bootstrap\n');
-  fs.writeFileSync(path.join(profileRoot, 'verifier', 'profile-log-index.md'), '# verifier\n');
+  const familyInvocation = '11111111-1111-4111-8111-111111111111';
+  const writeProfile = (
+    directory,
+    phase,
+    role,
+    {
+      profileIdentity = identity,
+      profileFamilyInvocation = familyInvocation,
+      lifecycleInvocation = '33333333-3333-4333-8333-333333333333',
+    } = {}
+  ) => {
+    fs.mkdirSync(path.join(profileRoot, directory), { recursive: true });
+    fs.writeFileSync(
+      path.join(profileRoot, directory, 'profile-log-index.md'),
+      [
+        '# profile',
+        '',
+        `Phase: ${phase}`,
+        `Role: ${role}`,
+        `Family invocation: ${profileFamilyInvocation}`,
+        `Lifecycle invocation: ${lifecycleInvocation}`,
+        `Source SHA: ${profileIdentity.source}`,
+        `Run: ${profileIdentity.run}`,
+        `Job: ${profileIdentity.job}`,
+        `Platform: ${profileIdentity.platform}`,
+        '',
+      ].join('\n')
+    );
+  };
+  for (const [directory, phase, role, lifecycleInvocation] of [
+    ['bootstrap-primary', 'workspace-multi-root-bootstrap', 'primary', '31111111-1111-4111-8111-111111111111'],
+    ['bootstrap-verifier', 'workspace-multi-root-bootstrap', 'verifier', '32222222-2222-4222-8222-222222222222'],
+    ['create-primary', 'workspace-multi-root-create', 'primary', '33333333-3333-4333-8333-333333333333'],
+    ['create-verifier', 'workspace-multi-root-create', 'verifier', '34444444-4444-4444-8444-444444444444'],
+    ['reopen-primary', 'workspace-multi-root', 'primary', '35555555-5555-4555-8555-555555555555'],
+  ]) {
+    writeProfile(directory, phase, role, { lifecycleInvocation });
+  }
   const invocation = {
     schemaVersion: 1,
     suiteId: 'workspaceMultiRoot',
-    invocation: '11111111-1111-4111-8111-111111111111',
+    invocation: familyInvocation,
     identity,
   };
   const writeInvocation = (value = invocation) =>
@@ -68,8 +102,25 @@ function fixture(name) {
     fs.writeFileSync(path.join(invocationRoot, 'func-bootstrap.json'), '{}\n');
     fs.writeFileSync(path.join(invocationRoot, 'wizard-handoff.json'), '{}\n');
     fs.writeFileSync(path.join(invocationRoot, 'debug-events.jsonl'), '{"kind":"activation"}\n');
+    fs.writeFileSync(
+      path.join(invocationRoot, 'design-time-route.json'),
+      `${JSON.stringify({
+        ...invocation,
+        sourcePhase: 'reopen',
+        lifecycleInvocation: '22222222-2222-4222-8222-222222222222',
+      })}\n`
+    );
+    fs.writeFileSync(
+      path.join(invocationRoot, 'design-time-observations.jsonl'),
+      `${JSON.stringify({
+        sourceSha: identity.source,
+        run: identity.run,
+        nativeInvocation: '22222222-2222-4222-8222-222222222222',
+        producer: 'native-design-time',
+        operation: 'design-time-spawn-native-binding',
+      })}\n`
+    );
     fs.writeFileSync(path.join(invocationRoot, 'code.log'), 'sanitized\n');
-    fs.mkdirSync(path.join(invocationRoot, 'vscode-logs'), { recursive: true });
   };
   writeInvocation();
   writePhases();
@@ -86,6 +137,7 @@ function fixture(name) {
     writeInvocation,
     writePhases,
     writeFinal,
+    writeProfile,
     stage: () => {
       fs.rmSync(destination, { recursive: true, force: true });
       return stageMultiRootEvidence({ familyParent, destination, profileRoot, expectedIdentity: identity });
@@ -105,7 +157,27 @@ test('complete MultiRoot evidence stages only sanitized projections and allowlis
     assert.equal(projection.complete, true);
     assert.deepEqual(projection.observation.roots, ['root-a', 'root-b']);
     assert.equal(JSON.stringify(projection).includes('must-not-stage'), false);
-    for (const name of ['invocation.json', 'phase-starts.jsonl', 'func-bootstrap.json', 'debug-events.jsonl']) {
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(f.status().producerSanitizedProfileEvidenceByPhaseRole).map(([phaseId, roles]) => [
+          phaseId,
+          Object.fromEntries(Object.entries(roles).map(([role, files]) => [role, files.length])),
+        ])
+      ),
+      {
+        'runtimeDependencyBootstrap:bootstrap': { primary: 1, verifier: 1 },
+        'workspaceMultiRoot:create': { primary: 1, verifier: 1 },
+        'workspaceMultiRoot:reopen': { primary: 1 },
+      }
+    );
+    for (const name of [
+      'invocation.json',
+      'phase-starts.jsonl',
+      'func-bootstrap.json',
+      'debug-events.jsonl',
+      'design-time-route.json',
+      'design-time-observations.jsonl',
+    ]) {
       assert.equal(fs.existsSync(path.join(f.destination, name)), true, `${name} must be staged`);
     }
     for (const name of ['wizard-handoff.json', 'code.log', 'vscode-logs']) {
@@ -136,6 +208,62 @@ test('bootstrap-only failure stages diagnostics and marks later phases not reach
   }
 });
 
+test('create-phase lifecycle failure retains its exact routed design-time receipts without crediting reopen completeness', () => {
+  const f = fixture('create-only');
+  try {
+    f.writePhases(expectedPhases.slice(0, 2));
+    f.writeFinal({ ...f.finalResult, complete: false, observedPhaseIds: expectedPhases.slice(0, 2), observation: { roots: [] } });
+    const route = JSON.parse(fs.readFileSync(path.join(f.invocationRoot, 'design-time-route.json'), 'utf8'));
+    fs.writeFileSync(path.join(f.invocationRoot, 'design-time-route.json'), `${JSON.stringify({ ...route, sourcePhase: 'create' })}\n`);
+    for (const name of ['debug-events.jsonl', 'code.log', 'vscode-logs']) {
+      fs.rmSync(path.join(f.invocationRoot, name), { recursive: true, force: true });
+    }
+    assert.deepEqual(f.stage(), { complete: false, valid: true });
+    const status = f.status();
+    assert.equal(status.files['design-time-route.json'], 'available');
+    assert.equal(status.files['design-time-observations.jsonl'], 'available');
+    assert.equal(status.files['debug-events.jsonl'], 'not-reached-reopen');
+    assert.deepEqual(status.producerSanitizedProfileEvidenceByPhase['workspaceMultiRoot:create'].length, 2);
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(status.producerSanitizedProfileEvidenceByPhaseRole['workspaceMultiRoot:create']).map(([role, files]) => [
+          role,
+          files.length,
+        ])
+      ),
+      { primary: 1, verifier: 1 }
+    );
+    assert.equal(status.complete, false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('reopen primary profile under the family diagnostic root cannot satisfy the central suite profile contract', () => {
+  const f = fixture('wrong-reopen-profile-root');
+  try {
+    const centralProfile = path.join(f.profileRoot, 'reopen-primary', 'profile-log-index.md');
+    const wrongRootProfile = path.join(f.invocationRoot, 'vscode-logs', 'reopen-primary', 'profile-log-index.md');
+    const profileContent = fs.readFileSync(centralProfile, 'utf8');
+    fs.rmSync(path.dirname(centralProfile), { recursive: true });
+    fs.mkdirSync(path.dirname(wrongRootProfile), { recursive: true });
+    fs.writeFileSync(wrongRootProfile, profileContent);
+    const result = f.stage();
+    assert.equal(result.valid, false);
+    assert.equal(result.complete, false);
+    assert.equal(f.status().producerSanitizedProfileEvidenceByPhaseRole['workspaceMultiRoot:reopen'].primary.length, 0);
+    assert.ok(
+      f
+        .status()
+        .requiredErrors.some((error) =>
+          error.includes('primary profile evidence is missing or duplicated for started phase workspaceMultiRoot:reopen')
+        )
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 const invalidCases = [
   {
     name: 'truncated-complete',
@@ -146,12 +274,71 @@ const invalidCases = [
     mutate: (f) => fs.rmSync(path.join(f.invocationRoot, 'wizard-handoff.json')),
   },
   {
+    name: 'missing-design-time-route',
+    mutate: (f) => fs.rmSync(path.join(f.invocationRoot, 'design-time-route.json')),
+  },
+  {
+    name: 'missing-design-time-observations',
+    mutate: (f) => fs.rmSync(path.join(f.invocationRoot, 'design-time-observations.jsonl')),
+  },
+  {
+    name: 'wrong-design-time-phase',
+    mutate: (f) => {
+      const route = JSON.parse(fs.readFileSync(path.join(f.invocationRoot, 'design-time-route.json'), 'utf8'));
+      fs.writeFileSync(path.join(f.invocationRoot, 'design-time-route.json'), `${JSON.stringify({ ...route, sourcePhase: 'create' })}\n`);
+    },
+  },
+  {
+    name: 'wrong-design-time-invocation',
+    mutate: (f) => {
+      const record = JSON.parse(fs.readFileSync(path.join(f.invocationRoot, 'design-time-observations.jsonl'), 'utf8'));
+      fs.writeFileSync(
+        path.join(f.invocationRoot, 'design-time-observations.jsonl'),
+        `${JSON.stringify({ ...record, nativeInvocation: '33333333-3333-4333-8333-333333333333' })}\n`
+      );
+    },
+  },
+  {
+    name: 'missing-create-primary-profile',
+    mutate: (f) => fs.rmSync(path.join(f.profileRoot, 'create-primary'), { recursive: true }),
+  },
+  {
+    name: 'missing-create-verifier-profile',
+    mutate: (f) => fs.rmSync(path.join(f.profileRoot, 'create-verifier'), { recursive: true }),
+  },
+  {
+    name: 'duplicate-reopen-primary-profile',
+    mutate: (f) =>
+      f.writeProfile('reopen-primary-duplicate', 'workspace-multi-root', 'primary', {
+        lifecycleInvocation: '36666666-6666-4666-8666-666666666666',
+      }),
+  },
+  {
+    name: 'duplicate-create-verifier-profile',
+    mutate: (f) =>
+      f.writeProfile('create-verifier-duplicate', 'workspace-multi-root-create', 'verifier', {
+        lifecycleInvocation: '37777777-7777-4777-8777-777777777777',
+      }),
+  },
+  {
+    name: 'foreign-profile-family-invocation',
+    mutate: (f) =>
+      f.writeProfile('create-primary', 'workspace-multi-root-create', 'primary', {
+        profileFamilyInvocation: '38888888-8888-4888-8888-888888888888',
+      }),
+  },
+  {
+    name: 'foreign-profile-job',
+    mutate: (f) =>
+      f.writeProfile('create-primary', 'workspace-multi-root-create', 'primary', {
+        profileIdentity: { ...identity, job: '55555555-5555-4555-8555-555555555555' },
+      }),
+  },
+  {
     name: 'wrong-object-types',
     mutate: (f) => {
       fs.rmSync(path.join(f.invocationRoot, 'wizard-handoff.json'));
       fs.mkdirSync(path.join(f.invocationRoot, 'wizard-handoff.json'));
-      fs.rmSync(path.join(f.invocationRoot, 'vscode-logs'), { recursive: true });
-      fs.writeFileSync(path.join(f.invocationRoot, 'vscode-logs'), 'wrong type\n');
     },
   },
   {

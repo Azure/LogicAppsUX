@@ -1763,6 +1763,61 @@ test('forced tree stabilization budget covers the native startup window while ba
   );
 });
 
+test('requested-root relation model ignores proven siblings but rejects incomplete and ambiguous requested ancestry', () => {
+  const nativeSource = fs.readFileSync(path.join(__dirname, 'e2e-cli-containment-host.c'), 'utf8');
+  assert.ok(nativeSource.includes('static int relation_to_requested_root('));
+  assert.ok(nativeSource.includes('if (current < 0 || ambiguous) return -1;'));
+  assert.ok(nativeSource.includes('if (relation == 0) continue;'));
+  assert.match(nativeSource, /if \(!candidate->captured\) \{\s+if \(candidate->state != 'Z' && !exited\(candidate\)\) tree_complete = 0;/);
+  assert.match(nativeSource, /if \(relation < 0\) \{\s+tree_complete = 0;/);
+
+  const ownerPid = 1;
+  const relationToRequestedRoot = (records, startIndex, rootIndex) => {
+    const visited = new Set();
+    let current = startIndex;
+    while (current >= 0 && visited.size < 256) {
+      if (visited.has(current)) return -1;
+      visited.add(current);
+      if (current === rootIndex) return 1;
+      const node = records[current];
+      if (node.parentPid === ownerPid) return 0;
+      const parents = records
+        .map((candidate, index) => ({ candidate, index }))
+        .filter(({ candidate }) => candidate.pid === node.parentPid && candidate.started <= node.started);
+      if (parents.length !== 1) return -1;
+      current = parents[0].index;
+    }
+    return -1;
+  };
+  const candidateStatus = (records, startIndex, rootIndex) => {
+    const relation = relationToRequestedRoot(records, startIndex, rootIndex);
+    if (relation === 0) return 'outside';
+    if (relation < 0 || !records[startIndex].captured) return 'incomplete';
+    return 'inside';
+  };
+
+  const lateSibling = [
+    { pid: 10, parentPid: ownerPid, started: 100, captured: true },
+    { pid: 20, parentPid: ownerPid, started: 110, captured: false },
+    { pid: 21, parentPid: 20, started: 120, captured: false },
+  ];
+  assert.equal(candidateStatus(lateSibling, 2, 0), 'outside');
+
+  const incompleteRequested = [
+    { pid: 10, parentPid: ownerPid, started: 100, captured: true },
+    { pid: 11, parentPid: 10, started: 120, captured: false },
+  ];
+  assert.equal(candidateStatus(incompleteRequested, 1, 0), 'incomplete');
+
+  const ambiguousHistoricalParent = [
+    { pid: 10, parentPid: ownerPid, started: 100, captured: true },
+    { pid: 11, parentPid: 10, started: 110, captured: true },
+    { pid: 11, parentPid: ownerPid, started: 115, captured: true },
+    { pid: 12, parentPid: 11, started: 120, captured: true },
+  ];
+  assert.equal(candidateStatus(ambiguousHistoricalParent, 3, 0), 'incomplete');
+});
+
 test('extended tree stabilization admits only the complete late sibling or descendant replacement', async () => {
   const f = fixture();
   const responders = [];
@@ -1820,7 +1875,7 @@ test('process-tree observation retries only incomplete ancestry and preserves pe
     );
     await assert.rejects(
       observeProcessTree(f.launch.directory, process.pid, process.platform, {
-        incompleteTreeStabilizationTimeoutMs: 80,
+        incompleteTreeStabilizationTimeoutMs: 250,
       }),
       /Native process-tree ancestry is incomplete/
     );

@@ -22,6 +22,7 @@ const {
   caseExecutionMode,
   createMultiRootDiagnosticRoot,
   preserveDesignTimeDiagnostics,
+  lifecycleEvidenceRoute,
 } = require('./workspace-multi-root');
 const { SUITE_REGISTRY, normalizeSuiteSelection } = require('./e2e-cli-batch');
 const {
@@ -53,26 +54,50 @@ test('owning design-time receipt retention preserves bounded original bytes and 
   const destination = path.join(root, 'staged');
   fs.mkdirSync(destination);
   const invocation = '11111111-2222-4333-8444-555555555555';
-  const env = { LA_E2E_LIFECYCLE_DIR: root, LA_E2E_LIFECYCLE_INVOCATION: invocation };
+  const route = lifecycleEvidenceRoute({ directory: root, invocation }, 'create');
+  const context = {
+    suiteId,
+    invocation: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    identity: { source: 'a'.repeat(40), run: '42', job: '44444444-4444-4444-8444-444444444444', platform: 'linux' },
+  };
   const source = path.join(root, `${invocation}.design-time.jsonl`);
   const output = path.join(destination, 'design-time-observations.jsonl');
   try {
-    assert.equal(preserveDesignTimeDiagnostics(destination, env), false, 'Missing producer is secondary');
+    assert.equal(preserveDesignTimeDiagnostics(destination, route, context), false, 'Missing producer is secondary');
     const original = Buffer.from('{"kind":"diagnostic-operation","operation":"design-time-spawn","state":{"pid":43}}\n');
     fs.writeFileSync(source, original);
-    assert.equal(preserveDesignTimeDiagnostics(destination, env), true);
+    assert.equal(preserveDesignTimeDiagnostics(destination, route, context), true);
     assert.deepEqual(fs.readFileSync(output), original);
-    assert.equal(preserveDesignTimeDiagnostics(destination, env), false, 'Never overwrite a different retained write');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(destination, 'design-time-route.json'), 'utf8')), {
+      schemaVersion: 1,
+      suiteId,
+      invocation: context.invocation,
+      identity: context.identity,
+      sourcePhase: 'create',
+      lifecycleInvocation: invocation,
+    });
+    assert.equal(preserveDesignTimeDiagnostics(destination, route, context), false, 'Never overwrite a different retained write');
     assert.deepEqual(fs.readFileSync(output), original);
     fs.rmSync(output);
+    fs.rmSync(path.join(destination, 'design-time-route.json'));
     fs.writeFileSync(source, Buffer.alloc(98305));
-    assert.equal(preserveDesignTimeDiagnostics(destination, env), false, 'Oversized input cannot enter the artifact');
+    assert.equal(preserveDesignTimeDiagnostics(destination, route, context), false, 'Oversized input cannot enter the artifact');
     assert.equal(fs.existsSync(output), false);
-    assert.equal(preserveDesignTimeDiagnostics(destination, { ...env, LA_E2E_LIFECYCLE_INVOCATION: '../foreign' }), false);
-    assert.equal(preserveDesignTimeDiagnostics(destination, { ...env, LA_E2E_LIFECYCLE_DIR: 'relative' }), false);
+    assert.equal(preserveDesignTimeDiagnostics(destination, { ...route, invocation: '../foreign' }, context), false);
+    assert.equal(preserveDesignTimeDiagnostics(destination, { ...route, directory: 'relative' }, context), false);
+    assert.equal(preserveDesignTimeDiagnostics(destination, route, { ...context, suiteId: 'foreign' }), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('lifecycle evidence routes reject missing, relative and unknown phase identities', () => {
+  const directory = path.resolve('unit-lifecycle-route');
+  const invocation = '11111111-2222-4333-8444-555555555555';
+  assert.deepEqual(lifecycleEvidenceRoute({ directory, invocation }, 'reopen'), { directory, invocation, sourcePhase: 'reopen' });
+  assert.throws(() => lifecycleEvidenceRoute({ directory: 'relative', invocation }, 'reopen'), /absolute/);
+  assert.throws(() => lifecycleEvidenceRoute({ directory, invocation: 'foreign' }, 'reopen'), /invocation/);
+  assert.throws(() => lifecycleEvidenceRoute({ directory, invocation }, 'bootstrap'), /Unknown/);
 });
 
 test('native family cannot run on a shared host; rejection precedes any native operation', async () => {
@@ -255,6 +280,9 @@ test('registration is additive and leaves baseline CLI labels untouched', () => 
   assert.ok(runner.includes('Boolean(env.LA_E2E_CLI_MULTI_ROOT_HANDOFF)'));
   const family = fs.readFileSync(path.join(__dirname, 'workspace-multi-root.js'), 'utf8');
   assert.ok(family.includes('retainWorkspaceForSupplement: true'));
+  assert.ok(family.includes('onLifecycleEvidenceRoute: (route) =>'));
+  assert.ok(family.includes('const profileEvidenceDirectory = collectVscodeProfileLogs('));
+  assert.ok(!family.includes("LA_E2E_CLI_VSCODE_LOG_DIR: path.join(diagnosticRoot, 'vscode-logs')"));
   assert.ok(
     family.includes("'--remote-debugging-port=0'") &&
       family.includes("require('../out/test/e2e/cdpClient')") &&

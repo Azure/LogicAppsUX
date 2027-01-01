@@ -3710,7 +3710,26 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
         fs.writeFileSync(path.join(invocationRoot, 'population-observations.jsonl'), '{"kind":"diagnostic-operation","count":6}\n');
         fs.writeFileSync(
           path.join(invocationRoot, 'design-time-observations.jsonl'),
-          '{"kind":"diagnostic-operation","operation":"design-time-spawn","state":{"hostPid":42,"pid":43}}\n'
+          `${JSON.stringify({
+            kind: 'diagnostic-operation',
+            sourceSha: multiRootIdentity.source,
+            run: multiRootIdentity.run,
+            nativeInvocation: '22222222-2222-4222-8222-222222222222',
+            producer: 'native-design-time',
+            operation: 'design-time-spawn',
+            state: { hostPid: 42, pid: 43 },
+          })}\n`
+        );
+        fs.writeFileSync(
+          path.join(invocationRoot, 'design-time-route.json'),
+          `${JSON.stringify({
+            schemaVersion: 1,
+            suiteId: 'workspaceMultiRoot',
+            invocation: 'unit-invocation',
+            identity: multiRootIdentity,
+            sourcePhase: 'reopen',
+            lifecycleInvocation: '22222222-2222-4222-8222-222222222222',
+          })}\n`
         );
         fs.writeFileSync(path.join(invocationRoot, 'not-allowlisted.json'), '{"credential":"must-not-stage"}\n');
         fs.writeFileSync(
@@ -3744,14 +3763,37 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
           )}\n`
         );
         fs.mkdirSync(path.join(invocationRoot, 'screenshots'));
-        fs.mkdirSync(path.join(invocationRoot, 'vscode-logs'));
-        fs.writeFileSync(path.join(invocationRoot, 'vscode-logs', 'private.log'), 'credential=must-not-stage\n');
-        const bootstrapProfile = path.join(vscodeLogsRoot, 'workspace-multi-root-bootstrap__unit');
-        const verifierProfile = path.join(vscodeLogsRoot, 'lifecycle-startup-unit');
-        fs.mkdirSync(bootstrapProfile, { recursive: true });
-        fs.mkdirSync(verifierProfile, { recursive: true });
-        fs.writeFileSync(path.join(bootstrapProfile, 'profile-log-index.md'), '# bootstrap profile\n');
-        fs.writeFileSync(path.join(verifierProfile, 'profile-log-index.md'), '# verifier profile\n');
+        for (const [directory, phase, role, lifecycleInvocation] of [
+          ['workspace-multi-root-bootstrap__unit', 'workspace-multi-root-bootstrap', 'primary', '31111111-1111-4111-8111-111111111111'],
+          [
+            'workspace-multi-root-bootstrap__verifier',
+            'workspace-multi-root-bootstrap',
+            'verifier',
+            '32222222-2222-4222-8222-222222222222',
+          ],
+          ['workspace-multi-root-create__unit', 'workspace-multi-root-create', 'primary', '33333333-3333-4333-8333-333333333333'],
+          ['workspace-multi-root-create__verifier', 'workspace-multi-root-create', 'verifier', '34444444-4444-4444-8444-444444444444'],
+          ['workspace-multi-root__unit', 'workspace-multi-root', 'primary', '35555555-5555-4555-8555-555555555555'],
+        ]) {
+          const profile = path.join(vscodeLogsRoot, directory);
+          fs.mkdirSync(profile, { recursive: true });
+          fs.writeFileSync(
+            path.join(profile, 'profile-log-index.md'),
+            [
+              '# profile',
+              '',
+              `Phase: ${phase}`,
+              `Role: ${role}`,
+              'Family invocation: unit-invocation',
+              `Lifecycle invocation: ${lifecycleInvocation}`,
+              `Source SHA: ${multiRootIdentity.source}`,
+              `Run: ${multiRootIdentity.run}`,
+              `Job: ${multiRootIdentity.job}`,
+              `Platform: ${multiRootIdentity.platform}`,
+              '',
+            ].join('\n')
+          );
+        }
       }
 
       const result = runPowerShellScript(
@@ -3782,6 +3824,7 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
           'func-bootstrap.json',
           'debug-events.jsonl',
           'population-observations.jsonl',
+          'design-time-route.json',
           'design-time-observations.jsonl',
         ]) {
           assert.deepStrictEqual(
@@ -3803,7 +3846,30 @@ function testAllPlatformLaneEvidenceStagingFixtures() {
         assert.strictEqual(diagnosticStatus.files['wizard-handoff.json'], 'available');
         assert.strictEqual(diagnosticStatus.files['debug-events.jsonl'], 'available');
         assert.strictEqual(diagnosticStatus.notReachedCanSatisfyCompleteness, false);
-        assert.strictEqual(diagnosticStatus.producerSanitizedProfileEvidence.length, 2);
+        assert.strictEqual(diagnosticStatus.producerSanitizedProfileEvidence.length, 5);
+        assert.deepStrictEqual(
+          Object.fromEntries(
+            Object.entries(diagnosticStatus.producerSanitizedProfileEvidenceByPhase).map(([phaseId, files]) => [phaseId, files.length])
+          ),
+          {
+            'runtimeDependencyBootstrap:bootstrap': 2,
+            'workspaceMultiRoot:create': 2,
+            'workspaceMultiRoot:reopen': 1,
+          }
+        );
+        assert.deepStrictEqual(
+          Object.fromEntries(
+            Object.entries(diagnosticStatus.producerSanitizedProfileEvidenceByPhaseRole).map(([phaseId, roles]) => [
+              phaseId,
+              Object.fromEntries(Object.entries(roles).map(([role, files]) => [role, files.length])),
+            ])
+          ),
+          {
+            'runtimeDependencyBootstrap:bootstrap': { primary: 1, verifier: 1 },
+            'workspaceMultiRoot:create': { primary: 1, verifier: 1 },
+            'workspaceMultiRoot:reopen': { primary: 1 },
+          }
+        );
         for (const omitted of ['wizard-handoff.json', 'code.log', 'vscode-logs', 'not-allowlisted.json']) {
           assert.ok(!fs.existsSync(path.join(multiRootDestination, omitted)), `Raw multi-root ${omitted} must not be staged`);
         }

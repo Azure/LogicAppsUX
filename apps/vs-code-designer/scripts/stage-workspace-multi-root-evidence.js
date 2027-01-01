@@ -4,6 +4,16 @@ const path = require('node:path');
 
 const suiteId = 'workspaceMultiRoot';
 const expectedPhases = Object.freeze(['runtimeDependencyBootstrap:bootstrap', 'workspaceMultiRoot:create', 'workspaceMultiRoot:reopen']);
+const expectedProfilePhases = Object.freeze({
+  'runtimeDependencyBootstrap:bootstrap': 'workspace-multi-root-bootstrap',
+  'workspaceMultiRoot:create': 'workspace-multi-root-create',
+  'workspaceMultiRoot:reopen': 'workspace-multi-root',
+});
+const expectedProfileRoles = Object.freeze({
+  'runtimeDependencyBootstrap:bootstrap': Object.freeze(['primary', 'verifier']),
+  'workspaceMultiRoot:create': Object.freeze(['primary', 'verifier']),
+  'workspaceMultiRoot:reopen': Object.freeze(['primary']),
+});
 const booleanFields = Object.freeze([
   'complete',
   'observationPassed',
@@ -113,7 +123,7 @@ function readPhaseStarts(file, invocation, expectedIdentity, validationErrors) {
   return records;
 }
 
-function profileEvidence(root) {
+function profileEvidence(root, validationErrors) {
   if (!isDirectory(root)) return [];
   const result = [];
   const pending = [root];
@@ -122,10 +132,86 @@ function profileEvidence(root) {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) pending.push(full);
-      else if (entry.isFile() && entry.name === 'profile-log-index.md') result.push(path.relative(root, full));
+      else if (entry.isFile() && entry.name === 'profile-log-index.md') {
+        const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
+        const field = (label) => {
+          const matches = lines.filter((line) => line.startsWith(`${label}: `));
+          return matches.length === 1 ? matches[0].slice(label.length + 2).trim() : '';
+        };
+        const record = {
+          path: path.relative(root, full),
+          phase: field('Phase'),
+          role: field('Role'),
+          familyInvocation: field('Family invocation'),
+          lifecycleInvocation: field('Lifecycle invocation'),
+          identity: {
+            source: field('Source SHA'),
+            run: field('Run'),
+            job: field('Job'),
+            platform: field('Platform'),
+          },
+        };
+        if (
+          !record.phase ||
+          !['primary', 'verifier'].includes(record.role) ||
+          !record.familyInvocation ||
+          !/^[a-f0-9-]{36}$/.test(record.lifecycleInvocation) ||
+          !validIdentity(record.identity)
+        ) {
+          validationErrors.push('Producer-sanitized profile evidence has missing, ambiguous or malformed provenance.');
+          continue;
+        }
+        result.push(record);
+      }
     }
   }
-  return result.sort();
+  return result.sort((left, right) => left.path.localeCompare(right.path));
+}
+
+function validateDesignTimeEvidence(routeFile, observationsFile, invocation, expectedIdentity, expectedSourcePhase, validationErrors) {
+  const initialErrorCount = validationErrors.length;
+  const route = parseJsonFile(routeFile, 'Multi-root design-time route', validationErrors);
+  if (
+    !validBaseRecord(route) ||
+    !invocation ||
+    route.invocation !== invocation.invocation ||
+    !sameIdentity(route.identity, invocation.identity) ||
+    !sameIdentity(route.identity, expectedIdentity) ||
+    route.sourcePhase !== expectedSourcePhase ||
+    typeof route.lifecycleInvocation !== 'string' ||
+    !/^[a-f0-9-]{36}$/.test(route.lifecycleInvocation)
+  ) {
+    validationErrors.push('Multi-root design-time route is malformed, stale or bound to the wrong started phase.');
+    return false;
+  }
+  if (!isFile(observationsFile)) {
+    return false;
+  }
+  const lines = fs
+    .readFileSync(observationsFile, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
+  if (lines.length === 0) {
+    validationErrors.push('Multi-root design-time observations are empty.');
+    return false;
+  }
+  for (const line of lines) {
+    try {
+      const record = JSON.parse(line);
+      if (
+        !isObject(record) ||
+        record.sourceSha !== expectedIdentity.source ||
+        String(record.run) !== expectedIdentity.run ||
+        record.nativeInvocation !== route.lifecycleInvocation ||
+        record.producer !== 'native-design-time'
+      ) {
+        validationErrors.push('Multi-root design-time observation is malformed or bound to another lifecycle invocation.');
+      }
+    } catch {
+      validationErrors.push('Multi-root design-time observation journal is malformed.');
+    }
+  }
+  return validationErrors.length === initialErrorCount;
 }
 
 function copyLeaf(source, destination) {
@@ -171,6 +257,8 @@ function stageMultiRootEvidence({ familyParent, destination, profileRoot, expect
       reopen: 'not-reached',
     },
     producerSanitizedProfileEvidence: [],
+    producerSanitizedProfileEvidenceByPhase: {},
+    producerSanitizedProfileEvidenceByPhaseRole: {},
     validationErrors,
     requiredErrors,
     notReachedCanSatisfyCompleteness: false,
@@ -215,7 +303,6 @@ function stageMultiRootEvidence({ familyParent, destination, profileRoot, expect
     { name: 'wizard-handoff.json', phase: 'create', started: started.has(expectedPhases[1]), type: 'file' },
     { name: 'debug-events.jsonl', phase: 'reopen', started: started.has(expectedPhases[2]), type: 'file' },
     { name: 'code.log', phase: 'reopen', started: started.has(expectedPhases[2]), type: 'file' },
-    { name: 'vscode-logs', phase: 'reopen', started: started.has(expectedPhases[2]), type: 'directory' },
   ];
   for (const evidence of phaseEvidence) {
     const file = source(evidence.name);
@@ -232,12 +319,88 @@ function stageMultiRootEvidence({ familyParent, destination, profileRoot, expect
     }
   }
 
-  status.producerSanitizedProfileEvidence = started.has(expectedPhases[0]) ? profileEvidence(profileRoot) : [];
-  if (started.has(expectedPhases[0]) && status.producerSanitizedProfileEvidence.length === 0) {
-    requiredErrors.push('Producer-sanitized multi-root bootstrap/verifier profile evidence is missing.');
+  const profiles = started.has(expectedPhases[0]) ? profileEvidence(profileRoot, validationErrors) : [];
+  for (const profile of profiles) {
+    if (
+      !invocation ||
+      profile.familyInvocation !== invocation.invocation ||
+      !sameIdentity(profile.identity, expectedIdentity) ||
+      !Object.values(expectedProfilePhases).includes(profile.phase)
+    ) {
+      validationErrors.push('Producer-sanitized profile evidence is stale, foreign or bound to an unknown phase.');
+    }
+  }
+  if (new Set(profiles.map((profile) => profile.lifecycleInvocation)).size !== profiles.length) {
+    validationErrors.push('Producer-sanitized profile evidence reuses a lifecycle invocation.');
+  }
+  status.producerSanitizedProfileEvidence = profiles.map((profile) => profile.path);
+  status.producerSanitizedProfileEvidenceByPhase = Object.fromEntries(
+    Object.entries(expectedProfilePhases).map(([phaseId, profilePhase]) => [
+      phaseId,
+      profiles.filter((profile) => profile.phase === profilePhase).map((profile) => profile.path),
+    ])
+  );
+  status.producerSanitizedProfileEvidenceByPhaseRole = Object.fromEntries(
+    Object.entries(expectedProfilePhases).map(([phaseId, profilePhase]) => [
+      phaseId,
+      Object.fromEntries(
+        expectedProfileRoles[phaseId].map((role) => [
+          role,
+          profiles.filter((profile) => profile.phase === profilePhase && profile.role === role).map((profile) => profile.path),
+        ])
+      ),
+    ])
+  );
+  for (const phaseId of status.phaseStartIds) {
+    const profilePhase = expectedProfilePhases[phaseId];
+    const phaseProfiles = profiles.filter((profile) => profile.phase === profilePhase);
+    const expectedRoles = expectedProfileRoles[phaseId] || [];
+    for (const role of expectedRoles) {
+      if (status.producerSanitizedProfileEvidenceByPhaseRole[phaseId][role].length !== 1) {
+        requiredErrors.push(`Producer-sanitized ${role} profile evidence is missing or duplicated for started phase ${phaseId}.`);
+      }
+    }
+    if (phaseProfiles.some((profile) => !expectedRoles.includes(profile.role))) {
+      requiredErrors.push(`Producer-sanitized profile evidence has an unexpected role for started phase ${phaseId}.`);
+    }
   }
 
-  for (const name of ['func-bootstrap.json', 'debug-events.jsonl', 'population-observations.jsonl', 'design-time-observations.jsonl']) {
+  const designTimePhase = started.has(expectedPhases[2]) ? 'reopen' : started.has(expectedPhases[1]) ? 'create' : undefined;
+  if (designTimePhase) {
+    const routeFile = source('design-time-route.json');
+    const observationsFile = source('design-time-observations.jsonl');
+    if (!isFile(routeFile)) {
+      status.files['design-time-route.json'] = fs.existsSync(routeFile)
+        ? 'invalid-object-type-after-phase-start'
+        : 'missing-after-phase-start';
+      requiredErrors.push('design-time-route.json is missing or invalid after the create phase started.');
+    } else {
+      status.files['design-time-route.json'] = 'available';
+    }
+    if (!isFile(observationsFile)) {
+      status.files['design-time-observations.jsonl'] = fs.existsSync(observationsFile)
+        ? 'invalid-object-type-after-phase-start'
+        : 'missing-after-phase-start';
+      requiredErrors.push('design-time-observations.jsonl is missing or invalid after the create phase started.');
+    } else {
+      status.files['design-time-observations.jsonl'] = 'available';
+    }
+    if (
+      isFile(routeFile) &&
+      isFile(observationsFile) &&
+      !validateDesignTimeEvidence(routeFile, observationsFile, invocation, expectedIdentity, designTimePhase, validationErrors)
+    ) {
+      requiredErrors.push('Multi-root design-time evidence validation failed.');
+    }
+  }
+
+  for (const name of [
+    'func-bootstrap.json',
+    'debug-events.jsonl',
+    'population-observations.jsonl',
+    'design-time-route.json',
+    'design-time-observations.jsonl',
+  ]) {
     copyLeaf(source(name), path.join(destination, name));
   }
 

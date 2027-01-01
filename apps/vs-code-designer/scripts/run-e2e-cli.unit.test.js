@@ -66,6 +66,7 @@ const {
     runRunAfterPersistenceLifecycle,
     runSuiteWrapperProcess,
     runVscodeTest,
+    notifyLifecycleEvidenceRoute,
     shouldFinalizeRegenerationStageEvidence,
     shouldRetainDeferredWorkspaceForOuterContainment,
     createLinePrefixer,
@@ -209,6 +210,8 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
     await testSubsequentStartupRejectsMismatchedOriginalResolution();
     testLifecycleVerificationClosureRequirements();
     await testLifecycleVerificationModeIsInternalOnly();
+    testLifecycleEvidenceRouteNotification();
+    await testLifecycleEvidenceRouteFailureFailsRunAndTerminal();
     testBoundedNestedLifecycleErrors();
     testLifecycleFailurePropagationAndTerminalCause();
     await testRegenerationDiagnosticsPublication();
@@ -1008,16 +1011,27 @@ function testVscodeProfileLogsUseSuiteUserDataParentAndRedact() {
     LA_E2E_CLI_USER_DATA_PARENT: userDataParent,
     LA_E2E_CLI_USER_DATA_SUFFIX: 'phase-a',
     LA_E2E_CLI_PROFILE_PHASE: 'phase-a',
+    LA_E2E_CLI_PROFILE_ROLE: 'verifier',
+    LA_E2E_CLI_PROFILE_FAMILY_INVOCATION: '11111111-1111-4111-8111-111111111111',
+    LA_E2E_CLI_PROFILE_LIFECYCLE_INVOCATION: '22222222-2222-4222-8222-222222222222',
     LA_E2E_CLI_VSCODE_LOG_DIR: path.join(tempRoot, 'profile-log-artifacts'),
     LA_E2E_CLI_VSCODE_LOG_ARTIFACT_LABEL: 'msnWeatherLifecycle',
     LA_E2E_CLI_EXPECT_AZURE_LOGIC_APPS_CHANNEL: '1',
+    BUILD_SOURCEVERSION: 'a'.repeat(40),
+    BUILD_BUILDID: '42',
+    SYSTEM_JOBID: '44444444-4444-4444-8444-444444444444',
   };
 
   assert.strictEqual(getVscodeUserDataDir(env), userDataDir);
-  collectVscodeProfileLogs('msnWeatherLifecycle', env);
+  const actualDestination = collectVscodeProfileLogs('msnWeatherLifecycle', env);
 
   const destination = path.join(env.LA_E2E_CLI_VSCODE_LOG_DIR, 'msnWeatherLifecycle', 'phase-a__phase-a');
-  assert.ok(fs.existsSync(path.join(destination, 'profile-log-index.md')), 'profile log index should be written');
+  assert.strictEqual(actualDestination, destination);
+  const profileIndex = fs.readFileSync(path.join(destination, 'profile-log-index.md'), 'utf8');
+  assert.match(profileIndex, /Role: verifier/);
+  assert.match(profileIndex, /Family invocation: 11111111-1111-4111-8111-111111111111/);
+  assert.match(profileIndex, /Lifecycle invocation: 22222222-2222-4222-8222-222222222222/);
+  assert.match(profileIndex, /Job: 44444444-4444-4444-8444-444444444444/);
   const copiedSummary = JSON.parse(fs.readFileSync(path.join(destination, 'logs', 'copy-summary.json'), 'utf-8'));
   assert.ok(copiedSummary.copiedFiles >= 2, 'safe text logs should be copied');
   assert.ok(
@@ -1610,7 +1624,7 @@ async function testRunAfterPersistenceLifecycleUsesFreshOfficialHosts() {
       },
       run: async (args, options) => {
         const env = options.extraEnv;
-        calls.push({ args, env: { ...env } });
+        calls.push({ args, env: { ...env }, controlledFuncDirectory: options.controlledFuncDirectory });
         const mode = env.LA_E2E_CLI_RUN_AFTER_PERSISTENCE_MODE;
         const phaseId = mode ? `${suiteId}:${mode}` : 'runtimeDependencyBootstrap:bootstrap';
         if (mode === 'create') {
@@ -1692,6 +1706,20 @@ async function testRunAfterPersistenceLifecycleUsesFreshOfficialHosts() {
   assert.strictEqual(reopen.env.LA_E2E_CLI_RUN_AFTER_PERSISTENCE_HANDOFF, author.env.LA_E2E_CLI_RUN_AFTER_PERSISTENCE_HANDOFF);
   assert.strictEqual(new Set(calls.map((call) => call.env.LA_E2E_CLI_USER_DATA_SUFFIX)).size, 4);
   assert.ok(calls.every((call) => call.env.LA_E2E_CLI_INCLUDE_RUN_AFTER_PERSISTENCE_LIFECYCLE === '1'));
+  const expectedFuncDirectory = path.join(runtimeRoot, 'FuncCoreTools');
+  assert.strictEqual(bootstrap.controlledFuncDirectory, undefined);
+  assert.ok(
+    [create, author, reopen].every((call) => call.controlledFuncDirectory === expectedFuncDirectory),
+    'Every post-bootstrap Run After host must bind plain func resolution to the admitted runtime directory'
+  );
+  for (const [phase, call] of [
+    ['author', author],
+    ['reopen', reopen],
+  ]) {
+    assert.strictEqual(call.env.LA_E2E_CLI_MINIMAL_ACTIVATION, '0', `${phase} must use full Logic Apps activation`);
+    assert.strictEqual(call.env.LA_E2E_CLI_VALIDATE_DEPENDENCIES, '1', `${phase} must validate admitted runtime dependencies`);
+    assert.strictEqual(call.env.LA_E2E_STRICT_DEPENDENCY_VALIDATION, '1', `${phase} must keep dependency validation fail-closed`);
+  }
   for (const [key, value] of Object.entries(azureEnv)) {
     assert.ok(
       calls.every((call) => call.env[key] === value),
@@ -1834,8 +1862,10 @@ async function testSubsequentStartupUsesOwnedWorkspaceFileAndProject() {
 
   const processCleanup = { lifecycleEvidence: evidence };
   const calls = [];
+  const controlledFuncDirectory = path.join(fixture.ownedParent, 'runtime', 'FuncCoreTools');
   await verifySubsequentLifecycleStartup(processCleanup, {
     env: { LA_E2E_CLI_STARTUP_RESOURCE: 'must-not-survive' },
+    controlledFuncDirectory,
     run: async (_args, options) => {
       calls.push(options);
       return 0;
@@ -1845,6 +1875,7 @@ async function testSubsequentStartupUsesOwnedWorkspaceFileAndProject() {
   });
   assert.strictEqual(calls.length, 1);
   assert.strictEqual(calls[0].lifecycleVerificationOnly, true);
+  assert.strictEqual(calls[0].controlledFuncDirectory, controlledFuncDirectory);
   assert.strictEqual(calls[0].extraEnv.LA_E2E_CLI_STARTUP_RESOURCE, fs.realpathSync.native(fixture.workspaceFilePath));
   assert.strictEqual(calls[0].extraEnv.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE, fs.realpathSync.native(fixture.appDir));
 
@@ -2075,6 +2106,96 @@ async function testLifecycleVerificationModeIsInternalOnly() {
   );
 }
 
+function testLifecycleEvidenceRouteNotification() {
+  const route = {
+    diagnosticDirectory: path.resolve('unit-lifecycle-directory'),
+    diagnosticInvocation: '11111111-2222-4333-8444-555555555555',
+  };
+  let observed;
+  assert.strictEqual(
+    notifyLifecycleEvidenceRoute(
+      {
+        onLifecycleEvidenceRoute: (value) => {
+          observed = value;
+        },
+      },
+      route
+    ),
+    undefined
+  );
+  assert.deepStrictEqual(observed, {
+    directory: route.diagnosticDirectory,
+    invocation: route.diagnosticInvocation,
+  });
+  assert.strictEqual(Object.isFrozen(observed), true);
+  const error = notifyLifecycleEvidenceRoute(
+    {
+      onLifecycleEvidenceRoute: () => {
+        throw new Error('route-consumer-failed');
+      },
+    },
+    route
+  );
+  assert.match(error.message, /route-consumer-failed/);
+}
+
+async function testLifecycleEvidenceRouteFailureFailsRunAndTerminal() {
+  const root = path.join(tempRoot, 'lifecycle-route-failure');
+  const profile = path.join(root, 'profile');
+  const terminalPath = path.join(root, 'unitTests.terminal-result.json');
+  const cleanupPath = path.join(root, 'unitTests.cleanup-ledger.json');
+  const runtimeRoot = path.join(root, 'runtime-dependencies');
+  fs.mkdirSync(path.join(profile, 'logs'), { recursive: true });
+  fs.mkdirSync(runtimeRoot, { recursive: true });
+  fs.writeFileSync(path.join(profile, 'logs', 'main.log'), 'unit profile log\n');
+  let exitCode = 0;
+  try {
+    await runVscodeTest(
+      ['--label', 'unitTests'],
+      {
+        extraEnv: {
+          LA_E2E_CLI_USER_DATA_DIR: profile,
+          LA_E2E_CLI_USER_DATA_SUFFIX: 'route-failure',
+          LA_E2E_CLI_PROFILE_PHASE: 'route-failure',
+          LA_E2E_CLI_VSCODE_LOG_DIR: path.join(root, 'profile-evidence'),
+          LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT: runtimeRoot,
+          LA_E2E_CLI_SUITE_TERMINAL_RESULT_PATH: terminalPath,
+          LA_E2E_CLI_SUITE_CLEANUP_LEDGER_PATH: cleanupPath,
+        },
+        onLifecycleEvidenceRoute: () => {
+          throw new Error('unit lifecycle route notification failed');
+        },
+      },
+      {
+        commandForArgs: () => ({
+          command: process.execPath,
+          commandArgs: ['-e', "console.log('  1 passing (1ms)')"],
+        }),
+        stagedDotnetApi: {
+          resolveRuntimeDependenciesRoot: () => ({ root: runtimeRoot }),
+          normalizeProvisionedEnvironment: (_root, env) => env,
+          ensureStagedDotnetSdk: () => ({ ownerToken: 'unit-lifecycle-route-owner' }),
+          stagedDotnetEnvironment: () => ({ PATH: process.env.PATH }),
+        },
+      }
+    );
+  } catch (error) {
+    exitCode = 1;
+    assert.match(String(error), /lifecycle routing/);
+    assert.match(
+      error.errors.map((entry) => (entry instanceof Error ? entry.message : String(entry))).join('; '),
+      /unit lifecycle route notification failed/
+    );
+  }
+  assert.strictEqual(exitCode, 1, 'Lifecycle route notification loss must make runVscodeTest fail');
+  const terminal = JSON.parse(fs.readFileSync(terminalPath, 'utf8'));
+  assert.strictEqual(terminal.complete, false);
+  assert.match(terminal.diagnosticsError, /unit lifecycle route notification failed/);
+  assert.strictEqual(terminal.phaseResults.length, 1);
+  assert.strictEqual(terminal.phaseResults[0].complete, false);
+  assert.match(terminal.phaseResults[0].diagnosticsError, /unit lifecycle route notification failed/);
+}
+
 function testBoundedNestedLifecycleErrors() {
   const nested = new AggregateError(
     Array.from({ length: 12 }, (_value, index) => new Error(`nested-${index}-${'x'.repeat(1200)}`)),
@@ -2096,7 +2217,9 @@ function testLifecycleFailurePropagationAndTerminalCause() {
     /finalizeWorkspaceArtifactRegeneration\(regenerationContext,\s*regenerationResult,\s*cleanupLedger,\s*\[\s*\.\.\.requiredFailures\(\)/
   );
   assert.match(runE2eCliSource, /const errors = \[\s*\.\.\.requiredFailures\(\)\.map\(String\)/);
-  assert.match(runE2eCliSource, /new AggregateError\(\s*requiredFailures\(\)/);
+  assert.match(runE2eCliSource, /const requiredFailureList = requiredFailures\(\)/);
+  assert.match(runE2eCliSource, /requiredFailureList\.length === 0/);
+  assert.match(runE2eCliSource, /new AggregateError\(\s*requiredFailureList/);
 
   const suite = SUITE_REGISTRY.runAfterPersistenceLifecycle;
   const root = fs.mkdtempSync(path.join(tempRoot, 'lifecycle-terminal-cause-'));

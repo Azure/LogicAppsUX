@@ -51,6 +51,13 @@ function recordPhaseStart(file, context, phaseId) {
   );
 }
 
+function lifecycleEvidenceRoute(value, sourcePhase) {
+  assert.ok(value && path.isAbsolute(value.directory), 'Lifecycle evidence directory must be absolute');
+  assert.match(value.invocation || '', /^[a-f0-9-]{36}$/, 'Lifecycle evidence invocation is invalid');
+  assert.ok(['create', 'reopen'].includes(sourcePhase), 'Unknown lifecycle evidence source phase');
+  return { directory: path.resolve(value.directory), invocation: value.invocation, sourcePhase };
+}
+
 const nativeCleanupBlocker =
   'workspaceMultiRoot native finalization blocked: missing live retained Code/Func/task/Azurite identities; post-exit ancestry is not exit proof';
 function caseExecutionMode(env) {
@@ -349,6 +356,8 @@ async function runWorkspaceMultiRoot(
   let child;
   let profile;
   let reopenStarted = false;
+  let createLifecycleRoute;
+  let reopenLifecycleRoute;
   const previousPort = process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT;
   const previousScreenshots = process.env.LA_E2E_CLI_SCREENSHOT_DIR;
   try {
@@ -371,6 +380,7 @@ async function runWorkspaceMultiRoot(
         LA_E2E_CLI_EXPECT_EMPTY_RUNTIME_DEPENDENCIES_ROOT: runtimeEmpty ? '1' : '0',
         LA_E2E_CLI_EMPTY_RUNTIME_DEPENDENCIES_ROOT_CONFIRMED: runtimeEmpty ? '1' : '0',
         LA_E2E_CLI_PROFILE_PHASE: 'workspace-multi-root-bootstrap',
+        LA_E2E_CLI_PROFILE_FAMILY_INVOCATION: context.invocation,
         LA_E2E_CLI_USER_DATA_SUFFIX: `multi-root-bootstrap-${context.invocation}`,
       },
     });
@@ -388,6 +398,9 @@ async function runWorkspaceMultiRoot(
       workspaceParent: root,
       retainWorkspaceForSupplement: true,
       multiRootCreatePhase: true,
+      onLifecycleEvidenceRoute: (route) => {
+        createLifecycleRoute = lifecycleEvidenceRoute(route, 'create');
+      },
       extraEnv: {
         ...phaseEnv,
         LA_E2E_CLI_ORDERED_EVIDENCE_ENABLED: '0',
@@ -396,6 +409,7 @@ async function runWorkspaceMultiRoot(
         LA_E2E_CLI_MULTI_ROOT_CONTEXT: JSON.stringify(context),
         LA_E2E_CLI_MULTI_ROOT_HANDOFF: handoffPath,
         LA_E2E_CLI_PROFILE_PHASE: 'workspace-multi-root-create',
+        LA_E2E_CLI_PROFILE_FAMILY_INVOCATION: context.invocation,
         LA_E2E_CLI_USER_DATA_SUFFIX: `multi-root-create-${context.invocation}`,
       },
     });
@@ -430,18 +444,26 @@ async function runWorkspaceMultiRoot(
       entry.wsFilePath,
     ];
     fs.writeFileSync(path.join(diagnosticRoot, 'code.log'), '', { flag: 'wx' });
+    const boundLifecycleEnv = require('./vscode-lifecycle-producer').bindLifecycleProfile(
+      {
+        ...regularLaunch.env,
+        LA_E2E_CLI_STARTUP_RESOURCE: entry.wsFilePath,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
+        LA_E2E_CLI_MULTI_ROOT_EVENTS: eventsFile,
+        LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
+        LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '0',
+      },
+      args
+    );
+    reopenLifecycleRoute = lifecycleEvidenceRoute(
+      {
+        directory: boundLifecycleEnv.LA_E2E_LIFECYCLE_DIR,
+        invocation: boundLifecycleEnv.LA_E2E_LIFECYCLE_INVOCATION,
+      },
+      'reopen'
+    );
     child = spawn(launch.executable, args, {
-      env: require('./vscode-lifecycle-producer').bindLifecycleProfile(
-        {
-          ...regularLaunch.env,
-          LA_E2E_CLI_STARTUP_RESOURCE: entry.wsFilePath,
-          LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
-          LA_E2E_CLI_MULTI_ROOT_EVENTS: eventsFile,
-          LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
-          LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '0',
-        },
-        args
-      ),
+      env: boundLifecycleEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     reopenStarted = true;
@@ -472,8 +494,8 @@ async function runWorkspaceMultiRoot(
         funcExecutable,
         funcSha256,
         deadline: Date.now() + 1200000,
-        designTimeFile: path.join(env.LA_E2E_LIFECYCLE_DIR, `${env.LA_E2E_LIFECYCLE_INVOCATION}.design-time.jsonl`),
-        nativeInvocation: env.LA_E2E_LIFECYCLE_INVOCATION,
+        designTimeFile: path.join(reopenLifecycleRoute.directory, `${reopenLifecycleRoute.invocation}.design-time.jsonl`),
+        nativeInvocation: reopenLifecycleRoute.invocation,
       }),
       completion.then(() => {
         throw new Error('Original Code closed before multi-root observation completed');
@@ -508,20 +530,25 @@ async function runWorkspaceMultiRoot(
     }
     if (profile) {
       try {
-        collectVscodeProfileLogs('workspaceMultiRoot', {
+        const profileEvidenceDirectory = collectVscodeProfileLogs('workspaceMultiRoot', {
           ...env,
           LA_E2E_CLI_USER_DATA_DIR: profile,
           LA_E2E_CLI_PROFILE_PHASE: 'workspace-multi-root',
-          LA_E2E_CLI_VSCODE_LOG_DIR: path.join(diagnosticRoot, 'vscode-logs'),
+          LA_E2E_CLI_PROFILE_ROLE: 'primary',
+          LA_E2E_CLI_PROFILE_FAMILY_INVOCATION: context.invocation,
+          LA_E2E_CLI_PROFILE_LIFECYCLE_INVOCATION: reopenLifecycleRoute?.invocation || '',
         });
-        result.diagnosticsVerified = fs.existsSync(path.join(diagnosticRoot, 'vscode-logs'));
+        result.diagnosticsVerified = fs.existsSync(path.join(profileEvidenceDirectory, 'profile-log-index.md'));
       } catch (error) {
         result.errors.push(formatErrorForDiagnostics(error));
       }
     }
     // Preserve this explicitly redacted producer's original bytes before the
     // outer ownership root is removed. Never copy raw profile logs or commands.
-    console.log(`[workspaceMultiRoot] design-time-receipts-preserved=${preserveDesignTimeDiagnostics(diagnosticRoot, env)}`);
+    const diagnosticRoute = reopenStarted ? reopenLifecycleRoute : createLifecycleRoute;
+    console.log(
+      `[workspaceMultiRoot] design-time-receipts-preserved=${preserveDesignTimeDiagnostics(diagnosticRoot, diagnosticRoute, context)}`
+    );
     // The isolated outer containment owner verifies retained identities and
     // removes the suite-owned roots after this worker exits.
     result.fixturePreservedForDiagnostic = fs.existsSync(root);
@@ -589,21 +616,40 @@ async function runWorkspaceMultiRoot(
   return result.complete ? 0 : 1;
 }
 
-function preserveDesignTimeDiagnostics(diagnosticRoot, env) {
+function preserveDesignTimeDiagnostics(diagnosticRoot, route, context) {
   try {
     if (
-      !env.LA_E2E_LIFECYCLE_DIR ||
-      !path.isAbsolute(env.LA_E2E_LIFECYCLE_DIR) ||
-      !/^[a-f0-9-]{36}$/.test(env.LA_E2E_LIFECYCLE_INVOCATION || '')
+      !route ||
+      !path.isAbsolute(route.directory) ||
+      !/^[a-f0-9-]{36}$/.test(route.invocation || '') ||
+      !['create', 'reopen'].includes(route.sourcePhase) ||
+      !context ||
+      context.suiteId !== suiteId
     ) {
       return false;
     }
-    const source = path.join(env.LA_E2E_LIFECYCLE_DIR, `${env.LA_E2E_LIFECYCLE_INVOCATION}.design-time.jsonl`);
+    const source = path.join(route.directory, `${route.invocation}.design-time.jsonl`);
     const stat = fs.lstatSync(source);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 98304) {
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 98304) {
       return false;
     }
     fs.copyFileSync(source, path.join(diagnosticRoot, 'design-time-observations.jsonl'), fs.constants.COPYFILE_EXCL);
+    fs.writeFileSync(
+      path.join(diagnosticRoot, 'design-time-route.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          suiteId,
+          invocation: context.invocation,
+          identity: context.identity,
+          sourcePhase: route.sourcePhase,
+          lifecycleInvocation: route.invocation,
+        },
+        null,
+        2
+      )}\n`,
+      { flag: 'wx' }
+    );
     return true;
   } catch {
     return false; // Secondary retention cannot replace any native/body verdict.
@@ -612,6 +658,7 @@ function preserveDesignTimeDiagnostics(diagnosticRoot, env) {
 
 module.exports = {
   preserveDesignTimeDiagnostics,
+  lifecycleEvidenceRoute,
   caseExecutionMode,
   nativeCleanupBlocker,
   retainedIdentityExitFacts,

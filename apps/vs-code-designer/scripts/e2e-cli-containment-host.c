@@ -437,6 +437,42 @@ static int indexed_parent_before(pid_t pid, unsigned long long child_started, co
   return match;
 }
 
+static int indexed_any_parent_before(pid_t pid, unsigned long long child_started, const int *heads, const int *next,
+                                     int *ambiguous) {
+  int match = -1;
+  int matches = 0;
+  for (int index = heads[history_bucket(pid)]; index >= 0; index = next[index]) {
+    process_diagnostic *candidate = &originals[index];
+    if (candidate->pid != pid || candidate->started > child_started) continue;
+    matches++;
+    if (match < 0 || candidate->started > originals[match].started) match = index;
+  }
+  *ambiguous = matches > 1;
+  return match;
+}
+
+// Return 1 when the exact retained ancestry reaches the requested root, 0 when
+// it is proven to reach the containment owner without that root, and -1 when
+// membership cannot be decided safely. Provisional siblings must not make an
+// unrelated requested tree incomplete, while an incomplete requested lineage
+// and every ambiguous chain still fail closed.
+static int relation_to_requested_root(int index, int root_record, const int *heads, const int *next) {
+  int visited[256];
+  int count = 0;
+  int current = index;
+  while (current >= 0 && count < 256) {
+    for (int i = 0; i < count; i++) if (visited[i] == current) return -1;
+    visited[count++] = current;
+    if (current == root_record) return 1;
+    process_diagnostic *node = &originals[current];
+    if (node->parent == (unsigned long)getpid()) return 0;
+    int ambiguous = 0;
+    current = indexed_any_parent_before((pid_t)node->parent, node->started, heads, next, &ambiguous);
+    if (current < 0 || ambiguous) return -1;
+  }
+  return -1;
+}
+
 static void visit_owned(pid_t pid, int depth) {
   if (depth > 256) { ownership_failed = 1; return; }
   process_diagnostic *record = retained(pid);
@@ -711,11 +747,17 @@ static void observe_lifecycle_requests(void) {
       }
       for (int i = 0; i < original_count; i++) {
         process_diagnostic *candidate = &originals[i];
+        int relation = relation_to_requested_root(i, root_record, heads, next);
+        if (relation == 0) continue;
         if (!candidate->captured) {
-          if (candidate->state != 'Z' && !exited(candidate) && candidate->parent != (unsigned long)getpid()) tree_complete = 0;
+          if (candidate->state != 'Z' && !exited(candidate)) tree_complete = 0;
           continue;
         }
         if (candidate->state == 'Z' || exited(candidate)) continue;
+        if (relation < 0) {
+          tree_complete = 0;
+          continue;
+        }
         int chain[256];
         int chain_count = 0;
         int current = i;

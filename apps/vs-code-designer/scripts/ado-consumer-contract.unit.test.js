@@ -102,6 +102,12 @@ function assertMandatoryConsumerContract(template, entry, packageManifest) {
     1,
     'Diagnostic owning-writer controls must run exactly once in the bootstrap/consumer chain'
   );
+  assert.ok(
+    packageManifest.scripts['test:e2e-cli:unit'].includes(
+      'node --test --test-concurrency=1 scripts/vscode-lifecycle-acceptance.unit.test.js scripts/vscode-lifecycle-producer.unit.test.js scripts/vscode-lifecycle-review-regressions.unit.test.js scripts/e2e-cli-launch-cleanup.unit.test.js'
+    ),
+    'Lifecycle, Linux native-tree, and launch-cleanup controls must be directly registered in the complete CLI unit chain'
+  );
   assert.ok(packageManifest.scripts['test:e2e-cli:build'].endsWith('pnpm run test:e2e-cli:unit'));
   assert.equal(packageManifest.scripts[linuxScript], 'pnpm run test:e2e-lifecycle-focused');
   assert.equal(packageManifest.scripts[windowsScript], 'pnpm run test:e2e-lifecycle-focused && pnpm run test:e2e-lifecycle-windows');
