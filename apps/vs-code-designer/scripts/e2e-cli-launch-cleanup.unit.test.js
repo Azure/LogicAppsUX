@@ -117,6 +117,7 @@ test(
   { timeout: 30_000 },
   async () => {
     const cleanupFailurePrefix = 'Required lifecycle/process cleanup failed: ';
+    const unifiedFailureMessage = 'Required original workspace/profile diagnostics, lifecycle routing or cleanup failed';
     const root = fs.mkdtempSync(path.join(controlsRoot, 'phase-finalization-'));
     const previousEnv = { ...process.env };
     try {
@@ -183,9 +184,12 @@ test(
           } else {
             await assert.rejects(execution, (error) => {
               assert.equal(error instanceof AggregateError, true);
-              assert.match(error.message, /^Required lifecycle\/process cleanup failed: /);
-              assert.ok(error.errors.some((nested) => nested instanceof Error && nested.message === error.message));
-              rejectionMessage = error.message;
+              assert.equal(error.message, unifiedFailureMessage);
+              const cleanupError = error.errors.find(
+                (nested) => nested instanceof Error && nested.message.startsWith(cleanupFailurePrefix)
+              );
+              assert.ok(cleanupError, 'Unified failure must retain the lifecycle cleanup error as a nested cause');
+              rejectionMessage = cleanupError.message;
               return true;
             });
           }

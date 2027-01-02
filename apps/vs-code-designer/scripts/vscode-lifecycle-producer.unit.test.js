@@ -39,6 +39,26 @@ const {
 const { prepareSuiteExtensionsDirectory } = require('./e2e-cli-batch');
 
 const bootId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+async function awaitNativeLifecycleOwnerReady(launch) {
+  const bindingPath = path.join(launch.diagnosticDirectory, 'binding.json');
+  const deadline = Date.now() + 2_500;
+  while (!fs.existsSync(bindingPath)) {
+    assert.ok(Date.now() < deadline, 'Linux retained lifecycle binding did not become ready');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const binding = JSON.parse(fs.readFileSync(bindingPath, 'utf8'));
+  assert.equal(binding.invocation, launch.diagnosticInvocation);
+  assert.ok(Number.isSafeInteger(binding.rootPid) && binding.rootPid > 0, 'Linux retained process-tree owner binding is invalid');
+  const readiness = await observeProcesses(launch.diagnosticDirectory, [binding.rootPid], [], {
+    stabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
+  });
+  assert.ok(
+    readiness.processes.some((record) => record.pid === binding.rootPid && record.metadataStatus === 'captured'),
+    'Linux retained process-tree owner did not become ready'
+  );
+  fs.rmSync(readiness.receipt, { force: true });
+}
+
 const identityFields = (startTimeTicks, platform = process.platform) => ({
   startTimeTicks,
   identity:
@@ -1610,11 +1630,12 @@ test(
       });
     try {
       const line = await readLine('Linux late-sibling control did not start');
+      await awaitNativeLifecycleOwnerReady(launch);
       const baseline = await observeProcessTree(line.directory, line.requestedPid, process.platform, {
         incompleteTreeStabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
       });
       fs.rmSync(baseline.receipt, { force: true });
-      launch.child.stdin.write('spawn\n');
+      launch.child.stdin.write('s');
       const late = await readLine('Linux late-sibling descendant did not start');
       const tree = await observeProcessTree(line.directory, line.requestedPid, process.platform, {
         incompleteTreeStabilizationTimeoutMs: 500,
@@ -1701,11 +1722,12 @@ test(
       });
     try {
       const line = await readLine('Linux late-descendant control did not start');
+      await awaitNativeLifecycleOwnerReady(launch);
       const baseline = await observeProcessTree(line.directory, line.requestedPid, process.platform, {
         incompleteTreeStabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
       });
       fs.rmSync(baseline.receipt, { force: true });
-      launch.child.stdin.write('spawn\n');
+      launch.child.stdin.write('s');
       await readLine('Linux requested-root descendant did not start');
       await assert.rejects(
         observeProcessTree(line.directory, line.requestedPid, process.platform, {
