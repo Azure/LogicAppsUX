@@ -64,6 +64,28 @@ import {
   type RegenerationRuntimeBinding,
 } from './workspaceArtifactRegenerationRuntime';
 
+function assertRequiredEvidencePrecedesCleanup(runnerSource: string): void {
+  const runVscodeTest = runnerSource.slice(
+    runnerSource.indexOf('async function runVscodeTest('),
+    runnerSource.indexOf('function copyAzureLogicAppsChannelLogs(')
+  );
+  const routedProfileEnvironment = runVscodeTest.indexOf('const profileLogEnv = {');
+  const requiredCollection = runVscodeTest.indexOf('collectVscodeProfileLogs(label, profileLogEnv);');
+  const preCleanupValidation = runVscodeTest.indexOf('assertWorkspaceArtifactRegenerationEvidence(regenerationContext');
+  const destructiveCleanup = runVscodeTest.indexOf('await cleanupDeferredWorkspaceAfterCancel(deferredWorkspaceParent');
+
+  assert.ok(routedProfileEnvironment >= 0, 'Required profile collection must use the centrally routed profile environment');
+  assert.ok(requiredCollection >= 0, 'Required profile collection must use the centrally routed profile environment');
+  assert.ok(
+    requiredCollection > routedProfileEnvironment && requiredCollection < destructiveCleanup,
+    'Required profile collection must precede deletion'
+  );
+  assert.ok(
+    preCleanupValidation > requiredCollection && preCleanupValidation < destructiveCleanup,
+    'Evidence validation must precede deletion'
+  );
+}
+
 async function main(): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'regeneration-unit-'));
   let checks = 0;
@@ -1464,13 +1486,22 @@ async function main(): Promise<void> {
       /required collection failed/
     );
     const runnerSource = fs.readFileSync(runner, 'utf8');
-    const requiredCollection = runnerSource.indexOf('collectVscodeProfileLogs(label, childEnv)');
-    const preCleanupValidation = runnerSource.indexOf('assertWorkspaceArtifactRegenerationEvidence(regenerationContext');
-    const destructiveCleanup = runnerSource.indexOf('await cleanupDeferredWorkspaceAfterCancel(deferredWorkspaceParent');
-    assert.ok(requiredCollection > 0 && requiredCollection < destructiveCleanup, 'Required profile collection must precede deletion');
-    assert.ok(
-      preCleanupValidation > requiredCollection && preCleanupValidation < destructiveCleanup,
-      'Evidence validation must precede deletion'
+    assertRequiredEvidencePrecedesCleanup(runnerSource);
+    const collectionStatement = 'collectVscodeProfileLogs(label, profileLogEnv);';
+    const cleanupStatement =
+      'await cleanupDeferredWorkspaceAfterCancel(deferredWorkspaceParent, childEnv, cancelResult || regenerationResult)';
+    assert.throws(
+      () =>
+        assertRequiredEvidencePrecedesCleanup(
+          runnerSource.replace(collectionStatement, '').replace(cleanupStatement, `${cleanupStatement};\n${collectionStatement}`)
+        ),
+      /Required profile collection must precede deletion/,
+      'The order oracle must reject profile collection after owned workspace deletion'
+    );
+    assert.throws(
+      () => assertRequiredEvidencePrecedesCleanup(runnerSource.replace(collectionStatement, 'collectVscodeProfileLogs(label, childEnv);')),
+      /centrally routed profile environment/,
+      'The order oracle must reject bypassing lifecycle-bound central profile routing'
     );
     checks++;
     const completeTerminal = reporting._test.publishRegenerationStageEvidence(stageContext, stageResult, protocolPhases, ownedCleanup);
