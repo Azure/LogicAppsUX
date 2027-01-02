@@ -618,6 +618,7 @@ async function runDirectFamily(suiteId, visibleDelayMs, options = {}) {
         visibleDelayMs,
         timeoutMs: options.timeoutMs || 45 * 60 * 1000,
         ...(options.scriptPath ? { scriptPath: options.scriptPath } : {}),
+        ...(options.lifecycleVerificationRun ? { lifecycleVerificationRun: options.lifecycleVerificationRun } : {}),
       });
     } catch (error) {
       console.error(
@@ -1023,7 +1024,7 @@ async function runDirectRegisteredSuite(
   return accepted ? 0 : 1;
 }
 
-function runSuiteWrapperProcess({ suite, context, env, visibleDelayMs, timeoutMs, scriptPath = __filename }) {
+function runSuiteWrapperProcess({ suite, context, env, visibleDelayMs, timeoutMs, scriptPath = __filename, lifecycleVerificationRun }) {
   const childArgs = [scriptPath, ...suite.args, ...(visibleDelayMs ? ['--visible-delay-ms', String(visibleDelayMs)] : [])];
   console.log(`[batch] Running suite ${suite.id}: ${process.execPath} ${childArgs.map((arg) => JSON.stringify(arg)).join(' ')}`);
   const childEnv = sanitizeInheritedGitCommandConfigEnv({
@@ -1150,7 +1151,10 @@ function runSuiteWrapperProcess({ suite, context, env, visibleDelayMs, timeoutMs
         processCleanup.lifecycleAcceptance = evaluateLifecycleAcceptance(processCleanup, evidence);
         launch.lifecycleLaunch.requiresStartup = processCleanup.lifecycleAcceptance.product === 'pending-startup';
       }
-      await verifySubsequentLifecycleStartup(processCleanup, { env: childEnv });
+      await verifySubsequentLifecycleStartup(processCleanup, {
+        env: childEnv,
+        ...(lifecycleVerificationRun ? { run: lifecycleVerificationRun } : {}),
+      });
       reportOwnedProcessClosure(processCleanup);
       fs.rmSync(containmentReceiptPath, { force: true });
       const reportedExitCode = isProcessCleanupAccepted(processCleanup) ? processCleanup.rootExitCode : exitCode;

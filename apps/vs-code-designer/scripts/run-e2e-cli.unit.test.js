@@ -66,6 +66,7 @@ const {
     runRunAfterPersistenceLifecycle,
     runSuiteWrapperProcess,
     runVscodeTest,
+    spawnContainedProcess,
     notifyLifecycleEvidenceRoute,
     shouldFinalizeRegenerationStageEvidence,
     shouldRetainDeferredWorkspaceForOuterContainment,
@@ -112,6 +113,7 @@ const TEST_CS_DEV_KIT_VERSION = '3.99.0';
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'run-e2e-cli-unit-'));
 const unitRuntimeRoot = path.join(tempRoot, 'job-owned-runtime');
 const unitRuntimeOwner = 'run-e2e-cli-unit-owner';
+const lifecycleVerifierRuns = [];
 fs.mkdirSync(path.join(unitRuntimeRoot, 'DotNetSDK'), { recursive: true });
 fs.writeFileSync(
   path.join(unitRuntimeRoot, '.e2e-dotnet-provision.json'),
@@ -270,6 +272,7 @@ function createPreparedExtensionsSeed(seedDir, { vscodeVersion = 'stable' } = {}
     await testBatchStopsAfterRuntimePreflightFailure();
     await testBatchStopsAfterContainmentBreach();
     await testRunSuiteWrapperProcessWritesStructuredResults();
+    await testRunSuiteWrapperProcessRejectsMissingLifecycleEvidence();
     await testBatchRegenerationRejectsMissingStagingEvidence();
     await testDirectRegenerationDiagnosticPropagation();
     await testDirectRegenerationRetainsRejectedClosureDiagnostics();
@@ -3084,6 +3087,30 @@ function restoreProcessEnvironmentValue(name, value) {
   }
 }
 
+async function runContainedLifecycleStartupVerification(args, options) {
+  assert.deepStrictEqual(args, ['--label', 'lifecycleStartupProof']);
+  assert.strictEqual(options.lifecycleVerificationOnly, true);
+  const launch = spawnContainedProcess(process.execPath, [createWrapperFixtureScript('lifecycle-verifier')], {
+    cwd: path.resolve(__dirname, '..'),
+    env: { ...process.env, ...options.extraEnv },
+    lifecycleVerificationOnly: true,
+  });
+  const { code, signal } = await new Promise((resolve, reject) => {
+    launch.child.once('error', reject);
+    launch.child.once('close', (childCode, childSignal) => resolve({ code: childCode, signal: childSignal }));
+  });
+  const closure = launch.readClosure(code, signal);
+  assert.strictEqual(isLifecycleVerificationClosureAccepted(closure), true);
+  assert.strictEqual(closure.rootExitCode, 0);
+  assert.strictEqual(closure.rootSignal, null);
+  lifecycleVerifierRuns.push({
+    directory: launch.diagnosticDirectory,
+    invocation: launch.diagnosticInvocation,
+    rootPid: closure.rootPid,
+  });
+  return closure.rootExitCode;
+}
+
 async function testRunSuiteWrapperProcessWritesStructuredResults() {
   const batchRoot = path.join(tempRoot, 'wrapper-process-success');
   fs.mkdirSync(batchRoot, { recursive: true });
@@ -3094,6 +3121,7 @@ async function testRunSuiteWrapperProcessWritesStructuredResults() {
     env: buildSuiteEnvironment(process.env, context),
     timeoutMs: 10_000,
     scriptPath: createWrapperFixtureScript('success'),
+    lifecycleVerificationRun: runContainedLifecycleStartupVerification,
   });
 
   assert.strictEqual(result.exitCode, 0);
@@ -3107,8 +3135,47 @@ async function testRunSuiteWrapperProcessWritesStructuredResults() {
   assert.strictEqual(cleanup.verified, true);
   assert.strictEqual(cleanup.processCleanup.retainedOriginalIdentitiesVerified, true);
   assert.match(cleanup.processCleanup.mechanism, /^(windows-job-object|linux-subreaper)$/);
+  const lifecycleEvidence = cleanup.processCleanup.lifecycleEvidence;
+  const verifier = lifecycleVerifierRuns.at(-1);
+  assert.notStrictEqual(lifecycleEvidence.startup.actualInvocation, lifecycleEvidence.invocation);
+  assert.notStrictEqual(lifecycleEvidence.startup.rootPid, lifecycleEvidence.rootPid);
+  assert.strictEqual(lifecycleEvidence.startup.actualInvocation, verifier.invocation);
+  assert.strictEqual(lifecycleEvidence.startup.rootPid, verifier.rootPid);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(lifecycleEvidence.nextStartupLink, 'utf8')), {
+    directory: verifier.directory,
+    invocation: verifier.invocation,
+  });
+  assert.strictEqual(
+    lifecycleEvidence.startup.nativeIdentity.processes.some(
+      (processRecord) => processRecord.pid === verifier.rootPid && processRecord.metadataStatus === 'captured'
+    ),
+    true
+  );
   assert.strictEqual(fs.existsSync(path.join(context.workspaceRoot, 'wrapper-owned-control.txt')), true);
   assert.strictEqual(fs.existsSync(path.join(context.runtimeRoot, 'wrapper-owned-control.txt')), true);
+}
+
+async function testRunSuiteWrapperProcessRejectsMissingLifecycleEvidence() {
+  const batchRoot = path.join(tempRoot, 'wrapper-process-missing-lifecycle');
+  fs.mkdirSync(batchRoot, { recursive: true });
+  const context = createSuiteContext({ batchRoot, suite: SUITE_REGISTRY.unitTests, index: 0, total: 1 });
+  const result = await runSuiteWrapperProcess({
+    suite: SUITE_REGISTRY.unitTests,
+    context,
+    env: buildSuiteEnvironment(process.env, context),
+    timeoutMs: 10_000,
+    scriptPath: createWrapperFixtureScript('missing-lifecycle-evidence'),
+  });
+
+  assert.strictEqual(result.exitCode, 0, 'The fixture body and retained-process closure succeed');
+  assert.strictEqual(result.processCleanup.lifecycleEvidenceProductionAttempted, true);
+  assert.match(result.processCleanup.lifecycleProducerError, /authenticated extension-host lifecycle records|without evidence/);
+  const terminal = JSON.parse(fs.readFileSync(context.terminalResultPath, 'utf8'));
+  const cleanup = JSON.parse(fs.readFileSync(context.cleanupLedgerPath, 'utf8'));
+  assert.strictEqual(terminal.complete, false, 'Contained closure cannot replace mandatory lifecycle evidence');
+  assert.strictEqual(terminal.cleanupVerified, false);
+  assert.strictEqual(cleanup.verified, false);
+  assert.strictEqual(cleanup.processAcceptanceVerified, false);
 }
 
 async function testBatchRegenerationRejectsMissingStagingEvidence() {
@@ -3122,6 +3189,7 @@ async function testBatchRegenerationRejectsMissingStagingEvidence() {
     env: buildSuiteEnvironment(process.env, context),
     timeoutMs: 10_000,
     scriptPath: createWrapperFixtureScript('success'),
+    lifecycleVerificationRun: runContainedLifecycleStartupVerification,
   });
   assert.strictEqual(result.exitCode, 0, 'The fixture body and retained-process closure succeed');
   assert.match(result.error?.message, /diagnostics are incomplete before outer staging/);
@@ -3140,6 +3208,7 @@ async function testBatchRegenerationRejectsMissingStagingEvidence() {
     seedDir,
     timeoutMs: 10_000,
     scriptPath: createWrapperFixtureScript('success'),
+    lifecycleVerificationRun: runContainedLifecycleStartupVerification,
   });
   assert.strictEqual(directCode, 1, 'Direct regeneration must also reject successful bodies without staged evidence');
   const directTerminal = JSON.parse(fs.readFileSync(path.join(resultsDir, `${suite.id}.terminal-result.json`), 'utf8'));
@@ -3314,6 +3383,7 @@ async function testDirectHttpFamilyRetainsWrapperPhaseJournal() {
       seedDir,
       timeoutMs: 10_000,
       scriptPath: createWrapperFixtureScript('success'),
+      lifecycleVerificationRun: runContainedLifecycleStartupVerification,
     });
     assert.strictEqual(code, 0);
     const terminal = JSON.parse(fs.readFileSync(path.join(resultsDir, 'httpTimeoutLifecycle.terminal-result.json'), 'utf8'));
@@ -4560,6 +4630,7 @@ function writeSuiteTerminalAndCleanup(context, options = {}) {
 
 function createWrapperFixtureScript(mode) {
   const scriptPath = path.join(tempRoot, `wrapper-fixture-${mode}-${Date.now()}-${Math.random().toString(36).slice(2)}.js`);
+  const lifecycleObserverPath = path.join(__dirname, 'vscode-lifecycle-observer.js');
   fs.writeFileSync(
     scriptPath,
     [
@@ -4567,10 +4638,100 @@ function createWrapperFixtureScript(mode) {
       "const net = require('net');",
       "const path = require('path');",
       "const { spawn } = require('child_process');",
+      `const { observeProcesses, observeProcessTree } = require(${JSON.stringify(lifecycleObserverPath)});`,
       `const mode = ${JSON.stringify(mode)};`,
       "const role = process.argv.includes('--grandchild') ? 'grandchild' : 'parent';",
       'const recordsPath = process.env.LA_E2E_CLI_PROCESS_RECORDS_PATH;',
       'function record(value) { if (recordsPath) { fs.mkdirSync(path.dirname(recordsPath), { recursive: true }); fs.appendFileSync(recordsPath, `${JSON.stringify(value)}\\n`); } }',
+      'async function writePrimaryLifecycleEvidence() {',
+      '  const directory = process.env.LA_E2E_LIFECYCLE_DIR;',
+      "  if (!directory) { throw new Error('Lifecycle fixture owner directory unavailable'); }",
+      "  const binding = JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8'));",
+      '  if (binding.invocation !== process.env.LA_E2E_LIFECYCLE_INVOCATION || binding.rootPid !== process.pid) {',
+      "    throw new Error('Lifecycle fixture binding differs from the contained root');",
+      '  }',
+      '  const originalIdentity = await observeProcesses(directory, [process.pid]);',
+      '  const startupObservedAt = Date.now();',
+      '  const shutdownObservedAt = Date.now();',
+      '  const releasedResources = await observeProcesses(directory, [process.pid]);',
+      '  const resourcesObservedAt = Date.now();',
+      '  const descendantLineageBefore = await observeProcessTree(directory, process.pid);',
+      '  const startup = {',
+      '    schemaVersion: 1,',
+      '    ...binding,',
+      "    kind: 'startup',",
+      "    source: 'logicapps-subsequent-startup',",
+      '    verified: true,',
+      "    receipt: 'unit-contained-primary-startup',",
+      "    domain: 'extension-host',",
+      '    extensionHostPid: process.pid,',
+      '    observedAt: startupObservedAt,',
+      '    nativeIdentity: originalIdentity,',
+      '  };',
+      '  const shutdown = {',
+      '    schemaVersion: 1,',
+      '    ...binding,',
+      "    kind: 'shutdown',",
+      '    extensionHostPid: process.pid,',
+      '    nativeIdentity: originalIdentity,',
+      '    shutdown: {',
+      "      source: 'logicapps-owned-shutdown',",
+      '      invocation: binding.invocation,',
+      '      verified: true,',
+      '      observedAt: shutdownObservedAt,',
+      "      receipt: 'unit-contained-shutdown',",
+      '      ownedProcesses: [],',
+      '      processCaptureReceipt: originalIdentity.receipt,',
+      '    },',
+      '    resources: {',
+      "      source: 'logicapps-resource-probe',",
+      '      invocation: binding.invocation,',
+      '      verified: true,',
+      '      observedAt: resourcesObservedAt,',
+      '      receipt: releasedResources.receipt,',
+      '      ports: [],',
+      '      portProbes: [],',
+      "      checked: ['runtime', 'design-time', 'ports', 'locks'],",
+      '      compilerIsolation: {',
+      "        source: 'contained-extension-host-environment',",
+      '        values: {',
+      '          UseSharedCompilation: process.env.UseSharedCompilation,',
+      '          DOTNET_CLI_USE_MSBUILD_SERVER: process.env.DOTNET_CLI_USE_MSBUILD_SERVER,',
+      '          MSBUILDDISABLENODEREUSE: process.env.MSBUILDDISABLENODEREUSE,',
+      '        },',
+      '        verified: true,',
+      '      },',
+      '      descendantLineageBefore,',
+      '      taskLineageRecords: [],',
+      '      wrapperRecords: [],',
+      '      wrapperRelease: { processes: [], observedAtUtc: new Date(resourcesObservedAt).toISOString() },',
+      '    },',
+      '  };',
+      "  fs.writeFileSync(path.join(directory, 'unit-accepted.observer.jsonl'), `${JSON.stringify(startup)}\\n${JSON.stringify(shutdown)}\\n`);",
+      '}',
+      'async function writeLifecycleStartupEvidence() {',
+      '  const directory = process.env.LA_E2E_LIFECYCLE_DIR;',
+      "  if (!directory) { throw new Error('Lifecycle verifier owner directory unavailable'); }",
+      "  const binding = JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8'));",
+      '  if (binding.invocation !== process.env.LA_E2E_LIFECYCLE_INVOCATION || binding.rootPid !== process.pid) {',
+      "    throw new Error('Lifecycle verifier binding differs from its contained root');",
+      '  }',
+      '  const nativeIdentity = await observeProcesses(directory, [process.pid]);',
+      '  const startup = {',
+      '    schemaVersion: 1,',
+      '    ...binding,',
+      "    kind: 'startup',",
+      "    source: 'logicapps-subsequent-startup',",
+      '    verified: true,',
+      "    receipt: 'unit-contained-verifier-startup',",
+      '    launchId: binding.invocation,',
+      '    domain: process.env.LA_E2E_LIFECYCLE_STARTUP_DOMAIN,',
+      '    extensionHostPid: process.pid,',
+      '    observedAt: Date.now(),',
+      '    nativeIdentity,',
+      '  };',
+      "  fs.writeFileSync(path.join(directory, 'unit-verifier.observer.jsonl'), `${JSON.stringify(startup)}\\n`);",
+      '}',
       'function appendPhase(exitCode) {',
       '  const target = process.env.LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH;',
       '  if (!target) { return; }',
@@ -4608,7 +4769,19 @@ function createWrapperFixtureScript(mode) {
       '    setTimeout(() => { appendPhase(0); process.exit(0); }, 250);',
       '  }',
       '}',
-      'else { setTimeout(() => { appendPhase(0); process.exit(0); }, 1500); }',
+      "else if (mode === 'missing-lifecycle-evidence') { setTimeout(() => { appendPhase(0); process.exit(0); }, 1500); }",
+      "else if (mode === 'lifecycle-verifier') {",
+      '  writeLifecycleStartupEvidence()',
+      '    .then(() => process.exit(0))',
+      '    .catch((error) => { console.error(error); process.exit(1); });',
+      '}',
+      'else {',
+      '  setTimeout(() => {',
+      '    writePrimaryLifecycleEvidence()',
+      '      .then(() => { appendPhase(0); process.exit(0); })',
+      '      .catch((error) => { console.error(error); appendPhase(1); process.exit(1); });',
+      '  }, 250);',
+      '}',
     ].join('\n')
   );
   return scriptPath;
