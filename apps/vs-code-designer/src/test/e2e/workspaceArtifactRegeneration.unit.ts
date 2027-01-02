@@ -64,24 +64,40 @@ import {
   type RegenerationRuntimeBinding,
 } from './workspaceArtifactRegenerationRuntime';
 
+const profileCollectorBinding = 'collectProfileDiagnostics = collectVscodeProfileDiagnosticsForRun,';
+const profileCollectionStatement = `const profileDiagnostics = collectProfileDiagnostics({
+          label,
+          env: profileLogEnv,
+          lifecycleInvocation: launch.diagnosticInvocation,
+        });`;
+const profileReceiptValidationStatement = "assertRunDiagnosticResult(profileDiagnostics, 'profile-logs', launch.diagnosticInvocation);";
+
 function assertRequiredEvidencePrecedesCleanup(runnerSource: string): void {
   const runVscodeTest = runnerSource.slice(
     runnerSource.indexOf('async function runVscodeTest('),
-    runnerSource.indexOf('function copyAzureLogicAppsChannelLogs(')
+    runnerSource.indexOf('function shouldFinalizeRegenerationStageEvidence(')
   );
+  const requiredCollectorBinding = runVscodeTest.indexOf(profileCollectorBinding);
   const routedProfileEnvironment = runVscodeTest.indexOf('const profileLogEnv = {');
-  const requiredCollection = runVscodeTest.indexOf('collectVscodeProfileLogs(label, profileLogEnv);');
+  const requiredCollection = runVscodeTest.indexOf(profileCollectionStatement);
+  const requiredReceiptValidation = runVscodeTest.indexOf(profileReceiptValidationStatement);
   const preCleanupValidation = runVscodeTest.indexOf('assertWorkspaceArtifactRegenerationEvidence(regenerationContext');
   const destructiveCleanup = runVscodeTest.indexOf('await cleanupDeferredWorkspaceAfterCancel(deferredWorkspaceParent');
 
+  assert.ok(requiredCollectorBinding >= 0, 'Required profile collection must use the artifact-bound diagnostics collector');
   assert.ok(routedProfileEnvironment >= 0, 'Required profile collection must use the centrally routed profile environment');
-  assert.ok(requiredCollection >= 0, 'Required profile collection must use the centrally routed profile environment');
+  assert.ok(requiredCollection >= 0, 'Required profile collection must invoke the artifact-bound diagnostics collector');
+  assert.ok(requiredReceiptValidation >= 0, 'Required profile collection must validate the artifact-bound diagnostic receipt');
   assert.ok(
     requiredCollection > routedProfileEnvironment && requiredCollection < destructiveCleanup,
     'Required profile collection must precede deletion'
   );
   assert.ok(
-    preCleanupValidation > requiredCollection && preCleanupValidation < destructiveCleanup,
+    requiredReceiptValidation > requiredCollection && requiredReceiptValidation < preCleanupValidation,
+    'Required profile diagnostic receipt validation must precede evidence validation'
+  );
+  assert.ok(
+    preCleanupValidation > requiredReceiptValidation && preCleanupValidation < destructiveCleanup,
     'Evidence validation must precede deletion'
   );
 }
@@ -1487,21 +1503,36 @@ async function main(): Promise<void> {
     );
     const runnerSource = fs.readFileSync(runner, 'utf8');
     assertRequiredEvidencePrecedesCleanup(runnerSource);
-    const collectionStatement = 'collectVscodeProfileLogs(label, profileLogEnv);';
+    const profileCollectionBlock = `${profileCollectionStatement}
+        ${profileReceiptValidationStatement}`;
     const cleanupStatement =
       'await cleanupDeferredWorkspaceAfterCancel(deferredWorkspaceParent, childEnv, cancelResult || regenerationResult)';
     assert.throws(
       () =>
         assertRequiredEvidencePrecedesCleanup(
-          runnerSource.replace(collectionStatement, '').replace(cleanupStatement, `${cleanupStatement};\n${collectionStatement}`)
+          runnerSource.replace(profileCollectionBlock, '').replace(cleanupStatement, `${cleanupStatement};\n${profileCollectionBlock}`)
         ),
       /Required profile collection must precede deletion/,
       'The order oracle must reject profile collection after owned workspace deletion'
     );
     assert.throws(
-      () => assertRequiredEvidencePrecedesCleanup(runnerSource.replace(collectionStatement, 'collectVscodeProfileLogs(label, childEnv);')),
-      /centrally routed profile environment/,
-      'The order oracle must reject bypassing lifecycle-bound central profile routing'
+      () =>
+        assertRequiredEvidencePrecedesCleanup(
+          runnerSource.replace(profileCollectionStatement, 'const profileDiagnostics = collectVscodeProfileLogs(label, profileLogEnv);')
+        ),
+      /artifact-bound diagnostics collector/,
+      'The order oracle must reject bypassing artifact-bound receipts through the old profile log collector'
+    );
+    assert.throws(
+      () =>
+        assertRequiredEvidencePrecedesCleanup(
+          runnerSource.replace(
+            profileCollectorBinding,
+            'collectProfileDiagnostics = ({ lifecycleInvocation }) => ({ artifactPath: lifecycleInvocation }),'
+          )
+        ),
+      /artifact-bound diagnostics collector/,
+      'The order oracle must reject a self-attested replacement for the production profile diagnostics collector'
     );
     checks++;
     const completeTerminal = reporting._test.publishRegenerationStageEvidence(stageContext, stageResult, protocolPhases, ownedCleanup);
