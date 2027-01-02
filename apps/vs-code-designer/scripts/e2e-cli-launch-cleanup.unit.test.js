@@ -11,6 +11,89 @@ const {
 
 const controlsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'la-e2e-launch-cleanup-controls-'));
 
+function stagedDotnetControl(runtimeRoot) {
+  return {
+    resolveRuntimeDependenciesRoot: () => ({ root: runtimeRoot }),
+    normalizeProvisionedEnvironment: (_root, env) => env,
+    ensureStagedDotnetSdk: () => ({ ownerToken: 'unit-launch-cleanup-owner' }),
+    stagedDotnetEnvironment: () => ({ PATH: process.env.PATH }),
+  };
+}
+
+function cleanLifecycleEvidence(closure, launch) {
+  // These controls replace Code with Node but still exercise the real native
+  // containment/finalization path. Supply the minimum accepted lifecycle
+  // fixture only for natural closure; recovery must retain the real failure.
+  if (closure.forcedTerminationAttempted === true) {
+    return undefined;
+  }
+  const observedAt = Date.now() - 1000;
+  const startupObservedAt = observedAt + 1;
+  const startTimeTicks = '1';
+  const nativeIdentity =
+    process.platform === 'linux'
+      ? {
+          platform: 'linux',
+          kind: 'linux-proc-start',
+          startTimeTicks,
+          bootId: '11111111-1111-4111-8111-111111111111',
+          clockTicksPerSecond: 100,
+        }
+      : undefined;
+  return {
+    schemaVersion: 1,
+    invocation: launch.invocation,
+    rootPid: closure.rootPid,
+    shutdown: {
+      source: 'logicapps-owned-shutdown',
+      invocation: launch.invocation,
+      receipt: 'unit-clean-shutdown',
+      observedAt,
+      verified: true,
+      ownedProcesses: [],
+    },
+    resources: {
+      source: 'logicapps-resource-probe',
+      invocation: launch.invocation,
+      receipt: 'unit-clean-resources',
+      observedAt,
+      verified: true,
+      checked: ['runtime', 'design-time', 'ports', 'locks'],
+    },
+    survivorOwners: [],
+    survivorLineages: [],
+    startup: {
+      source: 'logicapps-subsequent-startup',
+      invocation: launch.invocation,
+      actualInvocation: '22222222-2222-4222-8222-222222222222',
+      receipt: 'unit-clean-startup',
+      observedAt: startupObservedAt,
+      verified: true,
+      launchId: 'unit-clean-startup:1',
+      extensionHostPid: closure.rootPid,
+      nativeIdentity: {
+        observedAtUtc: new Date(observedAt).toISOString(),
+        processes: [
+          {
+            pid: closure.rootPid,
+            metadataStatus: 'captured',
+            startTimeTicks,
+            ...(nativeIdentity ? { identity: nativeIdentity } : {}),
+            commandSummary: {
+              sha256: 'a'.repeat(64),
+              ...(process.platform === 'linux' ? { hashEncoding: 'linux-proc-cmdline-nul-bytes' } : {}),
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+function spawnContainedWithCleanLifecycle(executable, args, options) {
+  return spawnContainedProcess(executable, args, options, { produce: cleanLifecycleEvidence });
+}
+
 test('owned paths reject links and sibling escapes, including already-removed workspaces', () => {
   const root = fs.mkdtempSync(path.join(controlsRoot, 'paths-'));
   try {
@@ -68,7 +151,9 @@ test('direct ordinary hosts cannot inherit or inject regeneration probes', { tim
     const trace = path.join(root, 'prior-trace.jsonl');
     const observed = path.join(root, 'observed.json');
     const fixture = path.join(root, 'inspect-env.js');
+    const runtimeRoot = path.join(root, 'runtime');
     fs.mkdirSync(workspace);
+    fs.mkdirSync(runtimeRoot);
     fs.mkdirSync(path.join(profile, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(profile, 'logs', 'original.log'), 'unit fixture original logs\n');
     fs.writeFileSync(trace, 'previous invocation\n');
@@ -101,7 +186,11 @@ test('direct ordinary hosts cannot inherit or inject regeneration probes', { tim
           la_e2e_cli_regeneration_trace_file: trace,
         },
       },
-      { commandForArgs: () => ({ command: process.execPath, commandArgs: [fixture, observed] }) }
+      {
+        commandForArgs: () => ({ command: process.execPath, commandArgs: [fixture, observed] }),
+        stagedDotnetApi: stagedDotnetControl(runtimeRoot),
+        spawnContained: spawnContainedWithCleanLifecycle,
+      }
     );
     assert.equal(code, 0);
     assert.deepEqual(JSON.parse(fs.readFileSync(observed, 'utf8')), []);
@@ -149,6 +238,8 @@ test(
         fs.mkdirSync(path.join(profile, 'logs'), { recursive: true });
         fs.writeFileSync(path.join(profile, 'logs', 'original.log'), 'unit fixture original logs\n');
         const phases = path.join(root, `${mode}-phases.jsonl`);
+        const runtimeRoot = path.join(root, `${mode}-runtime`);
+        fs.mkdirSync(runtimeRoot);
         // Only replace the VS Code executable with a bounded Node command fixture.
         // Native ownership, diagnostics, deletion, and phase finalization are real.
         const remove = fs.rmSync;
@@ -177,6 +268,8 @@ test(
             },
             {
               commandForArgs: () => ({ command: process.execPath, commandArgs: [fixture, root, workspace, mode] }),
+              stagedDotnetApi: stagedDotnetControl(runtimeRoot),
+              spawnContained: spawnContainedWithCleanLifecycle,
             }
           );
           if (mode === 'natural') {
@@ -210,15 +303,21 @@ test(
           assert.equal(phase.lifecycleError, rejectionMessage);
           assert.equal(phase.diagnosticsError, rejectionMessage);
           assert.equal(rejectionMessage, `${cleanupFailurePrefix}${phase.processCleanup.error}`);
-        }
-        if (mode === 'lingering' && process.platform === 'win32') {
           assert.equal(phase.processCleanup.forcedTerminationAttempted, true);
           assert.equal(phase.processCleanup.postTerminationActiveProcessCount, 0);
-          assert.equal(phase.processCleanup.infrastructureCleanupVerified, true);
-          assert.equal(phase.processCleanup.lifecycleAcceptance.infrastructure, 'recovered');
           assert.equal(phase.processCleanup.lifecycleAcceptance.product, 'unverified');
           assert.equal(phase.processCleanup.lifecycleAcceptance.accepted, false);
-          assert.ok(phase.processCleanup.activeContainedProcesses.some((entry) => entry.pid === pid));
+          assert.equal(phase.processCleanup.lifecycleEvidence, undefined);
+          assert.match(phase.processCleanup.lifecycleProducerError, /without evidence/);
+          if (phase.processCleanup.receiptValidated) {
+            assert.equal(phase.processCleanup.infrastructureCleanupVerified, true);
+            assert.equal(phase.processCleanup.lifecycleAcceptance.infrastructure, 'recovered');
+            assert.ok(phase.processCleanup.activeContainedProcesses.some((entry) => entry.pid === pid));
+          } else {
+            assert.equal(phase.processCleanup.infrastructureCleanupVerified, false);
+            assert.equal(phase.processCleanup.lifecycleAcceptance.infrastructure, 'failed');
+            assert.match(phase.processCleanup.error, /receipt was malformed/);
+          }
         }
       }
       assert.equal(

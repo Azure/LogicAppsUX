@@ -1315,7 +1315,7 @@ function spawnContainedSuiteProcess({
   return { child, containmentReceiptPath, lifecycleLaunch, diagnosticTrace: trace };
 }
 
-function spawnContainedProcess(executable, args, options) {
+function spawnContainedProcess(executable, args, options, { produce = produceLifecycleEvidence } = {}) {
   const evidenceRoot = path.join(getLifecycleArtifactDir('process-closure'), 'launches');
   fs.mkdirSync(evidenceRoot, { recursive: true });
   const { child, containmentReceiptPath, lifecycleLaunch } = spawnContainedSuiteProcess({
@@ -1339,7 +1339,7 @@ function spawnContainedProcess(executable, args, options) {
       finalizeContainedStagedDotnetVerification(closure, lifecycleLaunch.env);
       bindContainedStagedDotnetVerification(closure, lifecycleLaunch);
       lifecycleLaunch.closed = true;
-      const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch);
+      const evidence = produceContainedLifecycleEvidence(closure, lifecycleLaunch, produce);
       if (evidence) {
         closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
         lifecycleLaunch.requiresStartup =
@@ -3752,7 +3752,11 @@ function resolveActiveVscodeExtensionsDir(env = process.env, exists = fs.existsS
   return path.resolve(__dirname, '..', '.vscode-test', 'extensions');
 }
 
-async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTestCommand, stagedDotnetApi = stagedDotnet } = {}) {
+async function runVscodeTest(
+  args,
+  options = {},
+  { commandForArgs = getVscodeTestCommand, stagedDotnetApi = stagedDotnet, spawnContained = spawnContainedProcess } = {}
+) {
   const label = getLabelArg(args);
   if (options.lifecycleVerificationOnly === true) {
     assert.equal(label, 'lifecycleStartupProof', 'Lifecycle verification-only execution is reserved for the internal startup verifier');
@@ -3858,7 +3862,7 @@ async function runVscodeTest(args, options = {}, { commandForArgs = getVscodeTes
     });
   }
   const wizardEnv = Object.fromEntries(Object.entries(childEnv).filter(([key]) => key.toUpperCase() !== 'LA_E2E_CLI_DIAGNOSTIC_ONLY'));
-  const launch = spawnContainedProcess(command, commandArgs, {
+  const launch = spawnContained(command, commandArgs, {
     env: wizardEnv,
     lifecycleVerificationOnly: options.lifecycleVerificationOnly === true,
   });
