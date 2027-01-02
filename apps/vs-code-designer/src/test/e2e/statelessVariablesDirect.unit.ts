@@ -2,9 +2,17 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { ChildProcess } from 'child_process';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stateless-direct-chain-unit-'));
 const runnerPath = path.resolve(__dirname, '..', '..', '..', 'scripts', 'run-e2e-cli.js');
+const lifecycleObserverPath = path.resolve(__dirname, '..', '..', '..', 'scripts', 'vscode-lifecycle-observer.js');
+const lifecycleProducerPath = path.resolve(__dirname, '..', '..', '..', 'scripts', 'vscode-lifecycle-producer.js');
+const stagedDotnetPath = path.resolve(__dirname, '..', '..', '..', 'scripts', 'vscode-staged-dotnet.js');
+type ProcessClosure = Record<string, unknown> & {
+  rootExitCode?: number;
+  rootSignal?: string | null;
+};
 const runner = require(runnerPath) as {
   runDirectFamily(
     suiteId: string,
@@ -15,8 +23,25 @@ const runner = require(runnerPath) as {
       batchRoot: string;
       seedDir?: string;
       timeoutMs: number;
+      lifecycleVerificationRun?: (
+        args: string[],
+        options: { lifecycleVerificationOnly?: boolean; extraEnv?: NodeJS.ProcessEnv }
+      ) => Promise<number>;
     }
   ): Promise<number>;
+  _test: {
+    spawnContainedProcess(
+      executable: string,
+      args: string[],
+      options: { cwd: string; env: NodeJS.ProcessEnv; lifecycleVerificationOnly: true }
+    ): {
+      child: ChildProcess;
+      diagnosticDirectory: string;
+      diagnosticInvocation: string;
+      readClosure(code: number | null, signal: NodeJS.Signals | null): ProcessClosure;
+    };
+    isLifecycleVerificationClosureAccepted(closure: ProcessClosure): boolean;
+  };
 };
 const dependencyProducer = require(path.resolve(__dirname, '..', '..', '..', 'scripts', 'prepare-e2e-extension-dependencies.js')) as {
   CONTENT_MANIFEST_NAME: string;
@@ -71,6 +96,9 @@ const originalEnv = {
 const fixture = `
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const api = require(${JSON.stringify(runnerPath)})._test;
+const { installLifecycleObserver } = require(${JSON.stringify(lifecycleObserverPath)});
+const { bindLifecycleProfile, resolveTestUserDataDir } = require(${JSON.stringify(lifecycleProducerPath)});
+const stagedDotnet = require(${JSON.stringify(stagedDotnetPath)});
 const mode = process.env.UNIT_STATELESS_DIRECT_MODE;
 const tracePath = process.env.UNIT_STATELESS_DIRECT_TRACE;
 const phases = [];
@@ -83,6 +111,127 @@ const trace = {
 };
 const record = (phase) => api.writeSuitePhaseResult(process.env, phase);
 const expected = ${JSON.stringify(expected)};
+async function writePrimaryLifecycleEvidence() {
+  const directory = process.env.LA_E2E_LIFECYCLE_DIR;
+  assert.ok(directory, 'Lifecycle fixture owner directory unavailable');
+  const binding = JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8'));
+  assert.equal(binding.invocation, process.env.LA_E2E_LIFECYCLE_INVOCATION);
+  assert.equal(binding.rootPid, process.pid);
+  const profile = resolveTestUserDataDir(process.cwd(), process.env, {
+    temporaryDirectory: process.env.TEMP,
+    pid: process.pid,
+  });
+  const observerEnv = bindLifecycleProfile({ ...process.env, LA_E2E_CLI_USER_DATA_DIR: profile }, []);
+  const host = path.join(profile, 'logs', 'stateless-unit', 'window1', 'exthost');
+  const recorderLogDirectory = path.join(host, 'recorder');
+  const outputLogDirectory = path.join(host, 'output_logging_current');
+  fs.mkdirSync(recorderLogDirectory, { recursive: true });
+  fs.mkdirSync(outputLogDirectory, { recursive: true });
+  fs.writeFileSync(path.join(host, 'exthost.log'), \`[info] Extension host with pid \${process.pid} started.\`);
+  // The scenario intentionally launches no runtime/design-time host. The real
+  // recorder still requires the product output channel to prove that the
+  // observed resource population is explicitly empty rather than unavailable.
+  fs.writeFileSync(path.join(outputLogDirectory, '1-Azure Logic Apps (Standard).log'), '');
+
+  const productRoot = path.join(directory, 'stateless-unit-product');
+  const productMain = path.join(productRoot, 'product-main.js');
+  const deactivated = path.join(directory, 'stateless-unit-product-deactivated');
+  fs.mkdirSync(productRoot, { recursive: true });
+  fs.writeFileSync(
+    productMain,
+    [
+      "const fs = require('node:fs');",
+      \`const marker = \${JSON.stringify(deactivated)};\`,
+      'exports.deactivate = async () => {',
+      '  const startedAt = Date.now();',
+      '  await new Promise((resolve) => setTimeout(resolve, 75));',
+      '  const completedAt = Date.now();',
+      '  fs.writeFileSync(marker, JSON.stringify({ startedAt, completedAt }));',
+      '};',
+    ].join('\\n')
+  );
+  require(productMain);
+
+  let stagedSettings = {};
+  if (observerEnv.LA_E2E_REQUIRE_STAGED_DOTNET === '1') {
+    const admission = stagedDotnet.verifyStagedDotnetSdk(
+      observerEnv.LA_E2E_RUNTIME_DEPS_ROOT || observerEnv.LA_E2E_CLI_RUNTIME_DEPENDENCIES_ROOT,
+      { full: false }
+    );
+    stagedSettings = stagedDotnet.stagedDotnetSettings(admission);
+  }
+  const vscode = {
+    tasks: {
+      onDidStartTaskProcess: () => ({ dispose() {} }),
+      taskExecutions: [],
+    },
+    debug: {
+      activeDebugSession: undefined,
+    },
+    extensions: {
+      getExtension: () => ({
+        activate: async () => undefined,
+        extensionPath: productRoot,
+        packageJSON: { main: 'product-main.js' },
+      }),
+    },
+    workspace: {
+      workspaceFolders: [],
+      getConfiguration: (section) => ({
+        get: (key) => stagedSettings[\`\${section}.\${key}\`],
+      }),
+    },
+    version: 'stateless-unit-recorder',
+  };
+  const context = {
+    logUri: { scheme: 'file', fsPath: recorderLogDirectory },
+    subscriptions: [],
+  };
+  const observer = await installLifecycleObserver(vscode, observerEnv, context);
+  assert.ok(observer, 'Production lifecycle recorder was not installed');
+  try {
+    await observer.shutdown();
+  } finally {
+    observer.dispose();
+  }
+  assert.ok(fs.existsSync(deactivated), 'Actual product deactivation export did not run');
+  const deactivation = JSON.parse(fs.readFileSync(deactivated, 'utf8'));
+  assert.ok(
+    deactivation.completedAt - deactivation.startedAt >= 50,
+    'Product deactivation must complete only after its asynchronous work is awaited'
+  );
+  const records = fs.readFileSync(observer.receipt, 'utf8').trim().split(/\\r?\\n/).map(JSON.parse);
+  const shutdowns = records.filter((record) => record.kind === 'shutdown');
+  assert.equal(shutdowns.length, 1, 'Production recorder must publish one actual shutdown/resource receipt');
+  const shutdown = shutdowns[0];
+  assert.ok(
+    shutdown.shutdown.observedAt >= deactivation.completedAt,
+    'Shutdown evidence must not be published before asynchronous product deactivation completes'
+  );
+  assert.ok(
+    Date.parse(shutdown.resources.processHandleRelease.observedAtUtc) >= deactivation.completedAt,
+    'Native release observation must begin only after asynchronous product deactivation completes'
+  );
+  assert.ok(
+    shutdown.resources.observedAt >= deactivation.completedAt,
+    'Final resource evidence must not be published before asynchronous product deactivation completes'
+  );
+  assert.deepEqual(shutdown.shutdown.ownedProcesses, [], 'No runtime or design-time process should be invented');
+  assert.deepEqual(shutdown.resources.processHandleRelease.processes, [], 'Native observer must prove the empty process set');
+  assert.deepEqual(shutdown.resources.ports, [], 'Native product log observation must prove the empty port set');
+  assert.deepEqual(shutdown.resources.portProbes, [], 'No release probe may be fabricated for an absent port');
+  assert.deepEqual(shutdown.resources.checked, ['runtime', 'design-time', 'ports', 'locks']);
+  trace.lifecycleResourceProof = {
+    shutdownReceipt: shutdown.shutdown.processCaptureReceipt,
+    releaseReceipt: shutdown.resources.receipt,
+    observedProcessCount: shutdown.resources.processHandleRelease.processes.length,
+    observedPortCount: shutdown.resources.ports.length,
+    deactivationStartedAt: deactivation.startedAt,
+    deactivationCompletedAt: deactivation.completedAt,
+    shutdownObservedAt: shutdown.shutdown.observedAt,
+    releaseObservedAt: Date.parse(shutdown.resources.processHandleRelease.observedAtUtc),
+  };
+}
 if (mode === 'stale') {
   for (const phaseId of expected) record({phaseId, label:'unit-stale', complete:true, exitCode:0, cleanupVerified:true, signal:null, diagnosticsError:''});
 }
@@ -148,9 +297,13 @@ const operations = {
     }
   }
 };
-api.runStatelessVariablesLifecycle(undefined, operations).then(() => {
+api.runStatelessVariablesLifecycle(undefined, operations).then(async () => {
   assert.equal(invocations, 4);
   for (const owned of trace.roots) assert.equal(fs.existsSync(owned), false, 'Actual family cleanup must remove both roots');
+  if (mode !== 'missing-lifecycle-evidence') {
+    await writePrimaryLifecycleEvidence();
+    trace.lifecycleEvidenceWritten = true;
+  }
   trace.actorFinishedAt = new Date().toISOString();
   if (mode === 'missing-file') fs.unlinkSync(process.env.LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH);
   if (mode === 'malformed') fs.appendFileSync(process.env.LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH, '\\n{');
@@ -166,6 +319,37 @@ api.runStatelessVariablesLifecycle(undefined, operations).then(() => {
 }).finally(() => {
   trace.invocations = invocations;
   fs.writeFileSync(tracePath, JSON.stringify(trace));
+});
+`;
+
+const lifecycleVerifierFixture = `
+const assert = require('assert'), fs = require('fs'), path = require('path');
+const { observeProcesses } = require(${JSON.stringify(lifecycleObserverPath)});
+async function main() {
+  const directory = process.env.LA_E2E_LIFECYCLE_DIR;
+  assert.ok(directory, 'Lifecycle verifier owner directory unavailable');
+  const binding = JSON.parse(fs.readFileSync(path.join(directory, 'binding.json'), 'utf8'));
+  assert.equal(binding.invocation, process.env.LA_E2E_LIFECYCLE_INVOCATION);
+  assert.equal(binding.rootPid, process.pid);
+  const nativeIdentity = await observeProcesses(directory, [process.pid]);
+  const startup = {
+    schemaVersion: 1,
+    ...binding,
+    kind: 'startup',
+    source: 'logicapps-subsequent-startup',
+    verified: true,
+    receipt: 'stateless-unit-contained-verifier-startup',
+    launchId: binding.invocation,
+    domain: process.env.LA_E2E_LIFECYCLE_STARTUP_DOMAIN,
+    extensionHostPid: process.pid,
+    observedAt: Date.now(),
+    nativeIdentity,
+  };
+  fs.writeFileSync(path.join(directory, 'stateless-unit-verifier.observer.jsonl'), \`\${JSON.stringify(startup)}\\n\`);
+}
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
 });
 `;
 
@@ -213,6 +397,24 @@ interface Ledger {
     rootSignal?: string | null;
     escapedDescendants?: number[];
     activeContainedProcessCount?: number;
+    lifecycleEvidenceProductionAttempted?: boolean;
+    lifecycleProducerError?: string;
+    lifecycleEvidence?: {
+      invocation: string;
+      rootPid: number;
+      startup?: {
+        source: string;
+        actualInvocation: string;
+        extensionHostPid: number;
+        nativeIdentity?: {
+          processes?: Array<{ pid: number; metadataStatus?: string }>;
+        };
+      };
+    };
+    lifecycleAcceptance?: {
+      accepted?: boolean;
+      product?: string;
+    };
   };
 }
 interface Trace {
@@ -221,7 +423,50 @@ interface Trace {
   invocations: number;
   pendingReceiptObservations: number;
   actorFinishedAt?: string;
+  lifecycleEvidenceWritten?: boolean;
+  lifecycleResourceProof?: {
+    shutdownReceipt: string;
+    releaseReceipt: string;
+    observedProcessCount: number;
+    observedPortCount: number;
+    deactivationStartedAt: number;
+    deactivationCompletedAt: number;
+    shutdownObservedAt: number;
+    releaseObservedAt: number;
+  };
   orchestratorError?: string;
+}
+
+interface LifecycleVerifierRun {
+  directory: string;
+  invocation: string;
+  rootPid: number;
+}
+
+function createLifecycleVerificationRun(scriptPath: string, runs: LifecycleVerifierRun[]) {
+  return async (args: string[], options: { lifecycleVerificationOnly?: boolean; extraEnv?: NodeJS.ProcessEnv }): Promise<number> => {
+    assert.deepStrictEqual(args, ['--label', 'lifecycleStartupProof']);
+    assert.strictEqual(options.lifecycleVerificationOnly, true);
+    const launch = runner._test.spawnContainedProcess(process.execPath, [scriptPath], {
+      cwd: path.resolve(__dirname, '..', '..', '..'),
+      env: { ...process.env, ...options.extraEnv },
+      lifecycleVerificationOnly: true,
+    });
+    const { code, signal } = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      launch.child.once('error', reject);
+      launch.child.once('close', (childCode, childSignal) => resolve({ code: childCode, signal: childSignal }));
+    });
+    const closure = launch.readClosure(code, signal);
+    assert.strictEqual(runner._test.isLifecycleVerificationClosureAccepted(closure), true);
+    assert.strictEqual(closure.rootExitCode, 0);
+    assert.strictEqual(closure.rootSignal, null);
+    runs.push({
+      directory: launch.diagnosticDirectory,
+      invocation: launch.diagnosticInvocation,
+      rootPid: closure.rootPid as number,
+    });
+    return closure.rootExitCode as number;
+  };
 }
 
 function createPreparedExtensionsSeed(seedDir: string): void {
@@ -304,11 +549,16 @@ async function main(): Promise<void> {
   });
   const scriptPath = path.join(root, 'node-only-phase-fixture.js');
   fs.writeFileSync(scriptPath, fixture);
+  const lifecycleVerifierScriptPath = path.join(root, 'node-only-lifecycle-verifier-fixture.js');
+  fs.writeFileSync(lifecycleVerifierScriptPath, lifecycleVerifierFixture);
+  const lifecycleVerifierRuns: LifecycleVerifierRun[] = [];
+  const lifecycleVerificationRun = createLifecycleVerificationRun(lifecycleVerifierScriptPath, lifecycleVerifierRuns);
   const seedDir = path.join(root, 'extensions-seed');
   createPreparedExtensionsSeed(seedDir);
   const modes = [
     'success',
     'missing-artifacts',
+    'missing-lifecycle-evidence',
     'model-hint',
     'missing-zero-exit',
     'missing-file',
@@ -344,6 +594,7 @@ async function main(): Promise<void> {
       resultsDir,
       batchRoot: path.join(caseRoot, 'batch'),
       timeoutMs: 30_000,
+      lifecycleVerificationRun,
     });
     const terminal = JSON.parse(fs.readFileSync(terminalPath, 'utf8')) as Receipt;
     const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')) as Ledger;
@@ -370,6 +621,15 @@ async function main(): Promise<void> {
         terminal.phaseResults.every((phase) => Object.prototype.hasOwnProperty.call(phase, 'processCleanup')),
         'Terminal projection must retain the rejected leaf claims for audit rather than hiding them'
       );
+    }
+    if (mode === 'missing-lifecycle-evidence') {
+      assert.strictEqual(trace.orchestratorError, undefined, 'Missing evidence control must keep the stateless scenario successful');
+      assert.strictEqual(trace.lifecycleEvidenceWritten, undefined);
+      assert.strictEqual(trace.lifecycleResourceProof, undefined);
+      assert.strictEqual(ledger.processCleanup.lifecycleEvidenceProductionAttempted, true);
+      assert.strictEqual(ledger.processCleanup.lifecycleEvidence, undefined);
+      assert.match(ledger.processCleanup.lifecycleProducerError ?? '', /authenticated extension-host lifecycle records|without evidence/);
+      assert.strictEqual(ledger.processCleanup.lifecycleAcceptance?.accepted, false);
     }
     assert.strictEqual(fs.readFileSync(staleJournal, 'utf8'), '{"phaseId":"wrong-old-family"}');
     if (ledger.processCleanup.retainedOriginalIdentitiesVerified) {
@@ -428,6 +688,51 @@ async function main(): Promise<void> {
       assert.notStrictEqual(terminal.phaseJournalPath, staleJournal);
       assert.ok(fs.existsSync(terminal.phaseJournalPath), 'Fresh scoped phase journal must be retained as provenance');
       assert.ok(trace.actorFinishedAt);
+      assert.strictEqual(trace.lifecycleEvidenceWritten, true);
+      assert.deepStrictEqual(
+        {
+          observedProcessCount: trace.lifecycleResourceProof?.observedProcessCount,
+          observedPortCount: trace.lifecycleResourceProof?.observedPortCount,
+        },
+        { observedProcessCount: 0, observedPortCount: 0 },
+        'Successful no-runtime scenario must retain explicit observer-backed empty resource proof'
+      );
+      assert.ok(trace.lifecycleResourceProof?.shutdownReceipt);
+      assert.ok(trace.lifecycleResourceProof?.releaseReceipt);
+      assert.notStrictEqual(
+        trace.lifecycleResourceProof.shutdownReceipt,
+        trace.lifecycleResourceProof.releaseReceipt,
+        'Pre-deactivation and post-deactivation native observations must be separate receipts'
+      );
+      assert.ok(fs.existsSync(trace.lifecycleResourceProof.shutdownReceipt));
+      assert.ok(fs.existsSync(trace.lifecycleResourceProof.releaseReceipt));
+      assert.ok(
+        trace.lifecycleResourceProof.deactivationCompletedAt - trace.lifecycleResourceProof.deactivationStartedAt >= 50,
+        'Fixture must exercise an actually awaited asynchronous deactivation'
+      );
+      assert.ok(
+        trace.lifecycleResourceProof.shutdownObservedAt >= trace.lifecycleResourceProof.deactivationCompletedAt,
+        'Accepted shutdown evidence must follow asynchronous deactivation completion'
+      );
+      assert.ok(
+        trace.lifecycleResourceProof.releaseObservedAt >= trace.lifecycleResourceProof.deactivationCompletedAt,
+        'Accepted release evidence must follow asynchronous deactivation completion'
+      );
+      assert.strictEqual(ledger.processCleanup.lifecycleAcceptance?.accepted, true);
+      const lifecycleEvidence = ledger.processCleanup.lifecycleEvidence;
+      assert.ok(lifecycleEvidence?.startup, 'Successful wrapper must retain accepted lifecycle startup evidence');
+      const verifier = lifecycleVerifierRuns.find((run) => run.invocation === lifecycleEvidence.startup?.actualInvocation);
+      assert.ok(verifier, 'Accepted startup evidence must bind to the separately contained verifier');
+      assert.notStrictEqual(lifecycleEvidence.startup.actualInvocation, lifecycleEvidence.invocation);
+      assert.notStrictEqual(lifecycleEvidence.startup.extensionHostPid, lifecycleEvidence.rootPid);
+      assert.strictEqual(lifecycleEvidence.startup.extensionHostPid, verifier.rootPid);
+      assert.strictEqual(
+        lifecycleEvidence.startup.nativeIdentity?.processes?.some(
+          (processRecord) => processRecord.pid === verifier.rootPid && processRecord.metadataStatus === 'captured'
+        ),
+        true,
+        'Accepted startup evidence must contain the verifier process identity captured by native containment'
+      );
       assert.ok(
         Date.parse(ledger.processCleanup.checkedAt) >= Date.parse(trace.actorFinishedAt),
         'Observed normal child closure/process cleanup must follow actual orchestrator cleanup'
@@ -466,6 +771,7 @@ async function main(): Promise<void> {
     resultsDir: path.join(pipelineCaseRoot, 'results'),
     batchRoot: path.join(pipelineCaseRoot, 'batch'),
     timeoutMs: 30_000,
+    lifecycleVerificationRun,
   });
   assert.strictEqual(pipelineCode, 0, 'The actual ADO extension-directory contract must admit the prepared seed without a private alias');
   const pipelineTrace = JSON.parse(fs.readFileSync(process.env.UNIT_STATELESS_DIRECT_TRACE, 'utf8')) as Trace;
