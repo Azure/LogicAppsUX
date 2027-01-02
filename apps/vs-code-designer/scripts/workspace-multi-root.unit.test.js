@@ -1,4 +1,4 @@
-/* global __dirname, require */
+/* global __dirname, process, require */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -21,12 +21,18 @@ const {
   retainedIdentityExitFacts,
   caseExecutionMode,
   createMultiRootDiagnosticRoot,
+  isContainedReopenTerminalAccepted,
   preserveDesignTimeDiagnostics,
   lifecycleEvidenceRoute,
+  launchContainedReopen,
+  settleContainedReopenClosure,
+  validateContainedReopenClosure,
 } = require('./workspace-multi-root');
+const { canContinueAfterProcessCleanup, isProcessCleanupAccepted } = require('./vscode-lifecycle-acceptance');
+const { resolveSubsequentStartup } = require('./vscode-lifecycle-producer');
 const { SUITE_REGISTRY, normalizeSuiteSelection } = require('./e2e-cli-batch');
 const {
-  _test: { writeSuiteFinalEvidence, runDirectRegisteredSuite },
+  _test: { writeSuiteFinalEvidence, runDirectRegisteredSuite, spawnContainedProcess, produceContainedLifecycleEvidence },
 } = require('./run-e2e-cli');
 
 const phaseFixtures = () =>
@@ -39,14 +45,290 @@ const phaseFixtures = () =>
     diagnosticsError: '',
   }));
 
-test('regular MultiRoot Code launch binds the exact workspace CLI resource and correlated app directory', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'workspace-multi-root.js'), 'utf8');
-  const bindStart = source.indexOf("require('./vscode-lifecycle-producer').bindLifecycleProfile(");
-  const bindEnd = source.indexOf('stdio:', bindStart);
-  assert.ok(bindStart >= 0 && bindEnd > bindStart);
-  const binding = source.slice(bindStart, bindEnd);
-  assert.match(binding, /LA_E2E_CLI_STARTUP_RESOURCE:\s*entry\.wsFilePath/);
-  assert.match(binding, /LA_E2E_LIFECYCLE_STARTUP_WORKSPACE:\s*entry\.appDir/);
+const pendingStartupCleanup = () => {
+  const invocation = 'pending-startup-control';
+  return {
+    mechanism: 'windows-job-object',
+    rootPid: 101,
+    rootExitCode: 0,
+    rootSignal: null,
+    receiptValidated: true,
+    hostOutcomeMatches: true,
+    infrastructureCleanupVerified: true,
+    forcedTerminationAttempted: false,
+    verified: true,
+    lifecycleEvidenceProductionAttempted: true,
+    activeContainedProcessCount: 0,
+    activeContainedProcesses: [],
+    activeContainedProcessesDiagnosticsValid: true,
+    activeContainedProcessesTruncated: false,
+    lifecycleAcceptance: { reason: 'independent-recovery-awaiting-actual-next-phase' },
+    lifecycleEvidence: {
+      schemaVersion: 1,
+      invocation,
+      rootPid: 101,
+      shutdown: {
+        source: 'logicapps-owned-shutdown',
+        invocation,
+        observedAt: 10,
+        receipt: 'shutdown-receipt',
+        verified: true,
+        ownedProcesses: [],
+      },
+      resources: {
+        source: 'logicapps-resource-probe',
+        invocation,
+        observedAt: 20,
+        receipt: 'resource-receipt',
+        verified: true,
+        checked: ['runtime', 'design-time', 'ports', 'locks'],
+      },
+      survivorOwners: [],
+      survivorLineages: [],
+    },
+  };
+};
+
+test(
+  'real MultiRoot containment binds the actual positional workspace before launching the child',
+  { skip: !['linux', 'win32'].includes(process.platform), timeout: 30_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-root-contained-binding-'));
+    try {
+      const profile = path.join(root, 'profile');
+      const appDir = path.join(root, 'app');
+      const workspaceFile = path.join(root, 'workspace.code-workspace');
+      fs.mkdirSync(profile);
+      fs.mkdirSync(appDir);
+      fs.writeFileSync(path.join(appDir, 'host.json'), '{}\n');
+      fs.writeFileSync(workspaceFile, `${JSON.stringify({ folders: [{ path: './app' }] })}\n`);
+      const args = [
+        '-e',
+        "const fs=require('node:fs');const path=require('node:path');process.stdout.write(fs.readFileSync(path.join(process.env.LA_E2E_LIFECYCLE_DIR,'producer-binding.json'),'utf8'));",
+        '--',
+        `--user-data-dir=${profile}`,
+        workspaceFile,
+      ];
+      const contained = launchContainedReopen(spawnContainedProcess, process.execPath, args, {
+        ...process.env,
+        LA_E2E_CLI_USER_DATA_DIR: profile,
+        LA_E2E_CLI_STARTUP_RESOURCE: workspaceFile,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: appDir,
+      });
+      let output = '';
+      contained.launch.child.stdout.on('data', (chunk) => {
+        output += chunk;
+      });
+      const { code, signal } = await new Promise((resolve) =>
+        contained.launch.child.once('close', (childCode, childSignal) => resolve({ code: childCode, signal: childSignal }))
+      );
+      const binding = JSON.parse(output);
+      assert.equal(binding.invocation, contained.route.invocation);
+      assert.equal(binding.profile, fs.realpathSync.native(profile));
+      assert.equal(binding.startupResource, fs.realpathSync.native(workspaceFile));
+      assert.equal(binding.requiredWorkspace, fs.realpathSync.native(appDir));
+      const closure = contained.launch.readClosure(code, signal);
+      assert.equal(closure.receiptValidated, true);
+      assert.equal(closure.hostOutcomeMatches, true);
+      assert.equal(closure.containmentEmpty, true);
+      assert.equal(closure.lifecycleEvidenceProductionAttempted, true);
+      assert.equal(closure.lifecycleEvidence, undefined);
+      assert.match(closure.lifecycleProducerError, /completed without evidence|lifecycle records|startup/i);
+      assert.equal(isContainedReopenTerminalAccepted(closure), false, 'A clean native receipt cannot replace required lifecycle evidence');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test('regular MultiRoot Code launch uses its exact contained owner route and workspace binding', () => {
+  const directory = path.resolve('unit-contained-reopen');
+  const invocation = '11111111-2222-4333-8444-555555555555';
+  const executable = path.resolve('unit-code');
+  const args = ['--user-data-dir=/unit-profile', path.resolve('unit.code-workspace')];
+  const env = {
+    LA_E2E_LIFECYCLE_DIR: path.resolve('unit-outer-owner'),
+    LA_E2E_LIFECYCLE_INVOCATION: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    LA_E2E_CLI_STARTUP_RESOURCE: path.resolve('unit.code-workspace'),
+    LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: path.resolve('unit-app'),
+  };
+  let observed;
+  const child = {};
+  const readClosure = () => ({ verified: true });
+  const verifyStartup = async () => {};
+  const result = launchContainedReopen(
+    (actualExecutable, actualArgs, options) => {
+      observed = { actualExecutable, actualArgs, options };
+      return {
+        child,
+        readClosure,
+        verifyStartup,
+        diagnosticDirectory: directory,
+        diagnosticInvocation: invocation,
+      };
+    },
+    executable,
+    args,
+    env
+  );
+  assert.deepEqual(observed, {
+    actualExecutable: executable,
+    actualArgs: args,
+    options: { bindLifecycleLaunchArgs: true, cwd: path.resolve(__dirname, '..'), env },
+  });
+  assert.equal(result.launch.child, child);
+  assert.equal(result.launch.readClosure, readClosure);
+  assert.equal(result.launch.verifyStartup, verifyStartup);
+  assert.deepEqual(result.route, { directory, invocation, sourcePhase: 'reopen' });
+  assert.notEqual(result.route.directory, env.LA_E2E_LIFECYCLE_DIR);
+  assert.notEqual(result.route.invocation, env.LA_E2E_LIFECYCLE_INVOCATION);
+});
+
+test('regular MultiRoot reopen rejects a launcher that returns the outer owner directory or invocation', () => {
+  const outerDirectory = path.resolve('unit-outer-owner');
+  const outerInvocation = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const env = {
+    LA_E2E_LIFECYCLE_DIR: outerDirectory,
+    LA_E2E_LIFECYCLE_INVOCATION: outerInvocation,
+  };
+  const launch = (diagnosticDirectory, diagnosticInvocation) => () => ({
+    child: {},
+    readClosure() {},
+    verifyStartup() {},
+    diagnosticDirectory,
+    diagnosticInvocation,
+  });
+  assert.throws(
+    () => launchContainedReopen(launch(outerDirectory, '11111111-2222-4333-8444-555555555555'), path.resolve('unit-code'), [], env),
+    /reused the outer lifecycle owner/
+  );
+  assert.throws(
+    () => launchContainedReopen(launch(path.resolve('unit-inner-owner'), outerInvocation), path.resolve('unit-code'), [], env),
+    /reused the outer lifecycle invocation/
+  );
+});
+
+test('regular MultiRoot contained closure requires terminal acceptance and preserves fail-closed non-membership', async () => {
+  const ordinaryClean = { forcedTerminationAttempted: false, retainedOriginalIdentitiesVerified: true, verified: true };
+  assert.equal(isProcessCleanupAccepted(ordinaryClean), true, 'Ordinary clean closures remain supported when evidence was not required');
+  assert.equal(
+    isContainedReopenTerminalAccepted(ordinaryClean),
+    false,
+    'MultiRoot reopen specifically requires produced lifecycle evidence'
+  );
+  assert.throws(() => validateContainedReopenClosure(ordinaryClean), /native owner did not verify the contained reopen/);
+
+  const attemptedWithoutEvidence = {
+    ...ordinaryClean,
+    lifecycleEvidenceProductionAttempted: true,
+  };
+  assert.equal(isProcessCleanupAccepted(attemptedWithoutEvidence), false);
+  assert.equal(isContainedReopenTerminalAccepted(attemptedWithoutEvidence), false);
+  assert.throws(() => validateContainedReopenClosure(attemptedWithoutEvidence), /native owner did not verify the contained reopen/);
+  assert.equal(
+    produceContainedLifecycleEvidence(attemptedWithoutEvidence, {}, () => undefined),
+    undefined
+  );
+  assert.match(attemptedWithoutEvidence.lifecycleProducerError, /completed without evidence/);
+
+  const deletedEvidence = {
+    ...ordinaryClean,
+    lifecycleEvidenceProductionAttempted: true,
+    lifecycleEvidence: { schemaVersion: 1 },
+  };
+  delete deletedEvidence.lifecycleEvidence;
+  assert.equal(
+    produceContainedLifecycleEvidence(deletedEvidence, {}, () => assert.fail('Deleted evidence must not be reproduced')),
+    undefined
+  );
+  assert.match(deletedEvidence.lifecycleProducerError, /completed without evidence/);
+
+  const pending = pendingStartupCleanup();
+  assert.equal(canContinueAfterProcessCleanup(pending), true, 'Control must prove the old policy would continue');
+  assert.equal(isProcessCleanupAccepted(pending), false, 'Pending startup is not terminal acceptance');
+  assert.equal(isContainedReopenTerminalAccepted(pending), false);
+  assert.throws(() => validateContainedReopenClosure(pending), /independent-recovery-awaiting-actual-next-phase/);
+  const resolvedPending = pendingStartupCleanup();
+  let successfulVerificationAttempts = 0;
+  assert.equal(
+    await settleContainedReopenClosure(
+      {
+        async verifyStartup(closure) {
+          successfulVerificationAttempts++;
+          const invocation = closure.lifecycleEvidence.invocation;
+          closure.lifecycleEvidence.startup = {
+            source: 'logicapps-subsequent-startup',
+            invocation,
+            observedAt: 30,
+            receipt: 'startup-receipt',
+            verified: true,
+            launchId: 'contained-startup-control',
+            actualInvocation: 'separate-contained-startup-control',
+            extensionHostPid: 201,
+            nativeIdentity: {
+              observedAtUtc: new Date(29).toISOString(),
+              processes: [
+                {
+                  pid: 201,
+                  startTimeTicks: '335',
+                  identity: {
+                    platform: 'win32',
+                    kind: 'windows-filetime',
+                    startTimeTicks: '335',
+                  },
+                  metadataStatus: 'captured',
+                  commandSummary: { sha256: 'd'.repeat(64) },
+                },
+              ],
+            },
+          };
+          closure.lifecycleEvidence = resolveSubsequentStartup(closure.lifecycleEvidence);
+        },
+      },
+      resolvedPending
+    ),
+    resolvedPending
+  );
+  assert.equal(successfulVerificationAttempts, 1);
+  assert.equal(isContainedReopenTerminalAccepted(resolvedPending), true, 'Verified subsequent startup must produce terminal acceptance');
+
+  let verificationAttempts = 0;
+  await assert.rejects(
+    settleContainedReopenClosure(
+      {
+        async verifyStartup() {
+          verificationAttempts++;
+        },
+      },
+      pending
+    ),
+    /independent-recovery-awaiting-actual-next-phase/
+  );
+  assert.equal(verificationAttempts, 1, 'Pending startup gets one real verifier opportunity but cannot pass unresolved');
+
+  const outside = {
+    forcedTerminationAttempted: false,
+    lifecycleEvidenceProductionAttempted: true,
+    lifecycleProducerError: 'Product logger/task PID was not admitted by the retained native owner: not-in-containment',
+    verified: true,
+  };
+  assert.equal(canContinueAfterProcessCleanup(outside), false);
+  assert.equal(isProcessCleanupAccepted(outside), false);
+  assert.equal(isContainedReopenTerminalAccepted(outside), false);
+  assert.throws(() => validateContainedReopenClosure(outside), /not admitted by the retained native owner: not-in-containment/);
+  for (const cleanupVerified of [isContainedReopenTerminalAccepted(pending), isContainedReopenTerminalAccepted(outside)]) {
+    assert.equal(
+      finalizeResult(
+        {
+          ...passing(),
+          cleanupVerified,
+        },
+        { acceptanceAuthorized: true }
+      ).complete,
+      false,
+      'Unresolved or foreign containment cannot complete the final MultiRoot phase'
+    );
+  }
 });
 
 test('owning design-time receipt retention preserves bounded original bytes and cannot replace a primary verdict', () => {

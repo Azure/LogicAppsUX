@@ -2044,8 +2044,9 @@ test('Linux startup window handles delayed fork-exec identities and locks stable
   assert.ok(source.includes('int startup_window_remaining;'));
   assert.ok(source.includes('#define STARTUP_IDENTITY_WINDOW_POLLS 20'));
   assert.ok(capture.includes('else if (!record->provisional)'));
-  assert.ok(capture.includes('record->startup_transition_used || record->startup_window_remaining == 0'));
-  assert.ok(capture.includes('!record->startup_transition_used && record->startup_window_remaining > 0'));
+  assert.ok(capture.includes('identity_matches && record->startup_window_remaining == 0'));
+  assert.ok(capture.includes('executable_matches && record->startup_window_remaining > 0'));
+  assert.ok(capture.includes('!executable_matches && !record->startup_transition_used && record->startup_window_remaining > 0'));
   assert.ok(capture.includes('if (record->identity_changed) return;'));
   assert.ok(!source.includes('launched_root_pid'));
   assert.ok(!source.includes('self_executable'));
@@ -2058,12 +2059,17 @@ test('Linux startup window handles delayed fork-exec identities and locks stable
     }
     if (state.identityChanged) return state;
     if (state.provisional && state.window > 0) state.window--;
-    const same = state.executable === sample.executable && state.command === sample.command;
+    const sameExecutable = state.executable === sample.executable;
+    const sameCommand = state.command === sample.command;
+    const same = sameExecutable && sameCommand;
     if (state.captured) return same ? state : { ...state, captured: false, identityChanged: true };
     if (!state.provisional) return { ...state, ...sample, provisional: true, transitionUsed: false, window: 20 };
-    if (same && (state.transitionUsed || state.window === 0)) return { ...state, captured: true, provisional: false };
+    if (same && state.window === 0) return { ...state, captured: true, provisional: false };
     if (same) return { ...state, ...sample, provisional: true };
-    if (!state.transitionUsed && state.window > 0) return { ...state, ...sample, provisional: true, transitionUsed: true };
+    if (sameExecutable && state.window > 0) return { ...state, ...sample, provisional: true };
+    if (!sameExecutable && !state.transitionUsed && state.window > 0) {
+      return { ...state, ...sample, provisional: true, transitionUsed: true };
+    }
     return { ...state, provisional: false, identityChanged: true };
   };
   const sample = (executable, command, pid = 201, started = '12345') => ({ pid, started, executable, command });
@@ -2081,7 +2087,23 @@ test('Linux startup window handles delayed fork-exec identities and locks stable
   delayedExec = observe(delayedExec, sample('/bin/child', 'child', 202, '22345'));
   assert.equal(delayedExec.provisional, true);
   delayedExec = observe(delayedExec, sample('/bin/child', 'child', 202, '22345'));
-  assert.equal(delayedExec.captured, true, 'host -> host -> app -> app locks the replacement identity');
+  assert.equal(delayedExec.captured, false, 'The replacement image remains provisional until the bounded window closes');
+  while (!delayedExec.captured) delayedExec = observe(delayedExec, sample('/bin/child', 'child', 202, '22345'));
+  assert.equal(delayedExec.captured, true, 'The stable replacement image locks only after the bounded startup window closes');
+
+  let previewExtensionHost = observe(undefined, sample('/bin/code', 'extension-host'));
+  previewExtensionHost = observe(previewExtensionHost, sample('/bin/code', 'extension-host: loading'));
+  previewExtensionHost = observe(previewExtensionHost, sample('/bin/code', 'extension-host: agent preview'));
+  assert.equal(
+    previewExtensionHost.identityChanged,
+    undefined,
+    'Bounded same-image extension-host title changes must remain provisional rather than becoming an identity change'
+  );
+  assert.equal(previewExtensionHost.transitionUsed, false, 'Command-only startup changes must not consume the one executable transition');
+  while (!previewExtensionHost.captured) {
+    previewExtensionHost = observe(previewExtensionHost, sample('/bin/code', 'extension-host: agent preview'));
+  }
+  assert.equal(previewExtensionHost.captured, true, 'The final exact extension-host command must stabilize before admission');
 
   let repeatedExec = observe(undefined, sample('/native/host', 'host'));
   repeatedExec = observe(repeatedExec, sample('/bin/first', 'first'));
@@ -2098,6 +2120,8 @@ test('Linux startup window handles delayed fork-exec identities and locks stable
 
   const postWindowChange = observe(stable, sample('/bin/changed', 'changed'));
   assert.equal(postWindowChange.identityChanged, true, 'A post-window transition is rejected');
+  const postWindowCommandChange = observe(stable, sample('/bin/stable', 'retitled'));
+  assert.equal(postWindowCommandChange.identityChanged, true, 'A post-window command-only transition is also rejected');
 });
 
 test('provisional and identity-changed survivors remain explicit but cannot become captured identities', () => {

@@ -600,6 +600,30 @@ test('actual CLI workspace resource is retained for MultiRoot-style launches and
     fs.writeFileSync(path.join(launch.directory, 'binding.json'), JSON.stringify({ invocation: launch.invocation, rootPid: 100 }));
     const args = [`--user-data-dir=${profile}`, '--disable-updates', workspaceFile];
     assert.equal(resolveActualLaunchResource(launch.environment, args), fs.realpathSync.native(workspaceFile));
+    const preparedFromActualArgs = prepareLifecycleLaunch(
+      root,
+      {
+        LA_E2E_CLI_USER_DATA_DIR: profile,
+        LA_E2E_CLI_STARTUP_RESOURCE: workspaceFile,
+        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: appDir,
+      },
+      { launchArgs: args }
+    );
+    assert.equal(preparedFromActualArgs.startupResource, fs.realpathSync.native(workspaceFile));
+    assert.equal(preparedFromActualArgs.requiredWorkspace, fs.realpathSync.native(appDir));
+    assert.throws(
+      () =>
+        prepareLifecycleLaunch(
+          root,
+          {
+            LA_E2E_CLI_USER_DATA_DIR: profile,
+            LA_E2E_CLI_STARTUP_RESOURCE: appDir,
+            LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: appDir,
+          },
+          { launchArgs: args }
+        ),
+      /Configured lifecycle startup resource differs from the actual CLI launch resource/
+    );
     const bound = bindLifecycleProfile(launch.environment, args);
     const receipt = JSON.parse(fs.readFileSync(bound.LA_E2E_LIFECYCLE_PRODUCER_BINDING, 'utf8'));
     assert.equal(receipt.startupResource, fs.realpathSync.native(workspaceFile));
@@ -640,6 +664,65 @@ test('actual CLI workspace resource is retained for MultiRoot-style launches and
     const aliasReceipt = JSON.parse(fs.readFileSync(aliasBound.LA_E2E_LIFECYCLE_PRODUCER_BINDING, 'utf8'));
     assert.equal(aliasBound.LA_E2E_CLI_STARTUP_RESOURCE, aliasWorkspace, 'Profile binding must preserve raw launch spelling');
     assert.equal(aliasReceipt.startupResource, fs.realpathSync.native(workspaceFile), 'Profile receipt must retain canonical identity');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('startup resource identity is captured before cleanup and missing resources fail before capture', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'la-policy-startup-capture-'));
+  try {
+    const workspaceParent = path.join(root, 'workspaces');
+    const workspaceDir = path.join(workspaceParent, 'workspace');
+    const appDir = path.join(workspaceDir, 'app');
+    const workspaceFile = path.join(workspaceDir, 'workspace.code-workspace');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'host.json'), '{}\n');
+    fs.writeFileSync(workspaceFile, `${JSON.stringify({ folders: [{ path: './app' }] })}\n`);
+
+    const launch = prepareLifecycleLaunch(root, {
+      LA_E2E_CLI_STARTUP_RESOURCE: workspaceFile,
+      LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: appDir,
+    });
+    const capturedStartupResource = fs.realpathSync.native(workspaceFile);
+    const capturedRequiredWorkspace = fs.realpathSync.native(appDir);
+    assert.equal(launch.startupResource, capturedStartupResource);
+    assert.equal(launch.requiredWorkspace, capturedRequiredWorkspace);
+
+    fs.rmSync(workspaceParent, { recursive: true, force: true });
+    assert.equal(launch.startupResource, capturedStartupResource, 'Cleanup must not erase the captured canonical startup identity');
+    assert.equal(launch.requiredWorkspace, capturedRequiredWorkspace, 'Cleanup must not erase the captured canonical workspace identity');
+
+    assert.throws(
+      () =>
+        prepareLifecycleLaunch(root, {
+          LA_E2E_CLI_STARTUP_RESOURCE: path.join(root, 'missing.code-workspace'),
+          LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: path.join(root, 'missing-app'),
+        }),
+      /Configured lifecycle startup resource is missing or not absolute/
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('missing or deleted lifecycle observer records remain explicit producer failures', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'la-policy-missing-lifecycle-records-'));
+  try {
+    const launch = prepareLifecycleLaunch(root, {});
+    fs.writeFileSync(path.join(launch.directory, 'binding.json'), JSON.stringify({ invocation: launch.invocation, rootPid: 101 }));
+    const closure = () => ({ rootPid: 101 });
+
+    const missing = closure();
+    assert.equal(produceLifecycleEvidence(missing, launch), undefined);
+    assert.match(missing.lifecycleProducerError, /no authenticated extension-host lifecycle records/i);
+
+    const deletedRecord = path.join(launch.directory, 'deleted.observer.jsonl');
+    fs.writeFileSync(deletedRecord, '{"schemaVersion":1}\n');
+    fs.rmSync(deletedRecord);
+    const deleted = closure();
+    assert.equal(produceLifecycleEvidence(deleted, launch), undefined);
+    assert.match(deleted.lifecycleProducerError, /no authenticated extension-host lifecycle records/i);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -915,15 +998,107 @@ test('product producer correlates capture/release before recovery and does not a
         owner: 'native-containment-producer',
       },
     };
-    fixture.launch.env.LA_E2E_CLI_STARTUP_RESOURCE = path.join(fixture.root, 'owned.code-workspace');
-    fixture.launch.env.LA_E2E_CLI_WORKSPACE_PARENT = fixture.root;
-    fixture.launch.env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE = fixture.root;
-    fs.writeFileSync(fixture.launch.env.LA_E2E_CLI_STARTUP_RESOURCE, '{"folders":[]}\n');
+    const workspaceParent = path.join(fixture.root, 'owned-workspaces');
+    const workspaceDir = path.join(workspaceParent, 'workspace');
+    const appDir = path.join(workspaceDir, 'app');
+    const workspaceFile = path.join(workspaceDir, 'owned.code-workspace');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'host.json'), '{}\n');
+    fs.writeFileSync(workspaceFile, '{"folders":[{"path":"./app"}]}\n');
+    fixture.launch.env.LA_E2E_CLI_STARTUP_RESOURCE = workspaceFile;
+    fixture.launch.env.LA_E2E_CLI_WORKSPACE_PARENT = workspaceParent;
+    fixture.launch.env.LA_E2E_LIFECYCLE_STARTUP_WORKSPACE = appDir;
+    fixture.launch.startupResource = fs.realpathSync.native(workspaceFile);
+    fixture.launch.requiredWorkspace = fs.realpathSync.native(appDir);
+    startup.domain = 'design-time';
+    startup.producerBinding = {
+      invocation: binding.invocation,
+      profile: '',
+      requiredWorkspace: fixture.launch.requiredWorkspace,
+      startupResource: fixture.launch.startupResource,
+    };
+    startup.producerBindingReceipt = path.join(directory, 'producer-binding.json');
+    fs.writeFileSync(startup.producerBindingReceipt, JSON.stringify(startup.producerBinding));
+    write();
+    fs.rmSync(workspaceParent, { recursive: true, force: true });
     const evidence = produceLifecycleEvidence(closure, fixture.launch);
     assert.equal(evidence.requiredStartupDomain, 'design-time');
-    assert.equal(evidence.startupResource, fixture.launch.env.LA_E2E_CLI_STARTUP_RESOURCE);
-    assert.equal(evidence.requiredWorkspace, fixture.root);
-    assert.equal(evidence.ownedWorkspaceParent, fixture.root);
+    assert.equal(evidence.startupResource, fixture.launch.startupResource);
+    assert.equal(evidence.requiredWorkspace, fixture.launch.requiredWorkspace);
+    assert.equal(evidence.ownedWorkspaceParent, workspaceParent);
+
+    const validProducerBinding = startup.producerBinding;
+    const validProducerBindingReceipt = startup.producerBindingReceipt;
+    const assertProducerBindingRejected = (record, pattern) => {
+      fs.writeFileSync(file, `${JSON.stringify(record)}\n${JSON.stringify(shutdown)}\n`);
+      const rejected = { ...closure };
+      assert.equal(produceLifecycleEvidence(rejected, fixture.launch), undefined);
+      assert.match(rejected.lifecycleProducerError, pattern);
+    };
+    const missingProducerBindingReceipt = { ...startup };
+    delete missingProducerBindingReceipt.producerBindingReceipt;
+    assertProducerBindingRejected(missingProducerBindingReceipt, /lacks scoped producer binding receipt/);
+    assertProducerBindingRejected(
+      {
+        ...startup,
+        producerBindingReceipt: path.join(directory, '..', 'escaped-producer-binding.json'),
+      },
+      /producer binding receipt escaped its owner/
+    );
+    fs.writeFileSync(
+      validProducerBindingReceipt,
+      JSON.stringify({
+        ...validProducerBinding,
+        profile: path.join(fixture.root, 'tampered-profile'),
+      })
+    );
+    assertProducerBindingRejected(startup, /inline producer binding differs from native receipt/);
+    const wrongInvocationBinding = {
+      ...validProducerBinding,
+      invocation: 'foreign-producer-binding-invocation',
+    };
+    fs.writeFileSync(validProducerBindingReceipt, JSON.stringify(wrongInvocationBinding));
+    assertProducerBindingRejected(
+      {
+        ...startup,
+        producerBinding: wrongInvocationBinding,
+      },
+      /producer binding invocation differs/
+    );
+    fs.writeFileSync(validProducerBindingReceipt, JSON.stringify(validProducerBinding));
+    startup.producerBinding = validProducerBinding;
+    startup.producerBindingReceipt = validProducerBindingReceipt;
+    write();
+
+    const missingRequiredWorkspaceBinding = {
+      ...startup.producerBinding,
+      requiredWorkspace: '',
+    };
+    fs.writeFileSync(startup.producerBindingReceipt, JSON.stringify(missingRequiredWorkspaceBinding));
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({
+        ...startup,
+        producerBinding: missingRequiredWorkspaceBinding,
+      })}\n${JSON.stringify(shutdown)}\n`
+    );
+    const missingRequiredWorkspaceClosure = { ...closure };
+    assert.equal(
+      produceLifecycleEvidence(missingRequiredWorkspaceClosure, {
+        ...fixture.launch,
+        requiredWorkspace: '',
+        env: {
+          ...fixture.launch.env,
+          LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: '',
+        },
+      }),
+      undefined,
+      'A captured startup resource without its correlated Logic App workspace must not produce evidence'
+    );
+    assert.match(missingRequiredWorkspaceClosure.lifecycleProducerError, /did not record its exact required workspace/);
+    fs.writeFileSync(startup.producerBindingReceipt, JSON.stringify(startup.producerBinding));
+    write();
+
     validateStagedDotnetFinalVerification(closure, fixture.launch);
     fs.writeFileSync(file, `${JSON.stringify(shutdown)}\n`);
     const shutdownOnlyClosure = { ...closure };
@@ -1739,6 +1914,186 @@ test(
       launch.child.stdin.end('\n');
       const { code, signal } = await closed;
       assert.equal(launch.readClosure(code, signal).verified, true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
+  'Linux native containment keeps same-image extension-host title rewrites provisional and rejects later executable changes',
+  { skip: process.platform !== 'linux', timeout: 90_000 },
+  async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linux-extension-host-identity-'));
+    const source = path.join(root, 'identity-control.c');
+    const executables = ['control-a', 'control-b', 'control-c'].map((name) => path.join(root, name));
+    fs.writeFileSync(
+      source,
+      [
+        '#include <errno.h>',
+        '#include <limits.h>',
+        '#include <stdio.h>',
+        '#include <stdlib.h>',
+        '#include <string.h>',
+        '#include <unistd.h>',
+        '',
+        'static int request_identity(const char *step, char *response, size_t capacity) {',
+        '  const char *directory = getenv("LA_E2E_LIFECYCLE_DIR");',
+        '  char request[PATH_MAX], temporary[PATH_MAX];',
+        '  if (!directory ||',
+        '      snprintf(request, sizeof(request), "%s/%d-%s.request", directory, getpid(), step) >= (int)sizeof(request) ||',
+        '      snprintf(temporary, sizeof(temporary), "%s.tmp", request) >= (int)sizeof(temporary) ||',
+        '      snprintf(response, capacity, "%s.response", request) >= (int)capacity) return 2;',
+        '  FILE *stream = fopen(temporary, "wx");',
+        '  if (!stream) return 3;',
+        '  fprintf(stream, "%d\\n", getpid());',
+        '  if (fflush(stream) != 0 || fsync(fileno(stream)) != 0 || fclose(stream) != 0 || rename(temporary, request) != 0) return 4;',
+        '  for (int attempt = 0; attempt < 500 && access(response, F_OK) != 0; attempt++) usleep(10000);',
+        '  return access(response, F_OK) == 0 ? 0 : 5;',
+        '}',
+        '',
+        'static void rewrite_title(char *slot, size_t capacity, const char *title) {',
+        '  memset(slot, 0, capacity);',
+        '  strncpy(slot, title, capacity - 1);',
+        '}',
+        '',
+        'static int report_identity(const char *step) {',
+        '  char response[PATH_MAX];',
+        '  int result = request_identity(step, response, sizeof(response));',
+        '  if (result != 0) return result;',
+        '  printf("{\\"pid\\":%d,\\"step\\":\\"%s\\",\\"response\\":\\"%s\\"}\\n", getpid(), step, response);',
+        '  return 0;',
+        '}',
+        '',
+        'int main(int argc, char **argv) {',
+        '  setvbuf(stdout, NULL, _IONBF, 0);',
+        '  if (getenv("LA_E2E_IDENTITY_TITLE_MODE")) {',
+        '    size_t capacity = strlen(argv[0]) + 1;',
+        '    rewrite_title(argv[0], capacity, "extension-host-loading");',
+        '    if (report_identity("title-loading") != 0) return 10;',
+        '    rewrite_title(argv[0], capacity, "extension-host-agent-preview");',
+        '    if (report_identity("title-agent-preview") != 0) return 11;',
+        '    rewrite_title(argv[0], capacity, "extension-host-stable");',
+        '    if (report_identity("title-stable") != 0) return 12;',
+        '  } else {',
+        "    const char *base = strrchr(argv[0], '/');",
+        '    if (report_identity(base ? base + 1 : argv[0]) != 0) return 13;',
+        '  }',
+        '  for (;;) {',
+        '    char command;',
+        "    if (read(STDIN_FILENO, &command, 1) != 1 || command == 'q') return 0;",
+        "    if (command == 'e') {",
+        '      if (argc < 2) return 14;',
+        '      if (argc > 2) execl(argv[1], argv[1], argv[2], (char *)NULL);',
+        '      else execl(argv[1], argv[1], (char *)NULL);',
+        '      return errno ? errno : 15;',
+        '    }',
+        '  }',
+        '}',
+      ].join('\n')
+    );
+    for (const executable of executables) {
+      execFileSync(process.env.CC || 'cc', ['-O2', '-Wall', '-Wextra', source, '-o', executable]);
+    }
+
+    const readReceipt = (line) => {
+      const receipt = JSON.parse(fs.readFileSync(line.response, 'utf8'));
+      assert.equal(receipt.ownershipComplete, true);
+      assert.equal(receipt.processes.length, 1);
+      assert.equal(receipt.processes[0].pid, line.pid);
+      return receipt.processes[0];
+    };
+    const createLineReader = (child) => {
+      let buffer = '';
+      const lines = [];
+      const waiters = [];
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        for (;;) {
+          const newline = buffer.indexOf('\n');
+          if (newline < 0) return;
+          const line = JSON.parse(buffer.slice(0, newline));
+          buffer = buffer.slice(newline + 1);
+          const waiter = waiters.shift();
+          if (waiter) waiter.resolve(line);
+          else lines.push(line);
+        }
+      });
+      return (failure) => {
+        if (lines.length > 0) return Promise.resolve(lines.shift());
+        return new Promise((resolve, reject) => {
+          const waiter = { resolve, reject };
+          waiters.push(waiter);
+          const timer = setTimeout(() => {
+            const index = waiters.indexOf(waiter);
+            if (index >= 0) waiters.splice(index, 1);
+            reject(new Error(failure));
+          }, 10_000);
+          waiter.resolve = (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          };
+        });
+      };
+    };
+    const closeLaunch = async (launch, closed, expectVerified) => {
+      launch.child.stdin.end('q');
+      const { code, signal } = await closed;
+      assert.equal(code, 0);
+      assert.equal(signal, null);
+      const closure = launch.readClosure(code, signal);
+      assert.equal(closure.containmentEmpty, true);
+      if (expectVerified !== undefined) assert.equal(closure.verified, expectVerified);
+    };
+
+    try {
+      const titleLaunch = spawnContainedProcess(executables[0], [], {
+        env: { ...process.env, LA_E2E_IDENTITY_TITLE_MODE: '1' },
+      });
+      const titleClosed = new Promise((resolve) => titleLaunch.child.once('close', (code, signal) => resolve({ code, signal })));
+      const readTitleLine = createLineReader(titleLaunch.child);
+      let titlePid;
+      for (const step of ['loading', 'agent preview', 'stable']) {
+        const line = await readTitleLine(`Linux same-image ${step} identity observation did not complete`);
+        titlePid ??= line.pid;
+        assert.equal(line.pid, titlePid);
+        const record = readReceipt(line);
+        assert.equal(
+          record.metadataStatus,
+          'identity-provisional',
+          `Same-executable ${step} command/title rewrite must remain provisional`
+        );
+      }
+      const captured = await observeProcesses(titleLaunch.diagnosticDirectory, [titlePid], [], {
+        stabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
+      });
+      assert.equal(captured.processes[0].metadataStatus, 'captured');
+      assert.equal(captured.processes[0].executablePath, executables[0]);
+      await closeLaunch(titleLaunch, titleClosed, true);
+
+      const secondExecLaunch = spawnContainedProcess(executables[0], [executables[1], executables[2]], { env: { ...process.env } });
+      const secondExecClosed = new Promise((resolve) => secondExecLaunch.child.once('close', (code, signal) => resolve({ code, signal })));
+      const readSecondExecLine = createLineReader(secondExecLaunch.child);
+      await readSecondExecLine('Linux first executable identity did not complete');
+      secondExecLaunch.child.stdin.write('e');
+      await readSecondExecLine('Linux replacement executable identity did not complete');
+      secondExecLaunch.child.stdin.write('e');
+      const secondExecRecord = readReceipt(await readSecondExecLine('Linux second executable transition identity did not complete'));
+      assert.equal(secondExecRecord.metadataStatus, 'identity-changed');
+      await closeLaunch(secondExecLaunch, secondExecClosed);
+
+      const postWindowLaunch = spawnContainedProcess(executables[0], [executables[1]], { env: { ...process.env } });
+      const postWindowClosed = new Promise((resolve) => postWindowLaunch.child.once('close', (code, signal) => resolve({ code, signal })));
+      const readPostWindowLine = createLineReader(postWindowLaunch.child);
+      const postWindowBaseline = await readPostWindowLine('Linux post-window baseline identity did not complete');
+      const postWindowCaptured = await observeProcesses(postWindowLaunch.diagnosticDirectory, [postWindowBaseline.pid], [], {
+        stabilizationTimeoutMs: forcedProcessTreeIncompleteRetryTimeoutMs,
+      });
+      assert.equal(postWindowCaptured.processes[0].metadataStatus, 'captured');
+      postWindowLaunch.child.stdin.write('e');
+      const postWindowRecord = readReceipt(await readPostWindowLine('Linux post-window executable transition did not complete'));
+      assert.equal(postWindowRecord.metadataStatus, 'identity-changed');
+      await closeLaunch(postWindowLaunch, postWindowClosed);
+    } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }

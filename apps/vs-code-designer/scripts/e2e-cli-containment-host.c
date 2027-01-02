@@ -358,9 +358,9 @@ static void capture_process(process_diagnostic *record) {
   int command_hashed = hash_command(command, length, candidate.command_hash);
   if (command_hashed == 0 && read_stat(record->pid, &after) == 0 && after.started == record->started &&
       strcmp(executable_after, candidate.executable) == 0 && !exited(record) && boot_id[0]) {
-    int identity_matches =
-        !strcmp(candidate.executable, record->executable) &&
-        !strcmp(candidate.command_hash, record->command_hash);
+    int executable_matches = !strcmp(candidate.executable, record->executable);
+    int command_matches = !strcmp(candidate.command_hash, record->command_hash);
+    int identity_matches = executable_matches && command_matches;
     if (record->captured) {
       if (!identity_matches) {
         record->captured = 0;
@@ -375,14 +375,24 @@ static void capture_process(process_diagnostic *record) {
       candidate.startup_transition_used = 0;
       candidate.startup_window_remaining = STARTUP_IDENTITY_WINDOW_POLLS;
       *record = candidate;
-    } else if (identity_matches && (record->startup_transition_used || record->startup_window_remaining == 0)) {
+    } else if (identity_matches && record->startup_window_remaining == 0) {
       candidate.captured = 1;
       candidate.provisional = 0;
       *record = candidate;
     } else if (identity_matches) {
       candidate.provisional = 1;
       *record = candidate;
-    } else if (!record->startup_transition_used && record->startup_window_remaining > 0) {
+    } else if (executable_matches && record->startup_window_remaining > 0) {
+      /*
+       * Electron/Node may rewrite the live process title more than once while
+       * an extension host starts or reloads. That changes /proc/<pid>/cmdline
+       * without changing the pinned PID/start identity or executable image.
+       * Retain the newest complete command snapshot as provisional until the
+       * bounded startup window closes; it cannot authorize lineage early.
+       */
+      candidate.provisional = 1;
+      *record = candidate;
+    } else if (!executable_matches && !record->startup_transition_used && record->startup_window_remaining > 0) {
       candidate.provisional = 1;
       candidate.startup_transition_used = 1;
       *record = candidate;

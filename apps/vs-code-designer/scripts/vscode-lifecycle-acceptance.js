@@ -225,11 +225,7 @@ function isProcessCleanupAccepted(closure) {
   if (closure.lifecycleEvidence !== undefined) {
     return evaluateLifecycleAcceptance(closure, closure.lifecycleEvidence).accepted;
   }
-  if (
-    closure.lifecycleEvidenceProductionAttempted === true &&
-    typeof closure.lifecycleProducerError === 'string' &&
-    closure.lifecycleProducerError.trim()
-  ) {
+  if (closure.lifecycleEvidenceProductionAttempted === true) {
     return false;
   }
 

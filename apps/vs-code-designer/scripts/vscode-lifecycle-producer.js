@@ -157,12 +157,16 @@ function resolveActualRequiredWorkspace(env, startupResource) {
 function prepareLifecycleLaunch(reportsRoot, env = process.env, options = {}) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(reportsRoot, '.lifecycle-')));
   const invocation = crypto.randomUUID();
-  const startupResource = resolveActualLaunchResource(env, []);
+  const launchArgs = options.launchArgs ?? [];
+  assert.ok(Array.isArray(launchArgs) && launchArgs.every((argument) => typeof argument === 'string'), 'Lifecycle launch args are invalid');
+  const startupResource = resolveActualLaunchResource(env, launchArgs);
   const requiredWorkspace = resolveActualRequiredWorkspace(env, startupResource);
   const launch = {
     directory,
     invocation,
     env,
+    startupResource,
+    requiredWorkspace,
     nextStartupLink: path.join(directory, 'next-startup.json'),
     verificationOnly: options.verificationOnly === true,
   };
@@ -535,6 +539,7 @@ function produceLifecycleEvidence(closure, launch) {
     assert.equal(binding.invocation, launch.invocation);
     const records = retainedBoundaryRecords(launch.directory, binding);
     if (records.length === 0) {
+      closure.lifecycleProducerError = 'No authenticated extension-host lifecycle records were produced';
       return undefined;
     }
     const errors = records.filter((record) => record.kind === 'error');
@@ -549,6 +554,19 @@ function produceLifecycleEvidence(closure, launch) {
       assert.equal(startup.source, 'logicapps-subsequent-startup', 'Lifecycle startup source is not authenticated');
       assert.equal(startup.verified, true, 'Lifecycle startup was not verified by the extension host');
       assert.equal(startup.invocation, startup.nativeOwnerInvocation, 'Lifecycle startup invocation differs from its native owner');
+      if (startup.domain === 'design-time') {
+        assert.ok(startup.producerBindingReceipt, 'Design-time lifecycle startup lacks scoped producer binding receipt');
+        const relativeProducerBindingReceipt = path.relative(startup.nativeOwnerDirectory, startup.producerBindingReceipt);
+        assert.ok(
+          relativeProducerBindingReceipt &&
+            !relativeProducerBindingReceipt.startsWith('..') &&
+            !path.isAbsolute(relativeProducerBindingReceipt),
+          'Lifecycle startup producer binding receipt escaped its owner'
+        );
+        const producerBinding = read(startup.producerBindingReceipt);
+        assert.deepEqual(startup.producerBinding, producerBinding, 'Lifecycle startup inline producer binding differs from native receipt');
+        assert.equal(producerBinding.invocation, startup.nativeOwnerInvocation, 'Lifecycle startup producer binding invocation differs');
+      }
       const identity = startup.nativeIdentity;
       assert.ok(identity?.receipt, 'Lifecycle startup lacks scoped native identity receipt');
       const relativeIdentityReceipt = path.relative(startup.nativeOwnerDirectory, identity.receipt);
@@ -744,38 +762,36 @@ function produceLifecycleEvidence(closure, launch) {
     )
       ? 'design-time'
       : 'extension-host';
-    let startupResource = launch.env.LA_E2E_CLI_STARTUP_RESOURCE || '';
-    let requiredWorkspace = resolveActualRequiredWorkspace(
-      launch.env,
-      startupResource && fs.existsSync(startupResource) ? startupResource : ''
-    );
+    const hasCapturedStartupIdentity =
+      Object.prototype.hasOwnProperty.call(launch, 'startupResource') && Object.prototype.hasOwnProperty.call(launch, 'requiredWorkspace');
+    let startupResource = hasCapturedStartupIdentity ? launch.startupResource : launch.env.LA_E2E_CLI_STARTUP_RESOURCE || '';
+    let requiredWorkspace = hasCapturedStartupIdentity
+      ? launch.requiredWorkspace
+      : resolveActualRequiredWorkspace(launch.env, startupResource && fs.existsSync(startupResource) ? startupResource : '');
     if (requiredStartupDomain === 'design-time') {
       const designTimeBindings = startups
         .filter((record) => record.domain === 'design-time')
         .map((record) => record.producerBinding)
         .filter(Boolean);
-      const observedStartupResources = [
-        ...new Set(
-          designTimeBindings
-            .map((binding) => binding.startupResource)
-            .filter(Boolean)
-            .map((resource) => fs.realpathSync.native(resource))
-        ),
-      ];
-      const observedRequiredWorkspaces = [
-        ...new Set(
-          designTimeBindings
-            .map((binding) => binding.requiredWorkspace)
-            .filter(Boolean)
-            .map((resource) => fs.realpathSync.native(resource))
-        ),
-      ];
+      const capturedPaths = (key, description) => {
+        const identities = new Map();
+        for (const binding of designTimeBindings) {
+          const resource = binding[key];
+          if (!resource) continue;
+          assert.ok(path.isAbsolute(resource), `${description} is not absolute`);
+          const identity = normalizedPath(resource);
+          if (!identities.has(identity)) identities.set(identity, resource);
+        }
+        return [...identities.values()];
+      };
+      const observedStartupResources = capturedPaths('startupResource', 'Design-time captured startup resource');
+      const observedRequiredWorkspaces = capturedPaths('requiredWorkspace', 'Design-time captured required workspace');
       assert.ok(observedStartupResources.length <= 1, 'Design-time hosts used ambiguous startup resources');
       assert.ok(observedRequiredWorkspaces.length <= 1, 'Design-time hosts used ambiguous required workspaces');
       if (observedStartupResources.length === 1) {
         if (startupResource) {
           assert.equal(
-            normalizedPath(fs.realpathSync.native(startupResource)),
+            normalizedPath(startupResource),
             normalizedPath(observedStartupResources[0]),
             'Design-time observed startup resource differs from the native launch'
           );
@@ -794,8 +810,6 @@ function produceLifecycleEvidence(closure, launch) {
       }
       assert.ok(startupResource, 'Design-time launch did not record its actual startup resource');
       assert.ok(requiredWorkspace, 'Design-time launch did not record its exact required workspace');
-      startupResource = fs.realpathSync.native(startupResource);
-      requiredWorkspace = fs.realpathSync.native(requiredWorkspace);
     }
     return {
       schemaVersion: 1,

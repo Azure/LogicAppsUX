@@ -219,6 +219,7 @@ function main() {
         collectVscodeProfileLogs,
         writeSuitePhaseResult,
         createWorkspaceParent: createOwnedWorkspaceParent,
+        spawnContainedProcess,
       })
       .then((code) => process.exit(code))
       .catch(exitWithError);
@@ -1261,6 +1262,7 @@ function spawnContainedSuiteProcess({
   env,
   reportsRoot,
   executable = process.execPath,
+  lifecycleLaunchArgs = [],
   lifecycleVerificationOnly = false,
 }) {
   const isolatedEnv = { ...env, ...compilerIsolationEnvironment };
@@ -1268,7 +1270,10 @@ function spawnContainedSuiteProcess({
   const hostPath = getContainmentHost();
   const containmentReceiptPath = path.join(reportsRoot, `.containment-${process.pid}-${randomUUID()}.json`);
   fs.mkdirSync(path.dirname(containmentReceiptPath), { recursive: true });
-  const lifecycleLaunch = prepareLifecycleLaunch(reportsRoot, isolatedEnv, { verificationOnly: lifecycleVerificationOnly });
+  const lifecycleLaunch = prepareLifecycleLaunch(reportsRoot, isolatedEnv, {
+    launchArgs: lifecycleLaunchArgs,
+    verificationOnly: lifecycleVerificationOnly,
+  });
   const child = spawn(hostPath, [containmentReceiptPath, executable, ...childArgs], {
     env: lifecycleLaunch.environment,
     cwd,
@@ -1315,6 +1320,7 @@ function spawnContainedProcess(executable, args, options) {
     env: options.env,
     cwd: options.cwd,
     reportsRoot: evidenceRoot,
+    lifecycleLaunchArgs: options.bindLifecycleLaunchArgs === true ? args : [],
     lifecycleVerificationOnly: options.lifecycleVerificationOnly === true,
   });
   return {
@@ -1435,6 +1441,12 @@ function bindContainedStagedDotnetVerification(closure, lifecycleLaunch) {
 
 function produceContainedLifecycleEvidence(closure, lifecycleLaunch, produce = produceLifecycleEvidence) {
   if (closure.lifecycleEvidenceProductionAttempted === true) {
+    if (
+      closure.lifecycleEvidence === undefined &&
+      !(typeof closure.lifecycleProducerError === 'string' && closure.lifecycleProducerError.trim())
+    ) {
+      closure.lifecycleProducerError = 'Lifecycle evidence production completed without evidence';
+    }
     return closure.lifecycleEvidence;
   }
   closure.lifecycleEvidenceProductionAttempted = true;
@@ -1443,6 +1455,8 @@ function produceContainedLifecycleEvidence(closure, lifecycleLaunch, produce = p
     closure.lifecycleEvidence = evidence;
     closure.lifecycleAcceptance = evaluateLifecycleAcceptance(closure, evidence);
     lifecycleLaunch.requiresStartup = closure.lifecycleAcceptance.product === 'pending-startup';
+  } else if (!(typeof closure.lifecycleProducerError === 'string' && closure.lifecycleProducerError.trim())) {
+    closure.lifecycleProducerError = 'Lifecycle evidence production completed without evidence';
   }
   return evidence;
 }

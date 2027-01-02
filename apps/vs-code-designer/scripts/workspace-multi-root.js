@@ -1,11 +1,11 @@
 /* global Buffer, __dirname, console, module, process, require, setTimeout, clearTimeout */
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { formatErrorForDiagnostics } = require('./e2e-cli-diagnostics');
+const { canContinueAfterProcessCleanup, isTerminalProcessClosureAccepted } = require('./vscode-lifecycle-acceptance');
 
 const extensionRoot = path.resolve(__dirname, '..');
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -56,6 +56,59 @@ function lifecycleEvidenceRoute(value, sourcePhase) {
   assert.match(value.invocation || '', /^[a-f0-9-]{36}$/, 'Lifecycle evidence invocation is invalid');
   assert.ok(['create', 'reopen'].includes(sourcePhase), 'Unknown lifecycle evidence source phase');
   return { directory: path.resolve(value.directory), invocation: value.invocation, sourcePhase };
+}
+
+function launchContainedReopen(spawnContainedProcess, executable, args, env) {
+  assert.equal(typeof spawnContainedProcess, 'function', 'Multi-root reopen requires the native containment launcher');
+  const launch = spawnContainedProcess(executable, args, { bindLifecycleLaunchArgs: true, cwd: extensionRoot, env });
+  assert.ok(
+    launch?.child && typeof launch.readClosure === 'function' && typeof launch.verifyStartup === 'function',
+    'Multi-root reopen containment launch is incomplete'
+  );
+  const route = lifecycleEvidenceRoute(
+    {
+      directory: launch.diagnosticDirectory,
+      invocation: launch.diagnosticInvocation,
+    },
+    'reopen'
+  );
+  if (env.LA_E2E_LIFECYCLE_DIR) {
+    assert.notEqual(route.directory, path.resolve(env.LA_E2E_LIFECYCLE_DIR), 'Multi-root reopen reused the outer lifecycle owner');
+    assert.notEqual(route.invocation, env.LA_E2E_LIFECYCLE_INVOCATION, 'Multi-root reopen reused the outer lifecycle invocation');
+  }
+  return {
+    launch,
+    route,
+  };
+}
+
+function isContainedReopenTerminalAccepted(processCleanup) {
+  if (processCleanup?.lifecycleEvidenceProductionAttempted !== true || processCleanup.lifecycleEvidence === undefined) {
+    return false;
+  }
+  return isTerminalProcessClosureAccepted({
+    originalProcessClosureVerified: processCleanup?.retainedOriginalIdentitiesVerified === true,
+    processClosureProof: 'retained-original-identities',
+    processCleanup,
+  });
+}
+
+function validateContainedReopenClosure(processCleanup) {
+  const reason =
+    processCleanup?.error ||
+    processCleanup?.lifecycleProducerError ||
+    processCleanup?.lifecycleEvidence?.startupResolutionError ||
+    processCleanup?.lifecycleAcceptance?.reason ||
+    'native owner did not verify the contained reopen';
+  assert.ok(isContainedReopenTerminalAccepted(processCleanup), `Multi-root reopen lifecycle/process cleanup failed: ${reason}`);
+  return processCleanup;
+}
+
+async function settleContainedReopenClosure(launch, processCleanup) {
+  if (!isContainedReopenTerminalAccepted(processCleanup) && canContinueAfterProcessCleanup(processCleanup)) {
+    await launch.verifyStartup(processCleanup);
+  }
+  return validateContainedReopenClosure(processCleanup);
 }
 
 const nativeCleanupBlocker =
@@ -279,7 +332,7 @@ function assertFreshPhaseJournal(phaseFile) {
 }
 
 async function runWorkspaceMultiRoot(
-  { runVscodeTest, collectVscodeProfileLogs, writeSuitePhaseResult, createWorkspaceParent },
+  { runVscodeTest, collectVscodeProfileLogs, writeSuitePhaseResult, createWorkspaceParent, spawnContainedProcess },
   env = process.env
 ) {
   assert.equal(
@@ -356,6 +409,8 @@ async function runWorkspaceMultiRoot(
   let child;
   let profile;
   let reopenStarted = false;
+  let reopenContainedLaunch;
+  let reopenProcessCleanup;
   let createLifecycleRoute;
   let reopenLifecycleRoute;
   const previousPort = process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT;
@@ -444,33 +499,32 @@ async function runWorkspaceMultiRoot(
       entry.wsFilePath,
     ];
     fs.writeFileSync(path.join(diagnosticRoot, 'code.log'), '', { flag: 'wx' });
-    const boundLifecycleEnv = require('./vscode-lifecycle-producer').bindLifecycleProfile(
-      {
-        ...regularLaunch.env,
-        LA_E2E_CLI_STARTUP_RESOURCE: entry.wsFilePath,
-        LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
-        LA_E2E_CLI_MULTI_ROOT_EVENTS: eventsFile,
-        LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
-        LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '0',
-      },
-      args
-    );
-    reopenLifecycleRoute = lifecycleEvidenceRoute(
-      {
-        directory: boundLifecycleEnv.LA_E2E_LIFECYCLE_DIR,
-        invocation: boundLifecycleEnv.LA_E2E_LIFECYCLE_INVOCATION,
-      },
-      'reopen'
-    );
-    child = spawn(launch.executable, args, {
-      env: boundLifecycleEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
+    const containedReopen = launchContainedReopen(spawnContainedProcess, launch.executable, args, {
+      ...regularLaunch.env,
+      LA_E2E_CLI_STARTUP_RESOURCE: entry.wsFilePath,
+      LA_E2E_LIFECYCLE_STARTUP_WORKSPACE: entry.appDir,
+      LA_E2E_CLI_MULTI_ROOT_EVENTS: eventsFile,
+      LA_E2E_CLI_MINIMAL_ACTIVATION: '0',
+      LA_E2E_CLI_SKIP_ACTIVATION_WORKSPACE_ENSURE: '0',
     });
+    reopenContainedLaunch = containedReopen.launch;
+    reopenLifecycleRoute = containedReopen.route;
+    child = reopenContainedLaunch.child;
     reopenStarted = true;
     completion = new Promise((resolve, reject) => {
       child.once('error', reject);
-      child.once('close', (code, signal) => {
-        result.originalCodeClose = { code, signal };
+      child.once('close', async (code, signal) => {
+        try {
+          reopenProcessCleanup = reopenContainedLaunch.readClosure(code, signal);
+          await settleContainedReopenClosure(reopenContainedLaunch, reopenProcessCleanup);
+          result.originalCodeClose = {
+            code: reopenProcessCleanup.rootExitCode,
+            signal: reopenProcessCleanup.rootSignal,
+          };
+        } catch (error) {
+          result.errors.push(formatErrorForDiagnostics(error));
+          result.originalCodeClose = { code, signal };
+        }
         resolve(result.originalCodeClose);
       });
     });
@@ -557,6 +611,8 @@ async function runWorkspaceMultiRoot(
       result.fixturePreservedForDiagnostic &&
       result.originalCodeClose?.code === 0 &&
       result.originalCodeClose?.signal === null &&
+      reopenProcessCleanup !== undefined &&
+      isContainedReopenTerminalAccepted(reopenProcessCleanup) &&
       result.diagnosticsVerified === true;
     if (previousPort === undefined) {
       delete process.env.LA_E2E_CLI_REMOTE_DEBUGGING_PORT;
@@ -658,7 +714,11 @@ function preserveDesignTimeDiagnostics(diagnosticRoot, route, context) {
 
 module.exports = {
   preserveDesignTimeDiagnostics,
+  isContainedReopenTerminalAccepted,
   lifecycleEvidenceRoute,
+  launchContainedReopen,
+  settleContainedReopenClosure,
+  validateContainedReopenClosure,
   caseExecutionMode,
   nativeCleanupBlocker,
   retainedIdentityExitFacts,
