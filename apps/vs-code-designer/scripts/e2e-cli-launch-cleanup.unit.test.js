@@ -6,7 +6,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const {
-  _test: { resolveOwnedWorkspacePath, runVscodeTest, readContainmentReceipt, cleanupDeferredWorkspaceAfterCancel, spawnContainedProcess },
+  _test: {
+    resolveOwnedWorkspacePath,
+    runVscodeTest,
+    readContainmentReceipt,
+    cleanupDeferredWorkspaceAfterCancel,
+    spawnContainedProcess,
+    captureGeneratedWorkspaceDiagnostics,
+  },
 } = require('./run-e2e-cli');
 
 const controlsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'la-e2e-launch-cleanup-controls-'));
@@ -94,6 +101,46 @@ function spawnContainedWithCleanLifecycle(executable, args, options) {
   return spawnContainedProcess(executable, args, options, { produce: cleanLifecycleEvidence });
 }
 
+function diagnosticControls(root, { workspaceInvocationMode = 'match' } = {}) {
+  let observedWorkspaceInvocation;
+  let profileInvocation;
+  const receipt = (kind, lifecycleInvocation, invocationMode = 'match') => {
+    const artifact = {
+      schemaVersion: 1,
+      kind,
+      verified: true,
+      ...(invocationMode === 'match' ? { lifecycleInvocation } : {}),
+      ...(invocationMode === 'wrong' ? { lifecycleInvocation: '33333333-3333-4333-8333-333333333333' } : {}),
+    };
+    const artifactPath = path.join(root, `${kind}.json`);
+    fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
+    fs.writeFileSync(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`);
+    return { artifactPath };
+  };
+  return {
+    dependencies: {
+      captureWorkspaceDiagnostics: ({ lifecycleInvocation }) => {
+        assert.match(lifecycleInvocation, /^[0-9a-f-]{36}$/);
+        observedWorkspaceInvocation = lifecycleInvocation;
+        return receipt('generated-workspace', lifecycleInvocation, workspaceInvocationMode);
+      },
+      collectProfileDiagnostics: ({ env, lifecycleInvocation }) => {
+        assert.equal(env.LA_E2E_CLI_PROFILE_LIFECYCLE_INVOCATION, lifecycleInvocation);
+        profileInvocation = lifecycleInvocation;
+        return receipt('profile-logs', lifecycleInvocation);
+      },
+    },
+    assertInvocationBound() {
+      assert.ok(observedWorkspaceInvocation, 'Generated workspace diagnostics were not requested');
+      assert.equal(
+        profileInvocation,
+        observedWorkspaceInvocation,
+        'Workspace and profile diagnostics must bind to the same native invocation'
+      );
+    },
+  };
+}
+
 test('owned paths reject links and sibling escapes, including already-removed workspaces', () => {
   const root = fs.mkdtempSync(path.join(controlsRoot, 'paths-'));
   try {
@@ -175,6 +222,7 @@ test('direct ordinary hosts cannot inherit or inject regeneration probes', { tim
       LA_E2E_CLI_REGENERATION_TRACE_PHASE: 'vscode-single',
       LA_E2E_CLI_REGENERATION_TRACE_INVOCATION: '11111111-1111-4111-8111-111111111111',
     });
+    const diagnostics = diagnosticControls(path.join(root, 'diagnostic-controls'));
     const code = await runVscodeTest(
       ['--label', 'unitTests'],
       {
@@ -190,8 +238,10 @@ test('direct ordinary hosts cannot inherit or inject regeneration probes', { tim
         commandForArgs: () => ({ command: process.execPath, commandArgs: [fixture, observed] }),
         stagedDotnetApi: stagedDotnetControl(runtimeRoot),
         spawnContained: spawnContainedWithCleanLifecycle,
+        ...diagnostics.dependencies,
       }
     );
+    diagnostics.assertInvocationBound();
     assert.equal(code, 0);
     assert.deepEqual(JSON.parse(fs.readFileSync(observed, 'utf8')), []);
     assert.equal(fs.readFileSync(trace, 'utf8'), 'previous invocation\n');
@@ -245,6 +295,7 @@ test(
         const remove = fs.rmSync;
         let removalAttempts = 0;
         let rejectionMessage;
+        const diagnostics = diagnosticControls(path.join(root, `${mode}-diagnostic-controls`));
         fs.rmSync = (candidate, options) => {
           if (path.resolve(candidate) === workspace) {
             removalAttempts += 1;
@@ -270,6 +321,7 @@ test(
               commandForArgs: () => ({ command: process.execPath, commandArgs: [fixture, root, workspace, mode] }),
               stagedDotnetApi: stagedDotnetControl(runtimeRoot),
               spawnContained: spawnContainedWithCleanLifecycle,
+              ...diagnostics.dependencies,
             }
           );
           if (mode === 'natural') {
@@ -286,6 +338,7 @@ test(
               return true;
             });
           }
+          diagnostics.assertInvocationBound();
         } finally {
           fs.rmSync = remove;
         }
@@ -350,6 +403,106 @@ test(
     }
   }
 );
+
+test('generated workspace diagnostics persist a sanitized lifecycle invocation receipt', () => {
+  const root = fs.mkdtempSync(path.join(controlsRoot, 'workspace-diagnostic-artifact-'));
+  const previousArtifactRoot = process.env.LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR;
+  try {
+    const artifactRoot = path.join(root, 'generated');
+    const workspace = path.join(root, 'workspace');
+    const lifecycleInvocation = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+    fs.mkdirSync(workspace);
+    fs.writeFileSync(path.join(workspace, 'host.json'), '{}\n');
+    process.env.LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR = artifactRoot;
+    const result = captureGeneratedWorkspaceDiagnostics({
+      env: { LA_E2E_CLI_CREATE_WORKSPACE_PARENT: workspace },
+      label: 'unitTests',
+      outcome: 'success',
+      ownedRoots: [workspace],
+      lifecycleInvocation,
+    });
+    const receipt = JSON.parse(fs.readFileSync(result.artifactPath, 'utf8'));
+    const index = JSON.parse(fs.readFileSync(path.join(path.dirname(result.artifactPath), 'index.json'), 'utf8'));
+    assert.deepEqual(receipt, {
+      schemaVersion: 1,
+      kind: 'generated-workspace',
+      verified: true,
+      lifecycleInvocation: lifecycleInvocation.toLowerCase(),
+    });
+    assert.equal(index.lifecycleInvocation, lifecycleInvocation.toLowerCase());
+    assert.equal(JSON.stringify(receipt).includes(root), false, 'Diagnostic receipt must not retain raw workspace paths');
+  } finally {
+    if (previousArtifactRoot === undefined) {
+      delete process.env.LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR;
+    } else {
+      process.env.LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR = previousArtifactRoot;
+    }
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('missing or wrong diagnostic artifact invocation rejects and preserves the owned workspace', { timeout: 30_000 }, async () => {
+  const root = fs.mkdtempSync(path.join(controlsRoot, 'diagnostic-failure-'));
+  const previousEnv = { ...process.env };
+  try {
+    Object.assign(process.env, {
+      LA_E2E_CLI_LIFECYCLE_ARTIFACT_ROOT: root,
+      LA_E2E_CLI_GENERATED_WORKSPACE_ARTIFACT_DIR: path.join(root, 'generated'),
+    });
+    for (const workspaceInvocationMode of ['missing', 'wrong']) {
+      const workspace = path.join(root, `${workspaceInvocationMode}-workspace`);
+      const runtimeRoot = path.join(root, `${workspaceInvocationMode}-runtime`);
+      const phases = path.join(root, `${workspaceInvocationMode}-phases.jsonl`);
+      fs.mkdirSync(workspace);
+      fs.mkdirSync(runtimeRoot);
+      const diagnostics = diagnosticControls(path.join(root, `${workspaceInvocationMode}-diagnostic-controls`), {
+        workspaceInvocationMode,
+      });
+      await assert.rejects(
+        runVscodeTest(
+          ['--label', 'unitTests'],
+          {
+            workspaceParent: workspace,
+            extraEnv: {
+              LA_E2E_CLI_USER_DATA_DIR: path.join(root, `${workspaceInvocationMode}-profile`),
+              LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH: phases,
+            },
+          },
+          {
+            commandForArgs: () => ({ command: process.execPath, commandArgs: ['-e', 'process.exit(0)'] }),
+            stagedDotnetApi: stagedDotnetControl(runtimeRoot),
+            spawnContained: spawnContainedWithCleanLifecycle,
+            ...diagnostics.dependencies,
+          }
+        ),
+        (error) => {
+          assert.equal(error instanceof AggregateError, true);
+          assert.ok(
+            error.errors.some(
+              (nested) =>
+                nested instanceof Error &&
+                nested.message === 'Required generated-workspace diagnostics were not verified for the current lifecycle invocation'
+            ),
+            `${workspaceInvocationMode} artifact failure must retain the diagnostic validation cause`
+          );
+          return true;
+        }
+      );
+      diagnostics.assertInvocationBound();
+      assert.equal(fs.existsSync(workspace), true, `${workspaceInvocationMode} invocation must preserve the owned workspace`);
+      const phase = JSON.parse(fs.readFileSync(phases, 'utf8').trim());
+      assert.equal(phase.complete, false);
+      assert.equal(phase.cleanupVerified, false);
+      assert.equal(
+        phase.diagnosticsError,
+        'Required generated-workspace diagnostics were not verified for the current lifecycle invocation'
+      );
+    }
+  } finally {
+    process.env = previousEnv;
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
 
 test('regular Cancel launcher exit alone cannot authorize workspace deletion', async () => {
   const root = fs.mkdtempSync(path.join(controlsRoot, 'regular-code-'));

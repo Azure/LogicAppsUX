@@ -3755,7 +3755,13 @@ function resolveActiveVscodeExtensionsDir(env = process.env, exists = fs.existsS
 async function runVscodeTest(
   args,
   options = {},
-  { commandForArgs = getVscodeTestCommand, stagedDotnetApi = stagedDotnet, spawnContained = spawnContainedProcess } = {}
+  {
+    commandForArgs = getVscodeTestCommand,
+    stagedDotnetApi = stagedDotnet,
+    spawnContained = spawnContainedProcess,
+    captureWorkspaceDiagnostics = captureGeneratedWorkspaceDiagnosticsForRun,
+    collectProfileDiagnostics = collectVscodeProfileDiagnosticsForRun,
+  } = {}
 ) {
   const label = getLabelArg(args);
   if (options.lifecycleVerificationOnly === true) {
@@ -4010,12 +4016,14 @@ async function runVscodeTest(
         }
       }
       try {
-        captureGeneratedWorkspaceDiagnostics({
+        const workspaceDiagnostics = captureWorkspaceDiagnostics({
           env: childEnv,
           label,
           outcome: code === 0 ? 'success' : 'failure',
           ownedRoots: [deferredWorkspaceParent].filter(Boolean),
+          lifecycleInvocation: launch.diagnosticInvocation,
         });
+        assertRunDiagnosticResult(workspaceDiagnostics, 'generated-workspace', launch.diagnosticInvocation);
       } catch (error) {
         diagnosticsError = error;
         diagnosticsErrors.push(error);
@@ -4027,7 +4035,12 @@ async function runVscodeTest(
         );
       }
       try {
-        collectVscodeProfileLogs(label, profileLogEnv);
+        const profileDiagnostics = collectProfileDiagnostics({
+          label,
+          env: profileLogEnv,
+          lifecycleInvocation: launch.diagnosticInvocation,
+        });
+        assertRunDiagnosticResult(profileDiagnostics, 'profile-logs', launch.diagnosticInvocation);
       } catch (error) {
         diagnosticsError = error;
         diagnosticsErrors.push(error);
@@ -4248,11 +4261,64 @@ function shouldFinalizeRegenerationStageEvidence(env) {
   return !(env.LA_E2E_CLI_SUITE_WRAPPER_CHILD === '1' && Boolean(env.LA_E2E_CLI_SUITE_PHASE_RESULTS_PATH));
 }
 
-function captureGeneratedWorkspaceDiagnostics({ env, label, outcome, ownedRoots = [] }) {
+function assertRunDiagnosticResult(result, kind, lifecycleInvocation) {
+  try {
+    const artifactPath = result?.artifactPath;
+    assert.ok(typeof artifactPath === 'string' && path.isAbsolute(artifactPath));
+    const stat = fs.lstatSync(artifactPath);
+    assert.ok(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 16 * 1024);
+    const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
+    assert.equal(artifact.schemaVersion, 1);
+    assert.equal(artifact.kind, kind);
+    assert.equal(artifact.verified, true);
+    assert.equal(artifact.lifecycleInvocation, sanitizeDiagnosticLifecycleInvocation(lifecycleInvocation));
+  } catch {
+    throw new Error(`Required ${kind} diagnostics were not verified for the current lifecycle invocation`);
+  }
+  return result;
+}
+
+function sanitizeDiagnosticLifecycleInvocation(value) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    throw new Error('Diagnostic lifecycle invocation is invalid');
+  }
+  return value.toLowerCase();
+}
+
+function writeRunDiagnosticArtifact(artifactPath, kind, lifecycleInvocation) {
+  const artifact = {
+    schemaVersion: 1,
+    kind,
+    verified: true,
+    lifecycleInvocation: sanitizeDiagnosticLifecycleInvocation(lifecycleInvocation),
+  };
+  fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
+  fs.writeFileSync(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`, { flag: 'wx' });
+  return { artifactPath };
+}
+
+function captureGeneratedWorkspaceDiagnosticsForRun(context) {
+  const result = captureGeneratedWorkspaceDiagnostics(context);
+  if (result?.artifactPath) {
+    return result;
+  }
+  return writeRunDiagnosticArtifact(
+    path.join(
+      getGeneratedWorkspaceSnapshotRoot(),
+      'run-receipts',
+      `${sanitizeDiagnosticLifecycleInvocation(context.lifecycleInvocation)}.json`
+    ),
+    'generated-workspace',
+    context.lifecycleInvocation
+  );
+}
+
+function captureGeneratedWorkspaceDiagnostics({ env, label, outcome, ownedRoots = [], lifecycleInvocation }) {
   if (!shouldCaptureGeneratedWorkspaceDiagnostics(env, label, ownedRoots)) {
     return;
   }
 
+  const sanitizedLifecycleInvocation = lifecycleInvocation ? sanitizeDiagnosticLifecycleInvocation(lifecycleInvocation) : undefined;
   const scenario = sanitizeEnvSegment(env.LA_E2E_CLI_VSCODE_LOG_ARTIFACT_LABEL || label || 'default');
   const phase = sanitizeEnvSegment(env.LA_E2E_CLI_PROFILE_PHASE || env.LA_E2E_CLI_WORKSPACE_LIFECYCLE_MODE || label || 'run');
   const destinationRoot = getGeneratedWorkspaceSnapshotRoot();
@@ -4328,6 +4394,7 @@ function captureGeneratedWorkspaceDiagnostics({ env, label, outcome, ownedRoots 
     outcome,
     platform: process.platform,
     arch: process.arch,
+    ...(sanitizedLifecycleInvocation ? { lifecycleInvocation: sanitizedLifecycleInvocation } : {}),
     sourceWorkspacePaths: sources.map((source) => source.path),
     trustedRoots: trustedRootRecords.map((root) => root.root),
     manifestPaths,
@@ -4341,6 +4408,9 @@ function captureGeneratedWorkspaceDiagnostics({ env, label, outcome, ownedRoots 
   };
   writeGeneratedWorkspaceSnapshotIndex(snapshotRoot, metadata);
   appendGeneratedWorkspaceRootIndex(destinationRoot, snapshotName, metadata);
+  const diagnosticReceipt = sanitizedLifecycleInvocation
+    ? writeRunDiagnosticArtifact(path.join(snapshotRoot, 'diagnostic-receipt.json'), 'generated-workspace', sanitizedLifecycleInvocation)
+    : undefined;
   console.log(`[generated-workspace-diagnostics] Captured ${snapshots.length} workspace snapshot(s): ${snapshotRoot}`);
   if (hasOnlyRejectedDiscoveredRunSources) {
     markOwnedWorkspaceParentsWithDiagnosticFailure(env, ownedRoots);
@@ -4352,6 +4422,7 @@ function captureGeneratedWorkspaceDiagnostics({ env, label, outcome, ownedRoots 
       ].join(' ')
     );
   }
+  return diagnosticReceipt;
 }
 
 function getNoGeneratedWorkspaceSnapshotReason({ env, label, trustedRootRecords, sources = [], skipped = [] }) {
@@ -4825,6 +4896,7 @@ function writeGeneratedWorkspaceSnapshotIndex(snapshotRoot, metadata) {
     `Phase: ${metadata.phase}`,
     `Outcome: ${metadata.outcome}`,
     `Platform: ${metadata.platform}`,
+    ...(metadata.lifecycleInvocation ? [`Lifecycle invocation: ${metadata.lifecycleInvocation}`] : []),
     '',
     '## Snapshot notes',
     '',
@@ -4934,6 +5006,11 @@ function collectVscodeProfileLogs(label, env) {
   });
   console.log(`[vscode-test-cli] Captured VS Code profile logs: ${sourceLogsDir} -> ${destination}`);
   return destination;
+}
+
+function collectVscodeProfileDiagnosticsForRun({ label, env, lifecycleInvocation }) {
+  const destination = collectVscodeProfileLogs(label, env);
+  return writeRunDiagnosticArtifact(path.join(destination, 'diagnostic-receipt.json'), 'profile-logs', lifecycleInvocation);
 }
 
 function copyAzureLogicAppsChannelLogs(sourceLogsDir, destination) {
